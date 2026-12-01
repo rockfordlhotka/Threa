@@ -111,7 +111,8 @@ public static class TargetingResolver
                 foreach (var typeEntry in damageProfile.GetNonZeroTypes())
                 {
                     int typeEffectiveSV = sv + typeEntry.Value;
-                    if (typeEffectiveSV > 0)
+                    // SV 0 is still a hit (damage table: SV 0 = 1d6÷3)
+                    if (typeEffectiveSV >= 0)
                     {
                         var typeDamage = CombatResultTables.GetDamage(typeEffectiveSV);
                         fatDamage += typeDamage.FatigueDamage * (damageClass > 0 ? damageClass : 1);

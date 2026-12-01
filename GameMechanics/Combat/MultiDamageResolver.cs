@@ -57,7 +57,8 @@ public class MultiDamageResolver
     foreach (var typeEntry in nonZeroTypes)
     {
       int effectiveSV = request.BaseSV + typeEntry.Value;
-      if (effectiveSV <= 0)
+      // SV 0 is still a hit (damage table: SV 0 = 1d6÷3)
+      if (effectiveSV < 0)
         continue;
 
       var entry = request.WeaponDamage.GetEntry(typeEntry.Key);

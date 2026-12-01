@@ -116,7 +116,7 @@ namespace GameMechanics.Combat
       DamageRollResult? damageRoll = null;
       DamageResult legacyDamage = DamageResult.None;
 
-      if (remainingSV > 0)
+      if (DealsDamage(request, remainingSV, absorptionSteps))
       {
         // Use new dice-based damage system
         damageRoll = DamageTables.RollDamage(_diceRoller, remainingSV, request.DamageClass);
@@ -147,6 +147,32 @@ namespace GameMechanics.Combat
         FinalDamage = legacyDamage,
         Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, damageRoll, armorRV)
       };
+    }
+
+    /// <summary>
+    /// Whether the remaining SV deals damage to the character.
+    /// </summary>
+    /// <remarks>
+    /// SV ≥ 0 is a hit, and the damage table maps SV 0 to 1d6÷3, so an SV 0 hit that
+    /// no shield or armor stood in front of deals damage. When a shield or armor at the
+    /// hit location brings the SV down to exactly 0 (or the SV 0 hit lands on armor),
+    /// the hit is treated as fully absorbed: the spec does not say which way that case
+    /// goes, and SvMax ("remaining SV is set to 0 (the round is completely stopped)")
+    /// reads absorption-to-0 as stopped.
+    /// </remarks>
+    private static bool DealsDamage(DamageRequest request, int remainingSV, List<AbsorptionRecord> absorptionSteps)
+    {
+      if (remainingSV > 0)
+        return true;
+      if (remainingSV < 0)
+        return false;
+
+      // remainingSV == 0
+      if (absorptionSteps.Count > 0)
+        return false;
+
+      bool armorAtLocation = request.ArmorPieces.Any(a => a.IsIntact && a.CoversLocation(request.HitLocation));
+      return !armorAtLocation;
     }
 
     /// <summary>
@@ -369,17 +395,13 @@ namespace GameMechanics.Combat
         sb.Append(step.Description).Append(". ");
       }
 
-      if (penetratingSV <= 0)
+      if (damageRoll == null)
       {
         sb.Append("All damage absorbed!");
       }
-      else if (damageRoll != null)
-      {
-        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
-      }
       else
       {
-        sb.Append($"Penetrating SV {penetratingSV}");
+        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
       }
 
       return sb.ToString();

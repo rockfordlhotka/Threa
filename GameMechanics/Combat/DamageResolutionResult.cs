@@ -88,9 +88,10 @@ namespace GameMechanics.Combat
     public int VitalityDamage => DamageRoll?.VitalityDamage ?? FinalDamage.VitalityDamage;
 
     /// <summary>
-    /// Whether all damage was absorbed (no penetration).
+    /// Whether all damage was absorbed (no damage roll). Note an unarmored
+    /// SV 0 hit still deals damage (SV 0 = 1d6÷3), so this is not simply PenetratingSV &lt;= 0.
     /// </summary>
-    public bool FullyAbsorbed => PenetratingSV <= 0;
+    public bool FullyAbsorbed => DamageRoll == null;
 
     /// <summary>
     /// Human-readable summary.
