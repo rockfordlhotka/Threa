@@ -107,7 +107,7 @@ public class PlayerDal : IPlayerDal
     {
         try
         {
-            var sql = "SELECT Id, Json FROM Players WHERE Email = @Email";
+            var sql = "SELECT Id, Json FROM Players WHERE Email = @Email COLLATE NOCASE";
             using var command = Connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Email", email);
@@ -131,7 +131,7 @@ public class PlayerDal : IPlayerDal
     {
         try
         {
-            var sql = "SELECT Id, Json FROM Players WHERE Email = @Email";
+            var sql = "SELECT Id, Json FROM Players WHERE Email = @Email COLLATE NOCASE";
             using var command = Connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Email", email);

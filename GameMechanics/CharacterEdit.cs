@@ -1088,6 +1088,9 @@ namespace GameMechanics
 
       // Capture the baseline skill levels for this new character
       CaptureOriginalSkillLevels();
+
+      // Nothing is stored yet, so the XP merge baseline is the initial bank
+      OriginalXPBanked = XPBanked;
     }
 
     private static readonly string[] mapIgnore =
@@ -1211,6 +1214,10 @@ namespace GameMechanics
       }
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
+
+      // The saved object keeps being edited by the UI; rebase the XP merge so the
+      // next save does not treat the initial XPBanked as a GM addition.
+      OriginalXPBanked = toSave.XPBanked;
     }
 
     [Update]
@@ -1247,8 +1254,28 @@ namespace GameMechanics
         effectPortal.UpdateChild(Effects, existing.Effects);
         attributePortal.UpdateChild(AttributeList, existing.AttributeList);
         skillPortal.UpdateChild(Skills, existing.Skills);
+        // A stored wallet that is still empty means this character's coins live in the
+        // legacy coin fields and Wallet was migrated from them at fetch time. Those
+        // migrated entries look unchanged, so UpdateChild writes only the edited ones;
+        // once the stored wallet is non-empty the legacy fields are never read again,
+        // so every migrated denomination must be written now or it is lost.
+        bool storedWalletEmpty = existing.Wallet.Count == 0;
         walletPortal.UpdateChild(Wallet, existing.Wallet);
+        if (storedWalletEmpty)
+        {
+          foreach (var entry in Wallet)
+          {
+            if (!existing.Wallet.Any(e => e.CurrencyCode == entry.CurrencyCode))
+              existing.Wallet.Add(new WalletEntry { CurrencyCode = entry.CurrencyCode, Amount = entry.Amount });
+          }
+        }
         await dal.SaveCharacterAsync(existing);
+
+        // The saved object keeps being edited by the UI (Save returns it), so rebase
+        // the XP merge on what was just written. Otherwise the next save re-applies
+        // this save's spending (or the GM delta) a second time.
+        XPBanked = existing.XPBanked;
+        OriginalXPBanked = existing.XPBanked;
       }
     }
 

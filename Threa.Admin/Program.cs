@@ -347,18 +347,33 @@ public class GrantCommand : AsyncCommand<RoleSettings>
             return 1;
         }
 
+        // Store the canonical spelling: role claims are case-sensitive, so "administrator"
+        // would not satisfy [Authorize(Roles = "Administrator")]. Validate() ensured it's known.
+        var role = Roles.Canonical(settings.Role)!;
+
         var currentRoles = ParseRoles(player.Roles);
-        if (currentRoles.Contains(settings.Role, StringComparer.OrdinalIgnoreCase))
+        if (currentRoles.Contains(role, StringComparer.OrdinalIgnoreCase))
         {
-            AnsiConsole.MarkupLine($"[yellow]User already has role:[/] {settings.Role}");
+            // Repair a role stored with the wrong casing by an earlier version
+            if (!currentRoles.Contains(role))
+            {
+                currentRoles = currentRoles
+                    .Select(r => r.Equals(role, StringComparison.OrdinalIgnoreCase) ? role : r)
+                    .ToList();
+                player.Roles = string.Join(",", currentRoles);
+                await _dal.SavePlayerAsync(player);
+                AnsiConsole.MarkupLine($"[green]Corrected role casing to[/] [blue]{role}[/] [green]for[/] {Markup.Escape(settings.Email)}");
+                return 0;
+            }
+            AnsiConsole.MarkupLine($"[yellow]User already has role:[/] {role}");
             return 0;
         }
 
-        currentRoles.Add(settings.Role);
+        currentRoles.Add(role);
         player.Roles = string.Join(",", currentRoles);
         await _dal.SavePlayerAsync(player);
 
-        AnsiConsole.MarkupLine($"[green]Granted role[/] [blue]{settings.Role}[/] [green]to[/] {Markup.Escape(settings.Email)}");
+        AnsiConsole.MarkupLine($"[green]Granted role[/] [blue]{role}[/] [green]to[/] {Markup.Escape(settings.Email)}");
         AnsiConsole.MarkupLine($"Current roles: {FormatRoles(player.Roles)}");
         return 0;
     }
@@ -370,10 +385,7 @@ public class GrantCommand : AsyncCommand<RoleSettings>
         return roles.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
     }
 
-    private static bool IsValidRole(string role) =>
-        role.Equals(Roles.Administrator, StringComparison.OrdinalIgnoreCase)
-        || role.Equals(Roles.GameMaster, StringComparison.OrdinalIgnoreCase)
-        || role.Equals(Roles.Player, StringComparison.OrdinalIgnoreCase);
+    private static bool IsValidRole(string role) => Roles.Canonical(role) != null;
 
     private static string FormatRoles(string roles)
     {
@@ -413,6 +425,10 @@ public class RevokeCommand : AsyncCommand<RoleSettings>
             AnsiConsole.MarkupLine($"[yellow]User does not have role:[/] {settings.Role}");
             return 0;
         }
+
+        if (roleToRemove.Equals(Roles.Administrator, StringComparison.OrdinalIgnoreCase)
+            && await LastAdminGuard.BlocksAsync(_dal, player, "revoke Administrator"))
+            return 1;
 
         currentRoles.Remove(roleToRemove);
         player.Roles = currentRoles.Count > 0 ? string.Join(",", currentRoles) : null;
@@ -497,6 +513,9 @@ public class DisableCommand : AsyncCommand<EmailSettings>
             return 0;
         }
 
+        if (await LastAdminGuard.BlocksAsync(_dal, player, "disable user"))
+            return 1;
+
         player.IsEnabled = false;
         await _dal.SavePlayerAsync(player);
 
@@ -524,6 +543,9 @@ public class DeleteCommand : AsyncCommand<EmailSettings>
             AnsiConsole.MarkupLine($"[red]User not found:[/] {Markup.Escape(settings.Email)}");
             return 1;
         }
+
+        if (await LastAdminGuard.BlocksAsync(_playerDal, player, "delete user"))
+            return 1;
 
         // Confirm deletion
         var confirm = AnsiConsole.Confirm($"[yellow]Delete user {Markup.Escape(settings.Email)} and all their data?[/]", false);
@@ -779,5 +801,25 @@ public class ExportSkillsCommand : AsyncCommand<FileSettings>
         AnsiConsole.MarkupLine($"  [grey]Valid attributes:[/] {SkillValidator.GetValidAttributesMessage()}");
 
         return 0;
+    }
+}
+
+/// <summary>
+/// Stops the CLI from removing the last enabled administrator (the web app's
+/// AdminUserEdit has the same rule), which would leave nobody able to manage users.
+/// </summary>
+internal static class LastAdminGuard
+{
+    public static async Task<bool> BlocksAsync(IPlayerDal dal, Threa.Dal.Dto.Player player, string action)
+    {
+        var isEnabledAdmin = player.IsEnabled
+            && (player.Roles ?? string.Empty)
+                .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Contains(Roles.Administrator, StringComparer.OrdinalIgnoreCase);
+        if (!isEnabledAdmin || await dal.CountEnabledAdminsAsync() > 1)
+            return false;
+
+        AnsiConsole.MarkupLine($"[red]Cannot {action}:[/] {Markup.Escape(player.Email)} is the last enabled administrator. Grant {Roles.Administrator} to another user first.");
+        return true;
     }
 }

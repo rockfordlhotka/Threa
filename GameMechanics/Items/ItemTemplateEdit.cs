@@ -500,46 +500,47 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ? EquipmentSlots
             : (EquipmentSlot != EquipmentSlot.None ? new List<EquipmentSlot> { EquipmentSlot } : new List<EquipmentSlot>());
 
-        var dto = new ItemTemplate
-        {
-            Id = Id,
-            Name = Name,
-            Description = Description,
-            ShortDescription = ShortDescription,
-            ItemType = ItemType,
-            WeaponType = WeaponType,
-            EquipmentSlots = new List<EquipmentSlot>(effectiveSlots),
-            OccupiesAllSlots = OccupiesAllSlots,
-            EquipmentSlot = effectiveSlots.Count > 0 ? effectiveSlots[0] : EquipmentSlot.None,
-            Weight = Weight,
-            Volume = Volume,
-            Value = Value,
-            IsStackable = IsStackable,
-            MaxStackSize = MaxStackSize,
-            HasDurability = HasDurability,
-            MaxDurability = MaxDurability,
-            Rarity = Rarity,
-            IsActive = IsActive,
-            IsVirtual = IsVirtual,
-            Tags = Tags,
-            RelatedSkill = RelatedSkill,
-            MinSkillLevel = MinSkillLevel,
-            DamageClass = DamageClass,
-            DamageType = DamageType,
-            SVModifier = SVModifier,
-            AVModifier = AVModifier,
-            DodgeModifier = DodgeModifier,
-            Range = Range,
-            ArmorAbsorption = ArmorAbsorption,
-            WeaponDamage = WeaponDamage,
-            CustomProperties = CustomProperties,
-            IsContainer = IsContainer,
-            ContainerMaxWeight = ContainerMaxWeight,
-            ContainerMaxVolume = ContainerMaxVolume,
-            ContainerAllowedTypes = ContainerAllowedTypes,
-            ContainerWeightReduction = ContainerWeightReduction,
-            Effects = Effects?.ToDtoList() ?? []
-        };
+        // Start from the stored template so fields this object does not expose
+        // (SkillBonuses, AttributeModifiers, MaxChipSlots) survive the save. The
+        // SQLite DAL replaces the whole JSON record, so a fresh DTO would wipe them.
+        var dto = await dal.GetTemplateAsync(Id);
+        dto.Id = Id;
+        dto.Name = Name;
+        dto.Description = Description;
+        dto.ShortDescription = ShortDescription;
+        dto.ItemType = ItemType;
+        dto.WeaponType = WeaponType;
+        dto.EquipmentSlots = new List<EquipmentSlot>(effectiveSlots);
+        dto.OccupiesAllSlots = OccupiesAllSlots;
+        dto.EquipmentSlot = effectiveSlots.Count > 0 ? effectiveSlots[0] : EquipmentSlot.None;
+        dto.Weight = Weight;
+        dto.Volume = Volume;
+        dto.Value = Value;
+        dto.IsStackable = IsStackable;
+        dto.MaxStackSize = MaxStackSize;
+        dto.HasDurability = HasDurability;
+        dto.MaxDurability = MaxDurability;
+        dto.Rarity = Rarity;
+        dto.IsActive = IsActive;
+        dto.IsVirtual = IsVirtual;
+        dto.Tags = Tags;
+        dto.RelatedSkill = RelatedSkill;
+        dto.MinSkillLevel = MinSkillLevel;
+        dto.DamageClass = DamageClass;
+        dto.DamageType = DamageType;
+        dto.SVModifier = SVModifier;
+        dto.AVModifier = AVModifier;
+        dto.DodgeModifier = DodgeModifier;
+        dto.Range = Range;
+        dto.ArmorAbsorption = ArmorAbsorption;
+        dto.WeaponDamage = WeaponDamage;
+        dto.CustomProperties = CustomProperties;
+        dto.IsContainer = IsContainer;
+        dto.ContainerMaxWeight = ContainerMaxWeight;
+        dto.ContainerMaxVolume = ContainerMaxVolume;
+        dto.ContainerAllowedTypes = ContainerAllowedTypes;
+        dto.ContainerWeightReduction = ContainerWeightReduction;
+        dto.Effects = Effects?.ToDtoList() ?? [];
 
         await dal.SaveTemplateAsync(dto);
     }

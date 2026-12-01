@@ -159,21 +159,15 @@ public class AdminUserEdit : BusinessBase<AdminUserEdit>
         if (IsPlayer) rolesList.Add(Roles.Player);
         var roles = rolesList.Count > 0 ? string.Join(",", rolesList) : null;
 
-        // Get existing player to preserve password if not changing
-        var existing = await dal.GetPlayerAsync(Id)
+        // Update the stored player in place: SavePlayerAsync replaces the whole record,
+        // so fields this editor doesn't show (password, recovery Q&A, contact email,
+        // Gravatar, lockout state) must come from the existing record.
+        var player = await dal.GetPlayerAsync(Id)
             ?? throw new InvalidOperationException($"Player {Id} not found");
-
-        var player = new Threa.Dal.Dto.Player
-        {
-            Id = Id,
-            Email = Email,
-            Name = Name,
-            Roles = roles,
-            IsEnabled = IsEnabled,
-            Salt = existing.Salt,
-            HashedPassword = existing.HashedPassword,
-            ImageUrl = existing.ImageUrl
-        };
+        player.Email = Email;
+        player.Name = Name;
+        player.Roles = roles;
+        player.IsEnabled = IsEnabled;
 
         // If new password is set, hash it
         if (!string.IsNullOrWhiteSpace(NewPassword))

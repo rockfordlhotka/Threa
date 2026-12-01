@@ -361,42 +361,43 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
     [Update]
     private async Task Save([Inject] ISkillDal dal)
     {
-        var dto = new Skill
-        {
-            Id = Id,
-            Name = Name,
-            Description = Description,
-            Category = Category,
-            IsSpecialized = IsSpecialized,
-            IsMagic = IsMagic,
-            IsTheology = IsTheology,
-            IsPsionic = IsPsionic,
-            Untrained = Untrained,
-            Trained = Trained,
-            PrimaryAttribute = PrimaryAttribute,
-            SecondaryAttribute = SecondaryAttribute,
-            TertiaryAttribute = TertiaryAttribute,
-            ActionType = ActionType,
-            TargetValueType = TargetValueType,
-            DefaultTV = DefaultTV,
-            OpposedSkillId = OpposedSkillId,
-            ResultTable = ResultTable,
-            AppliesPhysicalityBonus = AppliesPhysicalityBonus,
-            RequiresTarget = RequiresTarget,
-            RequiresLineOfSight = RequiresLineOfSight,
-            CanPumpWithFatigue = CanPumpWithFatigue,
-            CanPumpWithMana = CanPumpWithMana,
-            PumpDescription = PumpDescription,
-            IsFreeAction = IsFreeAction,
-            IsPassive = IsPassive,
-            ActionDescription = ActionDescription,
-            RequiresPreUseConcentration = RequiresPreUseConcentration,
-            PreUseConcentrationRounds = PreUseConcentrationRounds,
-            RequiresPostUseConcentration = RequiresPostUseConcentration,
-            PostUseConcentrationRounds = PostUseConcentrationRounds,
-            PostUseInterruptionPenaltyRounds = PostUseInterruptionPenaltyRounds,
-            SvBonus = SvBonus
-        };
+        // On update, start from the stored skill so fields this object does not expose
+        // (ImageUrl, CooldownType, CooldownSeconds, ManaRequirements) survive the save.
+        // The SQLite DAL replaces the whole JSON record, so a fresh DTO would wipe them.
+        var dto = (!IsNew ? await dal.GetSkillAsync(Id) : null) ?? new Skill();
+        dto.Id = Id;
+        dto.Name = Name;
+        dto.Description = Description;
+        dto.Category = Category;
+        dto.IsSpecialized = IsSpecialized;
+        dto.IsMagic = IsMagic;
+        dto.IsTheology = IsTheology;
+        dto.IsPsionic = IsPsionic;
+        dto.Untrained = Untrained;
+        dto.Trained = Trained;
+        dto.PrimaryAttribute = PrimaryAttribute;
+        dto.SecondaryAttribute = SecondaryAttribute;
+        dto.TertiaryAttribute = TertiaryAttribute;
+        dto.ActionType = ActionType;
+        dto.TargetValueType = TargetValueType;
+        dto.DefaultTV = DefaultTV;
+        dto.OpposedSkillId = OpposedSkillId;
+        dto.ResultTable = ResultTable;
+        dto.AppliesPhysicalityBonus = AppliesPhysicalityBonus;
+        dto.RequiresTarget = RequiresTarget;
+        dto.RequiresLineOfSight = RequiresLineOfSight;
+        dto.CanPumpWithFatigue = CanPumpWithFatigue;
+        dto.CanPumpWithMana = CanPumpWithMana;
+        dto.PumpDescription = PumpDescription;
+        dto.IsFreeAction = IsFreeAction;
+        dto.IsPassive = IsPassive;
+        dto.ActionDescription = ActionDescription;
+        dto.RequiresPreUseConcentration = RequiresPreUseConcentration;
+        dto.PreUseConcentrationRounds = PreUseConcentrationRounds;
+        dto.RequiresPostUseConcentration = RequiresPostUseConcentration;
+        dto.PostUseConcentrationRounds = PostUseConcentrationRounds;
+        dto.PostUseInterruptionPenaltyRounds = PostUseInterruptionPenaltyRounds;
+        dto.SvBonus = SvBonus;
 
         await dal.SaveSkillAsync(dto);
     }
