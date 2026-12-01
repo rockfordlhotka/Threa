@@ -202,6 +202,48 @@ public class EffectsTests : TestBase
     }
   }
 
+  /// <summary>
+  /// Spec 1d12 hit-location table (1 = Head with reroll 1-6 Head / 7-12 Torso; 2-6 Torso;
+  /// 7 Left Arm; 8 Right Arm; 9-10 Left Leg; 11-12 Right Leg), rolled as the equivalent d24.
+  /// </summary>
+  [TestMethod]
+  [DataRow(1, "Head")]
+  [DataRow(2, "Torso")]
+  [DataRow(12, "Torso")]
+  [DataRow(13, "LeftArm")]
+  [DataRow(14, "LeftArm")]
+  [DataRow(15, "RightArm")]
+  [DataRow(16, "RightArm")]
+  [DataRow(17, "LeftLeg")]
+  [DataRow(20, "LeftLeg")]
+  [DataRow(21, "RightLeg")]
+  [DataRow(24, "RightLeg")]
+  public void GetRandomLocation_D24Roll_FollowsHitLocationTable(int roll, string expectedLocation)
+  {
+    var dice = new DeterministicDiceRoller().QueueDiceRolls(roll);
+
+    Assert.AreEqual(expectedLocation, EffectList.GetRandomLocation(dice));
+  }
+
+  [TestMethod]
+  public void GetRandomLocation_ManyRolls_MatchesSpecDistribution()
+  {
+    // Expected: Head 1/24, Torso 11/24, each arm 2/24, each leg 4/24
+    var dice = new RandomDiceRoller(12345);
+    const int rolls = 24000;
+    var counts = Enumerable.Range(0, rolls)
+      .Select(_ => EffectList.GetRandomLocation(dice))
+      .GroupBy(l => l)
+      .ToDictionary(g => g.Key, g => g.Count());
+
+    Assert.AreEqual(1000, counts["Head"], 200);
+    Assert.AreEqual(11000, counts["Torso"], 400);
+    Assert.AreEqual(2000, counts["LeftArm"], 250);
+    Assert.AreEqual(2000, counts["RightArm"], 250);
+    Assert.AreEqual(4000, counts["LeftLeg"], 300);
+    Assert.AreEqual(4000, counts["RightLeg"], 300);
+  }
+
   #endregion
 
   #region WoundBehavior Tests

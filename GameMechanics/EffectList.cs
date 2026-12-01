@@ -490,35 +490,19 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   /// <returns>The body location name.</returns>
   public static string GetRandomLocation()
   {
-    var location = Dice.Roll(1, 12);
-    if (location == 12)
-    {
-      location = Dice.Roll(1, 12);
-      if (location == 12)
-        return "Head";
-      else
-        return GetRandomLocation();
-    }
-    else if (location > 9)
-    {
-      return "RightLeg";
-    }
-    else if (location > 7)
-    {
-      return "LeftLeg";
-    }
-    else if (location > 5)
-    {
-      return "RightArm";
-    }
-    else if (location > 3)
-    {
-      return "LeftArm";
-    }
-    else
-    {
-      return "Torso";
-    }
+    return GetRandomLocation(new RandomDiceRoller());
+  }
+
+  /// <summary>
+  /// Rolls a body location for wound placement using the spec's 1d12 hit-location
+  /// table (1 = Head, rerolled 1-6 Head / 7-12 Torso; 2-6 Torso; 7 Left Arm;
+  /// 8 Right Arm; 9-10 Left Leg; 11-12 Right Leg), via <see cref="Combat.HitLocationCalculator"/>.
+  /// </summary>
+  /// <param name="diceRoller">Dice roller to use.</param>
+  /// <returns>The body location name (matches <see cref="Combat.HitLocation"/> names).</returns>
+  public static string GetRandomLocation(IDiceRoller diceRoller)
+  {
+    return new Combat.HitLocationCalculator(diceRoller).DetermineHitLocation().ToString();
   }
 
   #endregion
