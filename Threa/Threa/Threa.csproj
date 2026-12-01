@@ -12,9 +12,13 @@
 
   <!-- Read build number from file and set version properties -->
   <Target Name="SetVersionFromBuildNumber" BeforeTargets="BeforeBuild;GenerateNuspec">
-    <ReadLinesFromFile File="$(MSBuildProjectDirectory)\BuildNumber.txt">
+    <ReadLinesFromFile File="$(MSBuildProjectDirectory)\BuildNumber.txt" Condition="Exists('$(MSBuildProjectDirectory)\BuildNumber.txt')">
       <Output TaskParameter="Lines" PropertyName="BuildNumber" />
     </ReadLinesFromFile>
+    <!-- BuildNumber.txt is gitignored, so a fresh clone has none: start at 0 -->
+    <PropertyGroup>
+      <BuildNumber Condition="'$(BuildNumber)' == ''">0</BuildNumber>
+    </PropertyGroup>
     <CreateProperty Value="$(MajorVersion).$(MinorVersion).$(BuildNumber)">
       <Output TaskParameter="Value" PropertyName="Version" />
     </CreateProperty>
@@ -29,10 +33,11 @@
 
   <!-- Increment build number after successful build -->
   <Target Name="IncrementBuildNumber" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
-    <ReadLinesFromFile File="$(MSBuildProjectDirectory)\BuildNumber.txt">
+    <ReadLinesFromFile File="$(MSBuildProjectDirectory)\BuildNumber.txt" Condition="Exists('$(MSBuildProjectDirectory)\BuildNumber.txt')">
       <Output TaskParameter="Lines" PropertyName="CurrentBuildNumber" />
     </ReadLinesFromFile>
     <PropertyGroup>
+      <CurrentBuildNumber Condition="'$(CurrentBuildNumber)' == ''">0</CurrentBuildNumber>
       <NextBuildNumber>$([MSBuild]::Add($(CurrentBuildNumber), 1))</NextBuildNumber>
     </PropertyGroup>
     <WriteLinesToFile File="$(MSBuildProjectDirectory)\BuildNumber.txt" Lines="$(NextBuildNumber)" Overwrite="true" />
