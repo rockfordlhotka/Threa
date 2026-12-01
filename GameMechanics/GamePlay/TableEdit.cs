@@ -196,14 +196,19 @@ public class TableEdit : BusinessBase<TableEdit>
     }
 
     /// <summary>
-    /// Enters combat mode.
+    /// Enters combat mode. The round counter restarts at 1; the game clock
+    /// (<see cref="CurrentTimeSeconds"/>) doesn't move.
     /// </summary>
     public void EnterCombat()
     {
         if (Status == TableStatus.Active && !IsInCombat)
         {
+            // CurrentTimeSeconds counts rounds from StartTimeSeconds, so restarting the
+            // round counter alone would turn the clock back by the rounds already played.
+            long now = CurrentTimeSeconds;
             IsInCombat = true;
             CurrentRound = 1;
+            StartTimeSeconds = now - 3L;
             CombatStartedAt = DateTime.UtcNow;
         }
     }

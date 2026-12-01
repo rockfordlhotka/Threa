@@ -60,6 +60,10 @@ public static class ServiceCollectionExtensions
         // Register time advancement service for server-side time processing
         services.AddScoped<TimeAdvancementService>();
 
+        // GM time control (combat, rounds, clock) for the GM page and headless callers
+        // (needs an ITimeEventPublisher and IActivityLogService, e.g. from AddInMemoryMessaging)
+        services.AddScoped<TableTimeService>();
+
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
 

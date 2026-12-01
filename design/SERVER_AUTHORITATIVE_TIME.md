@@ -1,5 +1,10 @@
 # Server-Authoritative Time Processing
 
+> **Status: implemented.** `TimeAdvancementService` processes every character at the table, and
+> `TableTimeService` owns the GM's time controls (combat, rounds, clock) for the GM page and
+> headless callers. See "The Table Clock" in [TIME_SYSTEM.md](TIME_SYSTEM.md). The rest of this
+> document is the original proposal; its code samples are not the current code.
+
 ## Overview
 
 Currently, when the GM advances time (rounds, minutes, hours, etc.), the time events are published to player clients, and each player's browser processes `EndOfRound` effects for their own character. This creates issues:

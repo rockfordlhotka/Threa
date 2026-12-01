@@ -291,6 +291,10 @@ public class TimeAdvancementService
     {
         if (characterIds.Count == 0) return;
 
+        // Headless callers have no page that connected the publisher
+        if (!_timeEventPublisher.IsConnected)
+            await _timeEventPublisher.ConnectAsync();
+
         await _timeEventPublisher.PublishCharactersUpdatedAsync(new CharactersUpdatedMessage
         {
             TableId = tableId,

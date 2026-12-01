@@ -35,7 +35,7 @@
 @inject IDataPortal<GameMechanics.NpcTemplateList> templateListPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject DialogService DialogService
-@inject TimeAdvancementService TimeAdvancementService
+@inject GameMechanics.Time.TableTimeService TableTimeService
 @inject IGameTimeFormatService TimeFormat
 @inject ITargetingInteractionManager TargetingManager
 @inject GameMechanics.Combat.CombatService CombatService
@@ -785,6 +785,7 @@ else
 
         TimeEventSubscriber.TimeEventReceived += OnTimeEventReceived;
         TimeEventSubscriber.TimeSkipReceived += OnTimeSkipReceived;
+        TimeEventSubscriber.CombatStateReceived += OnCombatStateReceived;
         TimeEventSubscriber.CharacterUpdateReceived += OnCharacterUpdateReceived;
         TimeEventSubscriber.JoinRequestReceived += OnJoinRequestReceived;
         TimeEventSubscriber.TargetingRequestReceived += OnTargetingRequestReceived;
@@ -848,6 +849,26 @@ else
             catch (Exception ex)
             {
                 Console.WriteLine($"[GmTable] OnTimeSkipReceived error: {ex.Message}");
+            }
+        });
+    }
+
+    private void OnCombatStateReceived(object? sender, CombatStateMessage e)
+    {
+        // Combat can start or end from another caller (e.g. headless round control)
+        if (_disposed || table == null || e.CampaignId != table.Id.ToString())
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                table = await tablePortal.FetchAsync(table.Id);
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GmTable] OnCombatStateReceived error: {ex.Message}");
             }
         });
     }
@@ -948,6 +969,7 @@ else
 
         TimeEventSubscriber.TimeEventReceived -= OnTimeEventReceived;
         TimeEventSubscriber.TimeSkipReceived -= OnTimeSkipReceived;
+        TimeEventSubscriber.CombatStateReceived -= OnCombatStateReceived;
         TimeEventSubscriber.CharacterUpdateReceived -= OnCharacterUpdateReceived;
         TimeEventSubscriber.JoinRequestReceived -= OnJoinRequestReceived;
         TimeEventSubscriber.TargetingRequestReceived -= OnTargetingRequestReceived;
@@ -1099,116 +1121,32 @@ else
         AddLogEntry("Session ended", ActivityCategory.Session);
     }
 
-    private async Task AdvanceRound()
+    // Combat, rounds and the clock go through TableTimeService, which saves the table,
+    // processes the characters, writes the activity log and notifies player pages.
+    private Task AdvanceRound() => RunTimeControlAsync(() => TableTimeService.AdvanceRoundsAsync(TableId));
+
+    private Task EnterCombat() => RunTimeControlAsync(() => TableTimeService.StartCombatAsync(TableId));
+
+    private Task ExitCombat() => RunTimeControlAsync(() => TableTimeService.EndCombatAsync(TableId));
+
+    private Task AdvanceTime(int seconds) => RunTimeControlAsync(() => TableTimeService.AdvanceTimeAsync(TableId, seconds));
+
+    private async Task RunTimeControlAsync(Func<Task<GameMechanics.Time.TableTimeResult>> call)
     {
         if (table == null) return;
-        table.AdvanceRound();
-        await SaveTable();
-        AddLogEntry($"Advanced to round {table.CurrentRound}", ActivityCategory.Time);
-
-        // Process time advancement for all characters at the table
-        // The TimeAdvancementService handles:
-        // 1. Loading all characters attached to the table
-        // 2. Processing end-of-round effects on each character
-        // 3. Saving each character
-        // 4. Publishing a notification so player clients can refresh their displays
-        var result = await TimeAdvancementService.AdvanceRoundsAsync(
-            table.Id, 
-            roundCount: 1, 
-            currentTableTimeSeconds: table.CurrentTimeSeconds);
-
-        if (!result.Success)
+        try
         {
-            foreach (var error in result.Errors)
-            {
-                AddLogEntry($"Error: {error}", ActivityCategory.General);
-            }
+            var result = await call();
+            table = result.Table;
+            if (result.Error != null)
+                errorMessage = result.Error;
+            if (result.Advancement != null)
+                await RefreshCharacterListAsync();
         }
-
-        // Refresh character list to show updated state
-        await RefreshCharacterListAsync();
-        StateHasChanged();
-    }
-
-    private async Task EnterCombat()
-    {
-        if (table == null) return;
-        table.EnterCombat();
-        await SaveTable();
-        AddLogEntry("Combat started!", ActivityCategory.Combat);
-
-        // Publish combat state change
-        await TimeEventPublisher.PublishCombatStateAsync(new CombatStateMessage
+        catch (Exception ex)
         {
-            EnteringCombat = true,
-            CampaignId = table.Id.ToString(),
-            SourceId = "GM",
-            EncounterName = "Combat"
-        });
-    }
-
-    private async Task ExitCombat()
-    {
-        if (table == null) return;
-        table.ExitCombat();
-        await SaveTable();
-        AddLogEntry("Combat ended", ActivityCategory.Combat);
-
-        // Publish combat state change
-        await TimeEventPublisher.PublishCombatStateAsync(new CombatStateMessage
-        {
-            EnteringCombat = false,
-            CampaignId = table.Id.ToString(),
-            SourceId = "GM"
-        });
-    }
-
-    private async Task AdvanceTime(int seconds)
-    {
-        if (table == null) return;
-
-        // Capture time BEFORE advancing so ProcessTimeSkipAsync can sync lagging characters
-        // to the pre-advance time, then advance by the correct amount (not double-advance).
-        var preAdvanceTableTime = table.CurrentTimeSeconds;
-
-        table.AdvanceTime(seconds);
-        await SaveTable();
-
-        // Determine the appropriate event type and format for logging
-        var (timeEventType, timeDescription, count) = seconds switch
-        {
-            60 => (GameMechanics.Time.TimeEventType.EndOfMinute, "1 minute", 1),
-            600 => (GameMechanics.Time.TimeEventType.EndOfTurn, "1 turn (10 minutes)", 1),
-            3600 => (GameMechanics.Time.TimeEventType.EndOfHour, "1 hour", 1),
-            86400 => (GameMechanics.Time.TimeEventType.EndOfDay, "1 day", 1),
-            604800 => (GameMechanics.Time.TimeEventType.EndOfWeek, "1 week", 1),
-            _ => (GameMechanics.Time.TimeEventType.EndOfMinute, $"{seconds} seconds", seconds / 60)
-        };
-
-        AddLogEntry($"Advanced time by {timeDescription}", ActivityCategory.Time);
-
-        // Process time advancement for all characters at the table
-        // The TimeAdvancementService handles:
-        // 1. Loading all characters attached to the table
-        // 2. Processing time skip effects on each character (recovery, effect expiration)
-        // 3. Saving each character
-        // 4. Publishing a notification so player clients can refresh their displays
-        var result = await TimeAdvancementService.ProcessTimeSkipAsync(
-            table.Id,
-            timeEventType,
-            count,
-            currentTableTimeSeconds: preAdvanceTableTime);
-
-        if (!result.Success)
-        {
-            foreach (var error in result.Errors)
-            {
-                AddLogEntry($"Error: {error}", ActivityCategory.General);
-            }
+            errorMessage = $"Failed to save: {ex.Message}";
         }
-
-        // Refresh character list to show updated state
-        await RefreshCharacterListAsync();
         StateHasChanged();
     }
 
@@ -1250,55 +1188,13 @@ else
         await SaveTable();
     }
 
-    private async Task HandleLobbyTimeSet(long epochSeconds)
-    {
-        if (table == null) return;
-        table.StartTimeSeconds = epochSeconds;
-        await SaveTable();
-    }
+    private Task HandleLobbyTimeSet(long epochSeconds) =>
+        RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
 
     private async Task HandleActiveTimeSet(long epochSeconds)
     {
-        if (table == null) return;
-
-        var oldTime = table.CurrentTimeSeconds;
-        var delta = epochSeconds - oldTime;
-
-        table.SetTime(epochSeconds);
-        await SaveTable();
-
         showSetTimeModal = false;
-
-        var timeDisplay = TimeFormat.FormatFull(table.CurrentTimeSeconds);
-        AddLogEntry($"Game time set to {timeDisplay}", ActivityCategory.Time);
-
-        // If time moved forward, process time skip effects
-        if (delta > 0)
-        {
-            var (timeEventType, _, count) = delta switch
-            {
-                <= 60 => (GameMechanics.Time.TimeEventType.EndOfMinute, "minutes", 1),
-                <= 600 => (GameMechanics.Time.TimeEventType.EndOfTurn, "turns", (int)(delta / 600)),
-                <= 3600 => (GameMechanics.Time.TimeEventType.EndOfHour, "hours", (int)(delta / 3600)),
-                <= 86400 => (GameMechanics.Time.TimeEventType.EndOfDay, "days", (int)(delta / 86400)),
-                _ => (GameMechanics.Time.TimeEventType.EndOfWeek, "weeks", (int)(delta / 604800))
-            };
-
-            var result = await TimeAdvancementService.ProcessTimeSkipAsync(
-                table.Id,
-                timeEventType,
-                Math.Max(count, 1),
-                currentTableTimeSeconds: oldTime);
-
-            if (!result.Success)
-            {
-                foreach (var error in result.Errors)
-                    AddLogEntry($"Error: {error}", ActivityCategory.General);
-            }
-        }
-
-        await RefreshCharacterListAsync();
-        StateHasChanged();
+        await RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
     }
 
     private void SelectCharacter(GameMechanics.GamePlay.TableCharacterInfo character)

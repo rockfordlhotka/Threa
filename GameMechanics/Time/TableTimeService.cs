@@ -1,0 +1,363 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Time;
+
+/// <summary>
+/// What a <see cref="TableTimeService"/> call did.
+/// </summary>
+public sealed class TableTimeResult
+{
+    /// <summary>The table as saved (or as fetched, when nothing changed).</summary>
+    public required TableEdit Table { get; init; }
+
+    /// <summary>Whether the table changed. False when the table's state doesn't allow the
+    /// operation (see <see cref="Error"/>) or it was already in the requested state.</summary>
+    public bool Changed { get; init; }
+
+    /// <summary>Why nothing changed, when the table's state doesn't allow the operation.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>Activity log lines published for this call.</summary>
+    public IReadOnlyList<string> Log { get; init; } = [];
+
+    /// <summary>Processing of the table's characters, when time moved forward.</summary>
+    public TimeAdvancementResult? Advancement { get; init; }
+
+    /// <summary>The result of <see cref="TableTimeService.GetSkipUnits"/> for the time that
+    /// passed, when time moved forward by a time skip.</summary>
+    public TimeSkip? Skip { get; init; }
+}
+
+/// <summary>
+/// A time skip in the units <see cref="CharacterEdit.ProcessTimeSkip"/> takes.
+/// </summary>
+/// <param name="Unit">EndOfRound, or a time skip unit (minute and up).</param>
+/// <param name="Count">How many units.</param>
+public readonly record struct TimeSkip(TimeEventType Unit, int Count)
+{
+    /// <summary>Seconds per unit (a round is 3 seconds).</summary>
+    public static long SecondsPer(TimeEventType unit) => unit switch
+    {
+        TimeEventType.EndOfRound => 3,
+        TimeEventType.EndOfMinute => 60,
+        TimeEventType.EndOfTurn => 600,
+        TimeEventType.EndOfHour => 3600,
+        TimeEventType.EndOfDay => 86400,
+        TimeEventType.EndOfWeek => 604800,
+        _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, null)
+    };
+
+    /// <summary>Total seconds the skip covers.</summary>
+    public long Seconds => SecondsPer(Unit) * Count;
+
+    /// <summary>E.g. "1 round", "2 hours", "1 turn (10 minutes)".</summary>
+    public string Description => Unit switch
+    {
+        TimeEventType.EndOfRound => Plural(Count, "round"),
+        TimeEventType.EndOfMinute => Plural(Count, "minute"),
+        TimeEventType.EndOfTurn => $"{Plural(Count, "turn")} ({Count * 10} minutes)",
+        TimeEventType.EndOfHour => Plural(Count, "hour"),
+        TimeEventType.EndOfDay => Plural(Count, "day"),
+        TimeEventType.EndOfWeek => Plural(Count, "week"),
+        _ => $"{Count} × {Unit}"
+    };
+
+    private static string Plural(int count, string unit) => $"{count} {unit}{(count == 1 ? "" : "s")}";
+}
+
+/// <summary>
+/// The GM's control of a table's time, independent of any UI: entering and leaving combat,
+/// advancing rounds, advancing or setting the game clock. Each call loads the table, changes
+/// it, saves it, processes the table's characters for the time that passed
+/// (<see cref="TimeAdvancementService"/>), writes the activity log and notifies GM and player
+/// pages, so a headless caller (tests, an agent) has the same effect as the GM's buttons.
+/// </summary>
+/// <remarks>
+/// The table clock is <see cref="TableEdit.CurrentTimeSeconds"/>. Characters are processed from
+/// the clock as it was <em>before</em> the change, because processing moves each character's
+/// own clock forward by the time that passed; afterwards the two clocks agree.
+/// </remarks>
+public class TableTimeService
+{
+    private readonly IDataPortal<TableEdit> _tablePortal;
+    private readonly TimeAdvancementService _timeAdvancement;
+    private readonly ITimeEventPublisher _publisher;
+    private readonly IActivityLogService _activityLog;
+    private readonly IGameTimeFormatService _timeFormat;
+
+    public TableTimeService(
+        IDataPortal<TableEdit> tablePortal,
+        TimeAdvancementService timeAdvancement,
+        ITimeEventPublisher publisher,
+        IActivityLogService activityLog,
+        IGameTimeFormatService timeFormat)
+    {
+        _tablePortal = tablePortal;
+        _timeAdvancement = timeAdvancement;
+        _publisher = publisher;
+        _activityLog = activityLog;
+        _timeFormat = timeFormat;
+    }
+
+    /// <summary>Name the GM's actions are logged under.</summary>
+    public const string GmSource = "GM";
+
+    #region Combat
+
+    /// <summary>
+    /// Enters combat: the round counter restarts at 1 without moving the game clock.
+    /// Only an active (not lobby, paused or ended) table can enter combat.
+    /// </summary>
+    /// <param name="source">Who the activity log credits (default "GM").</param>
+    public async Task<TableTimeResult> StartCombatAsync(Guid tableId, string source = GmSource)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (table.Status != TableStatus.Active)
+            return NotActive(table, "start combat");
+        if (table.IsInCombat)
+            return new TableTimeResult { Table = table, Error = "The table is already in combat." };
+
+        table.EnterCombat();
+        table = await _tablePortal.UpdateAsync(table);
+
+        var log = Log(tableId, "Combat started!", source, ActivityCategory.Combat);
+        await EnsureConnectedAsync();
+        await _publisher.PublishCombatStateAsync(new CombatStateMessage
+        {
+            EnteringCombat = true,
+            CampaignId = tableId.ToString(),
+            SourceId = source,
+            EncounterName = "Combat"
+        });
+
+        return new TableTimeResult { Table = table, Changed = true, Log = [log] };
+    }
+
+    /// <summary>
+    /// Leaves combat. The round counter and the clock stay where they are.
+    /// </summary>
+    /// <param name="source">Who the activity log credits (default "GM").</param>
+    public async Task<TableTimeResult> EndCombatAsync(Guid tableId, string source = GmSource)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (!table.IsInCombat)
+            return new TableTimeResult { Table = table, Error = "The table is not in combat." };
+
+        table.ExitCombat();
+        table = await _tablePortal.UpdateAsync(table);
+
+        var log = Log(tableId, "Combat ended", source, ActivityCategory.Combat);
+        await EnsureConnectedAsync();
+        await _publisher.PublishCombatStateAsync(new CombatStateMessage
+        {
+            EnteringCombat = false,
+            CampaignId = tableId.ToString(),
+            SourceId = source
+        });
+
+        return new TableTimeResult { Table = table, Changed = true, Log = [log] };
+    }
+
+    #endregion
+
+    #region Rounds and time
+
+    /// <summary>
+    /// Advances the table by whole rounds (3 seconds each) and runs end-of-round processing
+    /// (AP recovery, pending damage/healing, effects, concentration) on every character at the
+    /// table, once per round. Only an active table can advance.
+    /// </summary>
+    /// <param name="count">Rounds to advance (at least 1).</param>
+    /// <param name="source">Who the activity log credits (default "GM").</param>
+    public async Task<TableTimeResult> AdvanceRoundsAsync(Guid tableId, int count = 1, string source = GmSource)
+    {
+        if (count < 1)
+            throw new ArgumentOutOfRangeException(nameof(count), count, "Advance at least one round.");
+
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (table.Status != TableStatus.Active)
+            return NotActive(table, "advance rounds");
+
+        long before = table.CurrentTimeSeconds;
+        table.AdvanceRounds(count);
+        table = await _tablePortal.UpdateAsync(table);
+
+        var log = new List<string>
+        {
+            Log(tableId, count == 1
+                ? $"Advanced to round {table.CurrentRound}"
+                : $"Advanced {count} rounds to round {table.CurrentRound}", source, ActivityCategory.Time)
+        };
+
+        var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
+        log.AddRange(LogErrors(tableId, advancement, source));
+
+        await EnsureConnectedAsync();
+
+        await _publisher.PublishTimeEventAsync(new TimeEventMessage
+        {
+            EventType = TimeEventType.EndOfRound,
+            Count = count,
+            CampaignId = tableId.ToString(),
+            SourceId = source
+        });
+
+        return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement };
+    }
+
+    /// <summary>
+    /// Moves the game clock forward by <paramref name="seconds"/> (outside combat: +1 minute,
+    /// +1 hour, ...) and processes the time that passed on every character at the table.
+    /// Only an active table can advance.
+    /// </summary>
+    /// <param name="source">Who the activity log credits (default "GM").</param>
+    public async Task<TableTimeResult> AdvanceTimeAsync(Guid tableId, int seconds, string source = GmSource)
+    {
+        if (seconds < 1)
+            throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "Advance by at least one second.");
+
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (table.Status != TableStatus.Active)
+            return NotActive(table, "advance time");
+
+        long before = table.CurrentTimeSeconds;
+        table.AdvanceTime(seconds);
+        table = await _tablePortal.UpdateAsync(table);
+
+        var skip = GetSkipUnits(seconds);
+        var log = new List<string>
+        {
+            Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time)
+        };
+        var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
+        log.AddRange(LogErrors(tableId, advancement, source));
+
+        return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
+    }
+
+    /// <summary>
+    /// Sets the game clock. In the lobby this sets the session's start time. On an active
+    /// table, moving the clock forward processes the time that passed on every character at
+    /// the table; moving it back processes nothing (characters keep their own clocks).
+    /// </summary>
+    /// <param name="epochSeconds">The new game time.</param>
+    /// <param name="source">Who the activity log credits (default "GM").</param>
+    public async Task<TableTimeResult> SetTimeAsync(Guid tableId, long epochSeconds, string source = GmSource)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+
+        if (table.Status == TableStatus.Lobby)
+        {
+            table.SetTime(epochSeconds);
+            table = await _tablePortal.UpdateAsync(table);
+            return new TableTimeResult { Table = table, Changed = true };
+        }
+        if (table.Status != TableStatus.Active)
+            return NotActive(table, "set the time");
+
+        long before = table.CurrentTimeSeconds;
+        table.SetTime(epochSeconds);
+        table = await _tablePortal.UpdateAsync(table);
+
+        var log = new List<string>
+        {
+            Log(tableId, $"Game time set to {_timeFormat.FormatFull(table.CurrentTimeSeconds)}", source, ActivityCategory.Time)
+        };
+
+        long delta = epochSeconds - before;
+        if (delta <= 0)
+            return new TableTimeResult { Table = table, Changed = true, Log = log };
+
+        var skip = GetSkipUnits(delta);
+        var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
+        log.AddRange(LogErrors(tableId, advancement, source));
+
+        return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
+    }
+
+    /// <summary>
+    /// The time skip that processes <paramref name="seconds"/> on the characters: the largest
+    /// unit that divides it evenly, else whole minutes (under a minute: whole rounds). Seconds
+    /// left over aren't processed; characters' clocks catch up to the table's on the next
+    /// advance. Null when not even a round passed.
+    /// </summary>
+    public static TimeSkip? GetSkipUnits(long seconds)
+    {
+        if (seconds < 3)
+            return null;
+        if (seconds < 60)
+            return new TimeSkip(TimeEventType.EndOfRound, (int)(seconds / 3));
+
+        TimeEventType[] units =
+        [
+            TimeEventType.EndOfWeek, TimeEventType.EndOfDay, TimeEventType.EndOfHour,
+            TimeEventType.EndOfTurn, TimeEventType.EndOfMinute
+        ];
+        var unit = units.First(u => seconds % TimeSkip.SecondsPer(u) == 0 || u == TimeEventType.EndOfMinute);
+        return new TimeSkip(unit, (int)(seconds / TimeSkip.SecondsPer(unit)));
+    }
+
+    private async Task<TimeAdvancementResult?> ProcessCharactersAsync(
+        Guid tableId, TimeSkip? skip, long tableTimeBefore, string source)
+    {
+        if (skip is not { } s)
+            return null;
+
+        if (s.Unit == TimeEventType.EndOfRound)
+        {
+            var rounds = await _timeAdvancement.AdvanceRoundsAsync(tableId, s.Count, tableTimeBefore);
+            await PublishTimeSkipAsync(tableId, s, source);
+            return rounds;
+        }
+
+        var result = await _timeAdvancement.ProcessTimeSkipAsync(tableId, s.Unit, s.Count, tableTimeBefore);
+        await PublishTimeSkipAsync(tableId, s, source);
+        return result;
+    }
+
+    private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)
+    {
+        await EnsureConnectedAsync();
+        await _publisher.PublishTimeSkipAsync(new TimeSkipMessage
+        {
+            SkipUnit = skip.Unit,
+            Count = skip.Count,
+            CampaignId = tableId.ToString(),
+            SourceId = source
+        });
+    }
+
+    // Headless callers have no page that connected the publisher
+    private async Task EnsureConnectedAsync()
+    {
+        if (!_publisher.IsConnected)
+            await _publisher.ConnectAsync();
+    }
+
+    private static string DescribeSeconds(int seconds, TimeSkip? skip) =>
+        skip is { } s && s.Seconds == seconds ? s.Description : $"{seconds} seconds";
+
+    #endregion
+
+    private static TableTimeResult NotActive(TableEdit table, string action) => new()
+    {
+        Table = table,
+        Error = $"Can't {action}: the table is {table.StatusDisplay.ToLowerInvariant()}, not active."
+    };
+
+    private string Log(Guid tableId, string message, string source, ActivityCategory category)
+    {
+        _activityLog.Publish(tableId, message, source, category);
+        return message;
+    }
+
+    private IEnumerable<string> LogErrors(Guid tableId, TimeAdvancementResult? advancement, string source) =>
+        advancement?.Errors.Select(e => Log(tableId, $"Error: {e}", source, ActivityCategory.General)).ToList() ?? [];
+}
