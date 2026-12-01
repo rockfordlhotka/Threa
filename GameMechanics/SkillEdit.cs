@@ -399,7 +399,8 @@ namespace GameMechanics
         var character = (CharacterEdit)((IParent)Parent).Parent;
 
         // Apply chip override: if chip provides higher skill level than native, use the difference
-        var chipBonus = character.GetChipSkillLevelBonus(Name, Bonus);
+        // (compare levels, not Bonus = level - 5)
+        var chipBonus = character.GetChipSkillLevelBonus(Name, Level);
         var baseAS = Bonus + chipBonus + GetAttributeBase(character, PrimaryAttribute);
 
         // Apply ability score modifiers from active effects (wounds, debuffs, etc.)

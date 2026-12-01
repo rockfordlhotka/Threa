@@ -269,7 +269,7 @@
                             @foreach (var granted in (Character?.GetChipGrantedSkills() ?? Enumerable.Empty<GameMechanics.Items.GrantedSkillInfo>())
                                 .Where(g => !(Character?.Skills?.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)) ?? false)))
                             {
-                                var chipAS = GameMechanics.SkillEdit.GetAttributeBase(Character!, granted.PrimaryAttribute) + granted.SkillLevel;
+                                var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
                                 var chipCtx = new GameMechanics.SkillCheckContext(granted.SkillName, granted.PrimaryAttribute, chipAS, IsChipSkill: true);
                                 <button class="btn combat-tile combat-tile-skills @(!CanAct() ? "combat-tile-dimmed" : "")"
                                         @onclick="() => StartSkillCheckWithSkill(chipCtx)"

@@ -65,7 +65,7 @@
                         var trainedCost = skill.Level < 10 ? GetXPCostToNextLevel(skill, trained: true) : 0;
                         var untrainedCost = skill.Level < 10 ? GetXPCostToNextLevel(skill, trained: false) : 0;
                         var isNewSkill = IsNewSkill(skill);
-                        var chipBonus = Character!.GetChipSkillLevelBonus(skill.Name, skill.Bonus);
+                        var chipBonus = Character!.GetChipSkillLevelBonus(skill.Name, skill.Level);
                         <tr title="@skillDescription">
                             <td>@skill.Name</td>
                             <td>@skill.PrimaryAttribute</td>
@@ -156,7 +156,7 @@
                 <tbody>
                     @foreach (var granted in chipOnlySkills.OrderBy(g => g.SkillName))
                     {
-                        var chipAS = GameMechanics.SkillEdit.GetAttributeBase(Character!, granted.PrimaryAttribute) + granted.SkillLevel;
+                        var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
                         <tr>
                             <td>@granted.SkillName</td>
                             <td><span class="badge bg-info">@granted.ChipName</span></td>

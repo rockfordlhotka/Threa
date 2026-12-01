@@ -52,12 +52,25 @@ public static class SkillLookup
     }
 
     /// <summary>
-    /// AS of a skill at level 0: attribute + 0 - 5, with the levels a skill chip grants and
-    /// effect modifiers applied as for a learned skill.
+    /// AS of a skill the character hasn't learned: level 0 (attribute + 0 - 5), or the
+    /// level of a loaded skill chip that grants it, with effect modifiers.
     /// </summary>
-    public static int GetUntrainedAbilityScore(CharacterEdit character, string skillName, string primaryAttribute)
+    public static int GetUntrainedAbilityScore(CharacterEdit character, string skillName, string primaryAttribute) =>
+        GetAbilityScore(character, skillName, primaryAttribute, character.GetChipSkillLevelBonus(skillName, 0));
+
+    /// <summary>
+    /// AS of a skill granted only by a skill chip (the character hasn't learned it):
+    /// attribute + chip level - 5, with effect modifiers (IMPLANTS_SYSTEM.md).
+    /// </summary>
+    public static int GetChipSkillAbilityScore(CharacterEdit character, Items.GrantedSkillInfo granted) =>
+        GetAbilityScore(character, granted.SkillName, granted.PrimaryAttribute, granted.SkillLevel);
+
+    /// <summary>
+    /// AS = attribute + level - 5 + effect modifiers, as <see cref="SkillEdit.AbilityScore"/>
+    /// computes it for a learned skill.
+    /// </summary>
+    public static int GetAbilityScore(CharacterEdit character, string skillName, string primaryAttribute, int level)
     {
-        int level = character.GetChipSkillLevelBonus(skillName, 0);
         int baseAS = level - 5 + SkillEdit.GetAttributeBase(character, primaryAttribute);
         return baseAS + character.Effects.GetAbilityScoreModifier(skillName, primaryAttribute, baseAS);
     }

@@ -83,7 +83,7 @@
         var chipContexts = chipOnly.Select(g => new GameMechanics.SkillCheckContext(
             Name: g.SkillName,
             PrimaryAttribute: g.PrimaryAttribute,
-            AbilityScore: GameMechanics.SkillEdit.GetAttributeBase(Character!, g.PrimaryAttribute) + g.SkillLevel,
+            AbilityScore: GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, g),
             IsChipSkill: true));
 
         return nativeContexts

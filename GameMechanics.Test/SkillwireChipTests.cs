@@ -206,16 +206,11 @@ public class SkillwireChipTests : TestBase
     var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
     var character = dp.Create(42);
 
-    // Chip grants Hacking 3, native Bonus (level 1) = -1 (SkillCost.GetBonus(1))
+    // Chip grants Hacking 3; the character has Hacking 1. Levels are compared (not Bonus = level - 5).
     character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, skillName: "Hacking", chipLevel: 3));
 
-    // nativeSkillLevel = 1, which maps to Bonus = -1
-    // chipLevel = 3, which maps to Bonus = -1 too... let me think
-    // Actually GetChipSkillLevelBonus compares chipLevel (integer) to nativeSkillLevel (Bonus int passed in)
-    // The Bonus for level 1 = -1. chipLevel = 3 (raw integer passed in GrantSkill).
-    // best = 3, nativeSkillLevel = -1, so 3 > -1, return 3 - (-1) = 4
-    var bonus = character.GetChipSkillLevelBonus("Hacking", nativeSkillLevel: -1);
-    Assert.AreEqual(4, bonus, "Chip level 3 vs native Bonus -1 should give +4");
+    var bonus = character.GetChipSkillLevelBonus("Hacking", nativeSkillLevel: 1);
+    Assert.AreEqual(2, bonus, "Chip level 3 over native level 1 raises the skill 2 levels");
   }
 
   [TestMethod]
@@ -225,7 +220,7 @@ public class SkillwireChipTests : TestBase
     var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
     var character = dp.Create(42);
 
-    // Chip level 3, native Bonus = 5 (skill level 8)
+    // Chip level 3, native level 5
     character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, skillName: "Hacking", chipLevel: 3));
 
     var bonus = character.GetChipSkillLevelBonus("Hacking", nativeSkillLevel: 5);
@@ -279,10 +274,56 @@ public class SkillwireChipTests : TestBase
     // SetChipItems called with no items — _chipGrantedSkills = [] (empty, not null)
     character.SetChipItems([]);
 
-    // Level 2 skill has Bonus = -3; without this fix DefaultIfEmpty(0) returns 0,
-    // and 0 > -3 would incorrectly produce a chip bonus of 3.
-    var bonus = character.GetChipSkillLevelBonus("Awareness", nativeSkillLevel: -3);
+    // A level 0 skill: an empty chip list must not count as a level 0 chip for it
+    var bonus = character.GetChipSkillLevelBonus("Awareness", nativeSkillLevel: 0);
     Assert.AreEqual(0, bonus, "Empty chip list should not grant bonus for low-level skills");
+  }
+
+  // -----------------------------------------------------------------------
+  // Ability scores with chips (IMPLANTS_SYSTEM.md "Ability Score Calculation")
+  // -----------------------------------------------------------------------
+
+  [TestMethod]
+  public void AbilityScore_ChipAboveNativeLevel_UsesChipLevel()
+  {
+    var provider = InitServices();
+    var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+    var awareness = character.Skills.First(s => s.Name == "Awareness");
+    int attribute = SkillEdit.GetAttributeBase(character, awareness.PrimaryAttribute);
+    Assert.AreEqual(attribute + awareness.Level - 5, awareness.AbilityScore, "Without a chip");
+
+    character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, chipPrimaryAttr: awareness.PrimaryAttribute,
+      skillName: "Awareness", chipLevel: awareness.Level + 2));
+
+    // AS = attribute + chip level - 5: the chip replaces the native level, it doesn't add Bonus on top
+    Assert.AreEqual(attribute + awareness.Level + 2 - 5, awareness.AbilityScore);
+  }
+
+  [TestMethod]
+  public void AbilityScore_ChipBelowNativeLevel_NoEffect()
+  {
+    var provider = InitServices();
+    var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+    var awareness = character.Skills.First(s => s.Name == "Awareness");
+    int before = awareness.AbilityScore;
+
+    character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, skillName: "Awareness", chipLevel: awareness.Level));
+
+    Assert.AreEqual(before, awareness.AbilityScore);
+  }
+
+  [TestMethod]
+  public void GetChipSkillAbilityScore_ChipOnlySkill_IsAttributePlusChipLevelMinusFive()
+  {
+    var provider = InitServices();
+    var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+    character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, chipPrimaryAttr: "INT", skillName: "Hacking", chipLevel: 3));
+    var granted = character.GetChipGrantedSkills().Single();
+
+    int expected = SkillEdit.GetAttributeBase(character, "INT") + 3 - 5;
+    Assert.AreEqual(expected, SkillLookup.GetChipSkillAbilityScore(character, granted));
+    Assert.AreEqual(expected, SkillLookup.GetUntrainedAbilityScore(character, "Hacking", "INT"),
+      "An unlearned skill uses the chip's level when one is loaded");
   }
 
   [TestMethod]
