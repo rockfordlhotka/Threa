@@ -1,4 +1,5 @@
 using Csla;
+using GameMechanics.Effects;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -98,7 +99,12 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
     private void Create() { }
 
     [Execute]
-    private async Task ExecuteAsync([Inject] ICharacterDal characterDal)
+    private async Task ExecuteAsync(
+        [Inject] ICharacterDal characterDal,
+        [Inject] ICharacterItemDal itemDal,
+        [Inject] IItemTemplateDal itemTemplateDal,
+        [Inject] IDataPortal<CharacterEdit> characterPortal,
+        [Inject] ItemEffectService itemEffectService)
     {
         try
         {
@@ -190,76 +196,40 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
                 .Select(a => new CharacterAttribute
                 {
                     Name = a.Name,
-                    Value = a.Value
+                    // BaseValue must be copied too: Value is recomputed from
+                    // BaseValue + species modifier whenever the attribute changes
+                    BaseValue = a.BaseValue,
+                    Value = a.Value,
+                    ImageUrl = a.ImageUrl
                 })
                 .ToList();
 
             // 4. Copy skills
             template.Skills = source.Skills
-                .Select(s => new CharacterSkill
-                {
-                    Id = s.Id,
-                    Name = s.Name,
-                    Category = s.Category,
-                    Description = s.Description,
-                    IsSpecialized = s.IsSpecialized,
-                    IsMagic = s.IsMagic,
-                    IsTheology = s.IsTheology,
-                    IsPsionic = s.IsPsionic,
-                    Untrained = s.Untrained,
-                    Trained = s.Trained,
-                    PrimaryAttribute = s.PrimaryAttribute,
-                    SecondaryAttribute = s.SecondaryAttribute,
-                    TertiaryAttribute = s.TertiaryAttribute,
-                    ImageUrl = s.ImageUrl,
-                    ActionType = s.ActionType,
-                    TargetValueType = s.TargetValueType,
-                    DefaultTV = s.DefaultTV,
-                    OpposedSkillId = s.OpposedSkillId,
-                    CooldownType = s.CooldownType,
-                    CooldownSeconds = s.CooldownSeconds,
-                    ResultTable = s.ResultTable,
-                    AppliesPhysicalityBonus = s.AppliesPhysicalityBonus,
-                    RequiresTarget = s.RequiresTarget,
-                    RequiresLineOfSight = s.RequiresLineOfSight,
-                    ManaRequirements = s.ManaRequirements,
-                    CanPumpWithFatigue = s.CanPumpWithFatigue,
-                    CanPumpWithMana = s.CanPumpWithMana,
-                    PumpDescription = s.PumpDescription,
-                    IsFreeAction = s.IsFreeAction,
-                    IsPassive = s.IsPassive,
-                    ActionDescription = s.ActionDescription,
-                    Level = s.Level,
-                    XPBanked = s.XPBanked,
-                    XPSpent = s.XPSpent
-                })
+                // Copy every persisted property; a hand-written list kept missing new ones
+                // (concentration flags, SvBonus...)
+                .Select(s => DtoCopy.Clone(s))
                 .ToList();
 
-            // 5. Copy items (equipment persists to template)
-            // CharacterItem references ItemTemplate by ID; we copy the instance-specific data
-            template.Items = source.Items
-                .Select(i => new CharacterItem
-                {
-                    Id = Guid.NewGuid(), // New instance ID
-                    ItemTemplateId = i.ItemTemplateId,
-                    OwnerCharacterId = 0, // Will be set after template is saved
-                    ContainerItemId = null, // Don't preserve container relationships
-                    EquippedSlot = i.EquippedSlot,
-                    IsEquipped = i.IsEquipped,
-                    StackSize = i.StackSize,
-                    CurrentDurability = i.CurrentDurability,
-                    CustomName = i.CustomName,
-                    CreatedAt = DateTime.UtcNow,
-                    CustomProperties = i.CustomProperties
-                })
-                .ToList();
+            // 5. Items are not part of the character record: they live in the
+            // CharacterItems store and are copied after the template has an id (step 8)
+            template.Items = new List<CharacterItem>();
 
             // 6. DO NOT copy effects - templates start clean
-            // (Wounds, buffs, debuffs are combat state, not template state)
+            // (Wounds, buffs, debuffs are combat state, not template state).
+            // Item effects are re-created for the copied items in step 9.
             template.Effects = new List<CharacterEffect>();
 
             // 7. Save template
             var saved = await characterDal.SaveCharacterAsync(template);
+
+            // 8. Copy items (equipment persists to template)
+            var items = await CharacterItemCopier.CopyItemsAsync(itemDal, SourceCharacterId, saved.Id);
+
+            // 9. Apply the copied items' effects (worn armor, magic rings...) as the
+            // add/equip actions would, tied to the copied item instances
+            await CharacterItemCopier.ApplyItemEffectsAsync(
+                characterPortal, itemEffectService, itemTemplateDal, saved.Id, items);
 
             CreatedTemplateId = saved.Id;
             Success = true;
