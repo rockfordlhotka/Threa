@@ -1,0 +1,355 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using GameMechanics.Items;
+using GameMechanics.Messaging;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Combat;
+
+/// <summary>
+/// The attacks a character can make with what they have equipped: melee weapons
+/// (including unarmed attacks), ranged weapons with their loaded ammo, and a medical
+/// action. Each builds the <see cref="TargetingAttackerData"/> for a targeted exchange,
+/// so the combat UI and NPC agents start an attack from the same data.
+/// </summary>
+public sealed class AttackOptions
+{
+    private static readonly string[] MedicalSkillNames = ["First-Aid", "First Aid", "Nursing", "Doctor", "Medicine"];
+
+    private readonly CharacterEdit _character;
+
+    private AttackOptions(CharacterEdit character, List<MeleeWeaponInfo> melee, List<RangedWeaponInfo> ranged)
+    {
+        _character = character;
+        MeleeWeapons = melee;
+        RangedWeapons = ranged;
+        Physicality = FindSkill(character, "Physicality");
+        MedicalSkill = character.Skills.FirstOrDefault(s =>
+            MedicalSkillNames.Any(n => s.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>
+    /// Melee attacks: equipped melee weapons first, then unarmed attacks (Punch, Kick).
+    /// Never empty: with nothing else there is a plain "Unarmed" attack.
+    /// </summary>
+    public IReadOnlyList<MeleeWeaponInfo> MeleeWeapons { get; }
+
+    /// <summary>
+    /// Equipped ranged weapons, with their loaded ammo.
+    /// </summary>
+    public IReadOnlyList<RangedWeaponInfo> RangedWeapons { get; }
+
+    /// <summary>
+    /// The melee weapon used when none is chosen.
+    /// </summary>
+    public MeleeWeaponInfo DefaultMeleeWeapon => MeleeWeapons[0];
+
+    /// <summary>
+    /// The character's Physicality skill, for the melee damage-bonus check, or null.
+    /// </summary>
+    public SkillEdit? Physicality { get; }
+
+    /// <summary>
+    /// The character's medical skill (First-Aid, Nursing, Doctor, Medicine), or null.
+    /// </summary>
+    public SkillEdit? MedicalSkill { get; }
+
+    /// <summary>
+    /// Whether any equipped weapon (melee or ranged, not counting unarmed attacks) is in hand.
+    /// </summary>
+    public bool HasWeaponEquipped => RangedWeapons.Count > 0 || MeleeWeapons.Any(w => !w.IsVirtual);
+
+    /// <summary>
+    /// Loads the character's equipped items and builds their attack options.
+    /// </summary>
+    /// <param name="character">The attacker.</param>
+    /// <param name="itemDal">Character items (equipped weapons, loaded magazines).</param>
+    /// <param name="templateDal">Item templates (unarmed attacks, ammunition).</param>
+    /// <param name="equippedItems">
+    /// The character's equipped items with templates, when the caller already has them.
+    /// </param>
+    public static async Task<AttackOptions> ForCharacterAsync(
+        CharacterEdit character,
+        ICharacterItemDal itemDal,
+        IItemTemplateDal templateDal,
+        IEnumerable<CharacterItem>? equippedItems = null)
+    {
+        var equipped = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id))
+            .Where(i => i.Template != null)
+            .Select(i => new EquippedItemInfo(i, i.Template!))
+            .ToList();
+
+        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal);
+        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal);
+        return new AttackOptions(character, melee, ranged);
+    }
+
+    /// <summary>
+    /// Finds a melee weapon by name (case-insensitive), or null.
+    /// </summary>
+    public MeleeWeaponInfo? FindMeleeWeapon(string name) =>
+        MeleeWeapons.FirstOrDefault(w => w.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Finds a ranged weapon by item id, then by name (case-insensitive), or null.
+    /// </summary>
+    public RangedWeaponInfo? FindRangedWeapon(string idOrName) =>
+        RangedWeapons.FirstOrDefault(w => Guid.TryParse(idOrName, out var id) && w.ItemId == id)
+        ?? RangedWeapons.FirstOrDefault(w => w.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The attacker data for an action type with its default weapon: the first melee
+    /// weapon, the first ranged weapon, or the medical skill. A ranged attack with no
+    /// ranged weapon equipped gives data with no skill or weapon.
+    /// </summary>
+    public TargetingAttackerData Build(TargetingActionType actionType) => actionType switch
+    {
+        TargetingActionType.MeleeAttack => BuildMelee(),
+        TargetingActionType.RangedAttack when RangedWeapons.Count > 0 => BuildRanged(RangedWeapons[0]),
+        TargetingActionType.Medical => BuildMedical(),
+        _ => new TargetingAttackerData
+        {
+            ActionType = actionType,
+            AttackerCharacterId = _character.Id,
+            PhysicalityAS = Physicality?.AbilityScore ?? 0
+        }
+    };
+
+    /// <summary>
+    /// A melee attack with <paramref name="weapon"/> (default <see cref="DefaultMeleeWeapon"/>),
+    /// using that weapon's skill. <see cref="TargetingAttackerData.AvailableWeapons"/> lists
+    /// every melee option so the targeting panel can switch weapons.
+    /// </summary>
+    public TargetingAttackerData BuildMelee(MeleeWeaponInfo? weapon = null, AttackChoices? choices = null)
+    {
+        var data = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack,
+            UsePhysicality = Physicality != null,
+            PhysicalityAS = Physicality?.AbilityScore ?? 0,
+            AttackerCharacterId = _character.Id,
+            AvailableWeapons = MeleeWeapons.ToList()
+        };
+        return data.With(choices ?? new AttackChoices(), weapon ?? DefaultMeleeWeapon);
+    }
+
+    /// <summary>
+    /// A ranged attack with <paramref name="weapon"/>: its skill, modifiers, damage,
+    /// loaded ammo and fire modes.
+    /// </summary>
+    public TargetingAttackerData BuildRanged(RangedWeaponInfo weapon, AttackChoices? choices = null)
+    {
+        var skill = FindSkill(_character, weapon.SkillName);
+        var data = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack,
+            SkillId = skill?.Id ?? weapon.SkillName,
+            SkillName = skill?.Name ?? weapon.SkillName,
+            SkillAS = skill?.AbilityScore ?? 0,
+            WeaponAVModifier = weapon.WeaponAVModifier,
+            WeaponSVModifier = weapon.BaseSV,
+            WeaponDamageClass = weapon.DamageClass,
+            WeaponName = weapon.Name,
+            DamageType = weapon.DamageType,
+            IsDodgeable = weapon.IsDodgeable,
+            CurrentLoadedAmmo = weapon.LoadedAmmo,
+            WeaponTemplateId = weapon.TemplateId,
+            WeaponItemId = weapon.ItemId,
+            AmmoSpecialEffect = weapon.LoadedAmmoSpecialEffect,
+            AmmoDamageModifier = weapon.AmmoDamageModifier,
+            SupportsSingle = weapon.SupportsSingle,
+            SupportsBurst = weapon.SupportsBurst,
+            SupportsSuppression = weapon.SupportsSuppression,
+            BurstSize = weapon.BurstSize,
+            SuppressiveRounds = weapon.SuppressiveRounds,
+            PhysicalityAS = Physicality?.AbilityScore ?? 0,
+            AttackerCharacterId = _character.Id
+        };
+        return data.With(choices ?? new AttackChoices());
+    }
+
+    /// <summary>
+    /// A medical action (first aid, nursing) with the character's medical skill.
+    /// </summary>
+    public TargetingAttackerData BuildMedical() => new()
+    {
+        ActionType = TargetingActionType.Medical,
+        SkillId = MedicalSkill?.Id ?? "",
+        SkillName = MedicalSkill?.Name ?? "",
+        SkillAS = MedicalSkill?.AbilityScore ?? 0,
+        PhysicalityAS = Physicality?.AbilityScore ?? 0,
+        AttackerCharacterId = _character.Id
+    };
+
+    /// <summary>
+    /// The character's skill matching a weapon's related skill, by id then by name
+    /// (case-insensitive). Item templates name skills either way.
+    /// </summary>
+    public static SkillEdit? FindSkill(CharacterEdit character, string? idOrName)
+    {
+        if (string.IsNullOrWhiteSpace(idOrName))
+            return null;
+        return character.Skills.FirstOrDefault(s => s.Id.Equals(idOrName, StringComparison.OrdinalIgnoreCase))
+            ?? character.Skills.FirstOrDefault(s => s.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task<List<MeleeWeaponInfo>> GetMeleeWeaponsAsync(
+        CharacterEdit character, List<EquippedItemInfo> equipped, IItemTemplateDal templateDal)
+    {
+        var result = new List<MeleeWeaponInfo>();
+
+        foreach (var w in WeaponSelector.GetMeleeWeapons(equipped))
+        {
+            Dictionary<string, int>? damageModifiers = null;
+            var profile = WeaponDamageProfile.FromJson(w.Template.WeaponDamage);
+            if (profile != null && profile.HasDamage)
+                damageModifiers = profile.GetNonZeroTypes().ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
+
+            result.Add(CreateMelee(character, w.Template, isVirtual: false,
+                damageType: !string.IsNullOrWhiteSpace(w.Template.DamageType)
+                    ? w.Template.DamageType
+                    : profile?.PrimaryDamageType.ToString() ?? "Bashing",
+                damageModifiers));
+        }
+
+        // Unarmed attacks (Punch, Kick) are always available
+        var templates = await templateDal.GetAllTemplatesAsync();
+        var unarmed = templates.Where(t => t.IsVirtual || (t.ItemType == ItemType.Weapon && t.WeaponType == WeaponType.Unarmed));
+        foreach (var vw in WeaponSelector.GetAvailableUnarmedWeapons(unarmed, equipped))
+            result.Add(CreateMelee(character, vw, isVirtual: true, vw.DamageType ?? "Bludgeoning", null));
+
+        // Always offer something to attack with
+        if (result.Count == 0)
+        {
+            var skill = FindSkill(character, "Hand-to-Hand");
+            result.Add(new MeleeWeaponInfo
+            {
+                TemplateId = 0,
+                Name = "Unarmed",
+                SkillName = skill?.Name ?? "Hand-to-Hand",
+                SkillId = skill?.Id ?? "Hand-to-Hand",
+                SkillAS = skill?.AbilityScore ?? 0,
+                WeaponDamageClass = 1,
+                DamageType = "Bludgeoning",
+                IsVirtual = true,
+                Description = "Unarmed attack"
+            });
+        }
+
+        return result;
+    }
+
+    private static MeleeWeaponInfo CreateMelee(
+        CharacterEdit character, ItemTemplate template, bool isVirtual, string damageType,
+        Dictionary<string, int>? damageModifiers)
+    {
+        var relatedSkill = template.RelatedSkill ?? "";
+        var skill = FindSkill(character, relatedSkill);
+        return new MeleeWeaponInfo
+        {
+            TemplateId = template.Id,
+            Name = template.Name,
+            SkillName = skill?.Name ?? relatedSkill,
+            SkillId = skill?.Id ?? relatedSkill,
+            SkillAS = skill?.AbilityScore ?? 0,
+            WeaponAVModifier = template.AVModifier,
+            WeaponSVModifier = template.SVModifier,
+            WeaponDamageClass = template.DamageClass,
+            DamageType = damageType,
+            WeaponDamageModifiers = damageModifiers,
+            IsVirtual = isVirtual,
+            Description = template.ShortDescription
+        };
+    }
+
+    private static async Task<List<RangedWeaponInfo>> GetRangedWeaponsAsync(
+        CharacterEdit character, List<EquippedItemInfo> equipped,
+        ICharacterItemDal itemDal, IItemTemplateDal templateDal)
+    {
+        var result = new List<RangedWeaponInfo>();
+        List<ItemTemplate>? ammoTemplates = null;
+
+        foreach (var weaponInfo in WeaponSelector.GetRangedWeapons(equipped))
+        {
+            var item = weaponInfo.Item;
+            var template = weaponInfo.Template;
+            var rangedProps = RangedWeaponProperties.FromJson(template.CustomProperties);
+            if (rangedProps == null && !template.Range.HasValue)
+                continue;
+
+            var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
+            var skillName = !string.IsNullOrWhiteSpace(rangedProps?.RangedSkill)
+                ? rangedProps.RangedSkill
+                : template.RelatedSkill ?? "";
+            var skill = FindSkill(character, skillName);
+
+            // Special effect of the loaded magazine's ammo
+            string? specialEffect = null;
+            if (ammoState.LoadedMagazineId.HasValue)
+            {
+                try
+                {
+                    var magazine = await itemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
+                    specialEffect = AmmunitionProperties.FromJson(magazine?.Template?.CustomProperties)?.SpecialEffect;
+                }
+                catch (Exception)
+                {
+                    // A missing magazine only loses the ammo effect
+                }
+            }
+
+            // Damage modifier of the loaded ammo type (the round, not the magazine)
+            int ammoDamageModifier = 0;
+            if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
+            {
+                ammoTemplates ??= await templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
+                var ammo = ammoTemplates
+                    .Select(t => AmmunitionProperties.FromJson(t.CustomProperties))
+                    .FirstOrDefault(p => p != null && !p.IsContainer &&
+                        string.Equals(p.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
+                ammoDamageModifier = ammo?.DamageModifier ?? 0;
+            }
+
+            result.Add(new RangedWeaponInfo
+            {
+                ItemId = item.Id,
+                TemplateId = template.Id,
+                Name = template.Name,
+                SkillName = skillName,
+                SkillAS = skill?.AbilityScore ?? 0,
+                WeaponAVModifier = rangedProps?.AccuracyModifier ?? template.AVModifier,
+                BaseSV = rangedProps?.BaseSVModifier ?? template.SVModifier,
+                DamageType = WeaponDamageProfile.FromJson(template.WeaponDamage)?.PrimaryDamageType
+                    ?? DamageTypeNames.Parse(template.DamageType, DamageType.Projectile),
+                DamageClass = Math.Max(1, template.DamageClass),
+                LoadedAmmo = ammoState.LoadedAmmo,
+                Capacity = rangedProps?.Capacity ?? 0,
+                LoadedAmmoType = ammoState.LoadedAmmoType,
+                AcceptedAmmoType = rangedProps?.AmmoType,
+                ReloadType = rangedProps?.ReloadType ?? "Magazine",
+                AcceptsLooseAmmo = rangedProps?.AcceptsLooseAmmo ?? false,
+                LoadedMagazineId = ammoState.LoadedMagazineId,
+                AmmoDamageModifier = ammoDamageModifier,
+                LoadedAmmoSpecialEffect = specialEffect,
+                IsDodgeable = rangedProps?.IsDodgeable ?? true,
+                SupportsSingle = rangedProps?.HasFireMode(FireMode.Single) ?? true,
+                SupportsBurst = rangedProps?.HasFireMode(FireMode.Burst) ?? false,
+                SupportsSuppression = rangedProps?.HasFireMode(FireMode.Suppression) ?? false,
+                BurstSize = rangedProps?.BurstSize ?? 3,
+                SuppressiveRounds = rangedProps?.SuppressiveRounds ?? 10,
+                IsAOECapable = rangedProps?.IsInherentAOE ?? false,
+                BlastRadius = rangedProps?.DefaultBlastRadius ?? 0,
+                BlastFalloff = rangedProps?.DefaultBlastFalloff,
+                ShortRange = rangedProps?.ShortRange ?? 10,
+                MediumRange = rangedProps?.MediumRange ?? 20,
+                LongRange = rangedProps?.LongRange ?? 40,
+                ExtremeRange = rangedProps?.ExtremeRange ?? 60
+            });
+        }
+
+        return result;
+    }
+}

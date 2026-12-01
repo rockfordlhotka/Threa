@@ -386,12 +386,7 @@ else
                                     IsAttacker="@isTargetingAttacker"
                                     maxAPBoost="@GetTargetingMaxAPBoost()"
                                     maxFATBoost="@GetTargetingMaxFATBoost()"
-                                    defenderDodgeAS="@GetDefenderDodgeAS()"
-                                    defenderDamageClass="@(character?.DamageClass ?? 1)"
-                                    defenderParryAS="@GetDefenderParryAS()"
-                                    defenderIsInParryMode="@GetDefenderIsInParryMode()"
-                                    defenderCanActiveDefense="@GetDefenderCanActiveDefense()"
-                                    defenderCanParry="@GetDefenderCanParry()"
+                                    DefenderOptions="@GetDefenderDefenseOptions()"
                                     AttackerAvailableWeapons="@(isTargetingAttacker ? targetingAttackerWeapons : null)"
                                     OnAttackerDataUpdated="UpdateTargetingAttackerData"
                                     OnDefenderDataUpdated="UpdateTargetingDefenderData"
@@ -1750,48 +1745,9 @@ private async Task LoadTableCharactersAsync()
         return Math.Max(0, character.Fatigue.Value - 1);
     }
 
-    private int GetDefenderDodgeAS()
-    {
-        if (character == null) return 0;
-        var dodgeSkill = character.Skills.FirstOrDefault(s =>
-            s.Name.Equals("Dodge", StringComparison.OrdinalIgnoreCase));
-        return dodgeSkill?.AbilityScore ?? 0;
-    }
-
-    private int GetDefenderParryAS()
-    {
-        if (character == null) return 0;
-        // Find weapon skill AS for parry
-        var equippedItems = character.GetEquippedItems();
-        var mainHand = equippedItems?.FirstOrDefault(i => i.Item.EquippedSlot == Threa.Dal.Dto.EquipmentSlot.MainHand);
-        if (mainHand?.Template?.RelatedSkill != null)
-        {
-            var skill = character.Skills.FirstOrDefault(s =>
-                s.Id.Equals(mainHand.Template.RelatedSkill, StringComparison.OrdinalIgnoreCase));
-            return skill?.AbilityScore ?? 0;
-        }
-        return 0;
-    }
-
-    private bool GetDefenderIsInParryMode()
-    {
-        if (character == null) return false;
-        return GameMechanics.Effects.Behaviors.CombatStanceBehavior.IsInParryMode(character);
-    }
-
-    private bool GetDefenderCanActiveDefense()
-    {
-        if (character == null) return false;
-        return !character.IsPassedOut &&
-               ((character.ActionPoints.Available >= 1 && character.Fatigue.Value >= 1) ||
-                character.ActionPoints.Available >= 2);
-    }
-
-    private bool GetDefenderCanParry()
-    {
-        if (character == null) return false;
-        return GetDefenderCanActiveDefense() || GetDefenderIsInParryMode();
-    }
+    // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
+    private DefenseOptions? GetDefenderDefenseOptions() =>
+        character == null ? null : DefenseOptions.For(character);
 
     /// <summary>
     /// Handles the targeting initiation callback from TabCombat.

@@ -40,6 +40,7 @@
 @inject IGameTimeFormatService TimeFormat
 @inject ITargetingInteractionManager TargetingManager
 @inject GameMechanics.Combat.CombatService CombatService
+@inject Threa.Dal.ICharacterItemDal CharacterItemDal
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
 
@@ -706,12 +707,7 @@ else
                                 IsAttacker="false"
                                 maxAPBoost="@GetNpcMaxAPBoost()"
                                 maxFATBoost="@GetNpcMaxFATBoost()"
-                                defenderDodgeAS="@GetNpcDodgeAS()"
-                                defenderDamageClass="@(targetedNpc?.DamageClass ?? 1)"
-                                defenderParryAS="@GetNpcParryAS()"
-                                defenderIsInParryMode="@GetNpcIsInParryMode()"
-                                defenderCanActiveDefense="@GetNpcCanActiveDefense()"
-                                defenderCanParry="@GetNpcCanParry()"
+                                DefenderOptions="@GetNpcDefenseOptions()"
                                 OnAttackerDataUpdated="UpdateNpcAttackerData"
                                 OnDefenderDataUpdated="UpdateNpcDefenderData"
                                 OnAttackerConfirmChanged="ToggleNpcAttackerConfirm"
@@ -1774,6 +1770,8 @@ else
         try
         {
             targetedNpc = await characterPortal.FetchAsync(request.DefenderId);
+            // The defense options read the NPC's weapon and shield
+            targetedNpc.SetEquippedItems(await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(targetedNpc.Id));
         }
         catch (Exception ex)
         {
@@ -1792,43 +1790,9 @@ else
     private int GetNpcMaxFATBoost() =>
         targetedNpc == null ? 0 : Math.Max(0, targetedNpc.Fatigue.Value - 1);
 
-    private int GetNpcDodgeAS()
-    {
-        if (targetedNpc == null) return 0;
-        var skill = targetedNpc.Skills.FirstOrDefault(s =>
-            s.Name.Equals("Dodge", StringComparison.OrdinalIgnoreCase));
-        return skill?.AbilityScore ?? 0;
-    }
-
-    private int GetNpcParryAS()
-    {
-        if (targetedNpc == null) return 0;
-        var equippedItems = targetedNpc.GetEquippedItems();
-        var mainHand = equippedItems?.FirstOrDefault(i => i.Item.EquippedSlot == EquipmentSlot.MainHand);
-        if (mainHand?.Template?.RelatedSkill != null)
-        {
-            var skill = targetedNpc.Skills.FirstOrDefault(s =>
-                s.Id.Equals(mainHand.Template.RelatedSkill, StringComparison.OrdinalIgnoreCase));
-            return skill?.AbilityScore ?? 0;
-        }
-        return 0;
-    }
-
-    private bool GetNpcCanActiveDefense()
-    {
-        if (targetedNpc == null) return false;
-        return !targetedNpc.IsPassedOut &&
-               ((targetedNpc.ActionPoints.Available >= 1 && targetedNpc.Fatigue.Value >= 1) ||
-                targetedNpc.ActionPoints.Available >= 2);
-    }
-
-    private bool GetNpcIsInParryMode()
-    {
-        if (targetedNpc == null) return false;
-        return GameMechanics.Effects.Behaviors.CombatStanceBehavior.IsInParryMode(targetedNpc);
-    }
-
-    private bool GetNpcCanParry() => GetNpcCanActiveDefense() || GetNpcIsInParryMode();
+    // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
+    private DefenseOptions? GetNpcDefenseOptions() =>
+        targetedNpc == null ? null : DefenseOptions.For(targetedNpc);
 
     private async Task UpdateNpcAttackerData(TargetingAttackerData data)
     {

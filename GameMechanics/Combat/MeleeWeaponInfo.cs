@@ -24,6 +24,12 @@ public class MeleeWeaponInfo
     public string SkillName { get; set; } = "";
 
     /// <summary>
+    /// Id of the character's skill for this weapon, or the weapon's related skill
+    /// when the character doesn't have it.
+    /// </summary>
+    public string SkillId { get; set; } = "";
+
+    /// <summary>
     /// Weapon's AV modifier (applied to attack roll).
     /// </summary>
     public int WeaponAVModifier { get; set; }

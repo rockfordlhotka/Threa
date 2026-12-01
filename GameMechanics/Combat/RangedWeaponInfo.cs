@@ -1,10 +1,9 @@
 using System;
-using GameMechanics.Combat;
 
-namespace Threa.Client.Components.Pages.GamePlay;
+namespace GameMechanics.Combat;
 
 /// <summary>
-/// Information about an equipped ranged weapon for the UI.
+/// An equipped ranged weapon a character can attack with (see <see cref="AttackOptions"/>).
 /// </summary>
 public class RangedWeaponInfo
 {
@@ -157,30 +156,4 @@ public class RangedWeaponInfo
     public int MediumRange { get; set; }
     public int LongRange { get; set; }
     public int ExtremeRange { get; set; }
-}
-
-/// <summary>
-/// Data returned when a ranged attack is completed.
-/// </summary>
-public class RangedAttackCompleteData
-{
-    /// <summary>
-    /// Message to log.
-    /// </summary>
-    public string Message { get; set; } = "";
-
-    /// <summary>
-    /// The CharacterItem ID of the weapon used.
-    /// </summary>
-    public Guid WeaponItemId { get; set; }
-
-    /// <summary>
-    /// Amount of ammo consumed.
-    /// </summary>
-    public int AmmoConsumed { get; set; }
-
-    /// <summary>
-    /// Ammo remaining after the attack.
-    /// </summary>
-    public int AmmoRemaining { get; set; }
 }

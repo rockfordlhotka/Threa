@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using GameMechanics.Effects.Behaviors;
+using GameMechanics.Items;
+using GameMechanics.Messaging;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Combat;
+
+/// <summary>
+/// How a character can defend against an attack: passive, dodge, parry (melee only) and
+/// shield block, with what each needs and what the character can afford. Builds the
+/// <see cref="TargetingDefenderData"/> for a defense, so the targeting panel and NPC
+/// agents defend with the same data. See COMBAT_SYSTEM.md "Defense Options".
+/// </summary>
+public sealed class DefenseOptions
+{
+    /// <summary>Defense options for nobody: passive defense at Dodge AS 0.</summary>
+    public static DefenseOptions None { get; } = new();
+
+    private DefenseOptions() { }
+
+    /// <summary>Dodge AS, for passive defense (TV = AS - 1) and active dodge.</summary>
+    public int DodgeAS { get; private init; }
+
+    /// <summary>The melee weapon used to parry, or null with none equipped.</summary>
+    public string? ParryWeaponName { get; private init; }
+
+    /// <summary>The parry weapon's skill.</summary>
+    public string? ParrySkillName { get; private init; }
+
+    /// <summary>AS of the parry weapon's skill (0 without a parry weapon).</summary>
+    public int ParryAS { get; private init; }
+
+    /// <summary>In parry mode, parries are free.</summary>
+    public bool IsInParryMode { get; private init; }
+
+    /// <summary>The equipped shield, or null.</summary>
+    public string? ShieldName { get; private init; }
+
+    /// <summary>Shield skill AS, for the shield block roll (vs TV 8).</summary>
+    public int ShieldAS { get; private init; }
+
+    /// <summary>The defender's damage class (1 = human scale).</summary>
+    public int DamageClass { get; private init; } = 1;
+
+    /// <summary>AP the defender has.</summary>
+    public int AvailableAP { get; private init; }
+
+    /// <summary>FAT the defender has.</summary>
+    public int AvailableFAT { get; private init; }
+
+    /// <summary>Whether the defender is passed out (passive defense only).</summary>
+    public bool IsPassedOut { get; private init; }
+
+    /// <summary>Whether a parry weapon is equipped.</summary>
+    public bool HasParryWeapon => ParryWeaponName != null;
+
+    /// <summary>Whether a shield is equipped.</summary>
+    public bool HasShield => ShieldName != null;
+
+    /// <summary>
+    /// Whether the defender can pay for an active defense: 1 AP + 1 FAT, or 2 AP.
+    /// </summary>
+    public bool CanActiveDefense =>
+        !IsPassedOut && ((AvailableAP >= 1 && AvailableFAT >= 1) || AvailableAP >= 2);
+
+    /// <summary>
+    /// Whether the defender can parry: a parry weapon and either parry mode (free)
+    /// or the cost of an active defense.
+    /// </summary>
+    public bool CanParry => HasParryWeapon && !IsPassedOut && (IsInParryMode || CanActiveDefense);
+
+    /// <summary>Whether the defender can block with a shield.</summary>
+    public bool CanShieldBlock => HasShield && CanActiveDefense;
+
+    /// <summary>Most AP left for boosts and cost after reserving 1 AP for the defense.</summary>
+    public int MaxAPBoost => Math.Max(0, AvailableAP - 1);
+
+    /// <summary>Most FAT left for boosts and cost after reserving 1 FAT for the defense.</summary>
+    public int MaxFATBoost => Math.Max(0, AvailableFAT - 1);
+
+    /// <summary>
+    /// The defense options of a character, from their equipped items.
+    /// </summary>
+    /// <param name="character">The defender.</param>
+    /// <param name="equippedItems">
+    /// Equipped items with templates; defaults to <see cref="CharacterEdit.GetEquippedItems"/>.
+    /// </param>
+    public static DefenseOptions For(CharacterEdit character, IEnumerable<EquippedItemInfo>? equippedItems = null)
+    {
+        var equipped = (equippedItems ?? character.GetEquippedItems() ?? []).ToList();
+
+        // Parry with a melee weapon in hand: main hand first, then two-handed, off hand, implants
+        var parryWeapon = WeaponSelector.GetMeleeWeapons(equipped)
+            .OrderBy(i => ParrySlotOrder(i.Item.EquippedSlot))
+            .FirstOrDefault();
+        var parrySkill = parryWeapon != null ? AttackOptions.FindSkill(character, parryWeapon.Template.RelatedSkill) : null;
+        var shield = equipped.FirstOrDefault(i => i.Template.ItemType == ItemType.Shield);
+
+        return new DefenseOptions
+        {
+            DodgeAS = AttackOptions.FindSkill(character, "Dodge")?.AbilityScore ?? 0,
+            ParryWeaponName = parryWeapon == null ? null : parryWeapon.Item.CustomName ?? parryWeapon.Template.Name,
+            ParrySkillName = parrySkill?.Name ?? parryWeapon?.Template.RelatedSkill,
+            ParryAS = parrySkill?.AbilityScore ?? 0,
+            IsInParryMode = CombatStanceBehavior.IsInParryMode(character),
+            ShieldName = shield == null ? null : shield.Item.CustomName ?? shield.Template.Name,
+            ShieldAS = AttackOptions.FindSkill(character, CombatService.ShieldSkillName)?.AbilityScore ?? 0,
+            DamageClass = Math.Max(1, character.DamageClass),
+            AvailableAP = character.ActionPoints.Available,
+            AvailableFAT = character.Fatigue.Value,
+            IsPassedOut = character.IsPassedOut
+        };
+    }
+
+    /// <summary>
+    /// Loads the character's equipped items and builds their defense options.
+    /// </summary>
+    public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal)
+    {
+        var equipped = await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
+        return For(character, equipped.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)));
+    }
+
+    /// <summary>
+    /// The defenses the character can use now against an attack. Parry only works
+    /// against melee attacks.
+    /// </summary>
+    public IReadOnlyList<DefenseType> GetAvailable(TargetingActionType attackType)
+    {
+        var result = new List<DefenseType> { DefenseType.Passive };
+        if (attackType == TargetingActionType.Medical)
+            return result;
+        if (CanActiveDefense)
+            result.Add(DefenseType.Dodge);
+        if (attackType == TargetingActionType.MeleeAttack && CanParry)
+            result.Add(DefenseType.Parry);
+        if (CanShieldBlock)
+            result.Add(DefenseType.ShieldBlock);
+        return result;
+    }
+
+    /// <summary>
+    /// Why the choices can't be used against an attack of <paramref name="attackType"/>,
+    /// or null when they can: the defense must be available and the defender must be able
+    /// to pay its cost and boosts.
+    /// </summary>
+    public string? Validate(DefenseChoices choices, TargetingActionType attackType)
+    {
+        if (!GetAvailable(attackType).Contains(choices.DefenseType))
+        {
+            return choices.DefenseType switch
+            {
+                DefenseType.Parry when attackType != TargetingActionType.MeleeAttack => "Parry only works against melee attacks.",
+                DefenseType.Parry when !HasParryWeapon => "Parry needs a melee weapon equipped.",
+                DefenseType.ShieldBlock when !HasShield => "Shield block needs a shield equipped.",
+                _ => $"{choices.DefenseType} defense is not available: not enough AP/FAT."
+            };
+        }
+
+        if (choices.APBoost < 0 || choices.FATBoost < 0)
+            return "Boosts can't be negative.";
+
+        var cost = CombatService.GetDefenseCost(Build(choices));
+        if (cost is null)
+            return choices.APBoost > 0 || choices.FATBoost > 0 ? "Passive defense can't be boosted." : null;
+        if (cost.Value.AP > AvailableAP || cost.Value.FAT > AvailableFAT)
+            return $"The defense costs {cost.Value.AP} AP + {cost.Value.FAT} FAT; the defender has {AvailableAP} AP and {AvailableFAT} FAT.";
+        return null;
+    }
+
+    /// <summary>
+    /// The defender data for these choices. Does not check that the defense is
+    /// available; see <see cref="Validate"/>. Armor and shield are attached later by
+    /// <see cref="CombatService.AttachDefenderEquipmentAsync"/>.
+    /// </summary>
+    public TargetingDefenderData Build(DefenseChoices choices)
+    {
+        bool passive = choices.DefenseType == DefenseType.Passive;
+        return new TargetingDefenderData
+        {
+            DefenseType = choices.DefenseType,
+            IsMoving = choices.IsMoving,
+            IsProne = choices.IsProne,
+            IsCrouching = choices.IsCrouching,
+            Cover = choices.Cover,
+            DefenseCostType = choices.CostType,
+            APBoost = passive ? 0 : choices.APBoost,
+            FATBoost = passive ? 0 : choices.FATBoost,
+            DodgeAS = DodgeAS,
+            ParryAS = ParryAS,
+            ShieldAS = ShieldAS,
+            IsInParryMode = IsInParryMode,
+            DamageClass = DamageClass
+        };
+    }
+
+    private static int ParrySlotOrder(EquipmentSlot slot) => slot switch
+    {
+        EquipmentSlot.MainHand => 0,
+        EquipmentSlot.TwoHand => 1,
+        EquipmentSlot.OffHand => 2,
+        _ => 3
+    };
+}
+
+/// <summary>
+/// What a defender decides: the defense, how to pay for it, boosts, and for ranged
+/// attacks their movement, stance and cover.
+/// </summary>
+public sealed class DefenseChoices
+{
+    /// <summary>The defense to use.</summary>
+    public DefenseType DefenseType { get; init; } = DefenseType.Passive;
+
+    /// <summary>How an active defense is paid: 1 AP + 1 FAT, or 2 AP.</summary>
+    public ActionCostType CostType { get; init; } = ActionCostType.OneAPOneFat;
+
+    /// <summary>AP spent to boost TV (+1 TV each). Active defenses only.</summary>
+    public int APBoost { get; init; }
+
+    /// <summary>FAT spent to boost TV (+1 TV each). Active defenses only.</summary>
+    public int FATBoost { get; init; }
+
+    /// <summary>Defender is moving (+2 TV against ranged attacks).</summary>
+    public bool IsMoving { get; init; }
+
+    /// <summary>Defender is prone (+2 TV against ranged attacks).</summary>
+    public bool IsProne { get; init; }
+
+    /// <summary>Defender is crouching (+2 TV against ranged attacks).</summary>
+    public bool IsCrouching { get; init; }
+
+    /// <summary>Cover (+1 half, +2 three-quarters TV against ranged attacks).</summary>
+    public CoverType Cover { get; init; } = CoverType.None;
+}

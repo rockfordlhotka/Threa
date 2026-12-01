@@ -261,6 +261,103 @@ public class TargetingAttackerData
             profile = profile.MergeWith(WeaponDamageProfile.FromSingle(profile.PrimaryDamageType, AmmoDamageModifier));
         return profile;
     }
+
+    /// <summary>
+    /// The fire mode used when none is chosen: the first one the weapon supports
+    /// (single, burst, suppression), or single.
+    /// </summary>
+    public FireMode DefaultFireMode =>
+        SupportsSingle ? Combat.FireMode.Single
+        : SupportsBurst ? Combat.FireMode.Burst
+        : SupportsSuppression ? Combat.FireMode.Suppression
+        : Combat.FireMode.Single;
+
+    /// <summary>
+    /// A copy with the attacker's choices applied. For a melee attack, <paramref name="meleeWeapon"/>
+    /// swaps in another weapon (its skill, modifiers and damage). Everything else is kept.
+    /// A ranged attack with no range or fire mode chosen gets medium range and
+    /// <see cref="DefaultFireMode"/>, as the targeting panel shows them.
+    /// </summary>
+    public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null)
+    {
+        bool melee = ActionType == TargetingActionType.MeleeAttack;
+        bool ranged = ActionType == TargetingActionType.RangedAttack;
+        var w = melee ? meleeWeapon : null;
+
+        return new TargetingAttackerData
+        {
+            ActionType = ActionType,
+            SkillId = w != null ? w.SkillId : SkillId,
+            SkillName = w != null ? w.SkillName : SkillName,
+            SkillAS = w != null ? w.SkillAS : SkillAS,
+            WeaponAVModifier = w != null ? w.WeaponAVModifier : WeaponAVModifier,
+            WeaponSVModifier = w != null ? w.WeaponSVModifier : WeaponSVModifier,
+            WeaponDamageClass = w != null ? w.WeaponDamageClass : WeaponDamageClass,
+            WeaponName = w != null ? w.Name : WeaponName,
+            DamageType = w != null ? DamageTypeNames.Parse(w.DamageType) : DamageType,
+            WeaponDamageModifiers = w != null ? w.WeaponDamageModifiers : WeaponDamageModifiers,
+            WeaponTemplateId = w != null ? w.TemplateId : WeaponTemplateId,
+            IsMoving = choices.IsMoving,
+            ActionCostType = choices.CostType,
+            APBoost = choices.APBoost,
+            FATBoost = choices.FATBoost,
+            IsCalledShot = choices.CalledShotLocation.HasValue,
+            CalledShotLocation = choices.CalledShotLocation,
+            UsePhysicality = melee && (choices.UsePhysicality ?? UsePhysicality),
+            PhysicalityAS = PhysicalityAS,
+            Range = ranged ? choices.Range ?? Range ?? RangeCategory.Medium : null,
+            FireMode = ranged ? choices.FireMode ?? FireMode ?? DefaultFireMode : null,
+            BurstSize = BurstSize,
+            SuppressiveRounds = SuppressiveRounds,
+            AimBonus = choices.AimBonus,
+            IsAOE = IsAOE,
+            BlastRadius = BlastRadius,
+            IsDodgeable = IsDodgeable,
+            CurrentLoadedAmmo = CurrentLoadedAmmo,
+            AmmoDamageModifier = AmmoDamageModifier,
+            AmmoSpecialEffect = AmmoSpecialEffect,
+            AttackerCharacterId = AttackerCharacterId,
+            AvailableWeapons = AvailableWeapons,
+            WeaponItemId = WeaponItemId,
+            SupportsSingle = SupportsSingle,
+            SupportsBurst = SupportsBurst,
+            SupportsSuppression = SupportsSuppression
+        };
+    }
+}
+
+/// <summary>
+/// What an attacker decides about an attack, apart from the weapon: movement, cost,
+/// boosts, called shot, and for ranged attacks the range and fire mode.
+/// </summary>
+public sealed class AttackChoices
+{
+    /// <summary>Attacker is moving (-2 AV).</summary>
+    public bool IsMoving { get; init; }
+
+    /// <summary>How the base cost is paid: 1 AP + 1 FAT, or 2 AP.</summary>
+    public ActionCostType CostType { get; init; } = ActionCostType.OneAPOneFat;
+
+    /// <summary>AP spent to boost AV (+1 AV each).</summary>
+    public int APBoost { get; init; }
+
+    /// <summary>FAT spent to boost AV (+1 AV each).</summary>
+    public int FATBoost { get; init; }
+
+    /// <summary>Location of a called shot (-2 AV), or null for none.</summary>
+    public HitLocation? CalledShotLocation { get; init; }
+
+    /// <summary>Melee only: make the Physicality damage-bonus check. Null keeps the default (on when the attacker has the skill).</summary>
+    public bool? UsePhysicality { get; init; }
+
+    /// <summary>Ranged only: range category. Null keeps the current one (medium by default).</summary>
+    public RangeCategory? Range { get; init; }
+
+    /// <summary>Ranged only: fire mode. Null keeps the current one (the weapon's first supported mode by default).</summary>
+    public FireMode? FireMode { get; init; }
+
+    /// <summary>Aim bonus from aiming actions.</summary>
+    public int AimBonus { get; init; }
 }
 
 /// <summary>

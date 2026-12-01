@@ -37,12 +37,12 @@
                         <div class="form-check">
                             <input class="form-check-input" type="radio" name="defenseType" id="defDodge"
                                    checked="@(defenseType == DefenseType.Dodge)"
-                                   disabled="@(IsReadOnly || !CanActiveDefense)"
+                                   disabled="@(IsReadOnly || !Options.CanActiveDefense)"
                                    @onchange="() => SetDefenseType(DefenseType.Dodge)">
-                            <label class="form-check-label @(!CanActiveDefense ? "text-muted" : "")" for="defDodge">
+                            <label class="form-check-label @(!Shown(Options.CanActiveDefense) ? "text-muted" : "")" for="defDodge">
                                 <strong>Dodge</strong>
-                                <small class="@(!CanActiveDefense ? "text-danger" : "text-muted") d-block">
-                                    @(CanActiveDefense ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : "Not enough resources")
+                                <small class="@(!Shown(Options.CanActiveDefense) ? "text-danger" : "text-muted") d-block">
+                                    @(Shown(Options.CanActiveDefense) ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : "Not enough resources")
                                 </small>
                             </label>
                         </div>
@@ -52,12 +52,30 @@
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="defenseType" id="defParry"
                                        checked="@(defenseType == DefenseType.Parry)"
-                                       disabled="@(IsReadOnly || !CanParry)"
+                                       disabled="@(IsReadOnly || !Options.CanParry)"
                                        @onchange="() => SetDefenseType(DefenseType.Parry)">
-                                <label class="form-check-label @(!CanParry ? "text-muted" : "")" for="defParry">
+                                <label class="form-check-label @(!Shown(Options.CanParry) ? "text-muted" : "")" for="defParry">
                                     <strong>Parry</strong>
-                                    <small class="@(!CanParry ? "text-danger" : "text-muted") d-block">
-                                        @(IsInParryMode ? "FREE while in Parry Mode" : !CanActiveDefense ? "Not enough resources" : "TV = Weapon AS + roll (1 AP + 1 FAT)")
+                                    <small class="@(!Shown(Options.CanParry) ? "text-danger" : "text-muted") d-block">
+                                        @GetParryHint()
+                                    </small>
+                                </label>
+                            </div>
+                        }
+
+                        @if (Options.HasShield || defenseType == DefenseType.ShieldBlock)
+                        {
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="defenseType" id="defShield"
+                                       checked="@(defenseType == DefenseType.ShieldBlock)"
+                                       disabled="@(IsReadOnly || !Options.CanShieldBlock)"
+                                       @onchange="() => SetDefenseType(DefenseType.ShieldBlock)">
+                                <label class="form-check-label @(!Shown(Options.CanShieldBlock) ? "text-muted" : "")" for="defShield">
+                                    <strong>Shield Block</strong>
+                                    <small class="@(!Shown(Options.CanShieldBlock) ? "text-danger" : "text-muted") d-block">
+                                        @(Shown(Options.CanShieldBlock)
+                                            ? $"{Options.ShieldName ?? "Shield"}: Shield AS + roll vs 8 to absorb; TV stays passive (1 AP + 1 FAT)"
+                                            : "Not enough resources")
                                     </small>
                                 </label>
                             </div>
@@ -118,8 +136,8 @@
                     <!-- Defense Cost Selection -->
                     <div class="mb-3">
                         <label class="form-label fw-bold">Defense Cost</label>
-                        <ActionCostSelector AP="@MaxAPBoost" 
-                                            Fat="@MaxFATBoost" 
+                        <ActionCostSelector AP="@Options.MaxAPBoost" 
+                                            Fat="@Options.MaxFATBoost" 
                                             IsReadOnly="@IsReadOnly"
                                             OnCostTypeSelected="OnDefenseCostTypeChanged" />
                         <small class="text-muted">Choose how to pay for active defense</small>
@@ -175,26 +193,11 @@
     [Parameter]
     public bool IsRangedAttack { get; set; }
 
+    /// <summary>
+    /// What the defender can do (shared with NPC agents). Only used when not read-only.
+    /// </summary>
     [Parameter]
-    public int DodgeAS { get; set; }
-
-    [Parameter]
-    public int ParryAS { get; set; }
-
-    [Parameter]
-    public bool IsInParryMode { get; set; }
-
-    [Parameter]
-    public bool CanActiveDefense { get; set; }
-
-    [Parameter]
-    public bool CanParry { get; set; }
-
-    [Parameter]
-    public int MaxAPBoost { get; set; }
-
-    [Parameter]
-    public int MaxFATBoost { get; set; }
+    public DefenseOptions Options { get; set; } = DefenseOptions.None;
 
     [Parameter]
     public bool IsConfirmed { get; set; }
@@ -204,9 +207,6 @@
 
     [Parameter]
     public TargetingDefenderData? InitialData { get; set; }
-
-    [Parameter]
-    public int DefenderDamageClass { get; set; } = 1;
 
     [Parameter]
     public EventCallback<TargetingDefenderData> OnDataUpdated { get; set; }
@@ -241,20 +241,20 @@
 
         // Default to Parry when in parry mode (overrides InitialData default of Passive).
         // Only applies when no explicit non-passive choice has been made.
-        if (IsInParryMode && defenseType == DefenseType.Passive && !IsRangedAttack)
+        if (Options.IsInParryMode && Options.CanParry && defenseType == DefenseType.Passive && !IsRangedAttack)
             defenseType = DefenseType.Parry;
     }
 
     private int GetAvailableAPForBoost()
     {
         var baseCost = defenseCostType == ActionCostType.TwoAP ? 2 : 1;
-        return Math.Max(0, MaxAPBoost - baseCost);
+        return Math.Max(0, Options.MaxAPBoost - baseCost);
     }
 
     private int GetAvailableFATForBoost()
     {
         var baseCost = defenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-        return Math.Max(0, MaxFATBoost - baseCost);
+        return Math.Max(0, Options.MaxFATBoost - baseCost);
     }
 
     private async Task OnDefenseCostTypeChanged(ActionCostType type)
@@ -326,22 +326,27 @@
         await OnConfirmChanged.InvokeAsync(!IsConfirmed);
     }
 
-    private TargetingDefenderData BuildDefenderData()
-    {
-        return new TargetingDefenderData
+    private TargetingDefenderData BuildDefenderData() =>
+        // Same builder NPC agents use
+        Options.Build(new DefenseChoices
         {
             DefenseType = defenseType,
+            CostType = defenseCostType,
+            APBoost = apBoost,
+            FATBoost = fatBoost,
             IsMoving = isMoving,
             IsProne = isProne,
             IsCrouching = isCrouching,
-            Cover = cover,
-            DefenseCostType = defenseCostType,
-            APBoost = apBoost,
-            FATBoost = fatBoost,
-            DodgeAS = DodgeAS,
-            ParryAS = ParryAS,
-            IsInParryMode = IsInParryMode,
-            DamageClass = DefenderDamageClass
-        };
-    }
+            Cover = cover
+        });
+
+    // The attacker sees the defender's choices read-only, without the defender's options
+    private bool Shown(bool available) => IsReadOnly || available;
+
+    private string GetParryHint() =>
+        IsReadOnly ? "TV = Weapon AS + roll (1 AP + 1 FAT)"
+        : !Options.HasParryWeapon ? "Needs a melee weapon equipped"
+        : Options.IsInParryMode ? $"FREE while in Parry Mode ({Options.ParryWeaponName})"
+        : !Options.CanParry ? "Not enough resources"
+        : $"TV = {Options.ParrySkillName} AS + roll (1 AP + 1 FAT)";
 }
