@@ -50,6 +50,19 @@ namespace Threa.Dal.Sqlite
                 removeCommand.Parameters.AddWithValue("@Id", id);
                 await removeCommand.ExecuteNonQueryAsync();
 
+                // Remove pending join requests for the character; otherwise the GM sees a
+                // request for a character that no longer exists. JoinRequestDal creates the
+                // table, so it may not exist yet.
+                using var hasJoinRequestsCommand = Connection.CreateCommand();
+                hasJoinRequestsCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'JoinRequests'";
+                if ((long)(await hasJoinRequestsCommand.ExecuteScalarAsync() ?? 0L) > 0)
+                {
+                    using var removeRequestsCommand = Connection.CreateCommand();
+                    removeRequestsCommand.CommandText = "DELETE FROM JoinRequests WHERE CharacterId = @Id";
+                    removeRequestsCommand.Parameters.AddWithValue("@Id", id);
+                    await removeRequestsCommand.ExecuteNonQueryAsync();
+                }
+
                 // Delete the character
                 var sql = "DELETE FROM Characters WHERE Id = @Id";
                 using var command = Connection.CreateCommand();
