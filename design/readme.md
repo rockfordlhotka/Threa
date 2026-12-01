@@ -12,10 +12,10 @@ This folder contains the game rules and design specifications for the Threa tabl
 |----------|-------------|
 | [Game Rules Specification](GAME_RULES_SPECIFICATION.md) | **Primary reference** - Complete game mechanics including dice system, attributes, skills, combat, damage, equipment, magic, and currency |
 | [Actions](ACTIONS.md) | **Universal action framework** - The core action resolution flow that all skill uses follow |
-| [Combat System](COMBAT_SYSTEM.md) | Combat resolution with AP integration, initiative, defense options, melee/ranged attacks, and damage |
+| [Combat System](COMBAT_SYSTEM.md) | Combat resolution with AP integration, round phases, defense options, melee/ranged attacks, and damage |
 | [Movement](MOVEMENT.md) | Movement categories, distances, and battlefield positioning |
 | [Action Points](ACTION_POINTS.md) | Action economy system - AP calculation, costs, recovery, and interaction with Fatigue |
-| [Time System](TIME_SYSTEM.md) | Rounds, initiative, cooldowns, and long-term time events (minute, turn, hour, day, week) |
+| [Time System](TIME_SYSTEM.md) | Rounds and round phases, cooldowns, and long-term time events (minute, turn, hour, day, week) |
 | [Skill Progression](SKILL_PROGRESSION.md) | Usage-based skill advancement system with base costs, multipliers, and level meanings |
 
 ### Character Systems

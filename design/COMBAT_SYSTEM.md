@@ -9,7 +9,7 @@ Combat actions follow the universal action resolution framework defined in [ACTI
 **Related Documents**:
 - [Actions](ACTIONS.md) - Universal action resolution framework
 - [Action Points](ACTION_POINTS.md) - AP calculation, costs, and recovery
-- [Time System](TIME_SYSTEM.md) - Rounds, initiative, and cooldowns
+- [Time System](TIME_SYSTEM.md) - Rounds, round phases, and cooldowns
 - [Game Rules Specification](GAME_RULES_SPECIFICATION.md) - Dice mechanics, damage tables
 - [Ranged Weapons (Sci-Fi)](RANGED_WEAPONS_SCIFI.md) - Modern/futuristic firearms, fire modes, ammo types
 - [Implants System](IMPLANTS_SYSTEM.md) - Cybernetic implants, installation, activation
@@ -17,19 +17,20 @@ Combat actions follow the universal action resolution framework defined in [ACTI
 
 ---
 
-## Initiative
+## Round Phases (No Initiative)
 
-Initiative determines the order in which characters act within a round.
+Everything in a round happens **simultaneously**; there is no initiative order. The round is a
+timeline of phases around the **primary phase** P, where everyone acts by default. The full rule is
+[Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing). In short:
 
-### Initiative Order
+| Action | When | Cost on top of the action |
+|--------|------|---------------------------|
+| **Regular action** (every character) | P, or held to any later phase | None |
+| **Bought back** (declared all at once in phase 0) | P−n | n × (1 AP + 1 FAT, or 2 AP) |
+| **Bought forward** (after the regular action) | A later phase than the previous action | 1 AP + 1 FAT (or 2 AP) |
 
-Characters act in order of **Available AP** (highest first):
-
-1. Character/NPC with highest Available AP acts first
-2. Ties resolved by GM discretion (or Awareness skill as tiebreaker)
-3. Initiative is recalculated each round based on current Available AP
-
-**Strategic Implication**: Characters who pass or take fewer actions will have higher Available AP in subsequent rounds, potentially acting earlier.
+Every action after a character's first in the round takes −1 AS. Characters in the same phase act
+simultaneously. Defenses are reactions, made whenever an attack comes.
 
 ### Passing and Delaying
 
@@ -645,31 +646,33 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
 
 **Round 1**:
 
-1. **Initiative**: Aldric (5 AP) acts before Goblin (3 AP)
+1. **Phase 0**: Aldric wants to strike before the Goblin can, so he buys back 1 phase
+   (1 AP + 1 FAT → Now 4 AP, FAT 11). The Goblin buys back none.
 
-2. **Aldric's First Attack**:
-   - Cost: 1 AP + 1 FAT → Now 4 AP, FAT 11
+2. **P−1, Aldric attacks**:
+   - Cost: 1 AP + 1 FAT → Now 3 AP, FAT 10
    - Roll: 14 + 4dF+ (+2) = 16 AV
    - Goblin defends (passive, no AP): TV = 9 - 1 = 8
    - SV = 16 - 8 = 8 → Hit! Proceed to damage.
 
-3. **Aldric's Second Attack** (chooses to continue):
-   - Cost: 1 AP + 1 FAT → Now 3 AP, FAT 10
-   - Penalty: -1 AS for multiple action
-   - Roll: 13 + 4dF+ (-1) = 12 AV
-   - Goblin still passive: TV = 8
-   - SV = 12 - 8 = 4 → Hit!
-
-4. **Goblin's Turn** (3 AP):
-   - Goblin attacks with dagger
+3. **P, the Goblin attacks** (3 AP):
    - Cost: 1 AP + 1 FAT → Now 2 AP
    - Roll: 8 + 4dF+ (+1) = 9 AV
    - Aldric actively dodges (1 AP + 1 FAT → Now 2 AP, FAT 9)
    - Aldric rolls: 11 + 4dF+ (+2) = 13 TV
    - SV = 9 - 13 = -4 → Miss!
 
+4. **P+1, Aldric attacks again**: his regular action, held past P; the Goblin keeps its last 2 AP:
+   - Cost: 1 AP + 1 FAT → Now 1 AP, FAT 8
+   - Penalty: -1 AS for multiple action
+   - Roll: 13 + 4dF+ (-1) = 12 AV
+   - Goblin still passive: TV = 8
+   - SV = 12 - 8 = 4 → Hit!
+
+Nobody acts after P+1, so the round ends.
+
 **End of Round**:
-- Aldric: Recovers FAT/4 = 2 AP (now 4 AP), +1 FAT baseline
+- Aldric: Recovers FAT/4 = 2 AP (now 3 AP), +1 FAT baseline
 - Goblin: Recovers FAT/4 AP, +1 FAT baseline
 
 ---
@@ -752,10 +755,10 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 
 ### Combat Action Resolution Flow
 
-1. Check initiative order (by Available AP)
-2. Active character declares action and target
+1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT, or 2 AP) for n phases
+2. Run the timeline from the earliest phase (P−n) through P and later; in each phase, each acting character declares action and target
 3. Check AP/FAT availability
-4. Apply multiple action penalty if applicable
+4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT (or 2 AP) extra for a bought-forward action (one after the regular action)
 5. Apply any boosts
 6. Attacker rolls AV
 7. Defender chooses active or passive defense
@@ -764,7 +767,7 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 10. If hit, resolve defense sequence
 11. Apply damage
 12. Deduct AP/FAT costs
-13. Next character in initiative
+13. When everyone in the phase has acted, go to the next phase; end the round when nobody acts any further
 
 ### Required Tracking
 

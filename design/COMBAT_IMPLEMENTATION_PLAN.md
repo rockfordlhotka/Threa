@@ -13,7 +13,7 @@ The following systems provide the foundation for combat:
 | System | Location | Relevance to Combat |
 |--------|----------|---------------------|
 | **Actions System** | `GameMechanics/Actions/` | Universal 9-step resolution, AS calculation, boosts, modifiers, result tables |
-| **Time System** | `GameMechanics/Time/` | Rounds, initiative (by AP), cooldowns, end-of-round processing |
+| **Time System** | `GameMechanics/Time/` | Rounds, round phases, cooldowns, end-of-round processing |
 | **Action Points** | `GameMechanics/ActionPoints.cs` | Action costs (1 AP + 1 FAT or 2 AP), recovery, rest |
 | **Wounds** | `GameMechanics/WoundList.cs` | Location-based wounds, FAT damage over time, limb tracking |
 | **Effects System** | `GameMechanics/Effects/` | Status effects, stacking, duration, modifiers |
@@ -233,5 +233,5 @@ Each phase is complete when:
 - [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md) - Full combat design specification
 - [ACTIONS.md](ACTIONS.md) - Universal action resolution framework
 - [ACTION_POINTS.md](ACTION_POINTS.md) - AP costs and recovery
-- [TIME_SYSTEM.md](TIME_SYSTEM.md) - Rounds, initiative, cooldowns
+- [TIME_SYSTEM.md](TIME_SYSTEM.md) - Rounds, round phases, cooldowns
 - [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) - Dice mechanics, damage tables

@@ -356,6 +356,32 @@ Not all skill usage generates the same advancement potential:
 
 Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All combat actions consume Fatigue (FAT), creating a natural pacing mechanism where characters tire from extended fighting.
 
+#### Rounds and Timing
+
+A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P):
+
+`... P-2, P-1, P, P+1, P+2 ...`
+
+Characters in the same phase act simultaneously. Earlier phases resolve before later ones.
+
+**Regular action:** every character gets one action at its normal cost in **P**, or in **any later phase** if they choose to hold it. Holding is free, and a character may also not act at all.
+
+**Buying back (an earlier action):** in **phase 0**, before the timeline starts, all characters declare at the same time whether they buy back time; nobody raises in answer to someone else. **Buying back n phases** costs **n × (1 AP + 1 FAT)** on top of the action (each 1 AP + 1 FAT can be paid as 2 AP), and gives the character an action at **P−n**. They still have their regular action at P (or later). A character can buy back as far as they have the AP and FAT to pay for.
+
+**Buying forward (more actions):** after their regular action, a character can take more actions in the round, each in a **later phase** than their previous one. Each costs **1 AP + 1 FAT (or 2 AP) on top of** the action's own cost.
+
+**Paying with AP:** as with every action cost, any 1 AP + 1 FAT here can be paid as **2 AP** instead.
+
+**Multiple-action penalty:** every action after a character's first in the round takes **−1 AS**, however it was bought (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
+
+The round ends when nobody wants to act in any later phase, or nobody has the AP to. Then end-of-round processing runs (see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
+
+Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre attacks at P. The goblin holds its regular action and attacks at P+1. Kara also takes her regular action at P+1, at normal cost but −1 AS, since it's her second action. Bram attacks at P, then again at P+2 by buying forward: 1 AP + 1 FAT on top of the attack, at −1 AS.
+
+- Buying back is worth it when acting first matters: getting a shot off before the target reaches cover, or moving out of reach before an attack lands. Holding is worth it to see what others do first.
+- Buying back time is not itself an action; the action it buys is.
+- Defending is a reaction, not an action on the timeline: a character defends when attacked, in whatever phase the attack comes (an active defense still costs 1 AP + 1 FAT, or 2 AP).
+
 #### Attack and Defense Resolution
 
 **Attack Value (AV)**: For all attacks, the attacker rolls:
@@ -373,7 +399,7 @@ Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All
 
 #### Melee Combat
 
-**Attacking**: Melee attacks cost **1 FAT** and use the weapon's associated skill.
+**Attacking**: A melee attack is an action with the standard cost, **1 AP + 1 FAT (or 2 AP)**, and uses the weapon's associated skill.
 
 - Attacker rolls: **Weapon Skill AS + 4dF+** = AV
 - If the defender is not surprised and has FAT > 0, they automatically defend
@@ -381,18 +407,18 @@ Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All
 **Defending**: The defender uses their Dodge (DEX) skill.
 
 - Defender rolls: **Dodge AS + 4dF+** = TV
-- Defending costs **1 FAT**
+- An active defense costs the standard action cost, **1 AP + 1 FAT (or 2 AP)**. A passive defense costs nothing (see [Defense Options](COMBAT_SYSTEM.md#defense-options))
 - If the attack succeeds (AV ≥ TV), armor and shields may still absorb damage
 
 **Parry Mode**: Characters can enter parry mode as an action.
 
 - While in parry mode, the character uses their primary weapon skill for defense instead of Dodge
-- Parry does NOT cost FAT per defense (unlike Dodge)
+- Entering parry mode is an action (1 AP + 1 FAT, or 2 AP); after that, each parry costs nothing (unlike Dodge)
 - Parry only works against melee attacks (not ranged)
 - Character must meet minimum skill level to use the equipped weapon
 - Parry mode ends when the character takes another action
 
-**Dual Wielding**: Attacking with both weapons costs **2 FAT** total.
+**Dual Wielding**: Attacking with both weapons costs **2 AP + 2 FAT (or 4 AP)** total.
 
 - Primary hand attacks normally: **Weapon Skill AS + 4dF+**
 - Off-hand attacks at penalty: **Weapon Skill AS - 2 + 4dF+**
