@@ -83,15 +83,19 @@ namespace GameMechanics.Player
         [Update]
         private async Task SaveAsync([Inject] IPlayerDal dal)
         {
-            Threa.Dal.Dto.Player? player = new()
-            {
-                Id = Id,
-                Name = Name,
-                Email = Email,
-                ImageUrl = ImageUrl
-            };
+            // Update the stored player in place: SavePlayerAsync replaces the whole
+            // record, so a fresh DTO would wipe roles, recovery Q&A, lockout state, etc.
+            var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
+                ?? new Threa.Dal.Dto.Player { Id = Id };
+            player.Name = Name;
+            player.Email = Email;
+            player.ImageUrl = ImageUrl;
             if (!string.IsNullOrWhiteSpace(NewPassword))
-                player.HashedPassword = NewPassword;
+            {
+                // Login verifies with BCrypt, so the password must be stored hashed
+                player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
+                player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(NewPassword, player.Salt);
+            }
             var result = await dal.SavePlayerAsync(player);
             LoadProperty(IdProperty, result.Id);
             LoadProperty(NewPasswordProperty, string.Empty);

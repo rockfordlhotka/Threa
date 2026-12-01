@@ -115,17 +115,19 @@ namespace GameMechanics.Player
         [Update]
         private async Task SaveAsync([Inject] IPlayerDal dal)
         {
-            Threa.Dal.Dto.Player? player = new()
-            {
-                Id = Id,
-                Name = Name,
-                Email = Email,
-                ImageUrl = ImageUrl,
-                ContactEmail = ContactEmail,
-                UseGravatar = UseGravatar,
-                SecretQuestion = SecretQuestion,
-                SecretAnswer = SecretAnswer
-            };
+            // Update the stored player in place: SavePlayerAsync replaces the whole
+            // record, so a fresh DTO would wipe the password hash, roles, IsEnabled
+            // and recovery lockout state.
+            var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
+                ?? new Threa.Dal.Dto.Player { Id = Id };
+            player.Name = Name;
+            player.Email = Email;
+            player.ImageUrl = ImageUrl;
+            player.ContactEmail = ContactEmail;
+            player.UseGravatar = UseGravatar;
+            player.SecretQuestion = SecretQuestion;
+            // Stored trimmed and lowercase, as registration does and recovery expects
+            player.SecretAnswer = (SecretAnswer ?? string.Empty).Trim().ToLowerInvariant();
             var result = await dal.SavePlayerAsync(player);
             LoadProperty(IdProperty, result.Id);
         }
