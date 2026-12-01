@@ -28,15 +28,15 @@ A round represents 3 seconds of game time and is the primary unit for combat and
 Everything in a round happens simultaneously; there is no initiative order. The round repeats a
 cycle until nobody acts (full rule: [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing)):
 
-1. **Phase 0 (declare):** characters may buy back time to act first, for **1 AP + 1 FAT**
-2. **Phase 1 (buyers act):** those who bought back time act, simultaneously, at normal cost
-3. **Phase 2 (everyone else acts):** everyone else who wants to act does, simultaneously
+1. **Phase 0 (declare):** all at once, characters may buy back **n phases** of time, for **n × (1 AP + 1 FAT)**
+2. **Action phases (1, 2, ...):** characters act in order of how far they bought back, highest first;
+   those who bought back nothing act last. Actions in the same phase happen simultaneously, at normal cost
 
 When a cycle passes with no actions (or nobody has AP left), **End of Round Processing** follows.
 
 ### Action Phase
 
-In phase 1 (if they bought back time) or phase 2, a character may:
+In their action phase, a character may:
 
 - **Act**: Spend AP (and optionally FAT) to perform actions
 - **Pass**: Take no action, preserving Available AP for later rounds

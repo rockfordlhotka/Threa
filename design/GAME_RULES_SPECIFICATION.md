@@ -362,14 +362,15 @@ A round is 3 seconds. Everything in a round happens **simultaneously**: there is
 
 A round runs as a series of cycles:
 
-1. **Phase 0 (declare):** each character may declare that they are buying back time. It costs **1 AP + 1 FAT**, on top of the cost of the action they then take.
-2. **Phase 1 (buyers act):** the characters who bought back time take their action, at its normal cost. Their actions happen simultaneously with each other.
-3. **Phase 2 (everyone else acts):** every other character who wants to act takes their action, simultaneously.
+1. **Phase 0 (declare):** all characters declare at the same time how many phases of time they buy back, if any. Buying back **n phases costs n × (1 AP + 1 FAT)**, on top of the cost of the action they then take. A character can buy back as many phases as they have the AP and FAT to pay for, leaving enough to pay for the action itself. Declarations are made all at once: nobody raises in answer to someone else.
+2. **Action phases (phase 1, 2, ...):** characters act in order of how far they bought back, highest first. Everyone who bought back the most acts in phase 1, the next-highest group in phase 2, and so on; characters who bought back nothing act in the last phase. Each action costs its normal cost, and actions within the same phase happen simultaneously.
+
+Example: Kara buys back 2 phases (2 AP + 2 FAT), Bram and the ogre buy back 1 each (1 AP + 1 FAT), and the goblins buy back none. Kara acts in phase 1; Bram and the ogre act together in phase 2; the goblins act together in phase 3. If nobody buys back, everyone acts together in phase 1.
 
 Then a new cycle starts with another phase 0. The cycles repeat until nobody wants to act, or nobody has the AP to, and then the round ends (end-of-round processing, see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
 
 - Each character takes **at most one action per cycle**. A character may sit out a cycle and act in a later one while the round lasts.
-- Buying back time is worth it when acting first matters: phase 1 actions resolve before anyone else acts in that cycle, for example getting a shot off before the target reaches cover, or moving out of reach before an attack lands.
+- Buying back time is worth it when acting first matters: an earlier phase resolves before the later ones, for example getting a shot off before the target reaches cover, or moving out of reach before an attack lands.
 - Buying back time is not itself an action: it doesn't count toward the multiple-action penalty.
 - Defending is a reaction, not an action in the cycle: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
 

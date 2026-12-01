@@ -334,7 +334,7 @@ General skill use outside combat:
 ### Within a Round (Combat)
 
 - Multiple actions allowed, limited by AP
-- No initiative: actions happen simultaneously in phases; buying back time (1 AP + 1 FAT) acts first (see [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing))
+- No initiative: actions happen simultaneously in phases; buying back n phases of time (n × (1 AP + 1 FAT)) acts earlier (see [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing))
 - -1 AS penalty after first action
 - Actions resolve immediately
 

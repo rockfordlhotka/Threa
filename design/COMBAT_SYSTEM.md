@@ -24,9 +24,9 @@ everyone else, a character **buys back time**. The full rule is
 [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing). In short, the round repeats
 this cycle until nobody acts:
 
-1. **Phase 0 (declare):** characters may buy back time, for **1 AP + 1 FAT** on top of their action
-2. **Phase 1 (buyers act):** the buyers take their action, simultaneously, at normal cost
-3. **Phase 2 (everyone else acts):** everyone else who wants to act does, simultaneously
+1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)** on top of their action
+2. **Action phases (1, 2, ...):** the biggest buyers act first, then the next, down to those who bought back nothing.
+   Actions in the same phase happen simultaneously, at normal cost
 
 Each character takes at most one action per cycle. Defenses are reactions, made whenever an attack comes.
 
@@ -646,8 +646,8 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
 
 **Cycle 1**:
 
-1. **Phase 0**: Aldric wants to strike before the Goblin can, so he buys back time
-   (1 AP + 1 FAT → Now 4 AP, FAT 11). The Goblin doesn't.
+1. **Phase 0**: Aldric wants to strike before the Goblin can, so he buys back 1 phase
+   (1 AP + 1 FAT → Now 4 AP, FAT 11). The Goblin buys back none.
 
 2. **Phase 1, Aldric attacks**:
    - Cost: 1 AP + 1 FAT → Now 3 AP, FAT 10
@@ -666,7 +666,7 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
 
 4. **Phase 0**: nobody buys back time.
 
-5. **Phase 2, Aldric attacks again**; the Goblin holds its last 2 AP:
+5. **Phase 1** (nobody bought back, so anyone acting acts now): **Aldric attacks again**; the Goblin holds its last 2 AP:
    - Cost: 1 AP + 1 FAT → Now 1 AP, FAT 8
    - Penalty: -1 AS for multiple action
    - Roll: 13 + 4dF+ (-1) = 12 AV
@@ -759,8 +759,8 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 
 ### Combat Action Resolution Flow
 
-1. Phase 0: collect buy-back declarations; charge each buyer 1 AP + 1 FAT
-2. In phase 1 (buyers), then phase 2 (everyone else), each acting character declares action and target
+1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT) for n phases
+2. In each action phase (highest buy-back first, non-buyers last), each acting character declares action and target
 3. Check AP/FAT availability
 4. Apply multiple action penalty if applicable
 5. Apply any boosts
@@ -771,7 +771,7 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 10. If hit, resolve defense sequence
 11. Apply damage
 12. Deduct AP/FAT costs
-13. When everyone in the phase has acted, go to the next phase; after phase 2, start a new cycle at phase 0; end the round when a cycle has no actions
+13. When everyone in the phase has acted, go to the next phase; after the last phase, start a new cycle at phase 0; end the round when a cycle has no actions
 
 ### Required Tracking
 
