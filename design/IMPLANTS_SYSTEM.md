@@ -507,12 +507,12 @@ For skills the character has natively, `SkillEdit.AbilityScore` automatically ap
 AS = Bonus(nativeLevel) + ChipBonus + AttributeBase + EffectModifier
 ```
 
-where `ChipBonus = max(0, chipLevel - nativeLevel)`.
+where `ChipBonus = max(0, chipLevel - nativeLevel)`. Levels are compared, not `Bonus` (= level - 5): native level 3 with a level-4 chip gives `ChipBonus` 1, so the skill works at level 4.
 
-For skills the character does **not** have natively, use `CharacterEdit.GetChipGrantedSkills()` to enumerate them. The UI computes AS as:
+For skills the character does **not** have natively, use `CharacterEdit.GetChipGrantedSkills()` to enumerate them. The chip level stands in for the skill level, so AS follows the usual rule (`SkillLookup.GetChipSkillAbilityScore`):
 
 ```
-AS = AttributeBase(chipPrimaryAttribute) + chipLevel
+AS = AttributeBase(chipPrimaryAttribute) + chipLevel - 5 + EffectModifier
 ```
 
 ### Data Format

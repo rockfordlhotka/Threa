@@ -280,17 +280,7 @@
             fatBoost = InitialData.FATBoost;
             range = InitialData.Range ?? RangeCategory.Medium;
             // Auto-select fire mode based on weapon capabilities when not yet set
-            if (InitialData.FireMode.HasValue)
-            {
-                fireMode = InitialData.FireMode.Value;
-            }
-            else
-            {
-                if (InitialData.SupportsSingle) fireMode = FireMode.Single;
-                else if (InitialData.SupportsBurst) fireMode = FireMode.Burst;
-                else if (InitialData.SupportsSuppression) fireMode = FireMode.Suppression;
-                else fireMode = FireMode.Single;
-            }
+            fireMode = InitialData.FireMode ?? InitialData.DefaultFireMode;
             actionCostType = InitialData.ActionCostType;
 
             // Weapons are embedded in InitialData by CombatContent.BuildAttackerData —
@@ -320,9 +310,8 @@
 
     private int GetEffectiveSkillAS()
     {
-        var w = GetSelectedWeapon();
-        if (w?.SkillAS > 0) return w.SkillAS;
-        return BaseSkillAS;
+        // The selected weapon's own skill, as the attack will use it
+        return GetSelectedWeapon()?.SkillAS ?? BaseSkillAS;
     }
 
     private async Task OnWeaponSelectionChanged(ChangeEventArgs e)
@@ -395,50 +384,20 @@
 
     private TargetingAttackerData BuildAttackerData()
     {
-        var selectedWeapon = GetSelectedWeapon();
-        // Use the selected weapon's skill info if available; otherwise fall back to initial data.
-        var skillName = selectedWeapon?.SkillName is { Length: > 0 } wSkill
-            ? wSkill
-            : InitialData?.SkillName ?? "";
-        var skillAS = selectedWeapon?.SkillAS > 0
-            ? selectedWeapon.SkillAS
-            : BaseSkillAS;
-        return new TargetingAttackerData
+        // Same builder as AttackOptions (and NPC agents): the initial data with the
+        // selected weapon and this panel's choices applied
+        var baseData = InitialData ?? new TargetingAttackerData { ActionType = ActionType };
+        return baseData.With(new AttackChoices
         {
-            ActionType = ActionType,
-            SkillId = InitialData?.SkillId ?? "",
-            SkillName = skillName,
-            SkillAS = skillAS,
-            WeaponAVModifier = selectedWeapon?.WeaponAVModifier ?? WeaponAVModifier,
-            WeaponSVModifier = selectedWeapon?.WeaponSVModifier ?? InitialData?.WeaponSVModifier ?? 0,
-            WeaponDamageClass = selectedWeapon?.WeaponDamageClass ?? InitialData?.WeaponDamageClass ?? 1,
-            WeaponName = selectedWeapon?.Name ?? InitialData?.WeaponName,
-            WeaponTemplateId = selectedWeapon?.TemplateId ?? InitialData?.WeaponTemplateId ?? 0,
-            WeaponDamageModifiers = selectedWeapon?.WeaponDamageModifiers ?? InitialData?.WeaponDamageModifiers,
-            DamageType = selectedWeapon != null
-                ? DamageTypeNames.Parse(selectedWeapon.DamageType)
-                : InitialData?.DamageType ?? DamageType.Bashing,
-            AttackerCharacterId = InitialData?.AttackerCharacterId ?? 0,
-            IsDodgeable = InitialData?.IsDodgeable ?? false,
-            CurrentLoadedAmmo = InitialData?.CurrentLoadedAmmo ?? 0,
-            AmmoDamageModifier = InitialData?.AmmoDamageModifier ?? 0,
-            AmmoSpecialEffect = InitialData?.AmmoSpecialEffect,
             IsMoving = isMoving,
-            ActionCostType = actionCostType,
+            CostType = actionCostType,
             APBoost = apBoost,
             FATBoost = fatBoost,
-            IsCalledShot = isCalledShot,
             CalledShotLocation = isCalledShot ? calledShotLocation : null,
             UsePhysicality = usePhysicality,
-            PhysicalityAS = InitialData?.PhysicalityAS ?? 0,
-            Range = ActionType == TargetingActionType.RangedAttack ? range : null,
-            FireMode = ActionType == TargetingActionType.RangedAttack ? fireMode : null,
-            AvailableWeapons = InitialData?.AvailableWeapons,
-            WeaponItemId = InitialData?.WeaponItemId ?? Guid.Empty,
-            SupportsSingle = InitialData?.SupportsSingle ?? true,
-            SupportsBurst = InitialData?.SupportsBurst ?? false,
-            SupportsSuppression = InitialData?.SupportsSuppression ?? false
-        };
+            Range = range,
+            FireMode = fireMode
+        }, GetSelectedWeapon());
     }
 
     private async Task SetFireMode(FireMode mode)

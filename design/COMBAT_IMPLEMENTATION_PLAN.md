@@ -63,7 +63,7 @@ The following systems provide the foundation for combat:
 **Implemented Features**:
 - ✅ **Passive Defense**: Dodge AS - 1 (no roll, no cost)
 - ✅ **Active Dodge**: Dodge AS + 4dF+ (costs action)
-- ✅ **Active Parry**: Weapon/Shield AS + 4dF+ (costs action to enter mode)
+- ✅ **Active Parry**: Weapon AS + 4dF+ (costs action to enter mode)
 - ✅ **Parry Mode**: Free defenses until broken by non-parry action
 - ✅ **Shield Block**: Shield AS + 4dF+ vs TV 8 (free action, like Physicality bonus)
 - ✅ Parry cannot be used against ranged attacks

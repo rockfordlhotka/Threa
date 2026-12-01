@@ -14,6 +14,7 @@
 @inject Radzen.DialogService DialogService
 @inject ItemEffectService ImplantEffectService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
+@inject ISkillDal SkillDal
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
@@ -268,7 +269,7 @@
                             @foreach (var granted in (Character?.GetChipGrantedSkills() ?? Enumerable.Empty<GameMechanics.Items.GrantedSkillInfo>())
                                 .Where(g => !(Character?.Skills?.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)) ?? false)))
                             {
-                                var chipAS = GameMechanics.SkillEdit.GetAttributeBase(Character!, granted.PrimaryAttribute) + granted.SkillLevel;
+                                var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
                                 var chipCtx = new GameMechanics.SkillCheckContext(granted.SkillName, granted.PrimaryAttribute, chipAS, IsChipSkill: true);
                                 <button class="btn combat-tile combat-tile-skills @(!CanAct() ? "combat-tile-dimmed" : "")"
                                         @onclick="() => StartSkillCheckWithSkill(chipCtx)"
@@ -371,9 +372,9 @@
                     Table="Table"
                     AvailableSkills="attackSkills"
                     SelectedSkill="selectedSkill"
-                    WeaponAVModifier="meleeWeaponAVModifier"
-                    WeaponSVModifier="meleeWeaponSVModifier"
-                    WeaponDamageClass="meleeWeaponDamageClass"
+                    WeaponAVModifier="@(selectedMeleeWeapon?.WeaponAVModifier ?? 0)"
+                    WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
+                    WeaponDamageClass="@(selectedMeleeWeapon?.WeaponDamageClass ?? 1)"
                     AvailableWeapons="meleeWeaponOptions"
                     OnWeaponChanged="OnMeleeWeaponChanged"
                     OnCancel="ReturnToDefault"
@@ -571,13 +572,8 @@
 
     // Melee weapon options (equipped weapons + virtual weapons like Punch/Kick)
     private List<MeleeWeaponInfo> meleeWeaponOptions = new();
-    private int meleeWeaponAVModifier;
-    private int meleeWeaponSVModifier;
-    private int meleeWeaponDamageClass = 1;
-    private string meleeWeaponName = "";
-    private string meleeWeaponDamageType = "Bashing";
-    private Dictionary<string, int>? meleeWeaponDamageModifiers;
-    private int meleeWeaponTemplateId;
+    private MeleeWeaponInfo? selectedMeleeWeapon;
+    private AttackOptions? attackOptions;
 
     // Pending damage state (from defense when hit)
     private int? pendingDamageSV;
@@ -612,222 +608,17 @@
 
         equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
 
-        // Convert to EquippedItemInfo for weapon/armor filtering
-        var equippedItemInfos = equippedItems
-            .Where(i => i.Template != null)
-            .Select(i => new EquippedItemInfo(i, i.Template!))
-            .ToList();
-
-        // Detect melee weapons using WeaponSelector
-        var meleeWeapons = WeaponSelector.GetMeleeWeapons(equippedItemInfos).ToList();
-        // Note: hasWeaponEquipped will be set after ranged weapons are detected
-
-        // Build melee weapon options list (equipped weapons + virtual unarmed weapons)
-        meleeWeaponOptions = new List<MeleeWeaponInfo>();
-
-        // Add equipped melee weapons
-        foreach (var w in meleeWeapons)
-        {
-            // Parse per-type weapon damage if available
-            Dictionary<string, int>? weaponDamageModifiers = null;
-            var weaponProfile = GameMechanics.Combat.WeaponDamageProfile.FromJson(w.Template.WeaponDamage);
-            if (weaponProfile != null && weaponProfile.HasDamage)
-            {
-                weaponDamageModifiers = new Dictionary<string, int>();
-                foreach (var kv in weaponProfile.GetNonZeroTypes())
-                    weaponDamageModifiers[kv.Key.ToString()] = kv.Value;
-            }
-
-            var meleeSkillName = w.Template.RelatedSkill ?? "";
-            var meleeSkillAS = Character?.Skills
-                .FirstOrDefault(s => s.Name.Equals(meleeSkillName, StringComparison.OrdinalIgnoreCase))
-                ?.AbilityScore ?? 0;
-            meleeWeaponOptions.Add(new MeleeWeaponInfo
-            {
-                TemplateId = w.Template.Id,
-                Name = w.Template.Name,
-                SkillName = meleeSkillName,
-                SkillAS = meleeSkillAS,
-                WeaponAVModifier = w.Template.AVModifier,
-                WeaponSVModifier = w.Template.SVModifier,
-                WeaponDamageClass = w.Template.DamageClass,
-                DamageType = !string.IsNullOrWhiteSpace(w.Template.DamageType)
-                    ? w.Template.DamageType
-                    : weaponProfile?.PrimaryDamageType.ToString() ?? "Bashing",
-                WeaponDamageModifiers = weaponDamageModifiers,
-                IsVirtual = false,
-                Description = w.Template.ShortDescription
-            });
-        }
-
-        // Load virtual weapons (unarmed attacks: Punch, Kick) based on equipment state
-        var allTemplates = await ItemTemplateDal.GetAllTemplatesAsync();
-        var virtualWeaponTemplates = allTemplates.Where(t => t.IsVirtual || (t.ItemType == ItemType.Weapon && t.WeaponType == WeaponType.Unarmed)).ToList();
-        var availableUnarmed = WeaponSelector.GetAvailableUnarmedWeapons(virtualWeaponTemplates, equippedItemInfos);
-        foreach (var vw in availableUnarmed)
-        {
-            var virtualSkillName = vw.RelatedSkill ?? "";
-            var virtualSkillAS = Character?.Skills
-                .FirstOrDefault(s => s.Name.Equals(virtualSkillName, StringComparison.OrdinalIgnoreCase))
-                ?.AbilityScore ?? 0;
-            meleeWeaponOptions.Add(new MeleeWeaponInfo
-            {
-                TemplateId = vw.Id,
-                Name = vw.Name,
-                SkillName = virtualSkillName,
-                SkillAS = virtualSkillAS,
-                WeaponAVModifier = vw.AVModifier,
-                WeaponSVModifier = vw.SVModifier,
-                WeaponDamageClass = vw.DamageClass,
-                DamageType = vw.DamageType ?? "Bludgeoning",
-                IsVirtual = true,
-                Description = vw.ShortDescription
-            });
-        }
-
-        // Ensure at least a default unarmed weapon option so the targeting panel
-        // always shows a weapon dropdown instead of a static "Unarmed" fallback.
-        if (meleeWeaponOptions.Count == 0)
-        {
-            meleeWeaponOptions.Add(new MeleeWeaponInfo
-            {
-                TemplateId = 0,
-                Name = "Unarmed",
-                SkillName = "Hand-to-Hand",
-                SkillAS = Character?.Skills?
-                    .FirstOrDefault(s => s.Name.Equals("Hand-to-Hand", StringComparison.OrdinalIgnoreCase))
-                    ?.AbilityScore ?? 0,
-                WeaponAVModifier = 0,
-                WeaponSVModifier = 0,
-                WeaponDamageClass = 1,
-                DamageType = "Bludgeoning",
-                IsVirtual = true,
-                Description = "Unarmed attack"
-            });
-        }
-
-        // Set default weapon modifiers from first available option
-        var defaultWeapon = meleeWeaponOptions.FirstOrDefault();
-        meleeWeaponAVModifier = defaultWeapon?.WeaponAVModifier ?? 0;
-        meleeWeaponSVModifier = defaultWeapon?.WeaponSVModifier ?? 0;
-        meleeWeaponDamageClass = defaultWeapon?.WeaponDamageClass ?? 1;
-        meleeWeaponName = defaultWeapon?.Name ?? "Unarmed";
-        meleeWeaponDamageType = defaultWeapon?.DamageType ?? "Bashing";
-        meleeWeaponDamageModifiers = defaultWeapon?.WeaponDamageModifiers;
+        // Weapons the character can attack with (shared with NPC agents)
+        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
+        meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
+        selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
+        rangedWeapons = attackOptions.RangedWeapons.ToList();
+        hasRangedWeaponEquipped = rangedWeapons.Any();
+        hasWeaponEquipped = attackOptions.HasWeaponEquipped;
 
         // Detect shields
         var offHand = equippedItems.FirstOrDefault(i => i.EquippedSlot == EquipmentSlot.OffHand);
         hasShieldEquipped = offHand?.Template?.ItemType == ItemType.Shield;
-
-        // Load ranged weapons using WeaponSelector
-        rangedWeapons = new List<RangedWeaponInfo>();
-        var detectedRangedWeapons = WeaponSelector.GetRangedWeapons(equippedItemInfos).ToList();
-        foreach (var weaponInfo in detectedRangedWeapons)
-        {
-            var item = weaponInfo.Item;
-
-            // Try to load advanced ranged properties (fire modes, ammo, etc.) from CustomProperties
-            var rangedProps = RangedWeaponProperties.FromJson(item.Template?.CustomProperties);
-
-            // If rangedProps exists, use it; otherwise create basic ranged weapon with defaults
-            if (rangedProps != null || item.Template?.Range.HasValue == true)
-            {
-                var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
-                // Use the ranged skill from weapon properties, fall back to RelatedSkill, then template RelatedSkill
-                var skillName = !string.IsNullOrWhiteSpace(rangedProps?.RangedSkill)
-                    ? rangedProps.RangedSkill
-                    : item.Template?.RelatedSkill ?? "";
-                var skill = Character.Skills.FirstOrDefault(s => s.Id.Equals(skillName, StringComparison.OrdinalIgnoreCase));
-
-                // Check weapon's inherent AOE (grenades, rockets)
-                bool isAOECapable = rangedProps?.IsInherentAOE ?? false;
-                int blastRadius = rangedProps?.DefaultBlastRadius ?? 0;
-                string? blastFalloff = rangedProps?.DefaultBlastFalloff;
-                bool aoeFromAmmo = false;
-                int directHitBonus = 0;
-
-                // TODO: Look up loaded ammo template to check for ammo-provided AOE
-                // For now, inherent AOE is supported; ammo AOE will be checked at attack time
-
-                // Fetch loaded ammo properties (special effect, damage modifier) from the loaded ammo type
-                string? loadedAmmoSpecialEffect = null;
-                int loadedAmmoDamageModifier = 0;
-
-                if (ammoState.LoadedMagazineId.HasValue && CharacterItemDal != null)
-                {
-                    try
-                    {
-                        var magazineItem = await CharacterItemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
-                        var magProps = GameMechanics.Combat.AmmunitionProperties.FromJson(magazineItem?.Template?.CustomProperties);
-                        loadedAmmoSpecialEffect = magProps?.SpecialEffect;
-                    }
-                    catch { /* Non-fatal — skip ammo effect if lookup fails */ }
-                }
-
-                // Look up the actual ammo template (bullet, not magazine) to get its damage modifier
-                if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType) && ItemTemplateDal != null)
-                {
-                    try
-                    {
-                        var ammoTemplates = await ItemTemplateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
-                        var ammoTemplate = ammoTemplates.FirstOrDefault(t =>
-                        {
-                            var p = GameMechanics.Combat.AmmunitionProperties.FromJson(t.CustomProperties);
-                            return p != null && !p.IsContainer &&
-                                   string.Equals(p.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase);
-                        });
-                        if (ammoTemplate != null)
-                        {
-                            var ammoProps = GameMechanics.Combat.AmmunitionProperties.FromJson(ammoTemplate.CustomProperties);
-                            loadedAmmoDamageModifier = ammoProps?.DamageModifier ?? 0;
-                        }
-                    }
-                    catch { /* Non-fatal — skip ammo modifier if lookup fails */ }
-                }
-
-                rangedWeapons.Add(new RangedWeaponInfo
-                {
-                    ItemId = item.Id,
-                    TemplateId = item.Template?.Id ?? 0,
-                    Name = item.Template?.Name ?? "Unknown",
-                    SkillName = skillName,
-                    SkillAS = skill?.AbilityScore ?? 0,
-                    WeaponAVModifier = rangedProps?.AccuracyModifier ?? weaponInfo.Template.AVModifier,
-                    BaseSV = rangedProps?.BaseSVModifier ?? weaponInfo.Template.SVModifier,
-                    DamageType = WeaponDamageProfile.FromJson(weaponInfo.Template.WeaponDamage)?.PrimaryDamageType
-                        ?? DamageTypeNames.Parse(weaponInfo.Template.DamageType, DamageType.Projectile),
-                    DamageClass = Math.Max(1, weaponInfo.Template.DamageClass),
-                    LoadedAmmo = ammoState.LoadedAmmo,
-                    Capacity = rangedProps?.Capacity ?? 0,
-                    LoadedAmmoType = ammoState.LoadedAmmoType,
-                    AcceptedAmmoType = rangedProps?.AmmoType,
-                    ReloadType = rangedProps?.ReloadType ?? "Magazine",
-                    AcceptsLooseAmmo = rangedProps?.AcceptsLooseAmmo ?? false,
-                    LoadedMagazineId = ammoState.LoadedMagazineId,
-                    AmmoDamageModifier = loadedAmmoDamageModifier,
-                    LoadedAmmoSpecialEffect = loadedAmmoSpecialEffect,
-                    IsDodgeable = rangedProps?.IsDodgeable ?? true,
-                    SupportsSingle = rangedProps?.HasFireMode(FireMode.Single) ?? true,
-                    SupportsBurst = rangedProps?.HasFireMode(FireMode.Burst) ?? false,
-                    SupportsSuppression = rangedProps?.HasFireMode(FireMode.Suppression) ?? false,
-                    BurstSize = rangedProps?.BurstSize ?? 3,
-                    SuppressiveRounds = rangedProps?.SuppressiveRounds ?? 10,
-                    IsAOECapable = isAOECapable,
-                    BlastRadius = blastRadius,
-                    BlastFalloff = blastFalloff,
-                    AOEFromAmmo = aoeFromAmmo,
-                    DirectHitBonus = directHitBonus,
-                    ShortRange = rangedProps?.ShortRange ?? 10,
-                    MediumRange = rangedProps?.MediumRange ?? 20,
-                    LongRange = rangedProps?.LongRange ?? 40,
-                    ExtremeRange = rangedProps?.ExtremeRange ?? 60
-                });
-            }
-        }
-        hasRangedWeaponEquipped = rangedWeapons.Any();
-
-        // Set hasWeaponEquipped to true if EITHER melee or ranged weapons are equipped
-        hasWeaponEquipped = meleeWeapons.Any() || rangedWeapons.Any();
 
         // Detect equipped implants with toggleable effects
         hasToggleableImplantsEquipped = equippedItems.Any(i =>
@@ -866,8 +657,8 @@
         // Add virtual weapon skills (e.g., Hand-to-Hand for Punch/Kick)
         foreach (var vw in meleeWeaponOptions.Where(w => w.IsVirtual))
         {
-            if (!string.IsNullOrWhiteSpace(vw.SkillName))
-                equippedWeaponSkillNames.Add(vw.SkillName);
+            if (!string.IsNullOrWhiteSpace(vw.SkillId))
+                equippedWeaponSkillNames.Add(vw.SkillId);
         }
 
         var skills = Character.Skills.ToList();
@@ -924,6 +715,25 @@
             else if (skill.Name.Equals("Armor", StringComparison.OrdinalIgnoreCase))
             {
                 armorSkillAS = skill.AbilityScore;
+            }
+        }
+
+        // Skills the character hasn't learned count at level 0 (attribute - 5), as in targeted combat
+        var skillDefinitions = attackOptions.SkillDefinitions;
+        if (SkillLookup.Find(Character, CombatService.ArmorSkillName) == null)
+            armorSkillAS = SkillLookup.Resolve(Character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (hasShieldEquipped && !Character.Skills.Any(s => GetSkillCategory(s) == "Shield"))
+            shieldSkillAS = SkillLookup.Resolve(Character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (weaponSkillAS == 0)
+        {
+            // No learned skill for an equipped weapon: parry with the weapon's skill at level 0
+            var defense = DefenseOptions.For(Character,
+                equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
+                skillDefinitions);
+            if (defense.HasParryWeapon)
+            {
+                weaponSkillAS = defense.ParryAS;
+                weaponSkillName = defense.ParrySkillName ?? "";
             }
         }
 
@@ -1250,19 +1060,13 @@
 
     private void OnMeleeWeaponChanged(MeleeWeaponInfo weapon)
     {
-        meleeWeaponAVModifier = weapon.WeaponAVModifier;
-        meleeWeaponSVModifier = weapon.WeaponSVModifier;
-        meleeWeaponDamageClass = weapon.WeaponDamageClass;
-        meleeWeaponName = weapon.Name;
-        meleeWeaponDamageType = weapon.DamageType;
-        meleeWeaponDamageModifiers = weapon.WeaponDamageModifiers;
-        meleeWeaponTemplateId = weapon.TemplateId;
+        selectedMeleeWeapon = weapon;
 
         // If the weapon uses a different skill, try to select it
-        if (!string.IsNullOrEmpty(weapon.SkillName) && Character != null)
+        if (!string.IsNullOrEmpty(weapon.SkillId) && Character != null)
         {
             var matchingSkill = attackSkills.FirstOrDefault(s =>
-                s.Id.Equals(weapon.SkillName, StringComparison.OrdinalIgnoreCase));
+                s.Id.Equals(weapon.SkillId, StringComparison.OrdinalIgnoreCase));
             if (matchingSkill != null)
             {
                 selectedSkill = matchingSkill;
@@ -1733,107 +1537,14 @@
 
     private TargetingAttackerData BuildAttackerData(TargetingActionType actionType)
     {
-        if (Character == null)
-        {
-            return new TargetingAttackerData { ActionType = actionType };
-        }
+        if (attackOptions == null)
+            return new TargetingAttackerData { ActionType = actionType, AttackerCharacterId = Character?.Id ?? 0 };
 
-        // Find the appropriate skill and weapon info
-        GameMechanics.SkillEdit? skill = null;
-        int weaponAV = 0;
-        int weaponSV = 0;
-        int weaponDC = 1;
-        string? weaponName = null;
-        DamageType damageType = DamageType.Bashing;
-        bool isDodgeable = false;
-        int currentAmmo = 0;
-        Dictionary<string, int>? weaponDmgModifiers = null;
-        int weaponTemplateId = 0;
-
-        string? ammoSpecialEffect = null;
-        int ammoDamageModifier = 0;
-        Guid rangedWeaponItemId = Guid.Empty;
-        bool supportsSingle = true;
-        bool supportsBurst = false;
-        bool supportsSuppression = false;
-
-        if (actionType == TargetingActionType.RangedAttack && rangedWeapons.Any())
-        {
-            var weapon = rangedWeapons.First();
-            skill = Character.Skills.FirstOrDefault(s => s.Id.Equals(weapon.SkillName, StringComparison.OrdinalIgnoreCase));
-            weaponAV = weapon.WeaponAVModifier;
-            weaponSV = weapon.BaseSV;
-            weaponDC = weapon.DamageClass;
-            damageType = weapon.DamageType;
-            weaponName = weapon.Name;
-            isDodgeable = weapon.IsDodgeable;
-            currentAmmo = weapon.LoadedAmmo;
-            weaponTemplateId = weapon.TemplateId;
-            ammoSpecialEffect = weapon.LoadedAmmoSpecialEffect;
-            ammoDamageModifier = weapon.AmmoDamageModifier;
-            rangedWeaponItemId = weapon.ItemId;
-            supportsSingle = weapon.SupportsSingle;
-            supportsBurst = weapon.SupportsBurst;
-            supportsSuppression = weapon.SupportsSuppression;
-        }
-        else if (actionType == TargetingActionType.MeleeAttack)
-        {
-            skill = attackSkills.FirstOrDefault();
-            weaponAV = meleeWeaponAVModifier;
-            weaponSV = meleeWeaponSVModifier;
-            weaponDC = meleeWeaponDamageClass;
-            weaponName = meleeWeaponName;
-            damageType = DamageTypeNames.Parse(meleeWeaponDamageType);
-            weaponDmgModifiers = meleeWeaponDamageModifiers;
-            weaponTemplateId = meleeWeaponTemplateId;
-
-            // Fall back to equipped weapon name if no selection
-            if (string.IsNullOrEmpty(weaponName))
-            {
-                var mainHand = equippedItems.FirstOrDefault(i => i.EquippedSlot == EquipmentSlot.MainHand);
-                weaponName = mainHand?.Template?.Name ?? "Unarmed";
-            }
-        }
-        else if (actionType == TargetingActionType.Medical)
-        {
-            // Find medical skills
-            var medicalSkillNames = new[] { "First-Aid", "First Aid", "Nursing", "Doctor", "Medicine" };
-            skill = Character.Skills.FirstOrDefault(s =>
-                medicalSkillNames.Any(name => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
-        }
-
-        // Physicality AS drives the automatic melee damage-bonus check
-        var physicalitySkill = Character.Skills.FirstOrDefault(s =>
-            s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase));
-
-        return new TargetingAttackerData
-        {
-            ActionType = actionType,
-            SkillId = skill?.Id ?? "",
-            SkillName = skill?.Name ?? "",
-            SkillAS = skill?.AbilityScore ?? 0,
-            WeaponAVModifier = weaponAV,
-            WeaponSVModifier = weaponSV,
-            WeaponDamageClass = weaponDC,
-            WeaponName = weaponName,
-            DamageType = damageType,
-            IsDodgeable = isDodgeable,
-            CurrentLoadedAmmo = currentAmmo,
-            UsePhysicality = actionType == TargetingActionType.MeleeAttack && physicalitySkill != null,
-            PhysicalityAS = physicalitySkill?.AbilityScore ?? 0,
-            WeaponDamageModifiers = weaponDmgModifiers,
-            WeaponTemplateId = weaponTemplateId,
-            AttackerCharacterId = Character?.Id ?? 0,
-            AmmoSpecialEffect = ammoSpecialEffect,
-            AmmoDamageModifier = ammoDamageModifier,
-            AvailableWeapons = actionType == TargetingActionType.MeleeAttack ? new List<MeleeWeaponInfo>(meleeWeaponOptions) : null,
-            WeaponItemId = rangedWeaponItemId,
-            SupportsSingle = supportsSingle,
-            SupportsBurst = supportsBurst,
-            SupportsSuppression = supportsSuppression
-        };
+        // Melee uses the weapon last chosen in the attack panel; ranged the first ranged weapon
+        return actionType == TargetingActionType.MeleeAttack
+            ? attackOptions.BuildMelee(selectedMeleeWeapon)
+            : attackOptions.Build(actionType);
     }
-
     // ================================
     // Stance Chip Methods
     // ================================

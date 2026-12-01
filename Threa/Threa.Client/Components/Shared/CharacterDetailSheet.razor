@@ -233,7 +233,7 @@
                 {
                     @foreach (var skill in (Character?.Skills ?? Enumerable.Empty<SkillEdit>()).OrderBy(s => s.Name))
                     {
-                        var chipBonus = Character?.GetChipSkillLevelBonus(skill.Name, skill.Bonus) ?? 0;
+                        var chipBonus = Character?.GetChipSkillLevelBonus(skill.Name, skill.Level) ?? 0;
                         <div class="d-flex align-items-center gap-1 small @(skill.Level == 0 ? "text-muted" : "")">
                             <span class="flex-grow-1 text-truncate" title="@skill.Name">@skill.Name</span>
                             <span class="text-muted" style="width: 65px; text-align: center; flex-shrink: 0; white-space: nowrap;">@skill.PrimaryAttribute</span>
@@ -267,7 +267,7 @@
                 <div class="card-body py-2">
                     @foreach (var granted in chipOnlySkillsForCard)
                     {
-                        var chipAS = GameMechanics.SkillEdit.GetAttributeBase(Character!, granted.PrimaryAttribute) + granted.SkillLevel;
+                        var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
                         <div class="d-flex align-items-center gap-1 small mb-1" title="@granted.ChipName">
                             <span class="flex-grow-1 text-truncate" style="color: var(--bs-info);">@granted.SkillName</span>
                             <span class="text-muted" style="width: 65px; text-align: center; flex-shrink: 0; white-space: nowrap;">@granted.PrimaryAttribute</span>

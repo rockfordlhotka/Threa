@@ -86,17 +86,11 @@
                     <TargetingDefenderPanel DefenderName="@Interaction.DefenderName"
                                             ActionType="@Interaction.AttackerData.ActionType"
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
-                                            DodgeAS="@defenderDodgeAS"
-                                            ParryAS="@defenderParryAS"
-                                            IsInParryMode="@defenderIsInParryMode"
-                                            CanActiveDefense="@defenderCanActiveDefense"
-                                            CanParry="@defenderCanParry"
-                                            MaxAPBoost="@(!IsAttacker ? maxAPBoost : 0)"
-                                            MaxFATBoost="@(!IsAttacker ? maxFATBoost : 0)"
+                                            Options="@(IsAttacker ? DefenseOptions.None : DefenderOptions ?? DefenseOptions.None)"
+
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
                                             InitialData="@Interaction.DefenderData"
-                                            DefenderDamageClass="@defenderDamageClass"
                                             OnDataUpdated="UpdateDefenderData"
                                             OnConfirmChanged="ToggleDefenderConfirm" />
                 </div>
@@ -135,23 +129,11 @@
     [Parameter]
     public int maxFATBoost { get; set; }
 
+    /// <summary>
+    /// The defender's options, when this side is the defender (<see cref="IsAttacker"/> false).
+    /// </summary>
     [Parameter]
-    public int defenderDodgeAS { get; set; }
-
-    [Parameter]
-    public int defenderParryAS { get; set; }
-
-    [Parameter]
-    public bool defenderIsInParryMode { get; set; }
-
-    [Parameter]
-    public bool defenderCanActiveDefense { get; set; }
-
-    [Parameter]
-    public bool defenderCanParry { get; set; }
-
-    [Parameter]
-    public int defenderDamageClass { get; set; } = 1;
+    public DefenseOptions? DefenderOptions { get; set; }
 
     [Parameter]
     public List<MeleeWeaponInfo>? AttackerAvailableWeapons { get; set; }

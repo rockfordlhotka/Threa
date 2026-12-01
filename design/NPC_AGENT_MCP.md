@@ -55,14 +55,29 @@ One PR each.
 - Tools: `get_table_state`, `get_npc`, `observe_character`, `get_pending_attacks`. Results are
   structured content with output schemas.
 
-### 2. Headless attack and defense options
+### 2. Headless attack and defense options (done)
 
-Building an attack is UI code today: `CombatContent.razor` (`BuildAttackerData`, weapon lists,
-ammo) and `TargetingDefenderPanel.razor` (`DodgeAS`, parry, shield). Move that into GameMechanics,
-for example `AttackOptions.ForCharacterAsync(character)` (the weapons and attacks a character can make,
-each able to build `TargetingAttackerData`) and `DefenseOptions` (dodge, parry, shield, passive). Have the
-Razor components use them, so the UI and agents build identical data. This is a refactor plus tests,
-with no new tools.
+The targeting UI and agents build an exchange's data with the same GameMechanics code
+(`GameMechanics/Combat`, tests in `CombatOptionsTests`):
+
+- `AttackOptions.ForCharacterAsync(character, itemDal, templateDal, skillDal)`: the melee weapons (equipped,
+  then unarmed Punch/Kick, never empty), the ranged weapons with their loaded ammo, and the medical
+  skill. A weapon skill the character hasn't learned is used at level 0 (`SkillLookup.Resolve`). `BuildMelee(weapon?, choices?)`, `BuildRanged(weapon, choices?)`, `BuildMedical()` give the
+  `TargetingAttackerData`; a melee attack uses the chosen weapon's own skill.
+- `AttackChoices` (movement, cost type, boosts, called shot, Physicality, range, fire mode) and
+  `TargetingAttackerData.With(choices, meleeWeapon?)`, which the attacker panel also uses when the
+  player changes weapon or options.
+- `DefenseOptions.For(character)` / `ForCharacterAsync(character, itemDal, skillDal)`: Dodge AS, the parry
+  weapon (first melee weapon in hand: main hand, then off hand; shields don't parry) and its skill, at level 0 when unlearned, the shield and
+  Shield AS, parry mode, AP/FAT. `GetAvailable(attackType)` lists the usable defenses (parry against
+  melee only), `Validate(choices, attackType)` explains why a choice can't be used (unavailable,
+  can't pay the cost and boosts), and `Build(DefenseChoices)` gives the `TargetingDefenderData`.
+- The defender panel takes a `DefenseOptions` instead of separate values from each page, and now
+  offers **Shield Block** when a shield is equipped. Play, the GM table and the character detail
+  modal no longer each compute dodge/parry values.
+
+Stage 4's `attack` and `defend` tools build on these: an agent's weapon is a `FindMeleeWeapon` /
+`FindRangedWeapon` name, and a defense is a `DefenseChoices` checked with `Validate`.
 
 ### 3. Round phases on the table
 
