@@ -18,9 +18,9 @@ public class TestDataSeeder
     public async Task SeedAllAsync(IServiceProvider services)
     {
         await SeedPlayersAsync(services);
-        // Note: Species are hardcoded in SpeciesDal, no need to seed
+        // Note: SpeciesDal seeds the default species when it creates its table, no need to seed
         await SeedSkillsAsync(services);
-        // Note: Magic schools are hardcoded in MagicSchoolDal, no need to seed
+        // Note: MagicSchoolDal seeds the core schools when it creates its table, no need to seed
         await SeedSpellDefinitionsAsync(services);
         await SeedItemTemplatesAsync(services);
         await SeedEffectDefinitionsAsync(services);
