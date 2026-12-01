@@ -1,27 +1,36 @@
+using System;
 using System.Collections.Concurrent;
-using GameMechanics;
-using GameMechanics.Combat;
-using GameMechanics.Messaging;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
-namespace Threa.Services;
+namespace GameMechanics.Messaging;
 
 /// <summary>
 /// Singleton service to manage active targeting interactions.
 /// </summary>
+/// <remarks>
+/// The <see cref="IDiceRoller"/> is shared by every resolution, so in production it
+/// must be thread-safe (<see cref="RandomDiceRoller"/> is).
+/// </remarks>
 public class TargetingInteractionManager : ITargetingInteractionManager
 {
     private readonly ConcurrentDictionary<Guid, TargetingInteraction> _interactions = new();
     private readonly ConcurrentDictionary<int, Queue<Guid>> _defenderQueues = new();
     private readonly ConcurrentDictionary<int, Guid> _activeDefenderInteractions = new();
     private readonly ITimeEventPublisher _publisher;
+    private readonly IDiceRoller _diceRoller;
     private readonly ILogger<TargetingInteractionManager> _logger;
     private readonly object _queueLock = new();
 
     public TargetingInteractionManager(
         ITimeEventPublisher publisher,
+        IDiceRoller diceRoller,
         ILogger<TargetingInteractionManager> logger)
     {
         _publisher = publisher;
+        _diceRoller = diceRoller;
         _logger = logger;
     }
 
@@ -84,6 +93,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             AttackerData = attackerData
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingRequestAsync(message);
 
         return (interaction, queuePosition);
@@ -184,6 +194,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             IsConfirmed = isConfirmed
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingUpdateAsync(message);
 
         // Check if both parties confirmed
@@ -230,6 +241,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             IsConfirmed = isConfirmed
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingUpdateAsync(message);
 
         // Check if both parties confirmed
@@ -293,6 +305,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             Reason = reason
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingCancelledAsync(message);
 
         // Process next in queue
@@ -319,20 +332,19 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         var defenderData = interaction.DefenderData;
 
         // Use existing resolvers based on action type
-        var diceRoller = new RandomDiceRoller();
         TargetingResolutionData resolution;
 
         if (attackerData.ActionType == TargetingActionType.RangedAttack)
         {
-            resolution = TargetingResolver.ResolveRangedAttack(attackerData, defenderData, diceRoller);
+            resolution = TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller);
         }
         else if (attackerData.ActionType == TargetingActionType.Medical)
         {
-            resolution = TargetingResolver.ResolveMedicalAction(attackerData, diceRoller);
+            resolution = TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller);
         }
         else
         {
-            resolution = TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, diceRoller);
+            resolution = TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller);
         }
 
         interaction.Resolution = resolution;
@@ -354,12 +366,23 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             Resolution = resolution
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingResultAsync(message);
 
         // Process next in queue
         await ProcessNextInQueueAsync(interaction.DefenderId);
 
         return resolution;
+    }
+
+    /// <summary>
+    /// Connects the publisher if nobody has yet. The GM and play pages connect it, but a
+    /// headless caller (tests, an agent endpoint) may be the first to publish.
+    /// </summary>
+    private async Task EnsureConnectedAsync()
+    {
+        if (!_publisher.IsConnected)
+            await _publisher.ConnectAsync();
     }
 
     private void RemoveFromQueues(TargetingInteraction interaction)
@@ -429,6 +452,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 AttackerData = nextInteraction.AttackerData
             };
 
+            await EnsureConnectedAsync();
             await _publisher.PublishTargetingRequestAsync(message);
         }
     }
@@ -461,6 +485,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             DamageAccepted = true
         };
 
+        await EnsureConnectedAsync();
         await _publisher.PublishTargetingResultAsync(message);
     }
 }

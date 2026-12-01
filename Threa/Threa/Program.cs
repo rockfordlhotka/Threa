@@ -43,10 +43,6 @@ builder.Services.AddSqlite();
 builder.Services.AddGameMechanics();
 builder.Services.AddInMemoryMessaging();
 
-// Targeting system
-builder.Services.AddSingleton<TargetingInteractionManager>();
-builder.Services.AddSingleton<ITargetingInteractionManager>(sp => sp.GetRequiredService<TargetingInteractionManager>());
-
 // Radzen services
 builder.Services.AddScoped<DialogService>();
 builder.Services.AddScoped<NotificationService>();

@@ -13,6 +13,7 @@
     <PackageReference Include="Csla" Version="10.2.0" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="Profanity.Detector" Version="0.1.8" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
   </ItemGroup>
 
   <ItemGroup>

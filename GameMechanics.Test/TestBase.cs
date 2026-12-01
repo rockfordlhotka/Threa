@@ -65,7 +65,8 @@ public abstract class TestBase
     [TestCleanup]
     public virtual void Cleanup()
     {
-        Services?.Dispose();
+        // DisposeAsync: some services (e.g. the in-memory publisher) are only IAsyncDisposable
+        Services?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         Services = null;
 
         if (DbPath != null)
