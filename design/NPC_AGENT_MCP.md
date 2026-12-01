@@ -73,10 +73,10 @@ timeline from [Round Phases](TIME_SYSTEM.md#round-phases):
 - **Phase 0:** the GM opens declarations. Players declare on the Play page how many phases they
   buy back (0..what their AP/FAT allows, keeping enough for the action); the GM can enter them for
   players who announce out loud, and for NPCs. Declarations stay hidden until the GM closes phase 0,
-  since they're made all at once. Closing charges n × (1 AP + 1 FAT).
+  since they're made all at once. Closing charges n × (1 AP + 1 FAT), each paid as 2 AP if the character chose to.
 - **The timeline:** the GM steps from the earliest bought-back phase through P and on. Everyone
   sees the current phase and who bought back into it. In P and later, anyone may take their regular
-  action (holding is free); actions after the regular one are charged the 1 AP + 1 FAT buy-forward cost. The GM ends
+  action (holding is free); actions after the regular one are charged the 1 AP + 1 FAT (or 2 AP) buy-forward cost. The GM ends
   the round when nobody acts further (`TableTimeService` round advance).
 - Replaces the old test-only `InitiativeCalculator` / `RoundManager`.
 - To decide in that PR: whether acting outside your phase is blocked or just flagged to the GM.
