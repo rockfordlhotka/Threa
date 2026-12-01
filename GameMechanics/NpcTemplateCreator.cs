@@ -98,7 +98,7 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
     private void Create() { }
 
     [Execute]
-    private async Task ExecuteAsync([Inject] ICharacterDal characterDal)
+    private async Task ExecuteAsync([Inject] ICharacterDal characterDal, [Inject] ICharacterItemDal itemDal)
     {
         try
         {
@@ -190,7 +190,11 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
                 .Select(a => new CharacterAttribute
                 {
                     Name = a.Name,
-                    Value = a.Value
+                    // BaseValue must be copied too: Value is recomputed from
+                    // BaseValue + species modifier whenever the attribute changes
+                    BaseValue = a.BaseValue,
+                    Value = a.Value,
+                    ImageUrl = a.ImageUrl
                 })
                 .ToList();
 
@@ -235,24 +239,9 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
                 })
                 .ToList();
 
-            // 5. Copy items (equipment persists to template)
-            // CharacterItem references ItemTemplate by ID; we copy the instance-specific data
-            template.Items = source.Items
-                .Select(i => new CharacterItem
-                {
-                    Id = Guid.NewGuid(), // New instance ID
-                    ItemTemplateId = i.ItemTemplateId,
-                    OwnerCharacterId = 0, // Will be set after template is saved
-                    ContainerItemId = null, // Don't preserve container relationships
-                    EquippedSlot = i.EquippedSlot,
-                    IsEquipped = i.IsEquipped,
-                    StackSize = i.StackSize,
-                    CurrentDurability = i.CurrentDurability,
-                    CustomName = i.CustomName,
-                    CreatedAt = DateTime.UtcNow,
-                    CustomProperties = i.CustomProperties
-                })
-                .ToList();
+            // 5. Items are not part of the character record: they live in the
+            // CharacterItems store and are copied after the template has an id (step 8)
+            template.Items = new List<CharacterItem>();
 
             // 6. DO NOT copy effects - templates start clean
             // (Wounds, buffs, debuffs are combat state, not template state)
@@ -260,6 +249,9 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
 
             // 7. Save template
             var saved = await characterDal.SaveCharacterAsync(template);
+
+            // 8. Copy items (equipment persists to template)
+            await CharacterItemCopier.CopyItemsAsync(itemDal, SourceCharacterId, saved.Id);
 
             CreatedTemplateId = saved.Id;
             Success = true;

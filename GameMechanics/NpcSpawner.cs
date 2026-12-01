@@ -109,7 +109,8 @@ public class NpcSpawner : CommandBase<NpcSpawner>
     [Execute]
     private async Task ExecuteAsync(
         [Inject] ICharacterDal characterDal,
-        [Inject] ITableDal tableDal)
+        [Inject] ITableDal tableDal,
+        [Inject] ICharacterItemDal itemDal)
     {
         try
         {
@@ -217,7 +218,11 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 .Select(a => new CharacterAttribute
                 {
                     Name = a.Name,
-                    Value = a.Value
+                    // BaseValue must be copied too: Value is recomputed from
+                    // BaseValue + species modifier whenever the attribute changes
+                    BaseValue = a.BaseValue,
+                    Value = a.Value,
+                    ImageUrl = a.ImageUrl
                 })
                 .ToList();
 
@@ -267,27 +272,15 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 })
                 .ToList();
 
-            // 6. Copy items (equipment and inventory) from the template
-            npc.Items = template.Items
-                .Select(i => new CharacterItem
-                {
-                    Id = Guid.NewGuid(),
-                    ItemTemplateId = i.ItemTemplateId,
-                    OwnerCharacterId = 0, // Set by DAL after save
-                    ContainerItemId = null, // Don't preserve container nesting
-                    EquippedSlot = i.EquippedSlot,
-                    EquippedSlots = i.EquippedSlots?.ToList() ?? [],
-                    IsEquipped = i.IsEquipped,
-                    StackSize = i.StackSize,
-                    CurrentDurability = i.CurrentDurability,
-                    CustomName = i.CustomName,
-                    CreatedAt = DateTime.UtcNow,
-                    CustomProperties = i.CustomProperties
-                })
-                .ToList();
+            // 6. Items are not part of the character record: they live in the
+            // CharacterItems store and are copied once the NPC has an id (below)
+            npc.Items = [];
 
             // 7. Save the new NPC character (returns character with new Id)
             var saved = await characterDal.SaveCharacterAsync(npc);
+
+            // Copy items (equipment and inventory) from the template
+            await CharacterItemCopier.CopyItemsAsync(itemDal, TemplateId, saved.Id);
 
             // 8. Attach to table
             var tableChar = new TableCharacter
