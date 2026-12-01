@@ -228,48 +228,9 @@ public class NpcSpawner : CommandBase<NpcSpawner>
 
             // 5. Copy skills (CharacterSkill extends Skill, so we copy all Skill properties plus Level)
             npc.Skills = template.Skills
-                .Select(s => new CharacterSkill
-                {
-                    // Skill base properties
-                    Id = s.Id,
-                    Name = s.Name,
-                    Category = s.Category,
-                    Description = s.Description,
-                    IsSpecialized = s.IsSpecialized,
-                    IsMagic = s.IsMagic,
-                    IsTheology = s.IsTheology,
-                    IsPsionic = s.IsPsionic,
-                    Untrained = s.Untrained,
-                    Trained = s.Trained,
-                    PrimaryAttribute = s.PrimaryAttribute,
-                    SecondaryAttribute = s.SecondaryAttribute,
-                    TertiaryAttribute = s.TertiaryAttribute,
-                    ImageUrl = s.ImageUrl,
-                    ActionType = s.ActionType,
-                    TargetValueType = s.TargetValueType,
-                    DefaultTV = s.DefaultTV,
-                    OpposedSkillId = s.OpposedSkillId,
-                    CooldownType = s.CooldownType,
-                    CooldownSeconds = s.CooldownSeconds,
-                    ResultTable = s.ResultTable,
-                    AppliesPhysicalityBonus = s.AppliesPhysicalityBonus,
-                    RequiresTarget = s.RequiresTarget,
-                    RequiresLineOfSight = s.RequiresLineOfSight,
-                    ManaRequirements = s.ManaRequirements,
-                    CanPumpWithFatigue = s.CanPumpWithFatigue,
-                    CanPumpWithMana = s.CanPumpWithMana,
-                    PumpDescription = s.PumpDescription,
-                    IsFreeAction = s.IsFreeAction,
-                    IsPassive = s.IsPassive,
-                    ActionDescription = s.ActionDescription,
-                    PostUseConcentrationRounds = s.PostUseConcentrationRounds,
-                    SvBonus = s.SvBonus,
-
-                    // CharacterSkill-specific properties
-                    Level = s.Level,
-                    XPBanked = s.XPBanked,
-                    XPSpent = s.XPSpent
-                })
+                // Copy every persisted property; a hand-written list kept missing new ones
+                // (concentration flags, SvBonus...)
+                .Select(s => DtoCopy.Clone(s))
                 .ToList();
 
             // 6. Items are not part of the character record: they live in the

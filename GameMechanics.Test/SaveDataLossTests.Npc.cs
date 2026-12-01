@@ -121,5 +121,57 @@ public partial class SaveDataLossTests : TestBase
         Assert.AreEqual(2, (await itemDal.GetCharacterItemsAsync(templateId)).Count, "Template keeps its items");
     }
 
+    [TestMethod]
+    public async Task NpcTemplateCreatorAndSpawner_SkillHasConcentrationSettings_CopiesThem()
+    {
+        var provider = InitServices();
+        var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var dal = provider.GetRequiredService<ICharacterDal>();
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var tableDal = provider.GetRequiredService<ITableDal>();
+        var (sourceId, _) = await CreateNpcSourceAsync(dp, itemDal);
+
+        // Give one stored skill settings the old hand-written copies dropped
+        var source = await dal.GetCharacterAsync(sourceId);
+        var skill = source.Skills.First();
+        skill.RequiresPreUseConcentration = true;
+        skill.RequiresPostUseConcentration = true;
+        skill.PostUseInterruptionPenaltyRounds = 3;
+        await dal.SaveCharacterAsync(source);
+
+        var creatorPortal = provider.GetRequiredService<IDataPortal<NpcTemplateCreator>>();
+        var creator = creatorPortal.Create();
+        creator.SourceCharacterId = sourceId;
+        creator.TemplateName = "Bandit Template";
+        creator = await creatorPortal.ExecuteAsync(creator);
+        Assert.IsTrue(creator.Success, creator.ErrorMessage);
+
+        var templateSkill = (await dal.GetCharacterAsync(creator.CreatedTemplateId)).Skills.Single(s => s.Id == skill.Id);
+        Assert.IsTrue(templateSkill.RequiresPreUseConcentration);
+        Assert.IsTrue(templateSkill.RequiresPostUseConcentration);
+        Assert.AreEqual(3, templateSkill.PostUseInterruptionPenaltyRounds);
+
+        var table = await tableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(),
+            Name = "Test Table",
+            GameMasterId = 42,
+            CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy
+        });
+        var spawnerPortal = provider.GetRequiredService<IDataPortal<NpcSpawner>>();
+        var spawner = spawnerPortal.Create();
+        spawner.TemplateId = creator.CreatedTemplateId;
+        spawner.TableId = table.Id;
+        spawner.Name = "Bandit 1";
+        spawner = await spawnerPortal.ExecuteAsync(spawner);
+        Assert.IsTrue(spawner.Success, spawner.ErrorMessage);
+
+        var npcSkill = (await dal.GetCharacterAsync(spawner.SpawnedCharacterId)).Skills.Single(s => s.Id == skill.Id);
+        Assert.IsTrue(npcSkill.RequiresPreUseConcentration);
+        Assert.IsTrue(npcSkill.RequiresPostUseConcentration);
+        Assert.AreEqual(3, npcSkill.PostUseInterruptionPenaltyRounds);
+    }
+
     #endregion
 }
