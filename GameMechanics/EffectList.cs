@@ -435,32 +435,6 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   #region Wound Helpers
 
   /// <summary>
-  /// Converts damage to wounds and applies them to random locations.
-  /// </summary>
-  /// <param name="damageValue">The damage value.</param>
-  /// <param name="effectPortal">Portal for creating wound effects.</param>
-  public void TakeDamage(DamageValue damageValue, IChildDataPortal<EffectRecord> effectPortal)
-  {
-    var dmg = damageValue.GetModifiedDamage(Character.DamageClass);
-    int woundCount = 0;
-
-    if (dmg >= 7 && dmg <= 9)
-      woundCount = 1;
-    else if (dmg >= 10 && dmg <= 14)
-      woundCount = 2;
-    else if (dmg >= 15 && dmg <= 19)
-      woundCount = 3;
-    else if (dmg > 19)
-      woundCount = dmg / 5;
-
-    for (int i = 0; i < woundCount; i++)
-    {
-      var location = GetRandomLocation();
-      WoundBehavior.TakeWound(Character, location, effectPortal);
-    }
-  }
-
-  /// <summary>
   /// Gets the wound state for a specific body location.
   /// </summary>
   /// <param name="location">The body location.</param>

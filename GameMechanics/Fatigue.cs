@@ -121,11 +121,6 @@ namespace GameMechanics
         Character.IsPassedOut = true;
     }
 
-    internal void TakeDamage(DamageValue damageValue)
-    {
-      PendingDamage += damageValue.GetModifiedDamage(Character.DamageClass);
-    }
-
     internal void CalculateBase(CharacterEdit character)
     {
       var end = character.GetAttribute("END");

@@ -102,4 +102,84 @@ public class DamageClassScalingTests
         Assert.AreEqual(30, result.VitalityDamage);
         Assert.AreEqual(6, result.WoundCount);
     }
+
+    /// <summary>
+    /// COMBAT_SYSTEM.md "Powered Armor and Vehicles": Arnie wears DC2 powered armor
+    /// (absorbs 4) over a DC1 blast shirt (absorbs 3). A DC2 railgun hits at SV 5: the
+    /// armor absorbs 4, the 1 SV that penetrates is 10 SV at DC1, the shirt absorbs 3,
+    /// and 7 SV reaches Arnie (2d8).
+    /// </summary>
+    [TestMethod]
+    public void DamageResolver_LayeredArmorOfDifferentClasses_TranslatesSvAtEachLayer()
+    {
+        var dice = DeterministicDiceRoller.WithFixed4dFPlus(0).QueueDiceRolls(5, 5);
+        var request = new DamageRequest
+        {
+            IncomingSV = 5,
+            DamageType = DamageType.Projectile,
+            DamageClass = 2,
+            TargetDamageClass = 1,
+            HitLocation = HitLocation.Torso,
+            DefenderArmorAS = 8,
+            ArmorPieces =
+            [
+                new ArmorInfo
+                {
+                    ItemId = "powered", Name = "Powered armor", CoveredLocations = [HitLocation.Torso],
+                    DamageClass = 2, Absorption = new() { [DamageType.Projectile] = 4 },
+                    CurrentDurability = 50, MaxDurability = 50, LayerOrder = 1
+                },
+                new ArmorInfo
+                {
+                    ItemId = "shirt", Name = "Blast shirt", CoveredLocations = [HitLocation.Torso],
+                    DamageClass = 1, Absorption = new() { [DamageType.Projectile] = 3 },
+                    CurrentDurability = 30, MaxDurability = 30, LayerOrder = 5
+                }
+            ]
+        };
+
+        var result = new DamageResolver(dice).Resolve(request);
+
+        Assert.AreEqual(2, result.AbsorptionSteps.Count);
+        Assert.AreEqual(4, result.AbsorptionSteps[0].TotalAbsorbed);
+        Assert.AreEqual(2, result.AbsorptionSteps[0].DamageClass);
+        Assert.AreEqual(10, result.AbsorptionSteps[1].IncomingSV, "1 SV at DC2 = 10 SV at DC1");
+        Assert.AreEqual(1, result.AbsorptionSteps[1].DamageClass);
+        Assert.AreEqual(3, result.AbsorptionSteps[1].TotalAbsorbed);
+        Assert.AreEqual(7, result.PenetratingSV);
+        Assert.AreEqual(7, result.DamageSV);
+        Assert.AreEqual(10, result.FatigueDamage, "SV 7 = 2d8 = 5 + 5");
+        Assert.AreEqual(3, result.AbsorptionSteps[1].DurabilityLost);
+    }
+
+    /// <summary>
+    /// A lower-class hit translated up into higher-class armor rounds down; armor that can
+    /// absorb anything then stops it.
+    /// </summary>
+    [TestMethod]
+    public void DamageResolver_LowerClassHitIntoHigherClassArmor_Stopped()
+    {
+        var request = new DamageRequest
+        {
+            IncomingSV = 9,
+            DamageType = DamageType.Cutting,
+            DamageClass = 1,
+            HitLocation = HitLocation.Torso,
+            DefenderArmorAS = 8,
+            ArmorPieces =
+            [
+                new ArmorInfo
+                {
+                    ItemId = "hull", Name = "Hull", CoveredLocations = [HitLocation.Torso],
+                    DamageClass = 2, Absorption = new() { [DamageType.Cutting] = 1 },
+                    CurrentDurability = 50, MaxDurability = 50
+                }
+            ]
+        };
+
+        var result = new DamageResolver(DeterministicDiceRoller.WithFixed4dFPlus(0)).Resolve(request);
+
+        Assert.AreEqual(0, result.AbsorptionSteps[0].IncomingSV, "SV 9 at DC1 = SV 0 at DC2");
+        Assert.IsTrue(result.FullyAbsorbed);
+    }
 }

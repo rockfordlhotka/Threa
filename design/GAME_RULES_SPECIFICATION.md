@@ -509,7 +509,7 @@ Damage and durability are organized into **classes** representing scale:
 **Class Interactions**:
 
 - Damage applied within its own class is used **as rolled** (no multiplier)
-- When the attack's class differs from the target's, the **SV is scaled, not the rolled damage**: the final SV (after shield and armor) is ×10 per class going down (a two-class gap is ×100) and ÷10 per class going up (rounded down). The damage roll on that SV then gives FAT, VIT and wounds as usual
+- When classes differ, the **SV is scaled, not the rolled damage**. The SV starts in the attack's class; at each shield/armor layer it is translated into that layer's class (×10 per class going down, a two-class gap is ×100; ÷10 per class going up, rounded down) and the layer absorbs at its own rating. After the last layer the SV is translated into the target's class, and the damage roll on that SV gives FAT, VIT and wounds as usual
 - Higher-class armor **completely absorbs** lower-class damage as 1 SV
 - Same-class armor absorbs normally
 - Damage that **penetrates** lower-class armor is translated UP in class (×10 multiplier)

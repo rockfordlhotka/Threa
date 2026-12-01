@@ -1818,9 +1818,12 @@ public class CombatTests
 
     var result = resolver.Resolve(request);
 
-    // Class 1 armor only absorbs 3 from class 2 (30 / 10 = 3)
+    // SV 8 at Class 2 enters the Class 1 armor as SV 80; it absorbs 30 -> SV 50 at Class 1,
+    // i.e. 3 SV absorbed in the attack's class (30 / 10 = 3)
+    Assert.AreEqual(80, result.AbsorptionSteps[0].IncomingSV);
     Assert.AreEqual(3, result.TotalAbsorbed);
-    Assert.AreEqual(5, result.PenetratingSV);
+    Assert.AreEqual(50, result.PenetratingSV);
+    Assert.AreEqual(1, result.PenetratingDamageClass);
   }
 
   #endregion

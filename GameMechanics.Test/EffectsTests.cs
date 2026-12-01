@@ -525,48 +525,6 @@ public class EffectsTests : TestBase
     Assert.AreEqual(baseAS + 1, skill.AbilityScore, "Skill AbilityScore should combine all effect modifiers");
   }
 
-  [TestMethod]
-  public void Character_TakeDamage_CreatesWounds()
-  {
-    var provider = InitServices();
-    var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
-    var effectPortal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
-    var c = dp.Create(42);
-
-    // Damage value of 7-9 = 1 wound
-    var rv = Reference.ResultValues.GetResult(5);
-    Reference.DamageValue dmg;
-    do
-    {
-      dmg = rv.CalculateDamageValue(7, 1);
-    } while (dmg.Damage < 7 || dmg.Damage > 9);
-
-    c.TakeDamage(dmg, effectPortal);
-
-    Assert.AreEqual(1, c.Effects.TotalWoundCount);
-  }
-
-  [TestMethod]
-  public void Character_TakeDamage_HighDamageCreatesMultipleWounds()
-  {
-    var provider = InitServices();
-    var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
-    var effectPortal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
-    var c = dp.Create(42);
-
-    // Damage value of 10-14 = 2 wounds
-    var rv = Reference.ResultValues.GetResult(8);
-    Reference.DamageValue dmg;
-    do
-    {
-      dmg = rv.CalculateDamageValue(10, 1);
-    } while (dmg.Damage < 10 || dmg.Damage > 14);
-
-    c.TakeDamage(dmg, effectPortal);
-
-    Assert.AreEqual(2, c.Effects.TotalWoundCount);
-  }
-
   #endregion
 
   #region EffectAddResult Tests

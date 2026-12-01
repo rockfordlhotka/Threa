@@ -174,36 +174,6 @@ namespace GameMechanics
         Character.IsPassedOut = true;
     }
 
-    public void TakeDamage(DamageValue damageValue)
-    {
-      if (Name == "FAT")
-        TakeFatDamage(damageValue);
-      else
-        TakeVitDamage(damageValue);
-    }
-
-    private void TakeFatDamage(DamageValue damageValue)
-    {
-      PendingDamage += damageValue.GetModifiedDamage(Character.DamageClass);
-    }
-
-    private void TakeVitDamage(DamageValue damageValue)
-    {
-      var dmg = damageValue.GetModifiedDamage(Character.DamageClass);
-      if (dmg == 5)
-        PendingDamage += 1;
-      else if (dmg == 6)
-        PendingDamage += 2;
-      else if (dmg == 7)
-        PendingDamage += 4;
-      else if (dmg == 8)
-        PendingDamage += 6;
-      else if (dmg == 9)
-        PendingDamage += 8;
-      else if (dmg > 9)
-        PendingDamage += dmg;
-    }
-
     [CreateChild]
     private void Create(string name, CharacterEdit character)
     {
