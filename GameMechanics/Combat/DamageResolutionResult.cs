@@ -48,7 +48,7 @@ namespace GameMechanics.Combat
     public List<AbsorptionRecord> AbsorptionSteps { get; init; } = new();
 
     /// <summary>
-    /// Total SV absorbed by all defenses.
+    /// Total SV absorbed by all defenses, in the attack's damage class.
     /// </summary>
     public int TotalAbsorbed { get; init; }
 
@@ -56,6 +56,23 @@ namespace GameMechanics.Combat
     /// Final SV after all absorption (penetrating damage).
     /// </summary>
     public int PenetratingSV { get; init; }
+
+    /// <summary>
+    /// The damage class <see cref="PenetratingSV"/> is in: the last shield/armor layer's
+    /// class, or the attack's when nothing absorbed.
+    /// </summary>
+    public int PenetratingDamageClass { get; init; } = 1;
+
+    /// <summary>
+    /// The target's damage class the damage was rolled in.
+    /// </summary>
+    public int TargetDamageClass { get; init; } = 1;
+
+    /// <summary>
+    /// The SV the damage was rolled at: <see cref="PenetratingSV"/> scaled from
+    /// <see cref="PenetratingDamageClass"/> to <see cref="TargetDamageClass"/>.
+    /// </summary>
+    public int DamageSV { get; init; }
 
     /// <summary>
     /// The damage dice roll result (new dice-based system).

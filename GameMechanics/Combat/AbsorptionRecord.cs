@@ -26,6 +26,18 @@ namespace GameMechanics.Combat
     public DamageType DamageType { get; init; }
 
     /// <summary>
+    /// The SV reaching this layer, in <see cref="DamageClass"/>.
+    /// </summary>
+    public int IncomingSV { get; init; }
+
+    /// <summary>
+    /// The damage class of this layer, which the SV is translated into before it absorbs.
+    /// <see cref="IncomingSV"/>, <see cref="TotalAbsorbed"/> and <see cref="RemainingAfter"/>
+    /// are in this class.
+    /// </summary>
+    public int DamageClass { get; init; } = 1;
+
+    /// <summary>
     /// Base absorption value for this damage type.
     /// </summary>
     public int BaseAbsorption { get; init; }

@@ -101,23 +101,6 @@ namespace GameMechanics
         Character.IsPassedOut = true;
     }
 
-    internal void TakeDamage(DamageValue damageValue)
-    {
-      var dmg = damageValue.GetModifiedDamage(Character.DamageClass);
-      if (dmg == 5)
-        PendingDamage += 1;
-      else if (dmg == 6)
-        PendingDamage += 2;
-      else if (dmg == 7)
-        PendingDamage += 4;
-      else if (dmg == 8)
-        PendingDamage += 6;
-      else if (dmg == 9)
-        PendingDamage += 8;
-      else if (dmg > 9)
-        PendingDamage += dmg;
-    }
-
     internal void CalculateBase(CharacterEdit character)
     {
       BaseValue = character.GetAttribute("STR") * 2 - 5;

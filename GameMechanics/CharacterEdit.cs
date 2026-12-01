@@ -986,13 +986,6 @@ namespace GameMechanics
       };
     }
 
-    public void TakeDamage(DamageValue damageValue, IChildDataPortal<EffectRecord> effectPortal)
-    {
-      Fatigue.TakeDamage(damageValue);
-      Vitality.TakeDamage(damageValue);
-      Effects.TakeDamage(damageValue, effectPortal);
-    }
-
     protected override void AddBusinessRules()
     {
       base.AddBusinessRules();

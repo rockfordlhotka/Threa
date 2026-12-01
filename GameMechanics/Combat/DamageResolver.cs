@@ -44,6 +44,11 @@ namespace GameMechanics.Combat
       var absorptionSteps = new List<AbsorptionRecord>();
       int remainingSV = request.IncomingSV;
 
+      // The SV is always expressed in some damage class: the attack's to start with, then
+      // each shield/armor layer's as it reaches it (×10 per class down, ÷10 per class up).
+      // A layer absorbs at its own rating, in its own class.
+      int svClass = Math.Max(1, request.DamageClass);
+
       // Step 1: Armor skill check (free action, like Physicality)
       // Use pre-rolled values if provided (for multi-damage-type resolution)
       int armorRoll;
@@ -66,14 +71,18 @@ namespace GameMechanics.Combat
       // Step 2: Shield absorption (if block succeeded)
       if (request.ShieldBlockSucceeded && request.Shield != null && request.Shield.IsIntact)
       {
+        int shieldClass = Math.Max(1, request.Shield.DamageClass);
+        remainingSV = DamageClassScaling.Convert(remainingSV, svClass, shieldClass);
+        svClass = shieldClass;
+
         var shieldRecord = AbsorbWithShield(
           request.Shield,
           request.DamageType,
-          request.DamageClass,
+          shieldClass,
           remainingSV,
           request.ShieldBlockRV ?? 0,
           request.ApOffset,
-          request.SvMax);
+          SvMaxInClass(request, shieldClass));
 
         absorptionSteps.Add(shieldRecord);
         remainingSV = shieldRecord.RemainingAfter;
@@ -93,14 +102,18 @@ namespace GameMechanics.Combat
           if (AbsorptionEnded(absorptionSteps))
             break;
 
+          int armorClass = Math.Max(1, armor.DamageClass);
+          remainingSV = DamageClassScaling.Convert(remainingSV, svClass, armorClass);
+          svClass = armorClass;
+
           var armorRecord = AbsorbWithArmor(
             armor,
             request.DamageType,
-            request.DamageClass,
+            armorClass,
             remainingSV,
             armorBonus,
             request.ApOffset,
-            request.SvMax);
+            SvMaxInClass(request, armorClass));
 
           absorptionSteps.Add(armorRecord);
           remainingSV = armorRecord.RemainingAfter;
@@ -110,17 +123,22 @@ namespace GameMechanics.Combat
         }
       }
 
-      // Step 4: Calculate penetrating damage
-      int totalAbsorbed = request.IncomingSV - remainingSV;
+      // Step 4: Calculate penetrating damage (TotalAbsorbed is in the attack's class)
+      int totalAbsorbed = Math.Max(0,
+        request.IncomingSV - DamageClassScaling.Convert(remainingSV, svClass, Math.Max(1, request.DamageClass)));
 
       // Roll damage dice if there's penetrating damage
       DamageRollResult? damageRoll = null;
       DamageResult legacyDamage = DamageResult.None;
 
+      // Damage class: the SV is scaled to the target's class, never the rolled damage
+      int targetClass = Math.Max(1, request.TargetDamageClass ?? request.DamageClass);
+      int damageSV = DamageClassScaling.Convert(remainingSV, svClass, targetClass);
+
       if (DealsDamage(request, remainingSV, absorptionSteps))
       {
         // Use new dice-based damage system
-        damageRoll = DamageTables.RollDamage(_diceRoller, remainingSV, request.DamageClass);
+        damageRoll = DamageTables.RollDamage(_diceRoller, damageSV, targetClass);
 
         // Also populate legacy DamageResult for backwards compatibility
         legacyDamage = new DamageResult
@@ -144,11 +162,22 @@ namespace GameMechanics.Combat
         AbsorptionSteps = absorptionSteps,
         TotalAbsorbed = totalAbsorbed,
         PenetratingSV = remainingSV,
+        PenetratingDamageClass = svClass,
+        TargetDamageClass = targetClass,
+        DamageSV = damageSV,
         DamageRoll = damageRoll,
         FinalDamage = legacyDamage,
-        Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, damageRoll, armorRV)
+        Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, svClass, damageSV, targetClass, damageRoll, armorRV)
       };
     }
+
+    /// <summary>
+    /// The request's SV max (in the attack's class) expressed in a layer's class.
+    /// </summary>
+    private static int? SvMaxInClass(DamageRequest request, int layerClass) =>
+      request.SvMax.HasValue
+        ? DamageClassScaling.Convert(request.SvMax.Value, Math.Max(1, request.DamageClass), layerClass)
+        : null;
 
     /// <summary>
     /// Whether the remaining SV deals damage to the character.
@@ -207,19 +236,15 @@ namespace GameMechanics.Combat
     private AbsorptionRecord AbsorbWithShield(
       ShieldInfo shield,
       DamageType damageType,
-      int attackDamageClass,
+      int svDamageClass,
       int incomingSV,
       int shieldBlockRV,
       int apOffset = 0,
       int? svMax = null)
     {
-      // AP offset reduces raw absorption before DC scaling
+      // AP offset reduces raw absorption; the SV is already in the shield's class
       int rawAbsorption = shield.GetAbsorption(damageType);
-      int reducedAbsorption = Math.Max(0, rawAbsorption - apOffset);
-      int baseAbsorption = GetEffectiveAbsorption(
-        reducedAbsorption,
-        shield.DamageClass,
-        attackDamageClass);
+      int baseAbsorption = Math.Max(0, rawAbsorption - apOffset);
 
       // Shield block RV provides bonus absorption (similar to armor skill)
       int bonus = shieldBlockRV > 0 ? Math.Min(shieldBlockRV / 2, 4) : 0;
@@ -253,6 +278,8 @@ namespace GameMechanics.Combat
         ItemName = shield.Name,
         IsShield = true,
         DamageType = damageType,
+        IncomingSV = incomingSV,
+        DamageClass = svDamageClass,
         BaseAbsorption = baseAbsorption,
         SkillBonus = bonus,
         TotalAbsorbed = actualAbsorbed,
@@ -273,19 +300,15 @@ namespace GameMechanics.Combat
     private AbsorptionRecord AbsorbWithArmor(
       ArmorInfo armor,
       DamageType damageType,
-      int attackDamageClass,
+      int svDamageClass,
       int incomingSV,
       int armorSkillBonus,
       int apOffset = 0,
       int? svMax = null)
     {
-      // AP offset reduces raw absorption before DC scaling
+      // AP offset reduces raw absorption; the SV is already in the armor's class
       int rawAbsorption = armor.GetAbsorption(damageType);
-      int reducedAbsorption = Math.Max(0, rawAbsorption - apOffset);
-      int baseAbsorption = GetEffectiveAbsorption(
-        reducedAbsorption,
-        armor.DamageClass,
-        attackDamageClass);
+      int baseAbsorption = Math.Max(0, rawAbsorption - apOffset);
 
       int totalAbsorption = Math.Max(0, baseAbsorption + armorSkillBonus);
 
@@ -316,6 +339,8 @@ namespace GameMechanics.Combat
         ItemName = armor.Name,
         IsShield = false,
         DamageType = damageType,
+        IncomingSV = incomingSV,
+        DamageClass = svDamageClass,
         BaseAbsorption = baseAbsorption,
         SkillBonus = armorSkillBonus,
         TotalAbsorbed = actualAbsorbed,
@@ -357,18 +382,6 @@ namespace GameMechanics.Combat
     }
 
     /// <summary>
-    /// Calculates effective absorption considering damage class differences.
-    /// Higher class armor absorbs lower class damage as 1 SV.
-    /// </summary>
-    private int GetEffectiveAbsorption(int baseAbsorption, int armorClass, int attackClass)
-    {
-      // Express the armor's absorption in the attack's class: higher-class armor is
-      // ×10 per class against lower-class damage, lower-class armor ÷10 per class
-      // against higher-class damage.
-      return Math.Max(0, DamageClassScaling.Convert(baseAbsorption, armorClass, attackClass));
-    }
-
-    /// <summary>
     /// Builds a human-readable summary of the damage resolution.
     /// </summary>
     private string BuildSummary(
@@ -376,6 +389,9 @@ namespace GameMechanics.Combat
       List<AbsorptionRecord> steps,
       int totalAbsorbed,
       int penetratingSV,
+      int penetratingClass,
+      int damageSV,
+      int targetClass,
       DamageRollResult? damageRoll,
       int armorRV)
     {
@@ -387,8 +403,12 @@ namespace GameMechanics.Combat
       else if (armorRV <= -3)
         sb.Append($"Armor skill: {CalculateArmorSkillBonus(armorRV)} penalty. ");
 
+      int previousClass = Math.Max(1, request.DamageClass);
       foreach (var step in steps)
       {
+        if (step.DamageClass != previousClass)
+          sb.Append($"SV enters Class {step.DamageClass} {step.ItemName} as SV {step.IncomingSV}. ");
+        previousClass = step.DamageClass;
         sb.Append(step.Description).Append(". ");
       }
 
@@ -398,7 +418,10 @@ namespace GameMechanics.Combat
       }
       else
       {
-        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
+        sb.Append($"Penetrating SV {penetratingSV}");
+        if (targetClass != penetratingClass)
+          sb.Append($" (Class {penetratingClass}) = SV {damageSV} against Class {targetClass}");
+        sb.Append($": {damageRoll.Summary}");
       }
 
       return sb.ToString();
