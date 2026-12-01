@@ -207,6 +207,69 @@ public class DamageResolverApTests
     Assert.IsFalse(armorStep.SvMaxTriggered);
   }
 
+  [TestMethod]
+  public void SvMax_Triggered_DealsSvZeroMinimumDamage()
+  {
+    // SvMax sets the remaining SV to 0; SV 0 still deals the minimum (1d6÷3)
+    var diceRoller = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
+    var resolver = new DamageResolver(diceRoller);
+
+    var request = new DamageRequest
+    {
+      IncomingSV = 10,
+      DamageType = DamageType.Piercing,
+      DamageClass = 1,
+      HitLocation = HitLocation.Torso,
+      DefenderArmorAS = 8,
+      ArmorPieces = new List<ArmorInfo> { CreateArmor(8) },
+      SvMax = 5
+    };
+
+    var result = resolver.Resolve(request);
+
+    Assert.IsTrue(result.AbsorptionSteps.Single().SvMaxTriggered);
+    Assert.AreEqual(0, result.PenetratingSV);
+    Assert.IsFalse(result.FullyAbsorbed);
+    Assert.AreEqual(2, result.FatigueDamage, "1d6 roll 6 / 3 = 2");
+  }
+
+  [TestMethod]
+  public void SvMax_TriggeredOnOuterLayer_InnerLayerDoesNotStopMinimum()
+  {
+    // The capped round penetrates no further: the inner layer isn't applied, so it
+    // can't push SV 0 below 0, and the minimum still goes through
+    var diceRoller = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
+    var resolver = new DamageResolver(diceRoller);
+    var inner = new ArmorInfo
+    {
+      ItemId = "armor2",
+      Name = "Inner Armor",
+      CoveredLocations = new[] { HitLocation.Torso },
+      DamageClass = 1,
+      Absorption = new Dictionary<DamageType, int> { { DamageType.Piercing, 5 } },
+      CurrentDurability = 100,
+      MaxDurability = 100,
+      LayerOrder = 2
+    };
+
+    var request = new DamageRequest
+    {
+      IncomingSV = 10,
+      DamageType = DamageType.Piercing,
+      DamageClass = 1,
+      HitLocation = HitLocation.Torso,
+      DefenderArmorAS = 8,
+      ArmorPieces = new List<ArmorInfo> { CreateArmor(8), inner },
+      SvMax = 5
+    };
+
+    var result = resolver.Resolve(request);
+
+    Assert.AreEqual(1, result.AbsorptionSteps.Count, "Inner layer not applied after SvMax");
+    Assert.IsFalse(result.FullyAbsorbed);
+    Assert.AreEqual(2, result.FatigueDamage);
+  }
+
   // --- Combined AP + SvMax Tests ---
 
   [TestMethod]
