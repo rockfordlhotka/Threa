@@ -66,6 +66,7 @@ public class MultiDamageResolver
         IncomingSV = effectiveSV,
         DamageType = typeEntry.Key,
         DamageClass = request.DamageClass,
+        TargetDamageClass = request.TargetDamageClass,
         HitLocation = request.HitLocation,
         DefenderArmorAS = request.DefenderArmorAS,
         ShieldBlockSucceeded = request.ShieldBlockSucceeded,

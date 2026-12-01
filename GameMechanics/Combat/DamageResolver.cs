@@ -117,10 +117,14 @@ namespace GameMechanics.Combat
       DamageRollResult? damageRoll = null;
       DamageResult legacyDamage = DamageResult.None;
 
+      // Damage class: the SV is scaled to the target's class, never the rolled damage
+      int targetClass = request.TargetDamageClass ?? request.DamageClass;
+      int damageSV = DamageClassScaling.Convert(remainingSV, request.DamageClass, targetClass);
+
       if (DealsDamage(request, remainingSV, absorptionSteps))
       {
         // Use new dice-based damage system
-        damageRoll = DamageTables.RollDamage(_diceRoller, remainingSV, request.DamageClass);
+        damageRoll = DamageTables.RollDamage(_diceRoller, damageSV, targetClass);
 
         // Also populate legacy DamageResult for backwards compatibility
         legacyDamage = new DamageResult
@@ -144,9 +148,11 @@ namespace GameMechanics.Combat
         AbsorptionSteps = absorptionSteps,
         TotalAbsorbed = totalAbsorbed,
         PenetratingSV = remainingSV,
+        TargetDamageClass = targetClass,
+        DamageSV = damageSV,
         DamageRoll = damageRoll,
         FinalDamage = legacyDamage,
-        Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, damageRoll, armorRV)
+        Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, damageSV, targetClass, damageRoll, armorRV)
       };
     }
 
@@ -376,6 +382,8 @@ namespace GameMechanics.Combat
       List<AbsorptionRecord> steps,
       int totalAbsorbed,
       int penetratingSV,
+      int damageSV,
+      int targetClass,
       DamageRollResult? damageRoll,
       int armorRV)
     {
@@ -398,7 +406,10 @@ namespace GameMechanics.Combat
       }
       else
       {
-        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
+        sb.Append($"Penetrating SV {penetratingSV}");
+        if (targetClass != request.DamageClass)
+          sb.Append($" (Class {request.DamageClass}) = SV {damageSV} against Class {targetClass}");
+        sb.Append($": {damageRoll.Summary}");
       }
 
       return sb.ToString();

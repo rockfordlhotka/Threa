@@ -23,6 +23,13 @@ namespace GameMechanics.Combat
     public int DamageClass { get; init; } = 1;
 
     /// <summary>
+    /// The target's damage class, or null for the attack's own class. When it differs,
+    /// the penetrating SV is scaled to the target's class (×10 per class down, ÷10 per
+    /// class up) before the damage roll; FAT, VIT and wounds come from that roll.
+    /// </summary>
+    public int? TargetDamageClass { get; init; }
+
+    /// <summary>
     /// The hit location struck.
     /// </summary>
     public HitLocation HitLocation { get; init; }

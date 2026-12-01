@@ -26,6 +26,12 @@ public class MultiDamageRequest
   public int DamageClass { get; init; } = 1;
 
   /// <summary>
+  /// The target's damage class, or null for the attack's own class. See
+  /// <see cref="DamageRequest.TargetDamageClass"/>.
+  /// </summary>
+  public int? TargetDamageClass { get; init; }
+
+  /// <summary>
   /// The hit location struck.
   /// </summary>
   public HitLocation HitLocation { get; init; }

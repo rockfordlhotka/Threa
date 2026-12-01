@@ -337,8 +337,9 @@ public static class TargetingResolver
     }
 
     /// <summary>
-    /// Runs a hit through shield, armor and the damage dice, then expresses FAT, VIT and
-    /// wounds in the defender's damage class (×10 per class down, ÷10 per class up).
+    /// Runs a hit through shield, armor and the damage dice. When the weapon's damage class
+    /// differs from the defender's, the penetrating SV is scaled to the defender's class
+    /// before the roll, so FAT, VIT and wounds come from the scaled SV.
     /// </summary>
     private static DamageOutcome ResolveDamage(
         TargetingAttackerData attackerData,
@@ -356,6 +357,7 @@ public static class TargetingResolver
             BaseSV = sv,
             WeaponDamage = attackerData.GetDamageProfile(),
             DamageClass = Math.Max(1, attackClass),
+            TargetDamageClass = Math.Max(1, defenderData.DamageClass),
             HitLocation = hitLocation,
             DefenderArmorAS = defenderData.ArmorAS,
             ShieldBlockSucceeded = shieldAbsorbs,
@@ -364,15 +366,13 @@ public static class TargetingResolver
             ArmorPieces = defenderData.Armor
         });
 
-        int defenderClass = defenderData.DamageClass;
-        int fatigue = DamageClassScaling.Convert(result.TotalFatigueDamage, attackClass, defenderClass);
-        int vitality = DamageClassScaling.Convert(result.TotalVitalityDamage, attackClass, defenderClass);
-        int wounds = DamageClassScaling.Convert(result.TotalWounds, attackClass, defenderClass);
+        // The class difference already scaled each type's SV before its damage roll
+        int fatigue = result.TotalFatigueDamage;
+        int vitality = result.TotalVitalityDamage;
+        int wounds = result.TotalWounds;
 
         string summary = result.Summary;
-        if (Math.Max(1, attackClass) != Math.Max(1, defenderClass))
-            summary += $"\nClass {attackClass} damage on a Class {defenderClass} target: {fatigue} FAT, {vitality} VIT, {wounds} wound(s)";
-        else if (result.PerTypeResults.Count <= 1)
+        if (result.PerTypeResults.Count <= 1)
             summary += $"\nDamage: {fatigue} FAT, {vitality} VIT" + (wounds > 0 ? $", {wounds} wound(s)" : "");
 
         return new DamageOutcome

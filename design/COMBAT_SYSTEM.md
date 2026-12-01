@@ -461,7 +461,7 @@ Determined by **1d12** roll:
 | Class 4 | Siege (1000×) | Structures, legendary magic | Starship weapons, orbital strikes |
 
 **Class Interactions**:
-- Damage within its own class applies **as rolled**; the 10× per class only applies when one class meets a different class (Class 2 damage on a Class 1 target is ×10, Class 3 on Class 1 is ×100)
+- Damage within its own class applies **as rolled**. When one class meets a different class, the final SV (after absorption) is scaled before the damage roll: ×10 per class going down (Class 2 SV 3 on a Class 1 target is rolled at SV 30, Class 3 on Class 1 is ×100), ÷10 per class going up (rounded down). FAT, VIT and wounds come from that roll; they are never multiplied directly
 - Higher-class armor **absorbs** lower-class damage as 1 SV maximum (trivial damage)
 - When damage **penetrates** from a higher DC to a lower DC target inside, SV is multiplied by 10×
 

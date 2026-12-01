@@ -58,6 +58,17 @@ namespace GameMechanics.Combat
     public int PenetratingSV { get; init; }
 
     /// <summary>
+    /// The target's damage class the damage was rolled in.
+    /// </summary>
+    public int TargetDamageClass { get; init; } = 1;
+
+    /// <summary>
+    /// The SV the damage was rolled at: <see cref="PenetratingSV"/> scaled from the
+    /// attack's class to <see cref="TargetDamageClass"/> (equal when the classes match).
+    /// </summary>
+    public int DamageSV { get; init; }
+
+    /// <summary>
     /// The damage dice roll result (new dice-based system).
     /// </summary>
     public DamageRollResult? DamageRoll { get; init; }
