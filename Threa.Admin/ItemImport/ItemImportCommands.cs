@@ -280,8 +280,14 @@ public class ImportRangedWeaponsCommand : AsyncCommand<ImportItemSettings>
         template.RelatedSkill = row.MeleeSkill;
         template.DamageClass = row.DamageClass;
         template.DamageType = row.DamageType;
-        template.SVModifier = row.SVModifier;
-        template.AVModifier = row.AVModifier;
+        // SVModifier/AVModifier columns are the ranged-property modifiers (set above).
+        // The template has its own pair, edited separately in the item editor; only a
+        // new template takes its starting values from the CSV.
+        if (template.Id <= 0)
+        {
+            template.SVModifier = row.SVModifier;
+            template.AVModifier = row.AVModifier;
+        }
         // Thrown weapons should be stackable
         template.IsStackable = row.IsThrown;
         template.MaxStackSize = row.IsThrown ? 20 : 1;
