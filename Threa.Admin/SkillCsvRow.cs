@@ -45,20 +45,31 @@ public sealed partial class SkillCsvRow
         ImageUrl = skill.ImageUrl
     };
 
-    public Skill ToSkill() => new()
+    public Skill ToSkill()
     {
-        Id = Id,
-        Name = Name,
-        Category = Category,
-        IsSpecialized = IsSpecialized,
-        IsMagic = IsMagic,
-        IsTheology = IsTheology,
-        IsPsionic = IsPsionic,
-        Trained = Trained,
-        Untrained = Untrained,
-        PrimaryAttribute = PrimaryAttribute,
-        SecondaryAttribute = SecondaryAttribute,
-        TertiaryAttribute = TertiaryAttribute,
-        ImageUrl = ImageUrl
-    };
+        var skill = new Skill { Id = Id };
+        ApplyTo(skill);
+        return skill;
+    }
+
+    /// <summary>
+    /// Copies the CSV columns (all but <see cref="Id"/>) onto <paramref name="skill"/>,
+    /// leaving every other Skill property as it is. Used on re-import so that settings
+    /// edited outside the CSV (action type, mana requirements, concentration...) survive.
+    /// </summary>
+    public void ApplyTo(Skill skill)
+    {
+        skill.Name = Name;
+        skill.Category = Category;
+        skill.IsSpecialized = IsSpecialized;
+        skill.IsMagic = IsMagic;
+        skill.IsTheology = IsTheology;
+        skill.IsPsionic = IsPsionic;
+        skill.Trained = Trained;
+        skill.Untrained = Untrained;
+        skill.PrimaryAttribute = PrimaryAttribute;
+        skill.SecondaryAttribute = SecondaryAttribute;
+        skill.TertiaryAttribute = TertiaryAttribute;
+        skill.ImageUrl = ImageUrl;
+    }
 }

@@ -373,8 +373,11 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
             csv.WriteField(meleeSkill);
             csv.WriteField(item.DamageClass);
             csv.WriteField(item.DamageType);
-            csv.WriteField(item.SVModifier);
-            csv.WriteField(item.AVModifier);
+            // Ranged attacks use the ranged-property modifiers (the template's own
+            // SV/AV pair is a separate value the item editor sets), and import loads
+            // these columns back into the ranged properties.
+            csv.WriteField(props.BaseSVModifier);
+            csv.WriteField(props.AccuracyModifier);
             csv.WriteField(props.IsThrown);
             csv.WriteField(props.ShortRange);
             csv.WriteField(props.MediumRange);

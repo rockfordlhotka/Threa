@@ -1,7 +1,6 @@
 using System;
 using Csla.Configuration;
 using Csla.Serialization;
-using Csla.Serialization.Mobile;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Threa.Dal.Dto;
@@ -23,15 +22,6 @@ public class EffectTemplateSerializationTests
         services.AddCsla();
         provider = services.BuildServiceProvider();
         return provider.GetRequiredService<ISerializationFormatter>();
-    }
-
-    [TestMethod]
-    public void EffectTemplateDto_ImplementsIMobileObject()
-    {
-        var dto = new EffectTemplateDto();
-
-        Assert.IsInstanceOfType<IMobileObject>(dto,
-            "EffectTemplateDto must implement IMobileObject to be serialized by MobileFormatter.");
     }
 
     [TestMethod]

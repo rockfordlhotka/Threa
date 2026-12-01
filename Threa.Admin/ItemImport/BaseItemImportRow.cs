@@ -25,18 +25,28 @@ public sealed partial class BaseItemImportRow
     [CsvColumn(Optional = true)] public int MaxStackSize { get; set; } = 1;
     [CsvColumn(Optional = true)] public EquipmentSlot EquipmentSlot { get; set; }
 
-    public ItemTemplate ToItemTemplate() => new()
+    public ItemTemplate ToItemTemplate()
     {
-        Name = Name,
-        Description = Description,
-        ShortDescription = ShortDescription,
-        ItemType = ItemType,
-        Weight = Weight,
-        Volume = Volume,
-        Value = Value,
-        Rarity = Rarity,
-        IsStackable = IsStackable,
-        MaxStackSize = MaxStackSize,
-        EquipmentSlot = EquipmentSlot
-    };
+        var template = new ItemTemplate();
+        ApplyTo(template);
+        return template;
+    }
+
+    /// <summary>
+    /// Copies the CSV columns onto <paramref name="template"/>, leaving every other field as it is.
+    /// </summary>
+    public void ApplyTo(ItemTemplate template)
+    {
+        template.Name = Name;
+        template.Description = Description;
+        template.ShortDescription = ShortDescription;
+        template.ItemType = ItemType;
+        template.Weight = Weight;
+        template.Volume = Volume;
+        template.Value = Value;
+        template.Rarity = Rarity;
+        template.IsStackable = IsStackable;
+        template.MaxStackSize = MaxStackSize;
+        ImportValidation.SetEquipmentSlot(template, EquipmentSlot);
+    }
 }
