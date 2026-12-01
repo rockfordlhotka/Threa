@@ -2,7 +2,9 @@ using Csla.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Microsoft.Data.Sqlite;
 using Threa.Dal;
 using Threa.Dal.Sqlite;
 
@@ -25,6 +27,11 @@ public abstract class TestBase
     protected string? DbPath { get; private set; }
 
     /// <summary>
+    /// Every database this test created (InitServices can run more than once per test).
+    /// </summary>
+    private readonly List<string> _dbPaths = [];
+
+    /// <summary>
     /// Initializes the service provider with a fresh test database.
     /// </summary>
     /// <param name="seedData">Whether to seed test data into the database.</param>
@@ -33,6 +40,7 @@ public abstract class TestBase
     {
         // Create unique test database file
         DbPath = Path.Combine(Path.GetTempPath(), $"test_{GetType().Name}_{Guid.NewGuid():N}.db");
+        _dbPaths.Add(DbPath);
 
         var services = new ServiceCollection();
         services.AddCsla();
@@ -69,13 +77,19 @@ public abstract class TestBase
         Services?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         Services = null;
 
-        if (DbPath != null)
+        // Disposing the provider returns its connection to Microsoft.Data.Sqlite's pool, which
+        // keeps the file open; without this every delete below fails and the databases pile up
+        // in %TEMP%. (Only idle pooled connections close, so other tests' open ones are safe.)
+        SqliteConnection.ClearAllPools();
+
+        foreach (var path in _dbPaths)
         {
-            TryDelete(DbPath);
-            TryDelete(DbPath + "-shm");
-            TryDelete(DbPath + "-wal");
-            DbPath = null;
+            TryDelete(path);
+            TryDelete(path + "-shm");
+            TryDelete(path + "-wal");
         }
+        _dbPaths.Clear();
+        DbPath = null;
     }
 
     private static void TryDelete(string path)
