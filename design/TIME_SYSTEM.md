@@ -25,23 +25,18 @@ A round represents 3 seconds of game time and is the primary unit for combat and
 
 ### Round Phases
 
-1. **Initiative Determination**
-2. **Action Phase** (characters act in initiative order)
-3. **End of Round Processing**
+Everything in a round happens simultaneously; there is no initiative order. The round repeats a
+cycle until nobody acts (full rule: [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing)):
 
-### Initiative
+1. **Phase 0 (declare):** characters may buy back time to act first, for **1 AP + 1 FAT**
+2. **Phase 1 (buyers act):** those who bought back time act, simultaneously, at normal cost
+3. **Phase 2 (everyone else acts):** everyone else who wants to act does, simultaneously
 
-Initiative is determined by **Available AP** (not maximum AP):
-
-- Characters/NPCs with the **highest Available AP** act first
-- Ties are resolved by GM discretion (or secondary factors like Awareness)
-- Initiative is recalculated each round based on current Available AP
-
-**Strategic Implication**: Characters who pass or take fewer actions may act earlier in subsequent rounds due to higher Available AP.
+When a cycle passes with no actions (or nobody has AP left), **End of Round Processing** follows.
 
 ### Action Phase
 
-During their turn, a character may:
+In phase 1 (if they bought back time) or phase 2, a character may:
 
 - **Act**: Spend AP (and optionally FAT) to perform actions
 - **Pass**: Take no action, preserving Available AP for later rounds

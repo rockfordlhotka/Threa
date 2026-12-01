@@ -131,7 +131,7 @@ Some implants activate automatically based on conditions:
 |---------|-------------|---------|
 | **On Damage** | Activates when character takes damage | Trauma damper, emergency sedative |
 | **Low Health** | Activates when FAT or VIT drops below threshold | Adrenaline surge, emergency beacon |
-| **Combat Start** | Activates at combat initiative | Combat drugs, targeting systems |
+| **Combat Start** | Activates when combat starts | Combat drugs, targeting systems |
 | **Environmental** | Activates based on environment | Low-light vision in darkness |
 
 ---

@@ -356,6 +356,23 @@ Not all skill usage generates the same advancement potential:
 
 Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All combat actions consume Fatigue (FAT), creating a natural pacing mechanism where characters tire from extended fighting.
 
+#### Rounds and Timing
+
+A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. A character can pay to act ahead of everyone else by **buying back time**.
+
+A round runs as a series of cycles:
+
+1. **Phase 0 (declare):** each character may declare that they are buying back time. It costs **1 AP + 1 FAT**, on top of the cost of the action they then take.
+2. **Phase 1 (buyers act):** the characters who bought back time take their action, at its normal cost. Their actions happen simultaneously with each other.
+3. **Phase 2 (everyone else acts):** every other character who wants to act takes their action, simultaneously.
+
+Then a new cycle starts with another phase 0. The cycles repeat until nobody wants to act, or nobody has the AP to, and then the round ends (end-of-round processing, see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
+
+- Each character takes **at most one action per cycle**. A character may sit out a cycle and act in a later one while the round lasts.
+- Buying back time is worth it when acting first matters: phase 1 actions resolve before anyone else acts in that cycle, for example getting a shot off before the target reaches cover, or moving out of reach before an attack lands.
+- Buying back time is not itself an action: it doesn't count toward the multiple-action penalty.
+- Defending is a reaction, not an action in the cycle: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
+
 #### Attack and Defense Resolution
 
 **Attack Value (AV)**: For all attacks, the attacker rolls:
