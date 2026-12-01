@@ -81,7 +81,7 @@ namespace GameMechanics.Combat
 
       // Step 3: Armor absorption (by layer, outer first). Runs at SV 0 too: armor that
       // can absorb anything pushes an SV 0 hit below 0, which is no damage.
-      if (!HitStopped(absorptionSteps))
+      if (!AbsorptionEnded(absorptionSteps))
       {
         var applicableArmor = request.ArmorPieces
           .Where(a => a.IsIntact && a.CoversLocation(request.HitLocation))
@@ -90,7 +90,7 @@ namespace GameMechanics.Combat
 
         foreach (var armor in applicableArmor)
         {
-          if (HitStopped(absorptionSteps))
+          if (AbsorptionEnded(absorptionSteps))
             break;
 
           var armorRecord = AbsorbWithArmor(
@@ -155,9 +155,9 @@ namespace GameMechanics.Combat
     /// </summary>
     /// <remarks>
     /// SV ≥ 0 is a hit, and the damage table maps SV 0 to 1d6÷3. That minimum applies
-    /// whether the SV was 0 to begin with or shield/armor absorption brought it down to
-    /// exactly 0. Only absorption that would take the SV below 0, or an SvMax trigger
-    /// ("the round is completely stopped", COMBAT_SYSTEM.md), means no damage.
+    /// whether the SV was 0 to begin with, shield/armor absorption brought it down to
+    /// exactly 0, or an SvMax trigger set it to 0. Only absorption that would take the
+    /// SV below 0 means no damage.
     /// </remarks>
     private static bool DealsDamage(DamageRequest request, int remainingSV, List<AbsorptionRecord> absorptionSteps)
     {
@@ -165,13 +165,21 @@ namespace GameMechanics.Combat
     }
 
     /// <summary>
-    /// Whether shield/armor stopped the hit: the last step had absorption to spare (it
-    /// would have taken the SV below 0; RemainingAfter itself is clamped at 0), or an
-    /// SvMax trigger stopped the round. An SV absorbed to exactly 0 is not stopped.
+    /// Whether shield/armor stopped the hit: the last step had absorption to spare, i.e.
+    /// it would have taken the SV below 0 (RemainingAfter itself is clamped at 0).
+    /// An SV absorbed to exactly 0, or set to 0 by SvMax, is not stopped.
     /// </summary>
     private static bool HitStopped(List<AbsorptionRecord> absorptionSteps)
-      => absorptionSteps.Count > 0 &&
-         (absorptionSteps[^1].ExcessAbsorption > 0 || absorptionSteps[^1].SvMaxTriggered);
+      => absorptionSteps.Count > 0 && absorptionSteps[^1].ExcessAbsorption > 0;
+
+    /// <summary>
+    /// Whether no further shield/armor layer should absorb: the hit was stopped, or an
+    /// SvMax trigger capped the round at SV 0 (the minimum still goes through; later
+    /// layers must not push it below 0).
+    /// </summary>
+    private static bool AbsorptionEnded(List<AbsorptionRecord> absorptionSteps)
+      => HitStopped(absorptionSteps) ||
+         (absorptionSteps.Count > 0 && absorptionSteps[^1].SvMaxTriggered);
 
     /// <summary>
     /// Calculates bonus absorption from armor skill RV.
@@ -343,7 +351,7 @@ namespace GameMechanics.Combat
         result += $" ({string.Join(" + ", parts)})";
 
       if (svMaxTriggered)
-        result += $" [SvMax {svMax} triggered - remaining SV nullified]";
+        result += $" [SvMax {svMax} triggered - remaining SV set to 0]";
 
       return result;
     }

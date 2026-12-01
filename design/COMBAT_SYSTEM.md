@@ -434,7 +434,7 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 3. **Damage Application**
    - Remaining SV determines damage to character
    - Absorption to exactly 0 still deals the SV 0 minimum (1d6÷3); only absorption that would take SV below 0 stops the hit
-   - Exception: a triggered SV Max stops the round outright (see below)
+   - A triggered SV Max sets the remaining SV to 0, which also deals the minimum (see below)
 
 ### Hit Locations
 
@@ -498,7 +498,7 @@ AP offset applies to both armor and shields. When merging weapon + ammo profiles
 
 SV Max caps the effective Success Value when armor defense exceeds the threshold. This represents ammunition that works well against soft targets but is stopped cold by strong armor (e.g., hollow-point or soft-target rounds).
 
-**Rule**: If total armor absorption > SvMax, the remaining SV after absorption is set to **0** (the round is completely stopped). Armor durability takes SvMax damage.
+**Rule**: If total armor absorption > SvMax, the remaining SV after absorption is set to **0**: the round penetrates no further, but an SV of 0 still deals the SV 0 minimum (1d6÷3). Armor durability takes SvMax damage.
 
 If total armor absorption ≤ SvMax (or SvMax is null), normal damage processing applies.
 
@@ -512,7 +512,7 @@ Step 1: Check SvMax
   - SvMax triggered!
 
 Step 2: Apply cap
-  - Remaining SV: 0 (round stopped by armor)
+  - Remaining SV: 0 (round stopped by armor; SV 0 minimum damage, 1d6÷3, still applies)
   - Armor durability loss: 5 (takes SvMax damage)
 ```
 

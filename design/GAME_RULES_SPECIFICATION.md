@@ -480,7 +480,7 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in the following order:
 3. **Damage Application**: Any remaining SV after absorption determines damage to the character
    - Absorption that brings the SV down to exactly **0** still lets the SV 0 minimum through (1d6÷3)
    - Only absorption that would take the SV **below 0** stops the hit completely (no damage)
-   - SV Max (armor-vulnerable rounds) is the exception: when triggered, the round is stopped outright (see COMBAT_SYSTEM.md)
+   - A triggered SV Max (armor-vulnerable rounds) sets the remaining SV to 0, so it also deals the minimum (see COMBAT_SYSTEM.md)
 
 #### Hit Locations
 
