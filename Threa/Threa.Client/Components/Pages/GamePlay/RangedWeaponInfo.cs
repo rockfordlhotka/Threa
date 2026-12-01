@@ -39,6 +39,16 @@ public class RangedWeaponInfo
     public int WeaponAVModifier { get; set; }
 
     /// <summary>
+    /// Damage type the weapon deals (armor absorbs per type).
+    /// </summary>
+    public DamageType DamageType { get; set; } = DamageType.Projectile;
+
+    /// <summary>
+    /// Weapon damage class (1 = personal weapons).
+    /// </summary>
+    public int DamageClass { get; set; } = 1;
+
+    /// <summary>
     /// Base SV modifier for damage.
     /// </summary>
     public int BaseSV { get; set; }

@@ -23,6 +23,9 @@ public sealed class HitOutcome
     public bool Applied { get; init; }
     public int FatigueDamage { get; init; }
     public int VitalityDamage { get; init; }
+    public int Wounds { get; init; }
+    /// <summary>Shield/armor durability changes, one line per item.</summary>
+    public IReadOnlyList<string> DurabilityChanges { get; init; } = [];
     public IReadOnlyList<string> EffectsApplied { get; init; } = [];
     public string? Warning { get; init; }
 }
@@ -142,13 +145,37 @@ public class CombatService
 
     #endregion
 
-    #region Defender: applying a hit
+    #region Defender: equipment and applying a hit
+
+    /// <summary>
+    /// Fills in the defender's equipment for damage resolution: the armor and shield they
+    /// have equipped, and their Armor and Shield skill AS. Call before the defender confirms,
+    /// so the resolution sees their current gear.
+    /// </summary>
+    public async Task AttachDefenderEquipmentAsync(CharacterEdit defender, TargetingDefenderData data)
+    {
+        var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(defender.Id);
+        data.Armor = DefenderEquipment.GetArmor(equipped);
+        data.Shield = DefenderEquipment.GetShield(equipped);
+        data.ArmorAS = GetSkillAS(defender, ArmorSkillName);
+        data.ShieldAS = GetSkillAS(defender, ShieldSkillName);
+    }
+
+    /// <summary>Name of the skill used for the armor skill check.</summary>
+    public const string ArmorSkillName = "Armor";
+
+    /// <summary>Name of the skill used for shield blocks.</summary>
+    public const string ShieldSkillName = "Shield";
+
+    private static int GetSkillAS(CharacterEdit character, string skillName) =>
+        character.Skills.FirstOrDefault(s => s.Name.Equals(skillName, StringComparison.OrdinalIgnoreCase))?.AbilityScore ?? 0;
 
     /// <summary>
     /// Applies a resolved hit to the defender: the damage goes into the pending FAT/VIT
     /// pools (GAME_RULES_SPECIFICATION.md: "Damage is not applied instantly but accumulates
-    /// in pending pools"), then the weapon's and ammo's on-hit effects are applied.
-    /// Does nothing for a miss.
+    /// in pending pools"), the wounds are taken at the hit location, the shield and armor
+    /// lose the durability they absorbed (saved to the item records), and the weapon's and
+    /// ammo's on-hit effects are applied. Does nothing for a miss. Call once per resolution.
     /// </summary>
     public async Task<HitOutcome> ApplyHitAsync(CharacterEdit defender, TargetingInteraction interaction)
     {
@@ -158,6 +185,11 @@ public class CombatService
 
         defender.Fatigue.PendingDamage += resolution.FATDamage;
         defender.Vitality.PendingDamage += resolution.VITDamage;
+
+        for (int i = 0; i < resolution.WoundCount; i++)
+            WoundBehavior.TakeWound(defender, resolution.HitLocation.ToString(), _effectPortal);
+
+        var durability = await ApplyDurabilityLossAsync(resolution.AbsorptionSteps);
 
         List<string> effects = [];
         string? warning = null;
@@ -176,9 +208,47 @@ public class CombatService
             Applied = true,
             FatigueDamage = resolution.FATDamage,
             VitalityDamage = resolution.VITDamage,
+            Wounds = resolution.WoundCount,
+            DurabilityChanges = durability,
             EffectsApplied = effects,
             Warning = warning
         };
+    }
+
+    /// <summary>
+    /// Takes the durability that shield/armor lost absorbing a hit off the item records
+    /// (one update per item, however many damage types it absorbed). Returns a line per
+    /// item changed, e.g. "Chain mail: 60 → 55" or "Buckler: 3 → 0 (broken)".
+    /// </summary>
+    /// <param name="absorptionSteps">Absorption records from damage resolution.</param>
+    /// <param name="loadedItems">Item objects the caller keeps in memory (e.g. a page's
+    /// equipped-item list); their CurrentDurability is updated to match.</param>
+    public async Task<IReadOnlyList<string>> ApplyDurabilityLossAsync(
+        IEnumerable<AbsorptionRecord> absorptionSteps,
+        IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null)
+    {
+        var changes = new List<string>();
+        var lossByItem = absorptionSteps
+            .Where(s => s.DurabilityLost > 0 && Guid.TryParse(s.ItemId, out _))
+            .GroupBy(s => Guid.Parse(s.ItemId))
+            .Select(g => (ItemId: g.Key, Name: g.First().ItemName, Lost: g.Sum(s => s.DurabilityLost)));
+
+        foreach (var (itemId, name, lost) in lossByItem)
+        {
+            var item = await _itemDal.GetItemAsync(itemId);
+            if (item is null)
+                continue;
+
+            int before = item.CurrentDurability ?? item.Template?.MaxDurability ?? 0;
+            int after = Math.Max(0, before - lost);
+            item.CurrentDurability = after;
+            await _itemDal.UpdateItemAsync(item);
+            foreach (var loaded in loadedItems?.Where(i => i.Id == itemId) ?? [])
+                loaded.CurrentDurability = after;
+            changes.Add($"{name}: {before} → {after}" + (after == 0 ? " (broken)" : ""));
+        }
+
+        return changes;
     }
 
     private async Task<List<string>> ApplyOnHitEffectsAsync(

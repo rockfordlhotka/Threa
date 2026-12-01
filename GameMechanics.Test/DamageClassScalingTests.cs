@@ -41,15 +41,16 @@ public class DamageClassScalingTests
     public void ResolveRangedAttack_WeaponAndTargetClass_ScalesOnlyAcrossClasses(
         int weaponClass, int targetClass, int expectedMultiplier)
     {
-        // Base TV 8, skill 10 + roll 0 = AV 10 -> SV 2, +4 weapon = effective SV 6
-        var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0);
+        // Base TV 8, skill 10 + roll 0 = AV 10 -> SV 2, +4 weapon = effective SV 6.
+        // Hit location d24 = 10 (torso); SV 6 damage 1d6 + 1d8 = 4 + 4 = 8 -> 8 FAT, 6 VIT, 1 wound
+        var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 4, 4);
 
         var result = TargetingResolver.ResolveRangedAttack(
             RangedAttacker(weaponClass), new TargetingDefenderData { DamageClass = targetClass }, dice);
 
-        var table = CombatResultTables.GetDamage(6);
         Assert.IsTrue(result.IsHit);
-        Assert.AreEqual(table.FatigueDamage * expectedMultiplier, result.FATDamage);
-        Assert.AreEqual(table.VitalityDamage * expectedMultiplier, result.VITDamage);
+        Assert.AreEqual(8 * expectedMultiplier, result.FATDamage);
+        Assert.AreEqual(6 * expectedMultiplier, result.VITDamage);
+        Assert.AreEqual(1 * expectedMultiplier, result.WoundCount);
     }
 }

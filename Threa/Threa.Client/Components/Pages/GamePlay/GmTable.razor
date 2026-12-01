@@ -1891,6 +1891,9 @@ else
             {
                 await savable.SaveAsync();
             }
+            // The NPC's current armor, shield and skills for damage resolution
+            if (targetedNpc != null)
+                await CombatService.AttachDefenderEquipmentAsync(targetedNpc, currentNpcTargetingInteraction.DefenderData);
             await TargetingManager.ConfirmDefenderAsync(currentNpcTargetingInteraction.InteractionId);
         }
         else
@@ -1929,8 +1932,12 @@ else
                 await savable.SaveAsync();
 
             AddLogEntry(
-                $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentNpcTargetingInteraction.AttackerName}",
+                $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
+                (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentNpcTargetingInteraction.Resolution?.HitLocation}" : "") +
+                $" from {currentNpcTargetingInteraction.AttackerName}",
                 ActivityCategory.Combat);
+            if (outcome.DurabilityChanges.Count > 0)
+                AddLogEntry($"{currentNpcTargetingInteraction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
             if (outcome.EffectsApplied.Count > 0)
                 AddLogEntry($"On-hit effects applied to {currentNpcTargetingInteraction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
             if (outcome.Warning != null)

@@ -61,14 +61,12 @@ public class TargetingResolverTests : TestBase
   [TestMethod]
   public void ResolveMeleeAttack_PhysicalityBonus_IncreasesDamage()
   {
-    // Base SV 2 -> 3 FAT. Physicality AS 12 + 0 = RV 4 -> +2 SV -> SV 4 -> 5 FAT / 1 VIT.
+    // Base SV 2. Physicality AS 12 + 0 = RV 4 -> +2 SV -> the damage roll is at SV 4.
     var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0, 0);
 
     var result = TargetingResolver.ResolveMeleeAttack(MeleeAttacker(12), PassiveDefender(), dice);
 
-    var expected = CombatResultTables.GetDamage(4);
-    Assert.AreEqual(expected.FatigueDamage, result.FATDamage);
-    Assert.AreEqual(expected.VitalityDamage, result.VITDamage);
+    Assert.AreEqual(4, result.DamageByType.Single().IncomingSV);
   }
 
   [TestMethod]
@@ -157,11 +155,10 @@ public class TargetingResolverTests : TestBase
 
     var result = TargetingResolver.ResolveRangedAttack(RangedAttacker(weaponSV, ammoModifier), new TargetingDefenderData(), dice);
 
-    var expected = CombatResultTables.GetDamage(expectedEffectiveSV);
     Assert.IsTrue(result.IsHit);
     Assert.AreEqual(1, result.DamageClass);
-    Assert.AreEqual(expected.FatigueDamage, result.FATDamage);
-    Assert.AreEqual(expected.VitalityDamage, result.VITDamage);
+    Assert.AreEqual(expectedEffectiveSV, result.DamageByType.Single().IncomingSV);
+    Assert.IsTrue(result.FATDamage > 0);
   }
 
   [TestMethod]

@@ -6,6 +6,7 @@
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject IDiceRoller DiceRoller
+@inject GameMechanics.Combat.CombatService CombatService
 
 <div class="damage-resolution">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -207,9 +208,9 @@
                                     <li class="mb-1">
                                         <i class="bi bi-shield"></i>
                                         <strong>@armor.Name</strong>
-                                        <small class="text-muted">(@armor.Slot)</small>
+                                        <small class="text-muted">(@string.Join(", ", armor.CoveredLocations))</small>
                                         <br />
-                                        <small>Class @armor.DamageClass, Durability: @armor.CurrentDurability/@armor.MaxDurability</small>
+                                        <small>Class @armor.DamageClass, Durability: @(armor.HasDurability ? $"{armor.CurrentDurability}/{armor.MaxDurability}" : "n/a")</small>
                                     </li>
                                 }
                             </ul>
@@ -385,8 +386,8 @@
     private int selectedDamageClass = 1;
     private bool isCalledShot = false;
     private HitLocation? selectedCalledShotLocation = HitLocation.Torso;
-    private List<EquippedArmorInfo> equippedArmor = new();
-    private EquippedArmorInfo? equippedShield;
+    private List<ArmorInfo> equippedArmor = new();
+    private ShieldInfo? equippedShield;
 
     // Shield block state
     private bool shieldBlockUsed;
@@ -409,7 +410,8 @@
             shieldBlockResult = new ShieldBlockResultData
             {
                 Success = InitialShieldBlockSuccess.Value,
-                Roll = InitialShieldBlockRV ?? 0
+                Roll = (InitialShieldBlockRV ?? 0) + 8,
+                RV = InitialShieldBlockRV ?? 0
             };
         }
 
@@ -418,42 +420,9 @@
 
     private void LoadEquippedArmor()
     {
-        equippedArmor.Clear();
-        equippedShield = null;
-
-        if (EquippedItems == null) return;
-
-        foreach (var item in EquippedItems)
-        {
-            if (item.Template == null) continue;
-
-            if (item.Template.ItemType == ItemType.Shield)
-            {
-                equippedShield = new EquippedArmorInfo
-                {
-                    ItemId = item.Id,
-                    Name = item.CustomName ?? item.Template.Name,
-                    Slot = item.EquippedSlot,
-                    DamageClass = item.Template.DamageClass,
-                    CurrentDurability = item.CurrentDurability ?? item.Template.MaxDurability ?? 10,
-                    MaxDurability = item.Template.MaxDurability ?? 10,
-                    ArmorAbsorption = item.Template.ArmorAbsorption
-                };
-            }
-            else if (item.Template.ItemType == ItemType.Armor)
-            {
-                equippedArmor.Add(new EquippedArmorInfo
-                {
-                    ItemId = item.Id,
-                    Name = item.CustomName ?? item.Template.Name,
-                    Slot = item.EquippedSlot,
-                    DamageClass = item.Template.DamageClass,
-                    CurrentDurability = item.CurrentDurability ?? item.Template.MaxDurability ?? 10,
-                    MaxDurability = item.Template.MaxDurability ?? 10,
-                    ArmorAbsorption = item.Template.ArmorAbsorption
-                });
-            }
-        }
+        var items = EquippedItems ?? [];
+        equippedArmor = DefenderEquipment.GetArmor(items);
+        equippedShield = DefenderEquipment.GetShield(items);
     }
 
     private bool ShieldBlockAvailable => equippedShield != null && !shieldBlockUsed;
@@ -519,15 +488,13 @@
             hitLocation = hitLocationCalc.DetermineHitLocation();
         }
 
-        // Build armor info for this location
-        var armorAtLocation = BuildArmorInfoForLocation(hitLocation);
-
-        // Build shield info if block succeeded
-        ShieldInfo? shieldInfo = null;
-        if (shieldBlockResult?.Success == true && equippedShield != null)
-        {
-            shieldInfo = BuildShieldInfo(equippedShield);
-        }
+        // Fresh copies: the resolver wears them down, and the display list must not change
+        var armorAtLocation = DefenderEquipment.GetArmor(EquippedItems ?? [])
+            .Where(a => a.CoversLocation(hitLocation))
+            .ToList();
+        ShieldInfo? shieldInfo = shieldBlockResult?.Success == true
+            ? DefenderEquipment.GetShield(EquippedItems ?? [])
+            : null;
 
         // Build damage request
         var request = new DamageRequest
@@ -548,85 +515,6 @@
         result = resolver.Resolve(request);
 
         resolutionPhase = ResolutionPhase.Result;
-    }
-
-    private List<ArmorInfo> BuildArmorInfoForLocation(HitLocation location)
-    {
-        var armorList = new List<ArmorInfo>();
-        var slotsForLocation = EquipmentLocationMapper.GetSlotsForLocation(location);
-
-        foreach (var armor in equippedArmor)
-        {
-            if (slotsForLocation.Contains(armor.Slot))
-            {
-                armorList.Add(new ArmorInfo
-                {
-                    ItemId = armor.ItemId.ToString(),
-                    Name = armor.Name,
-                    CoveredLocations = EquipmentLocationMapper.GetCoveredLocations(armor.Slot),
-                    DamageClass = armor.DamageClass,
-                    Absorption = ParseArmorAbsorption(armor.ArmorAbsorption),
-                    CurrentDurability = armor.CurrentDurability,
-                    MaxDurability = armor.MaxDurability,
-                    LayerOrder = GetLayerOrder(armor.Slot)
-                });
-            }
-        }
-
-        return armorList.OrderBy(a => a.LayerOrder).ToList();
-    }
-
-    private ShieldInfo BuildShieldInfo(EquippedArmorInfo shield)
-    {
-        return new ShieldInfo
-        {
-            ItemId = shield.ItemId.ToString(),
-            Name = shield.Name,
-            DamageClass = shield.DamageClass,
-            Absorption = ParseArmorAbsorption(shield.ArmorAbsorption),
-            CurrentDurability = shield.CurrentDurability,
-            MaxDurability = shield.MaxDurability
-        };
-    }
-
-    private Dictionary<DamageType, int> ParseArmorAbsorption(string? json)
-    {
-        var result = new Dictionary<DamageType, int>();
-        if (string.IsNullOrEmpty(json)) return result;
-
-        try
-        {
-            var parsed = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(json);
-            if (parsed != null)
-            {
-                foreach (var kvp in parsed)
-                {
-                    if (Enum.TryParse<DamageType>(kvp.Key, true, out var damageType))
-                    {
-                        result[damageType] = kvp.Value;
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // If parsing fails, return empty dictionary
-        }
-
-        return result;
-    }
-
-    private int GetLayerOrder(EquipmentSlot slot)
-    {
-        // Outer layers absorb first (lower number = outer)
-        return slot switch
-        {
-            EquipmentSlot.Back => 1,      // Cloaks, capes - outermost
-            EquipmentSlot.Shoulders => 2, // Pauldrons
-            EquipmentSlot.Chest => 3,     // Main armor
-            EquipmentSlot.Waist => 4,     // Belt/tasset
-            _ => 10                        // Default inner
-        };
     }
 
     private string GetResultHeaderClass()
@@ -676,6 +564,9 @@
             WoundBehavior.TakeWound(Character, result.HitLocation.ToString(), EffectPortal);
         }
 
+        // Shield/armor lose the durability they absorbed
+        await CombatService.ApplyDurabilityLossAsync(result.AbsorptionSteps, EquippedItems);
+
         // Save character
         if (Character is Csla.Core.ISavable savable)
         {
@@ -719,18 +610,6 @@
         result = null;
         shieldBlockUsed = false;
         shieldBlockResult = null;
-    }
-
-    // Helper classes
-    private class EquippedArmorInfo
-    {
-        public Guid ItemId { get; set; }
-        public string Name { get; set; } = "";
-        public EquipmentSlot Slot { get; set; }
-        public int DamageClass { get; set; }
-        public int CurrentDurability { get; set; }
-        public int MaxDurability { get; set; }
-        public string? ArmorAbsorption { get; set; }
     }
 
     private class ShieldBlockResultData

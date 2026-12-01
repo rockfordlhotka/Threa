@@ -623,6 +623,9 @@
             {
                 await savable.SaveAsync();
             }
+            // Current armor, shield and skills for damage resolution
+            if (character != null)
+                await CombatService.AttachDefenderEquipmentAsync(character, currentTargetingInteraction.DefenderData);
             await TargetingManager.ConfirmDefenderAsync(currentTargetingInteraction.InteractionId);
         }
         else
@@ -704,7 +707,11 @@
                 if (character is Csla.Core.ISavable savable)
                     await savable.SaveAsync();
 
-                var message = $"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentTargetingInteraction.AttackerName}";
+                var message = $"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
+                    (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentTargetingInteraction.Resolution?.HitLocation}" : "") +
+                    $" from {currentTargetingInteraction.AttackerName}";
+                if (outcome.DurabilityChanges.Count > 0)
+                    message += $"; armor damaged: {string.Join(", ", outcome.DurabilityChanges)}";
                 if (outcome.EffectsApplied.Count > 0)
                     message += $"; on-hit effects: {string.Join(", ", outcome.EffectsApplied)}";
                 if (outcome.Warning != null)

@@ -1655,6 +1655,9 @@ private async Task LoadTableCharactersAsync()
             {
                 await savable.SaveAsync();
             }
+            // Current armor, shield and skills for damage resolution
+            if (character != null)
+                await CombatService.AttachDefenderEquipmentAsync(character, currentTargetingInteraction.DefenderData);
             await TargetingManager.ConfirmDefenderAsync(currentTargetingInteraction.InteractionId);
         }
         else
@@ -1692,12 +1695,12 @@ private async Task LoadTableCharactersAsync()
     private void CloseTargetingModal()
     {
         showTargetingModal = false;
-        currentTargetingInteraction = null;
         // Remove from pending if it's resolved
         if (currentTargetingInteraction != null)
         {
             pendingTargetingRequests.RemoveAll(r => r.InteractionId == currentTargetingInteraction.InteractionId);
         }
+        currentTargetingInteraction = null;
     }
 
     private async Task AcceptTargetingDamage()
@@ -1714,7 +1717,11 @@ private async Task LoadTableCharactersAsync()
                 if (character is Csla.Core.ISavable savable)
                     await savable.SaveAsync();
 
-                AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
+                AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
+                    (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentTargetingInteraction.Resolution?.HitLocation}" : "") +
+                    $" from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
+                if (outcome.DurabilityChanges.Count > 0)
+                    AddLogEntry($"Armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
                 if (outcome.EffectsApplied.Count > 0)
                     AddLogEntry($"On-hit effects applied: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
                 if (outcome.Warning != null)

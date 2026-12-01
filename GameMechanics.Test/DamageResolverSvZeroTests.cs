@@ -208,8 +208,9 @@ public class DamageResolverSvZeroTests
   [TestMethod]
   public void ResolveMeleeAttack_MultiTypeAtSvZero_IncludesSvZeroDamage()
   {
-    // Skill 10 + roll 0 = AV 10 vs passive TV 8 -> SV 2; Cutting +2 -> SV 4, Energy -2 -> SV 0
-    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0);
+    // Skill 10 + roll 0 = AV 10 vs passive TV 8 -> SV 2; Cutting +2 -> SV 4, Energy -2 -> SV 0.
+    // Hit location d24 = 10; Cutting 1d10 = 7 -> 7 FAT, 4 VIT, 1 wound; Energy 1d6÷3 = 6÷3 -> 2 FAT
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7, 6);
     var attacker = new TargetingAttackerData
     {
       ActionType = TargetingActionType.MeleeAttack,
@@ -222,9 +223,9 @@ public class DamageResolverSvZeroTests
 
     var result = TargetingResolver.ResolveMeleeAttack(attacker, defender, dice);
 
-    var sv4 = CombatResultTables.GetDamage(4);
-    var sv0 = CombatResultTables.GetDamage(0);
-    Assert.AreEqual(sv4.FatigueDamage + sv0.FatigueDamage, result.FATDamage);
-    Assert.AreEqual(sv4.VitalityDamage + sv0.VitalityDamage, result.VITDamage);
+    CollectionAssert.AreEqual(new[] { 4, 0 }, result.DamageByType.Select(r => r.IncomingSV).ToArray());
+    Assert.AreEqual(7 + 2, result.FATDamage);
+    Assert.AreEqual(4, result.VITDamage);
+    Assert.AreEqual(1, result.WoundCount);
   }
 }

@@ -31,4 +31,34 @@ namespace GameMechanics.Combat
     /// </summary>
     Energy
   }
+
+  /// <summary>
+  /// Reads damage type names as stored on item templates and weapon options.
+  /// </summary>
+  public static class DamageTypeNames
+  {
+    /// <summary>
+    /// Parses a damage type name (case-insensitive), accepting common synonyms
+    /// ("Bludgeoning"/"Blunt" = Bashing, "Slashing" = Cutting, "Puncture" = Piercing,
+    /// "Ballistic" = Projectile). Returns <paramref name="fallback"/> for an empty or
+    /// unknown name.
+    /// </summary>
+    public static DamageType Parse(string? name, DamageType fallback = DamageType.Bashing)
+    {
+      if (string.IsNullOrWhiteSpace(name))
+        return fallback;
+      if (System.Enum.TryParse<DamageType>(name.Trim(), ignoreCase: true, out var parsed) &&
+          System.Enum.IsDefined(parsed))
+        return parsed;
+
+      return name.Trim().ToLowerInvariant() switch
+      {
+        "bludgeoning" or "blunt" or "crushing" => DamageType.Bashing,
+        "slashing" => DamageType.Cutting,
+        "puncture" or "stabbing" => DamageType.Piercing,
+        "ballistic" or "bullet" => DamageType.Projectile,
+        _ => fallback
+      };
+    }
+  }
 }
