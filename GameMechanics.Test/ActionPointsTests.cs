@@ -1,3 +1,5 @@
+using Csla;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace GameMechanics.Test;
@@ -43,5 +45,70 @@ public class ActionPointsTests
     {
         var result = ActionPoints.CalculateRecovery(fatigue);
         Assert.AreEqual(expectedRecovery, result);
+    }
+}
+
+/// <summary>
+/// ACTION_POINTS.md: "AP Recovery = Current FAT / 4 (minimum 1)" and
+/// "Recovery is calculated from current FAT, not maximum FAT".
+/// </summary>
+[TestClass]
+public class ActionPointsRecoveryTests : TestBase
+{
+    private CharacterEdit CreateCharacter()
+    {
+        var provider = InitServices();
+        var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var c = dp.Create(42);
+        Assert.IsTrue(c.Fatigue.BaseValue >= 8, "Test character needs max FAT >= 8");
+        return c;
+    }
+
+    [TestMethod]
+    [DataRow(0, 1, DisplayName = "FAT 0 recovers 1 (minimum)")]
+    [DataRow(3, 1, DisplayName = "FAT 3 recovers 1 (minimum)")]
+    [DataRow(4, 1, DisplayName = "FAT 4 recovers 1")]
+    [DataRow(7, 1, DisplayName = "FAT 7 recovers 1")]
+    [DataRow(8, 2, DisplayName = "FAT 8 recovers 2")]
+    public void EndOfRound_CurrentFatigueBelowMax_RecoveryUsesCurrentFatigue(int currentFat, int expectedRecovery)
+    {
+        var c = CreateCharacter();
+        c.Fatigue.Value = currentFat;
+
+        c.ActionPoints.EndOfRound();
+
+        Assert.AreEqual(expectedRecovery, c.ActionPoints.Recovery);
+    }
+
+    [TestMethod]
+    public void Create_FullFatigue_RecoveryUsesFatigue()
+    {
+        var c = CreateCharacter();
+
+        Assert.AreEqual(ActionPoints.CalculateRecovery(c.Fatigue.Value), c.ActionPoints.Recovery);
+    }
+
+    [TestMethod]
+    public void FatigueValueChanged_LowerFatigue_RecoveryTracksCurrentFatigue()
+    {
+        var c = CreateCharacter();
+
+        c.Fatigue.Value = 4;
+
+        Assert.AreEqual(1, c.ActionPoints.Recovery);
+    }
+
+    [TestMethod]
+    public void CharacterEndOfRound_PendingFatigueDamage_RecoveryUsesFatigueAfterDamage()
+    {
+        var c = CreateCharacter();
+        c.Fatigue.Value = 8;
+        c.Fatigue.PendingDamage = 8; // half (4) applies this round -> FAT 4 (natural +1 recovery applies first)
+
+        c.EndOfRound();
+
+        Assert.AreEqual(ActionPoints.CalculateRecovery(c.Fatigue.Value), c.ActionPoints.Recovery);
+        Assert.IsTrue(c.Fatigue.Value < 8);
+        Assert.AreEqual(1, c.ActionPoints.Recovery);
     }
 }

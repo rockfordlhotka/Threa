@@ -176,6 +176,13 @@ namespace GameMechanics
           BusinessRules.CheckRules(ActionPointsProperty);
           OnPropertyChanged(ActionPointsProperty);
         }
+        else if (e.ChildObject is Fatigue &&
+                 e.PropertyChangedArgs?.PropertyName == nameof(GameMechanics.Fatigue.Value) &&
+                 ActionPoints != null)
+        {
+          // AP recovery tracks current FAT (ACTION_POINTS.md)
+          ActionPoints.RecalculateRecovery(this);
+        }
       }
     }
 
