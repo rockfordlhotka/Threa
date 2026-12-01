@@ -1802,6 +1802,10 @@
                 medicalSkillNames.Any(name => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         }
 
+        // Physicality AS drives the automatic melee damage-bonus check
+        var physicalitySkill = Character.Skills.FirstOrDefault(s =>
+            s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase));
+
         return new TargetingAttackerData
         {
             ActionType = actionType,
@@ -1815,7 +1819,8 @@
             DamageType = damageType,
             IsDodgeable = isDodgeable,
             CurrentLoadedAmmo = currentAmmo,
-            UsePhysicality = actionType == TargetingActionType.MeleeAttack,
+            UsePhysicality = actionType == TargetingActionType.MeleeAttack && physicalitySkill != null,
+            PhysicalityAS = physicalitySkill?.AbilityScore ?? 0,
             WeaponDamageModifiers = weaponDmgModifiers,
             WeaponTemplateId = weaponTemplateId,
             AttackerCharacterId = Character?.Id ?? 0,

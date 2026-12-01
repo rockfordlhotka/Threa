@@ -1536,6 +1536,21 @@ private async Task LoadTableCharactersAsync()
                     var res = currentTargetingInteraction.Resolution;
                     await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
                 }
+
+                // Apply the attacker's AV penalty from a poor Physicality check (melee).
+                // The result is re-published with DamageAccepted=true later; only apply once.
+                if (isTargetingAttacker && !e.DamageAccepted && character != null &&
+                    currentTargetingInteraction?.Resolution is { PhysicalityAVPenalty: < 0 } physRes)
+                {
+                    var debuff = GameMechanics.Effects.Behaviors.DebuffBehavior.ApplyPhysicalityPenalty(
+                        character, effectPortal,
+                        physRes.PhysicalityAVPenalty, physRes.PhysicalityPenaltyRounds, physRes.PhysicalityDescription);
+                    if (debuff != null && character is Csla.Core.ISavable savable)
+                    {
+                        await savable.SaveAsync();
+                        AddLogEntry($"Physicality check: {physRes.PhysicalityDescription}", ActivityCategory.Combat);
+                    }
+                }
             }
 
             // Remove from pending requests if we're the defender

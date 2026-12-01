@@ -10,6 +10,9 @@ namespace GameMechanics.Messaging;
 /// </summary>
 public static class TargetingResolver
 {
+    /// <summary>TV for the automatic Physicality damage-bonus check.</summary>
+    public const int PhysicalityTV = 8;
+
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
         TargetingDefenderData defenderData,
@@ -83,19 +86,21 @@ public static class TargetingResolver
         int fatDamage = 0;
         int vitDamage = 0;
         int damageClass = attackerData.WeaponDamageClass;
+        int baseSV = sv;
+        int? physRV = null;
+        PhysicalityBonusResult? physBonus = null;
 
         if (isHit)
         {
-            // Add physicality bonus if used
+            // Physicality check (GAME_RULES_SPECIFICATION.md "Physicality and Damage Bonus"):
+            // Roll Physicality AS + 4dF+ vs TV 8; RV = roll - 8. Positive RVs add SV,
+            // negative RVs give the attacker an AV penalty for some rounds (RVS chart).
             if (attackerData.UsePhysicality)
             {
                 int physRoll = diceRoller.Roll4dFPlus();
-                int physRV = physRoll - 8; // Physicality TV is 8
-                if (physRV >= 0)
-                {
-                    var physBonus = CombatResultTables.GetPhysicalityBonus(physRV);
-                    sv += physBonus.SVModifier;
-                }
+                physRV = attackerData.PhysicalityAS + physRoll - PhysicalityTV;
+                physBonus = CombatResultTables.GetPhysicalityBonus(physRV.Value);
+                sv += physBonus.SVModifier;
             }
 
             // Apply weapon SV modifier - check for multi-type damage
@@ -134,7 +139,13 @@ public static class TargetingResolver
             ? GenerateHitNarrative(sv, hitLocation, attackerData.WeaponName ?? "weapon")
             : GenerateMissNarrative();
 
-        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\nSV = {av} - {tv} = {sv}";
+        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\nSV = {av} - {tv} = {baseSV}";
+        if (isHit && physBonus != null)
+        {
+            if (physBonus.SVModifier != 0)
+                defenderDetails += $" + {physBonus.SVModifier} (physicality) = {sv}";
+            defenderDetails += $"\nPhysicality: AS {attackerData.PhysicalityAS}, RV {physRV} - {physBonus.Description}";
+        }
         if (isHit)
         {
             var damageProfileDisplay = attackerData.GetWeaponDamageProfile();
@@ -164,7 +175,12 @@ public static class TargetingResolver
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,
-            DefenseBreakdown = defenseBreakdown
+            DefenseBreakdown = defenseBreakdown,
+            PhysicalityRV = physRV,
+            PhysicalitySVBonus = physBonus?.SVModifier ?? 0,
+            PhysicalityAVPenalty = physBonus?.AttackerAVPenalty ?? 0,
+            PhysicalityPenaltyRounds = physBonus?.PenaltyDurationRounds ?? 0,
+            PhysicalityDescription = physBonus?.Description
         };
     }
 

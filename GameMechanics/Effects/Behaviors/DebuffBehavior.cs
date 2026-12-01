@@ -175,4 +175,34 @@ public class DebuffBehavior : IEffectBehavior
     // Debuffs modify AS, not SV directly
     return [];
   }
+
+  /// <summary>
+  /// Applies the attacker AV penalty from a poor Physicality damage-bonus check
+  /// (negative RVs on the RVS chart, e.g. "-2 AV for 2 rounds").
+  /// Does nothing when the penalty or duration is zero.
+  /// </summary>
+  /// <returns>The created effect, or null if no penalty applied.</returns>
+  public static EffectRecord? ApplyPhysicalityPenalty(
+    CharacterEdit character,
+    Csla.IChildDataPortal<EffectRecord> effectPortal,
+    int attackPenalty,
+    int durationRounds,
+    string? description)
+  {
+    if (attackPenalty >= 0 || durationRounds <= 0)
+      return null;
+
+    var state = new DebuffState { AttackPenalty = attackPenalty };
+    var debuff = effectPortal.CreateChild(
+      EffectType.Debuff,
+      "Overexertion",
+      null,
+      durationRounds,
+      state.Serialize());
+    debuff.Description = description ?? $"{attackPenalty} AV for {durationRounds} round(s)";
+    debuff.Source = "Physicality Check";
+
+    character.Effects.AddEffect(debuff);
+    return debuff;
+  }
 }

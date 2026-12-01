@@ -22,6 +22,7 @@
 @inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 @inject ITargetingInteractionManager TargetingManager
+@inject Csla.IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 
 <div class="character-detail-modal">
     <!-- Header with character switcher, summary, and close -->
@@ -800,7 +801,7 @@
         // Ignore if not our table
         if (table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(() =>
+        _ = InvokeAsync(async () =>
         {
             // Update local interaction state if this is our current interaction
             if (currentTargetingInteraction != null && e.InteractionId == currentTargetingInteraction.InteractionId)
@@ -809,6 +810,20 @@
                 if (interaction != null)
                 {
                     currentTargetingInteraction = interaction;
+                }
+
+                // Apply the attacker's AV penalty from a poor Physicality check (melee).
+                // The result is re-published with DamageAccepted=true later; only apply once.
+                if (isTargetingAttacker && !e.DamageAccepted && character != null &&
+                    currentTargetingInteraction?.Resolution is { PhysicalityAVPenalty: < 0 } physRes)
+                {
+                    var debuff = GameMechanics.Effects.Behaviors.DebuffBehavior.ApplyPhysicalityPenalty(
+                        character, effectPortal,
+                        physRes.PhysicalityAVPenalty, physRes.PhysicalityPenaltyRounds, physRes.PhysicalityDescription);
+                    if (debuff != null && character is Csla.Core.ISavable savable)
+                    {
+                        await savable.SaveAsync();
+                    }
                 }
             }
 
