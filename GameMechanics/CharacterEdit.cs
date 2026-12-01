@@ -1247,7 +1247,21 @@ namespace GameMechanics
         effectPortal.UpdateChild(Effects, existing.Effects);
         attributePortal.UpdateChild(AttributeList, existing.AttributeList);
         skillPortal.UpdateChild(Skills, existing.Skills);
+        // A stored wallet that is still empty means this character's coins live in the
+        // legacy coin fields and Wallet was migrated from them at fetch time. Those
+        // migrated entries look unchanged, so UpdateChild writes only the edited ones;
+        // once the stored wallet is non-empty the legacy fields are never read again,
+        // so every migrated denomination must be written now or it is lost.
+        bool storedWalletEmpty = existing.Wallet.Count == 0;
         walletPortal.UpdateChild(Wallet, existing.Wallet);
+        if (storedWalletEmpty)
+        {
+          foreach (var entry in Wallet)
+          {
+            if (!existing.Wallet.Any(e => e.CurrencyCode == entry.CurrencyCode))
+              existing.Wallet.Add(new WalletEntry { CurrencyCode = entry.CurrencyCode, Amount = entry.Amount });
+          }
+        }
         await dal.SaveCharacterAsync(existing);
 
         // The saved object keeps being edited by the UI (Save returns it), so rebase
