@@ -1,0 +1,191 @@
+using Csla;
+using GameMechanics.Player;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System;
+using System.Threading.Tasks;
+using Threa.Dal;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// The player business objects save through IPlayerDal.SavePlayerAsync, which replaces
+/// the whole stored record. These tests check that each save keeps the fields the
+/// object doesn't expose (password hash, roles, recovery data...).
+/// </summary>
+[TestClass]
+public class PlayerSaveTests : TestBase
+{
+    private const string OriginalPassword = "original-pw";
+
+    private async Task<Threa.Dal.Dto.Player> AddFullPlayerAsync(string email = "bob", string roles = "Player,Administrator")
+    {
+        var salt = BCrypt.Net.BCrypt.GenerateSalt(4);
+        return await AddPlayerAsync(new Threa.Dal.Dto.Player
+        {
+            Id = 0,
+            Email = email,
+            Name = "Bob",
+            Salt = salt,
+            HashedPassword = BCrypt.Net.BCrypt.HashPassword(OriginalPassword, salt),
+            Roles = roles,
+            IsEnabled = true,
+            SecretQuestion = "Pet?",
+            SecretAnswer = "fluffy",
+            ContactEmail = "bob@example.com",
+            UseGravatar = false,
+            FailedRecoveryAttempts = 2,
+            RecoveryLockoutUntil = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            ImageUrl = "avatar.png"
+        });
+    }
+
+    private static async Task WaitWhileBusyAsync(Csla.Core.ITrackStatus obj)
+    {
+        for (int i = 0; i < 100 && obj.IsBusy; i++)
+            await Task.Delay(50);
+    }
+
+    [TestMethod]
+    public async Task PlayerPasswordSave_NewPassword_StoresBCryptHashAndKeepsOtherFields()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<PlayerPassword>>();
+
+        var pw = await portal.FetchAsync(saved.Id);
+        pw.NewPassword = "new-secret-1";
+        _ = await pw.SaveAsync();
+
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.IsNotNull(stored);
+        Assert.AreNotEqual("new-secret-1", stored.HashedPassword, "Password must not be stored in plaintext");
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("new-secret-1", stored.HashedPassword));
+        Assert.AreEqual("Player,Administrator", stored.Roles);
+        Assert.AreEqual("Pet?", stored.SecretQuestion);
+        Assert.AreEqual("fluffy", stored.SecretAnswer);
+        Assert.AreEqual("bob@example.com", stored.ContactEmail);
+        Assert.AreEqual(2, stored.FailedRecoveryAttempts);
+        Assert.IsNotNull(stored.RecoveryLockoutUntil);
+
+        // The user can log in with the new password
+        var login = await dal.GetPlayerByEmailAsync("bob", "new-secret-1");
+        Assert.AreEqual(saved.Id, login.Id);
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_ChangeName_KeepsPasswordRolesAndEnabledState()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync();
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var disabled = await dal.GetPlayerAsync(saved.Id);
+        disabled!.IsEnabled = false;
+        await dal.SavePlayerAsync(disabled);
+
+        var portal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+        var edit = await portal.FetchAsync(saved.Id);
+        edit.Name = "Robert";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+
+        var stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.IsNotNull(stored);
+        Assert.AreEqual("Robert", stored.Name);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify(OriginalPassword, stored.HashedPassword), "Password hash must survive a profile save");
+        Assert.AreEqual("Player,Administrator", stored.Roles);
+        Assert.IsFalse(stored.IsEnabled, "A disabled user must stay disabled");
+        Assert.AreEqual(2, stored.FailedRecoveryAttempts);
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_MixedCaseSecretAnswer_StoredTrimmedLowercaseAndValidates()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var portal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+
+        var edit = await portal.FetchAsync(saved.Id);
+        edit.SecretAnswer = "  Mister Whiskers ";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.AreEqual("mister whiskers", stored!.SecretAnswer);
+
+        // Clear the seeded lockout so the answer can be checked
+        stored.RecoveryLockoutUntil = null;
+        stored.FailedRecoveryAttempts = 0;
+        await dal.SavePlayerAsync(stored);
+        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("bob", "Mister Whiskers"));
+    }
+
+    [TestMethod]
+    public async Task AdminUserEditUpdate_ToggleGameMaster_KeepsRecoveryAndContactData()
+    {
+        var provider = InitServices(seedData: false);
+        // A second admin so the last-admin rule doesn't interfere
+        await AddFullPlayerAsync(email: "otheradmin", roles: "Administrator");
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var portal = provider.GetRequiredService<IDataPortal<AdminUserEdit>>();
+
+        var user = await portal.FetchAsync(saved.Id);
+        user.IsGameMaster = true;
+        await WaitWhileBusyAsync(user);
+        _ = await user.SaveAsync();
+
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.IsNotNull(stored);
+        StringAssert.Contains(stored.Roles, Roles.GameMaster);
+        Assert.AreEqual("Pet?", stored.SecretQuestion);
+        Assert.AreEqual("fluffy", stored.SecretAnswer);
+        Assert.AreEqual("bob@example.com", stored.ContactEmail);
+        Assert.IsFalse(stored.UseGravatar);
+        Assert.AreEqual("avatar.png", stored.ImageUrl);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify(OriginalPassword, stored.HashedPassword));
+    }
+
+    [TestMethod]
+    public async Task GetPlayerByEmail_DifferentCase_FindsPlayer()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(email: "Bob");
+        var dal = provider.GetRequiredService<IPlayerDal>();
+
+        var found = await dal.GetPlayerByEmailAsync("bob");
+        Assert.AreEqual(saved.Id, found?.Id);
+        var login = await dal.GetPlayerByEmailAsync("BOB", OriginalPassword);
+        Assert.AreEqual(saved.Id, login.Id);
+    }
+
+    [TestMethod]
+    public async Task UserRegistrationInsert_UsernameDiffersOnlyByCase_ThrowsDuplicate()
+    {
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync(email: "Bob");
+        var portal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
+
+        var registration = portal.Create();
+        registration.Username = "bob";
+        registration.Password = "password123";
+        registration.SecretQuestion = "Q?";
+        registration.SecretAnswer = "A";
+
+        var ex = await Assert.ThrowsExactlyAsync<DataPortalException>(() => registration.SaveAsync());
+        Assert.IsInstanceOfType<DuplicateKeyException>(ex.BusinessException);
+    }
+
+    [TestMethod]
+    [DataRow("administrator", Roles.Administrator)]
+    [DataRow("GAMEMASTER", Roles.GameMaster)]
+    [DataRow(" Player ", Roles.Player)]
+    [DataRow("superuser", null)]
+    [DataRow(null, null)]
+    public void Canonical_AnyCasing_ReturnsCanonicalRole(string? input, string? expected)
+    {
+        Assert.AreEqual(expected, Roles.Canonical(input));
+    }
+}

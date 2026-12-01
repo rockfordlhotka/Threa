@@ -127,10 +127,13 @@ public class EmergencyAdminController : ControllerBase
             return BadRequest("Email required");
         }
 
-        if (string.IsNullOrWhiteSpace(role))
+        // Store the canonical spelling: role claims are case-sensitive
+        var canonicalRole = GameMechanics.Player.Roles.Canonical(role);
+        if (canonicalRole == null)
         {
             return BadRequest("Role required (Administrator, GameMaster, Player)");
         }
+        role = canonicalRole;
 
         var player = await _playerDal.GetPlayerByEmailAsync(email);
         if (player == null)
