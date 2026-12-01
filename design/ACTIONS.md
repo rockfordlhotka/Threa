@@ -334,7 +334,7 @@ General skill use outside combat:
 ### Within a Round (Combat)
 
 - Multiple actions allowed, limited by AP
-- No initiative: actions happen simultaneously on a timeline of phases around the primary phase; buying back n phases (n × (1 AP + 1 FAT)) acts earlier, holding is free, each further action costs 1 AP + 1 FAT extra (see [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing))
+- No initiative: actions happen simultaneously on a timeline of phases around the primary phase; everyone has a regular action at the primary phase (or held later, free); buying back n phases (n × (1 AP + 1 FAT)) adds an earlier action; each action after the regular one costs 1 AP + 1 FAT extra (see [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing))
 - -1 AS penalty after first action
 - Actions resolve immediately
 

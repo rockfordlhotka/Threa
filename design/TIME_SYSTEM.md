@@ -26,13 +26,13 @@ A round represents 3 seconds of game time and is the primary unit for combat and
 ### Round Phases
 
 Everything in a round happens simultaneously; there is no initiative order. Each round is a
-timeline of phases around the **primary phase** P, where everyone acts by default (full rule:
+timeline of phases around the **primary phase** P (full rule:
 [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing)):
 
-1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)**, to act at P−n
+1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)**, to get an extra action at P−n
 2. **The timeline (... P−1, P, P+1 ...):** earlier phases resolve first; characters in the same phase act simultaneously.
-   A first action can be held to any later phase for free; each further action goes in a later phase and costs
-   1 AP + 1 FAT extra (plus −1 AS)
+   Every character has a regular action at P, or held to any later phase for free; more actions go in later phases
+   and cost 1 AP + 1 FAT extra. Every action after a character's first takes −1 AS
 
 When nobody wants to act any further (or nobody has AP left), **End of Round Processing** follows.
 

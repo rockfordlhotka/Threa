@@ -23,13 +23,14 @@ Everything in a round happens **simultaneously**; there is no initiative order. 
 timeline of phases around the **primary phase** P, where everyone acts by default. The full rule is
 [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing). In short:
 
-| Timing | Cost on top of the action |
-|--------|---------------------------|
-| **Buy back n phases** (declared all at once in phase 0): first action at P−n | n × (1 AP + 1 FAT) |
-| **First action at P, or held to any later phase** | Free |
-| **Each further action** (buying forward), in a later phase than the previous one | 1 AP + 1 FAT, and −1 AS |
+| Action | When | Cost on top of the action |
+|--------|------|---------------------------|
+| **Regular action** (every character) | P, or held to any later phase | None |
+| **Bought back** (declared all at once in phase 0) | P−n | n × (1 AP + 1 FAT) |
+| **Bought forward** (after the regular action) | A later phase than the previous action | 1 AP + 1 FAT |
 
-Characters in the same phase act simultaneously. Defenses are reactions, made whenever an attack comes.
+Every action after a character's first in the round takes −1 AS. Characters in the same phase act
+simultaneously. Defenses are reactions, made whenever an attack comes.
 
 ### Passing and Delaying
 
@@ -661,8 +662,8 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
    - Aldric rolls: 11 + 4dF+ (+2) = 13 TV
    - SV = 9 - 13 = -4 → Miss!
 
-4. **P+1, Aldric attacks again** (buying forward); the Goblin keeps its last 2 AP:
-   - Cost: 1 AP + 1 FAT extra for the further action, plus 1 AP + 1 FAT for the attack → Now 0 AP, FAT 7
+4. **P+1, Aldric attacks again**: his regular action, held past P; the Goblin keeps its last 2 AP:
+   - Cost: 1 AP + 1 FAT → Now 1 AP, FAT 8
    - Penalty: -1 AS for multiple action
    - Roll: 13 + 4dF+ (-1) = 12 AV
    - Goblin still passive: TV = 8
@@ -671,7 +672,7 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
 Nobody acts after P+1, so the round ends.
 
 **End of Round**:
-- Aldric: Recovers FAT/4 = 1 AP (now 1 AP), +1 FAT baseline
+- Aldric: Recovers FAT/4 = 2 AP (now 3 AP), +1 FAT baseline
 - Goblin: Recovers FAT/4 AP, +1 FAT baseline
 
 ---
@@ -757,7 +758,7 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT) for n phases
 2. Run the timeline from the earliest phase (P−n) through P and later; in each phase, each acting character declares action and target
 3. Check AP/FAT availability
-4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT extra for a further action
+4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT extra for a bought-forward action (one after the regular action)
 5. Apply any boosts
 6. Attacker rolls AV
 7. Defender chooses active or passive defense

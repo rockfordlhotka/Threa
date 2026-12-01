@@ -358,27 +358,26 @@ Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All
 
 #### Rounds and Timing
 
-A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P), the phase everyone acts in by default:
+A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P):
 
 `... P-2, P-1, P, P+1, P+2 ...`
 
 Characters in the same phase act simultaneously. Earlier phases resolve before later ones.
 
-**Phase 0 (declare):** before the timeline starts, all characters declare at the same time whether they **buy back time**. Nobody raises in answer to someone else.
+**Regular action:** every character gets one action at its normal cost in **P**, or in **any later phase** if they choose to hold it. Holding is free, and a character may also not act at all.
 
-- **Buying back n phases** costs **n × (1 AP + 1 FAT)** and moves the character's first action to **P−n**. A character can buy back as far as they have the AP and FAT to pay for, leaving enough to pay for the action itself.
-- Everyone else's first action is at **P**.
+**Buying back (an earlier action):** in **phase 0**, before the timeline starts, all characters declare at the same time whether they buy back time; nobody raises in answer to someone else. **Buying back n phases** costs **n × (1 AP + 1 FAT)** on top of the action, and gives the character an action at **P−n**. They still have their regular action at P (or later). A character can buy back as far as they have the AP and FAT to pay for.
 
-**Holding (free):** a character who didn't buy back may take their first action in P or **any later phase** they choose, at no extra cost. A character may also not act at all.
+**Buying forward (more actions):** after their regular action, a character can take more actions in the round, each in a **later phase** than their previous one. Each costs **1 AP + 1 FAT on top of** the action's own cost.
 
-**More actions (buying forward):** after their first action, a character can take more actions in the round, each in a **later phase** than their previous one. Each extra action costs **1 AP + 1 FAT on top of** the action's own cost, and every action after the first in a round takes the **−1 AS multiple-action penalty** (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
+**Multiple-action penalty:** every action after a character's first in the round takes **−1 AS**, however it was bought (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
 
 The round ends when nobody wants to act in any later phase, or nobody has the AP to. Then end-of-round processing runs (see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
 
-Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. Bram buys back 1 (1 AP + 1 FAT) and attacks at P−1. The ogre attacks at P. The goblin holds and attacks at P+1, free. Kara then attacks again at P+1, simultaneously with the goblin: 1 AP + 1 FAT extra, plus the attack's cost, at −1 AS.
+Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre attacks at P. The goblin holds its regular action and attacks at P+1. Kara also takes her regular action at P+1, at normal cost but −1 AS, since it's her second action. Bram attacks at P, then again at P+2 by buying forward: 1 AP + 1 FAT on top of the attack, at −1 AS.
 
 - Buying back is worth it when acting first matters: getting a shot off before the target reaches cover, or moving out of reach before an attack lands. Holding is worth it to see what others do first.
-- Buying back time is not an action: it doesn't count toward the multiple-action penalty.
+- Buying back time is not itself an action; the action it buys is.
 - Defending is a reaction, not an action on the timeline: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
 
 #### Attack and Defense Resolution
