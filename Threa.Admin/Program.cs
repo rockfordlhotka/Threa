@@ -639,11 +639,13 @@ public class ImportSkillsCommand : AsyncCommand<ImportSkillsSettings>
     public override async Task<int> ExecuteAsync(CommandContext context, ImportSkillsSettings settings, CancellationToken cancellationToken)
     {
         // Read and parse the file
+        List<SkillCsvRow> rows;
         List<Skill> skills;
         try
         {
             using var csv = CsvReader.FromFile(settings.FilePath, CsvImportHelper.CreateReaderOptions(settings.FilePath));
-            skills = csv.GetRecords<SkillCsvRow>().Select(row => row.ToSkill()).ToList();
+            rows = csv.GetRecords<SkillCsvRow>().ToList();
+            skills = rows.Select(row => row.ToSkill()).ToList();
         }
         catch (CsvFormatException ex)
         {
@@ -680,16 +682,33 @@ public class ImportSkillsCommand : AsyncCommand<ImportSkillsSettings>
             return 0;
         }
 
-        // Get existing skills to track inserts vs updates
+        // Existing skills are updated in place: only the CSV columns are copied onto
+        // them, so settings that are not in the CSV (ActionType, DefaultTV, mana
+        // requirements, concentration, ...) are kept.
         var existingSkills = await _dal.GetAllSkillsAsync();
-        var existingIds = existingSkills.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existingById = new Dictionary<string, Skill>(StringComparer.OrdinalIgnoreCase);
+        foreach (var existing in existingSkills)
+            existingById.TryAdd(existing.Id, existing);
 
         int inserted = 0;
         int updated = 0;
 
         AnsiConsole.MarkupLine("[green]Importing skills...[/]");
-        foreach (var skill in skills)
+        foreach (var row in rows)
         {
+            Skill skill;
+            if (existingById.TryGetValue(row.Id, out var existing))
+            {
+                row.ApplyTo(existing);
+                skill = existing;
+                updated++;
+            }
+            else
+            {
+                skill = row.ToSkill();
+                inserted++;
+            }
+
             // Normalize attribute values to uppercase
             skill.PrimaryAttribute = skill.PrimaryAttribute.ToUpperInvariant();
             if (!string.IsNullOrWhiteSpace(skill.SecondaryAttribute))
@@ -698,11 +717,6 @@ public class ImportSkillsCommand : AsyncCommand<ImportSkillsSettings>
                 skill.TertiaryAttribute = skill.TertiaryAttribute.ToUpperInvariant();
 
             await _dal.SaveSkillAsync(skill);
-
-            if (existingIds.Contains(skill.Id))
-                updated++;
-            else
-                inserted++;
         }
 
         AnsiConsole.MarkupLine($"  [grey]Inserted:[/] {inserted} new skill(s)");
