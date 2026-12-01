@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using GameMechanics.Combat;
 
 namespace GameMechanics.Messaging;
@@ -8,10 +10,20 @@ namespace GameMechanics.Messaging;
 /// attacker and defender data exchanged by the targeting workflow.
 /// Pure game-rule logic: all randomness comes from the supplied <see cref="IDiceRoller"/>.
 /// </summary>
+/// <remarks>
+/// A hit goes through the damage sequence of COMBAT_SYSTEM.md "Damage Resolution":
+/// shield (if a shield block succeeded), then the armor covering the hit location (with
+/// the armor skill check), then the damage dice, which give FAT, VIT and wounds. The
+/// defender's equipment comes from <see cref="TargetingDefenderData"/>; no equipment
+/// means unarmored. Nothing passed in is changed.
+/// </remarks>
 public static class TargetingResolver
 {
     /// <summary>TV for the automatic Physicality damage-bonus check.</summary>
     public const int PhysicalityTV = 8;
+
+    /// <summary>TV for a shield block roll (Shield AS + 4dF+ vs 8).</summary>
+    public const int ShieldBlockTV = 8;
 
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
@@ -35,6 +47,7 @@ public static class TargetingResolver
         int tv;
         int defenseRoll = 0;
         string defenseBreakdown;
+        ShieldBlockRoll? shieldBlock = null;
 
         switch (defenderData.DefenseType)
         {
@@ -53,9 +66,12 @@ public static class TargetingResolver
                 defenseBreakdown = $"Parry: {defenderData.ParryAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost) = TV {tv}";
                 break;
             case DefenseType.ShieldBlock:
-                defenseRoll = diceRoller.Roll4dFPlus();
-                tv = defenderData.ShieldAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost;
-                defenseBreakdown = $"Shield Block: {defenderData.ShieldAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost) = TV {tv}";
+                // COMBAT_SYSTEM.md "Active Defense: Shield Block": the block is rolled vs a
+                // fixed TV 8 and makes the shield absorb; it does not set the TV against the
+                // attack, so the attack is against the passive TV.
+                tv = defenderData.DodgeAS - 1;
+                shieldBlock = RollShieldBlock(defenderData, diceRoller);
+                defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}; {shieldBlock.Breakdown}";
                 break;
             default:
                 tv = defenderData.DodgeAS - 1;
@@ -82,13 +98,11 @@ public static class TargetingResolver
             hitLocation = HitLocation.Torso; // Default for miss
         }
 
-        // Calculate damage
-        int fatDamage = 0;
-        int vitDamage = 0;
         int damageClass = attackerData.WeaponDamageClass;
         int baseSV = sv;
         int? physRV = null;
         PhysicalityBonusResult? physBonus = null;
+        DamageOutcome damage = DamageOutcome.None;
 
         if (isHit)
         {
@@ -103,30 +117,7 @@ public static class TargetingResolver
                 sv += physBonus.SVModifier;
             }
 
-            // Apply weapon SV modifier - check for multi-type damage
-            var damageProfile = attackerData.GetWeaponDamageProfile();
-            if (damageProfile != null && damageProfile.IsMultiType)
-            {
-                // Multi-type: sum all effective SVs for the simple FAT/VIT display
-                foreach (var typeEntry in damageProfile.GetNonZeroTypes())
-                {
-                    int typeEffectiveSV = sv + typeEntry.Value;
-                    // SV 0 is still a hit (damage table: SV 0 = 1d6÷3)
-                    if (typeEffectiveSV >= 0)
-                    {
-                        var typeDamage = CombatResultTables.GetDamage(typeEffectiveSV);
-                        fatDamage += DamageClassScaling.Convert(typeDamage.FatigueDamage, damageClass, defenderData.DamageClass);
-                        vitDamage += DamageClassScaling.Convert(typeDamage.VitalityDamage, damageClass, defenderData.DamageClass);
-                    }
-                }
-            }
-            else
-            {
-                int effectiveSV = sv + attackerData.WeaponSVModifier;
-                var damage = CombatResultTables.GetDamage(effectiveSV);
-                fatDamage = DamageClassScaling.Convert(damage.FatigueDamage, damageClass, defenderData.DamageClass);
-                vitDamage = DamageClassScaling.Convert(damage.VitalityDamage, damageClass, defenderData.DamageClass);
-            }
+            damage = ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller);
         }
 
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";
@@ -148,19 +139,7 @@ public static class TargetingResolver
             defenderDetails += $"\nPhysicality: AS {attackerData.PhysicalityAS}, RV {physRV} - {physBonus.Description}";
         }
         if (isHit)
-        {
-            var damageProfileDisplay = attackerData.GetWeaponDamageProfile();
-            if (damageProfileDisplay != null && damageProfileDisplay.IsMultiType)
-            {
-                defenderDetails += $" + weapon ({damageProfileDisplay.ToDisplayString()})";
-            }
-            else if (attackerData.WeaponSVModifier != 0)
-            {
-                int effectiveSVDisplay = sv + attackerData.WeaponSVModifier;
-                defenderDetails += $" + {attackerData.WeaponSVModifier} (weapon) = {effectiveSVDisplay}";
-            }
-            defenderDetails += $"\nHit Location: {hitLocation}\nDamage: {fatDamage} FAT, {vitDamage} VIT";
-        }
+            defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
 
         return new TargetingResolutionData
         {
@@ -171,8 +150,14 @@ public static class TargetingResolver
             IsHit = isHit,
             HitLocation = hitLocation,
             DamageClass = damageClass,
-            FATDamage = fatDamage,
-            VITDamage = vitDamage,
+            FATDamage = damage.Fatigue,
+            VITDamage = damage.Vitality,
+            WoundCount = damage.Wounds,
+            ShieldBlockRV = shieldBlock?.RV,
+            ShieldBlockSucceeded = shieldBlock?.Succeeded ?? false,
+            DamageByType = damage.ByType,
+            FullyAbsorbed = isHit && damage.FullyAbsorbed,
+            DamageSummary = isHit ? damage.Summary : null,
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,
@@ -217,6 +202,7 @@ public static class TargetingResolver
         int tv = baseTV;
         int defenseRoll = 0;
         string defenseBreakdown;
+        ShieldBlockRoll? shieldBlock = null;
 
         if (attackerData.IsDodgeable && defenderData.DefenseType == DefenseType.Dodge)
         {
@@ -233,6 +219,13 @@ public static class TargetingResolver
             if (defenderData.IsCrouching) defenseBreakdown += " + 2 (crouching)";
             if (defenderData.Cover != CoverType.None) defenseBreakdown += $" + {RangeModifiers.GetCoverModifier(defenderData.Cover)} ({defenderData.Cover} cover)";
             defenseBreakdown += $" = TV {tv}";
+        }
+
+        // A shield can block any hit location, ranged attacks included
+        if (defenderData.DefenseType == DefenseType.ShieldBlock)
+        {
+            shieldBlock = RollShieldBlock(defenderData, diceRoller);
+            defenseBreakdown += $"; {shieldBlock.Breakdown}";
         }
 
         int sv = av - tv;
@@ -253,20 +246,10 @@ public static class TargetingResolver
             hitLocation = HitLocation.Torso;
         }
 
-        // Calculate damage
-        int fatDamage = 0;
-        int vitDamage = 0;
         int damageClass = attackerData.WeaponDamageClass;
-        // Ammo damage modifier is an SV modifier (as in FirearmAttackResolver), not a damage class change
-        int svModifier = attackerData.WeaponSVModifier + attackerData.AmmoDamageModifier;
-
-        if (isHit)
-        {
-            int effectiveSV = sv + svModifier;
-            var damage = CombatResultTables.GetDamage(effectiveSV);
-            fatDamage = DamageClassScaling.Convert(damage.FatigueDamage, damageClass, defenderData.DamageClass);
-            vitDamage = DamageClassScaling.Convert(damage.VitalityDamage, damageClass, defenderData.DamageClass);
-        }
+        var damage = isHit
+            ? ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller)
+            : DamageOutcome.None;
 
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";
         if (attackerData.AimBonus > 0) attackBreakdown += $" + {attackerData.AimBonus} (aim)";
@@ -282,15 +265,7 @@ public static class TargetingResolver
 
         string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\nSV = {av} - {tv} = {sv}";
         if (isHit)
-        {
-            if (attackerData.WeaponSVModifier != 0)
-                defenderDetails += $" + {attackerData.WeaponSVModifier} (weapon)";
-            if (attackerData.AmmoDamageModifier != 0)
-                defenderDetails += $" + {attackerData.AmmoDamageModifier} (ammo)";
-            if (attackerData.WeaponSVModifier != 0 || attackerData.AmmoDamageModifier != 0)
-                defenderDetails += $" = {sv + svModifier}";
-            defenderDetails += $"\nHit Location: {hitLocation}\nDamage: {fatDamage} FAT, {vitDamage} VIT";
-        }
+            defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
 
         int ammoConsumed = attackerData.FireMode switch
         {
@@ -309,8 +284,14 @@ public static class TargetingResolver
             IsHit = isHit,
             HitLocation = hitLocation,
             DamageClass = damageClass,
-            FATDamage = fatDamage,
-            VITDamage = vitDamage,
+            FATDamage = damage.Fatigue,
+            VITDamage = damage.Vitality,
+            WoundCount = damage.Wounds,
+            ShieldBlockRV = shieldBlock?.RV,
+            ShieldBlockSucceeded = shieldBlock?.Succeeded ?? false,
+            DamageByType = damage.ByType,
+            FullyAbsorbed = isHit && damage.FullyAbsorbed,
+            DamageSummary = isHit ? damage.Summary : null,
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,
@@ -318,6 +299,90 @@ public static class TargetingResolver
             WeaponItemId = attackerData.WeaponItemId,
             AmmoConsumed = ammoConsumed,
             AmmoRemaining = ammoRemaining
+        };
+    }
+
+    private sealed record ShieldBlockRoll(int Roll, int RV, string Breakdown)
+    {
+        public bool Succeeded => RV >= 0;
+    }
+
+    /// <summary>
+    /// Shield AS + 4dF+ + boosts vs TV 8 (COMBAT_SYSTEM.md "Active Defense: Shield Block").
+    /// </summary>
+    private static ShieldBlockRoll RollShieldBlock(TargetingDefenderData defenderData, IDiceRoller diceRoller)
+    {
+        int roll = diceRoller.Roll4dFPlus();
+        int boost = defenderData.APBoost + defenderData.FATBoost;
+        int total = defenderData.ShieldAS + roll + boost;
+        int rv = total - ShieldBlockTV;
+        string boostText = boost > 0 ? $" + {boost} (boost)" : "";
+        string outcome = defenderData.Shield == null
+            ? "no shield equipped"
+            : rv >= 0 ? "blocked" : "failed";
+        return new ShieldBlockRoll(roll, rv,
+            $"Shield Block: {defenderData.ShieldAS} + {roll} (roll){boostText} = {total} vs TV {ShieldBlockTV} ({outcome})");
+    }
+
+    private sealed class DamageOutcome
+    {
+        public static readonly DamageOutcome None = new() { FullyAbsorbed = true, Summary = string.Empty };
+
+        public int Fatigue { get; init; }
+        public int Vitality { get; init; }
+        public int Wounds { get; init; }
+        public bool FullyAbsorbed { get; init; }
+        public List<DamageResolutionResult> ByType { get; init; } = [];
+        public string Summary { get; init; } = string.Empty;
+    }
+
+    /// <summary>
+    /// Runs a hit through shield, armor and the damage dice, then expresses FAT, VIT and
+    /// wounds in the defender's damage class (×10 per class down, ÷10 per class up).
+    /// </summary>
+    private static DamageOutcome ResolveDamage(
+        TargetingAttackerData attackerData,
+        TargetingDefenderData defenderData,
+        int sv,
+        HitLocation hitLocation,
+        ShieldBlockRoll? shieldBlock,
+        IDiceRoller diceRoller)
+    {
+        int attackClass = attackerData.WeaponDamageClass;
+        bool shieldAbsorbs = shieldBlock is { Succeeded: true } && defenderData.Shield != null;
+
+        var result = new MultiDamageResolver(diceRoller).Resolve(new MultiDamageRequest
+        {
+            BaseSV = sv,
+            WeaponDamage = attackerData.GetDamageProfile(),
+            DamageClass = Math.Max(1, attackClass),
+            HitLocation = hitLocation,
+            DefenderArmorAS = defenderData.ArmorAS,
+            ShieldBlockSucceeded = shieldAbsorbs,
+            ShieldBlockRV = shieldAbsorbs ? shieldBlock!.RV : null,
+            Shield = shieldAbsorbs ? defenderData.Shield : null,
+            ArmorPieces = defenderData.Armor
+        });
+
+        int defenderClass = defenderData.DamageClass;
+        int fatigue = DamageClassScaling.Convert(result.TotalFatigueDamage, attackClass, defenderClass);
+        int vitality = DamageClassScaling.Convert(result.TotalVitalityDamage, attackClass, defenderClass);
+        int wounds = DamageClassScaling.Convert(result.TotalWounds, attackClass, defenderClass);
+
+        string summary = result.Summary;
+        if (Math.Max(1, attackClass) != Math.Max(1, defenderClass))
+            summary += $"\nClass {attackClass} damage on a Class {defenderClass} target: {fatigue} FAT, {vitality} VIT, {wounds} wound(s)";
+        else if (result.PerTypeResults.Count <= 1)
+            summary += $"\nDamage: {fatigue} FAT, {vitality} VIT" + (wounds > 0 ? $", {wounds} wound(s)" : "");
+
+        return new DamageOutcome
+        {
+            Fatigue = fatigue,
+            Vitality = vitality,
+            Wounds = wounds,
+            FullyAbsorbed = result.FullyAbsorbed,
+            ByType = result.PerTypeResults,
+            Summary = summary
         };
     }
 

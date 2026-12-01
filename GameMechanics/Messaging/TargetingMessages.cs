@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GameMechanics.Combat;
 
 namespace GameMechanics.Messaging;
@@ -247,6 +248,19 @@ public class TargetingAttackerData
         // Fall back to legacy single type
         return WeaponDamageProfile.FromSingle(DamageType, WeaponSVModifier);
     }
+
+    /// <summary>
+    /// The SV modifiers per damage type that a hit deals: the weapon's profile and, for a
+    /// ranged attack, the loaded ammo's damage modifier (an SV modifier, as in
+    /// FirearmAttackResolver) on the weapon's primary damage type.
+    /// </summary>
+    public WeaponDamageProfile GetDamageProfile()
+    {
+        var profile = GetWeaponDamageProfile() ?? WeaponDamageProfile.FromSingle(DamageType, WeaponSVModifier);
+        if (ActionType == TargetingActionType.RangedAttack && AmmoDamageModifier != 0)
+            profile = profile.MergeWith(WeaponDamageProfile.FromSingle(profile.PrimaryDamageType, AmmoDamageModifier));
+        return profile;
+    }
 }
 
 /// <summary>
@@ -312,7 +326,25 @@ public class TargetingDefenderData
     /// <summary>
     /// Defender's Shield AS (for shield block).
     /// </summary>
-    public int ShieldAS { get; init; }
+    public int ShieldAS { get; set; }
+
+    // === Defender equipment, filled by CombatService.AttachDefenderEquipmentAsync ===
+
+    /// <summary>
+    /// Defender's Armor skill AS, for the armor skill check (AS + 4dF+ vs TV 8).
+    /// </summary>
+    public int ArmorAS { get; set; }
+
+    /// <summary>
+    /// Armor the defender wears (all locations; the resolver picks what covers the hit).
+    /// Empty means unarmored.
+    /// </summary>
+    public List<ArmorInfo> Armor { get; set; } = [];
+
+    /// <summary>
+    /// The defender's equipped shield, used when <see cref="DefenseType"/> is ShieldBlock.
+    /// </summary>
+    public ShieldInfo? Shield { get; set; }
 
     /// <summary>
     /// Whether the defender is currently in parry mode.
@@ -367,14 +399,52 @@ public class TargetingResolutionData
     public int DamageClass { get; init; }
 
     /// <summary>
-    /// FAT damage dealt.
+    /// FAT damage dealt, after shield and armor, in the defender's damage class.
     /// </summary>
     public int FATDamage { get; init; }
 
     /// <summary>
-    /// VIT damage dealt.
+    /// VIT damage dealt, after shield and armor, in the defender's damage class.
     /// </summary>
     public int VITDamage { get; init; }
+
+    /// <summary>
+    /// Wounds dealt at <see cref="HitLocation"/>.
+    /// </summary>
+    public int WoundCount { get; init; }
+
+    /// <summary>
+    /// Shield block roll (Shield AS + 4dF+ + boosts - 8), or null when no block was attempted.
+    /// </summary>
+    public int? ShieldBlockRV { get; init; }
+
+    /// <summary>
+    /// Whether the shield block succeeded (RV ≥ 0), so the shield absorbed first.
+    /// </summary>
+    public bool ShieldBlockSucceeded { get; init; }
+
+    /// <summary>
+    /// Damage resolution for each damage type the hit dealt (incoming SV, absorption,
+    /// dice), in the attack's damage class. Empty for a miss.
+    /// </summary>
+    public List<DamageResolutionResult> DamageByType { get; init; } = [];
+
+    /// <summary>
+    /// Shield and armor absorption, in order, across all damage types. Each record's
+    /// DurabilityLost is what applying the hit takes off that item.
+    /// </summary>
+    public IReadOnlyList<AbsorptionRecord> AbsorptionSteps =>
+        DamageByType.SelectMany(r => r.AbsorptionSteps).ToList();
+
+    /// <summary>
+    /// Whether shield/armor stopped all damage.
+    /// </summary>
+    public bool FullyAbsorbed { get; init; }
+
+    /// <summary>
+    /// Human-readable damage resolution (absorption, dice, FAT/VIT/wounds).
+    /// </summary>
+    public string? DamageSummary { get; init; }
 
     /// <summary>
     /// Narrative description for attacker.

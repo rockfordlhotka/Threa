@@ -575,6 +575,7 @@
     private int meleeWeaponSVModifier;
     private int meleeWeaponDamageClass = 1;
     private string meleeWeaponName = "";
+    private string meleeWeaponDamageType = "Bashing";
     private Dictionary<string, int>? meleeWeaponDamageModifiers;
     private int meleeWeaponTemplateId;
 
@@ -650,7 +651,9 @@
                 WeaponAVModifier = w.Template.AVModifier,
                 WeaponSVModifier = w.Template.SVModifier,
                 WeaponDamageClass = w.Template.DamageClass,
-                DamageType = w.Template.DamageType ?? "Bashing",
+                DamageType = !string.IsNullOrWhiteSpace(w.Template.DamageType)
+                    ? w.Template.DamageType
+                    : weaponProfile?.PrimaryDamageType.ToString() ?? "Bashing",
                 WeaponDamageModifiers = weaponDamageModifiers,
                 IsVirtual = false,
                 Description = w.Template.ShortDescription
@@ -709,6 +712,7 @@
         meleeWeaponSVModifier = defaultWeapon?.WeaponSVModifier ?? 0;
         meleeWeaponDamageClass = defaultWeapon?.WeaponDamageClass ?? 1;
         meleeWeaponName = defaultWeapon?.Name ?? "Unarmed";
+        meleeWeaponDamageType = defaultWeapon?.DamageType ?? "Bashing";
         meleeWeaponDamageModifiers = defaultWeapon?.WeaponDamageModifiers;
 
         // Detect shields
@@ -790,6 +794,9 @@
                     SkillAS = skill?.AbilityScore ?? 0,
                     WeaponAVModifier = rangedProps?.AccuracyModifier ?? weaponInfo.Template.AVModifier,
                     BaseSV = rangedProps?.BaseSVModifier ?? weaponInfo.Template.SVModifier,
+                    DamageType = WeaponDamageProfile.FromJson(weaponInfo.Template.WeaponDamage)?.PrimaryDamageType
+                        ?? DamageTypeNames.Parse(weaponInfo.Template.DamageType, DamageType.Projectile),
+                    DamageClass = Math.Max(1, weaponInfo.Template.DamageClass),
                     LoadedAmmo = ammoState.LoadedAmmo,
                     Capacity = rangedProps?.Capacity ?? 0,
                     LoadedAmmoType = ammoState.LoadedAmmoType,
@@ -1247,6 +1254,7 @@
         meleeWeaponSVModifier = weapon.WeaponSVModifier;
         meleeWeaponDamageClass = weapon.WeaponDamageClass;
         meleeWeaponName = weapon.Name;
+        meleeWeaponDamageType = weapon.DamageType;
         meleeWeaponDamageModifiers = weapon.WeaponDamageModifiers;
         meleeWeaponTemplateId = weapon.TemplateId;
 
@@ -1755,7 +1763,8 @@
             skill = Character.Skills.FirstOrDefault(s => s.Id.Equals(weapon.SkillName, StringComparison.OrdinalIgnoreCase));
             weaponAV = weapon.WeaponAVModifier;
             weaponSV = weapon.BaseSV;
-            weaponDC = 1; // Default damage class for ranged
+            weaponDC = weapon.DamageClass;
+            damageType = weapon.DamageType;
             weaponName = weapon.Name;
             isDodgeable = weapon.IsDodgeable;
             currentAmmo = weapon.LoadedAmmo;
@@ -1774,6 +1783,7 @@
             weaponSV = meleeWeaponSVModifier;
             weaponDC = meleeWeaponDamageClass;
             weaponName = meleeWeaponName;
+            damageType = DamageTypeNames.Parse(meleeWeaponDamageType);
             weaponDmgModifiers = meleeWeaponDamageModifiers;
             weaponTemplateId = meleeWeaponTemplateId;
 

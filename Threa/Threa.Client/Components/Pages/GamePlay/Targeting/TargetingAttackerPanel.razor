@@ -415,7 +415,9 @@
             WeaponName = selectedWeapon?.Name ?? InitialData?.WeaponName,
             WeaponTemplateId = selectedWeapon?.TemplateId ?? InitialData?.WeaponTemplateId ?? 0,
             WeaponDamageModifiers = selectedWeapon?.WeaponDamageModifiers ?? InitialData?.WeaponDamageModifiers,
-            DamageType = InitialData?.DamageType ?? DamageType.Bashing,
+            DamageType = selectedWeapon != null
+                ? DamageTypeNames.Parse(selectedWeapon.DamageType)
+                : InitialData?.DamageType ?? DamageType.Bashing,
             AttackerCharacterId = InitialData?.AttackerCharacterId ?? 0,
             IsDodgeable = InitialData?.IsDodgeable ?? false,
             CurrentLoadedAmmo = InitialData?.CurrentLoadedAmmo ?? 0,

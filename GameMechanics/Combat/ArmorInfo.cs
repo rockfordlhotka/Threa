@@ -46,9 +46,21 @@ namespace GameMechanics.Combat
     public int MaxDurability { get; init; }
 
     /// <summary>
+    /// Whether the armor wears down. Items without durability (template HasDurability false)
+    /// never lose durability and are never destroyed.
+    /// </summary>
+    public bool HasDurability { get; init; } = true;
+
+    /// <summary>
     /// Whether the armor is still functional.
     /// </summary>
-    public bool IsIntact => CurrentDurability > 0;
+    public bool IsIntact => !HasDurability || CurrentDurability > 0;
+
+    /// <summary>
+    /// Most SV this armor can absorb right now: its remaining durability, or unlimited
+    /// for an item without durability.
+    /// </summary>
+    public int AbsorptionCapacity => HasDurability ? CurrentDurability : int.MaxValue;
 
     /// <summary>
     /// Layer order for stacking (lower = outer, absorbs first).
@@ -83,7 +95,7 @@ namespace GameMechanics.Combat
     /// </summary>
     public int ReduceDurability(int amount)
     {
-      if (amount <= 0 || !IsIntact)
+      if (amount <= 0 || !HasDurability || !IsIntact)
         return 0;
 
       int actualReduction = System.Math.Min(amount, CurrentDurability);
@@ -105,6 +117,7 @@ namespace GameMechanics.Combat
         Absorption = Absorption,
         CurrentDurability = CurrentDurability,
         MaxDurability = MaxDurability,
+        HasDurability = HasDurability,
         LayerOrder = LayerOrder
       };
     }
@@ -147,9 +160,20 @@ namespace GameMechanics.Combat
     public int MaxDurability { get; init; }
 
     /// <summary>
+    /// Whether the shield wears down. Items without durability never lose durability.
+    /// </summary>
+    public bool HasDurability { get; init; } = true;
+
+    /// <summary>
     /// Whether the shield is still functional.
     /// </summary>
-    public bool IsIntact => CurrentDurability > 0;
+    public bool IsIntact => !HasDurability || CurrentDurability > 0;
+
+    /// <summary>
+    /// Most SV this shield can absorb right now: its remaining durability, or unlimited
+    /// for an item without durability.
+    /// </summary>
+    public int AbsorptionCapacity => HasDurability ? CurrentDurability : int.MaxValue;
 
     /// <summary>
     /// Gets the absorption value for a specific damage type.
@@ -165,7 +189,7 @@ namespace GameMechanics.Combat
     /// </summary>
     public int ReduceDurability(int amount)
     {
-      if (amount <= 0 || !IsIntact)
+      if (amount <= 0 || !HasDurability || !IsIntact)
         return 0;
 
       int actualReduction = System.Math.Min(amount, CurrentDurability);
@@ -185,7 +209,8 @@ namespace GameMechanics.Combat
         DamageClass = DamageClass,
         Absorption = Absorption,
         CurrentDurability = CurrentDurability,
-        MaxDurability = MaxDurability
+        MaxDurability = MaxDurability,
+        HasDurability = HasDurability
       };
     }
   }

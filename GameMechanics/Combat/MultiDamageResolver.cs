@@ -22,25 +22,23 @@ public class MultiDamageResolver
   }
 
   /// <summary>
-  /// Resolves multi-damage-type attack. If only one type, delegates to standard DamageResolver.
+  /// Resolves an attack's damage, one pass per damage type the weapon deals.
   /// </summary>
+  /// <remarks>
+  /// In a profile with non-zero modifiers, a +0 entry means "none of this type" and is
+  /// skipped. A profile whose entries are all +0 is a weapon dealing those types at the base
+  /// SV (a Cutting +0 sword deals Cutting, with its AP offset / SV max), not Bashing; only a
+  /// profile with no entries falls back to Bashing. The request's shield and armor are
+  /// cloned, so the caller's objects are never changed; durability loss is reported in the
+  /// absorption records.
+  /// </remarks>
   public MultiDamageResolutionResult Resolve(MultiDamageRequest request)
   {
-    var nonZeroTypes = request.WeaponDamage.GetNonZeroTypes().ToList();
-
-    // If no damage types, create a single-type request with just the base SV
-    if (nonZeroTypes.Count == 0)
-    {
-      var singleRequest = CreateDamageRequest(request, DamageType.Bashing, request.BaseSV);
-      var singleResult = _damageResolver.Resolve(singleRequest);
-      return new MultiDamageResolutionResult
-      {
-        PerTypeResults = new List<DamageResolutionResult> { singleResult },
-        ArmorSkillRoll = singleResult.ArmorSkillRoll,
-        ArmorSkillRV = singleResult.ArmorSkillRV,
-        ArmorSkillBonus = singleResult.ArmorSkillBonus
-      };
-    }
+    var damageTypes = request.WeaponDamage.GetNonZeroTypes().ToList();
+    if (damageTypes.Count == 0)
+      damageTypes = request.WeaponDamage.GetAll().ToList();
+    if (damageTypes.Count == 0)
+      damageTypes.Add(new KeyValuePair<DamageType, int>(DamageType.Bashing, 0));
 
     // Roll armor skill check ONCE for all damage types
     int armorRoll = _diceRoller.Roll4dFPlus();
@@ -54,7 +52,7 @@ public class MultiDamageResolver
 
     var perTypeResults = new List<DamageResolutionResult>();
 
-    foreach (var typeEntry in nonZeroTypes)
+    foreach (var typeEntry in damageTypes)
     {
       int effectiveSV = request.BaseSV + typeEntry.Value;
       // SV 0 is still a hit (damage table: SV 0 = 1d6÷3)
@@ -81,9 +79,8 @@ public class MultiDamageResolver
       var result = _damageResolver.Resolve(damageRequest, armorBonus, armorRoll, armorRV);
       perTypeResults.Add(result);
 
-      // Armor skill bonus only applies to first damage type's first armor layer
-      // (already handled inside DamageResolver - it zeros it after first layer)
-      // Shield/armor durability is consumed cumulatively via the shared clones
+      // The shared armor skill bonus applies to the first armor layer of each type's pass.
+      // Shield/armor durability is consumed cumulatively via the shared clones.
     }
 
     return new MultiDamageResolutionResult
@@ -92,22 +89,6 @@ public class MultiDamageResolver
       ArmorSkillRoll = armorRoll,
       ArmorSkillRV = armorRV,
       ArmorSkillBonus = armorBonus
-    };
-  }
-
-  private static DamageRequest CreateDamageRequest(MultiDamageRequest request, DamageType damageType, int sv)
-  {
-    return new DamageRequest
-    {
-      IncomingSV = sv,
-      DamageType = damageType,
-      DamageClass = request.DamageClass,
-      HitLocation = request.HitLocation,
-      DefenderArmorAS = request.DefenderArmorAS,
-      ShieldBlockSucceeded = request.ShieldBlockSucceeded,
-      ShieldBlockRV = request.ShieldBlockRV,
-      Shield = request.Shield,
-      ArmorPieces = request.ArmorPieces
     };
   }
 

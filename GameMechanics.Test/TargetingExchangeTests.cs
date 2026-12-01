@@ -80,8 +80,8 @@ public class TargetingExchangeTests : TestBase
     [TestMethod]
     public async Task MeleeExchange_PassiveDefenseHit_ResolvesAndAppliesPendingDamage()
     {
-        // Attack 4dF+ = 0, hit location d24 = 10 (torso)
-        var (manager, combat) = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10));
+        // Attack 4dF+ = 0, hit location d24 = 10 (torso), SV 4 damage 1d10 = 7 -> 7 FAT, 4 VIT, 1 wound
+        var (manager, combat) = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7));
         var attacker = NewCharacter();
         var defender = NewCharacter();
         var attackData = Sword();
@@ -97,7 +97,6 @@ public class TargetingExchangeTests : TestBase
 
         Assert.AreEqual(0, queuePosition);
         Assert.AreEqual(TargetingState.Resolved, interaction.State);
-        var expected = CombatResultTables.GetDamage(4);
         var result = Published<TargetingResultMessage>().Single();
         Assert.AreEqual(interaction.InteractionId, result.InteractionId);
         Assert.IsFalse(result.DamageAccepted);
@@ -107,8 +106,9 @@ public class TargetingExchangeTests : TestBase
         Assert.AreEqual(8, resolution.DefenderTV);
         Assert.AreEqual(4, resolution.SuccessValue);
         Assert.AreEqual(HitLocation.Torso, resolution.HitLocation);
-        Assert.AreEqual(expected.FatigueDamage, resolution.FATDamage);
-        Assert.AreEqual(expected.VitalityDamage, resolution.VITDamage);
+        Assert.AreEqual(7, resolution.FATDamage);
+        Assert.AreEqual(4, resolution.VITDamage);
+        Assert.AreEqual(1, resolution.WoundCount);
         Assert.AreSame(resolution, manager.GetInteraction(interaction.InteractionId)!.Resolution);
         Assert.IsNull(manager.GetActiveInteractionForDefender(DefenderId), "Resolved interaction leaves the defender free");
         Assert.IsNull(manager.GetActiveInteractionForAttacker(AttackerId));
@@ -117,8 +117,10 @@ public class TargetingExchangeTests : TestBase
         await manager.AcceptDamageAsync(interaction.InteractionId);
 
         Assert.IsTrue(hit.Applied);
-        Assert.AreEqual(expected.FatigueDamage, defender.Fatigue.PendingDamage);
-        Assert.AreEqual(expected.VitalityDamage, defender.Vitality.PendingDamage);
+        Assert.AreEqual(7, defender.Fatigue.PendingDamage);
+        Assert.AreEqual(4, defender.Vitality.PendingDamage);
+        Assert.AreEqual(1, hit.Wounds);
+        Assert.AreEqual(1, defender.Effects.Count(e => e.EffectType == Threa.Dal.Dto.EffectType.Wound && e.Location == "Torso"));
         Assert.AreEqual(6 - 1, attacker.ActionPoints.Available);
         Assert.AreEqual(10 - 1, attacker.Fatigue.Value);
         Assert.IsTrue(Published<TargetingResultMessage>().Last().DamageAccepted);

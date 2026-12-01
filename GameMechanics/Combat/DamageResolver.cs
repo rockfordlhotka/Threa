@@ -235,12 +235,12 @@ namespace GameMechanics.Combat
       }
 
       // Can only absorb up to incoming SV and remaining durability
-      int maxAbsorption = Math.Min(totalAbsorption, shield.CurrentDurability);
+      int maxAbsorption = Math.Min(totalAbsorption, shield.AbsorptionCapacity);
       int actualAbsorbed = Math.Min(maxAbsorption, incomingSV);
       int remaining = svMaxTriggered ? 0 : incomingSV - actualAbsorbed;
 
       // Durability loss: when svMax triggered, shield takes svMax damage
-      int durabilityDamage = svMaxTriggered ? Math.Min(svMax!.Value, shield.CurrentDurability) : actualAbsorbed;
+      int durabilityDamage = svMaxTriggered ? Math.Min(svMax!.Value, shield.AbsorptionCapacity) : actualAbsorbed;
       int durabilityLost = shield.ReduceDurability(durabilityDamage);
       bool destroyed = !shield.IsIntact;
 
@@ -298,12 +298,12 @@ namespace GameMechanics.Combat
       }
 
       // Can only absorb up to incoming SV and remaining durability
-      int maxAbsorption = Math.Min(totalAbsorption, armor.CurrentDurability);
+      int maxAbsorption = Math.Min(totalAbsorption, armor.AbsorptionCapacity);
       int actualAbsorbed = Math.Min(maxAbsorption, incomingSV);
       int remaining = svMaxTriggered ? 0 : incomingSV - actualAbsorbed;
 
       // Durability loss: when svMax triggered, armor takes svMax damage
-      int durabilityDamage = svMaxTriggered ? Math.Min(svMax!.Value, armor.CurrentDurability) : actualAbsorbed;
+      int durabilityDamage = svMaxTriggered ? Math.Min(svMax!.Value, armor.AbsorptionCapacity) : actualAbsorbed;
       int durabilityLost = armor.ReduceDurability(durabilityDamage);
       bool destroyed = !armor.IsIntact;
 
