@@ -4,6 +4,7 @@
 @using Threa.Dal.Dto
 
 @inject Radzen.DialogService DialogService
+@inject IDiceRoller DiceRoller
 
 <div class="ranged-attack-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -1111,7 +1112,7 @@
         }
 
         // Resolve attack
-        var resolver = new FirearmAttackResolver(new GameMechanics.RandomDiceRoller());
+        var resolver = new FirearmAttackResolver(DiceRoller);
         attackResult = resolver.Resolve(request);
 
         hasRolled = true;

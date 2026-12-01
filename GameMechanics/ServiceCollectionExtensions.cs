@@ -6,6 +6,7 @@ using GameMechanics.Items;
 using GameMechanics.Time;
 using GameMechanics.Time.Calendars;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace GameMechanics;
 
@@ -41,8 +42,17 @@ public static class ServiceCollectionExtensions
         // Register attack effect service for on-hit effect triggering
         services.AddScoped<AttackEffectService>();
 
+        // Dice (thread-safe singleton; register another IDiceRoller first to override, e.g. in tests)
+        services.TryAddSingleton<IDiceRoller>(_ => new RandomDiceRoller());
+
         // Targeted combat state changes (costs, hits, attacker aftermath)
         services.AddScoped<Combat.CombatService>();
+
+        // Targeting interactions between attacker and defender (needs an ITimeEventPublisher,
+        // e.g. from AddInMemoryMessaging)
+        services.AddSingleton<Messaging.TargetingInteractionManager>();
+        services.AddSingleton<Messaging.ITargetingInteractionManager>(sp =>
+            sp.GetRequiredService<Messaging.TargetingInteractionManager>());
 
         // Register item management service
         services.AddScoped<ItemManagementService>();

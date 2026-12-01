@@ -5,6 +5,7 @@
 @using Threa.Dal.Dto
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
+@inject IDiceRoller DiceRoller
 
 <div class="damage-resolution">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -473,7 +474,7 @@
         Character.Fatigue.Value -= 1;
 
         // Roll shield block vs TV 8
-        int roll = ShieldSkillAS + GameMechanics.Dice.Roll4dFPlus();
+        int roll = ShieldSkillAS + DiceRoller.Roll4dFPlus();
         bool success = roll >= 8;
 
         shieldBlockUsed = true;
@@ -514,7 +515,7 @@
         }
         else
         {
-            var hitLocationCalc = new HitLocationCalculator(new RandomDiceRoller());
+            var hitLocationCalc = new HitLocationCalculator(DiceRoller);
             hitLocation = hitLocationCalc.DetermineHitLocation();
         }
 
@@ -543,7 +544,7 @@
         };
 
         // Resolve damage
-        var resolver = new DamageResolver(new RandomDiceRoller());
+        var resolver = new DamageResolver(DiceRoller);
         result = resolver.Resolve(request);
 
         resolutionPhase = ResolutionPhase.Result;
@@ -737,50 +738,5 @@
         public bool Success { get; set; }
         public int Roll { get; set; }
         public int RV { get; set; }
-    }
-
-    // Simple dice roller for resolution
-    private class RandomDiceRoller : IDiceRoller
-    {
-        private static readonly Random _random = new();
-
-        public int Roll(int count, int size)
-        {
-            int total = 0;
-            for (int i = 0; i < count; i++)
-            {
-                total += _random.Next(1, size + 1);
-            }
-            return total;
-        }
-
-        public int RollFudge()
-        {
-            int die = _random.Next(1, 7);
-            if (die <= 2) return -1;
-            if (die >= 5) return +1;
-            return 0;
-        }
-
-        public int Roll4dFPlus()
-        {
-            int total = 0;
-            for (int i = 0; i < 4; i++)
-            {
-                int die = _random.Next(1, 7);
-                if (die <= 2) total -= 1;
-                else if (die >= 5) total += 1;
-                // 3-4 = 0
-
-                // Exploding on 6
-                while (die == 6)
-                {
-                    die = _random.Next(1, 7);
-                    if (die <= 2) total -= 1;
-                    else if (die >= 5) total += 1;
-                }
-            }
-            return total;
-        }
     }
 }

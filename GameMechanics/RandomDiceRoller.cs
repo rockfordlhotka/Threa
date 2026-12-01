@@ -5,13 +5,17 @@ namespace GameMechanics;
 /// <summary>
 /// Production dice roller using random number generation.
 /// </summary>
+/// <remarks>
+/// The parameterless constructor uses <see cref="Random.Shared"/>, which is thread-safe,
+/// so one instance can serve as the DI singleton. A seeded instance is not thread-safe.
+/// </remarks>
 public class RandomDiceRoller : IDiceRoller
 {
   private readonly Random _rnd;
 
   public RandomDiceRoller()
   {
-    _rnd = new Random();
+    _rnd = Random.Shared;
   }
 
   public RandomDiceRoller(int seed)
