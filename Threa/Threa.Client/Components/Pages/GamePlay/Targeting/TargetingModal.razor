@@ -96,6 +96,7 @@
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
                                             InitialData="@Interaction.DefenderData"
+                                            DefenderDamageClass="@defenderDamageClass"
                                             OnDataUpdated="UpdateDefenderData"
                                             OnConfirmChanged="ToggleDefenderConfirm" />
                 </div>
@@ -148,6 +149,9 @@
 
     [Parameter]
     public bool defenderCanParry { get; set; }
+
+    [Parameter]
+    public int defenderDamageClass { get; set; } = 1;
 
     [Parameter]
     public List<MeleeWeaponInfo>? AttackerAvailableWeapons { get; set; }

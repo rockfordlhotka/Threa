@@ -433,6 +433,8 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 
 3. **Damage Application**
    - Remaining SV determines damage to character
+   - Absorption to exactly 0 still deals the SV 0 minimum (1d6÷3); only absorption that would take SV below 0 stops the hit
+   - Exception: a triggered SV Max stops the round outright (see below)
 
 ### Hit Locations
 
@@ -459,6 +461,7 @@ Determined by **1d12** roll:
 | Class 4 | Siege (1000×) | Structures, legendary magic | Starship weapons, orbital strikes |
 
 **Class Interactions**:
+- Damage within its own class applies **as rolled**; the 10× per class only applies when one class meets a different class (Class 2 damage on a Class 1 target is ×10, Class 3 on Class 1 is ×100)
 - Higher-class armor **absorbs** lower-class damage as 1 SV maximum (trivial damage)
 - When damage **penetrates** from a higher DC to a lower DC target inside, SV is multiplied by 10×
 

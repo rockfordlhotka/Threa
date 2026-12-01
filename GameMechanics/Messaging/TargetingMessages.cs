@@ -318,6 +318,12 @@ public class TargetingDefenderData
     /// Whether the defender is currently in parry mode.
     /// </summary>
     public bool IsInParryMode { get; init; }
+
+    /// <summary>
+    /// The defender's damage class (1 = human scale). Damage from a weapon of the same
+    /// class applies as rolled; each class of difference is a factor of 10.
+    /// </summary>
+    public int DamageClass { get; init; } = 1;
 }
 
 /// <summary>

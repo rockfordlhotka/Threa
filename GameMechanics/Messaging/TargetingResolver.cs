@@ -115,8 +115,8 @@ public static class TargetingResolver
                     if (typeEffectiveSV >= 0)
                     {
                         var typeDamage = CombatResultTables.GetDamage(typeEffectiveSV);
-                        fatDamage += typeDamage.FatigueDamage * (damageClass > 0 ? damageClass : 1);
-                        vitDamage += typeDamage.VitalityDamage * (damageClass > 0 ? damageClass : 1);
+                        fatDamage += DamageClassScaling.Convert(typeDamage.FatigueDamage, damageClass, defenderData.DamageClass);
+                        vitDamage += DamageClassScaling.Convert(typeDamage.VitalityDamage, damageClass, defenderData.DamageClass);
                     }
                 }
             }
@@ -124,8 +124,8 @@ public static class TargetingResolver
             {
                 int effectiveSV = sv + attackerData.WeaponSVModifier;
                 var damage = CombatResultTables.GetDamage(effectiveSV);
-                fatDamage = damage.FatigueDamage * (damageClass > 0 ? damageClass : 1);
-                vitDamage = damage.VitalityDamage * (damageClass > 0 ? damageClass : 1);
+                fatDamage = DamageClassScaling.Convert(damage.FatigueDamage, damageClass, defenderData.DamageClass);
+                vitDamage = DamageClassScaling.Convert(damage.VitalityDamage, damageClass, defenderData.DamageClass);
             }
         }
 
@@ -264,8 +264,8 @@ public static class TargetingResolver
         {
             int effectiveSV = sv + svModifier;
             var damage = CombatResultTables.GetDamage(effectiveSV);
-            fatDamage = damage.FatigueDamage * (damageClass > 0 ? damageClass : 1);
-            vitDamage = damage.VitalityDamage * (damageClass > 0 ? damageClass : 1);
+            fatDamage = DamageClassScaling.Convert(damage.FatigueDamage, damageClass, defenderData.DamageClass);
+            vitDamage = DamageClassScaling.Convert(damage.VitalityDamage, damageClass, defenderData.DamageClass);
         }
 
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";

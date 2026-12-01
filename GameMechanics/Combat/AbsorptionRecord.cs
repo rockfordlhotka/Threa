@@ -46,6 +46,13 @@ namespace GameMechanics.Combat
     public int RemainingAfter { get; init; }
 
     /// <summary>
+    /// Absorption left over after stopping the incoming SV: how far below 0 this item
+    /// pushed the SV. RemainingAfter is clamped at 0, so this tells an SV absorbed to
+    /// exactly 0 (still a hit: SV 0 = 1d6÷3) from one absorbed past 0 (no damage).
+    /// </summary>
+    public int ExcessAbsorption { get; init; }
+
+    /// <summary>
     /// Durability lost by this item.
     /// </summary>
     public int DurabilityLost { get; init; }

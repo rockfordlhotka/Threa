@@ -206,6 +206,9 @@
     public TargetingDefenderData? InitialData { get; set; }
 
     [Parameter]
+    public int DefenderDamageClass { get; set; } = 1;
+
+    [Parameter]
     public EventCallback<TargetingDefenderData> OnDataUpdated { get; set; }
 
     [Parameter]
@@ -337,7 +340,8 @@
             FATBoost = fatBoost,
             DodgeAS = DodgeAS,
             ParryAS = ParryAS,
-            IsInParryMode = IsInParryMode
+            IsInParryMode = IsInParryMode,
+            DamageClass = DefenderDamageClass
         };
     }
 }

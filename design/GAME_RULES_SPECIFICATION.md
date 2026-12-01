@@ -478,6 +478,9 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in the following order:
    - Only armor covering the hit location applies
 
 3. **Damage Application**: Any remaining SV after absorption determines damage to the character
+   - Absorption that brings the SV down to exactly **0** still lets the SV 0 minimum through (1d6÷3)
+   - Only absorption that would take the SV **below 0** stops the hit completely (no damage)
+   - SV Max (armor-vulnerable rounds) is the exception: when triggered, the round is stopped outright (see COMBAT_SYSTEM.md)
 
 #### Hit Locations
 
@@ -505,6 +508,8 @@ Damage and durability are organized into **classes** representing scale:
 
 **Class Interactions**:
 
+- Damage applied within its own class is used **as rolled** (no multiplier)
+- Each class of difference is a factor of 10 when one class meets another: ×10 per class going down (a two-class gap is ×100), ÷10 per class going up
 - Higher-class armor **completely absorbs** lower-class damage as 1 SV
 - Same-class armor absorbs normally
 - Damage that **penetrates** lower-class armor is translated UP in class (×10 multiplier)

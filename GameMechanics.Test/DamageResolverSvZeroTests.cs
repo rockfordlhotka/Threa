@@ -68,11 +68,10 @@ public class DamageResolverSvZeroTests
   }
 
   /// <summary>
-  /// Armor bringing SV to exactly 0 is treated as fully absorbed (unchanged behaviour;
-  /// the spec does not say otherwise, and SvMax treats "remaining SV 0" as stopped).
+  /// Armor that brings the SV down to exactly 0 still lets the SV 0 minimum (1d6÷3) through.
   /// </summary>
   [TestMethod]
-  public void Resolve_ArmorAbsorbsToExactlyZero_FullyAbsorbed()
+  public void Resolve_ArmorAbsorbsToExactlyZero_DealsMinimumDamage()
   {
     var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
     var resolver = new DamageResolver(dice);
@@ -80,8 +79,77 @@ public class DamageResolverSvZeroTests
     var result = resolver.Resolve(Request(3, Plate(HitLocation.Torso, 3)));
 
     Assert.AreEqual(0, result.PenetratingSV);
+    Assert.IsFalse(result.FullyAbsorbed);
+    Assert.AreEqual(2, result.FatigueDamage, "1d6 roll 6 / 3 = 2");
+  }
+
+  /// <summary>
+  /// Armor with absorption to spare takes the SV below 0: no damage.
+  /// </summary>
+  [TestMethod]
+  public void Resolve_ArmorAbsorbsPastZero_FullyAbsorbed()
+  {
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
+    var resolver = new DamageResolver(dice);
+
+    var result = resolver.Resolve(Request(3, Plate(HitLocation.Torso, 4)));
+
     Assert.IsTrue(result.FullyAbsorbed);
     Assert.AreEqual(0, result.FatigueDamage);
+  }
+
+  /// <summary>
+  /// Outer layer brings SV to exactly 0, inner layer absorbs more: below 0, no damage.
+  /// </summary>
+  [TestMethod]
+  public void Resolve_OuterLayerToZeroInnerLayerAbsorbs_FullyAbsorbed()
+  {
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
+    var resolver = new DamageResolver(dice);
+    var inner = new ArmorInfo
+    {
+      ItemId = "padding-1",
+      Name = "Padding",
+      CoveredLocations = [HitLocation.Torso],
+      DamageClass = 1,
+      Absorption = new() { { DamageType.Cutting, 1 } },
+      CurrentDurability = 100,
+      MaxDurability = 100,
+      LayerOrder = 1
+    };
+
+    var result = resolver.Resolve(Request(3, Plate(HitLocation.Torso, 3), inner));
+
+    Assert.IsTrue(result.FullyAbsorbed);
+    Assert.AreEqual(0, result.FatigueDamage);
+  }
+
+  /// <summary>
+  /// Higher-class armor absorbs ×10 per class against lower-class damage
+  /// (a two-class gap is ×100, not ×20).
+  /// </summary>
+  [TestMethod]
+  [DataRow(99, true, DisplayName = "SV 99 vs 1 DC3 absorption (=100 at DC1): stopped")]
+  [DataRow(100, false, DisplayName = "SV 100 vs 100: exactly 0, minimum damage")]
+  public void Resolve_ArmorTwoClassesHigher_AbsorbsTimesOneHundred(int sv, bool expectFullyAbsorbed)
+  {
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(6);
+    var resolver = new DamageResolver(dice);
+    var hull = new ArmorInfo
+    {
+      ItemId = "hull-1",
+      Name = "Hull",
+      CoveredLocations = [HitLocation.Torso],
+      DamageClass = 3,
+      Absorption = new() { { DamageType.Cutting, 1 } },
+      CurrentDurability = 1000,
+      MaxDurability = 1000,
+      LayerOrder = 0
+    };
+
+    var result = resolver.Resolve(Request(sv, hull));
+
+    Assert.AreEqual(expectFullyAbsorbed, result.FullyAbsorbed);
   }
 
   [TestMethod]
