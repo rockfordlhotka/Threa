@@ -1353,8 +1353,9 @@
     }
 
     /// <summary>
-    /// Called by Play.razor after a targeted ranged attack resolves to deduct ammo from the weapon.
-    /// Uses the same DB-update logic as OnRangedAttackComplete.
+    /// Refreshes the cached weapon and magazine ammo after a targeted ranged attack.
+    /// CombatService.ConsumeAmmoAsync has already saved the new counts; this re-reads them
+    /// so the next shot starts from the right number.
     /// </summary>
     public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
     {
@@ -1362,34 +1363,21 @@
 
         var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
         if (weapon != null)
-        {
             weapon.LoadedAmmo = ammoRemaining;
 
-            var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
-            if (item != null)
+        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
+        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
+        if (stored != null && item != null)
+        {
+            item.CustomProperties = stored.CustomProperties;
+
+            var ammoState = WeaponAmmoState.FromJson(stored.CustomProperties);
+            if (ammoState.LoadedMagazineId.HasValue)
             {
-                var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
-                var previousAmmo = ammoState.LoadedAmmo;
-                ammoState.LoadedAmmo = ammoRemaining;
-                item.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(item.CustomProperties, ammoState);
-                await CharacterItemDal.UpdateItemAsync(item);
-
-                if (ammoState.LoadedMagazineId.HasValue)
-                {
-                    var magazineItem = await CharacterItemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
-                    if (magazineItem != null)
-                    {
-                        var magazineState = AmmoContainerState.FromJson(magazineItem.CustomProperties);
-                        var ammoConsumed = previousAmmo - ammoRemaining;
-                        magazineState.LoadedAmmo = Math.Max(0, magazineState.LoadedAmmo - ammoConsumed);
-                        magazineItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(magazineItem.CustomProperties, magazineState);
-                        await CharacterItemDal.UpdateItemAsync(magazineItem);
-
-                        var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
-                        if (cachedMag != null)
-                            cachedMag.CurrentAmmo = magazineState.LoadedAmmo;
-                    }
-                }
+                var magazineItem = await CharacterItemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
+                var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
+                if (magazineItem != null && cachedMag != null)
+                    cachedMag.CurrentAmmo = AmmoContainerState.FromJson(magazineItem.CustomProperties).LoadedAmmo;
             }
         }
 

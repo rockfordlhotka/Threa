@@ -29,7 +29,7 @@
 @inject ICharacterItemDal CharacterItemDal
 @inject IItemTemplateDal ItemTemplateDal
 @inject IGameTimeFormatService TimeFormat
-@inject GameMechanics.Combat.Effects.AttackEffectService AttackEffectService
+@inject GameMechanics.Combat.CombatService CombatService
 
 @using GameMechanics.Time
 @using Threa.Dal
@@ -1528,28 +1528,26 @@ private async Task LoadTableCharactersAsync()
                     currentTargetingInteraction = interaction;
                 }
 
-                // Deduct ammo when we're the attacker in a ranged targeting interaction
-                if (isTargetingAttacker &&
-                    currentTargetingInteraction?.AttackerData.ActionType == TargetingActionType.RangedAttack &&
-                    currentTargetingInteraction?.Resolution != null &&
-                    tabCombatRef != null)
+                // Attacker's side of the result. It is re-published with DamageAccepted=true
+                // later; apply it once.
+                if (isTargetingAttacker && !e.DamageAccepted && currentTargetingInteraction?.Resolution != null)
                 {
-                    var res = currentTargetingInteraction.Resolution;
-                    await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
-                }
-
-                // Apply the attacker's AV penalty from a poor Physicality check (melee).
-                // The result is re-published with DamageAccepted=true later; only apply once.
-                if (isTargetingAttacker && !e.DamageAccepted && character != null &&
-                    currentTargetingInteraction?.Resolution is { PhysicalityAVPenalty: < 0 } physRes)
-                {
-                    var debuff = GameMechanics.Effects.Behaviors.DebuffBehavior.ApplyPhysicalityPenalty(
-                        character, effectPortal,
-                        physRes.PhysicalityAVPenalty, physRes.PhysicalityPenaltyRounds, physRes.PhysicalityDescription);
-                    if (debuff != null && character is Csla.Core.ISavable savable)
+                    // Record ammo used by a ranged attack, then refresh the cached counts
+                    if (await CombatService.ConsumeAmmoAsync(currentTargetingInteraction) > 0 && tabCombatRef != null)
                     {
-                        await savable.SaveAsync();
-                        AddLogEntry($"Physicality check: {physRes.PhysicalityDescription}", ActivityCategory.Combat);
+                        var res = currentTargetingInteraction.Resolution;
+                        await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
+                    }
+
+                    // AV penalty from a poor Physicality check (melee)
+                    if (character != null)
+                    {
+                        var aftermath = CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction);
+                        if (aftermath.PhysicalityPenaltyDescription != null && character is Csla.Core.ISavable savable)
+                        {
+                            await savable.SaveAsync();
+                            AddLogEntry($"Physicality check: {aftermath.PhysicalityPenaltyDescription}", ActivityCategory.Combat);
+                        }
                     }
                 }
             }
@@ -1633,14 +1631,7 @@ private async Task LoadTableCharactersAsync()
             // Deduct attack action costs when attacker locks in
             if (character != null)
             {
-                var data = currentTargetingInteraction.AttackerData;
-                int baseAPCost = data.ActionCostType == ActionCostType.TwoAP ? 2 : 1;
-                int baseFATCost = data.ActionCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-                character.ActionPoints.Available -= baseAPCost + data.APBoost;
-                character.ActionPoints.ActionsTakenThisRound += 1;
-                character.Fatigue.Value -= baseFATCost + data.FATBoost;
-
+                CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
                 if (character is Csla.Core.ISavable savable)
                     await savable.SaveAsync();
             }
@@ -1658,25 +1649,11 @@ private async Task LoadTableCharactersAsync()
         if (confirmed)
         {
             // Deduct defense costs for active defense when defender locks in
-            if (character != null)
+            if (character != null &&
+                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData) &&
+                character is Csla.Core.ISavable savable)
             {
-                var data = currentTargetingInteraction.DefenderData;
-                bool isActiveDefense = data.DefenseType == DefenseType.Dodge ||
-                                       data.DefenseType == DefenseType.ShieldBlock ||
-                                       (data.DefenseType == DefenseType.Parry && !data.IsInParryMode);
-
-                if (isActiveDefense)
-                {
-                    int baseAPCost = data.DefenseCostType == ActionCostType.TwoAP ? 2 : 1;
-                    int baseFATCost = data.DefenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-                    character.ActionPoints.Available -= baseAPCost + data.APBoost;
-                    character.ActionPoints.ActionsTakenThisRound += 1;
-                    character.Fatigue.Value -= baseFATCost + data.FATBoost;
-
-                    if (character is Csla.Core.ISavable savable)
-                        await savable.SaveAsync();
-                }
+                await savable.SaveAsync();
             }
             await TargetingManager.ConfirmDefenderAsync(currentTargetingInteraction.InteractionId);
         }
@@ -1693,38 +1670,18 @@ private async Task LoadTableCharactersAsync()
         // Refund AP/FAT if attacker already confirmed (costs were charged on confirm)
         if (isTargetingAttacker && currentTargetingInteraction.AttackerConfirmed && character != null)
         {
-            var data = currentTargetingInteraction.AttackerData;
-            int baseAPCost = data.ActionCostType == ActionCostType.TwoAP ? 2 : 1;
-            int baseFATCost = data.ActionCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-            character.ActionPoints.Available += baseAPCost + data.APBoost;
-            character.ActionPoints.ActionsTakenThisRound -= 1;
-            character.Fatigue.Value += baseFATCost + data.FATBoost;
-
+            CombatService.RefundAttackCost(character, currentTargetingInteraction.AttackerData);
             if (character is Csla.Core.ISavable savable)
                 await savable.SaveAsync();
         }
 
         // Refund AP/FAT if defender already confirmed an active defense (costs were charged on confirm)
         if (!isTargetingAttacker && currentTargetingInteraction.DefenderConfirmed &&
-            currentTargetingInteraction.DefenderData != null && character != null)
+            currentTargetingInteraction.DefenderData != null && character != null &&
+            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData) &&
+            character is Csla.Core.ISavable defenderSavable)
         {
-            var data = currentTargetingInteraction.DefenderData;
-            bool isActiveDefense = data.DefenseType == DefenseType.Dodge ||
-                                   data.DefenseType == DefenseType.ShieldBlock ||
-                                   (data.DefenseType == DefenseType.Parry && !data.IsInParryMode);
-            if (isActiveDefense)
-            {
-                int baseAPCost = data.DefenseCostType == ActionCostType.TwoAP ? 2 : 1;
-                int baseFATCost = data.DefenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-                character.ActionPoints.Available += baseAPCost + data.APBoost;
-                character.ActionPoints.ActionsTakenThisRound -= 1;
-                character.Fatigue.Value += baseFATCost + data.FATBoost;
-
-                if (character is Csla.Core.ISavable savable)
-                    await savable.SaveAsync();
-            }
+            await defenderSavable.SaveAsync();
         }
 
         await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
@@ -1748,118 +1705,24 @@ private async Task LoadTableCharactersAsync()
         if (currentTargetingInteraction == null) return;
         await TargetingManager.AcceptDamageAsync(currentTargetingInteraction.InteractionId);
 
-        // Apply damage to character if we're the defender
-        if (!isTargetingAttacker && character != null && currentTargetingInteraction.Resolution != null)
+        // Apply damage (pending pools) and on-hit effects if we're the defender
+        if (!isTargetingAttacker && character != null)
         {
-            var resolution = currentTargetingInteraction.Resolution;
-            if (resolution.IsHit)
+            var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
+            if (outcome.Applied)
             {
-                character.Fatigue.Value -= resolution.FATDamage;
-                character.Vitality.Value -= resolution.VITDamage;
-
-                // Apply weapon on-hit effects if the weapon template is known
-                var attackerData = currentTargetingInteraction.AttackerData;
-                if (attackerData.WeaponTemplateId > 0)
-                {
-                    await ApplyWeaponOnHitEffectsAsync(attackerData, resolution, character);
-                }
-
-                // Save character
                 if (character is Csla.Core.ISavable savable)
-                {
                     await savable.SaveAsync();
-                }
 
-                AddLogEntry($"Took {resolution.FATDamage} FAT and {resolution.VITDamage} VIT damage from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
+                AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
+                if (outcome.EffectsApplied.Count > 0)
+                    AddLogEntry($"On-hit effects applied: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
+                if (outcome.Warning != null)
+                    AddLogEntry($"Warning: {outcome.Warning}", ActivityCategory.Combat);
             }
         }
 
         StateHasChanged();
-    }
-
-    private async Task ApplyWeaponOnHitEffectsAsync(
-        GameMechanics.Messaging.TargetingAttackerData attackerData,
-        GameMechanics.Messaging.TargetingResolutionData resolution,
-        GameMechanics.CharacterEdit target)
-    {
-        try
-        {
-            // Armor was penetrated if any damage got through
-            bool armorPenetrated = resolution.FATDamage > 0 || resolution.VITDamage > 0;
-
-            AttackEffectContext context;
-
-            if (!string.IsNullOrEmpty(attackerData.AmmoSpecialEffect))
-            {
-                // Ranged attack with special ammo — use RangedAttackEffectContext so ammo effects are collected
-                var weaponTemplate = attackerData.WeaponTemplateId > 0
-                    ? await ItemTemplateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
-                    : null;
-
-                var ammoProperties = new GameMechanics.Combat.AmmunitionProperties
-                {
-                    SpecialEffect = attackerData.AmmoSpecialEffect,
-                    DamageModifier = attackerData.AmmoDamageModifier
-                };
-
-                context = new GameMechanics.Combat.Effects.RangedAttackEffectContext
-                {
-                    Attacker = null,
-                    Target = target,
-                    WeaponTemplate = weaponTemplate,
-                    AmmoProperties = ammoProperties,
-                    AttackSV = resolution.SuccessValue,
-                    HitLocation = resolution.HitLocation,
-                    IsCriticalHit = AttackEffectContext.IsCritical(resolution.SuccessValue),
-                    BaseDamageType = attackerData.DamageType,
-                    ArmorWasPenetrated = armorPenetrated,
-                    ArmorDamageClass = null,
-                    ShieldDamageClass = null,
-                    TargetDamageClass = 0
-                };
-            }
-            else
-            {
-                // Melee or ranged with no special ammo — weapon template effects only
-                if (attackerData.WeaponTemplateId <= 0) return;
-
-                var weaponTemplate = await ItemTemplateDal.GetTemplateAsync(attackerData.WeaponTemplateId);
-                if (weaponTemplate?.Effects == null || !weaponTemplate.Effects.Any(e => e.IsActive))
-                    return;
-
-                context = new AttackEffectContext
-                {
-                    Attacker = null,
-                    Target = target,
-                    WeaponTemplate = weaponTemplate,
-                    AttackSV = resolution.SuccessValue,
-                    HitLocation = resolution.HitLocation,
-                    IsCriticalHit = AttackEffectContext.IsCritical(resolution.SuccessValue),
-                    BaseDamageType = attackerData.DamageType,
-                    ArmorWasPenetrated = armorPenetrated,
-                    ArmorDamageClass = null,
-                    ShieldDamageClass = null,
-                    TargetDamageClass = 0
-                };
-            }
-
-            var effects = await AttackEffectService.CollectAttackEffectsAsync(context);
-            if (effects.HasEffects)
-            {
-                await AttackEffectService.ApplyEffectsAsync(effects, target, attacker: null!);
-
-                if (effects.TargetEffects.Any())
-                {
-                    var names = string.Join(", ", effects.TargetEffects.Select(e => e.Grant.EffectName));
-                    AddLogEntry($"On-hit effects applied: {names}", ActivityCategory.Combat);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // Non-fatal — log but don't block damage application
-            AddLogEntry($"Warning: could not apply weapon on-hit effects: {ex.Message}", ActivityCategory.Combat);
-        }
     }
 
     // ================================
