@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using GameMechanics.Time;
+using Threa.Dal;
+
+namespace GameMechanics.Agents;
+
+/// <summary>A FAT or VIT pool.</summary>
+public sealed record AgentPool(int Value, int Max, int PendingDamage, int PendingHealing);
+
+/// <summary>An NPC at the table, as the agent running it sees it.</summary>
+public sealed record AgentNpcSummary(
+    int Id,
+    string Name,
+    string Species,
+    string Disposition,
+    bool VisibleToPlayers,
+    AgentPool Fatigue,
+    AgentPool Vitality,
+    int ActionPoints,
+    int ActionPointMax,
+    int WoundCount,
+    string? Wounds,
+    string? Effects,
+    string? Concentrating);
+
+/// <summary>
+/// A player character at the table: what the NPCs can see of them, without their sheet.
+/// </summary>
+public sealed record AgentPlayerCharacter(int Id, string Name, string Species, int WoundCount);
+
+/// <summary>The table, its clock and who is at it.</summary>
+public sealed record AgentTableState(
+    Guid TableId,
+    string Name,
+    string Status,
+    bool InCombat,
+    int Round,
+    long GameTimeSeconds,
+    string GameTime,
+    IReadOnlyList<AgentNpcSummary> Npcs,
+    IReadOnlyList<AgentPlayerCharacter> PlayerCharacters,
+    int PendingAttacksOnNpcs);
+
+public sealed record AgentAttribute(string Name, int Value);
+
+/// <summary>A skill and its ability score (AS = attribute + level - 5 + modifiers).</summary>
+public sealed record AgentSkill(string Id, string Name, int Level, int AbilityScore, string Category);
+
+public sealed record AgentItem(string Name, string Slot, string ItemType, string? DamageType);
+
+public sealed record AgentEffect(string Name, string Type, string? Description, string? Location);
+
+/// <summary>An NPC's full sheet.</summary>
+public sealed record AgentNpcDetail(
+    AgentNpcSummary Summary,
+    int DamageClass,
+    string? Description,
+    IReadOnlyList<AgentAttribute> Attributes,
+    IReadOnlyList<AgentSkill> Skills,
+    IReadOnlyList<AgentItem> Equipped,
+    IReadOnlyList<AgentEffect> ActiveEffects);
+
+/// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense.</summary>
+public sealed record AgentPendingAttack(
+    Guid InteractionId,
+    int AttackerId,
+    string AttackerName,
+    int DefenderId,
+    string DefenderName,
+    string State,
+    string ActionType,
+    string? WeaponName,
+    bool AttackerConfirmed,
+    bool DefenderConfirmed,
+    DateTime CreatedAt);
+
+/// <summary>
+/// Thrown when an agent asks about a character that isn't one of its table's NPCs.
+/// </summary>
+public sealed class AgentAccessException(string message) : Exception(message);
+
+/// <summary>
+/// What an AI agent running a table's NPCs can read: the table and its clock, the NPCs (in full),
+/// the player characters (names only, as the NPCs would see them), and attacks on the NPCs.
+/// Everything is scoped to one table; the MCP endpoint gets the table from the agent key.
+/// </summary>
+public class NpcAgentView
+{
+    private readonly IDataPortal<TableEdit> _tablePortal;
+    private readonly IDataPortal<TableCharacterList> _characterListPortal;
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
+    private readonly ICharacterItemDal _itemDal;
+    private readonly ITargetingInteractionManager _targeting;
+    private readonly IGameTimeFormatService _timeFormat;
+
+    public NpcAgentView(
+        IDataPortal<TableEdit> tablePortal,
+        IDataPortal<TableCharacterList> characterListPortal,
+        IDataPortal<CharacterEdit> characterPortal,
+        ICharacterItemDal itemDal,
+        ITargetingInteractionManager targeting,
+        IGameTimeFormatService timeFormat)
+    {
+        _tablePortal = tablePortal;
+        _characterListPortal = characterListPortal;
+        _characterPortal = characterPortal;
+        _itemDal = itemDal;
+        _targeting = targeting;
+        _timeFormat = timeFormat;
+    }
+
+    /// <summary>The table, its clock, its NPCs and player characters.</summary>
+    public async Task<AgentTableState> GetTableStateAsync(Guid tableId)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        var npcs = characters.Where(c => c.IsNpc).ToList();
+
+        return new AgentTableState(
+            table.Id,
+            table.Name,
+            table.StatusDisplay,
+            table.IsInCombat,
+            table.CurrentRound,
+            table.CurrentTimeSeconds,
+            _timeFormat.FormatFull(table.CurrentTimeSeconds),
+            npcs.Select(Summarize).ToList(),
+            characters.Where(c => !c.IsNpc)
+                .Select(c => new AgentPlayerCharacter(c.CharacterId, c.CharacterName, c.Species, c.WoundCount))
+                .ToList(),
+            PendingAttacks(npcs).Count());
+    }
+
+    /// <summary>
+    /// One NPC's full sheet: attributes, skills with ability scores, equipped items, active effects.
+    /// </summary>
+    /// <exception cref="AgentAccessException">The character isn't an NPC at this table.</exception>
+    public async Task<AgentNpcDetail> GetNpcAsync(Guid tableId, int characterId)
+    {
+        var info = await GetNpcInfoAsync(tableId, characterId);
+        var npc = await _characterPortal.FetchAsync(characterId);
+        var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(characterId);
+
+        return new AgentNpcDetail(
+            Summarize(info),
+            npc.DamageClass,
+            string.IsNullOrWhiteSpace(npc.Description) ? null : npc.Description,
+            npc.AttributeList.Select(a => new AgentAttribute(a.Name, a.Value)).ToList(),
+            npc.Skills
+                .OrderBy(s => s.Category.ToString()).ThenBy(s => s.Name)
+                .Select(s => new AgentSkill(s.Id, s.Name, s.Level, s.AbilityScore, s.Category.ToString()))
+                .ToList(),
+            equipped
+                .Select(i => new AgentItem(
+                    i.CustomName ?? i.Template?.Name ?? "(unknown item)",
+                    i.EquippedSlot.ToString(),
+                    i.Template?.ItemType.ToString() ?? "",
+                    i.Template?.DamageType))
+                .ToList(),
+            npc.Effects
+                .Where(e => e.IsActive)
+                .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location)))
+                .ToList());
+    }
+
+    /// <summary>
+    /// Attacks on the table's NPCs that haven't finished: waiting for the NPC's defense, or for
+    /// either side to confirm. Oldest first.
+    /// </summary>
+    public async Task<IReadOnlyList<AgentPendingAttack>> GetPendingAttacksAsync(Guid tableId)
+    {
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        return PendingAttacks(characters.Where(c => c.IsNpc))
+            .OrderBy(i => i.CreatedAt)
+            .Select(i => new AgentPendingAttack(
+                i.InteractionId,
+                i.AttackerId,
+                i.AttackerName,
+                i.DefenderId,
+                i.DefenderName,
+                i.State.ToString(),
+                i.AttackerData.ActionType.ToString(),
+                i.AttackerData.WeaponName,
+                i.AttackerConfirmed,
+                i.DefenderConfirmed,
+                i.CreatedAt))
+            .ToList();
+    }
+
+    private async Task<TableCharacterInfo> GetNpcInfoAsync(Guid tableId, int characterId)
+    {
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        return characters.FirstOrDefault(c => c.CharacterId == characterId && c.IsNpc)
+            ?? throw new AgentAccessException($"Character {characterId} is not an NPC at this table.");
+    }
+
+    private IEnumerable<TargetingInteraction> PendingAttacks(IEnumerable<TableCharacterInfo> npcs) =>
+        npcs.SelectMany(n => _targeting.GetPendingInteractionsForDefender(n.CharacterId))
+            .Where(i => i.State != TargetingState.Resolved && i.State != TargetingState.Cancelled);
+
+    private static AgentNpcSummary Summarize(TableCharacterInfo c) => new(
+        c.CharacterId,
+        c.CharacterName,
+        c.Species,
+        c.Disposition.ToString(),
+        c.VisibleToPlayers,
+        new AgentPool(c.FatValue, c.FatMax, c.FatPendingDamage, c.FatPendingHealing),
+        new AgentPool(c.VitValue, c.VitMax, c.VitPendingDamage, c.VitPendingHealing),
+        c.ActionPoints,
+        c.ActionPointMax,
+        c.WoundCount,
+        NullIfBlank(c.WoundSummary),
+        NullIfBlank(c.EffectSummary),
+        c.IsConcentrating ? c.ConcentrationName : null);
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+}

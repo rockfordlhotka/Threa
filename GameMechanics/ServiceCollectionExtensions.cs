@@ -64,6 +64,10 @@ public static class ServiceCollectionExtensions
         // (needs an ITimeEventPublisher and IActivityLogService, e.g. from AddInMemoryMessaging)
         services.AddScoped<TableTimeService>();
 
+        // AI agents running a table's NPCs over MCP: the table's agent key and what the agent can read
+        services.AddScoped<Agents.TableAgentKeyService>();
+        services.AddScoped<Agents.NpcAgentView>();
+
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
 

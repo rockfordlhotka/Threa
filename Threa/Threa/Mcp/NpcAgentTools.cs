@@ -1,0 +1,51 @@
+using System.ComponentModel;
+using GameMechanics.Agents;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+
+namespace Threa.Mcp;
+
+/// <summary>
+/// Read-only MCP tools for an AI agent running one table's NPCs. The table comes from the agent
+/// key the request authenticated with, never from a tool argument.
+/// </summary>
+[McpServerToolType]
+public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
+{
+    private Guid TableId => (http.HttpContext ?? throw new InvalidOperationException("No HTTP request."))
+        .User.GetAgentTableId();
+
+    [McpServerTool(Name = "get_table_state", Title = "Get table state",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Gets the table you run NPCs for: its status, whether it is in combat, the round, " +
+                 "the game time, every NPC (with FAT/VIT pools, AP, wounds and effects), the player " +
+                 "characters (names only) and how many attacks on NPCs are waiting.")]
+    public Task<AgentTableState> GetTableStateAsync() => view.GetTableStateAsync(TableId);
+
+    [McpServerTool(Name = "get_npc", Title = "Get NPC",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Gets one NPC's full sheet: attributes, skills with ability scores (AS), equipped " +
+                 "items, active effects and pools. Only NPCs at your table.")]
+    public async Task<AgentNpcDetail> GetNpcAsync(
+        [Description("The NPC's character id, from get_table_state.")] int characterId)
+    {
+        try
+        {
+            return await view.GetNpcAsync(TableId, characterId);
+        }
+        catch (AgentAccessException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    [McpServerTool(Name = "get_pending_attacks", Title = "Get pending attacks on NPCs",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Lists attacks (and medical actions) on your table's NPCs that haven't resolved yet, " +
+                 "oldest first, with who is attacking, which NPC, the weapon and how far the exchange " +
+                 "has got. Defending is not available yet.")]
+    public async Task<PendingAttacks> GetPendingAttacksAsync() => new(await view.GetPendingAttacksAsync(TableId));
+
+    /// <summary>Structured output must be an object, so the list is wrapped.</summary>
+    public sealed record PendingAttacks(IReadOnlyList<AgentPendingAttack> Attacks);
+}

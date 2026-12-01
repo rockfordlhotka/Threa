@@ -1,0 +1,274 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Agents;
+using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// The table agent key (bearer token for the MCP endpoint) and what an agent running the
+/// table's NPCs can read through <see cref="NpcAgentView"/>.
+/// </summary>
+[TestClass]
+public class NpcAgentTests : TestBase
+{
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private async Task<Guid> AddTableAsync(TableStatus status = TableStatus.Active)
+    {
+        var table = await Services!.GetRequiredService<ITableDal>().SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(),
+            Name = "Ambush",
+            GameMasterId = 42,
+            CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy,
+            Status = status,
+            CurrentRound = 1
+        });
+        return table.Id;
+    }
+
+    private async Task<int> AddCharacterAsync(Guid tableId, string name, bool isNpc)
+    {
+        var dp = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var character = dp.Create(42);
+        character.Name = name;
+        character.IsNpc = isNpc;
+        character = await character.SaveAsync();
+
+        await Services!.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = tableId,
+            CharacterId = character.Id,
+            PlayerId = 42,
+            JoinedAt = DateTime.UtcNow
+        });
+        return character.Id;
+    }
+
+    #region Agent key
+
+    [TestMethod]
+    public async Task ValidateAsync_IssuedKey_ReturnsTable()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+
+        var key = await keys.CreateKeyAsync(tableId);
+
+        StringAssert.StartsWith(key, $"threa_{tableId:N}_");
+        Assert.AreEqual(tableId, await keys.ValidateAsync(key));
+        Assert.IsNotNull(await keys.GetKeyCreatedAtAsync(tableId));
+    }
+
+    [TestMethod]
+    public async Task ValidateAsync_KeyNotStored_HashOnly()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+
+        var key = await keys.CreateKeyAsync(tableId);
+
+        var stored = await Services!.GetRequiredService<ITableDal>().GetTableAsync(tableId);
+        Assert.IsNotNull(stored.AgentKeyHash);
+        Assert.IsFalse(stored.AgentKeyHash.Contains(key.Split('_')[2]), "The secret must not be stored");
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("threa_")]
+    [DataRow("not-a-key")]
+    [DataRow("threa_00000000000000000000000000000000_secret")]
+    public async Task ValidateAsync_MalformedOrUnknownKey_ReturnsNull(string? key)
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        await keys.CreateKeyAsync(await AddTableAsync());
+
+        Assert.IsNull(await keys.ValidateAsync(key));
+    }
+
+    [TestMethod]
+    public async Task ValidateAsync_WrongSecret_ReturnsNull()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+        var key = await keys.CreateKeyAsync(tableId);
+
+        Assert.IsNull(await keys.ValidateAsync(key[..^1] + (key[^1] == 'A' ? 'B' : 'A')));
+    }
+
+    [TestMethod]
+    public async Task ValidateAsync_OtherTablesId_ReturnsNull()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var first = await AddTableAsync();
+        var second = await AddTableAsync();
+        var key = await keys.CreateKeyAsync(first);
+        await keys.CreateKeyAsync(second);
+
+        // The first table's secret under the second table's id
+        var forged = key.Replace(first.ToString("N"), second.ToString("N"));
+
+        Assert.IsNull(await keys.ValidateAsync(forged));
+    }
+
+    [TestMethod]
+    public async Task CreateKeyAsync_Again_ReplacesOldKey()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+        var old = await keys.CreateKeyAsync(tableId);
+
+        var current = await keys.CreateKeyAsync(tableId);
+
+        Assert.IsNull(await keys.ValidateAsync(old));
+        Assert.AreEqual(tableId, await keys.ValidateAsync(current));
+    }
+
+    [TestMethod]
+    public async Task RevokeKeyAsync_IssuedKey_KeyRefused()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+        var key = await keys.CreateKeyAsync(tableId);
+
+        await keys.RevokeKeyAsync(tableId);
+
+        Assert.IsNull(await keys.ValidateAsync(key));
+        Assert.IsNull(await keys.GetKeyCreatedAtAsync(tableId));
+    }
+
+    [TestMethod]
+    public async Task ValidateAsync_TableEnded_ReturnsNull()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync(TableStatus.Ended);
+
+        Assert.IsNull(await keys.ValidateAsync(await keys.CreateKeyAsync(tableId)));
+    }
+
+    [TestMethod]
+    public async Task TableEditSave_AfterKeyIssued_KeepsKey()
+    {
+        InitServices(seedData: false);
+        var keys = Services!.GetRequiredService<TableAgentKeyService>();
+        var tableId = await AddTableAsync();
+        var key = await keys.CreateKeyAsync(tableId);
+
+        // The GM page saves the table through TableEdit, which doesn't carry the key
+        var portal = Services!.GetRequiredService<IDataPortal<TableEdit>>();
+        var table = await portal.FetchAsync(tableId);
+        table.Theme = GameSettings.SciFi;
+        _ = await portal.UpdateAsync(table);
+
+        Assert.AreEqual(tableId, await keys.ValidateAsync(key));
+    }
+
+    #endregion
+
+    #region View
+
+    [TestMethod]
+    public async Task GetTableStateAsync_NpcsAndPlayers_SplitsThem()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var pcId = await AddCharacterAsync(tableId, "Hero", isNpc: false);
+
+        var state = await Services!.GetRequiredService<NpcAgentView>().GetTableStateAsync(tableId);
+
+        Assert.AreEqual("Ambush", state.Name);
+        Assert.AreEqual(npcId, state.Npcs.Single().Id);
+        Assert.AreEqual("Bandit", state.Npcs.Single().Name);
+        Assert.AreEqual(pcId, state.PlayerCharacters.Single().Id);
+        Assert.AreEqual(0, state.PendingAttacksOnNpcs);
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_Npc_ReturnsSheet()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+
+        var npc = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(tableId, npcId);
+
+        Assert.AreEqual("Bandit", npc.Summary.Name);
+        Assert.IsTrue(npc.Attributes.Any(a => a.Name == "STR"));
+        Assert.IsTrue(npc.Skills.Count > 0);
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_PlayerCharacter_Refused()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var pcId = await AddCharacterAsync(tableId, "Hero", isNpc: false);
+        var view = Services!.GetRequiredService<NpcAgentView>();
+
+        await Assert.ThrowsExactlyAsync<AgentAccessException>(() => view.GetNpcAsync(tableId, pcId));
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_NpcAtAnotherTable_Refused()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var otherTable = await AddTableAsync();
+        var npcId = await AddCharacterAsync(otherTable, "Bandit", isNpc: true);
+        var view = Services!.GetRequiredService<NpcAgentView>();
+
+        await Assert.ThrowsExactlyAsync<AgentAccessException>(() => view.GetNpcAsync(tableId, npcId));
+    }
+
+    [TestMethod]
+    public async Task GetPendingAttacksAsync_PlayerAttacksNpc_ListsIt()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var pcId = await AddCharacterAsync(tableId, "Hero", isNpc: false);
+        var targeting = Services!.GetRequiredService<ITargetingInteractionManager>();
+
+        var (interaction, _) = await targeting.StartInteractionAsync(tableId, pcId, "Hero", npcId, "Bandit",
+            new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack, WeaponName = "Longsword" });
+
+        var view = Services!.GetRequiredService<NpcAgentView>();
+        var attack = (await view.GetPendingAttacksAsync(tableId)).Single();
+        Assert.AreEqual(interaction.InteractionId, attack.InteractionId);
+        Assert.AreEqual("Hero", attack.AttackerName);
+        Assert.AreEqual("Longsword", attack.WeaponName);
+        Assert.AreEqual(1, (await view.GetTableStateAsync(tableId)).PendingAttacksOnNpcs);
+
+        await targeting.CancelAsync(interaction.InteractionId);
+        Assert.AreEqual(0, (await view.GetPendingAttacksAsync(tableId)).Count);
+    }
+
+    #endregion
+}

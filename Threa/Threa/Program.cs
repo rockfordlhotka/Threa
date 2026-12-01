@@ -13,6 +13,7 @@ using Threa.Components;
 using Threa.Dal;
 using Threa.Services;
 using Threa.Client.Services;
+using Threa.Mcp;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,8 +26,14 @@ builder.Services.AddRazorComponents()
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-  .AddCookie();
-builder.Services.AddAuthorization();
+  .AddCookie()
+  // AI agents running a table's NPCs authenticate to /mcp with the table's agent key
+  .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, AgentKeyAuthenticationHandler>(
+      AgentKeyAuthenticationHandler.SchemeName, null);
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy(AgentKeyAuthenticationHandler.PolicyName, policy => policy
+        .AddAuthenticationSchemes(AgentKeyAuthenticationHandler.SchemeName)
+        .RequireClaim(AgentKeyAuthenticationHandler.TableIdClaim)));
 builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddTransient<RenderModeProvider>();
@@ -51,6 +58,22 @@ builder.Services.AddScoped<ContextMenuService>();
 
 // NPC auto-naming service (session-scoped)
 builder.Services.AddScoped<NpcAutoNamingService>();
+
+// MCP endpoint for AI agents running a table's NPCs (design/NPC_AGENT_MCP.md).
+// Stateless streamable HTTP: it runs in this process because combat (targeting, messaging)
+// lives in in-memory singletons here.
+builder.Services
+    .AddMcpServer(options =>
+    {
+        options.ServerInfo = new() { Name = "threa", Version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0" };
+        options.ServerInstructions =
+            "Threa is a tabletop RPG assistant. Your agent key belongs to one game table, and you run " +
+            "that table's NPCs for its game master. Start with get_table_state, then get_npc for the " +
+            "NPCs you control. The tools are read-only for now; acting for NPCs (with the GM's " +
+            "approval) comes later.";
+    })
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithTools<NpcAgentTools>();
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();
@@ -109,6 +132,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHealthChecks("/health");
+app.MapMcp("/mcp").RequireAuthorization(AgentKeyAuthenticationHandler.PolicyName);
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

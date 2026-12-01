@@ -45,6 +45,17 @@ public class GameTable
     /// </summary>
     public string? DefaultCalendarId { get; set; }
 
+    /// <summary>
+    /// SHA-256 hash (hex) of the table's agent key, which lets an AI agent run the table's NPCs
+    /// over MCP. Null when no key is issued. The key itself is shown to the GM once and never stored.
+    /// </summary>
+    public string? AgentKeyHash { get; set; }
+
+    /// <summary>
+    /// When the current agent key was issued.
+    /// </summary>
+    public DateTime? AgentKeyCreatedAt { get; set; }
+
     // Connected characters (managed separately for efficiency)
     public List<TableCharacter> Characters { get; set; } = [];
 
