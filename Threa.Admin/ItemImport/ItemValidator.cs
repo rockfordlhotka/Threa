@@ -72,9 +72,10 @@ public static class ItemValidator
             int row = i + 2;
             var item = items[i];
 
-            // Skill is required for weapons
-            if (string.IsNullOrWhiteSpace(item.RelatedSkill))
-                errors.Add(new ItemValidationError(row, "Skill", "Weapon skill is required"));
+            // Skill and EquipmentSlot are not checked here: the item editor saves weapons
+            // with no skill (e.g. implant gear like grav-skates) and in any slot (Kick uses
+            // Legs, implant weapons use implant slots), and an exported file must re-import.
+            // The CSV reader already rejects slot names that aren't EquipmentSlot values.
 
             // DamageClass validation
             if (item.DamageClass < 1 || item.DamageClass > 6)
@@ -91,14 +92,6 @@ public static class ItemValidator
                 if (!Enum.IsDefined(item.WeaponType))
                     errors.Add(new ItemValidationError(row, "WeaponType",
                         $"Invalid weapon type '{item.WeaponType}'. Valid values: {string.Join(", ", ValidWeaponTypes)}"));
-            }
-
-            // EquipmentSlot validation
-            if (item.EquipmentSlot != EquipmentSlot.None && item.EquipmentSlot != EquipmentSlot.MainHand &&
-                item.EquipmentSlot != EquipmentSlot.OffHand && item.EquipmentSlot != EquipmentSlot.TwoHand)
-            {
-                errors.Add(new ItemValidationError(row, "EquipmentSlot",
-                    $"Weapon equipment slot should be MainHand, OffHand, or TwoHand, got '{item.EquipmentSlot}'"));
             }
         }
 

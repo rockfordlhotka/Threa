@@ -71,7 +71,17 @@ public class JoinRequestProcessor : CommandBase<JoinRequestProcessor>
             }
 
             // 3. Get character name for response
-            var character = await characterDal.GetCharacterAsync(request.CharacterId);
+            // GetCharacterAsync throws NotFoundException for a deleted character; treat
+            // that as null so the request can still be approved (rejected) or denied.
+            Character? character;
+            try
+            {
+                character = await characterDal.GetCharacterAsync(request.CharacterId);
+            }
+            catch (NotFoundException)
+            {
+                character = null;
+            }
             LoadProperty(CharacterNameProperty, character?.Name);
 
             // Ensure publisher is connected for notifications

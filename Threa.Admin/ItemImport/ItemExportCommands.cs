@@ -191,8 +191,8 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
 
         // Melee Weapons
         AnsiConsole.MarkupLine("[bold]weapons.csv/tsv (Melee Weapons)[/]");
-        AnsiConsole.MarkupLine("  [grey]Required:[/] Name (unique), Skill, DamageClass (1-6), DamageType");
-        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight (>=0), Volume, Value (>=0), Rarity, WeaponType, SVModifier, AVModifier, EquipmentSlot, MinSkillLevel");
+        AnsiConsole.MarkupLine("  [grey]Required:[/] Name (unique), DamageClass (1-6), DamageType");
+        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight (>=0), Volume, Value (>=0), Rarity, WeaponType, Skill, SVModifier, AVModifier, EquipmentSlot (default MainHand; any slot, including implant slots), MinSkillLevel");
         AnsiConsole.MarkupLine("  [grey]DamageType values:[/] Bashing, Cutting, Piercing, Projectile, Energy");
         AnsiConsole.MarkupLine("  [grey]WeaponType values:[/] None, Sword, Axe, Mace, Spear, Dagger, Staff, Unarmed, Bow, Crossbow, Thrown, Pistol, Rifle, Shotgun, SMG, Wand");
         AnsiConsole.WriteLine();

@@ -285,11 +285,12 @@ public class TableDal : ITableDal
     {
         try
         {
-            var sql = "INSERT INTO TableCharacters (TableId, CharacterId, Json) VALUES (@TableId, @CharacterId, @Json)";
+            var sql = "INSERT INTO TableCharacters (TableId, CharacterId, PlayerId, Json) VALUES (@TableId, @CharacterId, @PlayerId, @Json)";
             using var command = Connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@TableId", tableCharacter.TableId.ToString());
             command.Parameters.AddWithValue("@CharacterId", tableCharacter.CharacterId);
+            command.Parameters.AddWithValue("@PlayerId", tableCharacter.PlayerId);
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(tableCharacter));
             await command.ExecuteNonQueryAsync();
             return tableCharacter;
@@ -304,11 +305,12 @@ public class TableDal : ITableDal
     {
         try
         {
-            var sql = "UPDATE TableCharacters SET Json = @Json WHERE TableId = @TableId AND CharacterId = @CharacterId";
+            var sql = "UPDATE TableCharacters SET PlayerId = @PlayerId, Json = @Json WHERE TableId = @TableId AND CharacterId = @CharacterId";
             using var command = Connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@TableId", tableCharacter.TableId.ToString());
             command.Parameters.AddWithValue("@CharacterId", tableCharacter.CharacterId);
+            command.Parameters.AddWithValue("@PlayerId", tableCharacter.PlayerId);
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(tableCharacter));
             await command.ExecuteNonQueryAsync();
         }
@@ -344,7 +346,9 @@ public class TableDal : ITableDal
                 SELECT tc.Json, c.Json as CharJson, p.Json as PlayerJson
                 FROM TableCharacters tc
                 LEFT JOIN Characters c ON tc.CharacterId = c.Id
-                LEFT JOIN Players p ON tc.PlayerId = p.Id
+                -- The character's owner; the TableCharacters.PlayerId column was never
+                -- written by older versions, so existing rows hold 0 there
+                LEFT JOIN Players p ON c.PlayerId = p.Id
                 WHERE tc.TableId = @TableId";
             using var command = Connection.CreateCommand();
             command.CommandText = sql;
@@ -379,7 +383,8 @@ public class TableDal : ITableDal
                         try
                         {
                             using var doc = System.Text.Json.JsonDocument.Parse(playerJson);
-                            if (doc.RootElement.TryGetProperty("DisplayName", out var nameProp))
+                            // Player's display name is stored as "Name" (Player DTO)
+                            if (doc.RootElement.TryGetProperty("Name", out var nameProp))
                             {
                                 obj.PlayerName = nameProp.GetString();
                             }
