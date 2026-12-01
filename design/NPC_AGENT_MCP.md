@@ -11,7 +11,7 @@ The game master stays in charge: agents read the table freely, but every action 
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
 | Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI |
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
-| Turn order | The round's **phase 0 / phase 1** cycle ("buying back time"), see [Round Phases](TIME_SYSTEM.md#round-phases). An NPC's buy-back in phase 0 is a proposal like any other action |
+| Turn order | The round's phase cycle ("buying back time"), see [Round Phases](TIME_SYSTEM.md#round-phases): in phase 0 everyone declares at once how many phases they buy back (n × (1 AP + 1 FAT)), then the action phases run from the biggest buy-back down. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
 
 ## Endpoint
@@ -66,12 +66,18 @@ with no new tools.
 
 ### 3. Round phases on the table
 
-The app has no live turn order today. Agents need to know where the round is, so the table tracks
-the phase cycle from [Round Phases](TIME_SYSTEM.md#round-phases): phase 0 (declare buy-backs),
-phase 1 (buyers act), then everyone else, repeated until nobody acts. The GM moves it along
-(`TableTimeService`, with GM page controls), and players see the current phase. How much the app
-enforces (for example charging the 1 AP + 1 FAT buy-back and blocking actions out of phase) is to be
-decided with the GM.
+The app has no live turn order today. Agents need to know where the round is, and players
+announce buy-backs at the table but would like it in the UI too. So the table tracks the phase
+cycle from [Round Phases](TIME_SYSTEM.md#round-phases):
+
+- **Phase 0:** the GM opens declarations. Players declare on the Play page how many phases they
+  buy back (0..what their AP/FAT allows, keeping enough for the action); the GM can enter them for
+  players who announce out loud, and for NPCs. Declarations stay hidden until the GM closes phase 0,
+  since they're made all at once. Closing charges n × (1 AP + 1 FAT) and builds the action phases.
+- **Action phases:** the GM and players see who acts in the current phase; the GM advances phase
+  by phase, then starts the next cycle or ends the round (`TableTimeService` round advance).
+- Replaces the old test-only `InitiativeCalculator` / `RoundManager`.
+- To decide in that PR: whether acting outside your phase is blocked or just flagged to the GM.
 
 ### 4. GM approval queue, `attack` and `defend`
 
@@ -82,7 +88,7 @@ decided with the GM.
   and `CombatService`, and the task completes with the resolution (or with the GM's rejection).
 - Choices the agent left open (which weapon, which defense) are asked with **MRTR** outside a task,
   or `ElicitAsync` inside one. RockBot's `ResearchCallMode` shows how to tell the two apart in SDK 2.2.0.
-- `buy_back_time(npcId)`: an NPC's phase 0 declaration, also a proposal the GM approves.
+- `buy_back_time(npcId, phases)`: an NPC's phase 0 declaration, also a proposal the GM approves.
 - Server setup: `WithTasks(new InMemoryMcpTaskStore { ... }, t => t.ExecutionModeSelector = ...)`, as RockBot's ResearchAgent does.
 
 ### 5. Waiting for the NPCs' turn
@@ -93,5 +99,4 @@ decided with the GM.
 
 ## Open questions
 
-- Stage 3: how much of the phase cycle the app enforces, and whether players declare buy-backs in
-  the app or out loud at the table.
+- Stage 3: whether acting outside your phase is blocked or just flagged to the GM.
