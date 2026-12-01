@@ -89,6 +89,19 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         set => SetProperty(PhyModifierProperty, value);
     }
 
+    public static readonly PropertyInfo<int> SocModifierProperty = RegisterProperty<int>(nameof(SocModifier));
+    public int SocModifier
+    {
+        get => GetProperty(SocModifierProperty);
+        set => SetProperty(SocModifierProperty, value);
+    }
+
+    /// <summary>
+    /// Attribute names this object edits directly. Modifiers stored for any other
+    /// attribute are carried through a save unchanged.
+    /// </summary>
+    private static readonly string[] EditedAttributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC"];
+
     public bool CanBeDeleted => !Id.Equals("Human", StringComparison.OrdinalIgnoreCase);
 
     [Create]
@@ -107,6 +120,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             IttModifier = 0;
             WilModifier = 0;
             PhyModifier = 0;
+            SocModifier = 0;
         }
         BusinessRules.CheckRules();
         await Task.CompletedTask;
@@ -135,6 +149,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             IttModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "ITT")?.Modifier ?? 0;
             WilModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "WIL")?.Modifier ?? 0;
             PhyModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "PHY")?.Modifier ?? 0;
+            SocModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "SOC")?.Modifier ?? 0;
         }
         BusinessRules.CheckRules();
     }
@@ -152,6 +167,28 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         if (IttModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "ITT", Modifier = IttModifier });
         if (WilModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "WIL", Modifier = WilModifier });
         if (PhyModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "PHY", Modifier = PhyModifier });
+        if (SocModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "SOC", Modifier = SocModifier });
+
+        // Carry over modifiers for attributes this object does not edit, so a save
+        // never silently drops them.
+        if (!IsNew)
+        {
+            Species? existing = null;
+            try
+            {
+                existing = await dal.GetSpeciesAsync(Id);
+            }
+            catch (NotFoundException)
+            {
+                // Nothing stored under this id; nothing to carry over
+            }
+            if (existing != null)
+            {
+                modifiers.AddRange(existing.AttributeModifiers
+                    .Where(m => !EditedAttributes.Contains(m.AttributeName, StringComparer.OrdinalIgnoreCase))
+                    .Select(m => new SpeciesAttributeModifier { AttributeName = m.AttributeName, Modifier = m.Modifier }));
+            }
+        }
 
         var dto = new Species
         {
