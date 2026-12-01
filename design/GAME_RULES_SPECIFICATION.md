@@ -378,7 +378,7 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 - Buying back is worth it when acting first matters: getting a shot off before the target reaches cover, or moving out of reach before an attack lands. Holding is worth it to see what others do first.
 - Buying back time is not itself an action; the action it buys is.
-- Defending is a reaction, not an action on the timeline: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
+- Defending is a reaction, not an action on the timeline: a character defends when attacked, in whatever phase the attack comes (an active defense still costs 1 AP + 1 FAT, or 2 AP).
 
 #### Attack and Defense Resolution
 
@@ -397,7 +397,7 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 #### Melee Combat
 
-**Attacking**: Melee attacks cost **1 FAT** and use the weapon's associated skill.
+**Attacking**: A melee attack is an action with the standard cost, **1 AP + 1 FAT (or 2 AP)**, and uses the weapon's associated skill.
 
 - Attacker rolls: **Weapon Skill AS + 4dF+** = AV
 - If the defender is not surprised and has FAT > 0, they automatically defend
@@ -405,18 +405,18 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 **Defending**: The defender uses their Dodge (DEX) skill.
 
 - Defender rolls: **Dodge AS + 4dF+** = TV
-- Defending costs **1 FAT**
+- An active defense costs the standard action cost, **1 AP + 1 FAT (or 2 AP)**. A passive defense costs nothing (see [Defense Options](COMBAT_SYSTEM.md#defense-options))
 - If the attack succeeds (AV ≥ TV), armor and shields may still absorb damage
 
 **Parry Mode**: Characters can enter parry mode as an action.
 
 - While in parry mode, the character uses their primary weapon skill for defense instead of Dodge
-- Parry does NOT cost FAT per defense (unlike Dodge)
+- Entering parry mode is an action (1 AP + 1 FAT, or 2 AP); after that, each parry costs nothing (unlike Dodge)
 - Parry only works against melee attacks (not ranged)
 - Character must meet minimum skill level to use the equipped weapon
 - Parry mode ends when the character takes another action
 
-**Dual Wielding**: Attacking with both weapons costs **2 FAT** total.
+**Dual Wielding**: Attacking with both weapons costs **2 AP + 2 FAT (or 4 AP)** total.
 
 - Primary hand attacks normally: **Weapon Skill AS + 4dF+**
 - Off-hand attacks at penalty: **Weapon Skill AS - 2 + 4dF+**
