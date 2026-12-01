@@ -1,3 +1,5 @@
+using Csla;
+using GameMechanics.Effects;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -49,5 +51,60 @@ internal static class CharacterItemCopier
             copies.Add(await itemDal.AddItemAsync(copy));
         }
         return copies;
+    }
+
+    /// <summary>
+    /// Gives <paramref name="characterId"/> the item effects its copied items would have
+    /// given had the GM added them (and equipped the equipped ones) on that character:
+    /// possession effects for every item, while-equipped effects for equipped items.
+    /// </summary>
+    /// <remarks>
+    /// Item effects are stored on the character as effect records tied to the item
+    /// instance, and are created by the add/equip actions, not by the item rows. Copying
+    /// the rows alone leaves the new character without them. The rules for which effects
+    /// apply live in <see cref="ItemEffectService"/>, the same service
+    /// <see cref="Items.ItemManagementService"/> uses for add and equip.
+    /// The new character must not already carry effects for these items.
+    /// </remarks>
+    public static async Task ApplyItemEffectsAsync(
+        IDataPortal<CharacterEdit> characterPortal,
+        ItemEffectService effectService,
+        IItemTemplateDal templateDal,
+        int characterId,
+        IReadOnlyList<CharacterItem> items)
+    {
+        var templates = new Dictionary<int, ItemTemplate>();
+        foreach (var templateId in items.Select(i => i.ItemTemplateId).Distinct())
+        {
+            try
+            {
+                templates[templateId] = await templateDal.GetTemplateAsync(templateId);
+            }
+            catch (NotFoundException)
+            {
+                // An item whose template is gone has no effect definitions
+            }
+        }
+
+        // Same guard as the add/equip actions: only items with effect definitions matter.
+        // Skips loading and re-saving the character when nothing would change.
+        var withEffects = items
+            .Where(i => templates.TryGetValue(i.ItemTemplateId, out var t) && t.Effects.Count > 0)
+            .ToList();
+        if (withEffects.Count == 0)
+            return;
+
+        var character = await characterPortal.FetchAsync(characterId);
+        foreach (var item in withEffects)
+        {
+            var template = templates[item.ItemTemplateId];
+            if (item.IsEquipped)
+                await effectService.OnItemAcquiredAndEquippedAsync(character, item, template);
+            else
+                await effectService.OnItemPickedUpAsync(character, item, template);
+        }
+
+        if (character.IsDirty)
+            await characterPortal.UpdateAsync(character);
     }
 }

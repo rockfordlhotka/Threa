@@ -1,4 +1,5 @@
 using Csla;
+using GameMechanics.Effects;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -110,7 +111,10 @@ public class NpcSpawner : CommandBase<NpcSpawner>
     private async Task ExecuteAsync(
         [Inject] ICharacterDal characterDal,
         [Inject] ITableDal tableDal,
-        [Inject] ICharacterItemDal itemDal)
+        [Inject] ICharacterItemDal itemDal,
+        [Inject] IItemTemplateDal itemTemplateDal,
+        [Inject] IDataPortal<CharacterEdit> characterPortal,
+        [Inject] ItemEffectService itemEffectService)
     {
         try
         {
@@ -241,7 +245,13 @@ public class NpcSpawner : CommandBase<NpcSpawner>
             var saved = await characterDal.SaveCharacterAsync(npc);
 
             // Copy items (equipment and inventory) from the template
-            await CharacterItemCopier.CopyItemsAsync(itemDal, TemplateId, saved.Id);
+            var items = await CharacterItemCopier.CopyItemsAsync(itemDal, TemplateId, saved.Id);
+
+            // The NPC starts with no effects (the template's are not copied); give it the
+            // copied items' effects (worn armor, magic rings...) as the add/equip actions
+            // would, tied to its own item instances
+            await CharacterItemCopier.ApplyItemEffectsAsync(
+                characterPortal, itemEffectService, itemTemplateDal, saved.Id, items);
 
             // 8. Attach to table
             var tableChar = new TableCharacter

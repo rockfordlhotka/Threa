@@ -1,4 +1,5 @@
 using Csla;
+using GameMechanics.Effects;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -98,7 +99,12 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
     private void Create() { }
 
     [Execute]
-    private async Task ExecuteAsync([Inject] ICharacterDal characterDal, [Inject] ICharacterItemDal itemDal)
+    private async Task ExecuteAsync(
+        [Inject] ICharacterDal characterDal,
+        [Inject] ICharacterItemDal itemDal,
+        [Inject] IItemTemplateDal itemTemplateDal,
+        [Inject] IDataPortal<CharacterEdit> characterPortal,
+        [Inject] ItemEffectService itemEffectService)
     {
         try
         {
@@ -210,14 +216,20 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
             template.Items = new List<CharacterItem>();
 
             // 6. DO NOT copy effects - templates start clean
-            // (Wounds, buffs, debuffs are combat state, not template state)
+            // (Wounds, buffs, debuffs are combat state, not template state).
+            // Item effects are re-created for the copied items in step 9.
             template.Effects = new List<CharacterEffect>();
 
             // 7. Save template
             var saved = await characterDal.SaveCharacterAsync(template);
 
             // 8. Copy items (equipment persists to template)
-            await CharacterItemCopier.CopyItemsAsync(itemDal, SourceCharacterId, saved.Id);
+            var items = await CharacterItemCopier.CopyItemsAsync(itemDal, SourceCharacterId, saved.Id);
+
+            // 9. Apply the copied items' effects (worn armor, magic rings...) as the
+            // add/equip actions would, tied to the copied item instances
+            await CharacterItemCopier.ApplyItemEffectsAsync(
+                characterPortal, itemEffectService, itemTemplateDal, saved.Id, items);
 
             CreatedTemplateId = saved.Id;
             Success = true;
