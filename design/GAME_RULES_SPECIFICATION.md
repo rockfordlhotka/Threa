@@ -358,21 +358,28 @@ Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All
 
 #### Rounds and Timing
 
-A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. A character can pay to act ahead of everyone else by **buying back time**.
+A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P), the phase everyone acts in by default:
 
-A round runs as a series of cycles:
+`... P-2, P-1, P, P+1, P+2 ...`
 
-1. **Phase 0 (declare):** all characters declare at the same time how many phases of time they buy back, if any. Buying back **n phases costs n × (1 AP + 1 FAT)**, on top of the cost of the action they then take. A character can buy back as many phases as they have the AP and FAT to pay for, leaving enough to pay for the action itself. Declarations are made all at once: nobody raises in answer to someone else.
-2. **Action phases (phase 1, 2, ...):** characters act in order of how far they bought back, highest first. Everyone who bought back the most acts in phase 1, the next-highest group in phase 2, and so on; characters who bought back nothing act in the last phase. Each action costs its normal cost, and actions within the same phase happen simultaneously.
+Characters in the same phase act simultaneously. Earlier phases resolve before later ones.
 
-Example: Kara buys back 2 phases (2 AP + 2 FAT), Bram and the ogre buy back 1 each (1 AP + 1 FAT), and the goblins buy back none. Kara acts in phase 1; Bram and the ogre act together in phase 2; the goblins act together in phase 3. If nobody buys back, everyone acts together in phase 1.
+**Phase 0 (declare):** before the timeline starts, all characters declare at the same time whether they **buy back time**. Nobody raises in answer to someone else.
 
-Then a new cycle starts with another phase 0. The cycles repeat until nobody wants to act, or nobody has the AP to, and then the round ends (end-of-round processing, see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
+- **Buying back n phases** costs **n × (1 AP + 1 FAT)** and moves the character's first action to **P−n**. A character can buy back as far as they have the AP and FAT to pay for, leaving enough to pay for the action itself.
+- Everyone else's first action is at **P**.
 
-- Each character takes **at most one action per cycle**. A character may sit out a cycle and act in a later one while the round lasts.
-- Buying back time is worth it when acting first matters: an earlier phase resolves before the later ones, for example getting a shot off before the target reaches cover, or moving out of reach before an attack lands.
-- Buying back time is not itself an action: it doesn't count toward the multiple-action penalty.
-- Defending is a reaction, not an action in the cycle: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
+**Holding (free):** a character who didn't buy back may take their first action in P or **any later phase** they choose, at no extra cost. A character may also not act at all.
+
+**More actions (buying forward):** after their first action, a character can take more actions in the round, each in a **later phase** than their previous one. Each extra action costs **1 AP + 1 FAT on top of** the action's own cost, and every action after the first in a round takes the **−1 AS multiple-action penalty** (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
+
+The round ends when nobody wants to act in any later phase, or nobody has the AP to. Then end-of-round processing runs (see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
+
+Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. Bram buys back 1 (1 AP + 1 FAT) and attacks at P−1. The ogre attacks at P. The goblin holds and attacks at P+1, free. Kara then attacks again at P+1, simultaneously with the goblin: 1 AP + 1 FAT extra, plus the attack's cost, at −1 AS.
+
+- Buying back is worth it when acting first matters: getting a shot off before the target reaches cover, or moving out of reach before an attack lands. Holding is worth it to see what others do first.
+- Buying back time is not an action: it doesn't count toward the multiple-action penalty.
+- Defending is a reaction, not an action on the timeline: a character defends when attacked, in whatever phase the attack comes (an active defense still costs AP/FAT).
 
 #### Attack and Defense Resolution
 

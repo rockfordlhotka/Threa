@@ -19,16 +19,17 @@ Combat actions follow the universal action resolution framework defined in [ACTI
 
 ## Round Phases (No Initiative)
 
-Everything in a round happens **simultaneously**; there is no initiative order. To act ahead of
-everyone else, a character **buys back time**. The full rule is
-[Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing). In short, the round repeats
-this cycle until nobody acts:
+Everything in a round happens **simultaneously**; there is no initiative order. The round is a
+timeline of phases around the **primary phase** P, where everyone acts by default. The full rule is
+[Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing). In short:
 
-1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)** on top of their action
-2. **Action phases (1, 2, ...):** the biggest buyers act first, then the next, down to those who bought back nothing.
-   Actions in the same phase happen simultaneously, at normal cost
+| Timing | Cost on top of the action |
+|--------|---------------------------|
+| **Buy back n phases** (declared all at once in phase 0): first action at P−n | n × (1 AP + 1 FAT) |
+| **First action at P, or held to any later phase** | Free |
+| **Each further action** (buying forward), in a later phase than the previous one | 1 AP + 1 FAT, and −1 AS |
 
-Each character takes at most one action per cycle. Defenses are reactions, made whenever an attack comes.
+Characters in the same phase act simultaneously. Defenses are reactions, made whenever an attack comes.
 
 ### Passing and Delaying
 
@@ -644,39 +645,33 @@ See [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md) for full damage t
 
 **Round 1**:
 
-**Cycle 1**:
-
 1. **Phase 0**: Aldric wants to strike before the Goblin can, so he buys back 1 phase
    (1 AP + 1 FAT → Now 4 AP, FAT 11). The Goblin buys back none.
 
-2. **Phase 1, Aldric attacks**:
+2. **P−1, Aldric attacks**:
    - Cost: 1 AP + 1 FAT → Now 3 AP, FAT 10
    - Roll: 14 + 4dF+ (+2) = 16 AV
    - Goblin defends (passive, no AP): TV = 9 - 1 = 8
    - SV = 16 - 8 = 8 → Hit! Proceed to damage.
 
-3. **Phase 2, the Goblin attacks** (3 AP):
+3. **P, the Goblin attacks** (3 AP):
    - Cost: 1 AP + 1 FAT → Now 2 AP
    - Roll: 8 + 4dF+ (+1) = 9 AV
    - Aldric actively dodges (1 AP + 1 FAT → Now 2 AP, FAT 9)
    - Aldric rolls: 11 + 4dF+ (+2) = 13 TV
    - SV = 9 - 13 = -4 → Miss!
 
-**Cycle 2**:
-
-4. **Phase 0**: nobody buys back time.
-
-5. **Phase 1** (nobody bought back, so anyone acting acts now): **Aldric attacks again**; the Goblin holds its last 2 AP:
-   - Cost: 1 AP + 1 FAT → Now 1 AP, FAT 8
+4. **P+1, Aldric attacks again** (buying forward); the Goblin keeps its last 2 AP:
+   - Cost: 1 AP + 1 FAT extra for the further action, plus 1 AP + 1 FAT for the attack → Now 0 AP, FAT 7
    - Penalty: -1 AS for multiple action
    - Roll: 13 + 4dF+ (-1) = 12 AV
    - Goblin still passive: TV = 8
    - SV = 12 - 8 = 4 → Hit!
 
-**Cycle 3**: nobody acts, so the round ends.
+Nobody acts after P+1, so the round ends.
 
 **End of Round**:
-- Aldric: Recovers FAT/4 = 2 AP (now 3 AP), +1 FAT baseline
+- Aldric: Recovers FAT/4 = 1 AP (now 1 AP), +1 FAT baseline
 - Goblin: Recovers FAT/4 AP, +1 FAT baseline
 
 ---
@@ -760,9 +755,9 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 ### Combat Action Resolution Flow
 
 1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT) for n phases
-2. In each action phase (highest buy-back first, non-buyers last), each acting character declares action and target
+2. Run the timeline from the earliest phase (P−n) through P and later; in each phase, each acting character declares action and target
 3. Check AP/FAT availability
-4. Apply multiple action penalty if applicable
+4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT extra for a further action
 5. Apply any boosts
 6. Attacker rolls AV
 7. Defender chooses active or passive defense
@@ -771,7 +766,7 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 10. If hit, resolve defense sequence
 11. Apply damage
 12. Deduct AP/FAT costs
-13. When everyone in the phase has acted, go to the next phase; after the last phase, start a new cycle at phase 0; end the round when a cycle has no actions
+13. When everyone in the phase has acted, go to the next phase; end the round when nobody acts any further
 
 ### Required Tracking
 
