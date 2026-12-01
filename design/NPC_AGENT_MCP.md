@@ -79,22 +79,25 @@ The targeting UI and agents build an exchange's data with the same GameMechanics
 Stage 4's `attack` and `defend` tools build on these: an agent's weapon is a `FindMeleeWeapon` /
 `FindRangedWeapon` name, and a defense is a `DefenseChoices` checked with `Validate`.
 
-### 3. Round phases on the table
+### 3. Round phases on the table (done)
 
-The app has no live turn order today. Agents need to know where the round is, and players
-announce buy-backs at the table but would like it in the UI too. So the table tracks the round
-timeline from [Round Phases](TIME_SYSTEM.md#round-phases):
+The table tracks the round timeline from [The Round Timeline](TIME_SYSTEM.md#the-round-timeline),
+step by step as the GM runs it: call for buy-backs, play P−n ... P, call for buy-forwards before
+each later phase, end the round.
 
-- **Phase 0:** the GM opens declarations. Players declare on the Play page how many phases they
-  buy back (0..what their AP/FAT allows, keeping enough for the action); the GM can enter them for
-  players who announce out loud, and for NPCs. Declarations stay hidden until the GM closes phase 0,
-  since they're made all at once. Closing charges n × (1 AP + 1 FAT), each paid as 2 AP if the character chose to.
-- **The timeline:** the GM steps from the earliest bought-back phase through P and on. Everyone
-  sees the current phase and who bought back into it. In P and later, anyone may take their regular
-  action (holding is free); actions after the regular one are charged the 1 AP + 1 FAT (or 2 AP) buy-forward cost. The GM ends
-  the round when nobody acts further (`TableTimeService` round advance).
-- Replaces the old test-only `InitiativeCalculator` / `RoundManager`.
-- To decide in that PR: whether acting outside your phase is blocked or just flagged to the GM.
+- `RoundPhaseTracker` (singleton, in memory) holds each table's timeline; `RoundPhaseService`
+  checks declarations against what the character can pay, charges AP and FAT when a call closes,
+  and logs each step. `TableTimeService` starts a fresh timeline when combat starts or ends
+  and when a round advances.
+- The GM table's time controls show the timeline and the GM's next step, and let the GM declare
+  for any character (players who announce out loud, and NPCs). The Play page shows the current
+  phase, whether it's the character's, and the declaration form during a call.
+- Declarations are hidden from everyone, the GM included, until the call closes.
+- `get_table_state` includes the timeline (`Timeline`: stage, current and next phase, call
+  phase, which NPCs have declared, and the revealed schedule).
+- Acting outside your phase is **not blocked**: the GM runs the phases, and everyone can see
+  whose phase it is (Rocky, 2026-12-01: the GM advances the phases).
+- The old test-only `InitiativeCalculator`, `RoundManager` and `TimeManager` are gone.
 
 ### 4. GM approval queue, `attack` and `defend`
 
@@ -105,15 +108,11 @@ timeline from [Round Phases](TIME_SYSTEM.md#round-phases):
   and `CombatService`, and the task completes with the resolution (or with the GM's rejection).
 - Choices the agent left open (which weapon, which defense) are asked with **MRTR** outside a task,
   or `ElicitAsync` inside one. RockBot's `ResearchCallMode` shows how to tell the two apart in SDK 2.2.0.
-- `buy_back_time(npcId, phases)`: an NPC's phase 0 declaration, also a proposal the GM approves.
+- `buy_back_time(npcId, phases)` and `act_in_next_phase(npcId, held|extra)`: an NPC's declarations in a call, also proposals the GM approves (`RoundPhaseService.DeclareBuyBackAsync` / `DeclareBuyForwardAsync`).
 - Server setup: `WithTasks(new InMemoryMcpTaskStore { ... }, t => t.ExecutionModeSelector = ...)`, as RockBot's ResearchAgent does.
 
 ### 5. Waiting for the NPCs' turn
 
-- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a new phase 0
-  (declare buy-backs?), the NPCs' chance to act, a player attacking an NPC, or combat starting or ending.
+- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a call for
+  buy-backs or buy-forwards, a phase an NPC acts in (`RoundPhaseTracker.Changed`), a player attacking an NPC, or combat starting or ending.
 - A RockBot guide (skill) for running NPCs: read state, decide, propose, wait.
-
-## Open questions
-
-- Stage 3: whether acting outside your phase is blocked or just flagged to the GM.

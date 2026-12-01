@@ -63,6 +63,9 @@ public static class ServiceCollectionExtensions
         // GM time control (combat, rounds, clock) for the GM page and headless callers
         // (needs an ITimeEventPublisher and IActivityLogService, e.g. from AddInMemoryMessaging)
         services.AddScoped<TableTimeService>();
+        // Each table's round timeline (phase 0 buy-backs, phases, buy-forwards) lives in memory
+        services.AddSingleton<RoundPhaseTracker>();
+        services.AddScoped<RoundPhaseService>();
 
         // AI agents running a table's NPCs over MCP: the table's agent key and what the agent can read
         services.AddScoped<Agents.TableAgentKeyService>();

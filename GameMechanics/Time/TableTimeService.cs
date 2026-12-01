@@ -91,19 +91,22 @@ public class TableTimeService
     private readonly ITimeEventPublisher _publisher;
     private readonly IActivityLogService _activityLog;
     private readonly IGameTimeFormatService _timeFormat;
+    private readonly RoundPhaseTracker _roundPhases;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
         TimeAdvancementService timeAdvancement,
         ITimeEventPublisher publisher,
         IActivityLogService activityLog,
-        IGameTimeFormatService timeFormat)
+        IGameTimeFormatService timeFormat,
+        RoundPhaseTracker roundPhases)
     {
         _tablePortal = tablePortal;
         _timeAdvancement = timeAdvancement;
         _publisher = publisher;
         _activityLog = activityLog;
         _timeFormat = timeFormat;
+        _roundPhases = roundPhases;
     }
 
     /// <summary>Name the GM's actions are logged under.</summary>
@@ -126,6 +129,7 @@ public class TableTimeService
 
         table.EnterCombat();
         table = await _tablePortal.UpdateAsync(table);
+        _roundPhases.Reset(tableId);
 
         var log = Log(tableId, "Combat started!", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
@@ -152,6 +156,7 @@ public class TableTimeService
 
         table.ExitCombat();
         table = await _tablePortal.UpdateAsync(table);
+        _roundPhases.Reset(tableId);
 
         var log = Log(tableId, "Combat ended", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
@@ -188,6 +193,7 @@ public class TableTimeService
         long before = table.CurrentTimeSeconds;
         table.AdvanceRounds(count);
         table = await _tablePortal.UpdateAsync(table);
+        _roundPhases.Reset(tableId); // the next round starts a fresh timeline
 
         var log = new List<string>
         {

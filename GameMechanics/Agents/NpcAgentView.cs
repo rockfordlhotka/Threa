@@ -65,7 +65,26 @@ public sealed record AgentTableState(
     string GameTime,
     IReadOnlyList<AgentNpcSummary> Npcs,
     IReadOnlyList<AgentPlayerCharacter> PlayerCharacters,
-    int PendingAttacksOnNpcs);
+    int PendingAttacksOnNpcs,
+    AgentRoundTimeline? Timeline);
+
+/// <summary>A character acting in a phase: bought back, held regular action, or extra action.</summary>
+public sealed record AgentPhaseSlot(string Phase, int CharacterId, string Name, string Kind);
+
+/// <summary>
+/// Where the round is (design/TIME_SYSTEM.md, "The Round Timeline"). Stage is Start, BuyBackCall
+/// (phase 0: declare buy-backs), Timeline (the GM plays phases) or BuyForwardCall (declare whether
+/// you act in CallPhase). Phases are named around the primary phase: "P-2", "P", "P+1".
+/// Everyone may take their regular action in P, so P isn't in the schedule.
+/// </summary>
+public sealed record AgentRoundTimeline(
+    string Stage,
+    string Description,
+    string? CurrentPhase,
+    string? NextPhase,
+    string? CallPhase,
+    IReadOnlyList<int> NpcsDeclared,
+    IReadOnlyList<AgentPhaseSlot> Schedule);
 
 public sealed record AgentAttribute(string Name, int Value);
 
@@ -118,6 +137,7 @@ public class NpcAgentView
     private readonly ICharacterItemDal _itemDal;
     private readonly ITargetingInteractionManager _targeting;
     private readonly IGameTimeFormatService _timeFormat;
+    private readonly RoundPhaseTracker _roundPhases;
 
     public NpcAgentView(
         IDataPortal<TableEdit> tablePortal,
@@ -125,7 +145,8 @@ public class NpcAgentView
         IDataPortal<CharacterEdit> characterPortal,
         ICharacterItemDal itemDal,
         ITargetingInteractionManager targeting,
-        IGameTimeFormatService timeFormat)
+        IGameTimeFormatService timeFormat,
+        RoundPhaseTracker roundPhases)
     {
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -133,6 +154,7 @@ public class NpcAgentView
         _itemDal = itemDal;
         _targeting = targeting;
         _timeFormat = timeFormat;
+        _roundPhases = roundPhases;
     }
 
     /// <summary>The table, its clock, its NPCs and player characters.</summary>
@@ -154,7 +176,25 @@ public class NpcAgentView
             characters.Where(c => !c.IsNpc)
                 .Select(c => new AgentPlayerCharacter(c.CharacterId, c.CharacterName, c.Species, c.WoundCount))
                 .ToList(),
-            PendingAttacks(npcs).Count());
+            PendingAttacks(npcs).Count(),
+            table.IsInCombat ? Timeline(_roundPhases.Get(tableId, table.CurrentRound), characters) : null);
+    }
+
+    private static AgentRoundTimeline Timeline(RoundPhaseState state, TableCharacterList characters)
+    {
+        // ASCII minus for agents: "P-2"
+        static string? Phase(int? p) => p is { } v ? RoundPhaseState.FormatPhase(v).Replace('−', '-') : null;
+        string Name(int id) => characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName ?? $"#{id}";
+        var npcIds = characters.Where(c => c.IsNpc).Select(c => c.CharacterId).ToHashSet();
+
+        return new AgentRoundTimeline(
+            state.Stage.ToString(),
+            state.Describe().Replace('−', '-'),
+            Phase(state.CurrentPhase),
+            Phase(state.NextPhase),
+            Phase(state.CallPhase),
+            state.DeclaredCharacterIds.Where(npcIds.Contains).ToList(),
+            state.Schedule.Select(s => new AgentPhaseSlot(Phase(s.Phase)!, s.CharacterId, Name(s.CharacterId), s.Kind.ToString())).ToList());
     }
 
     /// <summary>

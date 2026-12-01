@@ -19,7 +19,9 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets the table you run NPCs for: its status, whether it is in combat, the round, " +
                  "the game time, every NPC (with FAT/VIT pools, AP, wounds and effects), the player " +
-                 "characters in brief (use observe_character for more) and how many attacks on NPCs are waiting.")]
+                 "characters in brief (use observe_character for more), how many attacks on NPCs are waiting, " +
+                 "and in combat the round timeline: the stage (Start, BuyBackCall, Timeline, BuyForwardCall), " +
+                 "the current and next phase around the primary phase P (\"P-2\", \"P\", \"P+1\") and who acts in which phase.")]
     public Task<AgentTableState> GetTableStateAsync() => view.GetTableStateAsync(TableId);
 
     [McpServerTool(Name = "get_npc", Title = "Get NPC",
