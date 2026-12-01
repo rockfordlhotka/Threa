@@ -11,7 +11,7 @@ The game master stays in charge: agents read the table freely, but every action 
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
 | Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI |
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
-| Turn order | The round's phase cycle ("buying back time"), see [Round Phases](TIME_SYSTEM.md#round-phases): in phase 0 everyone declares at once how many phases they buy back (n × (1 AP + 1 FAT)), then the action phases run from the biggest buy-back down. An NPC's buy-back is a proposal like any other action |
+| Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. In phase 0 everyone declares at once how far they buy back (n phases = n × (1 AP + 1 FAT), act at P−n); a first action can be held to any later phase for free; further actions go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
 
 ## Endpoint
@@ -67,15 +67,17 @@ with no new tools.
 ### 3. Round phases on the table
 
 The app has no live turn order today. Agents need to know where the round is, and players
-announce buy-backs at the table but would like it in the UI too. So the table tracks the phase
-cycle from [Round Phases](TIME_SYSTEM.md#round-phases):
+announce buy-backs at the table but would like it in the UI too. So the table tracks the round
+timeline from [Round Phases](TIME_SYSTEM.md#round-phases):
 
 - **Phase 0:** the GM opens declarations. Players declare on the Play page how many phases they
   buy back (0..what their AP/FAT allows, keeping enough for the action); the GM can enter them for
   players who announce out loud, and for NPCs. Declarations stay hidden until the GM closes phase 0,
-  since they're made all at once. Closing charges n × (1 AP + 1 FAT) and builds the action phases.
-- **Action phases:** the GM and players see who acts in the current phase; the GM advances phase
-  by phase, then starts the next cycle or ends the round (`TableTimeService` round advance).
+  since they're made all at once. Closing charges n × (1 AP + 1 FAT).
+- **The timeline:** the GM steps from the earliest bought-back phase through P and on. Everyone
+  sees the current phase and who bought back into it. In P and later, anyone may act (holding is
+  free); a character's further actions are charged the 1 AP + 1 FAT buy-forward cost. The GM ends
+  the round when nobody acts further (`TableTimeService` round advance).
 - Replaces the old test-only `InitiativeCalculator` / `RoundManager`.
 - To decide in that PR: whether acting outside your phase is blocked or just flagged to the GM.
 
