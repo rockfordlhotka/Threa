@@ -14,6 +14,7 @@
 @inject Radzen.DialogService DialogService
 @inject ItemEffectService ImplantEffectService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
+@inject ISkillDal SkillDal
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
@@ -608,7 +609,7 @@
         equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
 
         // Weapons the character can attack with (shared with NPC agents)
-        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, equippedItems);
+        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
         selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
@@ -714,6 +715,25 @@
             else if (skill.Name.Equals("Armor", StringComparison.OrdinalIgnoreCase))
             {
                 armorSkillAS = skill.AbilityScore;
+            }
+        }
+
+        // Skills the character hasn't learned count at level 0 (attribute - 5), as in targeted combat
+        var skillDefinitions = attackOptions.SkillDefinitions;
+        if (SkillLookup.Find(Character, CombatService.ArmorSkillName) == null)
+            armorSkillAS = SkillLookup.Resolve(Character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (hasShieldEquipped && !Character.Skills.Any(s => GetSkillCategory(s) == "Shield"))
+            shieldSkillAS = SkillLookup.Resolve(Character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (weaponSkillAS == 0)
+        {
+            // No learned skill for an equipped weapon: parry with the weapon's skill at level 0
+            var defense = DefenseOptions.For(Character,
+                equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
+                skillDefinitions);
+            if (defense.HasParryWeapon)
+            {
+                weaponSkillAS = defense.ParryAS;
+                weaponSkillName = defense.ParrySkillName ?? "";
             }
         }
 

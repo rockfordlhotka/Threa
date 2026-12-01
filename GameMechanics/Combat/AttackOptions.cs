@@ -20,13 +20,16 @@ public sealed class AttackOptions
     private static readonly string[] MedicalSkillNames = ["First-Aid", "First Aid", "Nursing", "Doctor", "Medicine"];
 
     private readonly CharacterEdit _character;
+    private readonly IReadOnlyList<Skill> _skillDefinitions;
 
-    private AttackOptions(CharacterEdit character, List<MeleeWeaponInfo> melee, List<RangedWeaponInfo> ranged)
+    private AttackOptions(CharacterEdit character, IReadOnlyList<Skill> skillDefinitions,
+        List<MeleeWeaponInfo> melee, List<RangedWeaponInfo> ranged)
     {
         _character = character;
+        _skillDefinitions = skillDefinitions;
         MeleeWeapons = melee;
         RangedWeapons = ranged;
-        Physicality = FindSkill(character, "Physicality");
+        Physicality = SkillLookup.Resolve(character, "Physicality", skillDefinitions);
         MedicalSkill = character.Skills.FirstOrDefault(s =>
             MedicalSkillNames.Any(n => s.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
     }
@@ -48,9 +51,15 @@ public sealed class AttackOptions
     public MeleeWeaponInfo DefaultMeleeWeapon => MeleeWeapons[0];
 
     /// <summary>
+    /// The skill definitions the options were built with, for resolving other skills the
+    /// same way (see <see cref="SkillLookup.Resolve"/>).
+    /// </summary>
+    public IReadOnlyList<Skill> SkillDefinitions => _skillDefinitions;
+
+    /// <summary>
     /// The character's Physicality skill, for the melee damage-bonus check, or null.
     /// </summary>
-    public SkillEdit? Physicality { get; }
+    public ResolvedSkill? Physicality { get; }
 
     /// <summary>
     /// The character's medical skill (First-Aid, Nursing, Doctor, Medicine), or null.
@@ -68,6 +77,9 @@ public sealed class AttackOptions
     /// <param name="character">The attacker.</param>
     /// <param name="itemDal">Character items (equipped weapons, loaded magazines).</param>
     /// <param name="templateDal">Item templates (unarmed attacks, ammunition).</param>
+    /// <param name="skillDal">
+    /// Skill definitions, for weapon skills the character hasn't learned (used at level 0).
+    /// </param>
     /// <param name="equippedItems">
     /// The character's equipped items with templates, when the caller already has them.
     /// </param>
@@ -75,16 +87,18 @@ public sealed class AttackOptions
         CharacterEdit character,
         ICharacterItemDal itemDal,
         IItemTemplateDal templateDal,
+        ISkillDal skillDal,
         IEnumerable<CharacterItem>? equippedItems = null)
     {
         var equipped = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id))
             .Where(i => i.Template != null)
             .Select(i => new EquippedItemInfo(i, i.Template!))
             .ToList();
+        var skills = await skillDal.GetAllSkillsAsync();
 
-        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal);
-        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal);
-        return new AttackOptions(character, melee, ranged);
+        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills);
+        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills);
+        return new AttackOptions(character, skills, melee, ranged);
     }
 
     /// <summary>
@@ -142,7 +156,8 @@ public sealed class AttackOptions
     /// </summary>
     public TargetingAttackerData BuildRanged(RangedWeaponInfo weapon, AttackChoices? choices = null)
     {
-        var skill = FindSkill(_character, weapon.SkillName);
+        // Resolved now, since AS changes with FAT and effects
+        var skill = SkillLookup.Resolve(_character, weapon.SkillName, _skillDefinitions);
         var data = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack,
@@ -184,20 +199,9 @@ public sealed class AttackOptions
         AttackerCharacterId = _character.Id
     };
 
-    /// <summary>
-    /// The character's skill matching a weapon's related skill, by id then by name
-    /// (case-insensitive). Item templates name skills either way.
-    /// </summary>
-    public static SkillEdit? FindSkill(CharacterEdit character, string? idOrName)
-    {
-        if (string.IsNullOrWhiteSpace(idOrName))
-            return null;
-        return character.Skills.FirstOrDefault(s => s.Id.Equals(idOrName, StringComparison.OrdinalIgnoreCase))
-            ?? character.Skills.FirstOrDefault(s => s.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
-    }
-
     private static async Task<List<MeleeWeaponInfo>> GetMeleeWeaponsAsync(
-        CharacterEdit character, List<EquippedItemInfo> equipped, IItemTemplateDal templateDal)
+        CharacterEdit character, List<EquippedItemInfo> equipped, IItemTemplateDal templateDal,
+        IReadOnlyList<Skill> skills)
     {
         var result = new List<MeleeWeaponInfo>();
 
@@ -208,7 +212,7 @@ public sealed class AttackOptions
             if (profile != null && profile.HasDamage)
                 damageModifiers = profile.GetNonZeroTypes().ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
 
-            result.Add(CreateMelee(character, w.Template, isVirtual: false,
+            result.Add(CreateMelee(character, skills, w.Template, isVirtual: false,
                 damageType: !string.IsNullOrWhiteSpace(w.Template.DamageType)
                     ? w.Template.DamageType
                     : profile?.PrimaryDamageType.ToString() ?? "Bashing",
@@ -219,12 +223,12 @@ public sealed class AttackOptions
         var templates = await templateDal.GetAllTemplatesAsync();
         var unarmed = templates.Where(t => t.IsVirtual || (t.ItemType == ItemType.Weapon && t.WeaponType == WeaponType.Unarmed));
         foreach (var vw in WeaponSelector.GetAvailableUnarmedWeapons(unarmed, equipped))
-            result.Add(CreateMelee(character, vw, isVirtual: true, vw.DamageType ?? "Bludgeoning", null));
+            result.Add(CreateMelee(character, skills, vw, isVirtual: true, vw.DamageType ?? "Bludgeoning", null));
 
         // Always offer something to attack with
         if (result.Count == 0)
         {
-            var skill = FindSkill(character, "Hand-to-Hand");
+            var skill = SkillLookup.Resolve(character, "Hand-to-Hand", skills);
             result.Add(new MeleeWeaponInfo
             {
                 TemplateId = 0,
@@ -243,11 +247,12 @@ public sealed class AttackOptions
     }
 
     private static MeleeWeaponInfo CreateMelee(
-        CharacterEdit character, ItemTemplate template, bool isVirtual, string damageType,
-        Dictionary<string, int>? damageModifiers)
+        CharacterEdit character, IReadOnlyList<Skill> skills, ItemTemplate template, bool isVirtual,
+        string damageType, Dictionary<string, int>? damageModifiers)
     {
+        // The weapon's skill, or the skill at level 0 when the character hasn't learned it
         var relatedSkill = template.RelatedSkill ?? "";
-        var skill = FindSkill(character, relatedSkill);
+        var skill = SkillLookup.Resolve(character, relatedSkill, skills);
         return new MeleeWeaponInfo
         {
             TemplateId = template.Id,
@@ -267,7 +272,7 @@ public sealed class AttackOptions
 
     private static async Task<List<RangedWeaponInfo>> GetRangedWeaponsAsync(
         CharacterEdit character, List<EquippedItemInfo> equipped,
-        ICharacterItemDal itemDal, IItemTemplateDal templateDal)
+        ICharacterItemDal itemDal, IItemTemplateDal templateDal, IReadOnlyList<Skill> skills)
     {
         var result = new List<RangedWeaponInfo>();
         List<ItemTemplate>? ammoTemplates = null;
@@ -284,7 +289,7 @@ public sealed class AttackOptions
             var skillName = !string.IsNullOrWhiteSpace(rangedProps?.RangedSkill)
                 ? rangedProps.RangedSkill
                 : template.RelatedSkill ?? "";
-            var skill = FindSkill(character, skillName);
+            var skill = SkillLookup.Resolve(character, skillName, skills);
 
             // Special effect of the loaded magazine's ammo
             string? specialEffect = null;

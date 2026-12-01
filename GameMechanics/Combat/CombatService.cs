@@ -54,17 +54,20 @@ public class CombatService
     private readonly AttackEffectService _attackEffects;
     private readonly IItemTemplateDal _templateDal;
     private readonly ICharacterItemDal _itemDal;
+    private readonly ISkillDal _skillDal;
 
     public CombatService(
         IChildDataPortal<EffectRecord> effectPortal,
         AttackEffectService attackEffects,
         IItemTemplateDal templateDal,
-        ICharacterItemDal itemDal)
+        ICharacterItemDal itemDal,
+        ISkillDal skillDal)
     {
         _effectPortal = effectPortal;
         _attackEffects = attackEffects;
         _templateDal = templateDal;
         _itemDal = itemDal;
+        _skillDal = skillDal;
     }
 
     #region Action costs
@@ -149,16 +152,18 @@ public class CombatService
 
     /// <summary>
     /// Fills in the defender's equipment for damage resolution: the armor and shield they
-    /// have equipped, and their Armor and Shield skill AS. Call before the defender confirms,
-    /// so the resolution sees their current gear.
+    /// have equipped, and their Armor and Shield skill AS (at level 0, attribute - 5, when they
+    /// haven't learned the skill). Call before the defender confirms, so the resolution sees
+    /// their current gear.
     /// </summary>
     public async Task AttachDefenderEquipmentAsync(CharacterEdit defender, TargetingDefenderData data)
     {
         var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(defender.Id);
         data.Armor = DefenderEquipment.GetArmor(equipped);
         data.Shield = DefenderEquipment.GetShield(equipped);
-        data.ArmorAS = GetSkillAS(defender, ArmorSkillName);
-        data.ShieldAS = GetSkillAS(defender, ShieldSkillName);
+        var skills = await _skillDal.GetAllSkillsAsync();
+        data.ArmorAS = SkillLookup.Resolve(defender, ArmorSkillName, skills)?.AbilityScore ?? 0;
+        data.ShieldAS = SkillLookup.Resolve(defender, ShieldSkillName, skills)?.AbilityScore ?? 0;
     }
 
     /// <summary>Name of the skill used for the armor skill check.</summary>
@@ -166,9 +171,6 @@ public class CombatService
 
     /// <summary>Name of the skill used for shield blocks.</summary>
     public const string ShieldSkillName = "Shield";
-
-    private static int GetSkillAS(CharacterEdit character, string skillName) =>
-        character.Skills.FirstOrDefault(s => s.Name.Equals(skillName, StringComparison.OrdinalIgnoreCase))?.AbilityScore ?? 0;
 
     /// <summary>
     /// Applies a resolved hit to the defender: the damage goes into the pending FAT/VIT

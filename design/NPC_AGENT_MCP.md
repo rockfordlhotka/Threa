@@ -60,15 +60,15 @@ One PR each.
 The targeting UI and agents build an exchange's data with the same GameMechanics code
 (`GameMechanics/Combat`, tests in `CombatOptionsTests`):
 
-- `AttackOptions.ForCharacterAsync(character, itemDal, templateDal)`: the melee weapons (equipped,
+- `AttackOptions.ForCharacterAsync(character, itemDal, templateDal, skillDal)`: the melee weapons (equipped,
   then unarmed Punch/Kick, never empty), the ranged weapons with their loaded ammo, and the medical
-  skill. `BuildMelee(weapon?, choices?)`, `BuildRanged(weapon, choices?)`, `BuildMedical()` give the
+  skill. A weapon skill the character hasn't learned is used at level 0 (`SkillLookup.Resolve`). `BuildMelee(weapon?, choices?)`, `BuildRanged(weapon, choices?)`, `BuildMedical()` give the
   `TargetingAttackerData`; a melee attack uses the chosen weapon's own skill.
 - `AttackChoices` (movement, cost type, boosts, called shot, Physicality, range, fire mode) and
   `TargetingAttackerData.With(choices, meleeWeapon?)`, which the attacker panel also uses when the
   player changes weapon or options.
-- `DefenseOptions.For(character)` / `ForCharacterAsync(character, itemDal)`: Dodge AS, the parry
-  weapon (first melee weapon in hand: main hand, two-handed, off hand) and its skill, the shield and
+- `DefenseOptions.For(character)` / `ForCharacterAsync(character, itemDal, skillDal)`: Dodge AS, the parry
+  weapon (first melee weapon in hand: main hand, then off hand; shields don't parry) and its skill, at level 0 when unlearned, the shield and
   Shield AS, parry mode, AP/FAT. `GetAvailable(attackType)` lists the usable defenses (parry against
   melee only), `Validate(choices, attackType)` explains why a choice can't be used (unavailable,
   can't pay the cost and boosts), and `Build(DefenseChoices)` gives the `TargetingDefenderData`.

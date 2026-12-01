@@ -286,7 +286,7 @@ Combat actions use this framework with additional rules:
 | Melee Attack | Weapon skill | Defender's Dodge/Parry | Physicality damage bonus |
 | Ranged Attack | Weapon skill | Fixed (6/8/10/12 by range) + modifiers | Cooldowns, ammo |
 | Dodge | Dodge | Attacker's roll | Active defense |
-| Parry | Weapon/Shield | Attacker's roll | Must be in parry mode |
+| Parry | Weapon | Attacker's roll | Must be in parry mode |
 | Shield Block | Shield | Fixed TV 8 | Absorbs damage |
 
 See [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md) for complete combat rules.

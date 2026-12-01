@@ -29,18 +29,23 @@ public class CombatOptionsTests : TestBase
 
     private ICharacterItemDal ItemDal => Services!.GetRequiredService<ICharacterItemDal>();
     private IItemTemplateDal TemplateDal => Services!.GetRequiredService<IItemTemplateDal>();
+    private ISkillDal SkillDal => Services!.GetRequiredService<ISkillDal>();
 
     /// <summary>
-    /// A character with the standard skills plus Swords and Hand-to-Hand, 6 AP and 10 FAT.
+    /// A character with the standard skills plus Swords and Hand-to-Hand (unless
+    /// <paramref name="trained"/> is false), 6 AP and 10 FAT.
     /// </summary>
-    private async Task<CharacterEdit> CreateFighterAsync()
+    private async Task<CharacterEdit> CreateFighterAsync(bool trained = true)
     {
         var provider = InitServices();
         var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
         var skillList = provider.GetRequiredService<IDataPortal<Reference.SkillList>>();
         var skillPortal = provider.GetRequiredService<IChildDataPortal<SkillEdit>>();
-        await character.Skills.AddSkillAsync("Swords", skillList, skillPortal);
-        await character.Skills.AddSkillAsync("Hand-to-Hand", skillList, skillPortal);
+        if (trained)
+        {
+            await character.Skills.AddSkillAsync("Swords", skillList, skillPortal);
+            await character.Skills.AddSkillAsync("Hand-to-Hand", skillList, skillPortal);
+        }
         character.ActionPoints.Available = 6;
         character.Fatigue.Value = 10;
         return character;
@@ -75,7 +80,7 @@ public class CombatOptionsTests : TestBase
     private static IEnumerable<EquippedItemInfo> Info(params CharacterItem[] items) =>
         items.Select(i => new EquippedItemInfo(i, i.Template!));
 
-    private static int AS(CharacterEdit c, string skill) => AttackOptions.FindSkill(c, skill)!.AbilityScore;
+    private static int AS(CharacterEdit c, string skill) => SkillLookup.Find(c, skill)!.AbilityScore;
 
     #region Attack options
 
@@ -84,7 +89,7 @@ public class CombatOptionsTests : TestBase
     {
         var c = await CreateFighterAsync();
 
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal,
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
             [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
 
         CollectionAssert.AreEqual(new[] { "Longsword", "Punch", "Kick" }, options.MeleeWeapons.Select(w => w.Name).ToArray());
@@ -99,7 +104,7 @@ public class CombatOptionsTests : TestBase
     {
         var c = await CreateFighterAsync();
 
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, []);
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal, []);
 
         Assert.IsFalse(options.HasWeaponEquipped);
         Assert.IsTrue(options.MeleeWeapons.All(w => w.IsVirtual));
@@ -110,7 +115,7 @@ public class CombatOptionsTests : TestBase
     public async Task BuildMelee_DefaultWeapon_UsesTheWeaponsOwnSkillAndTemplate()
     {
         var c = await CreateFighterAsync();
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal,
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
             [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
 
         var data = options.BuildMelee();
@@ -132,7 +137,7 @@ public class CombatOptionsTests : TestBase
     public async Task BuildMelee_OtherWeaponAndChoices_SwapsSkillAndAppliesChoices()
     {
         var c = await CreateFighterAsync();
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal,
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
             [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
 
         var data = options.BuildMelee(options.FindMeleeWeapon("Kick"), new AttackChoices
@@ -162,7 +167,7 @@ public class CombatOptionsTests : TestBase
     {
         // TargetingAttackerPanel rebuilds the initial data with the weapon picked in its dropdown
         var c = await CreateFighterAsync();
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal,
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
             [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
         var initial = options.BuildMelee();
 
@@ -187,7 +192,7 @@ public class CombatOptionsTests : TestBase
         });
         var pistol = await EquippedAsync(PistolId, EquipmentSlot.MainHand,
             "{\"loadedAmmo\":7,\"loadedAmmoType\":\"9mm+P\"}");
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, [pistol]);
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal, [pistol]);
 
         var data = options.Build(TargetingActionType.RangedAttack);
 
@@ -204,10 +209,43 @@ public class CombatOptionsTests : TestBase
     }
 
     [TestMethod]
+    public async Task ForCharacterAsync_UnlearnedWeaponSkills_UseLevelZero()
+    {
+        // GAME_RULES_SPECIFICATION.md "Untrained Skills": AS = attribute + 0 - 5
+        var c = await CreateFighterAsync(trained: false);
+        int dexAS = SkillEdit.GetAttributeBase(c, "DEX") - 5;   // Swords is DEX
+        int strAS = SkillEdit.GetAttributeBase(c, "STR") - 5;   // Hand-to-Hand is STR
+
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
+            [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
+        var data = options.BuildMelee();
+
+        Assert.AreEqual(dexAS, options.DefaultMeleeWeapon.SkillAS);
+        Assert.AreEqual(strAS, options.FindMeleeWeapon("Punch")!.SkillAS);
+        Assert.AreEqual("swords", data.SkillId);
+        Assert.AreEqual("Swords", data.SkillName);
+        Assert.AreEqual(dexAS, data.SkillAS);
+    }
+
+    [TestMethod]
+    public async Task Resolve_LearnedSkill_IsLevelAboveUntrained()
+    {
+        var c = await CreateFighterAsync();
+        var definitions = await SkillDal.GetAllSkillsAsync();
+        var swords = SkillLookup.Find(c, "Swords")!;
+
+        var resolved = SkillLookup.Resolve(c, "Swords", definitions)!;
+
+        Assert.IsTrue(resolved.IsTrained);
+        Assert.AreEqual(SkillEdit.GetAttributeBase(c, "DEX") + swords.Level - 5, resolved.AbilityScore);
+        Assert.IsNull(SkillLookup.Resolve(c, "Basket Weaving", definitions), "Not learned and not defined");
+    }
+
+    [TestMethod]
     public async Task Build_RangedWithoutRangedWeapon_GivesEmptyAttack()
     {
         var c = await CreateFighterAsync();
-        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal,
+        var options = await AttackOptions.ForCharacterAsync(c, ItemDal, TemplateDal, SkillDal,
             [await EquippedAsync(LongswordId, EquipmentSlot.MainHand)]);
 
         var data = options.Build(TargetingActionType.RangedAttack);
@@ -238,15 +276,29 @@ public class CombatOptionsTests : TestBase
     }
 
     [TestMethod]
-    public async Task For_TwoHandedWeapon_CanParry()
+    public async Task For_OffHandWeapon_CanParry()
     {
-        // The UI used to look only at the main hand, so two-handed weapons parried at AS 0
+        // The UI used to look only at the main hand, so an off-hand weapon parried at AS 0
         var c = await CreateFighterAsync();
 
-        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.TwoHand)));
+        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.OffHand)));
 
         Assert.IsTrue(options.CanParry);
         Assert.AreEqual(AS(c, "Swords"), options.ParryAS);
+    }
+
+    [TestMethod]
+    public async Task For_UnlearnedSkills_ParryAndShieldAtLevelZero()
+    {
+        var c = await CreateFighterAsync(trained: false);
+        var definitions = (await SkillDal.GetAllSkillsAsync())
+            .Append(new Skill { Id = "shield", Name = "Shield", PrimaryAttribute = "STR" });
+
+        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.MainHand), Shield()), definitions);
+
+        Assert.AreEqual(SkillEdit.GetAttributeBase(c, "DEX") - 5, options.ParryAS);
+        Assert.AreEqual("Swords", options.ParrySkillName);
+        Assert.AreEqual(SkillEdit.GetAttributeBase(c, "STR") - 5, options.ShieldAS);
     }
 
     [TestMethod]

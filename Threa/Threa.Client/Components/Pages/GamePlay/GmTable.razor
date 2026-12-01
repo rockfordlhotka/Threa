@@ -41,6 +41,7 @@
 @inject ITargetingInteractionManager TargetingManager
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Threa.Dal.ICharacterItemDal CharacterItemDal
+@inject Threa.Dal.ISkillDal SkillDal
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
 
@@ -1772,6 +1773,7 @@ else
             targetedNpc = await characterPortal.FetchAsync(request.DefenderId);
             // The defense options read the NPC's weapon and shield
             targetedNpc.SetEquippedItems(await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(targetedNpc.Id));
+            skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
         }
         catch (Exception ex)
         {
@@ -1792,8 +1794,10 @@ else
 
     // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
     private DefenseOptions? GetNpcDefenseOptions() =>
-        targetedNpc == null ? null : DefenseOptions.For(targetedNpc);
+        targetedNpc == null ? null : DefenseOptions.For(targetedNpc, skillDefinitions: skillDefinitions);
 
+    // Skill definitions, so untrained skills count at level 0 in the defense options
+    private List<Threa.Dal.Dto.Skill>? skillDefinitions;
     private async Task UpdateNpcAttackerData(TargetingAttackerData data)
     {
         if (currentNpcTargetingInteraction == null) return;

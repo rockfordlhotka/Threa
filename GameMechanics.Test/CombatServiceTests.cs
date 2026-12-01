@@ -91,6 +91,26 @@ public class CombatServiceTests : TestBase
 
     #endregion
 
+    #region Defender equipment
+
+    [TestMethod]
+    public async Task AttachDefenderEquipmentAsync_UnlearnedArmorAndShield_UseLevelZero()
+    {
+        var (service, c) = Setup();
+        var skillDal = Services!.GetRequiredService<ISkillDal>();
+        await skillDal.SaveSkillAsync(new Skill { Id = "armor", Name = CombatService.ArmorSkillName, PrimaryAttribute = "END" });
+        await skillDal.SaveSkillAsync(new Skill { Id = "shield", Name = CombatService.ShieldSkillName, PrimaryAttribute = "STR" });
+        var data = new TargetingDefenderData();
+
+        await service.AttachDefenderEquipmentAsync(c, data);
+
+        // GAME_RULES_SPECIFICATION.md "Untrained Skills": AS = attribute + 0 - 5
+        Assert.AreEqual(SkillEdit.GetAttributeBase(c, "END") - 5, data.ArmorAS);
+        Assert.AreEqual(SkillEdit.GetAttributeBase(c, "STR") - 5, data.ShieldAS);
+    }
+
+    #endregion
+
     #region Applying a hit
 
     [TestMethod]

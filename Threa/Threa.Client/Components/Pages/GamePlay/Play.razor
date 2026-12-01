@@ -27,6 +27,7 @@
 @inject IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 @inject IJSRuntime JS
 @inject ICharacterItemDal CharacterItemDal
+@inject ISkillDal SkillDal
 @inject IItemTemplateDal ItemTemplateDal
 @inject IGameTimeFormatService TimeFormat
 @inject GameMechanics.Combat.CombatService CombatService
@@ -592,6 +593,7 @@ private async Task LoadEquippedItemsAsync()
     if (character == null) return;
     var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
     character.SetEquippedItems(equippedItems);
+    skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
 
     // Also load chip items (needs all items to find chips inside equipped Skillwires)
     var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
@@ -1747,8 +1749,10 @@ private async Task LoadTableCharactersAsync()
 
     // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
     private DefenseOptions? GetDefenderDefenseOptions() =>
-        character == null ? null : DefenseOptions.For(character);
+        character == null ? null : DefenseOptions.For(character, skillDefinitions: skillDefinitions);
 
+    // Skill definitions, so untrained skills count at level 0 in the defense options
+    private List<Threa.Dal.Dto.Skill>? skillDefinitions;
     /// <summary>
     /// Handles the targeting initiation callback from TabCombat.
     /// </summary>

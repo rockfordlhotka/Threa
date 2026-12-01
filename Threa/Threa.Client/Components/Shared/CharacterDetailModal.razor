@@ -19,6 +19,7 @@
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ITimeEventPublisher TimeEventPublisher
 @inject ICharacterItemDal CharacterItemDal
+@inject ISkillDal SkillDal
 @inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 @inject ITargetingInteractionManager TargetingManager
@@ -371,6 +372,7 @@
             {
                 var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
                 character.SetEquippedItems(equippedItems);
+                skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
                 var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
                 character.SetChipItems(allItems);
             }
@@ -529,8 +531,10 @@
 
     // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
     private DefenseOptions? GetDefenderDefenseOptions() =>
-        character == null ? null : DefenseOptions.For(character);
+        character == null ? null : DefenseOptions.For(character, skillDefinitions: skillDefinitions);
 
+    // Skill definitions, so untrained skills count at level 0 in the defense options
+    private List<Threa.Dal.Dto.Skill>? skillDefinitions;
     // ================================
     // Targeting Modal Callbacks
     // ================================

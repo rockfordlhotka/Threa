@@ -90,26 +90,35 @@ public sealed class DefenseOptions
     /// <param name="equippedItems">
     /// Equipped items with templates; defaults to <see cref="CharacterEdit.GetEquippedItems"/>.
     /// </param>
-    public static DefenseOptions For(CharacterEdit character, IEnumerable<EquippedItemInfo>? equippedItems = null)
+    /// <param name="skillDefinitions">
+    /// Skill definitions, so a skill the character hasn't learned (the parry weapon's,
+    /// Shield) is used at level 0 (AS = attribute - 5). Without them it counts as AS 0.
+    /// </param>
+    public static DefenseOptions For(
+        CharacterEdit character,
+        IEnumerable<EquippedItemInfo>? equippedItems = null,
+        IEnumerable<Skill>? skillDefinitions = null)
     {
         var equipped = (equippedItems ?? character.GetEquippedItems() ?? []).ToList();
+        var skills = skillDefinitions?.ToList();
 
-        // Parry with a melee weapon in hand: main hand first, then two-handed, off hand, implants
+        // Parry with a melee weapon in hand: main hand first (two-handed weapons are stored there), then off hand, implants.
+        // Shields don't parry; they block.
         var parryWeapon = WeaponSelector.GetMeleeWeapons(equipped)
             .OrderBy(i => ParrySlotOrder(i.Item.EquippedSlot))
             .FirstOrDefault();
-        var parrySkill = parryWeapon != null ? AttackOptions.FindSkill(character, parryWeapon.Template.RelatedSkill) : null;
+        var parrySkill = parryWeapon != null ? SkillLookup.Resolve(character, parryWeapon.Template.RelatedSkill, skills) : null;
         var shield = equipped.FirstOrDefault(i => i.Template.ItemType == ItemType.Shield);
 
         return new DefenseOptions
         {
-            DodgeAS = AttackOptions.FindSkill(character, "Dodge")?.AbilityScore ?? 0,
+            DodgeAS = SkillLookup.Resolve(character, "Dodge", skills)?.AbilityScore ?? 0,
             ParryWeaponName = parryWeapon == null ? null : parryWeapon.Item.CustomName ?? parryWeapon.Template.Name,
             ParrySkillName = parrySkill?.Name ?? parryWeapon?.Template.RelatedSkill,
             ParryAS = parrySkill?.AbilityScore ?? 0,
             IsInParryMode = CombatStanceBehavior.IsInParryMode(character),
             ShieldName = shield == null ? null : shield.Item.CustomName ?? shield.Template.Name,
-            ShieldAS = AttackOptions.FindSkill(character, CombatService.ShieldSkillName)?.AbilityScore ?? 0,
+            ShieldAS = SkillLookup.Resolve(character, CombatService.ShieldSkillName, skills)?.AbilityScore ?? 0,
             DamageClass = Math.Max(1, character.DamageClass),
             AvailableAP = character.ActionPoints.Available,
             AvailableFAT = character.Fatigue.Value,
@@ -118,12 +127,13 @@ public sealed class DefenseOptions
     }
 
     /// <summary>
-    /// Loads the character's equipped items and builds their defense options.
+    /// Loads the character's equipped items and the skill definitions and builds their defense options.
     /// </summary>
-    public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal)
+    public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal, ISkillDal skillDal)
     {
         var equipped = await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-        return For(character, equipped.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)));
+        var skills = await skillDal.GetAllSkillsAsync();
+        return For(character, equipped.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)), skills);
     }
 
     /// <summary>
@@ -202,9 +212,8 @@ public sealed class DefenseOptions
     private static int ParrySlotOrder(EquipmentSlot slot) => slot switch
     {
         EquipmentSlot.MainHand => 0,
-        EquipmentSlot.TwoHand => 1,
-        EquipmentSlot.OffHand => 2,
-        _ => 3
+        EquipmentSlot.OffHand => 1,
+        _ => 2
     };
 }
 

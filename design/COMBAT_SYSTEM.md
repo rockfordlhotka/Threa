@@ -131,17 +131,18 @@ TV = Dodge AS + 4dF+
 **Cost**: 1 AP + 1 FAT (or 2 AP) to enter parry mode
 
 While in parry mode:
-- Use primary weapon skill OR shield skill for defense instead of Dodge
+- Use the melee weapon's skill for defense instead of Dodge (a shield doesn't parry; it blocks, see Shield Block)
 - **Parry defenses do not cost additional AP/FAT** while in mode
 - Only works against melee attacks (not ranged)
-- Character must meet minimum skill level for the equipped weapon/shield
+- Character must meet minimum skill level for the equipped weapon
 - Parry mode ends when the character takes any non-parry action
 
 ```
 TV = Weapon Skill AS + 4dF+
-   or
-TV = Shield Skill AS + 4dF+
 ```
+
+A character who doesn't have the weapon's skill parries at level 0 (AS = attribute - 5, see
+"Untrained Skills" in GAME_RULES_SPECIFICATION.md).
 
 **Parry vs Dodge Trade-off**:
 | Aspect | Dodge | Parry |
@@ -150,7 +151,7 @@ TV = Shield Skill AS + 4dF+
 | Works against ranged | Yes | No |
 | Requires action to start | No | Yes (entering mode) |
 | Limits other actions | No | Yes (breaks mode) |
-| Can use weapon or shield | No | Yes |
+| Uses weapon skill | No | Yes |
 
 ### Active Defense: Shield Block
 
