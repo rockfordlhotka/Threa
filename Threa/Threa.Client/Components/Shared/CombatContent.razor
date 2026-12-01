@@ -1755,6 +1755,7 @@
         int weaponTemplateId = 0;
 
         string? ammoSpecialEffect = null;
+        int ammoDamageModifier = 0;
         Guid rangedWeaponItemId = Guid.Empty;
         bool supportsSingle = true;
         bool supportsBurst = false;
@@ -1772,6 +1773,7 @@
             currentAmmo = weapon.LoadedAmmo;
             weaponTemplateId = weapon.TemplateId;
             ammoSpecialEffect = weapon.LoadedAmmoSpecialEffect;
+            ammoDamageModifier = weapon.AmmoDamageModifier;
             rangedWeaponItemId = weapon.ItemId;
             supportsSingle = weapon.SupportsSingle;
             supportsBurst = weapon.SupportsBurst;
@@ -1825,6 +1827,7 @@
             WeaponTemplateId = weaponTemplateId,
             AttackerCharacterId = Character?.Id ?? 0,
             AmmoSpecialEffect = ammoSpecialEffect,
+            AmmoDamageModifier = ammoDamageModifier,
             AvailableWeapons = actionType == TargetingActionType.MeleeAttack ? new List<MeleeWeaponInfo>(meleeWeaponOptions) : null,
             WeaponItemId = rangedWeaponItemId,
             SupportsSingle = supportsSingle,

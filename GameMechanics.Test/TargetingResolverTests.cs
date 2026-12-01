@@ -127,4 +127,52 @@ public class TargetingResolverTests : TestBase
   }
 
   #endregion
+
+  #region Ranged ammo modifier
+
+  private static TargetingAttackerData RangedAttacker(int weaponSV, int ammoModifier, int damageClass = 1) => new()
+  {
+    ActionType = TargetingActionType.RangedAttack,
+    SkillAS = 10,
+    WeaponSVModifier = weaponSV,
+    AmmoDamageModifier = ammoModifier,
+    WeaponDamageClass = damageClass,
+    CurrentLoadedAmmo = 5
+  };
+
+  /// <summary>
+  /// Ammo damage modifier is an SV modifier (FirearmAttackResolver: sv = base + RV/2 + ammo),
+  /// not an addition to the weapon's damage class.
+  /// </summary>
+  [TestMethod]
+  [DataRow(0, 0, 2, DisplayName = "No modifiers: SV 2")]
+  [DataRow(1, 0, 3, DisplayName = "Weapon +1: SV 3")]
+  [DataRow(0, 2, 4, DisplayName = "Ammo +2: SV 4")]
+  [DataRow(1, 2, 5, DisplayName = "Weapon +1, ammo +2: SV 5")]
+  [DataRow(0, -1, 1, DisplayName = "Ammo -1: SV 1")]
+  public void ResolveRangedAttack_AmmoDamageModifier_AddsToSV(int weaponSV, int ammoModifier, int expectedEffectiveSV)
+  {
+    // Base TV 8 (no range), skill 10 + roll 0 = AV 10 -> SV 2
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0);
+
+    var result = TargetingResolver.ResolveRangedAttack(RangedAttacker(weaponSV, ammoModifier), new TargetingDefenderData(), dice);
+
+    var expected = CombatResultTables.GetDamage(expectedEffectiveSV);
+    Assert.IsTrue(result.IsHit);
+    Assert.AreEqual(1, result.DamageClass);
+    Assert.AreEqual(expected.FatigueDamage, result.FATDamage);
+    Assert.AreEqual(expected.VitalityDamage, result.VITDamage);
+  }
+
+  [TestMethod]
+  public void ResolveRangedAttack_AmmoDamageModifier_DoesNotChangeDamageClass()
+  {
+    var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0);
+
+    var result = TargetingResolver.ResolveRangedAttack(RangedAttacker(0, 3, damageClass: 2), new TargetingDefenderData(), dice);
+
+    Assert.AreEqual(2, result.DamageClass);
+  }
+
+  #endregion
 }

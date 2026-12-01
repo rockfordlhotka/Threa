@@ -255,11 +255,13 @@ public static class TargetingResolver
         // Calculate damage
         int fatDamage = 0;
         int vitDamage = 0;
-        int damageClass = attackerData.WeaponDamageClass + attackerData.AmmoDamageModifier;
+        int damageClass = attackerData.WeaponDamageClass;
+        // Ammo damage modifier is an SV modifier (as in FirearmAttackResolver), not a damage class change
+        int svModifier = attackerData.WeaponSVModifier + attackerData.AmmoDamageModifier;
 
         if (isHit)
         {
-            int effectiveSV = sv + attackerData.WeaponSVModifier;
+            int effectiveSV = sv + svModifier;
             var damage = CombatResultTables.GetDamage(effectiveSV);
             fatDamage = damage.FatigueDamage * (damageClass > 0 ? damageClass : 1);
             vitDamage = damage.VitalityDamage * (damageClass > 0 ? damageClass : 1);
@@ -281,10 +283,11 @@ public static class TargetingResolver
         if (isHit)
         {
             if (attackerData.WeaponSVModifier != 0)
-            {
-                int effectiveSVDisplay = sv + attackerData.WeaponSVModifier;
-                defenderDetails += $" + {attackerData.WeaponSVModifier} (weapon) = {effectiveSVDisplay}";
-            }
+                defenderDetails += $" + {attackerData.WeaponSVModifier} (weapon)";
+            if (attackerData.AmmoDamageModifier != 0)
+                defenderDetails += $" + {attackerData.AmmoDamageModifier} (ammo)";
+            if (attackerData.WeaponSVModifier != 0 || attackerData.AmmoDamageModifier != 0)
+                defenderDetails += $" = {sv + svModifier}";
             defenderDetails += $"\nHit Location: {hitLocation}\nDamage: {fatDamage} FAT, {vitDamage} VIT";
         }
 
