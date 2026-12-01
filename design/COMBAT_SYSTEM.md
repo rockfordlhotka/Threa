@@ -26,8 +26,8 @@ timeline of phases around the **primary phase** P, where everyone acts by defaul
 | Action | When | Cost on top of the action |
 |--------|------|---------------------------|
 | **Regular action** (every character) | P, or held to any later phase | None |
-| **Bought back** (declared all at once in phase 0) | P−n | n × (1 AP + 1 FAT) |
-| **Bought forward** (after the regular action) | A later phase than the previous action | 1 AP + 1 FAT |
+| **Bought back** (declared all at once in phase 0) | P−n | n × (1 AP + 1 FAT, or 2 AP) |
+| **Bought forward** (after the regular action) | A later phase than the previous action | 1 AP + 1 FAT (or 2 AP) |
 
 Every action after a character's first in the round takes −1 AS. Characters in the same phase act
 simultaneously. Defenses are reactions, made whenever an attack comes.
@@ -755,10 +755,10 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 
 ### Combat Action Resolution Flow
 
-1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT) for n phases
+1. Phase 0: collect everyone's buy-back declarations at once; charge n × (1 AP + 1 FAT, or 2 AP) for n phases
 2. Run the timeline from the earliest phase (P−n) through P and later; in each phase, each acting character declares action and target
 3. Check AP/FAT availability
-4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT extra for a bought-forward action (one after the regular action)
+4. Apply multiple action penalty if applicable; charge 1 AP + 1 FAT (or 2 AP) extra for a bought-forward action (one after the regular action)
 5. Apply any boosts
 6. Attacker rolls AV
 7. Defender chooses active or passive defense

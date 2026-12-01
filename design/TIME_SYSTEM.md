@@ -29,10 +29,10 @@ Everything in a round happens simultaneously; there is no initiative order. Each
 timeline of phases around the **primary phase** P (full rule:
 [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing)):
 
-1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)**, to get an extra action at P−n
+1. **Phase 0 (declare):** all at once, characters may buy back **n phases**, for **n × (1 AP + 1 FAT)** (or 2 AP each), to get an extra action at P−n
 2. **The timeline (... P−1, P, P+1 ...):** earlier phases resolve first; characters in the same phase act simultaneously.
    Every character has a regular action at P, or held to any later phase for free; more actions go in later phases
-   and cost 1 AP + 1 FAT extra. Every action after a character's first takes −1 AS
+   and cost 1 AP + 1 FAT (or 2 AP) extra. Every action after a character's first takes −1 AS
 
 When nobody wants to act any further (or nobody has AP left), **End of Round Processing** follows.
 

@@ -366,9 +366,11 @@ Characters in the same phase act simultaneously. Earlier phases resolve before l
 
 **Regular action:** every character gets one action at its normal cost in **P**, or in **any later phase** if they choose to hold it. Holding is free, and a character may also not act at all.
 
-**Buying back (an earlier action):** in **phase 0**, before the timeline starts, all characters declare at the same time whether they buy back time; nobody raises in answer to someone else. **Buying back n phases** costs **n × (1 AP + 1 FAT)** on top of the action, and gives the character an action at **P−n**. They still have their regular action at P (or later). A character can buy back as far as they have the AP and FAT to pay for.
+**Buying back (an earlier action):** in **phase 0**, before the timeline starts, all characters declare at the same time whether they buy back time; nobody raises in answer to someone else. **Buying back n phases** costs **n × (1 AP + 1 FAT)** on top of the action (each 1 AP + 1 FAT can be paid as 2 AP), and gives the character an action at **P−n**. They still have their regular action at P (or later). A character can buy back as far as they have the AP and FAT to pay for.
 
-**Buying forward (more actions):** after their regular action, a character can take more actions in the round, each in a **later phase** than their previous one. Each costs **1 AP + 1 FAT on top of** the action's own cost.
+**Buying forward (more actions):** after their regular action, a character can take more actions in the round, each in a **later phase** than their previous one. Each costs **1 AP + 1 FAT (or 2 AP) on top of** the action's own cost.
+
+**Paying with AP:** as with every action cost, any 1 AP + 1 FAT here can be paid as **2 AP** instead.
 
 **Multiple-action penalty:** every action after a character's first in the round takes **−1 AS**, however it was bought (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
 
