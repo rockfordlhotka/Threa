@@ -19,7 +19,7 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets the table you run NPCs for: its status, whether it is in combat, the round, " +
                  "the game time, every NPC (with FAT/VIT pools, AP, wounds and effects), the player " +
-                 "characters (names only) and how many attacks on NPCs are waiting.")]
+                 "characters in brief (use observe_character for more) and how many attacks on NPCs are waiting.")]
     public Task<AgentTableState> GetTableStateAsync() => view.GetTableStateAsync(TableId);
 
     [McpServerTool(Name = "get_npc", Title = "Get NPC",
@@ -32,6 +32,25 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
         try
         {
             return await view.GetNpcAsync(TableId, characterId);
+        }
+        catch (AgentAccessException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    [McpServerTool(Name = "observe_character", Title = "Observe a player character",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Gets what your NPCs can see of a player character: name, species, height, weight, " +
+                 "skin, hair, description, portrait URL (may be relative to the Threa site), visible " +
+                 "wounds and the gear they wear or hold. Not their sheet (attributes, skills, pools) " +
+                 "and not implants.")]
+    public async Task<AgentObservedCharacter> ObserveCharacterAsync(
+        [Description("The player character's id, from get_table_state.")] int characterId)
+    {
+        try
+        {
+            return await view.ObservePlayerCharacterAsync(TableId, characterId);
         }
         catch (AgentAccessException ex)
         {

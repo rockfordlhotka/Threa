@@ -9,9 +9,10 @@ The game master stays in charge: agents read the table freely, but every action 
 | Topic | Decision |
 |-------|----------|
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
-| Control | Agents **propose**; the GM approves or rejects each NPC action |
-| Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). Use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
-| Turn order | Undecided. There is no live initiative; the GM approval is the gate |
+| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI |
+| Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
+| Turn order | The round's **phase 0 / phase 1** cycle ("buying back time"), see [Round Phases](TIME_SYSTEM.md#round-phases). An NPC's buy-back in phase 0 is a proposal like any other action |
+| Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
 
 ## Endpoint
 
@@ -38,8 +39,9 @@ The game master stays in charge: agents read the table freely, but every action 
 - The table: status, combat, round, game time.
 - The table's NPCs in full: pools, AP, wounds, effects, and on request the whole sheet (attributes,
   skills with AS, equipped items, active effects).
-- Player characters: **names, species and wound count only**, roughly what the NPCs could see.
-  Their sheets stay private.
+- Player characters: in brief on the table state, and in full through `observe_character`: what can
+  be seen of them (appearance, visible wounds, worn or held gear). Their sheets (attributes,
+  skills, pools, notes) and implants stay private.
 - Attacks on NPCs that are still in progress.
 
 ## Stages
@@ -50,7 +52,8 @@ One PR each.
 
 - `TableAgentKeyService` and the GM page's **NPC Agent Access** card (create, replace, revoke, copy once).
 - `NpcAgentView` (GameMechanics): the read models.
-- Tools: `get_table_state`, `get_npc`, `get_pending_attacks`. Results are structured content with output schemas.
+- Tools: `get_table_state`, `get_npc`, `observe_character`, `get_pending_attacks`. Results are
+  structured content with output schemas.
 
 ### 2. Headless attack and defense options
 
@@ -61,7 +64,16 @@ each able to build `TargetingAttackerData`) and `DefenseOptions` (dodge, parry, 
 Razor components use them, so the UI and agents build identical data. This is a refactor plus tests,
 with no new tools.
 
-### 3. GM approval queue, `attack` and `defend`
+### 3. Round phases on the table
+
+The app has no live turn order today. Agents need to know where the round is, so the table tracks
+the phase cycle from [Round Phases](TIME_SYSTEM.md#round-phases): phase 0 (declare buy-backs),
+phase 1 (buyers act), then everyone else, repeated until nobody acts. The GM moves it along
+(`TableTimeService`, with GM page controls), and players see the current phase. How much the app
+enforces (for example charging the 1 AP + 1 FAT buy-back and blocking actions out of phase) is to be
+decided with the GM.
+
+### 4. GM approval queue, `attack` and `defend`
 
 - An in-memory approval queue (singleton) of proposed NPC actions. It shows on the GM table page,
   where the GM can approve or reject each one.
@@ -70,16 +82,16 @@ with no new tools.
   and `CombatService`, and the task completes with the resolution (or with the GM's rejection).
 - Choices the agent left open (which weapon, which defense) are asked with **MRTR** outside a task,
   or `ElicitAsync` inside one. RockBot's `ResearchCallMode` shows how to tell the two apart in SDK 2.2.0.
+- `buy_back_time(npcId)`: an NPC's phase 0 declaration, also a proposal the GM approves.
 - Server setup: `WithTasks(new InMemoryMcpTaskStore { ... }, t => t.ExecutionModeSelector = ...)`, as RockBot's ResearchAgent does.
 
-### 4. Waiting for the NPCs' turn
+### 5. Waiting for the NPCs' turn
 
-- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a player attacks
-  an NPC, a round advances, or combat starts or ends.
+- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a new phase 0
+  (declare buy-backs?), the NPCs' chance to act, a player attacking an NPC, or combat starting or ending.
 - A RockBot guide (skill) for running NPCs: read state, decide, propose, wait.
 
 ## Open questions
 
-- Initiative / turn order: does an agent act whenever it likes (GM-gated), or only on an NPC's turn?
-- Should agents see more of the player characters (for example a rough health band)?
-- Should the GM be able to edit a proposal before approving it (RockBot #879 style), or only approve/reject?
+- Stage 3: how much of the phase cycle the app enforces, and whether players declare buy-backs in
+  the app or out loud at the table.

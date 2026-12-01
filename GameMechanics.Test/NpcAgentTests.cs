@@ -248,6 +248,64 @@ public class NpcAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task ObservePlayerCharacterAsync_PlayerCharacter_AppearanceAndVisibleGearOnly()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var pcId = await AddCharacterAsync(tableId, "Hero", isNpc: false);
+
+        var dp = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var pc = await dp.FetchAsync(pcId);
+        pc.Height = "6'2\"";
+        pc.Weight = "190 lb";
+        pc.HairDescription = "Red, braided";
+        pc.SkinDescription = "Weathered";
+        pc.Description = "Green eyes, a scar across the chin";
+        pc.Notes = "Secretly the heir";
+        _ = await pc.SaveAsync();
+
+        var items = Services!.GetRequiredService<ICharacterItemDal>();
+        await items.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10, // Longsword
+            OwnerCharacterId = pcId,
+            IsEquipped = true,
+            EquippedSlot = EquipmentSlot.MainHand,
+            EquippedSlots = [EquipmentSlot.MainHand]
+        });
+        await items.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10,
+            CustomName = "Hidden implant",
+            OwnerCharacterId = pcId,
+            IsEquipped = true,
+            EquippedSlot = EquipmentSlot.ImplantNeural,
+            EquippedSlots = [EquipmentSlot.ImplantNeural]
+        });
+
+        var seen = await Services!.GetRequiredService<NpcAgentView>().ObservePlayerCharacterAsync(tableId, pcId);
+
+        Assert.AreEqual("Hero", seen.Name);
+        Assert.AreEqual("6'2\"", seen.Height);
+        Assert.AreEqual("190 lb", seen.Weight);
+        Assert.AreEqual("Red, braided", seen.Hair);
+        Assert.AreEqual("Weathered", seen.Skin);
+        Assert.AreEqual("Green eyes, a scar across the chin", seen.Description);
+        Assert.AreEqual(EquipmentSlot.MainHand.ToString(), seen.VisibleGear.Single().Slot, "Implants must not be visible");
+    }
+
+    [TestMethod]
+    public async Task ObservePlayerCharacterAsync_Npc_Refused()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var view = Services!.GetRequiredService<NpcAgentView>();
+
+        await Assert.ThrowsExactlyAsync<AgentAccessException>(() => view.ObservePlayerCharacterAsync(tableId, npcId));
+    }
+
+    [TestMethod]
     public async Task GetPendingAttacksAsync_PlayerAttacksNpc_ListsIt()
     {
         InitServices();

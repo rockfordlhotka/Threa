@@ -30,9 +30,29 @@ public sealed record AgentNpcSummary(
     string? Concentrating);
 
 /// <summary>
-/// A player character at the table: what the NPCs can see of them, without their sheet.
+/// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
+/// seen of them.
 /// </summary>
 public sealed record AgentPlayerCharacter(int Id, string Name, string Species, int WoundCount);
+
+/// <summary>
+/// What an NPC can learn about a player character by looking at them: appearance, visible wounds,
+/// and the gear they wear or hold. Nothing from their sheet (attributes, skills, pools, notes),
+/// and no implants.
+/// </summary>
+public sealed record AgentObservedCharacter(
+    int Id,
+    string Name,
+    string Species,
+    string? Height,
+    string? Weight,
+    string? Skin,
+    string? Hair,
+    string? Description,
+    string? ImageUrl,
+    int WoundCount,
+    string? Wounds,
+    IReadOnlyList<AgentItem> VisibleGear);
 
 /// <summary>The table, its clock and who is at it.</summary>
 public sealed record AgentTableState(
@@ -87,7 +107,7 @@ public sealed class AgentAccessException(string message) : Exception(message);
 
 /// <summary>
 /// What an AI agent running a table's NPCs can read: the table and its clock, the NPCs (in full),
-/// the player characters (names only, as the NPCs would see them), and attacks on the NPCs.
+/// the player characters (only what can be seen of them), and attacks on the NPCs.
 /// Everything is scoped to one table; the MCP endpoint gets the table from the agent key.
 /// </summary>
 public class NpcAgentView
@@ -156,13 +176,7 @@ public class NpcAgentView
                 .OrderBy(s => s.Category.ToString()).ThenBy(s => s.Name)
                 .Select(s => new AgentSkill(s.Id, s.Name, s.Level, s.AbilityScore, s.Category.ToString()))
                 .ToList(),
-            equipped
-                .Select(i => new AgentItem(
-                    i.CustomName ?? i.Template?.Name ?? "(unknown item)",
-                    i.EquippedSlot.ToString(),
-                    i.Template?.ItemType.ToString() ?? "",
-                    i.Template?.DamageType))
-                .ToList(),
+            equipped.Select(ToAgentItem).ToList(),
             npc.Effects
                 .Where(e => e.IsActive)
                 .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location)))
@@ -192,6 +206,48 @@ public class NpcAgentView
                 i.CreatedAt))
             .ToList();
     }
+
+    /// <summary>
+    /// What can be seen of a player character at the table: appearance, visible wounds, and the
+    /// gear in their equipment slots (implants excluded).
+    /// </summary>
+    /// <exception cref="AgentAccessException">The character isn't a player character at this table.</exception>
+    public async Task<AgentObservedCharacter> ObservePlayerCharacterAsync(Guid tableId, int characterId)
+    {
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        var info = characters.FirstOrDefault(c => c.CharacterId == characterId && !c.IsNpc)
+            ?? throw new AgentAccessException($"Character {characterId} is not a player character at this table.");
+
+        var pc = await _characterPortal.FetchAsync(characterId);
+        var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(characterId);
+
+        return new AgentObservedCharacter(
+            info.CharacterId,
+            pc.Name,
+            pc.Species,
+            NullIfBlank(pc.Height),
+            NullIfBlank(pc.Weight),
+            NullIfBlank(pc.SkinDescription),
+            NullIfBlank(pc.HairDescription),
+            NullIfBlank(pc.Description),
+            NullIfBlank(pc.ImageUrl),
+            info.WoundCount,
+            NullIfBlank(info.WoundSummary),
+            equipped
+                .Where(i => IsVisibleSlot(i.EquippedSlot))
+                .Select(ToAgentItem)
+                .ToList());
+    }
+
+    /// <summary>Worn or held: a body slot, not an implant (implant slots start at 100).</summary>
+    private static bool IsVisibleSlot(Threa.Dal.Dto.EquipmentSlot slot) =>
+        slot != Threa.Dal.Dto.EquipmentSlot.None && (int)slot < 100;
+
+    private static AgentItem ToAgentItem(Threa.Dal.Dto.CharacterItem i) => new(
+        i.CustomName ?? i.Template?.Name ?? "(unknown item)",
+        i.EquippedSlot.ToString(),
+        i.Template?.ItemType.ToString() ?? "",
+        i.Template?.DamageType);
 
     private async Task<TableCharacterInfo> GetNpcInfoAsync(Guid tableId, int characterId)
     {
