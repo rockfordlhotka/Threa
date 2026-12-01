@@ -220,6 +220,23 @@ When a time event is triggered:
 | **Travel** | Hour-by-hour | Highly summarized, key events only |
 | **Downtime** | Day/Week | Narrative summary, major events |
 
+### The Table Clock
+
+A table's game time is `StartTimeSeconds + CurrentRound × 3`. All GM time controls go through
+`TableTimeService` (`GameMechanics/Time/TableTimeService.cs`), which the GM page and headless
+callers share:
+
+- **Start combat** restarts the round counter at 1 **without moving the clock**.
+- **End combat** leaves the round counter and the clock where they are.
+- **Advance rounds** runs end-of-round processing on every character at the table, once per round.
+- **Advance time / set time** processes the time that passed in the largest unit that divides it
+  evenly (2 hours = 2 × EndOfHour, 90 minutes = 9 × EndOfTurn), otherwise in whole minutes;
+  under a minute, in whole rounds. Setting the clock back processes nothing.
+- Characters are processed from the clock as it was before the change, so afterwards each
+  character's own clock matches the table's.
+- Only an active table (not lobby, paused or ended) can start combat or advance; in the lobby,
+  setting the time sets the session's start time.
+
 ---
 
 ## Recovery Summary
