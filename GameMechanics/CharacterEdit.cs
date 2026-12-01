@@ -1081,6 +1081,9 @@ namespace GameMechanics
 
       // Capture the baseline skill levels for this new character
       CaptureOriginalSkillLevels();
+
+      // Nothing is stored yet, so the XP merge baseline is the initial bank
+      OriginalXPBanked = XPBanked;
     }
 
     private static readonly string[] mapIgnore =
@@ -1204,6 +1207,10 @@ namespace GameMechanics
       }
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
+
+      // The saved object keeps being edited by the UI; rebase the XP merge so the
+      // next save does not treat the initial XPBanked as a GM addition.
+      OriginalXPBanked = toSave.XPBanked;
     }
 
     [Update]
@@ -1242,6 +1249,12 @@ namespace GameMechanics
         skillPortal.UpdateChild(Skills, existing.Skills);
         walletPortal.UpdateChild(Wallet, existing.Wallet);
         await dal.SaveCharacterAsync(existing);
+
+        // The saved object keeps being edited by the UI (Save returns it), so rebase
+        // the XP merge on what was just written. Otherwise the next save re-applies
+        // this save's spending (or the GM delta) a second time.
+        XPBanked = existing.XPBanked;
+        OriginalXPBanked = existing.XPBanked;
       }
     }
 
