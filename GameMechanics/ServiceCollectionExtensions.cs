@@ -41,6 +41,9 @@ public static class ServiceCollectionExtensions
         // Register attack effect service for on-hit effect triggering
         services.AddScoped<AttackEffectService>();
 
+        // Targeted combat state changes (costs, hits, attacker aftermath)
+        services.AddScoped<Combat.CombatService>();
+
         // Register item management service
         services.AddScoped<ItemManagementService>();
 

@@ -22,6 +22,7 @@
 @inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 @inject ITargetingInteractionManager TargetingManager
+@inject GameMechanics.Combat.CombatService CombatService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 
 <div class="character-detail-modal">
@@ -168,7 +169,8 @@
                                ItemTemplateDal="ItemTemplateDal"
                                ActivityLog="ActivityLog"
                                OnCharacterChanged="SaveCharacterAsync"
-                               OnInitiateTargeting="HandleInitiateTargeting" />
+                               OnInitiateTargeting="HandleInitiateTargeting"
+                               @ref="combatContentRef" />
             }
             else if (activeTab == "Character Sheet")
             {
@@ -276,6 +278,7 @@
     private TargetingInteraction? currentTargetingInteraction;
     private bool showTargetingModal;
     private bool isTargetingAttacker;
+    private CombatContent? combatContentRef;
     private List<MeleeWeaponInfo>? targetingAttackerWeapons;
 
     protected override async Task OnInitializedAsync()
@@ -593,6 +596,13 @@
         if (currentTargetingInteraction == null) return;
         if (confirmed)
         {
+            // Deduct attack action costs when the attacker locks in
+            if (character != null)
+            {
+                CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
+                if (character is Csla.Core.ISavable savable)
+                    await savable.SaveAsync();
+            }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }
         else
@@ -606,6 +616,13 @@
         if (currentTargetingInteraction == null || currentTargetingInteraction.DefenderData == null) return;
         if (confirmed)
         {
+            // Deduct defense costs for an active defense when the defender locks in
+            if (character != null &&
+                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData) &&
+                character is Csla.Core.ISavable savable)
+            {
+                await savable.SaveAsync();
+            }
             await TargetingManager.ConfirmDefenderAsync(currentTargetingInteraction.InteractionId);
         }
         else
@@ -617,6 +634,22 @@
     private async Task CancelTargeting()
     {
         if (currentTargetingInteraction == null) return;
+
+        // Refund costs charged on confirm
+        if (isTargetingAttacker && currentTargetingInteraction.AttackerConfirmed && character != null)
+        {
+            CombatService.RefundAttackCost(character, currentTargetingInteraction.AttackerData);
+            if (character is Csla.Core.ISavable savable)
+                await savable.SaveAsync();
+        }
+        if (!isTargetingAttacker && currentTargetingInteraction.DefenderConfirmed &&
+            currentTargetingInteraction.DefenderData != null && character != null &&
+            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData) &&
+            character is Csla.Core.ISavable defenderSavable)
+        {
+            await defenderSavable.SaveAsync();
+        }
+
         await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
         showTargetingModal = false;
         currentTargetingInteraction = null;
@@ -662,26 +695,21 @@
         if (currentTargetingInteraction == null) return;
         await TargetingManager.AcceptDamageAsync(currentTargetingInteraction.InteractionId);
 
-        // Apply damage to character if we're the defender
-        if (!isTargetingAttacker && character != null && currentTargetingInteraction.Resolution != null)
+        // Apply damage (pending pools) and on-hit effects if we're the defender
+        if (!isTargetingAttacker && character != null)
         {
-            var resolution = currentTargetingInteraction.Resolution;
-            if (resolution.IsHit)
+            var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
+            if (outcome.Applied)
             {
-                character.Fatigue.PendingDamage += resolution.FATDamage;
-                character.Vitality.PendingDamage += resolution.VITDamage;
-
-                var savable = character as Csla.Core.ISavable;
-                if (savable != null)
-                {
+                if (character is Csla.Core.ISavable savable)
                     await savable.SaveAsync();
-                }
 
-                activityLog.Add(new Play.ActivityLogEntry(
-                    DateTime.UtcNow,
-                    $"Took {resolution.FATDamage} FAT and {resolution.VITDamage} VIT damage from {currentTargetingInteraction.AttackerName}",
-                    character.Name,
-                    ActivityCategory.Combat));
+                var message = $"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentTargetingInteraction.AttackerName}";
+                if (outcome.EffectsApplied.Count > 0)
+                    message += $"; on-hit effects: {string.Join(", ", outcome.EffectsApplied)}";
+                if (outcome.Warning != null)
+                    message += $" (warning: {outcome.Warning})";
+                activityLog.Add(new Play.ActivityLogEntry(DateTime.UtcNow, message, character.Name, ActivityCategory.Combat));
                 if (activityLog.Count > 100) activityLog.RemoveAt(0);
             }
         }
@@ -813,15 +841,21 @@
                     currentTargetingInteraction = interaction;
                 }
 
-                // Apply the attacker's AV penalty from a poor Physicality check (melee).
-                // The result is re-published with DamageAccepted=true later; only apply once.
-                if (isTargetingAttacker && !e.DamageAccepted && character != null &&
-                    currentTargetingInteraction?.Resolution is { PhysicalityAVPenalty: < 0 } physRes)
+                // Attacker's side of the result. It is re-published with DamageAccepted=true
+                // later; apply it once.
+                if (isTargetingAttacker && !e.DamageAccepted && currentTargetingInteraction?.Resolution != null)
                 {
-                    var debuff = GameMechanics.Effects.Behaviors.DebuffBehavior.ApplyPhysicalityPenalty(
-                        character, effectPortal,
-                        physRes.PhysicalityAVPenalty, physRes.PhysicalityPenaltyRounds, physRes.PhysicalityDescription);
-                    if (debuff != null && character is Csla.Core.ISavable savable)
+                    // Record ammo used by a ranged attack, then refresh the cached counts
+                    if (await CombatService.ConsumeAmmoAsync(currentTargetingInteraction) > 0 && combatContentRef != null)
+                    {
+                        var res = currentTargetingInteraction.Resolution;
+                        await combatContentRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
+                    }
+
+                    // AV penalty from a poor Physicality check (melee)
+                    if (character != null &&
+                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction).PhysicalityPenaltyDescription != null &&
+                        character is Csla.Core.ISavable savable)
                     {
                         await savable.SaveAsync();
                     }

@@ -38,6 +38,7 @@
 @inject TimeAdvancementService TimeAdvancementService
 @inject IGameTimeFormatService TimeFormat
 @inject ITargetingInteractionManager TargetingManager
+@inject GameMechanics.Combat.CombatService CombatService
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
 
@@ -1884,25 +1885,11 @@ else
         if (confirmed)
         {
             // Deduct defense costs from the NPC when the GM locks in their defense
-            if (targetedNpc != null)
+            if (targetedNpc != null &&
+                CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData) &&
+                targetedNpc is Csla.Core.ISavable savable)
             {
-                var data = currentNpcTargetingInteraction.DefenderData;
-                bool isActiveDefense = data.DefenseType == DefenseType.Dodge ||
-                                       data.DefenseType == DefenseType.ShieldBlock ||
-                                       (data.DefenseType == DefenseType.Parry && !data.IsInParryMode);
-
-                if (isActiveDefense)
-                {
-                    int baseAPCost = data.DefenseCostType == ActionCostType.TwoAP ? 2 : 1;
-                    int baseFATCost = data.DefenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-                    targetedNpc.ActionPoints.Available -= baseAPCost + data.APBoost;
-                    targetedNpc.ActionPoints.ActionsTakenThisRound += 1;
-                    targetedNpc.Fatigue.Value -= baseFATCost + data.FATBoost;
-
-                    if (targetedNpc is Csla.Core.ISavable savable)
-                        await savable.SaveAsync();
-                }
+                await savable.SaveAsync();
             }
             await TargetingManager.ConfirmDefenderAsync(currentNpcTargetingInteraction.InteractionId);
         }
@@ -1934,18 +1921,20 @@ else
 
         await TargetingManager.AcceptDamageAsync(currentNpcTargetingInteraction.InteractionId);
 
-        var resolution = currentNpcTargetingInteraction.Resolution;
-        if (resolution?.IsHit == true)
+        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too
+        var outcome = await CombatService.ApplyHitAsync(targetedNpc, currentNpcTargetingInteraction);
+        if (outcome.Applied)
         {
-            targetedNpc.Fatigue.Value -= resolution.FATDamage;
-            targetedNpc.Vitality.Value -= resolution.VITDamage;
-
             if (targetedNpc is Csla.Core.ISavable savable)
                 await savable.SaveAsync();
 
             AddLogEntry(
-                $"{currentNpcTargetingInteraction.DefenderName} took {resolution.FATDamage} FAT and {resolution.VITDamage} VIT damage from {currentNpcTargetingInteraction.AttackerName}",
+                $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage from {currentNpcTargetingInteraction.AttackerName}",
                 ActivityCategory.Combat);
+            if (outcome.EffectsApplied.Count > 0)
+                AddLogEntry($"On-hit effects applied to {currentNpcTargetingInteraction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
+            if (outcome.Warning != null)
+                AddLogEntry($"Warning: {outcome.Warning}", ActivityCategory.Combat);
 
             await RefreshCharacterListAsync();
             StateHasChanged();
