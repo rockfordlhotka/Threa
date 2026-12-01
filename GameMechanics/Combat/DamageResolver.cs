@@ -79,8 +79,9 @@ namespace GameMechanics.Combat
         remainingSV = shieldRecord.RemainingAfter;
       }
 
-      // Step 3: Armor absorption (by layer, outer first)
-      if (remainingSV > 0)
+      // Step 3: Armor absorption (by layer, outer first). Runs at SV 0 too: armor that
+      // can absorb anything pushes an SV 0 hit below 0, which is no damage.
+      if (!HitStopped(absorptionSteps))
       {
         var applicableArmor = request.ArmorPieces
           .Where(a => a.IsIntact && a.CoversLocation(request.HitLocation))
@@ -89,7 +90,7 @@ namespace GameMechanics.Combat
 
         foreach (var armor in applicableArmor)
         {
-          if (remainingSV <= 0)
+          if (HitStopped(absorptionSteps))
             break;
 
           var armorRecord = AbsorbWithArmor(
@@ -116,7 +117,7 @@ namespace GameMechanics.Combat
       DamageRollResult? damageRoll = null;
       DamageResult legacyDamage = DamageResult.None;
 
-      if (remainingSV > 0)
+      if (DealsDamage(request, remainingSV, absorptionSteps))
       {
         // Use new dice-based damage system
         damageRoll = DamageTables.RollDamage(_diceRoller, remainingSV, request.DamageClass);
@@ -148,6 +149,29 @@ namespace GameMechanics.Combat
         Summary = BuildSummary(request, absorptionSteps, totalAbsorbed, remainingSV, damageRoll, armorRV)
       };
     }
+
+    /// <summary>
+    /// Whether the remaining SV deals damage to the character.
+    /// </summary>
+    /// <remarks>
+    /// SV ≥ 0 is a hit, and the damage table maps SV 0 to 1d6÷3. That minimum applies
+    /// whether the SV was 0 to begin with or shield/armor absorption brought it down to
+    /// exactly 0. Only absorption that would take the SV below 0, or an SvMax trigger
+    /// ("the round is completely stopped", COMBAT_SYSTEM.md), means no damage.
+    /// </remarks>
+    private static bool DealsDamage(DamageRequest request, int remainingSV, List<AbsorptionRecord> absorptionSteps)
+    {
+      return remainingSV >= 0 && !HitStopped(absorptionSteps);
+    }
+
+    /// <summary>
+    /// Whether shield/armor stopped the hit: the last step had absorption to spare (it
+    /// would have taken the SV below 0; RemainingAfter itself is clamped at 0), or an
+    /// SvMax trigger stopped the round. An SV absorbed to exactly 0 is not stopped.
+    /// </summary>
+    private static bool HitStopped(List<AbsorptionRecord> absorptionSteps)
+      => absorptionSteps.Count > 0 &&
+         (absorptionSteps[^1].ExcessAbsorption > 0 || absorptionSteps[^1].SvMaxTriggered);
 
     /// <summary>
     /// Calculates bonus absorption from armor skill RV.
@@ -225,6 +249,7 @@ namespace GameMechanics.Combat
         SkillBonus = bonus,
         TotalAbsorbed = actualAbsorbed,
         RemainingAfter = remaining,
+        ExcessAbsorption = svMaxTriggered ? 0 : Math.Max(0, maxAbsorption - incomingSV),
         DurabilityLost = durabilityLost,
         ItemDestroyed = destroyed,
         ApOffsetApplied = apOffset,
@@ -287,6 +312,7 @@ namespace GameMechanics.Combat
         SkillBonus = armorSkillBonus,
         TotalAbsorbed = actualAbsorbed,
         RemainingAfter = remaining,
+        ExcessAbsorption = svMaxTriggered ? 0 : Math.Max(0, maxAbsorption - incomingSV),
         DurabilityLost = durabilityLost,
         ItemDestroyed = destroyed,
         ApOffsetApplied = apOffset,
@@ -328,21 +354,10 @@ namespace GameMechanics.Combat
     /// </summary>
     private int GetEffectiveAbsorption(int baseAbsorption, int armorClass, int attackClass)
     {
-      if (armorClass > attackClass)
-      {
-        // Higher class armor trivially absorbs lower class damage
-        // Each class difference means the damage is 10x smaller
-        return baseAbsorption * 10 * (armorClass - attackClass);
-      }
-      else if (attackClass > armorClass)
-      {
-        // Lower class armor is less effective against higher class damage
-        // Damage penetrates more easily
-        int classDiff = attackClass - armorClass;
-        return Math.Max(0, baseAbsorption / (10 * classDiff));
-      }
-
-      return baseAbsorption;
+      // Express the armor's absorption in the attack's class: higher-class armor is
+      // ×10 per class against lower-class damage, lower-class armor ÷10 per class
+      // against higher-class damage.
+      return Math.Max(0, DamageClassScaling.Convert(baseAbsorption, armorClass, attackClass));
     }
 
     /// <summary>
@@ -369,17 +384,13 @@ namespace GameMechanics.Combat
         sb.Append(step.Description).Append(". ");
       }
 
-      if (penetratingSV <= 0)
+      if (damageRoll == null)
       {
         sb.Append("All damage absorbed!");
       }
-      else if (damageRoll != null)
-      {
-        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
-      }
       else
       {
-        sb.Append($"Penetrating SV {penetratingSV}");
+        sb.Append($"Penetrating SV {penetratingSV}: {damageRoll.Summary}");
       }
 
       return sb.ToString();

@@ -121,7 +121,7 @@ When FAT is critically low, the character may need to pass Focus checks to act (
 | FAT = 3 | Focus check TV 5 required to act |
 | FAT = 2 | Focus check TV 7 required to act |
 | FAT = 1 | Focus check TV 12 required to act |
-| FAT = 0 | Cannot act; suffer 2 VIT damage |
+| FAT = 0 | Cannot act; on dropping to 0 or below, excess FAT damage + 2 VIT damage (nothing further while already at 0) |
 
 **Note**: Failed Focus checks do not consume the action cost (no FAT spent on failed attempt).
 

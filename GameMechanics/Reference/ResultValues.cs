@@ -136,12 +136,9 @@ namespace GameMechanics.Reference
     /// <returns></returns>
     public int GetModifiedDamage(int targetClass)
     {
-      if (Class == targetClass)
-        return Damage;
-      else if (targetClass < Class)
-        return Damage * (Class - targetClass) * 10;
-      else
-        return Damage / ((targetClass - Class) * 10);
+      // Same class: as rolled. Each class of difference is a factor of 10
+      // (a two-class gap is ×100, not ×20).
+      return Combat.DamageClassScaling.Convert(Damage, Class, targetClass);
     }
 
     /// <summary>

@@ -156,7 +156,7 @@ While all action resolution uses skills rather than raw attributes, attributes s
     - **FAT = 3**: Must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 or the action fails (no fatigue cost)
     - **FAT = 2**: Must pass a Focus skill check (AS + 4dF+) against TV 7 or the action fails (no fatigue cost)
     - **FAT = 1**: Must pass a Focus skill check (AS + 4dF+) against TV 12 or the action fails (no fatigue cost)
-    - **FAT = 0**: Character immediately suffers 2 Vitality damage and cannot perform actions until FAT recovers above 0
+    - **FAT = 0**: When FAT drops to 0 or below, any excess FAT damage spills into VIT and the character also suffers 2 Vitality damage; they cannot perform actions until FAT recovers above 0. If FAT is **already 0**, further FAT damage has no effect (no overflow, no extra 2 VIT). The excess includes FAT damage still pending (e.g. FAT 3 taking 5 damage costs 2 + 2 = 4 VIT)
 - **Vitality (VIT)**: (STR × 2) - 5
   - Represents life force and lethal damage capacity
   - Baseline recovery restores 1 VIT every hour when the character is alive (VIT > 0)
@@ -478,6 +478,9 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in the following order:
    - Only armor covering the hit location applies
 
 3. **Damage Application**: Any remaining SV after absorption determines damage to the character
+   - Absorption that brings the SV down to exactly **0** still lets the SV 0 minimum through (1d6÷3)
+   - Only absorption that would take the SV **below 0** stops the hit completely (no damage)
+   - SV Max (armor-vulnerable rounds) is the exception: when triggered, the round is stopped outright (see COMBAT_SYSTEM.md)
 
 #### Hit Locations
 
@@ -505,6 +508,8 @@ Damage and durability are organized into **classes** representing scale:
 
 **Class Interactions**:
 
+- Damage applied within its own class is used **as rolled** (no multiplier)
+- Each class of difference is a factor of 10 when one class meets another: ×10 per class going down (a two-class gap is ×100), ÷10 per class going up
 - Higher-class armor **completely absorbs** lower-class damage as 1 SV
 - Same-class armor absorbs normally
 - Damage that **penetrates** lower-class armor is translated UP in class (×10 multiplier)

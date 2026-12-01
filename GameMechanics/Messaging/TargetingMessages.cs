@@ -116,6 +116,12 @@ public class TargetingAttackerData
     /// </summary>
     public bool UsePhysicality { get; init; }
 
+    /// <summary>
+    /// Attacker's Physicality skill Ability Score, used for the automatic
+    /// Physicality damage-bonus check (Physicality AS + 4dF+ vs TV 8).
+    /// </summary>
+    public int PhysicalityAS { get; init; }
+
     // === Ranged-specific properties ===
 
     /// <summary>
@@ -312,6 +318,12 @@ public class TargetingDefenderData
     /// Whether the defender is currently in parry mode.
     /// </summary>
     public bool IsInParryMode { get; init; }
+
+    /// <summary>
+    /// The defender's damage class (1 = human scale). Damage from a weapon of the same
+    /// class applies as rolled; each class of difference is a factor of 10.
+    /// </summary>
+    public int DamageClass { get; init; } = 1;
 }
 
 /// <summary>
@@ -383,6 +395,34 @@ public class TargetingResolutionData
     /// Breakdown of defense calculation.
     /// </summary>
     public string DefenseBreakdown { get; init; } = string.Empty;
+
+    // === Physicality damage-bonus check (melee hits only) ===
+
+    /// <summary>
+    /// Result Value of the Physicality check (Physicality AS + 4dF+ - 8),
+    /// or null when no check was made (miss, or physicality not used).
+    /// </summary>
+    public int? PhysicalityRV { get; init; }
+
+    /// <summary>
+    /// SV bonus from the Physicality check (already included in SuccessValue and damage).
+    /// </summary>
+    public int PhysicalitySVBonus { get; init; }
+
+    /// <summary>
+    /// AV penalty the attacker suffers from a poor Physicality check (negative value, 0 if none).
+    /// </summary>
+    public int PhysicalityAVPenalty { get; init; }
+
+    /// <summary>
+    /// Number of rounds the attacker's Physicality AV penalty lasts.
+    /// </summary>
+    public int PhysicalityPenaltyRounds { get; init; }
+
+    /// <summary>
+    /// Description of the Physicality check outcome (from the RVS chart).
+    /// </summary>
+    public string? PhysicalityDescription { get; init; }
 
     // === Ranged ammo tracking ===
 

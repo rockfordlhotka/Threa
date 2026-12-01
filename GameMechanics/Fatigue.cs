@@ -41,6 +41,11 @@ namespace GameMechanics
       get => (CharacterEdit)Parent;
     }
 
+    /// <summary>
+    /// VIT damage taken when FAT drops to 0 or below (in addition to any overflow).
+    /// </summary>
+    public const int FatigueZeroVitalityDamage = 2;
+
     public void EndOfRound()
     {
       // Passive FAT recovery depends on current VIT level:
@@ -66,15 +71,28 @@ namespace GameMechanics
       // Apply half of pending damage (rounded up to ensure pool reaches zero)
       if (PendingDamage > 0)
       {
-        int damage = (PendingDamage + 1) / 2; // Round up: 1->1, 2->1, 3->2, 4->2, 5->3
-        PendingDamage -= damage;
-        Value -= damage;
-        // cascade overflow to VIT
-        if (Value < 0)
+        if (Value <= 0)
         {
-          var overflow = -Value;
-          Value = 0;
-          Character.Vitality.PendingDamage += overflow;
+          // FAT is already 0: further FAT damage has no effect (no VIT overflow,
+          // no 2 VIT). See GAME_RULES_SPECIFICATION.md "FAT = 0".
+          PendingDamage = 0;
+        }
+        else
+        {
+          int damage = (PendingDamage + 1) / 2; // Round up: 1->1, 2->1, 3->2, 4->2, 5->3
+          PendingDamage -= damage;
+          Value -= damage;
+          if (Value <= 0)
+          {
+            // FAT just dropped to 0 or below: the excess spills into VIT, plus 2 VIT.
+            // The excess includes FAT damage still pending (already taken, just not
+            // applied yet), so a hit for 5 on FAT 3 costs 2 + 2 VIT however the
+            // pending pool is spread over rounds.
+            int overflow = -Value + PendingDamage;
+            Value = 0;
+            PendingDamage = 0;
+            Character.Vitality.PendingDamage += overflow + FatigueZeroVitalityDamage;
+          }
         }
       }
 

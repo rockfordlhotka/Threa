@@ -428,6 +428,7 @@
             IsCalledShot = isCalledShot,
             CalledShotLocation = isCalledShot ? calledShotLocation : null,
             UsePhysicality = usePhysicality,
+            PhysicalityAS = InitialData?.PhysicalityAS ?? 0,
             Range = ActionType == TargetingActionType.RangedAttack ? range : null,
             FireMode = ActionType == TargetingActionType.RangedAttack ? fireMode : null,
             AvailableWeapons = InitialData?.AvailableWeapons,

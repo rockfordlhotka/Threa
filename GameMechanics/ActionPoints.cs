@@ -70,6 +70,11 @@ namespace GameMechanics
 
     public void EndOfRound()
     {
+      // Recovery uses the character's current FAT (after this round's pending
+      // damage/healing has been applied), not maximum FAT.
+      if (Parent is CharacterEdit character)
+        RecalculateRecovery(character);
+
       Available += Recovery + Locked;
       Spent = 0;
       ActionsTakenThisRound = 0; // Reset action count at end of round
@@ -163,18 +168,19 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Recalculates Recovery based on character's current fatigue base.
-    /// Called by business rules when fatigue base changes.
+    /// Recalculates Recovery from the character's current fatigue.
+    /// Per ACTION_POINTS.md: "Recovery is calculated from current FAT, not maximum FAT".
+    /// Called when fatigue changes and at end of round.
     /// </summary>
     internal void RecalculateRecovery(CharacterEdit character)
     {
-      Recovery = CalculateRecovery(character.Fatigue.BaseValue);
+      Recovery = CalculateRecovery(character.Fatigue.Value);
     }
 
     [CreateChild]
     private void Create(CharacterEdit character)
     {
-      Recovery = CalculateRecovery(character.Fatigue.BaseValue);
+      Recovery = CalculateRecovery(character.Fatigue.Value);
       Max = CalculateMax(character.Skills.TotalSkillLevels);
       Available = Max;
     }

@@ -1755,6 +1755,7 @@
         int weaponTemplateId = 0;
 
         string? ammoSpecialEffect = null;
+        int ammoDamageModifier = 0;
         Guid rangedWeaponItemId = Guid.Empty;
         bool supportsSingle = true;
         bool supportsBurst = false;
@@ -1772,6 +1773,7 @@
             currentAmmo = weapon.LoadedAmmo;
             weaponTemplateId = weapon.TemplateId;
             ammoSpecialEffect = weapon.LoadedAmmoSpecialEffect;
+            ammoDamageModifier = weapon.AmmoDamageModifier;
             rangedWeaponItemId = weapon.ItemId;
             supportsSingle = weapon.SupportsSingle;
             supportsBurst = weapon.SupportsBurst;
@@ -1802,6 +1804,10 @@
                 medicalSkillNames.Any(name => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         }
 
+        // Physicality AS drives the automatic melee damage-bonus check
+        var physicalitySkill = Character.Skills.FirstOrDefault(s =>
+            s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase));
+
         return new TargetingAttackerData
         {
             ActionType = actionType,
@@ -1815,11 +1821,13 @@
             DamageType = damageType,
             IsDodgeable = isDodgeable,
             CurrentLoadedAmmo = currentAmmo,
-            UsePhysicality = actionType == TargetingActionType.MeleeAttack,
+            UsePhysicality = actionType == TargetingActionType.MeleeAttack && physicalitySkill != null,
+            PhysicalityAS = physicalitySkill?.AbilityScore ?? 0,
             WeaponDamageModifiers = weaponDmgModifiers,
             WeaponTemplateId = weaponTemplateId,
             AttackerCharacterId = Character?.Id ?? 0,
             AmmoSpecialEffect = ammoSpecialEffect,
+            AmmoDamageModifier = ammoDamageModifier,
             AvailableWeapons = actionType == TargetingActionType.MeleeAttack ? new List<MeleeWeaponInfo>(meleeWeaponOptions) : null,
             WeaponItemId = rangedWeaponItemId,
             SupportsSingle = supportsSingle,
