@@ -60,6 +60,7 @@ Core design documents in `design/`:
 | `IMPLANTS_SYSTEM.md` | Cybernetic implants, installation, activation modes |
 | `DATABASE_DESIGN.md` | Schema design for characters, skills, items, effects |
 | `PLAY_PAGE_DESIGN.md` | Play page layout, combat workflows, UI patterns |
+| `NPC_AGENT_MCP.md` | MCP endpoint for AI agents running NPCs: agent keys, tools, staged plan |
 
 ## Build & Test Commands
 

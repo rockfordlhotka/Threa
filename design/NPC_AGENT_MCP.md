@@ -1,0 +1,104 @@
+# NPC Agents over MCP
+
+AI agents (built with RockBot) can run a table's NPCs through an MCP endpoint in the Threa web app.
+The game master stays in charge: agents read the table freely, but every action an NPC takes is a
+**proposal the GM approves** before it happens.
+
+## Decisions
+
+| Topic | Decision |
+|-------|----------|
+| Auth | One **agent key per table**, issued by the GM on the GM table page |
+| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI |
+| Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
+| Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
+| Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
+
+## Endpoint
+
+- `POST /mcp` in the Threa host (`Threa/Threa/Program.cs`). It has to run in the web app's process,
+  because combat state (`TargetingInteractionManager`, messaging) lives in in-memory singletons there.
+- Stateless: no `Mcp-Session-Id`. Anything that spans calls is either in the game (tables, characters,
+  targeting interactions) or, later, in a task store.
+
+## Agent key
+
+- Format: `threa_{tableId:N}_{secret}`, where `secret` is 32 random bytes in base64url.
+- Sent as `Authorization: Bearer <key>`. The `AgentKey` authentication scheme
+  (`Threa/Threa/Mcp/AgentKeyAuthentication.cs`) validates it with `TableAgentKeyService` and puts
+  the table id in the `threa:table_id` claim. The `NpcAgent` policy on `/mcp` requires it.
+- Only a SHA-256 hash is stored (`GameTable.AgentKeyHash`, inside the table's JSON, so there is no
+  schema change). The GM sees the key once, when it is created.
+- One key per table: creating a new key replaces the old one; revoking removes it. Keys stop
+  working when the table ends.
+- **Every tool is scoped to the key's table.** No tool takes a table id. Character ids are checked
+  against the table (and, for NPC tools, against `IsNpc`).
+
+## What an agent can see
+
+- The table: status, combat, round, game time.
+- The table's NPCs in full: pools, AP, wounds, effects, and on request the whole sheet (attributes,
+  skills with AS, equipped items, active effects).
+- Player characters: in brief on the table state, and in full through `observe_character`: what can
+  be seen of them (appearance, visible wounds, worn or held gear). Their sheets (attributes,
+  skills, pools, notes) and implants stay private.
+- Attacks on NPCs that are still in progress.
+
+## Stages
+
+One PR each.
+
+### 1. Endpoint, key, read-only tools (done)
+
+- `TableAgentKeyService` and the GM page's **NPC Agent Access** card (create, replace, revoke, copy once).
+- `NpcAgentView` (GameMechanics): the read models.
+- Tools: `get_table_state`, `get_npc`, `observe_character`, `get_pending_attacks`. Results are
+  structured content with output schemas.
+
+### 2. Headless attack and defense options
+
+Building an attack is UI code today: `CombatContent.razor` (`BuildAttackerData`, weapon lists,
+ammo) and `TargetingDefenderPanel.razor` (`DodgeAS`, parry, shield). Move that into GameMechanics,
+for example `AttackOptions.ForCharacterAsync(character)` (the weapons and attacks a character can make,
+each able to build `TargetingAttackerData`) and `DefenseOptions` (dodge, parry, shield, passive). Have the
+Razor components use them, so the UI and agents build identical data. This is a refactor plus tests,
+with no new tools.
+
+### 3. Round phases on the table
+
+The app has no live turn order today. Agents need to know where the round is, and players
+announce buy-backs at the table but would like it in the UI too. So the table tracks the round
+timeline from [Round Phases](TIME_SYSTEM.md#round-phases):
+
+- **Phase 0:** the GM opens declarations. Players declare on the Play page how many phases they
+  buy back (0..what their AP/FAT allows, keeping enough for the action); the GM can enter them for
+  players who announce out loud, and for NPCs. Declarations stay hidden until the GM closes phase 0,
+  since they're made all at once. Closing charges n × (1 AP + 1 FAT), each paid as 2 AP if the character chose to.
+- **The timeline:** the GM steps from the earliest bought-back phase through P and on. Everyone
+  sees the current phase and who bought back into it. In P and later, anyone may take their regular
+  action (holding is free); actions after the regular one are charged the 1 AP + 1 FAT (or 2 AP) buy-forward cost. The GM ends
+  the round when nobody acts further (`TableTimeService` round advance).
+- Replaces the old test-only `InitiativeCalculator` / `RoundManager`.
+- To decide in that PR: whether acting outside your phase is blocked or just flagged to the GM.
+
+### 4. GM approval queue, `attack` and `defend`
+
+- An in-memory approval queue (singleton) of proposed NPC actions. It shows on the GM table page,
+  where the GM can approve or reject each one.
+- `attack(npcId, targetId, weapon?)` and `defend(interactionId, defense?)` run as **Tasks**: the task
+  sits at *working: awaiting GM approval*, then the exchange runs through `TargetingInteractionManager`
+  and `CombatService`, and the task completes with the resolution (or with the GM's rejection).
+- Choices the agent left open (which weapon, which defense) are asked with **MRTR** outside a task,
+  or `ElicitAsync` inside one. RockBot's `ResearchCallMode` shows how to tell the two apart in SDK 2.2.0.
+- `buy_back_time(npcId, phases)`: an NPC's phase 0 declaration, also a proposal the GM approves.
+- Server setup: `WithTasks(new InMemoryMcpTaskStore { ... }, t => t.ExecutionModeSelector = ...)`, as RockBot's ResearchAgent does.
+
+### 5. Waiting for the NPCs' turn
+
+- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a new phase 0
+  (declare buy-backs?), the NPCs' chance to act, a player attacking an NPC, or combat starting or ending.
+- A RockBot guide (skill) for running NPCs: read state, decide, propose, wait.
+
+## Open questions
+
+- Stage 3: whether acting outside your phase is blocked or just flagged to the GM.
