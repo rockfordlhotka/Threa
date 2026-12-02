@@ -12,39 +12,11 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class JoinRequestDal : IJoinRequestDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public JoinRequestDal(SqliteConnection connection)
+    public JoinRequestDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS JoinRequests (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    CharacterId INTEGER NOT NULL,
-                    TableId TEXT NOT NULL,
-                    PlayerId INTEGER NOT NULL,
-                    Status INTEGER NOT NULL,
-                    Json TEXT
-                );
-                CREATE INDEX IF NOT EXISTS IX_JoinRequests_PlayerId ON JoinRequests(PlayerId);
-                CREATE INDEX IF NOT EXISTS IX_JoinRequests_TableId ON JoinRequests(TableId);
-                CREATE INDEX IF NOT EXISTS IX_JoinRequests_CharacterId ON JoinRequests(CharacterId);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating JoinRequests table", ex);
-        }
+        _db = db;
     }
 
     public JoinRequest GetBlank()
@@ -59,10 +31,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<List<JoinRequest>> GetRequestsByPlayerAsync(int playerId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM JoinRequests WHERE PlayerId = @PlayerId AND Status != @DeniedStatus";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@PlayerId", playerId);
             command.Parameters.AddWithValue("@DeniedStatus", (int)JoinRequestStatus.Denied);
@@ -85,10 +58,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<List<JoinRequest>> GetPendingRequestsForTableAsync(Guid tableId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM JoinRequests WHERE TableId = @TableId AND Status = @PendingStatus";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@TableId", tableId.ToString());
             command.Parameters.AddWithValue("@PendingStatus", (int)JoinRequestStatus.Pending);
@@ -111,10 +85,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<JoinRequest?> GetPendingRequestAsync(int characterId, Guid tableId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM JoinRequests WHERE CharacterId = @CharacterId AND TableId = @TableId AND Status = @PendingStatus";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             command.Parameters.AddWithValue("@TableId", tableId.ToString());
@@ -133,10 +108,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<JoinRequest?> GetRequestAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM JoinRequests WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -153,10 +129,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<JoinRequest> SaveRequestAsync(JoinRequest request)
     {
+        using var connection = _db.Open();
         try
         {
             var checkSql = "SELECT COUNT(*) FROM JoinRequests WHERE Id = @Id";
-            using var checkCommand = Connection.CreateCommand();
+            using var checkCommand = connection.CreateCommand();
             checkCommand.CommandText = checkSql;
             checkCommand.Parameters.AddWithValue("@Id", request.Id.ToString());
             var exists = Convert.ToInt32(await checkCommand.ExecuteScalarAsync()) > 0;
@@ -174,7 +151,7 @@ public class JoinRequestDal : IJoinRequestDal
                         VALUES (@Id, @CharacterId, @TableId, @PlayerId, @Status, @Json)";
             }
 
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", request.Id.ToString());
             command.Parameters.AddWithValue("@CharacterId", request.CharacterId);
@@ -194,10 +171,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task DeleteRequestAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM JoinRequests WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             await command.ExecuteNonQueryAsync();
@@ -210,10 +188,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task<int> GetPendingCountForTableAsync(Guid tableId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT COUNT(*) FROM JoinRequests WHERE TableId = @TableId AND Status = @PendingStatus";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@TableId", tableId.ToString());
             command.Parameters.AddWithValue("@PendingStatus", (int)JoinRequestStatus.Pending);
@@ -228,10 +207,11 @@ public class JoinRequestDal : IJoinRequestDal
 
     public async Task DeleteRequestsByCharacterAsync(int characterId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM JoinRequests WHERE CharacterId = @CharacterId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             await command.ExecuteNonQueryAsync();

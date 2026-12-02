@@ -12,49 +12,16 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class LocationEffectDal : ILocationEffectDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public LocationEffectDal(SqliteConnection connection)
+    public LocationEffectDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTables();
-    }
-
-    private void InitializeTables()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS SpellLocations (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    CampaignId INTEGER,
-                    Name TEXT NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_SpellLocations_CampaignId ON SpellLocations(CampaignId);
-
-                CREATE TABLE IF NOT EXISTS LocationEffects (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    LocationId TEXT NOT NULL,
-                    IsActive INTEGER NOT NULL DEFAULT 1,
-                    Json TEXT NOT NULL,
-                    FOREIGN KEY (LocationId) REFERENCES SpellLocations(Id)
-                );
-                CREATE INDEX IF NOT EXISTS IX_LocationEffects_LocationId ON LocationEffects(LocationId);
-                CREATE INDEX IF NOT EXISTS IX_LocationEffects_IsActive ON LocationEffects(IsActive);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating SpellLocations/LocationEffects tables", ex);
-        }
+        _db = db;
     }
 
     public async Task<SpellLocation> CreateLocationAsync(SpellLocation location)
     {
+        using var connection = _db.Open();
         try
         {
             if (location.Id == Guid.Empty)
@@ -64,7 +31,7 @@ public class LocationEffectDal : ILocationEffectDal
 
             var sql = @"INSERT INTO SpellLocations (Id, CampaignId, Name, Json)
                         VALUES (@Id, @CampaignId, @Name, @Json)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", location.Id.ToString());
             command.Parameters.AddWithValue("@CampaignId", location.CampaignId.HasValue ? (object)location.CampaignId.Value : DBNull.Value);
@@ -82,10 +49,11 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task<SpellLocation?> GetLocationAsync(Guid locationId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM SpellLocations WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", locationId.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -102,10 +70,11 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task<List<SpellLocation>> GetCampaignLocationsAsync(int campaignId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM SpellLocations WHERE CampaignId = @CampaignId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CampaignId", campaignId);
             using var reader = await command.ExecuteReaderAsync();
@@ -127,6 +96,7 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task<LocationEffect> CreateLocationEffectAsync(LocationEffect effect)
     {
+        using var connection = _db.Open();
         try
         {
             if (effect.Id == Guid.Empty)
@@ -136,7 +106,7 @@ public class LocationEffectDal : ILocationEffectDal
 
             var sql = @"INSERT INTO LocationEffects (Id, LocationId, IsActive, Json)
                         VALUES (@Id, @LocationId, @IsActive, @Json)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effect.Id.ToString());
             command.Parameters.AddWithValue("@LocationId", effect.LocationId.ToString());
@@ -154,10 +124,11 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task<List<LocationEffect>> GetActiveEffectsAtLocationAsync(Guid locationId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM LocationEffects WHERE LocationId = @LocationId AND IsActive = 1";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@LocationId", locationId.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -179,13 +150,14 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task<List<LocationEffect>> GetActiveCampaignEffectsAsync(int campaignId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = @"
                 SELECT le.Json FROM LocationEffects le
                 INNER JOIN SpellLocations sl ON le.LocationId = sl.Id
                 WHERE sl.CampaignId = @CampaignId AND le.IsActive = 1";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CampaignId", campaignId);
             using var reader = await command.ExecuteReaderAsync();
@@ -239,8 +211,9 @@ public class LocationEffectDal : ILocationEffectDal
 
     private async Task UpdateLocationEffectAsync(LocationEffect effect)
     {
+        using var connection = _db.Open();
         var sql = @"UPDATE LocationEffects SET IsActive = @IsActive, Json = @Json WHERE Id = @Id";
-        using var command = Connection.CreateCommand();
+        using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("@Id", effect.Id.ToString());
         command.Parameters.AddWithValue("@IsActive", effect.IsActive ? 1 : 0);
@@ -250,12 +223,13 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task DeactivateEffectAsync(Guid effectId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = @"UPDATE LocationEffects SET IsActive = 0,
                         Json = json_set(Json, '$.IsActive', json('false'))
                         WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effectId.ToString());
             await command.ExecuteNonQueryAsync();
@@ -268,13 +242,14 @@ public class LocationEffectDal : ILocationEffectDal
 
     public async Task CleanupExpiredEffectsAsync(int campaignId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = @"
                 DELETE FROM LocationEffects
                 WHERE LocationId IN (SELECT Id FROM SpellLocations WHERE CampaignId = @CampaignId)
                 AND IsActive = 0";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CampaignId", campaignId);
             await command.ExecuteNonQueryAsync();

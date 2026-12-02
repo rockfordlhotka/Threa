@@ -11,63 +11,17 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class EffectTemplateDal : IEffectTemplateDal
 {
-    private readonly SqliteConnection Connection;
-    private bool _initialized;
+    private readonly SqliteDatabase _db;
 
-    public EffectTemplateDal(SqliteConnection connection)
+    public EffectTemplateDal(SqliteDatabase db)
     {
-        Connection = connection;
+        _db = db;
     }
 
-    private async Task InitializeTableAsync()
+    /// <summary>The templates a new database starts with (see <see cref="SchemaInitializer"/>).</summary>
+    internal static List<EffectTemplateDto> GetSeedTemplates()
     {
-        if (_initialized) return;
-
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS EffectTemplates (
-                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    Name TEXT NOT NULL,
-                    EffectType INTEGER NOT NULL,
-                    Description TEXT,
-                    IconName TEXT,
-                    Color TEXT,
-                    DefaultDurationValue INTEGER,
-                    DurationType INTEGER NOT NULL DEFAULT 0,
-                    StateJson TEXT,
-                    Tags TEXT,
-                    IsSystem INTEGER NOT NULL DEFAULT 0,
-                    IsActive INTEGER NOT NULL DEFAULT 1,
-                    CreatedAt TEXT NOT NULL,
-                    UpdatedAt TEXT
-                )
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            await command.ExecuteNonQueryAsync();
-
-            // Check if table is empty and seed if needed
-            using var countCommand = Connection.CreateCommand();
-            countCommand.CommandText = "SELECT COUNT(*) FROM EffectTemplates";
-            var count = (long?)await countCommand.ExecuteScalarAsync() ?? 0;
-
-            if (count == 0)
-            {
-                await SeedTemplatesAsync();
-            }
-
-            _initialized = true;
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating EffectTemplates table", ex);
-        }
-    }
-
-    private async Task SeedTemplatesAsync()
-    {
-        var templates = new List<EffectTemplateDto>
+        return new List<EffectTemplateDto>
         {
             new()
             {
@@ -176,56 +130,31 @@ public class EffectTemplateDal : IEffectTemplateDal
             }
         };
 
-        foreach (var template in templates)
-        {
-            await InsertTemplateAsync(template);
-        }
     }
 
-    private async Task InsertTemplateAsync(EffectTemplateDto template)
+    /// <summary>Makes <paramref name="command"/> insert <paramref name="template"/>.</summary>
+    internal static void PrepareInsert(SqliteCommand command, EffectTemplateDto template, bool withId)
     {
-        var sql = @"
-            INSERT INTO EffectTemplates
-            (Name, EffectType, Description, IconName, Color, DefaultDurationValue,
-             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
-            VALUES
-            (@Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
-             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-        ";
-
-        using var command = Connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("@Name", template.Name);
-        command.Parameters.AddWithValue("@EffectType", (int)template.EffectType);
-        command.Parameters.AddWithValue("@Description", template.Description ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@IconName", template.IconName ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@Color", template.Color ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@DefaultDurationValue", template.DefaultDurationValue ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@DurationType", (int)template.DurationType);
-        command.Parameters.AddWithValue("@StateJson", template.StateJson ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@Tags", template.Tags ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue("@IsSystem", template.IsSystem ? 1 : 0);
-        command.Parameters.AddWithValue("@IsActive", template.IsActive ? 1 : 0);
-        command.Parameters.AddWithValue("@CreatedAt", template.CreatedAt.ToString("o"));
-        command.Parameters.AddWithValue("@UpdatedAt", template.UpdatedAt?.ToString("o") ?? (object)DBNull.Value);
-
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private async Task InsertTemplateWithIdAsync(EffectTemplateDto template)
-    {
-        var sql = @"
+        command.CommandText = withId
+            ? @"
             INSERT INTO EffectTemplates
             (Id, Name, EffectType, Description, IconName, Color, DefaultDurationValue,
              DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
             VALUES
             (@Id, @Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
              @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-        ";
+            RETURNING Id"
+            : @"
+            INSERT INTO EffectTemplates
+            (Name, EffectType, Description, IconName, Color, DefaultDurationValue,
+             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
+            VALUES
+            (@Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
+             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
+            RETURNING Id";
 
-        using var command = Connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("@Id", template.Id);
+        if (withId)
+            command.Parameters.AddWithValue("@Id", template.Id);
         command.Parameters.AddWithValue("@Name", template.Name);
         command.Parameters.AddWithValue("@EffectType", (int)template.EffectType);
         command.Parameters.AddWithValue("@Description", template.Description ?? (object)DBNull.Value);
@@ -239,18 +168,16 @@ public class EffectTemplateDal : IEffectTemplateDal
         command.Parameters.AddWithValue("@IsActive", template.IsActive ? 1 : 0);
         command.Parameters.AddWithValue("@CreatedAt", template.CreatedAt.ToString("o"));
         command.Parameters.AddWithValue("@UpdatedAt", template.UpdatedAt?.ToString("o") ?? (object)DBNull.Value);
-
-        await command.ExecuteNonQueryAsync();
     }
 
     public async Task<List<EffectTemplateDto>> GetAllTemplatesAsync()
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
             var sql = "SELECT * FROM EffectTemplates WHERE IsActive = 1";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
 
@@ -269,12 +196,12 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     public async Task<List<EffectTemplateDto>> GetTemplatesByTypeAsync(EffectType type)
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
             var sql = "SELECT * FROM EffectTemplates WHERE IsActive = 1 AND EffectType = @EffectType";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@EffectType", (int)type);
             using var reader = await command.ExecuteReaderAsync();
@@ -294,7 +221,7 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     public async Task<List<EffectTemplateDto>> SearchTemplatesAsync(string searchTerm)
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
@@ -304,7 +231,7 @@ public class EffectTemplateDal : IEffectTemplateDal
                 WHERE IsActive = 1
                 AND (Name LIKE @Term OR Tags LIKE @Term OR Description LIKE @Term)
             ";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Term", term);
             using var reader = await command.ExecuteReaderAsync();
@@ -324,12 +251,12 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     public async Task<EffectTemplateDto?> GetTemplateAsync(int id)
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
             var sql = "SELECT * FROM EffectTemplates WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -348,7 +275,7 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     public async Task<EffectTemplateDto> SaveTemplateAsync(EffectTemplateDto template)
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
@@ -356,20 +283,14 @@ public class EffectTemplateDal : IEffectTemplateDal
             {
                 // Insert
                 template.CreatedAt = DateTime.UtcNow;
-                await InsertTemplateAsync(template);
-
-                using var idCommand = Connection.CreateCommand();
-                idCommand.CommandText = "SELECT last_insert_rowid()";
-                long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
-                if (lastInsertId.HasValue)
-                {
-                    template.Id = (int)lastInsertId.Value;
-                }
+                using var insert = connection.CreateCommand();
+                PrepareInsert(insert, template, withId: false);
+                template.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
             }
             else
             {
                 // Check if exists
-                using var checkCommand = Connection.CreateCommand();
+                using var checkCommand = connection.CreateCommand();
                 checkCommand.CommandText = "SELECT COUNT(*) FROM EffectTemplates WHERE Id = @Id";
                 checkCommand.Parameters.AddWithValue("@Id", template.Id);
                 var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;
@@ -396,7 +317,7 @@ public class EffectTemplateDal : IEffectTemplateDal
                         WHERE Id = @Id
                     ";
 
-                    using var command = Connection.CreateCommand();
+                    using var command = connection.CreateCommand();
                     command.CommandText = sql;
                     command.Parameters.AddWithValue("@Id", template.Id);
                     command.Parameters.AddWithValue("@Name", template.Name);
@@ -418,7 +339,9 @@ public class EffectTemplateDal : IEffectTemplateDal
                 {
                     // Insert with explicit Id
                     template.CreatedAt = DateTime.UtcNow;
-                    await InsertTemplateWithIdAsync(template);
+                    using var insert = connection.CreateCommand();
+                    PrepareInsert(insert, template, withId: true);
+                    await insert.ExecuteScalarAsync();
                 }
             }
 
@@ -432,7 +355,7 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     public async Task DeleteTemplateAsync(int id)
     {
-        await InitializeTableAsync();
+        using var connection = _db.Open();
 
         try
         {
@@ -444,7 +367,7 @@ public class EffectTemplateDal : IEffectTemplateDal
                 throw new InvalidOperationException("Cannot delete system templates");
 
             var sql = "UPDATE EffectTemplates SET IsActive = 0, UpdatedAt = @UpdatedAt WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             command.Parameters.AddWithValue("@UpdatedAt", DateTime.UtcNow.ToString("o"));

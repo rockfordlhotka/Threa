@@ -12,44 +12,20 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class ManaDal : IManaDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public ManaDal(SqliteConnection connection)
+    public ManaDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS CharacterMana (
-                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                    CharacterId INTEGER NOT NULL,
-                    MagicSchool INTEGER NOT NULL,
-                    Json TEXT NOT NULL,
-                    UNIQUE(CharacterId, MagicSchool)
-                );
-                CREATE INDEX IF NOT EXISTS IX_CharacterMana_CharacterId ON CharacterMana(CharacterId);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating CharacterMana table", ex);
-        }
+        _db = db;
     }
 
     public async Task<CharacterMana?> GetManaPoolAsync(int characterId, MagicSchool school)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterMana WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             command.Parameters.AddWithValue("@MagicSchool", (int)school);
@@ -67,10 +43,11 @@ public class ManaDal : IManaDal
 
     public async Task<List<CharacterMana>> GetAllManaPoolsAsync(int characterId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterMana WHERE CharacterId = @CharacterId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             using var reader = await command.ExecuteReaderAsync();
@@ -92,6 +69,7 @@ public class ManaDal : IManaDal
 
     public async Task<CharacterMana> SaveManaPoolAsync(CharacterMana manaPool)
     {
+        using var connection = _db.Open();
         try
         {
             // Check if exists
@@ -110,7 +88,7 @@ public class ManaDal : IManaDal
                         WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
             }
 
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", manaPool.CharacterId);
             command.Parameters.AddWithValue("@MagicSchool", (int)manaPool.MagicSchool);
@@ -119,7 +97,7 @@ public class ManaDal : IManaDal
 
             if (existing == null)
             {
-                using var idCommand = Connection.CreateCommand();
+                using var idCommand = connection.CreateCommand();
                 idCommand.CommandText = "SELECT last_insert_rowid()";
                 long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
                 if (lastInsertId.HasValue)

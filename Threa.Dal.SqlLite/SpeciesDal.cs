@@ -12,85 +12,26 @@ namespace Threa.Dal.Sqlite;
 /// SQLite implementation for species data access.
 /// </summary>
 /// <remarks>
-/// The default species are inserted only when the Species table is first created,
+/// The default species are inserted only when the Species table is first created (<see cref="SchemaInitializer"/>),
 /// so species a GM deletes stay deleted and edits survive restarts.
 /// </remarks>
 public class SpeciesDal : ISpeciesDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public SpeciesDal(SqliteConnection connection)
+    public SpeciesDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            if (TableExists())
-                return;
-
-            // Create and seed atomically, so a concurrent first use can neither
-            // seed twice nor observe an empty table.
-            using var transaction = Connection.BeginTransaction();
-
-            // Re-check inside the write lock: another connection may have won the race.
-            if (TableExists(transaction))
-            {
-                transaction.Commit();
-                return;
-            }
-
-            using (var command = Connection.CreateCommand())
-            {
-                command.Transaction = transaction;
-                command.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS Species (
-                        Id TEXT NOT NULL PRIMARY KEY,
-                        Name TEXT NOT NULL,
-                        Json TEXT NOT NULL
-                    );
-                ";
-                command.ExecuteNonQuery();
-            }
-
-            foreach (var species in GetHardcodedSpecies())
-            {
-                using var insert = Connection.CreateCommand();
-                insert.Transaction = transaction;
-                insert.CommandText = "INSERT OR IGNORE INTO Species (Id, Name, Json) VALUES (@Id, @Name, @Json)";
-                insert.Parameters.AddWithValue("@Id", species.Id);
-                insert.Parameters.AddWithValue("@Name", species.Name);
-                insert.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(species));
-                insert.ExecuteNonQuery();
-            }
-
-            transaction.Commit();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating Species table", ex);
-        }
-    }
-
-    private bool TableExists(SqliteTransaction? transaction = null)
-    {
-        using var command = Connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Species'";
-        var count = (long?)command.ExecuteScalar() ?? 0;
-        return count > 0;
+        _db = db;
     }
 
     public async Task<List<Species>> GetAllSpeciesAsync()
     {
+        using var connection = _db.Open();
         try
         {
             // rowid order keeps the seeded order (Human first) with new species appended
             var sql = "SELECT Json FROM Species ORDER BY rowid";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var species = new List<Species>();
@@ -127,8 +68,9 @@ public class SpeciesDal : ISpeciesDal
 
     private async Task<Species?> FindSpeciesAsync(string id)
     {
+        using var connection = _db.Open();
         var sql = "SELECT Json FROM Species WHERE Id = @Id";
-        using var command = Connection.CreateCommand();
+        using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("@Id", id);
         using var reader = await command.ExecuteReaderAsync();
@@ -139,12 +81,13 @@ public class SpeciesDal : ISpeciesDal
 
     public async Task<Species> SaveSpeciesAsync(Species species)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = @"
                 INSERT INTO Species (Id, Name, Json) VALUES (@Id, @Name, @Json)
                 ON CONFLICT(Id) DO UPDATE SET Name = excluded.Name, Json = excluded.Json";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", species.Id);
             command.Parameters.AddWithValue("@Name", species.Name);
@@ -160,6 +103,7 @@ public class SpeciesDal : ISpeciesDal
 
     public async Task DeleteSpeciesAsync(string id)
     {
+        using var connection = _db.Open();
         if (id.Equals("Human", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Cannot delete the Human species.");
@@ -168,7 +112,7 @@ public class SpeciesDal : ISpeciesDal
         try
         {
             var sql = "DELETE FROM Species WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             await command.ExecuteNonQueryAsync();
@@ -182,7 +126,7 @@ public class SpeciesDal : ISpeciesDal
     /// <summary>
     /// Default species, inserted when the Species table is first created.
     /// </summary>
-    private static List<Species> GetHardcodedSpecies()
+    internal static List<Species> GetHardcodedSpecies()
     {
         return
         [

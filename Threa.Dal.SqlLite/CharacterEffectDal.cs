@@ -13,45 +13,22 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class CharacterEffectDal : ICharacterEffectDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
     private readonly IEffectDefinitionDal _definitionDal;
 
-    public CharacterEffectDal(SqliteConnection connection, IEffectDefinitionDal definitionDal)
+    public CharacterEffectDal(SqliteDatabase db, IEffectDefinitionDal definitionDal)
     {
-        Connection = connection;
+        _db = db;
         _definitionDal = definitionDal;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS CharacterEffects (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    CharacterId INTEGER NOT NULL,
-                    EffectDefinitionId INTEGER NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_CharacterEffects_CharacterId ON CharacterEffects(CharacterId);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating CharacterEffects table", ex);
-        }
     }
 
     public async Task<List<CharacterEffect>> GetCharacterEffectsAsync(int characterId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterEffects WHERE CharacterId = @CharacterId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             using var reader = await command.ExecuteReaderAsync();
@@ -82,10 +59,11 @@ public class CharacterEffectDal : ICharacterEffectDal
 
     public async Task<CharacterEffect?> GetEffectAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterEffects WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -117,8 +95,13 @@ public class CharacterEffectDal : ICharacterEffectDal
         return effects.Where(e => e.Definition?.Name.Equals(effectName, StringComparison.OrdinalIgnoreCase) == true).ToList();
     }
 
-    public async Task<CharacterEffect> ApplyEffectAsync(CharacterEffect effect)
+    /// <summary>Applies the effect under its stacking rule, in one transaction.</summary>
+    public Task<CharacterEffect> ApplyEffectAsync(CharacterEffect effect) =>
+        _db.RunAsync(() => ApplyEffectCoreAsync(effect));
+
+    private async Task<CharacterEffect> ApplyEffectCoreAsync(CharacterEffect effect)
     {
+        using var connection = _db.Open();
         var definition = await _definitionDal.GetDefinitionAsync(effect.EffectDefinitionId);
         effect.Definition = definition;
 
@@ -191,7 +174,7 @@ public class CharacterEffectDal : ICharacterEffectDal
         try
         {
             var sql = "INSERT INTO CharacterEffects (Id, CharacterId, EffectDefinitionId, Json) VALUES (@Id, @CharacterId, @EffectDefinitionId, @Json)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effect.Id.ToString());
             command.Parameters.AddWithValue("@CharacterId", effect.CharacterId);
@@ -208,10 +191,11 @@ public class CharacterEffectDal : ICharacterEffectDal
 
     public async Task<CharacterEffect> UpdateEffectAsync(CharacterEffect effect)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "UPDATE CharacterEffects SET Json = @Json WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effect.Id.ToString());
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(effect));
@@ -232,10 +216,11 @@ public class CharacterEffectDal : ICharacterEffectDal
 
     public async Task RemoveEffectAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM CharacterEffects WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             await command.ExecuteNonQueryAsync();

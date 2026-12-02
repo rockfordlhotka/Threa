@@ -4,42 +4,25 @@ namespace Threa.Dal.Sqlite;
 
 public class ImageDal : IImageDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public ImageDal(SqliteConnection connection)
+    public ImageDal(SqliteDatabase db)
     {
-        Connection = connection;
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS 
-                Images (
-                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                    Image TEXT
-                );
-                ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating image table", ex);
-        }
+        _db = db;
     }
 
     public async Task<int> AddImage(string data)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "INSERT INTO Images (Image) VALUES (@Image)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Image", data);
             await command.ExecuteNonQueryAsync();
 
-            sql = "SELECT last_insert_rowid()";
-            using var idCommand = Connection.CreateCommand();
+            using var idCommand = connection.CreateCommand("SELECT last_insert_rowid()");
             {
                 long? lastInsertId = (long?)idCommand.ExecuteScalar();
                 if (lastInsertId.HasValue)
@@ -60,10 +43,11 @@ public class ImageDal : IImageDal
 
     public async Task DeleteImage(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM Images WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             await command.ExecuteNonQueryAsync();
@@ -76,10 +60,11 @@ public class ImageDal : IImageDal
 
     public async Task<string> GetImage(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Image FROM Images WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -95,10 +80,11 @@ public class ImageDal : IImageDal
 
     public async Task UpdateImage(int id, string data)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "UPDATE Images SET Image = @Image WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             command.Parameters.AddWithValue("@Image", data);

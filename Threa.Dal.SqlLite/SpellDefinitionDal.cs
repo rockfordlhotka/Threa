@@ -12,42 +12,20 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class SpellDefinitionDal : ISpellDefinitionDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public SpellDefinitionDal(SqliteConnection connection)
+    public SpellDefinitionDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS SpellDefinitions (
-                    SkillId TEXT NOT NULL PRIMARY KEY,
-                    MagicSchool INTEGER NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_SpellDefinitions_MagicSchool ON SpellDefinitions(MagicSchool);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating SpellDefinitions table", ex);
-        }
+        _db = db;
     }
 
     public async Task<SpellDefinition?> GetSpellBySkillIdAsync(string skillId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM SpellDefinitions WHERE SkillId = @SkillId COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@SkillId", skillId);
             using var reader = await command.ExecuteReaderAsync();
@@ -64,10 +42,11 @@ public class SpellDefinitionDal : ISpellDefinitionDal
 
     public async Task<List<SpellDefinition>> GetSpellsBySchoolAsync(MagicSchool school)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM SpellDefinitions WHERE MagicSchool = @MagicSchool";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@MagicSchool", (int)school);
             using var reader = await command.ExecuteReaderAsync();
@@ -89,10 +68,11 @@ public class SpellDefinitionDal : ISpellDefinitionDal
 
     public async Task<List<SpellDefinition>> GetAllSpellsAsync()
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM SpellDefinitions";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var spells = new List<SpellDefinition>();
@@ -113,6 +93,7 @@ public class SpellDefinitionDal : ISpellDefinitionDal
 
     public async Task SaveSpellAsync(SpellDefinition spell)
     {
+        using var connection = _db.Open();
         try
         {
             var existing = await GetSpellBySkillIdAsync(spell.SkillId);
@@ -129,7 +110,7 @@ public class SpellDefinitionDal : ISpellDefinitionDal
                         WHERE SkillId = @SkillId COLLATE NOCASE";
             }
 
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@SkillId", spell.SkillId);
             command.Parameters.AddWithValue("@MagicSchool", (int)spell.MagicSchool);
@@ -144,10 +125,11 @@ public class SpellDefinitionDal : ISpellDefinitionDal
 
     public async Task<bool> IsSpellAsync(string skillId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT COUNT(*) FROM SpellDefinitions WHERE SkillId = @SkillId COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@SkillId", skillId);
             var count = (long?)await command.ExecuteScalarAsync() ?? 0;

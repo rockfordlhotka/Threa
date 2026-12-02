@@ -33,6 +33,14 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 - **Small edits are commands** (a unit of work on the stored record), not whole-graph saves: e.g. `CharacterNarrativeUpdater`. Run them through `Owner.ChangeAndReloadAsync(...)` so they don't race the owner's saves.
 - State a BO keeps in plain fields must survive the clone: carry it in `OnGetState`/`OnSetState` (see `CharacterEdit`, `AttributeEditList`).
 
+### Data access (SQLite)
+
+- **Schema**: every table, index and data fix is a numbered migration in `Threa.Dal.SqlLite/SchemaInitializer.cs`, applied once on first use and recorded in `SchemaVersion`. Add a migration at the end; never edit a released one, and never put DDL in a DAL.
+- **Connections**: `SqliteDatabase` (a singleton) opens a pooled connection per DAL call: `using var connection = _db.Open();` then `connection.CreateCommand(sql)`. Nothing holds a connection across calls.
+- **Transactions**: wrap multi-statement writes in `IUnitOfWork.RunAsync(...)` (`SqliteDatabase` implements it). Every DAL call inside joins the unit's connection and transaction (`BEGIN IMMEDIATE`); a nested unit joins the outer one. Don't start background tasks inside a unit.
+- **Single-field changes** to a JSON row use `json_set` in one `UPDATE` (see `TableDal.UpdateGmNotesAsync`), not read-modify-write.
+- **Deletes cascade in code** (there are no foreign keys): deleting a character, table or item removes the rows that belong to it.
+
 ## Core Game Mechanics
 
 **Always reference** `design/` for authoritative rules:

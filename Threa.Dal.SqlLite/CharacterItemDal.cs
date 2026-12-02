@@ -12,36 +12,13 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class CharacterItemDal : ICharacterItemDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
     private readonly IItemTemplateDal _templateDal;
 
-    public CharacterItemDal(SqliteConnection connection, IItemTemplateDal templateDal)
+    public CharacterItemDal(SqliteDatabase db, IItemTemplateDal templateDal)
     {
-        Connection = connection;
+        _db = db;
         _templateDal = templateDal;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS CharacterItems (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    OwnerCharacterId INTEGER NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_CharacterItems_Owner ON CharacterItems(OwnerCharacterId);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating CharacterItems table", ex);
-        }
     }
 
     /// <summary>
@@ -67,10 +44,11 @@ public class CharacterItemDal : ICharacterItemDal
 
     public async Task<List<CharacterItem>> GetCharacterItemsAsync(int characterId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterItems WHERE OwnerCharacterId = @CharacterId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
             using var reader = await command.ExecuteReaderAsync();
@@ -102,10 +80,11 @@ public class CharacterItemDal : ICharacterItemDal
 
     public async Task<List<CharacterItem>> GetContainerContentsAsync(Guid containerItemId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterItems";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var items = new List<CharacterItem>();
@@ -130,10 +109,11 @@ public class CharacterItemDal : ICharacterItemDal
 
     public async Task<CharacterItem> GetItemAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM CharacterItems WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -159,6 +139,7 @@ public class CharacterItemDal : ICharacterItemDal
 
     public async Task<CharacterItem> AddItemAsync(CharacterItem item)
     {
+        using var connection = _db.Open();
         try
         {
             if (item.Id == Guid.Empty)
@@ -166,7 +147,7 @@ public class CharacterItemDal : ICharacterItemDal
             item.CreatedAt = DateTime.UtcNow;
 
             var sql = "INSERT INTO CharacterItems (Id, OwnerCharacterId, Json) VALUES (@Id, @OwnerId, @Json)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", item.Id.ToString());
             command.Parameters.AddWithValue("@OwnerId", item.OwnerCharacterId);
@@ -184,10 +165,11 @@ public class CharacterItemDal : ICharacterItemDal
 
     public async Task<CharacterItem> UpdateItemAsync(CharacterItem item)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "UPDATE CharacterItems SET OwnerCharacterId = @OwnerId, Json = @Json WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", item.Id.ToString());
             command.Parameters.AddWithValue("@OwnerId", item.OwnerCharacterId);
@@ -213,13 +195,19 @@ public class CharacterItemDal : ICharacterItemDal
     {
         try
         {
-            var sql = "DELETE FROM CharacterItems WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.Parameters.AddWithValue("@Id", id.ToString());
-            var affected = await command.ExecuteNonQueryAsync();
-            if (affected == 0)
-                throw new NotFoundException($"CharacterItem {id}");
+            // The item's effects go with it
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand("DELETE FROM CharacterItems WHERE Id = @Id");
+                command.Parameters.AddWithValue("@Id", id.ToString());
+                if (await command.ExecuteNonQueryAsync() == 0)
+                    throw new NotFoundException($"CharacterItem {id}");
+
+                using var effects = connection.CreateCommand("DELETE FROM ItemEffects WHERE ItemId = @Id");
+                effects.Parameters.AddWithValue("@Id", id.ToString());
+                await effects.ExecuteNonQueryAsync();
+            });
         }
         catch (NotFoundException)
         {
@@ -231,7 +219,11 @@ public class CharacterItemDal : ICharacterItemDal
         }
     }
 
-    public async Task EquipItemAsync(Guid itemId, List<EquipmentSlot> slots)
+    /// <summary>Equips the item, unequipping whatever holds its slots, all or nothing.</summary>
+    public Task EquipItemAsync(Guid itemId, List<EquipmentSlot> slots) =>
+        _db.RunAsync(() => EquipItemCoreAsync(itemId, slots));
+
+    private async Task EquipItemCoreAsync(Guid itemId, List<EquipmentSlot> slots)
     {
         var item = await GetItemAsync(itemId);
 
@@ -260,7 +252,11 @@ public class CharacterItemDal : ICharacterItemDal
         await UpdateItemAsync(item);
     }
 
-    public async Task MoveToContainerAsync(Guid itemId, Guid? containerItemId)
+    /// <summary>Moves the item into (or out of) a container, in one transaction.</summary>
+    public Task MoveToContainerAsync(Guid itemId, Guid? containerItemId) =>
+        _db.RunAsync(() => MoveToContainerCoreAsync(itemId, containerItemId));
+
+    private async Task MoveToContainerCoreAsync(Guid itemId, Guid? containerItemId)
     {
         var item = await GetItemAsync(itemId);
 
