@@ -83,20 +83,39 @@ namespace GameMechanics
           PendingDamage -= damage;
           Value -= damage;
           if (Value <= 0)
-          {
-            // FAT just dropped to 0 or below: the excess spills into VIT, plus 2 VIT.
-            // The excess includes FAT damage still pending (already taken, just not
-            // applied yet), so a hit for 5 on FAT 3 costs 2 + 2 VIT however the
-            // pending pool is spread over rounds.
-            int overflow = -Value + PendingDamage;
-            Value = 0;
-            PendingDamage = 0;
-            Character.Vitality.PendingDamage += overflow + FatigueZeroVitalityDamage;
-          }
+            DroppedToZero();
         }
       }
 
       CheckFocusRolls();
+    }
+
+    /// <summary>
+    /// Spends FAT at once (an action's cost, see <see cref="ActionPoints.Pay"/>). Spending the
+    /// last of it is FAT dropping to 0: the FAT-0 penalty applies as it does for damage. With FAT
+    /// already at 0 there's nothing left to spend.
+    /// </summary>
+    public void Spend(int amount)
+    {
+      if (amount <= 0 || Value <= 0)
+        return;
+      Value -= amount;
+      if (Value <= 0)
+        DroppedToZero();
+    }
+
+    /// <summary>
+    /// FAT just dropped to 0 or below: the excess spills into VIT, plus 2 VIT
+    /// (GAME_RULES_SPECIFICATION.md "FAT = 0"). The excess includes FAT damage still pending
+    /// (already taken, just not applied yet), so a hit for 5 on FAT 3 costs 2 + 2 VIT however
+    /// the pending pool is spread over rounds.
+    /// </summary>
+    private void DroppedToZero()
+    {
+      int overflow = -Value + PendingDamage;
+      Value = 0;
+      PendingDamage = 0;
+      Character.Vitality.PendingDamage += overflow + FatigueZeroVitalityDamage;
     }
 
     private void CheckFocusRolls()

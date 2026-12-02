@@ -107,8 +107,10 @@ AP exists in three states during a round:
 
 An action's cost is paid when the action is taken: the AP comes off Available and counts as
 Spent, and the FAT comes off **current FAT at once** (it is not pending damage). The action's AS
-is read before the cost is paid ([ACTIONS.md](ACTIONS.md)). A cancelled action is refunded in
-full. Every way of acting (targeted combat, the round timeline, the Play page's action modes,
+is read before the cost is paid ([ACTIONS.md](ACTIONS.md)). Spending the last FAT is FAT
+dropping to 0: the FAT = 0 penalty applies (FAT damage still pending spills into VIT, plus 2 VIT;
+see below). A cancelled action gives back its AP and FAT, but a FAT = 0 penalty it caused stays.
+Every way of acting (targeted combat, the round timeline, the Play page's action modes,
 NPC agents) pays the same way (`ActionPoints.PayAction` in code).
 
 ### End of Round Processing

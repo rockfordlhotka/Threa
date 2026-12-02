@@ -168,6 +168,74 @@ public class ActionPaymentTests : TestBase
     }
 
     [TestMethod]
+    public void PayAction_SpendsLastFat_FatZeroPenaltyApplies()
+    {
+        var c = Character();
+        c.Fatigue.Value = 1;
+        int vitPending = c.Vitality.PendingDamage;
+
+        c.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
+
+        Assert.AreEqual(0, c.Fatigue.Value);
+        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage,
+            "Spending the last FAT is FAT dropping to 0: 2 VIT");
+    }
+
+    [TestMethod]
+    public void PayAction_SpendsLastFatWithDamagePending_PendingSpillsIntoVit()
+    {
+        var c = Character();
+        c.Fatigue.Value = 2;
+        c.Fatigue.PendingDamage = 3;
+        int vitPending = c.Vitality.PendingDamage;
+
+        c.ActionPoints.PayAction(ActionCostType.OneAPOneFat, fatBoost: 1);
+
+        Assert.AreEqual(0, c.Fatigue.Value);
+        Assert.AreEqual(0, c.Fatigue.PendingDamage, "The pending FAT damage went to VIT");
+        Assert.AreEqual(vitPending + 3 + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage);
+    }
+
+    [TestMethod]
+    public void PayAction_FatLeftAfterPaying_NoVitDamage()
+    {
+        var c = Character();
+        c.Fatigue.Value = 2;
+        int vitPending = c.Vitality.PendingDamage;
+
+        c.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
+
+        Assert.AreEqual(1, c.Fatigue.Value);
+        Assert.AreEqual(vitPending, c.Vitality.PendingDamage);
+    }
+
+    [TestMethod]
+    public void PayAction_TwoAPAtZeroFat_NoVitDamage()
+    {
+        var c = Character();
+        c.Fatigue.Value = 0;
+        int vitPending = c.Vitality.PendingDamage;
+
+        c.ActionPoints.PayAction(ActionCostType.TwoAP);
+
+        Assert.AreEqual(0, c.Fatigue.Value);
+        Assert.AreEqual(vitPending, c.Vitality.PendingDamage, "Paying no FAT can't drop FAT to 0");
+    }
+
+    [TestMethod]
+    public void RoundPhaseCharge_SpendsLastFat_FatZeroPenaltyApplies()
+    {
+        var c = Character();
+        c.Fatigue.Value = 1;
+        int vitPending = c.Vitality.PendingDamage;
+
+        RoundPhaseCosts.Charge(c, 1, ActionCostType.OneAPOneFat);
+
+        Assert.AreEqual(0, c.Fatigue.Value);
+        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage);
+    }
+
+    [TestMethod]
     public void ClearRoundState_AfterActing_CanRestAgain()
     {
         var c = Character();
