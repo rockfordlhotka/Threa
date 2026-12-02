@@ -210,7 +210,7 @@ public class PlayerSaveTests : TestBase
     [DataTestMethod]
     [DataRow("", "new answer", null)]
     [DataRow("wrong-pw", "new answer", null)]
-    [DataRow("", "", "New question?")]
+    [DataRow("", "new answer", "New question?")]
     public async Task PlayerEditSave_RecoveryChangeWithoutCurrentPassword_RefusedAndUnchanged(
         string currentPassword, string newAnswer, string? newQuestion)
     {
@@ -230,6 +230,24 @@ public class PlayerSaveTests : TestBase
         var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
         Assert.AreEqual("fluffy", stored!.SecretAnswer);
         Assert.AreEqual("Pet?", stored.SecretQuestion);
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_NewQuestionWithoutAnswer_Refused()
+    {
+        // The old answer would be kept for a different question, and recovery would then fail
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var edit = await provider.GetRequiredService<IDataPortal<PlayerEdit>>().FetchAsync(saved.Id);
+
+        edit.SecretQuestion = "First car?";
+        edit.CurrentPassword = OriginalPassword;
+        await WaitWhileBusyAsync(edit);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => edit.SaveAsync());
+
+        StringAssert.Contains(ex.BusinessExceptionMessage, "answer to the new secret question");
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
+        Assert.AreEqual("Pet?", stored!.SecretQuestion);
     }
 
     [TestMethod]

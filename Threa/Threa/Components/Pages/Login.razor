@@ -111,8 +111,10 @@
         catch (DataPortalException ex)
         {
             // One message for every failure: details would tell an attacker which part was wrong.
-            // The real cause (e.g. the database is down) goes to the log for the operator.
-            Logger.LogWarning(ex.BusinessException ?? ex, "Login failed with an error");
+            // A real fault (e.g. the database is down) goes to the log for the operator; wrong
+            // credentials (NotFound, or a missing username/password) are ordinary and not logged.
+            if (ex.BusinessException is not (Threa.Dal.NotFoundException or System.Security.SecurityException))
+                Logger.LogWarning(ex.BusinessException ?? ex, "Login failed with an error");
             Message = "Invalid credentials";
         }
     }

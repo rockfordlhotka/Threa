@@ -144,7 +144,10 @@ namespace GameMechanics.Player
 
             var question = SecretQuestion ?? string.Empty;
             var newAnswer = (SecretAnswer ?? string.Empty).Trim().ToLowerInvariant();
-            bool recoveryChanged = question != (player.SecretQuestion ?? string.Empty) || newAnswer.Length > 0;
+            bool questionChanged = question != (player.SecretQuestion ?? string.Empty);
+            if (questionChanged && question.Length > 0 && newAnswer.Length == 0)
+                throw new InvalidOperationException("Enter the answer to the new secret question.");
+            bool recoveryChanged = questionChanged || newAnswer.Length > 0;
             if (recoveryChanged && !string.IsNullOrWhiteSpace(player.HashedPassword)
                 && (string.IsNullOrEmpty(CurrentPassword) || !BCrypt.Net.BCrypt.Verify(CurrentPassword, player.HashedPassword)))
                 throw new System.Security.SecurityException(

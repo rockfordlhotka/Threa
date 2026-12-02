@@ -111,7 +111,8 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
     /// Recovery attempts for the same username run one at a time. The attempt counter behind the
     /// lockout is a read-modify-write of the player record, so simultaneous guesses would each
     /// read the same count and the lockout would never trip. Striped (a fixed set of locks chosen
-    /// by the username's hash) so made-up usernames can't grow memory.
+    /// by the username's hash) so made-up usernames can't grow memory. In-process locks: this
+    /// assumes one app instance, which is how Threa is deployed (a single replica on SQLite).
     /// </summary>
     private static readonly SemaphoreSlim[] AttemptLocks =
         Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
