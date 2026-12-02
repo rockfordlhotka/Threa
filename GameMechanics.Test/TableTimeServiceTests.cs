@@ -170,6 +170,27 @@ public class TableTimeServiceTests : TestBase
         Assert.AreEqual(3, after.ActionPoints.Available, "The rested AP comes back, with no recovery added");
     }
 
+    [TestMethod]
+    public async Task StartCombat_CharacterActedOutOfCombat_RoundAPStateCleared()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: false);
+        var id = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(id);
+        // Reloaded between fights: an action paid for out of combat
+        character.ActionPoints.Available = 4;
+        character.ActionPoints.PayAction(ActionCostType.TwoAP);
+        character = await character.SaveAsync();
+
+        var result = await service.StartCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(id);
+        Assert.AreEqual(0, after.ActionPoints.ActionsTakenThisRound, "The first combat action isn't a multiple action");
+        Assert.AreEqual(0, after.ActionPoints.Spent);
+        Assert.IsTrue(after.ActionPoints.CanRest);
+        Assert.AreEqual(2, after.ActionPoints.Available, "What was paid stays paid");
+    }
+
     #endregion
 
     #region Rounds

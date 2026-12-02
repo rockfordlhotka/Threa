@@ -545,14 +545,7 @@
     {
         if (Character == null || GetSelectedSkill() == null) return false;
 
-        var baseAPCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var baseFATCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        var totalAPNeeded = baseAPCost + boostAPCost;
-        var totalFATNeeded = baseFATCost + boostFATCost;
-
-        return Character.ActionPoints.Available >= totalAPNeeded &&
-               Character.Fatigue.Value >= totalFATNeeded &&
+        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost) &&
                !Character.IsPassedOut;
     }
 
@@ -582,21 +575,11 @@
         var skill = GetSelectedSkill();
         if (skill == null) return;
 
-        // Deduct base action costs and boost costs
-        var baseAPCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var baseFATCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        var totalAPCost = baseAPCost + boostAPCost;
-        var totalFATCost = baseFATCost + boostFATCost;
-
         // The AS is read before the action is counted and paid for, so the round's first
         // attack takes no multiple-action penalty
         int effectiveAS = GetEffectiveAS();
 
-        Character.ActionPoints.Available -= totalAPCost;
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if (totalFATCost > 0)
-            Character.Fatigue.Value -= totalFATCost;
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Roll attack
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();

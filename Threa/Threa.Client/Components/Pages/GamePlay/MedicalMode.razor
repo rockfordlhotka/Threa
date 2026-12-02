@@ -484,11 +484,7 @@
         // Only check concentration for Self target (Other target doesn't start concentration)
         if (targetType == TargetType.Self && ConcentrationBehavior.IsConcentrating(Character)) return false;
 
-        var apNeeded = (costType == ActionCostType.TwoAP ? 2 : 1) + boostAPCost;
-        var fatNeeded = (costType == ActionCostType.OneAPOneFat ? 1 : 0) + boostFATCost;
-
-        return Character.ActionPoints.Available >= apNeeded &&
-               Character.Fatigue.Value >= fatNeeded;
+        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
     }
 
     private async Task RollCheck()
@@ -516,14 +512,7 @@
             }
         }
 
-        // Deduct costs
-        var apCost = (costType == ActionCostType.TwoAP ? 2 : 1) + boostAPCost;
-        var fatCost = (costType == ActionCostType.OneAPOneFat ? 1 : 0) + boostFATCost;
-
-        Character.ActionPoints.Available -= apCost;
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if (fatCost > 0)
-            Character.Fatigue.Value -= fatCost;
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Create request and resolve using skill definition data
         // AbilityScore is pre-computed and already includes wounds, effects, and attribute bonuses

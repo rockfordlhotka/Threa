@@ -350,11 +350,7 @@
         if (string.IsNullOrEmpty(selectedAttribute)) return false;
         if (targetValue <= 0) return false;
 
-        var apNeeded = (costType == ActionCostType.TwoAP ? 2 : 1) + boostAPCost;
-        var fatNeeded = (costType == ActionCostType.OneAPOneFat ? 1 : 0) + boostFATCost;
-
-        return Character.ActionPoints.Available >= apNeeded &&
-               Character.Fatigue.Value >= fatNeeded;
+        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
     }
 
     private async Task ExecuteAction()
@@ -393,14 +389,7 @@
         int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
         int effectiveValue = ActionAbilityScore.ForAttribute(Character, selectedAttribute) + boostValue - multiActionPenalty;
 
-        // Deduct costs
-        var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        Character.ActionPoints.Available -= (apCost + boostAPCost);
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if ((fatCost + boostFATCost) > 0)
-            Character.Fatigue.Value -= (fatCost + boostFATCost);
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
         
         // Track wound penalty for display separately (wounds are already included in effectASModifier)
         // This is needed for the result breakdown shown to the player

@@ -427,8 +427,7 @@ public class ItemEffectService
         return ItemEffectApplicationResult.Failed(
           $"Insufficient AP. Need {effectDef.ToggleApCost}, have {character.ActionPoints.Available}.");
 
-      character.ActionPoints.Available -= effectDef.ToggleApCost;
-      character.ActionPoints.Spent += effectDef.ToggleApCost;
+      character.ActionPoints.Pay(new Combat.ActionCost(effectDef.ToggleApCost, 0));
     }
 
     var effect = await CreateAndApplyEffectAsync(character, itemId, effectDef);
@@ -466,8 +465,7 @@ public class ItemEffectService
         return ItemEffectApplicationResult.Failed(
           $"Insufficient AP. Need {effectDef.ToggleApCost}, have {character.ActionPoints.Available}.");
 
-      character.ActionPoints.Available -= effectDef.ToggleApCost;
-      character.ActionPoints.Spent += effectDef.ToggleApCost;
+      character.ActionPoints.Pay(new Combat.ActionCost(effectDef.ToggleApCost, 0));
     }
 
     character.Effects.RemoveEffect(existing.Id);

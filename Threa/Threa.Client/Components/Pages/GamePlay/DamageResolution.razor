@@ -442,9 +442,8 @@
     {
         if (!CanAttemptShieldBlock() || Character == null) return;
 
-        // Deduct cost
-        Character.ActionPoints.Available -= 1;
-        Character.Fatigue.Value -= 1;
+        // An active defense: 1 AP + 1 FAT, counted as an action
+        Character.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
 
         // Roll shield block vs TV 8
         int roll = ShieldSkillAS + DiceRoller.Roll4dFPlus();

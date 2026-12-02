@@ -13,7 +13,16 @@ namespace GameMechanics.Combat;
 /// <summary>
 /// AP/FAT cost of an action (base cost plus boosts).
 /// </summary>
-public readonly record struct ActionCost(int AP, int FAT);
+public readonly record struct ActionCost(int AP, int FAT)
+{
+    /// <summary>
+    /// An action's cost: 1 AP + 1 FAT, or 2 AP, plus any AP/FAT boost.
+    /// </summary>
+    public static ActionCost For(ActionCostType costType, int apBoost = 0, int fatBoost = 0) =>
+        costType == ActionCostType.TwoAP
+            ? new ActionCost(2 + apBoost, fatBoost)
+            : new ActionCost(1 + apBoost, 1 + fatBoost);
+}
 
 /// <summary>
 /// What applying a hit did to the defender.
@@ -90,12 +99,8 @@ public class CombatService
         data.DefenseType == DefenseType.ShieldBlock ||
         (data.DefenseType == DefenseType.Parry && !data.IsInParryMode);
 
-    private static ActionCost GetCost(ActionCostType costType, int apBoost, int fatBoost)
-    {
-        int baseAP = costType == ActionCostType.TwoAP ? 2 : 1;
-        int baseFAT = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-        return new ActionCost(baseAP + apBoost, baseFAT + fatBoost);
-    }
+    private static ActionCost GetCost(ActionCostType costType, int apBoost, int fatBoost) =>
+        ActionCost.For(costType, apBoost, fatBoost);
 
     /// <summary>
     /// Charges the attacker when they lock in their attack.
@@ -132,19 +137,11 @@ public class CombatService
         return true;
     }
 
-    private static void Charge(CharacterEdit character, ActionCost cost)
-    {
-        character.ActionPoints.Available -= cost.AP;
-        character.ActionPoints.ActionsTakenThisRound += 1;
-        character.Fatigue.Value -= cost.FAT;
-    }
+    private static void Charge(CharacterEdit character, ActionCost cost) =>
+        character.ActionPoints.PayAction(cost);
 
-    private static void Refund(CharacterEdit character, ActionCost cost)
-    {
-        character.ActionPoints.Available += cost.AP;
-        character.ActionPoints.ActionsTakenThisRound -= 1;
-        character.Fatigue.Value += cost.FAT;
-    }
+    private static void Refund(CharacterEdit character, ActionCost cost) =>
+        character.ActionPoints.RefundAction(cost);
 
     #endregion
 

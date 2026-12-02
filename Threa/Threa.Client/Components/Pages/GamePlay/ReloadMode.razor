@@ -444,14 +444,7 @@
         if (Character == null || selectedWeapon == null || selectedMagazine == null) return false;
         if (GetRoundsToLoad() <= 0) return false;
 
-        var apNeeded = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatNeeded = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        // Can't start concentration if already concentrating (unless user confirms break)
-        // But we check this in ExecuteReload, not here
-
-        return Character.ActionPoints.Available >= apNeeded &&
-               Character.Fatigue.Value >= fatNeeded &&
+        return Character.ActionPoints.CanPay(costType) &&
                !Character.IsPassedOut;
     }
 
@@ -504,14 +497,7 @@
             }
         }
 
-        // Deduct costs
-        var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        Character.ActionPoints.Available -= apCost;
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if (fatCost > 0)
-            Character.Fatigue.Value -= fatCost;
+        Character.ActionPoints.PayAction(costType);
 
         // Calculate reload amounts
         int roundsToLoad = GetRoundsToLoad();

@@ -308,7 +308,7 @@
                             <button class="btn combat-tile combat-tile-other @(!CanRest() && !(Character?.IsPassedOut ?? true) ? "combat-tile-dimmed" : "")"
                                     @onclick="StartRest"
                                     disabled="@(!CanRest())"
-                                    title="@(CanRest() ? "Spend 1 AP to recover 1 FAT" : Character?.Fatigue.Value >= Character?.Fatigue.BaseValue ? "Fatigue is already at maximum" : "Rest requires 1 AP")">
+                                    title="@RestTitle()">
                                 <i class="bi bi-cup-hot"></i>
                                 <span>Rest</span>
                             </button>
@@ -498,7 +498,29 @@
                 <i class="bi bi-cup-hot"></i> <strong>Rest</strong>
             </div>
             <div class="card-body text-center">
-                <p>Spend 1 AP to recover 1 FAT</p>
+                <p>Rest instead of acting this round: each AP you rest with recovers 1 FAT.</p>
+                <div class="d-flex justify-content-center align-items-center gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => restPoints = Math.Max(1, restPoints - 1)"
+                            disabled="@(restPoints <= 1)" title="Rest with less AP">
+                        <i class="bi bi-dash"></i>
+                    </button>
+                    <strong>@restPoints AP</strong>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => restPoints = Math.Min(MaxRestPoints(), restPoints + 1)"
+                            disabled="@(restPoints >= MaxRestPoints())" title="Rest with more AP">
+                        <i class="bi bi-plus"></i>
+                    </button>
+                </div>
+                @if (Character != null && Character.ActionPoints.Available > restPoints)
+                {
+                    <p class="small text-muted">
+                        Your other @(Character.ActionPoints.Available - restPoints) AP is held until the end of the round:
+                        you can't act again this round.
+                    </p>
+                }
+                else
+                {
+                    <p class="small text-muted">You can't act again this round.</p>
+                }
                 <div class="d-flex justify-content-center gap-2">
                     <button class="btn btn-success" @onclick="ConfirmRest" disabled="@(!CanRest())">
                         <i class="bi bi-check"></i> Confirm
@@ -1442,15 +1464,24 @@
     }
 
 
+    private int restPoints = 1;
+
     private void StartRest()
     {
-        if (Character?.IsPassedOut ?? true) return;
+        if (!CanRest()) return;
+        restPoints = MaxRestPoints();
         combatMode = CombatMode.Rest;
     }
+
+    /// <summary>Most AP worth resting with: no more than the character has, nor than the FAT they're missing.</summary>
+    private int MaxRestPoints() => Character == null ? 1 :
+        Math.Max(1, Math.Min(Character.ActionPoints.Available,
+            Character.Fatigue.BaseValue - Character.Fatigue.Value - Character.Fatigue.PendingHealing));
 
     private async Task ConfirmRest()
     {
         if (!CanRest() || Character == null) return;
+        var points = Math.Clamp(restPoints, 1, Character.ActionPoints.Available);
 
         // Resting ends parry mode
         if (CombatStanceBehavior.IsInParryMode(Character))
@@ -1458,10 +1489,10 @@
             CombatStanceBehavior.EndParryMode(Character);
         }
 
-        Character.ActionPoints.Available -= 1;
-        Character.Fatigue.PendingHealing += 1;
+        // Queues the FAT healing and holds the rest of the round's AP (ACTION_POINTS.md "Rest Action")
+        Character.ActionPoints.Rest(points);
 
-        LogActivity($"{Character.Name} rests, recovering some fatigue.", ActivityCategory.Health);
+        LogActivity($"{Character.Name} rests with {points} AP, recovering some fatigue.", ActivityCategory.Health);
 
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
@@ -1483,9 +1514,21 @@
         !Character.IsPassedOut;
 
     private bool CanRest() =>
-        Character?.ActionPoints.Available >= 1 &&
-        Character?.Fatigue.Value < Character?.Fatigue.BaseValue &&
+        Character != null &&
+        Character.ActionPoints.CanRest &&
+        Character.Fatigue.Value < Character.Fatigue.BaseValue &&
         !Character.IsPassedOut;
+
+    private string RestTitle()
+    {
+        if (Character == null) return "";
+        if (CanRest()) return "Rest instead of acting: each AP recovers 1 FAT";
+        if (Character.Fatigue.Value >= Character.Fatigue.BaseValue) return "Fatigue is already at maximum";
+        if (!Character.ActionPoints.CanRest && Character.ActionPoints.Available >= 1)
+            return "You've already acted or spent AP this round";
+        if (Character.IsPassedOut) return "Passed out";
+        return "Rest requires 1 AP";
+    }
 
     private bool CanActivateImplant() =>
         Character?.ActionPoints.Available >= 1 &&
@@ -1617,18 +1660,10 @@
 
         CombatStanceBehavior.ClearStance(Character);
 
-        // Deduct cost: 1 AP + 1 FAT (or 2 AP if no FAT)
-        if (Character.Fatigue.Value >= 1)
-        {
-            Character.ActionPoints.Available -= 1;
-            Character.ActionPoints.ActionsTakenThisRound += 1;
-            Character.Fatigue.Value -= 1;
-        }
-        else
-        {
-            Character.ActionPoints.Available -= 2;
-            Character.ActionPoints.ActionsTakenThisRound += 1;
-        }
+        // Entering parry mode is an action: 1 AP + 1 FAT (or 2 AP if no FAT)
+        Character.ActionPoints.PayAction(Character.Fatigue.Value >= 1
+            ? ActionCostType.OneAPOneFat
+            : ActionCostType.TwoAP);
 
         var effect = EffectPortal.CreateChild(
             EffectType.CombatStance,
