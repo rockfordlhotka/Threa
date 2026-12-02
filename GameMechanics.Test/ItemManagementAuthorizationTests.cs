@@ -109,7 +109,7 @@ public class ItemManagementAuthorizationTests : TestBase
     }
 
     [TestMethod]
-    public async Task UpdateItemAsync_OwnItem_ChangesAmountsButNotOwnerEquipOrContainer()
+    public async Task UpdateItemAsync_OwnItem_ChangesAmountsOnly()
     {
         InitServices();
         var alices = await CharacterOfAsync(Alice, "Alice's");
@@ -125,6 +125,8 @@ public class ItemManagementAuthorizationTests : TestBase
             EquippedSlots = [EquipmentSlot.MainHand],
             ContainerItemId = Guid.NewGuid(),
             StackSize = 4,
+            CustomName = "Renamed",
+            CurrentDurability = 1,
             CustomProperties = "{\"LoadedAmmo\":7}"
         });
 
@@ -135,6 +137,8 @@ public class ItemManagementAuthorizationTests : TestBase
         Assert.AreEqual(alices.Id, stored.OwnerCharacterId);
         Assert.IsFalse(stored.IsEquipped);
         Assert.IsNull(stored.ContainerItemId);
+        Assert.IsNull(stored.CustomName, "A page's older copy can't rename it");
+        Assert.AreEqual(sword.CurrentDurability, stored.CurrentDurability);
     }
 
     [TestMethod]

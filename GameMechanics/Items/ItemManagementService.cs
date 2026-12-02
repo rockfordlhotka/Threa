@@ -87,9 +87,10 @@ public class ItemManagementService
   }
 
   /// <summary>
-  /// Changes what an item holds or how much of it there is: its stack size, durability, name and
-  /// custom properties (e.g. loaded ammo). Who owns it, whether it's equipped and which container
-  /// it's in stay as stored; those change only through the operations that apply curses and item
+  /// Changes what an item holds or how much of it there is: its stack size and custom properties
+  /// (e.g. loaded ammo). Everything else stays as stored (a page's older copy can't undo a rename
+  /// or a durability change made elsewhere); who owns it, whether it's equipped and which container
+  /// it's in those change only through the operations that apply curses and item
   /// effects (equip, unequip, move, remove, transfer). A stack size below 1 uses the item up
   /// (deleted), which an equipped item can't be.
   /// </summary>
@@ -115,8 +116,6 @@ public class ItemManagementService
         }
 
         stored.StackSize = item.StackSize;
-        stored.CurrentDurability = item.CurrentDurability;
-        stored.CustomName = item.CustomName;
         stored.CustomProperties = item.CustomProperties;
         var updated = await _itemDal.UpdateItemAsync(stored);
         return ItemOperationResult.Succeeded(updated);
@@ -125,6 +124,10 @@ public class ItemManagementService
     catch (NotFoundException)
     {
       return ItemOperationResult.Failed("That item no longer exists.");
+    }
+    catch (Exception)
+    {
+      return ItemOperationResult.Failed("Failed to update item.");
     }
   }
 
@@ -167,7 +170,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to add item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to add item.");
     }
   }
 
@@ -250,7 +253,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to equip item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to equip item.");
     }
   }
 
@@ -301,7 +304,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to unequip item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to unequip item.");
     }
   }
 
@@ -348,7 +351,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to remove item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to remove item.");
     }
   }
 
@@ -411,7 +414,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to transfer item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to transfer item.");
     }
   }
 
@@ -492,7 +495,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to move item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to move item.");
     }
   }
 
@@ -547,7 +550,7 @@ public class ItemManagementService
     }
     catch (Exception ex)
     {
-      return ItemOperationResult.Failed($"Failed to use item: {ex.Message}");
+      return ItemOperationResult.Failed("Failed to use item.");
     }
   }
 
