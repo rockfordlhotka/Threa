@@ -669,6 +669,15 @@
             {
                 var message = passOut ? $"{name} is knocked out" : $"{name} is brought round";
                 ActivityLog.Publish(TableId, message, "GM", ActivityCategory.Health);
+                // The player's page reloads, so it can't act on a copy from before the change
+                await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                {
+                    CharacterId = CharacterId,
+                    UpdateType = CharacterUpdateType.StatsChanged,
+                    CampaignId = TableId.ToString(),
+                    SourceId = "GM",
+                    Description = message
+                });
                 ShowFeedback(message, "alert-success");
             }
         }

@@ -65,8 +65,9 @@ public class LowFatEffectsTests : TestBase
         var effectPortal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
         var character = dp.Create(42);
 
-        // Set FAT to 0
+        // Set FAT to 0, with VIT below 5 so natural recovery doesn't lift it to 1 before the check
         character.Fatigue.Value = 0;
+        character.Vitality.Value = 4;
         character.IsPassedOut = false;
 
         // Act
