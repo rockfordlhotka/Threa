@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Csla;
 using Csla.Configuration;
@@ -190,6 +191,48 @@ public class PasswordRecoveryTests : TestBase
     }
 
     [TestMethod]
+    public async Task ValidateAnswer_ParallelWrongGuesses_StillLockOut()
+    {
+        // Each guess reads and rewrites the attempt counter; in parallel they used to overwrite
+        // each other and the lockout never tripped
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
+        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
+        await ClearPlayersAsync();
+        await CreateTestUser(registrationPortal, "testuser", "secret");
+
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(async () =>
+        {
+            var guess = await portal.CreateAsync();
+            guess.Username = "testuser";
+            guess.SecretAnswer = $"guess {i}";
+            await portal.ExecuteAsync(guess);
+        })));
+
+        Assert.IsTrue(await provider.GetRequiredService<IPlayerDal>().IsRecoveryLockedOutAsync("testuser"));
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_RightAnswerShortPassword_AnswerAcceptedPasswordRefused()
+    {
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
+        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
+        await ClearPlayersAsync();
+        await CreateTestUser(registrationPortal, "testuser", "secret");
+
+        var cmd = await portal.CreateAsync();
+        cmd.Username = "testuser";
+        cmd.SecretAnswer = "secret";
+        cmd.NewPassword = "short";
+        cmd = await portal.ExecuteAsync(cmd);
+
+        Assert.IsTrue(cmd.IsAnswerValid, "The page stays on the new-password step");
+        Assert.IsFalse(cmd.PasswordResetSuccess);
+        StringAssert.Contains(cmd.ErrorMessage, "at least 6 characters");
+    }
+
+    [TestMethod]
     public async Task ResetPassword_WrongAnswers_LockOutEvenTheRightAnswer()
     {
         var provider = InitServices();
@@ -231,6 +274,7 @@ public class PasswordRecoveryTests : TestBase
         // Act
         var cmd = await portal.CreateAsync();
         cmd.Username = "testuser";
+        cmd.SecretAnswer = "secret";
         cmd.NewPassword = "short"; // Less than 6 chars
         cmd = await portal.ExecuteAsync(cmd);
 

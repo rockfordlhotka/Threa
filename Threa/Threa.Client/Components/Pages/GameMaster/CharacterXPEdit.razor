@@ -12,7 +12,7 @@
 
 <h3>Edit Character XP</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 @if (vm.Model == null)
 {
@@ -114,7 +114,9 @@ else
         try
         {
             await vm.SaveAsync();
-            successMessage = "XP updated successfully!";
+            // vm.SaveAsync doesn't throw: a failure shows in the error line instead
+            if (Threa.Services.UserErrors.For(vm) is null)
+                successMessage = "XP updated successfully!";
         }
         finally
         {

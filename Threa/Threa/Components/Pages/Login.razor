@@ -1,13 +1,15 @@
-﻿@page "/login"
+@page "/login"
 
 @using GameMechanics.Player
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Authentication.Cookies
 @using System.Security.Claims
+@using Microsoft.Extensions.Logging
 
 @inject IHttpContextAccessor httpContextAccessor
 @inject IDataPortal<UserValidation> portal
 @inject NavigationManager NavigationManager
+@inject ILogger<Login> Logger
 
 <PageTitle>Threa - Login</PageTitle>
 
@@ -106,9 +108,13 @@
                 Message = "Invalid credentials";
             }
         }
-        catch (DataPortalException)
+        catch (DataPortalException ex)
         {
-            // One message for every failure: details would tell an attacker which part was wrong
+            // One message for every failure: details would tell an attacker which part was wrong.
+            // A real fault (e.g. the database is down) goes to the log for the operator; wrong
+            // credentials (NotFound, or a missing username/password) are ordinary and not logged.
+            if (ex.BusinessException is not (Threa.Dal.NotFoundException or System.Security.SecurityException))
+                Logger.LogWarning(ex.BusinessException ?? ex, "Login failed with an error");
             Message = "Invalid credentials";
         }
     }

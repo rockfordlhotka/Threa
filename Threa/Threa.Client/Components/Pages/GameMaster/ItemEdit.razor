@@ -30,9 +30,9 @@
     <a href="/gamemaster/items" class="btn btn-outline-secondary btn-sm">Back to Items</a>
 </div>
 
-@if (!string.IsNullOrEmpty(vm.ViewModelErrorText))
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
 {
-    <div class="alert alert-danger">@vm.ViewModelErrorText</div>
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 }
 
 @if (vm.Model == null)
@@ -1385,8 +1385,8 @@ else
 
     private async Task SaveData()
     {
+        // vm.Saved navigates away; a failed save stays here and shows why
         await vm.SaveAsync();
-        NavigationManager.NavigateTo("/gamemaster/items");
     }
 
     private void Cancel()

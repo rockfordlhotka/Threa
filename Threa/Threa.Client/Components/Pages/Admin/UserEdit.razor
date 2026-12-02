@@ -13,7 +13,7 @@
 
 <h3>Edit User</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 @if (vm.Model == null)
 {
@@ -68,8 +68,8 @@ else
 
     private async Task SaveData()
     {
+        // vm.Saved navigates away; a failed save stays here and shows why
         await vm.SaveAsync();
-        NavigationManager.NavigateTo("/admin/users");
     }
 
     private void Cancel()

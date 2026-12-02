@@ -21,9 +21,9 @@
     <a href="/gamemaster/skills/new" class="btn btn-primary btn-sm">Add New Skill</a>
 </div>
 
-@if (!string.IsNullOrEmpty(vm.ViewModelErrorText))
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
 {
-    <div class="alert alert-danger">@vm.ViewModelErrorText</div>
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 }
 
 @if (vm.Model == null)
