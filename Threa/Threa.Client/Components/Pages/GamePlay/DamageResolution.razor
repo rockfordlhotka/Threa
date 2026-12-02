@@ -121,7 +121,14 @@
                             <strong>Shield Block @(shieldBlockResult.Success ? "Success!" : "Failed")</strong>
                         </div>
                         <div class="card-body">
-                            <p>Rolled @shieldBlockResult.Roll vs TV 8</p>
+                            @if (shieldBlockResult.FocusFailure != null)
+                            {
+                                <p class="text-danger">@shieldBlockResult.FocusFailure</p>
+                            }
+                            else
+                            {
+                                <p>Rolled @shieldBlockResult.Roll vs TV 8</p>
+                            }
                             @if (shieldBlockResult.Success)
                             {
                                 <p class="text-success">Shield will absorb damage first!</p>
@@ -443,7 +450,18 @@
         if (!CanAttemptShieldBlock() || Character == null) return;
 
         // An active defense: 1 AP + 1 FAT, counted as an action
-        Character.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
+        var attempt = Character.ActionPoints.StartAction(ActionCostType.OneAPOneFat, 0, 0, DiceRoller);
+        if (!attempt.Succeeded)
+        {
+            // Low FAT or VIT and a failed Focus roll: no block, the cost stays spent
+            shieldBlockUsed = true;
+            shieldBlockResult = new ShieldBlockResultData
+            {
+                Success = false,
+                FocusFailure = attempt.Focus!.Describe(Character.Name)
+            };
+            return;
+        }
 
         // Roll shield block vs TV 8
         int roll = ShieldSkillAS + DiceRoller.Roll4dFPlus();
@@ -510,7 +528,7 @@
             ArmorPieces = armorAtLocation,
             Shield = shieldInfo,
             ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
-            ShieldBlockRV = shieldBlockResult?.RV
+            ShieldBlockRV = shieldBlockResult is { FocusFailure: null } ? shieldBlockResult.RV : null
         };
 
         // Resolve damage
@@ -617,5 +635,6 @@
         public bool Success { get; set; }
         public int Roll { get; set; }
         public int RV { get; set; }
+        public string? FocusFailure { get; set; }
     }
 }
