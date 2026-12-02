@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
@@ -246,31 +247,40 @@ public class TimeAdvancementService
     }
 
     /// <summary>
-    /// Processes every loaded character, then saves the ones that processed cleanly. Saving
-    /// only after everyone is processed matters: one character's processing can change another
-    /// (linked effects ending with the caster's concentration, medical healing on a patient),
-    /// and that change has to be in the other character's save. A character whose processing
-    /// failed isn't saved.
+    /// Processes every loaded character, then saves them all. Saving only after everyone is
+    /// processed matters: one character's processing can change another (linked effects ending
+    /// with the caster's concentration, medical healing on a patient), and that change has to be
+    /// in the other character's save.
     /// </summary>
+    /// <remarks>
+    /// If any character's processing fails, nothing is saved and the error names the character:
+    /// saving the others could keep half of a change between two characters (a patient saved
+    /// with the healing while the healer, unsaved, still has the treatment that heals again).
+    /// </remarks>
     private async Task ProcessThenSaveAsync(Dictionary<int, CharacterEdit> loadedCharacters,
         TimeAdvancementResult result, Func<CharacterEdit, Task> process)
     {
-        var processed = new List<int>();
+        var failed = new List<int>();
         foreach (var (id, character) in loadedCharacters)
         {
             try
             {
                 await process(character);
-                processed.Add(id);
             }
             catch (Exception ex)
             {
-                result.FailedCharacterIds.Add(id);
+                failed.Add(id);
                 result.Errors.Add($"Character {id}: {ex.Message}");
             }
         }
+        if (failed.Count > 0)
+        {
+            result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
+            result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
+            return;
+        }
 
-        foreach (var id in processed)
+        foreach (var id in loadedCharacters.Keys)
         {
             try
             {

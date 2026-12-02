@@ -33,9 +33,10 @@ public class TableCharacterList : ReadOnlyListBase<TableCharacterList, TableChar
                 {
                     character = await characterDal.GetCharacterAsync(tc.CharacterId);
                 }
-                catch (NotFoundException)
+                catch (Exception ex) when (ex is NotFoundException or OperationFailedException)
                 {
-                    // The character was deleted but is still listed at the table
+                    // Deleted but still listed at the table, or a record that can't be read:
+                    // show a placeholder rather than failing the whole roster
                 }
 
                 Add(characterPortal.FetchChild(tc, character));

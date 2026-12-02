@@ -174,6 +174,34 @@ public class TargetingExchangeTests : TestBase
     }
 
     [TestMethod]
+    public async Task ConfirmAndCancelAtOnce_ExactlyOneWins()
+    {
+        // The defender confirms while the attacker cancels, on different threads, many times over:
+        // each exchange ends either resolved (one result) or cancelled (one cancel), never both
+        var dice = new DeterministicDiceRoller();
+        for (int i = 0; i < 100; i++)
+            dice.Queue4dFPlusResults(0).QueueDiceRolls(10, 7);
+        var (manager, _) = await SetupAsync(dice);
+
+        for (int i = 0; i < 50; i++)
+        {
+            var (interaction, _) = await StartAsync(manager, Sword());
+            await manager.ConfirmAttackerAsync(interaction.InteractionId);
+            var defense = new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 };
+
+            await Task.WhenAll(
+                Task.Run(() => manager.UpdateDefenderDataAsync(interaction.InteractionId, defense, isConfirmed: true)),
+                Task.Run(() => manager.CancelAsync(interaction.InteractionId, "changed my mind")));
+
+            int results = Published<TargetingResultMessage>().Count(m => m.InteractionId == interaction.InteractionId);
+            int cancels = Published<TargetingCancelledMessage>().Count(m => m.InteractionId == interaction.InteractionId);
+            Assert.AreEqual(1, results + cancels, $"Round {i}: {results} result(s), {cancels} cancel(s)");
+            Assert.AreEqual(results == 1 ? TargetingState.Resolved : TargetingState.Cancelled, interaction.State);
+            Assert.IsNull(manager.GetActiveInteractionForDefender(DefenderId), "The defender is free again");
+        }
+    }
+
+    [TestMethod]
     public async Task MeleeExchange_ActiveDodgeBeatsAttack_MissesAndAppliesNothing()
     {
         // Attack 4dF+ = 0, dodge 4dF+ = +3
