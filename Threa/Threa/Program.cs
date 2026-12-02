@@ -44,7 +44,13 @@ builder.Services.AddScoped(typeof(CircuitHandler), typeof(ActiveCircuitHandler))
 
 builder.Services.AddCsla(o => o
     .AddAspNetCore()
-    .AddServerSideBlazor(o => o.UseInMemoryApplicationContextManager = true));
+    .AddServerSideBlazor(o => o.UseInMemoryApplicationContextManager = true)
+    // Everything runs in this process (no remote data portal), and the pages keep the objects
+    // they fetched and save them again, often without taking the object SaveAsync returns. With
+    // the default clone-on-save that kept instance stays new and dirty, so the next save inserts
+    // its children again and plain-field state is lost. Saving in place avoids all of that.
+    // GameMechanics.Test's TestBase uses the same setting.
+    .DataPortal(dp => dp.AddClientSideDataPortal(c => c.AutoCloneOnUpdate = false)));
 
 builder.Services.AddSqlite();
 builder.Services.AddGameMechanics();

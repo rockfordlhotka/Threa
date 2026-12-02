@@ -5,7 +5,6 @@
 @using GameMechanics.Time.Calendars
 @using Threa.Dal
 
-@inject IDataPortal<CharacterEdit> characterPortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IGameCalendarProvider CalendarProvider
 
@@ -279,130 +278,58 @@
     private string editDescription = string.Empty;
     private string editNotes = string.Empty;
 
+    // Each edit changes the character the Play page holds and lets the page save it (one
+    // instance, one save). Fetching a separate copy here and saving that raced the page's own
+    // save of its older copy, which could write the old value back.
+    private async Task<bool> SaveFieldAsync(Action<CharacterEdit> change, string description)
+    {
+        if (Character == null) return false;
+        change(Character);
+        await OnCharacterChanged.InvokeAsync();
+        await PublishUpdate(description);
+        return true;
+    }
+
     private async Task SaveHeight()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.Height = editHeight;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Height updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.Height = editHeight, "Height updated"))
             isEditingHeight = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveWeight()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.Weight = editWeight;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Weight updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.Weight = editWeight, "Weight updated"))
             isEditingWeight = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveSkin()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.SkinDescription = editSkin;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Skin description updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.SkinDescription = editSkin, "Skin description updated"))
             isEditingSkin = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveHair()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.HairDescription = editHair;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Hair description updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.HairDescription = editHair, "Hair description updated"))
             isEditingHair = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveAliases()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.Aliases = editAliases;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Aliases updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.Aliases = editAliases, "Aliases updated"))
             isEditingAliases = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveDescription()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.Description = editDescription;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Backstory updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.Description = editDescription, "Backstory updated"))
             isEditingDescription = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task SaveNotes()
     {
-        if (Character == null) return;
-        try
-        {
-            var character = await characterPortal.FetchAsync(Character.Id);
-            character.Notes = editNotes;
-            await characterPortal.UpdateAsync(character);
-            await PublishUpdate("Notes updated");
-            await OnCharacterChanged.InvokeAsync();
+        if (await SaveFieldAsync(c => c.Notes = editNotes, "Notes updated"))
             isEditingNotes = false;
-        }
-        catch
-        {
-            // Silently fail - character will reload on next refresh
-        }
     }
 
     private async Task PublishUpdate(string description)

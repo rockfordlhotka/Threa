@@ -43,7 +43,8 @@ public abstract class TestBase
         _dbPaths.Add(DbPath);
 
         var services = new ServiceCollection();
-        services.AddCsla();
+        // As the app configures it (Threa/Program.cs): saves update the same instance
+        services.AddCsla(o => o.DataPortal(dp => dp.AddClientSideDataPortal(c => c.AutoCloneOnUpdate = false)));
         services.AddTestSqlite(DbPath);
         ConfigureAdditionalServices(services);
         Services = services.BuildServiceProvider();

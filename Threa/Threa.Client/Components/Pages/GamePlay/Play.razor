@@ -991,7 +991,7 @@ private async Task LoadTableCharactersAsync()
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to save character: {ex.Message}";
+            errorMessage = $"Failed to save character: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
