@@ -95,16 +95,32 @@ public class PlayerSaveTests : TestBase
     }
 
     [DataTestMethod]
-    [DataRow("")]
-    [DataRow(null)]
-    [DataRow("wrong-pw")]
-    public async Task Login_WithoutTheRightPassword_Refused(string? password)
+    [DataRow("bob", "wrong-pw")]
+    [DataRow("nobody", OriginalPassword)]
+    public async Task Login_WithoutTheRightPassword_Refused(string username, string password)
     {
         var provider = InitServices(seedData: false);
         await AddFullPlayerAsync();
         var portal = provider.GetRequiredService<IDataPortal<UserValidation>>();
 
-        await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync("bob", password!));
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync(username, password));
+        Assert.IsInstanceOfType<NotFoundException>(ex.BusinessException);
+    }
+
+    [DataTestMethod]
+    [DataRow("bob", "")]
+    [DataRow("bob", null)]
+    [DataRow("", OriginalPassword)]
+    [DataRow(null, OriginalPassword)]
+    public async Task Login_MissingUsernameOrPassword_RefusedBeforeTheLookup(string? username, string? password)
+    {
+        // UserValidation refuses these itself, whatever the DAL would do
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<UserValidation>>();
+
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync(username, password));
+        Assert.IsInstanceOfType<System.Security.SecurityException>(ex.BusinessException);
     }
 
     [TestMethod]

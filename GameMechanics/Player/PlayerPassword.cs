@@ -60,13 +60,6 @@ namespace GameMechanics.Player
             LoadProperties(data);
         }
 
-        [Fetch]
-        private async Task Fetch(string email, [Inject] IPlayerDal dal)
-        {
-            var data = await dal.GetPlayerByEmailAsync(email, NewPassword);
-            LoadProperties(data);
-        }
-
         private void LoadProperties(Threa.Dal.Dto.Player data)
         {
             using (BypassPropertyChecks)
