@@ -18,7 +18,6 @@ public class TableCharacterList : ReadOnlyListBase<TableCharacterList, TableChar
     private async Task FetchAsync(Guid tableId,
         [Inject] ITableDal tableDal,
         [Inject] ICharacterDal characterDal,
-        [Inject] ICharacterEffectDal effectDal,
         [Inject] IChildDataPortal<TableCharacterInfo> characterPortal)
     {
         var tableCharacters = await tableDal.GetTableCharactersAsync(tableId);
@@ -27,21 +26,16 @@ public class TableCharacterList : ReadOnlyListBase<TableCharacterList, TableChar
         {
             foreach (var tc in tableCharacters)
             {
-                // Load the character details
+                // The character's effects (wounds, conditions, concentration) are part of the
+                // character record, which is where CharacterEdit keeps them
                 Threa.Dal.Dto.Character? character = null;
                 try
                 {
                     character = await characterDal.GetCharacterAsync(tc.CharacterId);
-
-                    // Populate effects for wound/effect counting in TableCharacterInfo
-                    if (character != null)
-                    {
-                        character.Effects = await effectDal.GetCharacterEffectsAsync(tc.CharacterId);
-                    }
                 }
-                catch
+                catch (NotFoundException)
                 {
-                    // Character might have been deleted
+                    // The character was deleted but is still listed at the table
                 }
 
                 Add(characterPortal.FetchChild(tc, character));

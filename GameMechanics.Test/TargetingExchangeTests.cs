@@ -126,6 +126,53 @@ public class TargetingExchangeTests : TestBase
         Assert.IsTrue(Published<TargetingResultMessage>().Last().DamageAccepted);
     }
 
+    /// <summary>A melee exchange both sides have confirmed, resolved as a hit (SV 4).</summary>
+    private async Task<(ITargetingInteractionManager Manager, TargetingInteraction Interaction)> ResolvedExchangeAsync()
+    {
+        // Two resolutions' worth of dice: a second roll would show as a second, different result
+        var (manager, _) = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0, 4).QueueDiceRolls(10, 7, 10, 7));
+        var (interaction, _) = await StartAsync(manager, Sword());
+        await manager.ConfirmAttackerAsync(interaction.InteractionId);
+        await manager.UpdateDefenderDataAsync(interaction.InteractionId,
+            new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 }, isConfirmed: true);
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        return (manager, interaction);
+    }
+
+    [TestMethod]
+    public async Task Resolve_CalledAgain_ReturnsTheSameResultWithoutRerolling()
+    {
+        var (manager, interaction) = await ResolvedExchangeAsync();
+        var first = interaction.Resolution;
+
+        var again = await Task.WhenAll(
+            manager.ResolveInteractionAsync(interaction.InteractionId),
+            manager.ResolveInteractionAsync(interaction.InteractionId));
+
+        Assert.AreSame(first, again[0]);
+        Assert.AreSame(first, again[1]);
+        Assert.AreEqual(1, Published<TargetingResultMessage>().Count(), "One result, published once");
+    }
+
+    [TestMethod]
+    public async Task ResolvedExchange_LateConfirmOrCancel_ChangesNothing()
+    {
+        var (manager, interaction) = await ResolvedExchangeAsync();
+        var first = interaction.Resolution;
+
+        // A page that missed the result confirms again, then gives up and cancels
+        await manager.UpdateAttackerDataAsync(interaction.InteractionId, Sword(skillAS: 20), isConfirmed: true);
+        await manager.UpdateDefenderDataAsync(interaction.InteractionId,
+            new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 }, isConfirmed: true);
+        await manager.CancelAsync(interaction.InteractionId, "late");
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreSame(first, interaction.Resolution);
+        Assert.AreEqual(12, interaction.AttackerData.SkillAS, "The resolved attack's data stays as resolved");
+        Assert.AreEqual(1, Published<TargetingResultMessage>().Count());
+        Assert.AreEqual(0, Published<TargetingCancelledMessage>().Count());
+    }
+
     [TestMethod]
     public async Task MeleeExchange_ActiveDodgeBeatsAttack_MissesAndAppliesNothing()
     {

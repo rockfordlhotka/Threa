@@ -288,8 +288,9 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
             VitPendingHealing = character.VitPendingHealing;
 
             // Calculate wound and effect counts from Effects list
-            var wounds = character.Effects?.Where(e => e.EffectType == EffectType.Wound).ToList() ?? [];
-            var nonWoundEffects = character.Effects?.Where(e => e.EffectType != EffectType.Wound).ToList() ?? [];
+            var active = character.Effects?.Where(e => e.IsActive).ToList() ?? [];
+            var wounds = active.Where(e => e.EffectType == EffectType.Wound).ToList();
+            var nonWoundEffects = active.Where(e => e.EffectType != EffectType.Wound).ToList();
 
             WoundCount = wounds.Count;
             EffectCount = nonWoundEffects.Count;
@@ -306,7 +307,7 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
             EffectSummary = string.Join(", ", effectDescriptions);
 
             // Check concentration status
-            var concentrationEffect = character.Effects?.FirstOrDefault(e => e.EffectType == EffectType.Concentration);
+            var concentrationEffect = active.FirstOrDefault(e => e.EffectType == EffectType.Concentration);
             IsConcentrating = concentrationEffect != null;
             if (concentrationEffect != null)
             {

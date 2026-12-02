@@ -19,6 +19,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     private readonly ConcurrentDictionary<Guid, TargetingInteraction> _interactions = new();
     private readonly ConcurrentDictionary<int, Queue<Guid>> _defenderQueues = new();
     private readonly ConcurrentDictionary<int, Guid> _activeDefenderInteractions = new();
+    /// <summary>Exchanges whose resolution has started; each is resolved by exactly one caller.</summary>
+    private readonly ConcurrentDictionary<Guid, byte> _resolutionClaims = new();
     private readonly ITimeEventPublisher _publisher;
     private readonly IDiceRoller _diceRoller;
     private readonly ILogger<TargetingInteractionManager> _logger;
@@ -172,6 +174,11 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             _logger.LogWarning("Attempted to update non-existent interaction {InteractionId}", interactionId);
             return;
         }
+        if (IsFinished(interaction))
+        {
+            _logger.LogDebug("Ignored attacker update for finished interaction {InteractionId}", interactionId);
+            return;
+        }
 
         interaction.AttackerData = data;
         interaction.AttackerConfirmed = isConfirmed;
@@ -212,6 +219,11 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         if (!_interactions.TryGetValue(interactionId, out var interaction))
         {
             _logger.LogWarning("Attempted to update non-existent interaction {InteractionId}", interactionId);
+            return;
+        }
+        if (IsFinished(interaction))
+        {
+            _logger.LogDebug("Ignored defender update for finished interaction {InteractionId}", interactionId);
             return;
         }
 
@@ -286,6 +298,12 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             return;
         }
+        // A resolved exchange stays resolved (its result may already be applied); cancelling
+        // twice is a no-op. A resolution in progress has claimed the exchange.
+        if (IsFinished(interaction) || _resolutionClaims.ContainsKey(interactionId))
+        {
+            return;
+        }
 
         interaction.State = TargetingState.Cancelled;
         interaction.UpdatedAt = DateTime.UtcNow;
@@ -326,6 +344,18 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
             return null;
+        }
+        if (interaction.State == TargetingState.Cancelled)
+        {
+            return null;
+        }
+
+        // Resolve once: both sides confirming at the same moment (two circuits, or an agent and a
+        // page) both reach here, and a second roll would re-publish a different result that
+        // callers apply again. The first caller claims the exchange; later ones get its result.
+        if (!_resolutionClaims.TryAdd(interactionId, 0))
+        {
+            return interaction.Resolution;
         }
 
         var attackerData = interaction.AttackerData;
@@ -409,8 +439,12 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             await Task.Delay(TimeSpan.FromMinutes(5));
             _interactions.TryRemove(interaction.InteractionId, out _);
+            _resolutionClaims.TryRemove(interaction.InteractionId, out _);
         });
     }
+
+    private static bool IsFinished(TargetingInteraction interaction) =>
+        interaction.State is TargetingState.Resolved or TargetingState.Cancelled;
 
     private async Task ProcessNextInQueueAsync(int defenderId)
     {
