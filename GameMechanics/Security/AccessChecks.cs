@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Principal;
 using System.Threading.Tasks;
@@ -45,14 +46,14 @@ public static class AccessChecks
     /// <summary>
     /// Whether the caller may change a character already loaded (no database access, so it's cheap
     /// enough for <c>IsSavable</c> checks while a page renders). An agent's NPC must be at its table:
-    /// <paramref name="tableId"/> is the character's table, if known.
+    /// <paramref name="tableIds"/> are the tables the character is at.
     /// </summary>
-    public static bool CanEditCharacter(IPrincipal? user, int playerId, bool isNpc, Guid? tableId)
+    public static bool CanEditCharacter(IPrincipal? user, int playerId, bool isNpc, IReadOnlyCollection<Guid> tableIds)
     {
         if (ThreaPrincipal.IsStaff(user))
             return true;
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
-            return isNpc && tableId == agentTable;
+            return isNpc && tableIds.Contains(agentTable);
         return ThreaPrincipal.PlayerId(user) is { } me && playerId == me;
     }
 

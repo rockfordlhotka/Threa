@@ -456,16 +456,15 @@ namespace GameMechanics
       private set => LoadProperty(IsPlayableProperty, value);
     }
 
-    public static readonly PropertyInfo<Guid?> TableIdProperty = RegisterProperty<Guid?>(nameof(TableId));
+    // Stored as text (comma-separated ids): CSLA's serializer carries strings, not Guid lists
+    public static readonly PropertyInfo<string> TableIdsProperty = RegisterProperty<string>(nameof(TableIds), string.Empty);
     /// <summary>
-    /// The table the character is at, if any (loaded when fetched). Lets the authorization rules
-    /// check an NPC agent's edits in memory, without a database lookup.
+    /// The tables the character is at (loaded when fetched). Lets the authorization rules check an
+    /// NPC agent's edits in memory, without a database lookup. A table joined after the fetch
+    /// isn't here until the character is fetched again.
     /// </summary>
-    public Guid? TableId
-    {
-      get => GetProperty(TableIdProperty);
-      private set => LoadProperty(TableIdProperty, value);
-    }
+    public IReadOnlyList<Guid> TableIds =>
+      GetProperty(TableIdsProperty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse).ToList();
 
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     [Display(Name = "Is NPC")]
@@ -1170,7 +1169,7 @@ namespace GameMechanics
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
-        nameof(TableId),
+        nameof(TableIds),
         nameof(TotalBaseValue),
         nameof(Threa.Dal.Dto.Character.ActionPointAvailable),
         nameof(Threa.Dal.Dto.Character.ActionPointMax),
@@ -1208,7 +1207,7 @@ namespace GameMechanics
     {
       _walletPortal = walletPortal;
       var existing = await dal.GetCharacterAsync(id);
-      LoadProperty(TableIdProperty, (await tableDal.GetTableForCharacterAsync(id))?.Id);
+      LoadProperty(TableIdsProperty, string.Join(',', (await tableDal.GetTablesForCharacterAsync(id)).Select(t => t.Id)));
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);

@@ -97,6 +97,9 @@ public class NpcAgentActionTests : TestBase
 
         var actions = provider.GetRequiredService<NpcAgentActions>();
         actions.PollInterval = TimeSpan.FromMilliseconds(10);
+
+        // The setup ran as an administrator; the actions run as the table's NPC agent, as in production
+        SignInAsAgent(table.Id);
         return new Scenario(table.Id, brigand.Id, guard.Id, actions, provider.GetRequiredService<NpcProposalQueue>(),
             provider.GetRequiredService<ITargetingInteractionManager>(), provider.GetRequiredService<CombatService>());
     }

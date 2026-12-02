@@ -96,6 +96,11 @@ public sealed class IsCallerRule : AuthorizationRule
 /// Access to a character (see <see cref="AccessChecks"/>): by a character id criterion, or a
 /// loaded <see cref="CharacterEdit"/> (checked in memory, no database access).
 /// </summary>
+/// <remarks>
+/// Asynchronous, so it's for data portal calls (fetch, delete or execute by id). CSLA's per-object
+/// checks (<c>IsSavable</c>) don't run async rules: a type using it for DeleteObject must be
+/// deleted by id (<c>DeleteAsync(id)</c>), never by marking a loaded object deleted and saving it.
+/// </remarks>
 public sealed class CharacterAccessRule : AuthorizationRuleAsync
 {
     private readonly bool _write;
@@ -115,7 +120,7 @@ public sealed class CharacterAccessRule : AuthorizationRuleAsync
         var user = context.ApplicationContext.User;
         if (context.Target is CharacterEdit character)
         {
-            context.HasPermission = AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableId);
+            context.HasPermission = AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableIds);
         }
         else if (Criterion.TryGet<int>(context, _criteriaIndex, out var characterId))
         {
@@ -146,7 +151,7 @@ public sealed class CharacterEditRule : AuthorizationRule
     {
         var user = context.ApplicationContext.User;
         context.HasPermission = context.Target is CharacterEdit character
-            ? AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableId)
+            ? AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableIds)
             : CharacterAccessRule.IsSignedIn(user);
     }
 }

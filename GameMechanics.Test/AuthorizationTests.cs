@@ -54,7 +54,8 @@ public class AuthorizationTests : TestBase
 
     private IDataPortal<T> Portal<T>() where T : Csla.Core.ICslaObject => Services!.GetRequiredService<IDataPortal<T>>();
 
-    private static Task Denied(Func<Task> action) => Assert.ThrowsAsync<Exception>(action);
+    /// <summary>The call is refused by an authorization rule (not some other failure).</summary>
+    private static Task Denied(Func<Task> action) => Assert.ThrowsAsync<Csla.Security.SecurityException>(action);
 
     #region Characters
 
@@ -123,7 +124,7 @@ public class AuthorizationTests : TestBase
     #region NPC agent
 
     [TestMethod]
-    public async Task Agent_ReadsItsTableAndEditsItsNpcs()
+    public async Task Agent_ItsTable_ReadsAndEditsItsNpcsOnly()
     {
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
@@ -137,6 +138,22 @@ public class AuthorizationTests : TestBase
 
         pc.Notes = "agent was here";
         await Denied(() => pc.SaveAsync());
+    }
+
+    [TestMethod]
+    public async Task Agent_NpcAlsoAtAnotherTable_StillEditsIt()
+    {
+        // The edit rule checks every table the NPC is at, not just one of them
+        var w = await SetupAsync();
+        await Services!.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = w.OtherTableId, CharacterId = w.Npc, PlayerId = Gm, JoinedAt = DateTime.UtcNow
+        });
+        SignInAsAgent(w.OtherTableId);
+
+        var npc = await Portal<CharacterEdit>().FetchAsync(w.Npc);
+        npc.Notes = "second table's agent";
+        _ = await npc.SaveAsync();
     }
 
     [TestMethod]
