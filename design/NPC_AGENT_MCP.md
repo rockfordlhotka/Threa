@@ -161,6 +161,6 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   new round reset the timeline), checks attacks on NPCs (in memory) every 0.5 s, and reads the
   table again every 15 s. It waits up to `waitMinutes` (default 30, at most 110, under the task
   store's 2 h TTL), then returns `TimedOut`.
-- The RockBot guide is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
+- The guide for the NPC agent (a dedicated agent built on the RockBot framework) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
   wait, decide and propose, wait again) with what to do for each need, and defaults for playing
   the NPCs. The server's `initialize` instructions are its short version.
