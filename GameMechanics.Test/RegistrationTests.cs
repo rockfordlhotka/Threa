@@ -262,7 +262,7 @@ public class RegistrationTests : TestBase
 
         var player = await GetPlayerByEmailAsync("normalizetest");
         Assert.IsNotNull(player, "Player should exist in database");
-        Assert.AreEqual("fluffy", player.SecretAnswer, "Secret answer should be trimmed and lowercase");
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", player.SecretAnswer), "Secret answer should be trimmed and lowercase"); // stored hashed
     }
 
     #endregion

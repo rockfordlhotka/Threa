@@ -154,6 +154,8 @@ public class PlayerDal : IPlayerDal
         using var connection = _db.Open();
         try
         {
+            // The answer is stored hashed (callers pass it normalized or already hashed)
+            player.SecretAnswer = SecretAnswerHash.ForStorage(player.SecretAnswer);
             string sql;
             using var command = connection.CreateCommand();
             if (player.Id <= 0)
@@ -250,7 +252,12 @@ public class PlayerDal : IPlayerDal
         return remaining > 0 ? remaining : 0;
     }
 
-    public async Task<bool> ValidateSecretAnswerAsync(string username, string answer)
+    public Task<bool> ValidateSecretAnswerAsync(string username, string answer) =>
+        // The attempt counters are read, changed and written back: one transaction, so
+        // concurrent guesses can't each read the same count
+        _db.RunAsync(() => ValidateSecretAnswerCoreAsync(username, answer));
+
+    private async Task<bool> ValidateSecretAnswerCoreAsync(string username, string answer)
     {
         var player = await GetPlayerByEmailAsync(username);
         if (player == null) return false;
@@ -270,9 +277,9 @@ public class PlayerDal : IPlayerDal
             player.RecoveryLockoutUntil = null;
         }
 
-        // Normalize answer (trim + lowercase) and compare
-        var normalizedAnswer = answer?.Trim().ToLowerInvariant() ?? string.Empty;
-        var isCorrect = player.SecretAnswer == normalizedAnswer;
+        // Compared normalized (trim + lowercase) against the stored hash; an older plaintext
+        // answer is hashed by the save below
+        var isCorrect = SecretAnswerHash.Matches(player.SecretAnswer, answer);
 
         if (isCorrect)
         {

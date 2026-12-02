@@ -24,6 +24,7 @@ internal static class SchemaInitializer
         new(2, "Every other table (seeding the reference data a new table starts with)", CreateRemainingTables),
         new(3, "Remove rows left behind by deleted characters, items and tables", RemoveOrphans),
         new(4, "Row versions on Characters and GameTables (optimistic concurrency)", AddRowVersions),
+        new(5, "Hash stored secret answers", HashSecretAnswers),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -296,6 +297,32 @@ internal static class SchemaInitializer
         {
             if (!ColumnExists(connection, transaction, table, "Version"))
                 Execute(connection, transaction, $"ALTER TABLE {table} ADD COLUMN Version INTEGER NOT NULL DEFAULT 1");
+        }
+    }
+
+    private static void HashSecretAnswers(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var plain = new List<(long Id, string Answer)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT Id, json_extract(Json, '$.SecretAnswer') FROM Players WHERE json_extract(Json, '$.SecretAnswer') <> ''";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                var answer = reader.GetString(1);
+                if (!SecretAnswerHash.IsHash(answer))
+                    plain.Add((reader.GetInt64(0), answer));
+            }
+        }
+        foreach (var (id, answer) in plain)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE Players SET Json = json_set(Json, '$.SecretAnswer', @Hash) WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Hash", SecretAnswerHash.ForStorage(answer));
+            update.Parameters.AddWithValue("@Id", id);
+            update.ExecuteNonQuery();
         }
     }
 

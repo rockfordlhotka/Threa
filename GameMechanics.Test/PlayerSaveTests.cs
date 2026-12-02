@@ -65,7 +65,7 @@ public class PlayerSaveTests : TestBase
         Assert.IsTrue(BCrypt.Net.BCrypt.Verify("new-secret-1", stored.HashedPassword));
         Assert.AreEqual("Player,Administrator", stored.Roles);
         Assert.AreEqual("Pet?", stored.SecretQuestion);
-        Assert.AreEqual("fluffy", stored.SecretAnswer);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", stored.SecretAnswer)); // stored hashed
         Assert.AreEqual("bob@example.com", stored.ContactEmail);
         Assert.AreEqual(2, stored.FailedRecoveryAttempts);
         Assert.IsNotNull(stored.RecoveryLockoutUntil);
@@ -186,7 +186,7 @@ public class PlayerSaveTests : TestBase
 
         var dal = provider.GetRequiredService<IPlayerDal>();
         var stored = await dal.GetPlayerAsync(saved.Id);
-        Assert.AreEqual("mister whiskers", stored!.SecretAnswer);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("mister whiskers", stored!.SecretAnswer)); // stored hashed
 
         // Clear the seeded lockout so the answer can be checked
         stored.RecoveryLockoutUntil = null;
@@ -228,7 +228,7 @@ public class PlayerSaveTests : TestBase
 
         StringAssert.Contains(ex.BusinessExceptionMessage, "current password");
         var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
-        Assert.AreEqual("fluffy", stored!.SecretAnswer);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", stored!.SecretAnswer)); // stored hashed
         Assert.AreEqual("Pet?", stored.SecretQuestion);
     }
 
@@ -263,7 +263,7 @@ public class PlayerSaveTests : TestBase
 
         var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
         Assert.AreEqual("Robert", stored!.Name);
-        Assert.AreEqual("fluffy", stored.SecretAnswer, "A blank answer keeps the stored one");
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", stored.SecretAnswer), "A blank answer keeps the stored one"); // stored hashed
     }
 
     [TestMethod]
@@ -285,7 +285,7 @@ public class PlayerSaveTests : TestBase
         Assert.IsNotNull(stored);
         StringAssert.Contains(stored.Roles, Roles.GameMaster);
         Assert.AreEqual("Pet?", stored.SecretQuestion);
-        Assert.AreEqual("fluffy", stored.SecretAnswer);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", stored.SecretAnswer)); // stored hashed
         Assert.AreEqual("bob@example.com", stored.ContactEmail);
         Assert.IsFalse(stored.UseGravatar);
         Assert.AreEqual("avatar.png", stored.ImageUrl);
