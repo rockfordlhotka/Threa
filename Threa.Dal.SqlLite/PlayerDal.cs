@@ -311,6 +311,8 @@ public class PlayerDal : IPlayerDal
         player.RecoveryLockoutUntil = null;
         player.FailedPasswordAttempts = 0;
         player.PasswordLockoutUntil = null;
+        player.ResetTokenHash = null;
+        player.ResetTokenExpiresUtc = null;
 
         await SavePlayerAsync(player);
     }

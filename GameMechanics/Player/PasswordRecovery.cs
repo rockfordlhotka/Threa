@@ -10,9 +10,10 @@ namespace GameMechanics.Player;
 /// <summary>
 /// CSLA command for password recovery workflow.
 /// Step 1: GetSecretQuestion - Fetches question for username
-/// Step 2: ValidateAnswer - Validates secret answer
-/// Step 3: ResetPassword - Sets new password; needs the secret answer again, which is
-/// re-validated (with the lockout) in the same execution
+/// Step 2: ValidateAnswer - Validates secret answer; a right one returns a <see cref="ResetToken"/>
+/// Step 3: ResetPassword - Sets new password with that token: single use, valid for
+/// <see cref="ResetTokenLifetime"/>, and refused during a recovery lockout. The answer itself
+/// isn't sent again, so the page doesn't carry it between the steps.
 /// </summary>
 [Serializable]
 public class PasswordRecovery : CommandBase<PasswordRecovery>
@@ -39,6 +40,25 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         get => ReadProperty(SecretAnswerProperty);
         set => LoadProperty(SecretAnswerProperty, value);
     }
+
+    public static readonly PropertyInfo<string> ResetTokenProperty = RegisterProperty<string>(nameof(ResetToken));
+    /// <summary>Step 2's result for a right answer, and step 3's input.</summary>
+    public string ResetToken
+    {
+        get => ReadProperty(ResetTokenProperty);
+        set => LoadProperty(ResetTokenProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> IsTokenValidProperty = RegisterProperty<bool>(nameof(IsTokenValid));
+    /// <summary>Step 3: whether the reset token was accepted (false: answer the question again).</summary>
+    public bool IsTokenValid
+    {
+        get => ReadProperty(IsTokenValidProperty);
+        private set => LoadProperty(IsTokenValidProperty, value);
+    }
+
+    /// <summary>How long a reset token from a right answer stays usable.</summary>
+    public static readonly TimeSpan ResetTokenLifetime = TimeSpan.FromMinutes(15);
 
     public static readonly PropertyInfo<string> NewPasswordProperty = RegisterProperty<string>(nameof(NewPassword));
     public string NewPassword
@@ -103,6 +123,7 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         // Initialize default values
         Username = string.Empty;
         SecretAnswer = string.Empty;
+        ResetToken = string.Empty;
         NewPassword = string.Empty;
         ErrorMessage = string.Empty;
     }
@@ -121,13 +142,13 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         AttemptLocks[(int)((uint)StringComparer.OrdinalIgnoreCase.GetHashCode((username ?? string.Empty).Trim()) % (uint)AttemptLocks.Length)];
 
     [Execute]
-    private async Task ExecuteAsync([Inject] IPlayerDal dal)
+    private async Task ExecuteAsync([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
     {
         var attemptLock = LockFor(Username);
         await attemptLock.WaitAsync();
         try
         {
-            await ExecuteStepAsync(dal);
+            await ExecuteStepAsync(dal, unitOfWork);
         }
         finally
         {
@@ -135,19 +156,19 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         }
     }
 
-    private async Task ExecuteStepAsync(IPlayerDal dal)
+    private async Task ExecuteStepAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
     {
         // If NewPassword is set, this is Step 3 (reset password)
         if (!string.IsNullOrEmpty(NewPassword))
         {
-            await ExecuteResetPasswordAsync(dal);
+            await ExecuteResetPasswordAsync(dal, unitOfWork);
             return;
         }
 
         // If SecretAnswer is set, this is Step 2 (validate answer)
         if (!string.IsNullOrEmpty(SecretAnswer))
         {
-            await ExecuteValidateAnswerAsync(dal);
+            await ExecuteValidateAnswerAsync(dal, unitOfWork);
             return;
         }
 
@@ -174,7 +195,7 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
     }
 
-    private async Task ExecuteValidateAnswerAsync(IPlayerDal dal)
+    private async Task ExecuteValidateAnswerAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
     {
         // Check lockout first
         IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
@@ -187,6 +208,8 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         // Validate answer
         IsAnswerValid = await dal.ValidateSecretAnswerAsync(Username, SecretAnswer);
         RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
+        if (IsAnswerValid)
+            ResetToken = await IssueResetTokenAsync(dal, unitOfWork) ?? string.Empty;
 
         if (!IsAnswerValid)
         {
@@ -203,36 +226,31 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         }
     }
 
-    private async Task ExecuteResetPasswordAsync(IPlayerDal dal)
+    private async Task ExecuteResetPasswordAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
     {
-        // The reset stands on its own: nothing ties it to an earlier step-2 call (the command
-        // can be executed directly), so the secret answer and the lockout are checked again here.
+        // The reset stands on its own (the command can be executed directly): it needs the token a
+        // right answer issued, and the lockout still applies.
+        PasswordResetSuccess = false;
         IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
         if (IsLockedOut)
         {
             ErrorMessage = "Too many failed attempts. Please try again later.";
-            PasswordResetSuccess = false;
-            return;
-        }
-        IsAnswerValid = !string.IsNullOrEmpty(SecretAnswer)
-            && await dal.ValidateSecretAnswerAsync(Username, SecretAnswer);
-        if (!IsAnswerValid)
-        {
-            RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
-            IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
-            ErrorMessage = IsLockedOut
-                ? "Too many failed attempts. Please try again later."
-                : "The answer to the security question is incorrect.";
-            PasswordResetSuccess = false;
             return;
         }
 
-        // After the answer, so a too-short password with the right answer stays on the
-        // new-password step rather than looking like a wrong answer
+        // Checked before the token is used up, so a too-short password can be fixed on the
+        // same step with the same token
         if (NewPassword.Length < 6)
         {
+            IsTokenValid = !string.IsNullOrEmpty(ResetToken);
             ErrorMessage = "Password must be at least 6 characters.";
-            PasswordResetSuccess = false;
+            return;
+        }
+
+        IsTokenValid = await ConsumeResetTokenAsync(dal, unitOfWork);
+        if (!IsTokenValid)
+        {
+            ErrorMessage = "The reset has expired or was already used. Answer the security question again.";
             return;
         }
 
@@ -244,9 +262,54 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         catch (NotFoundException)
         {
             ErrorMessage = "Password reset failed. Please try again.";
-            PasswordResetSuccess = false;
         }
     }
+
+    /// <summary>
+    /// A new single-use reset token for <see cref="Username"/> (null if the account is gone). Only
+    /// its hash is stored, replacing any earlier token.
+    /// </summary>
+    private async Task<string?> IssueResetTokenAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
+    {
+        var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        return await unitOfWork.RunAsync(async () =>
+        {
+            var player = await dal.GetPlayerByEmailAsync(Username);
+            if (player == null)
+                return null;
+            player.ResetTokenHash = HashToken(token);
+            player.ResetTokenExpiresUtc = DateTime.UtcNow + ResetTokenLifetime;
+            await dal.SavePlayerAsync(player);
+            return token;
+        });
+    }
+
+    /// <summary>
+    /// Whether <see cref="ResetToken"/> is <see cref="Username"/>'s current, unexpired token; a
+    /// matching one is used up (cleared) in the same transaction, so it works once.
+    /// </summary>
+    private Task<bool> ConsumeResetTokenAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
+    {
+        if (string.IsNullOrEmpty(ResetToken))
+            return Task.FromResult(false);
+        var offered = HashToken(ResetToken);
+        return unitOfWork.RunAsync(async () =>
+        {
+            var player = await dal.GetPlayerByEmailAsync(Username);
+            if (player?.ResetTokenHash is not { } stored
+                || player.ResetTokenExpiresUtc is not { } expires || expires <= DateTime.UtcNow
+                || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.ASCII.GetBytes(stored), System.Text.Encoding.ASCII.GetBytes(offered)))
+                return false;
+            player.ResetTokenHash = null;
+            player.ResetTokenExpiresUtc = null;
+            await dal.SavePlayerAsync(player);
+            return true;
+        });
+    }
+
+    private static string HashToken(string token) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
 
     #endregion
 }

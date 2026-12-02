@@ -17,6 +17,9 @@ public class Player
     // Wrong passwords in a row (sign-in and current-password checks) and the lockout they started
     public int FailedPasswordAttempts { get; set; }
     public DateTime? PasswordLockoutUntil { get; set; }
+    // Password recovery: the SHA-256 (hex) of the single-use reset token issued for a right answer, and when it expires
+    public string? ResetTokenHash { get; set; }
+    public DateTime? ResetTokenExpiresUtc { get; set; }
     public string ContactEmail { get; set; } = string.Empty;  // For Gravatar (separate from Email which stores username)
     public bool UseGravatar { get; set; } = true;  // Default to using Gravatar when ContactEmail provided
 }
