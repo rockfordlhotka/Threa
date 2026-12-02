@@ -636,6 +636,10 @@
 </div>
 
 @code {
+    /// <summary>The page that owns and saves the character (Play, or the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
     [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
     [Parameter] public bool HasWeaponEquipped { get; set; }
@@ -970,10 +974,7 @@
         Character.Effects.AddEffect(effect);
 
         // Save and update state
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         isInParryMode = true;
         parrySkillName = WeaponSkillName;
@@ -990,10 +991,7 @@
 
         CombatStanceBehavior.EndParryMode(Character);
 
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         isInParryMode = false;
         defenseType = DefenseTypeOption.Passive;
@@ -1026,10 +1024,7 @@
 
         hasRolled = true;
 
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
     private async Task ExecuteShieldBlock()
@@ -1058,10 +1053,7 @@
 
         hasRolled = true;
 
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
     private void DeductCosts()

@@ -376,6 +376,10 @@
 </div>
 
 @code {
+    /// <summary>The page that owns and saves the character (Play, or the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter]
     public GameMechanics.CharacterEdit? Character { get; set; }
 
@@ -538,17 +542,8 @@
         checkResult = resolver.ResolveCheck(request);
         hasRolled = true;
 
-        // Save character state
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
-
-        // Notify parent to refresh character display (AP, FAT changes)
-        if (OnCharacterChanged.HasDelegate)
-        {
-            await OnCharacterChanged.InvokeAsync();
-        }
+        // Save character state (through the owner, which refreshes the display)
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
     private async Task StartConcentration()
@@ -593,10 +588,7 @@
         }
 
         // Save and complete
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         await OnMedicalComplete.InvokeAsync(new MedicalCompleteData
         {

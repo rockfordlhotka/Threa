@@ -1094,7 +1094,7 @@ else
     {
         if (table == null) return;
         table.DefaultCalendarId = calendarId;
-        await SaveTable();
+        if (!await SaveTable()) return;
         AddLogEntry($"Default calendar changed to {calendarId}", ActivityCategory.Session);
     }
 
@@ -1103,7 +1103,7 @@ else
         if (table == null) return;
 
         table.Theme = newTheme;
-        await SaveTable();
+        if (!await SaveTable()) return;
 
         // Apply theme immediately
         await JS.InvokeVoidAsync("threaTheme.apply", newTheme);
@@ -1128,7 +1128,7 @@ else
     {
         if (table == null) return;
         table.StartSession();
-        await SaveTable();
+        if (!await SaveTable()) return;
         AddLogEntry("Session started", ActivityCategory.Session);
 
         // Announce the current game time to all players
@@ -1140,7 +1140,7 @@ else
     {
         if (table == null) return;
         table.PauseSession();
-        await SaveTable();
+        if (!await SaveTable()) return;
         AddLogEntry("Session paused", ActivityCategory.Session);
     }
 
@@ -1148,7 +1148,7 @@ else
     {
         if (table == null) return;
         table.ResumeSession();
-        await SaveTable();
+        if (!await SaveTable()) return;
         AddLogEntry("Session resumed", ActivityCategory.Session);
     }
 
@@ -1156,7 +1156,7 @@ else
     {
         if (table == null) return;
         table.EndSession();
-        await SaveTable();
+        if (!await SaveTable()) return;
         AddLogEntry("Session ended", ActivityCategory.Session);
     }
 
@@ -1247,16 +1247,31 @@ else
         announcementText = "";
     }
 
-    private async Task SaveTable()
+    /// <summary>
+    /// Saves the table and keeps the saved copy (the data portal returns a new instance). Returns
+    /// false, with the error shown, when the save failed.
+    /// </summary>
+    private async Task<bool> SaveTable()
     {
-        if (table == null) return;
+        if (table == null) return false;
         try
         {
-            await tablePortal.UpdateAsync(table);
+            table = await tablePortal.UpdateAsync(table);
+            return true;
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to save: {ex.Message}";
+            errorMessage = $"Failed to save: {Threa.Services.UserErrors.Describe(ex)}";
+            // Drop the unsaved change, so a later save can't store it by accident
+            try
+            {
+                table = await tablePortal.FetchAsync(TableId);
+            }
+            catch
+            {
+                // Keep showing the save error; the page reloads the table on its next refresh
+            }
+            return false;
         }
     }
 
@@ -1831,10 +1846,10 @@ else
         {
             // Deduct defense costs from the NPC when the GM locks in their defense
             if (targetedNpc != null &&
-                CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData) &&
-                targetedNpc is Csla.Core.ISavable savable)
+                CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
             {
-                await savable.SaveAsync();
+                // The saved copy replaces the kept one: the hit below is applied to it and saved again
+                targetedNpc = await targetedNpc.SaveAsync();
             }
             // The NPC's current armor, shield and skills for damage resolution
             if (targetedNpc != null)
@@ -1873,8 +1888,7 @@ else
         var outcome = await CombatService.ApplyHitAsync(targetedNpc, currentNpcTargetingInteraction);
         if (outcome.Applied)
         {
-            if (targetedNpc is Csla.Core.ISavable savable)
-                await savable.SaveAsync();
+            targetedNpc = await targetedNpc.SaveAsync();
 
             AddLogEntry(
                 $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +

@@ -6,7 +6,7 @@
 @using Threa.Dal
 
 @inject ITableDal tableDal
-@inject IDataPortal<CharacterEdit> characterPortal
+@inject IDataPortal<CharacterNarrativeUpdater> narrativePortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IGameCalendarProvider CalendarProvider
 
@@ -144,6 +144,9 @@
 </div>
 
 @code {
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter]
     public CharacterEdit? Character { get; set; }
 
@@ -193,28 +196,38 @@
         showBirthdatePicker = false;
         if (Character == null) return;
 
-        try
+        // Saved on its own (a unit of work) by a command; the modal that owns the character runs it
+        // inside its save gate and reloads its copy, so an in-flight save can't undo it
+        Func<Task> change = () => narrativePortal.ExecuteAsync(CharacterId, newBirthdate);
+        bool saved;
+        if (Owner != null)
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
-            character.Birthdate = newBirthdate;
-            await characterPortal.UpdateAsync(character);
-
-            await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            saved = await Owner.ChangeAndReloadAsync(change);
+        }
+        else
+        {
+            try
             {
-                CharacterId = CharacterId,
-                UpdateType = CharacterUpdateType.General,
-                CampaignId = TableId.ToString(),
-                Description = "Birthdate updated"
-            });
-
-            await OnCharacterUpdated.InvokeAsync();
+                await change();
+                saved = true;
+            }
+            catch
+            {
+                saved = false;
+            }
         }
-        catch
+        if (!saved) return;
+
+        await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
         {
-            // Silently fail - character will reload on next refresh
-        }
+            CharacterId = CharacterId,
+            UpdateType = CharacterUpdateType.General,
+            CampaignId = TableId.ToString(),
+            Description = "Birthdate updated"
+        });
+        if (Owner == null)
+            await OnCharacterUpdated.InvokeAsync();
     }
-
     private async Task SaveGmNotes()
     {
         if (isSaving) return;

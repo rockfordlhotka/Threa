@@ -10,6 +10,7 @@
 @using Threa.Client.Components.Pages.GamePlay.Targeting
 
 @implements IAsyncDisposable
+@implements Threa.Services.ICharacterOwner
 
 @inject IDataPortal<CharacterEdit> characterPortal
 @inject IDataPortal<TableEdit> tablePortal
@@ -142,6 +143,11 @@
         }
         else if (character != null)
         {
+            @if (!string.IsNullOrEmpty(saveError))
+            {
+                <div class="alert alert-danger py-1">@saveError</div>
+            }
+            <CascadingValue Value="(Threa.Services.ICharacterOwner)this" IsFixed="true">
             @if (activeTab == "GM Actions")
             {
                 <CharacterDetailGmActions Character="character"
@@ -208,6 +214,7 @@
                                        TableId="TableId"
                                        OnCharacterRemoved="OnCharacterRemoved" />
             }
+            </CascadingValue>
         }
         else
         {
@@ -324,20 +331,24 @@
 
     private void OnCharacterUpdateReceived(object? sender, CharacterUpdateMessage e)
     {
-        // Only refresh if the updated character is the one we're viewing
-        if (e.CharacterId != selectedCharacterId) return;
+        // Only refresh if the updated character is the one we're viewing, and not for this
+        // modal's own saves (it already holds the saved copy)
+        if (e.CharacterId != selectedCharacterId || e.SourceId == _sourceId) return;
 
         InvokeAsync(async () =>
         {
             // Refresh character data silently — do NOT toggle isLoading here, as that
             // destroys and recreates child components, resetting their local state
             // (e.g. healthMode selection in CharacterDetailGmActions).
+            // After any save in flight, so its result can't replace the fresh copy
+            await _saveGate.WaitAsync();
             try
             {
-                character = await characterPortal.FetchAsync(selectedCharacterId);
+                await ReloadCharacterCoreAsync();
             }
             finally
             {
+                _saveGate.Release();
                 StateHasChanged();
             }
         });
@@ -356,6 +367,7 @@
             StateHasChanged();
         }
 
+        saveError = null;
         try
         {
             character = await characterPortal.FetchAsync(selectedCharacterId);
@@ -364,18 +376,11 @@
             if (character != null && !string.IsNullOrEmpty(tableTheme) && character.Setting != tableTheme)
             {
                 character.Setting = tableTheme;
-                character = await character.SaveAsync();
+                await SaveCharacterAsync();
             }
 
             // Load equipped items and chip data so chip skills are visible on the character sheet
-            if (character != null)
-            {
-                var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-                character.SetEquippedItems(equippedItems);
-                skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
-                var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
-                character.SetChipItems(allItems);
-            }
+            await LoadItemBonusesAsync();
 
             // Load GM notes directly from DAL to ensure we get the latest saved value
             currentGmNotes = await tableDal.GetGmNotesAsync(TableId, selectedCharacterId);
@@ -416,24 +421,9 @@
         var wasVisible = character.VisibleToPlayers;
         character.VisibleToPlayers = !character.VisibleToPlayers;
 
-        try
-        {
-            await characterPortal.UpdateAsync(character);
-
-            // Publish update for real-time sync
-            await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
-            {
-                CharacterId = character.Id,
-                UpdateType = CharacterUpdateType.General,
-                CampaignId = TableId.ToString(),
-                Description = character.VisibleToPlayers ? "Revealed to players" : "Hidden from players"
-            });
-        }
-        catch
-        {
-            // Revert on failure
+        // The owner save publishes the update; on failure it shows the error, and the flag is reverted
+        if (await SaveCharacterAsync(character, character.VisibleToPlayers ? "Revealed to players" : "Hidden from players") == null && character != null)
             character.VisibleToPlayers = wasVisible;
-        }
 
         StateHasChanged();
     }
@@ -560,8 +550,7 @@
             if (character != null)
             {
                 CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
-                if (character is Csla.Core.ISavable savable)
-                    await savable.SaveAsync();
+                await SaveCharacterAsync();
             }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }
@@ -578,10 +567,9 @@
         {
             // Deduct defense costs for an active defense when the defender locks in
             if (character != null &&
-                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData) &&
-                character is Csla.Core.ISavable savable)
+                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
             {
-                await savable.SaveAsync();
+                await SaveCharacterAsync();
             }
             // Current armor, shield and skills for damage resolution
             if (character != null)
@@ -602,15 +590,13 @@
         if (isTargetingAttacker && currentTargetingInteraction.AttackerConfirmed && character != null)
         {
             CombatService.RefundAttackCost(character, currentTargetingInteraction.AttackerData);
-            if (character is Csla.Core.ISavable savable)
-                await savable.SaveAsync();
+            await SaveCharacterAsync();
         }
         if (!isTargetingAttacker && currentTargetingInteraction.DefenderConfirmed &&
             currentTargetingInteraction.DefenderData != null && character != null &&
-            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData) &&
-            character is Csla.Core.ISavable defenderSavable)
+            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData))
         {
-            await defenderSavable.SaveAsync();
+            await SaveCharacterAsync();
         }
 
         await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
@@ -664,8 +650,7 @@
             var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
             if (outcome.Applied)
             {
-                if (character is Csla.Core.ISavable savable)
-                    await savable.SaveAsync();
+                await SaveCharacterAsync();
 
                 var message = $"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
                     (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentTargetingInteraction.Resolution?.HitLocation}" : "") +
@@ -697,30 +682,101 @@
             _ => ""
         };
 
-    private async Task SaveCharacterAsync()
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+    private string? saveError;
+
+    /// <summary>Marks this modal's own update messages, so it doesn't refetch on its own saves.</summary>
+    private readonly string _sourceId = "gm-modal:" + Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// The one place the GM's open character is saved. Saves the instance that was changed; the
+    /// data portal returns a new instance (it clones on save), which becomes `character` and flows
+    /// down to the tabs. One save at a time; a failed save shows the error and keeps the unsaved copy.
+    /// </summary>
+    Task<CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync(CharacterEdit changed) =>
+        SaveCharacterAsync(changed, "Character updated");
+
+    /// <summary>Saves (as above) and publishes <paramref name="description"/> for real-time sync.</summary>
+    private async Task<CharacterEdit?> SaveCharacterAsync(CharacterEdit changed, string description)
     {
-        if (character == null) return;
-        
+        await _saveGate.WaitAsync();
         try
         {
-            character = await character.SaveAsync();
-            
-            // Publish update for real-time sync
+            character = await changed.SaveAsync();
+            saveError = null;
+
             await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {
                 CharacterId = character.Id,
                 UpdateType = CharacterUpdateType.General,
                 CampaignId = TableId.ToString(),
-                Description = "Character updated"
+                Description = description,
+                SourceId = _sourceId
             });
-            
+
             StateHasChanged();
+            return character;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Handle save errors silently
+            saveError = $"Couldn't save {changed.Name}: {Threa.Services.UserErrors.Describe(ex)}";
+            StateHasChanged();
+            return null;
+        }
+        finally
+        {
+            _saveGate.Release();
         }
     }
+
+    /// <summary>
+    /// Runs a command that changes the stored character, then reloads the modal's copy, inside the
+    /// save gate so a save already in flight can't write old values back over the change.
+    /// </summary>
+    async Task<bool> Threa.Services.ICharacterOwner.ChangeAndReloadAsync(Func<Task> change)
+    {
+        if (character == null) return false;
+        await _saveGate.WaitAsync();
+        try
+        {
+            await change();
+            await ReloadCharacterCoreAsync();
+            saveError = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            saveError = $"Couldn't save {character?.Name}: {Threa.Services.UserErrors.Describe(ex)}";
+            return false;
+        }
+        finally
+        {
+            _saveGate.Release();
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Replaces the modal's character with the stored one, with its equipment and chip bonuses.</summary>
+    private async Task ReloadCharacterCoreAsync()
+    {
+        character = await characterPortal.FetchAsync(selectedCharacterId);
+        await LoadItemBonusesAsync();
+    }
+
+    /// <summary>Equipped items and chips, for item bonuses and chip skills (not part of the fetch).</summary>
+    private async Task LoadItemBonusesAsync()
+    {
+        if (character == null) return;
+        var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
+        character.SetEquippedItems(equippedItems);
+        skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
+        var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
+        character.SetChipItems(allItems);
+    }
+
+    /// <summary>Saves the character (CombatContent's OnCharacterChanged and the modal's own changes).</summary>
+    private Task SaveCharacterAsync() =>
+        character == null ? Task.CompletedTask : SaveCharacterAsync(character, "Character updated");
 
     // ================================
     // Targeting Event Handlers
@@ -821,10 +877,9 @@
 
                     // AV penalty from a poor Physicality check (melee)
                     if (character != null &&
-                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction).PhysicalityPenaltyDescription != null &&
-                        character is Csla.Core.ISavable savable)
+                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction).PhysicalityPenaltyDescription != null)
                     {
-                        await savable.SaveAsync();
+                        await SaveCharacterAsync();
                     }
                 }
             }

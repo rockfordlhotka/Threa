@@ -512,6 +512,10 @@
 </div>
 
 @code {
+    /// <summary>The page that owns and saves the character (Play, or the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter]
     public GameMechanics.CharacterEdit? Character { get; set; }
 
@@ -1451,15 +1455,7 @@
 
         LogActivity($"{Character.Name} rests, recovering some fatigue.", ActivityCategory.Health);
 
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
-
-        if (OnCharacterChanged.HasDelegate)
-        {
-            await OnCharacterChanged.InvokeAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         combatMode = CombatMode.Default;
         StateHasChanged();
@@ -1566,8 +1562,7 @@
     {
         if (Character == null) return;
         CombatStanceBehavior.ClearStance(Character);
-        if (Character is Csla.Core.ISavable savable)
-            await savable.SaveAsync();
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         StateHasChanged();
     }
 
@@ -1585,8 +1580,7 @@
         effect.Source = "Combat";
         Character.Effects.AddEffect(effect);
 
-        if (Character is Csla.Core.ISavable savable)
-            await savable.SaveAsync();
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         StateHasChanged();
     }
 
@@ -1604,8 +1598,7 @@
         effect.Source = "Combat";
         Character.Effects.AddEffect(effect);
 
-        if (Character is Csla.Core.ISavable savable)
-            await savable.SaveAsync();
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         StateHasChanged();
     }
 
@@ -1644,8 +1637,7 @@
         // The fallback direct save is for standalone usage without a parent save callback.
         if (OnCharacterChanged.HasDelegate)
             await OnCharacterChanged.InvokeAsync();
-        else if (Character is Csla.Core.ISavable savable)
-            await savable.SaveAsync();
+        else Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         StateHasChanged();
     }

@@ -142,6 +142,9 @@
 }
 
 @code {
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter]
     public CharacterEdit? Character { get; set; }
 
@@ -202,12 +205,28 @@
     {
         if (Character == null || !Character.IsNpc) return;
         isProcessing = true;
+        bool archived = false;
 
         try
         {
-            // 1. Set IsArchived flag on character
+            // 1. Set IsArchived flag on character, saved by the modal that owns it (a failed save
+            //    shows there and leaves the NPC at the table)
             Character.IsArchived = true;
-            await characterPortal.UpdateAsync(Character);
+            if (Owner != null)
+            {
+                var saved = await Owner.SaveCharacterAsync(Character);
+                if (saved == null)
+                {
+                    Character.IsArchived = false;
+                    return;
+                }
+                Character = saved;
+            }
+            else
+            {
+                Character = await characterPortal.UpdateAsync(Character);
+            }
+            archived = true;
 
             // 2. Detach from table
             await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
@@ -217,15 +236,22 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to archive: {ex.Message}";
-            Character.IsArchived = false; // Revert on failure
+            errorMessage = $"Failed to archive: {Threa.Services.UserErrors.Describe(ex)}";
+            // Archived but still at the table: undo the archive so the NPC isn't half-removed
+            if (archived && Character != null)
+            {
+                Character.IsArchived = false;
+                if (Owner != null)
+                    await Owner.SaveCharacterAsync(Character);
+                else
+                    Character = await characterPortal.UpdateAsync(Character);
+            }
         }
         finally
         {
             isProcessing = false;
         }
     }
-
     private void ConfirmDeleteNpc()
     {
         showDeleteNpcConfirm = true;
