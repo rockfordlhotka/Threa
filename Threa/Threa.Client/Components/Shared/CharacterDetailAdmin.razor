@@ -6,8 +6,7 @@
 
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterDetacher> detacherPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
-@inject ICharacterDal characterDal
-@inject ITableDal tableDal
+@inject IDataPortal<GameMechanics.GamePlay.NpcArchiver> archiverPortal
 @inject DialogService DialogService
 
 <div class="row justify-content-center">
@@ -192,7 +191,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error: {ex.Message}";
+            errorMessage = $"Error: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -205,47 +204,27 @@
     {
         if (Character == null || !Character.IsNpc) return;
         isProcessing = true;
-        bool archived = false;
 
         try
         {
-            // 1. Set IsArchived flag on character, saved by the modal that owns it (a failed save
-            //    shows there and leaves the NPC at the table)
-            Character.IsArchived = true;
+            // Archived and off the table in one unit of work. Through the owner (the GM's
+            // character modal), so it can't race the owner's own saves; it shows any failure.
+            Func<Task> archive = () => archiverPortal.ExecuteAsync(CharacterId, TableId);
             if (Owner != null)
             {
-                var saved = await Owner.SaveCharacterAsync(Character);
-                if (saved == null)
-                {
-                    Character.IsArchived = false;
+                if (!await Owner.ChangeAndReloadAsync(archive))
                     return;
-                }
-                Character = saved;
             }
             else
             {
-                Character = await characterPortal.UpdateAsync(Character);
+                await archive();
             }
-            archived = true;
 
-            // 2. Detach from table
-            await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
-
-            // 3. Notify parent that character was removed
             await OnCharacterRemoved.InvokeAsync();
         }
         catch (Exception ex)
         {
             errorMessage = $"Failed to archive: {Threa.Services.UserErrors.Describe(ex)}";
-            // Archived but still at the table: undo the archive so the NPC isn't half-removed
-            if (archived && Character != null)
-            {
-                Character.IsArchived = false;
-                if (Owner != null)
-                    await Owner.SaveCharacterAsync(Character);
-                else
-                    Character = await characterPortal.UpdateAsync(Character);
-            }
         }
         finally
         {
@@ -285,18 +264,14 @@
 
         try
         {
-            // 1. Detach from table first (avoid FK constraint issues)
-            await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
+            // Deleting the character takes it off the table too
+            await characterPortal.DeleteAsync(CharacterId);
 
-            // 2. Delete character permanently
-            await characterDal.DeleteCharacterAsync(CharacterId);
-
-            // 3. Notify parent that character was removed
             await OnCharacterRemoved.InvokeAsync();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to delete: {ex.Message}";
+            errorMessage = $"Failed to delete: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

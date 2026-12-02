@@ -234,4 +234,95 @@ public class AuthorizationTests : TestBase
     }
 
     #endregion
+
+    #region NPC lifecycle and GM notes
+
+    [TestMethod]
+    public async Task TableGameMaster_ArchiveNpc_ArchivedAndOffTheTable()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<NpcArchiver>().ExecuteAsync(w.Npc, w.TableId);
+
+        var stored = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.Npc);
+        Assert.IsTrue(stored.IsArchived);
+        var roster = await Services!.GetRequiredService<ITableDal>().GetTableCharactersAsync(w.TableId);
+        Assert.IsFalse(roster.Exists(tc => tc.CharacterId == w.Npc));
+    }
+
+    [TestMethod]
+    public async Task ArchiveNpc_PlayerCharacter_RefusedAndUnchanged()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<NpcArchiver>().ExecuteAsync(w.AliceCharacter, w.TableId));
+
+        var stored = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.AliceCharacter);
+        Assert.IsFalse(stored.IsArchived);
+        var roster = await Services!.GetRequiredService<ITableDal>().GetTableCharactersAsync(w.TableId);
+        Assert.IsTrue(roster.Exists(tc => tc.CharacterId == w.AliceCharacter));
+    }
+
+    [TestMethod]
+    public async Task NpcLifecycleAndGmNotes_NotTheTablesGameMaster_Refused()
+    {
+        var w = await SetupAsync();
+
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<NpcArchiver>().ExecuteAsync(w.Npc, w.TableId));
+        await Denied(() => Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.AliceCharacter, "mine now"));
+
+        // Another game master: GM tools in general, but not someone else's table
+        SignIn(Gm + 1, Roles.GameMaster);
+        await Denied(() => Portal<NpcArchiver>().ExecuteAsync(w.Npc, w.TableId));
+        await Denied(() => Portal<NpcRestorer>().ExecuteAsync(w.Npc, w.TableId));
+        await Denied(() => Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.AliceCharacter, "mine now"));
+
+        var notes = await Services!.GetRequiredService<ITableDal>().GetGmNotesAsync(w.TableId, w.AliceCharacter);
+        Assert.IsNull(notes);
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_RestoreArchivedNpc_HiddenAndAtTheTable()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+        await Portal<NpcArchiver>().ExecuteAsync(w.Npc, w.TableId);
+        var npc = await Portal<CharacterEdit>().FetchAsync(w.Npc);
+        npc.VisibleToPlayers = true;
+        npc = await npc.SaveAsync();
+
+        await Portal<NpcRestorer>().ExecuteAsync(w.Npc, w.TableId);
+
+        var stored = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.Npc);
+        Assert.IsFalse(stored.IsArchived);
+        Assert.IsFalse(stored.VisibleToPlayers, "Restored NPCs come back hidden");
+        var roster = await Services!.GetRequiredService<ITableDal>().GetTableCharactersAsync(w.TableId);
+        Assert.AreEqual(1, roster.FindAll(tc => tc.CharacterId == w.Npc).Count);
+    }
+
+    [TestMethod]
+    public async Task RestoreNpc_NotArchived_Refused()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<NpcRestorer>().ExecuteAsync(w.Npc, w.TableId));
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_GmNotes_Saved()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.AliceCharacter, "owes the guild");
+
+        var notes = await Services!.GetRequiredService<ITableDal>().GetGmNotesAsync(w.TableId, w.AliceCharacter);
+        Assert.AreEqual("owes the guild", notes);
+    }
+
+    #endregion
 }

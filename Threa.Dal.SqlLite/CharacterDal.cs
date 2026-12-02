@@ -201,7 +201,8 @@ namespace Threa.Dal.Sqlite
 
         /// <summary>
         /// Inserts a new character (Id 0), or updates a stored one if it still has
-        /// <see cref="Character.Version"/>; otherwise throws <see cref="ConcurrencyException"/>.
+        /// <see cref="Character.Version"/>; otherwise throws <see cref="ConcurrencyException"/>
+        /// (changed since loaded) or <see cref="NotFoundException"/> (deleted since loaded).
         /// On success <paramref name="character"/> carries the new id and version.
         /// </summary>
         public async Task<Character> SaveCharacterAsync(Character character)
@@ -229,17 +230,16 @@ namespace Threa.Dal.Sqlite
 
                     using var check = connection.CreateCommand("SELECT COUNT(*) FROM Characters WHERE Id = @Id");
                     check.Parameters.AddWithValue("@Id", character.Id);
+                    var name = string.IsNullOrWhiteSpace(character.Name) ? "This character" : character.Name;
                     if (Convert.ToInt64(await check.ExecuteScalarAsync()) > 0)
                         throw new ConcurrencyException(
-                            $"{(string.IsNullOrWhiteSpace(character.Name) ? "This character" : character.Name)} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
+                            $"{name} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
+                    // Deleted since it was loaded: it stays deleted (no re-insert under the old id)
+                    throw new NotFoundException($"{name} no longer exists, so this change wasn't saved.");
                 }
 
-                // New, or an explicit id that isn't stored yet (seeding)
-                using var insert = connection.CreateCommand(character.Id > 0
-                    ? "INSERT INTO Characters (Id, PlayerId, Json, Version) VALUES (@Id, @PlayerId, @Json, 1) RETURNING Id"
-                    : "INSERT INTO Characters (PlayerId, Json, Version) VALUES (@PlayerId, @Json, 1) RETURNING Id");
-                if (character.Id > 0)
-                    insert.Parameters.AddWithValue("@Id", character.Id);
+                using var insert = connection.CreateCommand(
+                    "INSERT INTO Characters (PlayerId, Json, Version) VALUES (@PlayerId, @Json, 1) RETURNING Id");
                 insert.Parameters.AddWithValue("@PlayerId", character.PlayerId);
                 insert.Parameters.AddWithValue("@Json", json);
                 character.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
@@ -247,6 +247,10 @@ namespace Threa.Dal.Sqlite
                 return character;
             }
             catch (ConcurrencyException)
+            {
+                throw;
+            }
+            catch (NotFoundException)
             {
                 throw;
             }
