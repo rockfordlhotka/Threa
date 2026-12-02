@@ -187,7 +187,7 @@ public class PlayerDal : IPlayerDal
         }
         catch (Exception ex)
         {
-            throw new OperationFailedException($"Error saving player: {ex.Message}", ex);
+            throw new OperationFailedException("Error saving player", ex);
         }
     }
 
@@ -252,58 +252,54 @@ public class PlayerDal : IPlayerDal
         return remaining > 0 ? remaining : 0;
     }
 
-    public Task<bool> ValidateSecretAnswerAsync(string username, string answer) =>
-        // The attempt counters are read, changed and written back: one transaction, so
-        // concurrent guesses can't each read the same count
-        _db.RunAsync(() => ValidateSecretAnswerCoreAsync(username, answer));
-
-    private async Task<bool> ValidateSecretAnswerCoreAsync(string username, string answer)
+    public async Task<bool> ValidateSecretAnswerAsync(string username, string answer)
     {
+        // The BCrypt work (checking the answer; hashing an older plaintext one) happens before
+        // the transaction, so it doesn't hold the database's write lock
         var player = await GetPlayerByEmailAsync(username);
-        if (player == null) return false;
-
-        // Check lockout
-        if (player.RecoveryLockoutUntil.HasValue &&
-            player.RecoveryLockoutUntil.Value > DateTime.UtcNow)
-        {
-            return false;
-        }
-
-        // Clear expired lockout
-        if (player.RecoveryLockoutUntil.HasValue &&
-            player.RecoveryLockoutUntil.Value <= DateTime.UtcNow)
-        {
-            player.FailedRecoveryAttempts = 0;
-            player.RecoveryLockoutUntil = null;
-        }
-
-        // Compared normalized (trim + lowercase) against the stored hash; an older plaintext
-        // answer is hashed by the save below
+        if (player == null || IsRecoveryLockedOut(player)) return false;
         var isCorrect = SecretAnswerHash.Matches(player.SecretAnswer, answer);
+        var storedAnswer = SecretAnswerHash.ForStorage(player.SecretAnswer);
 
-        if (isCorrect)
+        // The attempt counters are read, changed and written back in one transaction, so
+        // concurrent guesses can't each read the same count
+        return await _db.RunAsync(async () =>
         {
-            // Reset attempts on success
-            player.FailedRecoveryAttempts = 0;
-            player.RecoveryLockoutUntil = null;
-        }
-        else
-        {
-            // Increment failed attempts
-            player.FailedRecoveryAttempts++;
+            var current = await GetPlayerByEmailAsync(username);
+            // Locked out meanwhile, or the answer was changed since it was checked
+            if (current == null || IsRecoveryLockedOut(current) || current.SecretAnswer != player.SecretAnswer)
+                return false;
 
-            // Lockout after 3 failed attempts (15 minutes)
-            if (player.FailedRecoveryAttempts >= 3)
+            // Clear expired lockout
+            if (current.RecoveryLockoutUntil.HasValue)
             {
-                player.RecoveryLockoutUntil = DateTime.UtcNow.AddMinutes(15);
+                current.FailedRecoveryAttempts = 0;
+                current.RecoveryLockoutUntil = null;
             }
-        }
 
-        // Persist changes
-        await SavePlayerAsync(player);
+            if (isCorrect)
+            {
+                // Reset attempts on success
+                current.FailedRecoveryAttempts = 0;
+                current.RecoveryLockoutUntil = null;
+            }
+            else
+            {
+                // Lockout after 3 failed attempts (15 minutes)
+                current.FailedRecoveryAttempts++;
+                if (current.FailedRecoveryAttempts >= 3)
+                    current.RecoveryLockoutUntil = DateTime.UtcNow.AddMinutes(15);
+            }
 
-        return isCorrect;
+            // Already hashed above, so the save doesn't hash inside the transaction
+            current.SecretAnswer = storedAnswer;
+            await SavePlayerAsync(current);
+            return isCorrect;
+        });
     }
+
+    private static bool IsRecoveryLockedOut(Player player) =>
+        player.RecoveryLockoutUntil.HasValue && player.RecoveryLockoutUntil.Value > DateTime.UtcNow;
 
     public async Task ResetPasswordAsync(string username, string newPassword)
     {

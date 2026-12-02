@@ -45,6 +45,19 @@ public class SecretAnswerHashTests : TestBase
     }
 
     [TestMethod]
+    public async Task SavePlayerAsync_AnswerShapedLikeAHash_StillHashedAndValidates()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IPlayerDal>();
+        var answer = "$2a$10$" + new string('a', 53);
+
+        var saved = await dal.SavePlayerAsync(new Threa.Dal.Dto.Player { Email = "odd", Name = "Odd", SecretAnswer = answer });
+
+        Assert.AreNotEqual(answer, (await dal.GetPlayerAsync(saved.Id))!.SecretAnswer);
+        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("odd", answer));
+    }
+
+    [TestMethod]
     public async Task ValidateSecretAnswerAsync_OlderPlaintextAnswer_ValidatesAndHashesIt()
     {
         InitServices(seedData: false);

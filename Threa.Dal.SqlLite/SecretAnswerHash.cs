@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Threa.Dal.Sqlite;
@@ -12,8 +13,13 @@ internal static partial class SecretAnswerHash
     /// <summary>The form answers are compared in: trimmed and lowercase.</summary>
     public static string Normalize(string? answer) => (answer ?? string.Empty).Trim().ToLowerInvariant();
 
-    /// <summary>True for a BCrypt hash (normalized answers are lowercase, so they never look like one).</summary>
-    public static bool IsHash(string? stored) => stored != null && BcryptPattern().IsMatch(stored);
+    /// <summary>
+    /// True for a BCrypt hash. Normalized answers are lowercase, and a real hash's 53 characters
+    /// of salt and digest all but always include an uppercase letter, so an answer that merely
+    /// has a hash's shape isn't taken for one.
+    /// </summary>
+    public static bool IsHash(string? stored) =>
+        stored != null && BcryptPattern().IsMatch(stored) && stored.Skip(7).Any(char.IsUpper);
 
     /// <summary>The value to store for <paramref name="answer"/>: empty stays empty.</summary>
     public static string ForStorage(string? answer)
