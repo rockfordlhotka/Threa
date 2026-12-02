@@ -26,6 +26,9 @@ public sealed class DefenseOptions
     /// <summary>Dodge AS, for passive defense (TV = AS - 1) and active dodge.</summary>
     public int DodgeAS { get; private init; }
 
+    /// <summary>The defender's multiple-action penalty now (0 or -1), for a defense that is an action.</summary>
+    public int MultipleActionPenalty { get; private init; }
+
     /// <summary>The melee weapon used to parry, or null with none equipped.</summary>
     public string? ParryWeaponName { get; private init; }
 
@@ -122,6 +125,7 @@ public sealed class DefenseOptions
             DamageClass = Math.Max(1, character.DamageClass),
             AvailableAP = character.ActionPoints.Available,
             AvailableFAT = character.Fatigue.Value,
+            MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
             IsPassedOut = character.IsPassedOut
         };
     }
@@ -194,7 +198,7 @@ public sealed class DefenseOptions
     public TargetingDefenderData Build(DefenseChoices choices)
     {
         bool passive = choices.DefenseType == DefenseType.Passive;
-        return new TargetingDefenderData
+        var data = new TargetingDefenderData
         {
             DefenseType = choices.DefenseType,
             IsMoving = choices.IsMoving,
@@ -210,6 +214,9 @@ public sealed class DefenseOptions
             IsInParryMode = IsInParryMode,
             DamageClass = DamageClass
         };
+        // Only a defense that is an action (costs AP) takes the multiple-action penalty
+        data.MultipleActionPenalty = CombatService.IsActiveDefense(data) ? MultipleActionPenalty : 0;
+        return data;
     }
 
     private static int ParrySlotOrder(EquipmentSlot slot) => slot switch

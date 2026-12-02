@@ -107,6 +107,12 @@ public sealed class AttackOptions
     }
 
     /// <summary>
+    /// The attacker's multiple-action penalty now, before the attack is paid for (0 or -1;
+    /// ActionAbilityScore). It goes into every attack this builds.
+    /// </summary>
+    public int MultipleActionPenalty => ActionAbilityScore.MultipleActionPenalty(_character);
+
+    /// <summary>
     /// Finds a melee weapon by name (case-insensitive), or null.
     /// </summary>
     public MeleeWeaponInfo? FindMeleeWeapon(string name) =>
@@ -133,7 +139,8 @@ public sealed class AttackOptions
         {
             ActionType = actionType,
             AttackerCharacterId = _character.Id,
-            PhysicalityAS = Physicality?.AbilityScore ?? 0
+            PhysicalityAS = Physicality?.AbilityScore ?? 0,
+            MultipleActionPenalty = MultipleActionPenalty
         }
     };
 
@@ -150,6 +157,7 @@ public sealed class AttackOptions
             UsePhysicality = Physicality != null,
             PhysicalityAS = Physicality?.AbilityScore ?? 0,
             AttackerCharacterId = _character.Id,
+            MultipleActionPenalty = MultipleActionPenalty,
             AvailableWeapons = MeleeWeapons.ToList()
         };
         return data.With(choices ?? new AttackChoices(), weapon ?? DefaultMeleeWeapon);
@@ -186,7 +194,8 @@ public sealed class AttackOptions
             BurstSize = weapon.BurstSize,
             SuppressiveRounds = weapon.SuppressiveRounds,
             PhysicalityAS = Physicality?.AbilityScore ?? 0,
-            AttackerCharacterId = _character.Id
+            AttackerCharacterId = _character.Id,
+            MultipleActionPenalty = MultipleActionPenalty
         };
         return data.With(choices ?? new AttackChoices());
     }
@@ -201,7 +210,8 @@ public sealed class AttackOptions
         SkillName = MedicalSkill?.Name ?? "",
         SkillAS = MedicalSkill?.AbilityScore ?? 0,
         PhysicalityAS = Physicality?.AbilityScore ?? 0,
-        AttackerCharacterId = _character.Id
+        AttackerCharacterId = _character.Id,
+        MultipleActionPenalty = MultipleActionPenalty
     };
 
     private static async Task<List<MeleeWeaponInfo>> GetMeleeWeaponsAsync(

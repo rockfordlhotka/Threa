@@ -33,7 +33,7 @@ public static class TargetingResolver
         var hitLocationCalculator = new HitLocationCalculator(diceRoller);
 
         // Calculate attacker AV
-        int avBase = attackerData.SkillAS + attackerData.WeaponAVModifier;
+        int avBase = attackerData.SkillAS + attackerData.WeaponAVModifier + attackerData.MultipleActionPenalty;
         if (attackerData.IsMoving)
             avBase -= 2;
         if (attackerData.IsCalledShot)
@@ -57,13 +57,13 @@ public static class TargetingResolver
                 break;
             case DefenseType.Dodge:
                 defenseRoll = diceRoller.Roll4dFPlus();
-                tv = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost;
-                defenseBreakdown = $"Active Dodge: {defenderData.DodgeAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost) = TV {tv}";
+                tv = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
+                defenseBreakdown = $"Active Dodge: {defenderData.DodgeAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
                 break;
             case DefenseType.Parry:
                 defenseRoll = diceRoller.Roll4dFPlus();
-                tv = defenderData.ParryAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost;
-                defenseBreakdown = $"Parry: {defenderData.ParryAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost) = TV {tv}";
+                tv = defenderData.ParryAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
+                defenseBreakdown = $"Parry: {defenderData.ParryAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
                 break;
             case DefenseType.ShieldBlock:
                 // COMBAT_SYSTEM.md "Active Defense: Shield Block": the block is rolled vs a
@@ -123,6 +123,7 @@ public static class TargetingResolver
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";
         if (attackerData.IsMoving) attackBreakdown += " - 2 (moving)";
         if (attackerData.IsCalledShot) attackBreakdown += " - 2 (called shot)";
+        attackBreakdown += MultipleActionText(attackerData.MultipleActionPenalty);
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {attackRoll} (roll) = AV {av}";
@@ -188,7 +189,7 @@ public static class TargetingResolver
         baseTV += RangeModifiers.GetSizeModifier(defenderData.Size);
 
         // Calculate attacker AV
-        int avBase = attackerData.SkillAS + attackerData.WeaponAVModifier + attackerData.AimBonus;
+        int avBase = attackerData.SkillAS + attackerData.WeaponAVModifier + attackerData.AimBonus + attackerData.MultipleActionPenalty;
         if (attackerData.IsMoving)
             avBase -= 2;
         if (attackerData.IsCalledShot)
@@ -207,7 +208,7 @@ public static class TargetingResolver
         if (attackerData.IsDodgeable && defenderData.DefenseType == DefenseType.Dodge)
         {
             defenseRoll = diceRoller.Roll4dFPlus();
-            int dodgeTV = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost;
+            int dodgeTV = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
             tv = Math.Max(baseTV, dodgeTV);
             defenseBreakdown = $"Active Dodge vs Dodgeable: max({baseTV} base, {dodgeTV} dodge) = TV {tv}";
         }
@@ -255,6 +256,7 @@ public static class TargetingResolver
         if (attackerData.AimBonus > 0) attackBreakdown += $" + {attackerData.AimBonus} (aim)";
         if (attackerData.IsMoving) attackBreakdown += " - 2 (moving)";
         if (attackerData.IsCalledShot) attackBreakdown += " - 2 (called shot)";
+        attackBreakdown += MultipleActionText(attackerData.MultipleActionPenalty);
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {attackRoll} (roll) = AV {av}";
@@ -314,15 +316,19 @@ public static class TargetingResolver
     {
         int roll = diceRoller.Roll4dFPlus();
         int boost = defenderData.APBoost + defenderData.FATBoost;
-        int total = defenderData.ShieldAS + roll + boost;
+        int total = defenderData.ShieldAS + roll + boost + defenderData.MultipleActionPenalty;
         int rv = total - ShieldBlockTV;
-        string boostText = boost > 0 ? $" + {boost} (boost)" : "";
+        string boostText = (boost > 0 ? $" + {boost} (boost)" : "") + MultipleActionText(defenderData.MultipleActionPenalty);
         string outcome = defenderData.Shield == null
             ? "no shield equipped"
             : rv >= 0 ? "blocked" : "failed";
         return new ShieldBlockRoll(roll, rv,
             $"Shield Block: {defenderData.ShieldAS} + {roll} (roll){boostText} = {total} vs TV {ShieldBlockTV} ({outcome})");
     }
+
+    /// <summary>The breakdown text for a multiple-action penalty, or "" when there is none.</summary>
+    private static string MultipleActionText(int penalty) =>
+        penalty == 0 ? "" : $" - {-penalty} (multiple action)";
 
     private sealed class DamageOutcome
     {
@@ -393,7 +399,7 @@ public static class TargetingResolver
         // Medical actions resolve against a fixed TV (typically 8)
         const int medicalTV = GameRules.StandardTV;
 
-        int avBase = attackerData.SkillAS;
+        int avBase = attackerData.SkillAS + attackerData.MultipleActionPenalty;
         avBase += attackerData.APBoost + attackerData.FATBoost;
 
         int roll = diceRoller.Roll4dFPlus();
@@ -401,7 +407,7 @@ public static class TargetingResolver
         int sv = av - medicalTV;
         bool isSuccess = sv >= 0;
 
-        string attackBreakdown = $"Medical: {attackerData.SkillAS} (skill)";
+        string attackBreakdown = $"Medical: {attackerData.SkillAS} (skill){MultipleActionText(attackerData.MultipleActionPenalty)}";
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {roll} (roll) = {av} vs TV {medicalTV}";

@@ -202,6 +202,9 @@ namespace GameMechanics
           Recovery = character.ActionPointRecovery;
           Max = character.ActionPointMax;
           Available = character.ActionPointAvailable;
+          Locked = character.ActionPointLocked;
+          Spent = character.ActionPointSpent;
+          ActionsTakenThisRound = character.ActionsTakenThisRound;
         }
       }
     }
@@ -215,6 +218,9 @@ namespace GameMechanics
         character.ActionPointRecovery = Recovery;
         character.ActionPointMax = Max;
         character.ActionPointAvailable = Available;
+        character.ActionPointLocked = Locked;
+        character.ActionPointSpent = Spent;
+        character.ActionsTakenThisRound = ActionsTakenThisRound;
       }
     }
   }
