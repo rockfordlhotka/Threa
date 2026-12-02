@@ -101,6 +101,15 @@ public class GmNotesUpdater : CommandBase<GmNotesUpdater>
 
     /// <summary>Sets the notes on character <paramref name="characterId"/> at table <paramref name="tableId"/>.</summary>
     [Execute]
-    private Task ExecuteAsync(Guid tableId, int characterId, string? notes, [Inject] ITableDal tableDal) =>
-        tableDal.UpdateGmNotesAsync(tableId, characterId, notes);
+    private async Task ExecuteAsync(Guid tableId, int characterId, string? notes, [Inject] ITableDal tableDal)
+    {
+        try
+        {
+            await tableDal.UpdateGmNotesAsync(tableId, characterId, notes);
+        }
+        catch (NotFoundException)
+        {
+            throw new InvalidOperationException("This character is no longer at the table.");
+        }
+    }
 }

@@ -324,5 +324,16 @@ public class AuthorizationTests : TestBase
         Assert.AreEqual("owes the guild", notes);
     }
 
+    [TestMethod]
+    public async Task GmNotes_CharacterNotAtTheTable_RefusedWithAReadableMessage()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.BobCharacter, "who?"));
+
+        Assert.AreEqual("This character is no longer at the table.", ex.BusinessExceptionMessage);
+    }
+
     #endregion
 }

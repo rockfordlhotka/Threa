@@ -7,6 +7,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterDetacher> detacherPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.NpcArchiver> archiverPortal
+@inject GameMechanics.Messaging.ITimeEventPublisher TimeEventPublisher
 @inject DialogService DialogService
 
 <div class="row justify-content-center">
@@ -207,18 +208,10 @@
 
         try
         {
-            // Archived and off the table in one unit of work. Through the owner (the GM's
-            // character modal), so it can't race the owner's own saves; it shows any failure.
-            Func<Task> archive = () => archiverPortal.ExecuteAsync(CharacterId, TableId);
-            if (Owner != null)
-            {
-                if (!await Owner.ChangeAndReloadAsync(archive))
-                    return;
-            }
-            else
-            {
-                await archive();
-            }
+            // Archived and off the table in one unit of work. Not through the owner's reload:
+            // the modal closes next, and an owner save of its older copy is refused as stale.
+            await archiverPortal.ExecuteAsync(CharacterId, TableId);
+            await PublishRemovedAsync("Archived");
 
             await OnCharacterRemoved.InvokeAsync();
         }
@@ -231,6 +224,19 @@
             isProcessing = false;
         }
     }
+    /// <summary>Tells the table's other pages (players' Play pages) to refresh: the NPC left the table.</summary>
+    private async Task PublishRemovedAsync(string description)
+    {
+        if (!TimeEventPublisher.IsConnected) return;
+        await TimeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+        {
+            CharacterId = CharacterId,
+            UpdateType = GameMechanics.Messaging.CharacterUpdateType.General,
+            CampaignId = TableId.ToString(),
+            Description = description
+        });
+    }
+
     private void ConfirmDeleteNpc()
     {
         showDeleteNpcConfirm = true;
@@ -266,6 +272,7 @@
         {
             // Deleting the character takes it off the table too
             await characterPortal.DeleteAsync(CharacterId);
+            await PublishRemovedAsync("Deleted");
 
             await OnCharacterRemoved.InvokeAsync();
         }

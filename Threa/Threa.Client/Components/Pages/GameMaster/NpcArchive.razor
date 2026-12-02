@@ -13,6 +13,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.NpcRestorer> RestorerPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableList> TableListPortal
 @inject Csla.ApplicationContext ApplicationContext
+@inject GameMechanics.Messaging.ITimeEventPublisher TimeEventPublisher
 @inject NavigationManager Navigation
 
 <PageTitle>NPC Archive - Threa</PageTitle>
@@ -264,6 +265,15 @@
         {
             // Unarchived, hidden from the players, and at the table: all or nothing
             await RestorerPortal.ExecuteAsync(restoreNpc.Id, selectedTableId);
+            // The table's pages (the GM's, players') refresh their rosters
+            if (TimeEventPublisher.IsConnected)
+                await TimeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+                {
+                    CharacterId = restoreNpc.Id,
+                    UpdateType = GameMechanics.Messaging.CharacterUpdateType.General,
+                    CampaignId = selectedTableId.ToString(),
+                    Description = "Restored"
+                });
 
             successMessage = $"Restored {restoreNpc.Name} to table (hidden state)";
             CloseRestoreModal();
