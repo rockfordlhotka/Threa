@@ -153,12 +153,68 @@ public class PasswordRecoveryTests : TestBase
         // Act
         var cmd = await portal.CreateAsync();
         cmd.Username = "testuser";
+        cmd.SecretAnswer = "secret";
         cmd.NewPassword = "newpassword123";
         cmd = await portal.ExecuteAsync(cmd);
 
         // Assert
         Assert.IsTrue(cmd.PasswordResetSuccess);
         Assert.AreEqual(string.Empty, cmd.ErrorMessage);
+        var login = await provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("testuser", "newpassword123");
+        Assert.IsNotNull(login);
+    }
+
+    [DataTestMethod]
+    [DataRow("")]
+    [DataRow("wrong answer")]
+    public async Task ResetPassword_WithoutTheRightAnswer_RefusedAndPasswordUnchanged(string answer)
+    {
+        // Step 3 can be executed on its own (it's a data portal command), so it must check the answer itself
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
+        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
+        await ClearPlayersAsync();
+        await CreateTestUser(registrationPortal, "testuser", "secret");
+
+        var cmd = await portal.CreateAsync();
+        cmd.Username = "testuser";
+        cmd.SecretAnswer = answer;
+        cmd.NewPassword = "hijacked123";
+        cmd = await portal.ExecuteAsync(cmd);
+
+        Assert.IsFalse(cmd.PasswordResetSuccess);
+        Assert.IsFalse(cmd.IsAnswerValid);
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        await Assert.ThrowsAsync<Exception>(() => dal.GetPlayerByEmailAsync("testuser", "hijacked123"),
+            "The new password must not work");
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_WrongAnswers_LockOutEvenTheRightAnswer()
+    {
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
+        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
+        await ClearPlayersAsync();
+        await CreateTestUser(registrationPortal, "testuser", "secret");
+
+        for (int i = 0; i < 3; i++)
+        {
+            var wrong = await portal.CreateAsync();
+            wrong.Username = "testuser";
+            wrong.SecretAnswer = "guess";
+            wrong.NewPassword = "hijacked123";
+            await portal.ExecuteAsync(wrong);
+        }
+
+        var cmd = await portal.CreateAsync();
+        cmd.Username = "testuser";
+        cmd.SecretAnswer = "secret";
+        cmd.NewPassword = "newpassword123";
+        cmd = await portal.ExecuteAsync(cmd);
+
+        Assert.IsTrue(cmd.IsLockedOut);
+        Assert.IsFalse(cmd.PasswordResetSuccess);
     }
 
     [TestMethod]

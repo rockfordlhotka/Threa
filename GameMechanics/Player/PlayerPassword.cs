@@ -92,6 +92,12 @@ namespace GameMechanics.Player
             player.ImageUrl = ImageUrl;
             if (!string.IsNullOrWhiteSpace(NewPassword))
             {
+                // Changing a password needs the current one, so a session left signed in
+                // can't be used to take the account over
+                if (!string.IsNullOrWhiteSpace(player.HashedPassword)
+                    && (string.IsNullOrEmpty(OldPassword) || !BCrypt.Net.BCrypt.Verify(OldPassword, player.HashedPassword)))
+                    throw new System.Security.SecurityException("The current password is incorrect.");
+
                 // Login verifies with BCrypt, so the password must be stored hashed
                 player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
                 player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(NewPassword, player.Salt);
@@ -99,6 +105,7 @@ namespace GameMechanics.Player
             var result = await dal.SavePlayerAsync(player);
             LoadProperty(IdProperty, result.Id);
             LoadProperty(NewPasswordProperty, string.Empty);
+            LoadProperty(OldPasswordProperty, string.Empty);
         }
     }
 }

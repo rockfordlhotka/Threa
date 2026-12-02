@@ -54,6 +54,7 @@ public class PlayerSaveTests : TestBase
         var portal = provider.GetRequiredService<IDataPortal<PlayerPassword>>();
 
         var pw = await portal.FetchAsync(saved.Id);
+        pw.OldPassword = OriginalPassword;
         pw.NewPassword = "new-secret-1";
         _ = await pw.SaveAsync();
 
@@ -72,6 +73,25 @@ public class PlayerSaveTests : TestBase
         // The user can log in with the new password
         var login = await dal.GetPlayerByEmailAsync("bob", "new-secret-1");
         Assert.AreEqual(saved.Id, login.Id);
+    }
+
+    [DataTestMethod]
+    [DataRow("")]
+    [DataRow("wrong-pw")]
+    public async Task PlayerPasswordSave_WrongOldPassword_RefusedAndHashUnchanged(string oldPassword)
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<PlayerPassword>>();
+
+        var pw = await portal.FetchAsync(saved.Id);
+        pw.OldPassword = oldPassword;
+        pw.NewPassword = "new-secret-1";
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => pw.SaveAsync());
+
+        StringAssert.Contains(ex.BusinessExceptionMessage, "current password is incorrect");
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
+        Assert.IsTrue(BCrypt.Net.BCrypt.Verify(OriginalPassword, stored!.HashedPassword), "The password must not change");
     }
 
     [TestMethod]

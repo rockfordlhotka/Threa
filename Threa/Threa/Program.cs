@@ -19,7 +19,6 @@ using Threa.Mcp;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-builder.Services.AddControllers();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents()
@@ -143,7 +142,6 @@ app.UseAntiforgery();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapControllers();
 app.MapHealthChecks("/health");
 app.MapMcp("/mcp").RequireAuthorization(AgentKeyAuthenticationHandler.PolicyName);
 
