@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Csla;
@@ -9,6 +9,14 @@ namespace GameMechanics.Player
     [Serializable]
     public class PlayerPassword : BusinessBase<PlayerPassword>
     {
+        /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+        [Csla.ObjectAuthorizationRules]
+        public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+        {
+            Csla.Rules.BusinessRules.AddRule(typeof(PlayerPassword), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.GetObject, 0));
+            Csla.Rules.BusinessRules.AddRule(typeof(PlayerPassword), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.EditObject, IdProperty));
+        }
+
         public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));
         public int Id
         {

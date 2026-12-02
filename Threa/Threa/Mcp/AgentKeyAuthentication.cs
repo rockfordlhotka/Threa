@@ -23,7 +23,7 @@ public sealed class AgentKeyAuthenticationHandler(
     public const string PolicyName = "NpcAgent";
 
     /// <summary>Claim holding the table id the key belongs to.</summary>
-    public const string TableIdClaim = "threa:table_id";
+    public const string TableIdClaim = GameMechanics.Security.ThreaPrincipal.AgentTableIdClaim;
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {

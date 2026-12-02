@@ -10,6 +10,14 @@ namespace GameMechanics.Player
     [Serializable]
     public class PlayerEdit : BusinessBase<PlayerEdit>
     {
+        /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+        [Csla.ObjectAuthorizationRules]
+        public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+        {
+            Csla.Rules.BusinessRules.AddRule(typeof(PlayerEdit), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.GetObject, 0));
+            Csla.Rules.BusinessRules.AddRule(typeof(PlayerEdit), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.EditObject, IdProperty));
+        }
+
         public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));
         public int Id
         {

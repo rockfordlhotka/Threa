@@ -15,6 +15,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class JoinRequestProcessor : CommandBase<JoinRequestProcessor>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(JoinRequestProcessor), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.EditObject, 2));
+    }
+
     public static readonly PropertyInfo<bool> SuccessProperty = RegisterProperty<bool>(nameof(Success));
     public bool Success
     {

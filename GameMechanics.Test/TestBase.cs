@@ -4,6 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.Data.Sqlite;
 using Threa.Dal;
 using Threa.Dal.Sqlite;
@@ -44,9 +45,15 @@ public abstract class TestBase
 
         var services = new ServiceCollection();
         services.AddCsla();
+        // Registered after AddCsla, so it's the context manager CSLA uses (the last valid one)
+        services.AddScoped<Csla.Core.IContextManager, TestContextManager>();
         services.AddTestSqlite(DbPath);
         ConfigureAdditionalServices(services);
         Services = services.BuildServiceProvider();
+
+        // The business objects authorize every operation (GameMechanics/Security): tests run as an
+        // administrator (player 42, the id they use) unless they sign in as someone else
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
 
         if (seedData)
         {
@@ -56,6 +63,26 @@ public abstract class TestBase
 
         return Services;
     }
+
+    /// <summary>Makes <paramref name="playerId"/>, with <paramref name="roles"/>, the CSLA principal.</summary>
+    protected void SignIn(int playerId, params string[] roles)
+    {
+        var claims = new List<System.Security.Claims.Claim> { new(System.Security.Claims.ClaimTypes.NameIdentifier, playerId.ToString()), new(System.Security.Claims.ClaimTypes.Name, $"player{playerId}") };
+        claims.AddRange(roles.Select(r => new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, r)));
+        SetPrincipal(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(claims, "test")));
+    }
+
+    /// <summary>Makes an NPC agent for <paramref name="tableId"/> the CSLA principal.</summary>
+    protected void SignInAsAgent(Guid tableId) =>
+        SetPrincipal(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new(GameMechanics.Security.ThreaPrincipal.AgentTableIdClaim, tableId.ToString()), new(System.Security.Claims.ClaimTypes.Name, "npc-agent")], "AgentKey")));
+
+    /// <summary>An unauthenticated principal.</summary>
+    protected void SignOut() =>
+        SetPrincipal(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity()));
+
+    private void SetPrincipal(System.Security.Claims.ClaimsPrincipal principal) =>
+        Services!.GetRequiredService<Csla.ApplicationContext>().User = principal;
 
     /// <summary>
     /// Override this method to register additional services.

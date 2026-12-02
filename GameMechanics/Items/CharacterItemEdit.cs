@@ -11,6 +11,16 @@ namespace GameMechanics.Items;
 [Serializable]
 public class CharacterItemEdit : BusinessBase<CharacterItemEdit>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterItemEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.CreateObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterItemEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.GetObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterItemEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.EditObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterItemEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.DeleteObject));
+    }
+
     public static readonly PropertyInfo<Guid> IdProperty = RegisterProperty<Guid>(nameof(Id));
     public Guid Id
     {

@@ -9,6 +9,15 @@ namespace GameMechanics.Magic;
 [Serializable]
 public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(MagicSchoolDefinitionEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.CreateObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(MagicSchoolDefinitionEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.EditObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(MagicSchoolDefinitionEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.DeleteObject));
+    }
+
     public static readonly PropertyInfo<string> IdProperty = RegisterProperty<string>(nameof(Id));
     public string Id
     {

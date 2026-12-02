@@ -8,6 +8,13 @@ namespace GameMechanics.GameMaster
   [Serializable]
   public class GmCharacterList : ReadOnlyListBase<GmCharacterList, GmCharacterInfo>
   {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(GmCharacterList), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
     [Fetch]
     private async Task Fetch(
       [Inject] ICharacterDal dal,
