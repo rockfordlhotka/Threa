@@ -292,7 +292,7 @@ public class TimeAdvancementService
         {
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
-            return;
+            throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
         }
 
         foreach (var id in loadedCharacters.Keys)

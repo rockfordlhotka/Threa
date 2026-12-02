@@ -87,6 +87,7 @@ public class NpcAgentActions
     private readonly IItemTemplateDal _templateDal;
     private readonly ISkillDal _skillDal;
     private readonly IActivityLogService _activityLog;
+    private readonly IUnitOfWork _unitOfWork;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -99,8 +100,10 @@ public class NpcAgentActions
         ICharacterItemDal itemDal,
         IItemTemplateDal templateDal,
         ISkillDal skillDal,
-        IActivityLogService activityLog)
+        IActivityLogService activityLog,
+        IUnitOfWork unitOfWork)
     {
+        _unitOfWork = unitOfWork;
         _queue = queue;
         _targeting = targeting;
         _combat = combat;
@@ -113,6 +116,18 @@ public class NpcAgentActions
         _skillDal = skillDal;
         _activityLog = activityLog;
     }
+
+    /// <summary>
+    /// Loads the NPC fresh, applies <paramref name="change"/> and saves it if the change says so,
+    /// in one transaction: no other save (the GM's modal) can land in between and be overwritten,
+    /// or make this save stale. Returns the saved (or unchanged) NPC.
+    /// </summary>
+    private Task<CharacterEdit> ChangeNpcAsync(int npcId, Func<CharacterEdit, Task<bool>> change) =>
+        _unitOfWork.RunAsync(async () =>
+        {
+            var npc = await _characterPortal.FetchAsync(npcId);
+            return await change(npc) ? await npc.SaveAsync() : npc;
+        });
 
     /// <summary>How long a proposal waits for the GM before it's withdrawn.</summary>
     public TimeSpan DecisionTimeout { get; set; } = TimeSpan.FromHours(1);
@@ -181,8 +196,19 @@ public class NpcAgentActions
         var npc = plan.Npc;
         var (interaction, _) = await _targeting.StartInteractionAsync(
             tableId, npc.Id, npc.Name, plan.Target.CharacterId, plan.Target.CharacterName, plan.Attack);
-        _combat.PayAttackCost(npc, plan.Attack);
-        npc = await npc.SaveAsync();
+        try
+        {
+            npc = await ChangeNpcAsync(npc.Id, n =>
+            {
+                _combat.PayAttackCost(n, plan.Attack);
+                return Task.FromResult(true);
+            });
+        }
+        catch
+        {
+            await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
+            throw;
+        }
         await _targeting.ConfirmAttackerAsync(interaction.InteractionId);
 
         TargetingInteraction? done;
@@ -196,9 +222,11 @@ public class NpcAgentActions
             if (_targeting.GetInteraction(interaction.InteractionId) is { State: not TargetingState.Resolved })
             {
                 await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack");
-                var refund = await _characterPortal.FetchAsync(npc.Id);
-                _combat.RefundAttackCost(refund, plan.Attack);
-                _ = await refund.SaveAsync();
+                await ChangeNpcAsync(npc.Id, n =>
+                {
+                    _combat.RefundAttackCost(n, plan.Attack);
+                    return Task.FromResult(true);
+                });
             }
             throw;
         }
@@ -208,10 +236,12 @@ public class NpcAgentActions
                 $"The attack on {plan.Target.CharacterName} was cancelled before it resolved.", proposal.Id);
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
-        var attacker = await _characterPortal.FetchAsync(npc.Id);
-        await _combat.ConsumeAmmoAsync(done);
-        _combat.ApplyAttackerAftermath(attacker, done);
-        _ = await attacker.SaveAsync();
+        await ChangeNpcAsync(npc.Id, async attacker =>
+        {
+            await _combat.ConsumeAmmoAsync(done);
+            _combat.ApplyAttackerAftermath(attacker, done);
+            return true;
+        });
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
@@ -313,9 +343,12 @@ public class NpcAgentActions
         var npc = plan.Npc;
         var defense = plan.Options.Build(choices);
         await _combat.AttachDefenderEquipmentAsync(npc, defense);
-        bool paid = _combat.PayDefenseCost(npc, defense);
-        if (paid)
-            npc = await npc.SaveAsync();
+        bool paid = false;
+        npc = await ChangeNpcAsync(npc.Id, n =>
+        {
+            paid = _combat.PayDefenseCost(n, defense);
+            return Task.FromResult(paid);
+        });
         await _targeting.UpdateDefenderDataAsync(interactionId, defense, isConfirmed: true);
 
         // Committed: wait for the attacker even if the agent stops waiting, so the hit is applied
@@ -324,9 +357,11 @@ public class NpcAgentActions
         {
             if (paid)
             {
-                var refund = await _characterPortal.FetchAsync(npc.Id);
-                _combat.RefundDefenseCost(refund, defense);
-                _ = await refund.SaveAsync();
+                await ChangeNpcAsync(npc.Id, n =>
+                {
+                    _combat.RefundDefenseCost(n, defense);
+                    return Task.FromResult(true);
+                });
             }
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
@@ -334,11 +369,14 @@ public class NpcAgentActions
 
         // The NPC's side of the result, as the GM page applies it
         await _targeting.AcceptDamageAsync(interactionId);
-        var defender = await _characterPortal.FetchAsync(npc.Id);
-        var outcome = await _combat.ApplyHitAsync(defender, done);
+        HitOutcome outcome = default!;
+        await ChangeNpcAsync(npc.Id, async defender =>
+        {
+            outcome = await _combat.ApplyHitAsync(defender, done);
+            return outcome.Applied;
+        });
         if (outcome.Applied)
         {
-            _ = await defender.SaveAsync();
             _activityLog.Publish(tableId,
                 $"{done.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
                 (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {done.Resolution.HitLocation}" : "") +

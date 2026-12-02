@@ -134,7 +134,7 @@ public class TableDal : ITableDal
             check.Parameters.AddWithValue("@Id", table.Id.ToString());
             if (Convert.ToInt64(await check.ExecuteScalarAsync()) > 0)
                 throw new ConcurrencyException(
-                    $"The table {table.Name} was changed somewhere else since it was loaded. Reload it and make the change again.");
+                    $"The table {table.Name} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
 
             using var insert = connection.CreateCommand(
                 "INSERT INTO GameTables (Id, GameMasterId, Json, Version) VALUES (@Id, @GameMasterId, @Json, 1)");

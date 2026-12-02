@@ -693,6 +693,8 @@
     /// data portal returns a new instance (it clones on save), which becomes `character` and flows
     /// down to the tabs. One save at a time; a failed save shows the error and keeps the unsaved copy.
     /// </summary>
+    CharacterEdit? Threa.Services.ICharacterOwner.CurrentCharacter => character;
+
     Task<CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync(CharacterEdit changed) =>
         SaveCharacterAsync(changed, "Character updated");
 

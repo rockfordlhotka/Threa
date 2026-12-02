@@ -23,20 +23,26 @@ public interface ICharacterOwner
     /// write the old values back over it. Returns false, with the error shown, on failure.
     /// </summary>
     Task<bool> ChangeAndReloadAsync(Func<Task> change);
+
+    /// <summary>
+    /// The owner's character now: after a save refused as stale, the reloaded stored copy.
+    /// </summary>
+    CharacterEdit? CurrentCharacter { get; }
 }
 
 public static class CharacterSaving
 {
     /// <summary>
-    /// Saves <paramref name="character"/> through its owner and returns the copy to keep using
-    /// (the saved one; the unsaved one if the save failed). Without an owner it saves the copy
-    /// itself and returns the saved one.
+    /// Saves <paramref name="character"/> through its owner and returns the copy to keep using:
+    /// the saved one, or if the save failed the owner's current one (reloaded when the save was
+    /// refused as stale, so the caller doesn't keep saving the stale copy). Without an owner it
+    /// saves the copy itself and returns the saved one.
     /// </summary>
     public static async Task<CharacterEdit?> SaveAsync(ICharacterOwner? owner, CharacterEdit? character)
     {
         if (character == null) return null;
         if (owner != null)
-            return await owner.SaveCharacterAsync(character) ?? character;
+            return await owner.SaveCharacterAsync(character) ?? owner.CurrentCharacter ?? character;
         return await character.SaveAsync();
     }
 }

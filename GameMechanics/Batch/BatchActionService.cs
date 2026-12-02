@@ -20,13 +20,16 @@ public class BatchActionService
     private readonly ITimeEventPublisher _timeEventPublisher;
     private readonly ITableDal _tableDal;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly IUnitOfWork _unitOfWork;
 
     public BatchActionService(
         IDataPortal<CharacterEdit> characterPortal,
         ITimeEventPublisher timeEventPublisher,
         ITableDal tableDal,
-        IChildDataPortal<EffectRecord> effectPortal)
+        IChildDataPortal<EffectRecord> effectPortal,
+        IUnitOfWork unitOfWork)
     {
+        _unitOfWork = unitOfWork;
         _characterPortal = characterPortal;
         _timeEventPublisher = timeEventPublisher;
         _tableDal = tableDal;
@@ -66,26 +69,30 @@ public class BatchActionService
             VisibilityAction = request.VisibilityTarget ?? true
         };
 
-        foreach (var characterId in request.CharacterIds)
+        // Each character's load and save in one transaction, so no other save lands in between
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var characterId in request.CharacterIds)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
+                try
+                {
+                    var character = await _characterPortal.FetchAsync(characterId);
 
-                if (!character.IsNpc)
-                    continue;
+                    if (!character.IsNpc)
+                        continue;
 
-                character.VisibleToPlayers = request.VisibilityTarget ?? true;
-                await _characterPortal.UpdateAsync(character);
-                result.SuccessIds.Add(characterId);
-                result.SuccessNames.Add(character.Name);
+                    character.VisibleToPlayers = request.VisibilityTarget ?? true;
+                    await _characterPortal.UpdateAsync(character);
+                    result.SuccessIds.Add(characterId);
+                    result.SuccessNames.Add(character.Name);
+                }
+                catch (Exception ex)
+                {
+                    result.FailedIds.Add(characterId);
+                    result.Errors.Add($"Character {characterId}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                result.FailedIds.Add(characterId);
-                result.Errors.Add($"Character {characterId}: {ex.Message}");
-            }
-        }
+        });
 
         if (result.SuccessIds.Count > 0)
         {
@@ -115,31 +122,35 @@ public class BatchActionService
             ActionType = BatchActionType.Dismiss
         };
 
-        foreach (var characterId in request.CharacterIds)
+        // Each character's load and save in one transaction, so no other save lands in between
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var characterId in request.CharacterIds)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
+                try
+                {
+                    var character = await _characterPortal.FetchAsync(characterId);
 
-                if (!character.IsNpc)
-                    continue;
+                    if (!character.IsNpc)
+                        continue;
 
-                // Step 1: Archive the character
-                character.IsArchived = true;
-                await _characterPortal.UpdateAsync(character);
+                    // Step 1: Archive the character
+                    character.IsArchived = true;
+                    await _characterPortal.UpdateAsync(character);
 
-                // Step 2: Remove from table
-                await _tableDal.RemoveCharacterFromTableAsync(request.TableId, characterId);
+                    // Step 2: Remove from table
+                    await _tableDal.RemoveCharacterFromTableAsync(request.TableId, characterId);
 
-                result.SuccessIds.Add(characterId);
-                result.SuccessNames.Add(character.Name);
+                    result.SuccessIds.Add(characterId);
+                    result.SuccessNames.Add(character.Name);
+                }
+                catch (Exception ex)
+                {
+                    result.FailedIds.Add(characterId);
+                    result.Errors.Add($"Character {characterId}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                result.FailedIds.Add(characterId);
-                result.Errors.Add($"Character {characterId}: {ex.Message}");
-            }
-        }
+        });
 
         if (result.SuccessIds.Count > 0)
         {
@@ -173,49 +184,53 @@ public class BatchActionService
         // Capture game time once before loop (CONTEXT decision: shared timestamp)
         long? sharedGameTime = null;
 
-        foreach (var characterId in request.CharacterIds)
+        // Each character's load and save in one transaction, so no other save lands in between
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var characterId in request.CharacterIds)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
-
-                // Capture game time from first character
-                sharedGameTime ??= character.CurrentGameTimeSeconds;
-
-                var effect = await _effectPortal.CreateChildAsync(
-                    request.EffectType!.Value,
-                    request.EffectName!,
-                    (string?)null,  // no location for batch effects
-                    request.DurationRounds,
-                    request.BehaviorStateJson
-                );
-
-                // Apply shared timestamp
-                if (sharedGameTime > 0)
+                try
                 {
-                    effect.CreatedAtEpochSeconds = sharedGameTime.Value;
-                    if (request.DurationSeconds.HasValue)
+                    var character = await _characterPortal.FetchAsync(characterId);
+
+                    // Capture game time from first character
+                    sharedGameTime ??= character.CurrentGameTimeSeconds;
+
+                    var effect = await _effectPortal.CreateChildAsync(
+                        request.EffectType!.Value,
+                        request.EffectName!,
+                        (string?)null,  // no location for batch effects
+                        request.DurationRounds,
+                        request.BehaviorStateJson
+                    );
+
+                    // Apply shared timestamp
+                    if (sharedGameTime > 0)
                     {
-                        effect.ExpiresAtEpochSeconds = sharedGameTime.Value + request.DurationSeconds.Value;
+                        effect.CreatedAtEpochSeconds = sharedGameTime.Value;
+                        if (request.DurationSeconds.HasValue)
+                        {
+                            effect.ExpiresAtEpochSeconds = sharedGameTime.Value + request.DurationSeconds.Value;
+                        }
                     }
+
+                    effect.Description = request.EffectDescription;
+                    effect.Source = "GM (Batch)";
+
+                    // Defer to EffectList.AddEffect stacking logic
+                    character.Effects.AddEffect(effect);
+
+                    await _characterPortal.UpdateAsync(character);
+                    result.SuccessIds.Add(characterId);
+                    result.SuccessNames.Add(character.Name);
                 }
-
-                effect.Description = request.EffectDescription;
-                effect.Source = "GM (Batch)";
-
-                // Defer to EffectList.AddEffect stacking logic
-                character.Effects.AddEffect(effect);
-
-                await _characterPortal.UpdateAsync(character);
-                result.SuccessIds.Add(characterId);
-                result.SuccessNames.Add(character.Name);
+                catch (Exception ex)
+                {
+                    result.FailedIds.Add(characterId);
+                    result.Errors.Add($"Character {characterId}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                result.FailedIds.Add(characterId);
-                result.Errors.Add($"Character {characterId}: {ex.Message}");
-            }
-        }
+        });
 
         // Single notification after batch completes
         if (result.SuccessIds.Count > 0)
@@ -249,45 +264,49 @@ public class BatchActionService
 
         int totalEffectsRemoved = 0;
 
-        foreach (var characterId in request.CharacterIds)
+        // Each character's load and save in one transaction, so no other save lands in between
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var characterId in request.CharacterIds)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
-                int removedFromThis = 0;
-
-                foreach (var effectName in request.EffectNamesToRemove)
+                try
                 {
-                    // Find matching effects by name, excluding wounds (wounds have special lifecycle)
-                    var matching = character.Effects
-                        .Where(e => e.Name == effectName
-                                 && e.EffectType != Threa.Dal.Dto.EffectType.Wound
-                                 && e.IsActive)
-                        .ToList();
+                    var character = await _characterPortal.FetchAsync(characterId);
+                    int removedFromThis = 0;
 
-                    foreach (var effect in matching)
+                    foreach (var effectName in request.EffectNamesToRemove)
                     {
-                        character.Effects.RemoveEffect(effect.Id);
-                        removedFromThis++;
-                    }
-                }
+                        // Find matching effects by name, excluding wounds (wounds have special lifecycle)
+                        var matching = character.Effects
+                            .Where(e => e.Name == effectName
+                                     && e.EffectType != Threa.Dal.Dto.EffectType.Wound
+                                     && e.IsActive)
+                            .ToList();
 
-                // Only save and count if effects were actually removed
-                if (removedFromThis > 0)
-                {
-                    await _characterPortal.UpdateAsync(character);
-                    result.SuccessIds.Add(characterId);
-                    result.SuccessNames.Add(character.Name);
-                    totalEffectsRemoved += removedFromThis;
+                        foreach (var effect in matching)
+                        {
+                            character.Effects.RemoveEffect(effect.Id);
+                            removedFromThis++;
+                        }
+                    }
+
+                    // Only save and count if effects were actually removed
+                    if (removedFromThis > 0)
+                    {
+                        await _characterPortal.UpdateAsync(character);
+                        result.SuccessIds.Add(characterId);
+                        result.SuccessNames.Add(character.Name);
+                        totalEffectsRemoved += removedFromThis;
+                    }
+                    // Characters with no matching effects are silently skipped
                 }
-                // Characters with no matching effects are silently skipped
+                catch (Exception ex)
+                {
+                    result.FailedIds.Add(characterId);
+                    result.Errors.Add($"Character {characterId}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                result.FailedIds.Add(characterId);
-                result.Errors.Add($"Character {characterId}: {ex.Message}");
-            }
-        }
+        });
 
         result.TotalEffectsRemoved = totalEffectsRemoved;
 
@@ -317,37 +336,41 @@ public class BatchActionService
         };
 
         // Sequential processing - CSLA business objects are NOT thread-safe
-        foreach (var characterId in request.CharacterIds)
+        // Each character's load and save in one transaction, so no other save lands in between
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var characterId in request.CharacterIds)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
-
-                if (request.ActionType == BatchActionType.Damage)
+                try
                 {
-                    if (request.Pool == "FAT")
-                        character.Fatigue.PendingDamage += request.Amount;
-                    else
-                        character.Vitality.PendingDamage += request.Amount;
-                }
-                else // Healing
-                {
-                    if (request.Pool == "FAT")
-                        character.Fatigue.PendingHealing += request.Amount;
-                    else
-                        character.Vitality.PendingHealing += request.Amount;
-                }
+                    var character = await _characterPortal.FetchAsync(characterId);
 
-                await _characterPortal.UpdateAsync(character);
-                result.SuccessIds.Add(characterId);
-                result.SuccessNames.Add(character.Name);
+                    if (request.ActionType == BatchActionType.Damage)
+                    {
+                        if (request.Pool == "FAT")
+                            character.Fatigue.PendingDamage += request.Amount;
+                        else
+                            character.Vitality.PendingDamage += request.Amount;
+                    }
+                    else // Healing
+                    {
+                        if (request.Pool == "FAT")
+                            character.Fatigue.PendingHealing += request.Amount;
+                        else
+                            character.Vitality.PendingHealing += request.Amount;
+                    }
+
+                    await _characterPortal.UpdateAsync(character);
+                    result.SuccessIds.Add(characterId);
+                    result.SuccessNames.Add(character.Name);
+                }
+                catch (Exception ex)
+                {
+                    result.FailedIds.Add(characterId);
+                    result.Errors.Add($"Character {characterId}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                result.FailedIds.Add(characterId);
-                result.Errors.Add($"Character {characterId}: {ex.Message}");
-            }
-        }
+        });
 
         // Single notification after all updates complete (prevents N refresh cycles)
         if (result.SuccessIds.Count > 0)

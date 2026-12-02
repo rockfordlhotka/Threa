@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -238,7 +238,7 @@ namespace Threa.Dal.Sqlite
                     check.Parameters.AddWithValue("@Id", character.Id);
                     if (Convert.ToInt64(await check.ExecuteScalarAsync()) > 0)
                         throw new ConcurrencyException(
-                            $"{(string.IsNullOrWhiteSpace(character.Name) ? "This character" : character.Name)} was changed somewhere else since it was loaded. Reload it and make the change again.");
+                            $"{(string.IsNullOrWhiteSpace(character.Name) ? "This character" : character.Name)} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
                 }
 
                 // New, or an explicit id that isn't stored yet (seeding)

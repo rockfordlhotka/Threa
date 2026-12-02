@@ -1025,6 +1025,8 @@ private async Task LoadTableCharactersAsync()
         }
     }
 
+    GameMechanics.CharacterEdit? Threa.Services.ICharacterOwner.CurrentCharacter => character;
+
     /// <summary>Reloads the character after a refused save; keeps the error shown either way.</summary>
     private async Task TryReloadAfterConflictAsync()
     {
