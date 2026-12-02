@@ -11,7 +11,7 @@
 
 <h3>Manage Characters</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 @if (vm.Model == null)
 {

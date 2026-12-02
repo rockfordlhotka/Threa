@@ -15,7 +15,7 @@
 
 <h3>My Profile</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 @if (vm.Model == null)
 {
@@ -77,10 +77,18 @@ else
                             </div>
 
                             <div class="mb-3">
-                                <label class="form-label">Secret Answer (optional)</label>
+                                <label class="form-label">New Secret Answer</label>
                                 <TextInput Property="vm.GetPropertyInfo<string>(() => vm.Model.SecretAnswer)" InputType="password" />
                                 <div class="form-text">
-                                    Your answer will be stored securely. Keep it memorable but private.
+                                    Leave blank to keep your current answer. Keep it memorable but private.
+                                </div>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label">Current Password</label>
+                                <TextInput Property="vm.GetPropertyInfo<string>(() => vm.Model.CurrentPassword)" InputType="password" />
+                                <div class="form-text">
+                                    Needed to change the secret question or answer, since they can reset your password.
                                 </div>
                             </div>
                         </div>
@@ -137,9 +145,6 @@ else
             playerPortal.FetchAsync(playerId));
     }
 
-    private async Task SaveData()
-    {
-        await vm.SaveAsync();
-        NavigationManager.NavigateTo("/");
-    }
+    // vm.Saved navigates away; a failed save stays here and shows why
+    private Task SaveData() => vm.SaveAsync();
 }

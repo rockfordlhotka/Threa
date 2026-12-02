@@ -61,10 +61,25 @@ namespace GameMechanics.Player
         }
 
         public static readonly PropertyInfo<string> SecretAnswerProperty = RegisterProperty<string>(nameof(SecretAnswer));
+        /// <summary>
+        /// A NEW secret answer; blank keeps the stored one. The stored answer is never loaded
+        /// (it would be sent to the browser).
+        /// </summary>
         public string SecretAnswer
         {
             get => GetProperty(SecretAnswerProperty);
             set => SetProperty(SecretAnswerProperty, value);
+        }
+
+        public static readonly PropertyInfo<string> CurrentPasswordProperty = RegisterProperty<string>(nameof(CurrentPassword));
+        /// <summary>
+        /// The player's current password, needed to change the secret question or answer: with
+        /// the answer you can reset the password, so changing it must need the password too.
+        /// </summary>
+        public string CurrentPassword
+        {
+            get => GetProperty(CurrentPasswordProperty);
+            set => SetProperty(CurrentPasswordProperty, value);
         }
 
         protected override void AddBusinessRules()
@@ -106,7 +121,8 @@ namespace GameMechanics.Player
                 ContactEmail = data.ContactEmail;
                 UseGravatar = data.UseGravatar;
                 SecretQuestion = data.SecretQuestion;
-                SecretAnswer = data.SecretAnswer;
+                SecretAnswer = string.Empty;
+                CurrentPassword = string.Empty;
             }
             BusinessRules.CheckRules();
         }
@@ -125,11 +141,25 @@ namespace GameMechanics.Player
             player.ImageUrl = ImageUrl;
             player.ContactEmail = ContactEmail;
             player.UseGravatar = UseGravatar;
-            player.SecretQuestion = SecretQuestion;
-            // Stored trimmed and lowercase, as registration does and recovery expects
-            player.SecretAnswer = (SecretAnswer ?? string.Empty).Trim().ToLowerInvariant();
+
+            var question = SecretQuestion ?? string.Empty;
+            var newAnswer = (SecretAnswer ?? string.Empty).Trim().ToLowerInvariant();
+            bool recoveryChanged = question != (player.SecretQuestion ?? string.Empty) || newAnswer.Length > 0;
+            if (recoveryChanged && !string.IsNullOrWhiteSpace(player.HashedPassword)
+                && (string.IsNullOrEmpty(CurrentPassword) || !BCrypt.Net.BCrypt.Verify(CurrentPassword, player.HashedPassword)))
+                throw new System.Security.SecurityException(
+                    "Enter your current password to change the secret question or answer.");
+            player.SecretQuestion = question;
+            if (newAnswer.Length > 0)
+            {
+                // Stored trimmed and lowercase, as registration does and recovery expects
+                player.SecretAnswer = newAnswer;
+            }
+
             var result = await dal.SavePlayerAsync(player);
             LoadProperty(IdProperty, result.Id);
+            LoadProperty(SecretAnswerProperty, string.Empty);
+            LoadProperty(CurrentPasswordProperty, string.Empty);
         }
     }
 }

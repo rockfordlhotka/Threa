@@ -180,6 +180,7 @@ public class PlayerSaveTests : TestBase
 
         var edit = await portal.FetchAsync(saved.Id);
         edit.SecretAnswer = "  Mister Whiskers ";
+        edit.CurrentPassword = OriginalPassword;
         await WaitWhileBusyAsync(edit);
         _ = await edit.SaveAsync();
 
@@ -192,6 +193,59 @@ public class PlayerSaveTests : TestBase
         stored.FailedRecoveryAttempts = 0;
         await dal.SavePlayerAsync(stored);
         Assert.IsTrue(await dal.ValidateSecretAnswerAsync("bob", "Mister Whiskers"));
+    }
+
+    [TestMethod]
+    public async Task PlayerEditFetch_NeverLoadsTheStoredSecretAnswer()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+
+        var edit = await provider.GetRequiredService<IDataPortal<PlayerEdit>>().FetchAsync(saved.Id);
+
+        Assert.AreEqual(string.Empty, edit.SecretAnswer, "The answer would be sent to the browser");
+        Assert.AreEqual("Pet?", edit.SecretQuestion);
+    }
+
+    [DataTestMethod]
+    [DataRow("", "new answer", null)]
+    [DataRow("wrong-pw", "new answer", null)]
+    [DataRow("", "", "New question?")]
+    public async Task PlayerEditSave_RecoveryChangeWithoutCurrentPassword_RefusedAndUnchanged(
+        string currentPassword, string newAnswer, string? newQuestion)
+    {
+        // A session left signed in must not be able to set the answer and then reset the password with it
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var edit = await provider.GetRequiredService<IDataPortal<PlayerEdit>>().FetchAsync(saved.Id);
+
+        edit.CurrentPassword = currentPassword;
+        edit.SecretAnswer = newAnswer;
+        if (newQuestion != null)
+            edit.SecretQuestion = newQuestion;
+        await WaitWhileBusyAsync(edit);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => edit.SaveAsync());
+
+        StringAssert.Contains(ex.BusinessExceptionMessage, "current password");
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
+        Assert.AreEqual("fluffy", stored!.SecretAnswer);
+        Assert.AreEqual("Pet?", stored.SecretQuestion);
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_BlankAnswerNoPassword_ProfileSavedAnswerKept()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var edit = await provider.GetRequiredService<IDataPortal<PlayerEdit>>().FetchAsync(saved.Id);
+
+        edit.Name = "Robert";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
+        Assert.AreEqual("Robert", stored!.Name);
+        Assert.AreEqual("fluffy", stored.SecretAnswer, "A blank answer keeps the stored one");
     }
 
     [TestMethod]

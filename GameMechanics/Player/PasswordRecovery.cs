@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Csla;
 using Threa.Dal;
@@ -105,8 +107,34 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         ErrorMessage = string.Empty;
     }
 
+    /// <summary>
+    /// Recovery attempts for the same username run one at a time. The attempt counter behind the
+    /// lockout is a read-modify-write of the player record, so simultaneous guesses would each
+    /// read the same count and the lockout would never trip. Striped (a fixed set of locks chosen
+    /// by the username's hash) so made-up usernames can't grow memory.
+    /// </summary>
+    private static readonly SemaphoreSlim[] AttemptLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim LockFor(string? username) =>
+        AttemptLocks[(int)((uint)StringComparer.OrdinalIgnoreCase.GetHashCode((username ?? string.Empty).Trim()) % (uint)AttemptLocks.Length)];
+
     [Execute]
     private async Task ExecuteAsync([Inject] IPlayerDal dal)
+    {
+        var attemptLock = LockFor(Username);
+        await attemptLock.WaitAsync();
+        try
+        {
+            await ExecuteStepAsync(dal);
+        }
+        finally
+        {
+            attemptLock.Release();
+        }
+    }
+
+    private async Task ExecuteStepAsync(IPlayerDal dal)
     {
         // If NewPassword is set, this is Step 3 (reset password)
         if (!string.IsNullOrEmpty(NewPassword))
@@ -176,14 +204,6 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
 
     private async Task ExecuteResetPasswordAsync(IPlayerDal dal)
     {
-        // Validate password length
-        if (string.IsNullOrEmpty(NewPassword) || NewPassword.Length < 6)
-        {
-            ErrorMessage = "Password must be at least 6 characters.";
-            PasswordResetSuccess = false;
-            return;
-        }
-
         // The reset stands on its own: nothing ties it to an earlier step-2 call (the command
         // can be executed directly), so the secret answer and the lockout are checked again here.
         IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
@@ -202,6 +222,15 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
             ErrorMessage = IsLockedOut
                 ? "Too many failed attempts. Please try again later."
                 : "The answer to the security question is incorrect.";
+            PasswordResetSuccess = false;
+            return;
+        }
+
+        // After the answer, so a too-short password with the right answer stays on the
+        // new-password step rather than looking like a wrong answer
+        if (NewPassword.Length < 6)
+        {
+            ErrorMessage = "Password must be at least 6 characters.";
             PasswordResetSuccess = false;
             return;
         }

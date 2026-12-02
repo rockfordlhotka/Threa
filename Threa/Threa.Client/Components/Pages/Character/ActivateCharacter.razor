@@ -14,11 +14,7 @@
 
 <h3>Activate Character</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
-@if (vm.Exception != null)
-{
-    <div class="alert-danger">@Threa.Services.UserErrors.Describe(vm.Exception)</div>
-}
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 @if (vm.Model == null)
 {

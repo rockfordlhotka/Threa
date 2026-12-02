@@ -1,4 +1,4 @@
-﻿@page "/player/characters"
+@page "/player/characters"
 
 @using GameMechanics
 @using GameMechanics.Player
@@ -14,7 +14,7 @@
 
 <h3>Your Characters</h3>
 
-<div class="alert-danger">@vm.ViewModelErrorText</div>
+<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
 
 <div class="d-flex gap-3 mb-3">
     <a href="player/character?setting=fantasy" class="card setting-card text-decoration-none p-3" style="flex: 1; border: 2px solid var(--color-border); transition: border-color 0.2s;">
