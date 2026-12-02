@@ -2,13 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Threa.Dal;
 using Threa.Dal.Dto;
 
-namespace Threa.Dal.Sqlite;
+namespace GameMechanics.Test;
 
 /// <summary>
-/// Seeds test data into a SQLite database for unit testing.
-/// Migrates all seed data from the former MockDb implementation.
+/// Seeds the test database (TestBase.InitServices) through the DAL interfaces.
+/// Test data only: the app never seeds.
 /// </summary>
 public class TestDataSeeder
 {
@@ -32,16 +33,23 @@ public class TestDataSeeder
 
     private async Task SeedPlayersAsync(IServiceProvider services)
     {
-        var dal = services.GetRequiredService<IPlayerDal>();
+        // Tests refer to these ids, and SavePlayerAsync only inserts new players (Id <= 0)
+        // or updates stored ones, so they're inserted directly
+        var db = services.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
         var players = new[]
         {
-            new Player { Id = 42, Name = "Rocky", Email = "rocky@lhotka.net" },
-            new Player { Id = 43, Name = "Illiante", Email = "illiante@yahoo.com" }
+            new Threa.Dal.Dto.Player { Id = 42, Name = "Rocky", Email = "rocky@lhotka.net" },
+            new Threa.Dal.Dto.Player { Id = 43, Name = "Illiante", Email = "illiante@yahoo.com" }
         };
 
         foreach (var player in players)
         {
-            await dal.SavePlayerAsync(player);
+            using var connection = db.Open();
+            using var command = connection.CreateCommand("INSERT INTO Players (Id, Email, Json) VALUES (@Id, @Email, @Json)");
+            command.Parameters.AddWithValue("@Id", player.Id);
+            command.Parameters.AddWithValue("@Email", player.Email);
+            command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(player));
+            await command.ExecuteNonQueryAsync();
         }
     }
 

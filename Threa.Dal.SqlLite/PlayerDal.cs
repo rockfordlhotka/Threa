@@ -156,34 +156,29 @@ public class PlayerDal : IPlayerDal
         {
             // The answer is stored hashed (callers pass it normalized or already hashed)
             player.SecretAnswer = SecretAnswerHash.ForStorage(player.SecretAnswer);
-            string sql;
-            using var command = connection.CreateCommand();
-            if (player.Id <= 0)
+            var json = System.Text.Json.JsonSerializer.Serialize(player);
+            if (player.Id > 0)
             {
-                sql = "INSERT INTO Players (Email, Json) VALUES (@Email, @Json)";
-                command.Parameters.AddWithValue("@Email", player.Email);
+                // The Email column is what logins look up, so it follows the record. A player
+                // deleted since it was loaded stays deleted (no re-insert under the old id).
+                using var update = connection.CreateCommand("UPDATE Players SET Email = @Email, Json = @Json WHERE Id = @Id");
+                update.Parameters.AddWithValue("@Id", player.Id);
+                update.Parameters.AddWithValue("@Email", player.Email);
+                update.Parameters.AddWithValue("@Json", json);
+                if (await update.ExecuteNonQueryAsync() == 0)
+                    throw new NotFoundException($"{nameof(Player)} {player.Id}");
+                return player;
             }
-            else
-            {
-                sql = "UPDATE Players SET Json = @Json WHERE Id = @Id";
-                command.Parameters.AddWithValue("@Id", player.Id);
-            }
-            command.CommandText = sql;
-            command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(player));
-            await command.ExecuteNonQueryAsync();
 
-            if (player.Id <= 0)
-            {
-                sql = "SELECT last_insert_rowid()";
-                using var idCommand = connection.CreateCommand();
-                idCommand.CommandText = sql;
-                long? lastInsertId = (long?)idCommand.ExecuteScalar();
-                if (lastInsertId.HasValue)
-                {
-                    player.Id = (int)lastInsertId.Value;
-                }
-            }
+            using var insert = connection.CreateCommand("INSERT INTO Players (Email, Json) VALUES (@Email, @Json) RETURNING Id");
+            insert.Parameters.AddWithValue("@Email", player.Email);
+            insert.Parameters.AddWithValue("@Json", json);
+            player.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
             return player;
+        }
+        catch (NotFoundException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -193,9 +188,9 @@ public class PlayerDal : IPlayerDal
 
     public async Task ChangePassword(int id, string oldPassword, string newPassword)
     {
-        using var connection = _db.Open();
         var existingPlayer = await GetPlayerAsync(id)
             ?? throw new NotFoundException($"{nameof(Player)} {id}");
+        using var connection = _db.Open();
         try
         {
             // Verify old password using BCrypt.Verify (extracts salt from hash)

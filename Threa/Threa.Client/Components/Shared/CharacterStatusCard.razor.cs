@@ -18,7 +18,6 @@ public class CharacterStatusCardBase : ComponentBase
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        Console.WriteLine($"[CharacterStatusCard] OnParametersSet: {Character?.CharacterName} FAT={Character?.FatValue}/{Character?.FatMax}");
         // Recalculate all display values when parameters change
         CardBorderClass = GetHealthStateClass();
     }

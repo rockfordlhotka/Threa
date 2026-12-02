@@ -18,6 +18,7 @@
 @using Threa.Dal
 @using Threa.Dal.Dto
 @using System.Security.Claims
+@using Microsoft.Extensions.Logging
 
 @inject RenderModeProvider RenderModeProvider
 @inject NavigationManager NavigationManager
@@ -42,6 +43,7 @@
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Threa.Dal.ICharacterItemDal CharacterItemDal
 @inject Threa.Dal.ISkillDal SkillDal
+@inject ILogger<GmTable> Logger
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
 
@@ -837,7 +839,7 @@ else
         // NOTE: Time processing is now done server-side by TimeAdvancementService.
         // This handler is kept for any additional time event notifications but 
         // character updates are handled via CharactersUpdatedReceived.
-        Console.WriteLine($"[GmTable] OnTimeEventReceived: EventType={e.EventType}, CampaignId={e.CampaignId}, TableId={table?.Id}");
+        Logger.LogDebug("Time event {EventType} for {CampaignId} at table {TableId}", e.EventType, e.CampaignId, table?.Id);
 
         // Ignore events if component is disposed or not our table
         if (_disposed || table == null || e.CampaignId != table.Id.ToString())
@@ -856,7 +858,7 @@ else
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GmTable] OnTimeEventReceived error: {ex.Message}");
+                Logger.LogWarning(ex, "Handling a time event failed at table {TableId}", table?.Id);
             }
         });
     }
@@ -866,7 +868,7 @@ else
         // NOTE: Time processing is now done server-side by TimeAdvancementService.
         // This handler is kept for any additional time skip notifications but
         // character updates are handled via CharactersUpdatedReceived.
-        Console.WriteLine($"[GmTable] OnTimeSkipReceived: CampaignId={e.CampaignId}, TableId={table?.Id}, SkipUnit={e.SkipUnit}");
+        Logger.LogDebug("Time skip {SkipUnit} for {CampaignId} at table {TableId}", e.SkipUnit, e.CampaignId, table?.Id);
 
         // Ignore events if component is disposed or not our table
         if (_disposed || table == null || e.CampaignId != table.Id.ToString())
@@ -885,7 +887,7 @@ else
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GmTable] OnTimeSkipReceived error: {ex.Message}");
+                Logger.LogWarning(ex, "Handling a time skip failed at table {TableId}", table?.Id);
             }
         });
     }
@@ -905,19 +907,16 @@ else
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GmTable] OnCombatStateReceived error: {ex.Message}");
+                Logger.LogWarning(ex, "Handling a combat state change failed at table {TableId}", table?.Id);
             }
         });
     }
 
     private void OnCharacterUpdateReceived(object? sender, CharacterUpdateMessage e)
     {
-        Console.WriteLine($"[GmTable] OnCharacterUpdateReceived: CharId={e.CharacterId}, CampaignId={e.CampaignId}, TableId={table?.Id}");
-
         // Ignore events if component is disposed
         if (_disposed)
         {
-            Console.WriteLine("[GmTable] OnCharacterUpdateReceived: disposed, skipping");
             return;
         }
 
@@ -925,11 +924,9 @@ else
         // Check by CampaignId if available, otherwise check if character is in our list
         if (!string.IsNullOrEmpty(e.CampaignId) && table != null && e.CampaignId != table.Id.ToString())
         {
-            Console.WriteLine($"[GmTable] OnCharacterUpdateReceived: CampaignId mismatch, skipping");
             return;
         }
 
-        Console.WriteLine("[GmTable] OnCharacterUpdateReceived: triggering refresh");
         // Refresh character list when a character is updated
         _ = InvokeAsync(async () =>
         {
@@ -940,7 +937,7 @@ else
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[GmTable] OnCharacterUpdateReceived error: {ex.Message}");
+                Logger.LogWarning(ex, "Refreshing after a character update failed at table {TableId}", table?.Id);
             }
         });
     }
@@ -963,16 +960,9 @@ else
     {
         try
         {
-            Console.WriteLine($"[GmTable] RefreshCharacterListAsync starting, version={characterListVersion}");
             var charList = await characterListPortal.FetchAsync(TableId);
             // Materialize to a new list to ensure Blazor detects the change
             tableCharacters = charList.ToList();
-
-            // Log the fetched values for debugging
-            foreach (var c in tableCharacters)
-            {
-                Console.WriteLine($"[GmTable] Fetched {c.CharacterName}: FAT={c.FatValue}/{c.FatMax} (pending dmg={c.FatPendingDamage}), VIT={c.VitValue}/{c.VitMax} (pending dmg={c.VitPendingDamage})");
-            }
 
             // Update selected character reference if it still exists
             if (selectedCharacter != null)
@@ -989,14 +979,13 @@ else
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[GmTable] RefreshCharacterListAsync error: {ex.Message}");
+            Logger.LogWarning(ex, "Refreshing the character list failed at table {TableId}", TableId);
         }
         finally
         {
             // Always increment version to force re-render of character cards
             // even if fetch failed - this ensures UI stays responsive
             characterListVersion++;
-            Console.WriteLine($"[GmTable] RefreshCharacterListAsync complete, new version={characterListVersion}");
         }
     }
 
@@ -1746,7 +1735,7 @@ else
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[GmTable] Failed to load NPC for targeting: {ex.Message}");
+            Logger.LogWarning(ex, "Loading an NPC for targeting failed at table {TableId}", TableId);
             targetedNpc = null;
         }
 

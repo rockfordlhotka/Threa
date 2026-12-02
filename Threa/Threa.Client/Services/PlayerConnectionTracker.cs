@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using GameMechanics.Messaging;
+using Microsoft.Extensions.Logging;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -13,15 +14,17 @@ namespace Threa.Client.Services;
 public class PlayerConnectionTracker
 {
     private readonly IServiceProvider _serviceProvider;
+    private readonly ILogger<PlayerConnectionTracker> _logger;
     // Map from CharacterId to list of circuit IDs (a character can have multiple tabs open)
     private readonly ConcurrentDictionary<int, HashSet<string>> _characterCircuits = new();
     // Map from circuit ID to character/table info
     private readonly ConcurrentDictionary<string, PlayerConnection> _circuitToConnection = new();
     private readonly object _lock = new();
 
-    public PlayerConnectionTracker(IServiceProvider serviceProvider)
+    public PlayerConnectionTracker(IServiceProvider serviceProvider, ILogger<PlayerConnectionTracker> logger)
     {
         _serviceProvider = serviceProvider;
+        _logger = logger;
     }
 
     /// <summary>
@@ -111,7 +114,7 @@ public class PlayerConnectionTracker
             // Update the connection status in the database
             await tableDal.UpdateCharacterConnectionStatusAsync(tableId, characterId, status, DateTime.UtcNow);
 
-            Console.WriteLine($"[PlayerConnectionTracker] Updated character {characterId} at table {tableId} to {status}");
+            _logger.LogDebug("Character {CharacterId} at table {TableId} is now {Status}", characterId, tableId, status);
 
             // Notify the GM table page so it refreshes the character cards
             var publisher = scope.ServiceProvider.GetRequiredService<ITimeEventPublisher>();
@@ -128,8 +131,8 @@ public class PlayerConnectionTracker
         }
         catch (Exception ex)
         {
-            // Log error but don't throw - connection tracking is not critical
-            Console.WriteLine($"[PlayerConnectionTracker] Error updating connection status: {ex}");
+            // Connection tracking is cosmetic: log it, don't fail the circuit event
+            _logger.LogWarning(ex, "Couldn't mark character {CharacterId} at table {TableId} {Status}", characterId, tableId, status);
         }
     }
 

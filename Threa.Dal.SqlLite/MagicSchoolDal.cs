@@ -94,7 +94,6 @@ public class MagicSchoolDal : IMagicSchoolDal
 
     public async Task DeleteSchoolAsync(string id)
     {
-        using var connection = _db.Open();
         var existing = await GetSchoolAsync(id);
         if (existing == null)
             return;
@@ -104,6 +103,7 @@ public class MagicSchoolDal : IMagicSchoolDal
             throw new InvalidOperationException("Cannot delete core magic schools.");
         }
 
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM MagicSchools WHERE Id = @Id";

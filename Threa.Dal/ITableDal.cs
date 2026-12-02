@@ -105,5 +105,6 @@ public interface ITableDal
     /// Resets all character connection statuses to Disconnected.
     /// Called on application startup since no circuits exist yet.
     /// </summary>
-    Task ResetAllConnectionStatusesAsync();
+    /// <returns>How many rows changed.</returns>
+    Task<int> ResetAllConnectionStatusesAsync();
 }
