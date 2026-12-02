@@ -33,7 +33,9 @@ public class TestDataSeeder
 
     private async Task SeedPlayersAsync(IServiceProvider services)
     {
-        var dal = services.GetRequiredService<IPlayerDal>();
+        // Tests refer to these ids, and SavePlayerAsync only inserts new players (Id <= 0)
+        // or updates stored ones, so they're inserted directly
+        var db = services.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
         var players = new[]
         {
             new Threa.Dal.Dto.Player { Id = 42, Name = "Rocky", Email = "rocky@lhotka.net" },
@@ -42,7 +44,12 @@ public class TestDataSeeder
 
         foreach (var player in players)
         {
-            await dal.SavePlayerAsync(player);
+            using var connection = db.Open();
+            using var command = connection.CreateCommand("INSERT INTO Players (Id, Email, Json) VALUES (@Id, @Email, @Json)");
+            command.Parameters.AddWithValue("@Id", player.Id);
+            command.Parameters.AddWithValue("@Email", player.Email);
+            command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(player));
+            await command.ExecuteNonQueryAsync();
         }
     }
 

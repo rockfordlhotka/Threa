@@ -409,16 +409,18 @@ public class DalHardeningTests : TestBase
     // ---- Players ----
 
     [TestMethod]
-    public async Task SavePlayerAsync_ExplicitIdNotStored_InsertsWithThatId()
+    public async Task SavePlayerAsync_PlayerDeletedSinceLoaded_ThrowsNotFoundAndStaysDeleted()
     {
         InitServices(seedData: false);
         var playerDal = Services!.GetRequiredService<IPlayerDal>();
+        var player = await playerDal.SavePlayerAsync(new Threa.Dal.Dto.Player { Email = "gone", Name = "Gone" });
+        await playerDal.DeletePlayerAsync(player.Id);
 
-        var saved = await playerDal.SavePlayerAsync(new Threa.Dal.Dto.Player { Id = 42, Email = "rocky", Name = "Rocky" });
+        player.Name = "Back again";
+        await Assert.ThrowsExactlyAsync<NotFoundException>(() => playerDal.SavePlayerAsync(player));
 
-        Assert.AreEqual(42, saved.Id);
-        Assert.AreEqual("Rocky", (await playerDal.GetPlayerAsync(42))?.Name);
-        Assert.AreEqual(42, (await playerDal.GetPlayerByEmailAsync("rocky"))?.Id);
+        Assert.IsNull(await playerDal.GetPlayerAsync(player.Id));
+        Assert.IsNull(await playerDal.GetPlayerByEmailAsync("gone"));
     }
 
     [TestMethod]

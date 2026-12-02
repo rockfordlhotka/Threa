@@ -376,12 +376,14 @@
     {
         if (templateToDelete == null)
             return;
+        // The dialog can be cancelled (templateToDelete = null) while the delete runs
+        var templateId = templateToDelete.Id;
 
         isDeleting = true;
 
         try
         {
-            await templateDal.DeleteTemplateAsync(templateToDelete.Id);
+            await templateDal.DeleteTemplateAsync(templateId);
 
             // Reload templates
             await LoadTemplatesAsync();
@@ -391,7 +393,7 @@
         catch (Exception ex)
         {
             // TODO: Show error notification
-            Logger.LogWarning(ex, "Couldn't delete effect template {TemplateId}", templateToDelete.Id);
+            Logger.LogWarning(ex, "Couldn't delete effect template {TemplateId}", templateId);
         }
         finally
         {

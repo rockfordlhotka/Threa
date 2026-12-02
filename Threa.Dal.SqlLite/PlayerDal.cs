@@ -159,25 +159,26 @@ public class PlayerDal : IPlayerDal
             var json = System.Text.Json.JsonSerializer.Serialize(player);
             if (player.Id > 0)
             {
-                // The Email column is what logins look up, so it follows the record
+                // The Email column is what logins look up, so it follows the record. A player
+                // deleted since it was loaded stays deleted (no re-insert under the old id).
                 using var update = connection.CreateCommand("UPDATE Players SET Email = @Email, Json = @Json WHERE Id = @Id");
                 update.Parameters.AddWithValue("@Id", player.Id);
                 update.Parameters.AddWithValue("@Email", player.Email);
                 update.Parameters.AddWithValue("@Json", json);
-                if (await update.ExecuteNonQueryAsync() > 0)
-                    return player;
+                if (await update.ExecuteNonQueryAsync() == 0)
+                    throw new NotFoundException($"{nameof(Player)} {player.Id}");
+                return player;
             }
 
-            // New, or an explicit id that isn't stored yet (seeding)
-            using var insert = connection.CreateCommand(player.Id > 0
-                ? "INSERT INTO Players (Id, Email, Json) VALUES (@Id, @Email, @Json) RETURNING Id"
-                : "INSERT INTO Players (Email, Json) VALUES (@Email, @Json) RETURNING Id");
-            if (player.Id > 0)
-                insert.Parameters.AddWithValue("@Id", player.Id);
+            using var insert = connection.CreateCommand("INSERT INTO Players (Email, Json) VALUES (@Email, @Json) RETURNING Id");
             insert.Parameters.AddWithValue("@Email", player.Email);
             insert.Parameters.AddWithValue("@Json", json);
             player.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
             return player;
+        }
+        catch (NotFoundException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
