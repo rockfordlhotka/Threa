@@ -130,13 +130,13 @@ public static class RoundPhaseCosts
     public static int MaxBuyBack(CharacterEdit character, ActionCostType costType) =>
         MaxBuyBack(character.ActionPoints.Available, character.Fatigue.Value, costType);
 
-    /// <summary>Takes the cost off the character's AP and FAT, as <see cref="Combat.CombatService"/>
-    /// does for an action. Buying time isn't itself an action, so the action count doesn't change.</summary>
+    /// <summary>Takes the cost off the character's AP and FAT (<see cref="ActionPoints.Pay"/>).
+    /// Buying time isn't itself an action, so the action count doesn't change; the AP is spent,
+    /// so the character can't rest this round.</summary>
     public static void Charge(CharacterEdit character, int units, ActionCostType costType)
     {
         var (ap, fat) = Cost(units, costType);
-        character.ActionPoints.Available -= ap;
-        character.Fatigue.Value -= fat;
+        character.ActionPoints.Pay(new Combat.ActionCost(ap, fat));
     }
 }
 

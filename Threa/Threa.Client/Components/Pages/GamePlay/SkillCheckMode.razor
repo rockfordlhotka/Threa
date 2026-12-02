@@ -473,11 +473,7 @@
             }
         }
 
-        var apNeeded = (costType == ActionCostType.TwoAP ? 2 : 1) + boostAPCost;
-        var fatNeeded = (costType == ActionCostType.OneAPOneFat ? 1 : 0) + boostFATCost;
-
-        return Character.ActionPoints.Available >= apNeeded &&
-               Character.Fatigue.Value >= fatNeeded;
+        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
     }
 
     private async Task ExecuteSkillCheck()
@@ -504,12 +500,7 @@
             if (CombatStanceBehavior.IsInParryMode(Character))
                 CombatStanceBehavior.EndParryMode(Character);
 
-            var apCostPre = costType == ActionCostType.TwoAP ? 2 : 1;
-            var fatCostPre = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-            Character.ActionPoints.Available -= (apCostPre + boostAPCost);
-            Character.ActionPoints.ActionsTakenThisRound += 1;
-            if ((fatCostPre + boostFATCost) > 0)
-                Character.Fatigue.Value -= (fatCostPre + boostFATCost);
+            Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
             var preStateJson = ConcentrationBehavior.CreatePreUseSkillState(
                 skillId: selectedSkill.SkillId,
@@ -566,14 +557,7 @@
         int effectiveAS = baseAS + boostValue - multiActionPenalty;
         int woundPenalty = 0; // wounds are already in the skill AS
 
-        // Deduct costs
-        var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        Character.ActionPoints.Available -= (apCost + boostAPCost);
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if ((fatCost + boostFATCost) > 0)
-            Character.Fatigue.Value -= (fatCost + boostFATCost);
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Roll and calculate result
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();

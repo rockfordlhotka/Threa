@@ -370,11 +370,7 @@
         if (Character == null || selectedWeapon == null) return false;
         if (GetRoundsToUnload() <= 0) return false;
 
-        var apNeeded = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatNeeded = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        return Character.ActionPoints.Available >= apNeeded &&
-               Character.Fatigue.Value >= fatNeeded &&
+        return Character.ActionPoints.CanPay(costType) &&
                !Character.IsPassedOut;
     }
 
@@ -420,14 +416,7 @@
             }
         }
 
-        // Deduct costs
-        var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-
-        Character.ActionPoints.Available -= apCost;
-        Character.ActionPoints.ActionsTakenThisRound += 1;
-        if (fatCost > 0)
-            Character.Fatigue.Value -= fatCost;
+        Character.ActionPoints.PayAction(costType);
 
         // Calculate unload amounts
         int rounds = GetRoundsToUnload();

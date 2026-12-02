@@ -1,4 +1,4 @@
-﻿using Csla;
+using Csla;
 using System;
 using Threa.Dal.Dto;
 
@@ -18,6 +18,8 @@ namespace GameMechanics
   [Serializable]
   public class ActionPoints : BusinessBase<ActionPoints>
   {
+    private CharacterEdit Character => (CharacterEdit)Parent!;
+
     public static readonly PropertyInfo<int> AvailableProperty = RegisterProperty<int>(nameof(Available));
     public int Available
     {
@@ -109,49 +111,99 @@ namespace GameMechanics
     }
 
 
+    /// <summary>
+    /// Whether the character can rest this round: they haven't spent AP on anything yet
+    /// (ACTION_POINTS.md "Rest Action": resting is instead of acting) and have AP to rest with.
+    /// </summary>
+    public bool CanRest => Spent == 0 && ActionsTakenThisRound == 0 && Available >= 1;
+
+    /// <summary>
+    /// Rests with <paramref name="points"/> AP: that much FAT healing is queued, and the rest of
+    /// the character's available AP is locked until the end of the round (it comes back in full
+    /// then). Not allowed once the character has acted or spent AP this round.
+    /// </summary>
     public void Rest(int points)
     {
+      if (points < 1)
+        throw new ArgumentOutOfRangeException(nameof(points), "Rest with at least 1 AP");
       if (Available < points)
         throw new InvalidOperationException("Insufficient AP");
-      if (Spent > 0)
+      if (Spent > 0 || ActionsTakenThisRound > 0)
         throw new InvalidOperationException("Action already taken");
-      var character = (CharacterEdit)Parent;
+      var character = Character;
       character.Fatigue.PendingHealing += points;
       Available -= points;
+      Spent += points;
       Locked += Available;
       Available = 0;
     }
 
-    public void TakeActionWithFatigue()
+    /// <summary>
+    /// Whether the character has the AP and FAT to pay <paramref name="cost"/>.
+    /// </summary>
+    public bool CanPay(Combat.ActionCost cost)
     {
-      TakeActionWithFatigue(0);
+      var character = Character;
+      return Available >= cost.AP && character.Fatigue.Value >= cost.FAT;
     }
 
-    public void TakeActionWithFatigue(int boost)
+    /// <summary>
+    /// Whether the character can pay for an action paid with <paramref name="costType"/>
+    /// plus the given boosts.
+    /// </summary>
+    public bool CanPay(ActionCostType costType, int apBoost = 0, int fatBoost = 0) =>
+      CanPay(Combat.ActionCost.For(costType, apBoost, fatBoost));
+
+    /// <summary>
+    /// Pays for an action: the AP comes off Available and counts as spent this round, the FAT
+    /// comes off current FAT (an action's cost is paid at once, not through the pending pool),
+    /// and the action is counted for the multiple-action penalty. The caller reads the action's
+    /// AS first (ACTIONS.md) and checks <see cref="CanPay(Combat.ActionCost)"/>.
+    /// </summary>
+    public void PayAction(Combat.ActionCost cost)
     {
-      if (Available < 1)
-        throw new InvalidOperationException("Insufficient AP");
-      var character = (CharacterEdit)Parent;
-      character.Fatigue.PendingDamage += 1 + boost;
-      Available -= 1;
-      Spent += 1;
+      Pay(cost);
       ActionsTakenThisRound += 1;
     }
 
-    public void TakeActionNoFatigue()
+    /// <inheritdoc cref="PayAction(Combat.ActionCost)"/>
+    public void PayAction(ActionCostType costType, int apBoost = 0, int fatBoost = 0) =>
+      PayAction(Combat.ActionCost.For(costType, apBoost, fatBoost));
+
+    /// <summary>
+    /// Gives back what <see cref="PayAction(Combat.ActionCost)"/> charged, when the action is
+    /// cancelled before it happens.
+    /// </summary>
+    public void RefundAction(Combat.ActionCost cost)
     {
-      TakeActionNoFatigue(0);
+      Refund(cost);
+      ActionsTakenThisRound = Math.Max(0, ActionsTakenThisRound - 1);
     }
 
-    public void TakeActionNoFatigue(int boost)
+    /// <summary>
+    /// Pays a cost that isn't itself an action (buying time on the round timeline, toggling an
+    /// item effect): AP and FAT as for an action, but the action count doesn't change. Spent AP
+    /// still means the character can't rest this round.
+    /// </summary>
+    public void Pay(Combat.ActionCost cost)
     {
-      if (Available < 2)
-        throw new InvalidOperationException("Insufficient AP");
-      var character = (CharacterEdit)Parent;
-      character.Fatigue.PendingDamage += boost;
-      Available -= 2;
-      Spent += 2;
-      ActionsTakenThisRound += 1;
+      var character = Character;
+      Available -= cost.AP;
+      Spent += cost.AP;
+      if (cost.FAT != 0)
+        character.Fatigue.Value -= cost.FAT;
+    }
+
+    /// <summary>
+    /// Gives back what <see cref="Pay(Combat.ActionCost)"/> charged.
+    /// </summary>
+    public void Refund(Combat.ActionCost cost)
+    {
+      var character = Character;
+      Available += cost.AP;
+      Spent = Math.Max(0, Spent - cost.AP);
+      if (cost.FAT != 0)
+        character.Fatigue.Value += cost.FAT;
     }
 
     /// <summary>

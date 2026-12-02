@@ -146,9 +146,10 @@ public class FatRecoveryOrderTests : TestBase
         character.Fatigue.Value = character.Fatigue.BaseValue - 5;
         var initialFAT = character.Fatigue.Value;
         
-        // Take an action with fatigue cost (adds 1 to PendingDamage)
-        character.ActionPoints.TakeActionWithFatigue();
-        Assert.AreEqual(1, character.Fatigue.PendingDamage, "Action should cost 1 FAT");
+        // Take an action with fatigue cost (paid at once, off current FAT)
+        character.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
+        Assert.AreEqual(initialFAT - 1, character.Fatigue.Value, "Action should cost 1 FAT");
+        Assert.AreEqual(0, character.Fatigue.PendingDamage, "An action's cost isn't pending damage");
         
         // Act - process end of round
         character.EndOfRound(effectPortal);

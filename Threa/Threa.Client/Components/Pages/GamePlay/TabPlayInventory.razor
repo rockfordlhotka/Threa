@@ -2049,9 +2049,10 @@
             var apCost = result.ApCost;
             var fatCost = result.FatCost;
 
-            if (Character.ActionPoints.Available < apCost)
+            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
             {
-                errorMessage = $"Not enough AP to start reloading. Requires {apCost} AP.";
+                errorMessage = $"Not enough AP or FAT to start reloading. Requires {apCost} AP" +
+                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
                 return;
             }
 
@@ -2071,11 +2072,7 @@
             }
 
             // Spend AP and FAT based on reload type
-            Character.ActionPoints.Available -= apCost;
-            if (fatCost > 0)
-            {
-                Character.Fatigue.PendingDamage += fatCost;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
 
             // Create concentration effect for the reload
             var behaviorState = ConcentrationBehavior.CreateAmmoContainerReloadState(
@@ -2160,9 +2157,10 @@
             var apCost = result.ApCost;
             var fatCost = result.FatCost;
 
-            if (Character.ActionPoints.Available < apCost)
+            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
             {
-                errorMessage = $"Not enough AP to start unloading. Requires {apCost} AP.";
+                errorMessage = $"Not enough AP or FAT to start unloading. Requires {apCost} AP" +
+                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
                 return;
             }
 
@@ -2182,11 +2180,7 @@
             }
 
             // Spend AP and FAT based on unload type
-            Character.ActionPoints.Available -= apCost;
-            if (fatCost > 0)
-            {
-                Character.Fatigue.PendingDamage += fatCost;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
 
             // Create concentration effect for the unload
             var behaviorState = ConcentrationBehavior.CreateAmmoContainerUnloadState(
@@ -2403,9 +2397,10 @@
             var apCost = result.ApCost;
             var fatCost = result.FatCost;
 
-            if (Character.ActionPoints.Available < apCost)
+            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
             {
-                errorMessage = $"Not enough AP to start reloading. Requires {apCost} AP.";
+                errorMessage = $"Not enough AP or FAT to start reloading. Requires {apCost} AP" +
+                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
                 return;
             }
 
@@ -2425,11 +2420,7 @@
             }
 
             // Spend AP and FAT based on reload type
-            Character.ActionPoints.Available -= apCost;
-            if (fatCost > 0)
-            {
-                Character.Fatigue.PendingDamage += fatCost;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
 
             // Create concentration effect for the reload
             var behaviorState = ConcentrationBehavior.CreateWeaponReloadState(
@@ -2512,9 +2503,10 @@
             var apCost = result.ApCost;
             var fatCost = result.FatCost;
 
-            if (Character.ActionPoints.Available < apCost)
+            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
             {
-                errorMessage = $"Not enough AP to start unloading. Requires {apCost} AP.";
+                errorMessage = $"Not enough AP or FAT to start unloading. Requires {apCost} AP" +
+                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
                 return;
             }
 
@@ -2534,11 +2526,7 @@
             }
 
             // Spend AP and FAT based on unload type
-            Character.ActionPoints.Available -= apCost;
-            if (fatCost > 0)
-            {
-                Character.Fatigue.PendingDamage += fatCost;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
 
             // Create concentration effect for the unload
             var behaviorState = ConcentrationBehavior.CreateWeaponUnloadState(

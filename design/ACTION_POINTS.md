@@ -100,8 +100,16 @@ AP exists in three states during a round:
 | State | Description |
 |-------|-------------|
 | **Available** | AP that can be spent on actions |
-| **Spent** | AP used for actions this round |
-| **Locked** | AP committed to ongoing effects (rare) |
+| **Spent** | AP used this round: on actions, on buying time (phases bought back or forward), on toggling items, or on resting |
+| **Locked** | AP held back by resting; it returns in full at the end of the round |
+
+### Paying for an Action
+
+An action's cost is paid when the action is taken: the AP comes off Available and counts as
+Spent, and the FAT comes off **current FAT at once** (it is not pending damage). The action's AS
+is read before the cost is paid ([ACTIONS.md](ACTIONS.md)). A cancelled action is refunded in
+full. Every way of acting (targeted combat, the round timeline, the Play page's action modes,
+NPC agents) pays the same way (`ActionPoints.PayAction` in code).
 
 ### End of Round Processing
 
@@ -150,6 +158,7 @@ Characters can choose to rest instead of taking combat actions:
 - Adds equivalent FAT healing to pending healing pool
 - Locks remaining Available AP for the round
 - Character cannot take other actions that round
+- Not allowed once the character has acted or spent AP this round (including an active defense or buying time)
 
 **Example**: A character with 4 Available AP chooses to rest with 2 AP:
 - 2 pending FAT healing is queued

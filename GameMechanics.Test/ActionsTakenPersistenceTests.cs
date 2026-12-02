@@ -36,7 +36,7 @@ public class ActionsTakenPersistenceTests : TestBase
     public async Task Save_AfterAnAction_CountAndSpentSurviveAReload()
     {
         var character = await SavedCharacterAsync();
-        character.ActionPoints.TakeActionNoFatigue();
+        character.ActionPoints.PayAction(ActionCostType.TwoAP);
         character = await character.SaveAsync();
 
         var reloaded = await Portal.FetchAsync(character.Id);
@@ -72,7 +72,7 @@ public class ActionsTakenPersistenceTests : TestBase
             Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
         Assert.AreEqual(0, fresh.BuildMelee().MultipleActionPenalty);
 
-        character.ActionPoints.TakeActionNoFatigue();
+        character.ActionPoints.PayAction(ActionCostType.TwoAP);
         character = await character.SaveAsync();
         var reloaded = await Portal.FetchAsync(character.Id);
         var options = await AttackOptions.ForCharacterAsync(reloaded, Services!.GetRequiredService<ICharacterItemDal>(),
