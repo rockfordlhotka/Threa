@@ -15,7 +15,7 @@ public class DefaultGameTimeFormatService : IGameTimeFormatService
     public int SecondsPerRound => GameRules.SecondsPerRound;
 
     /// <inheritdoc />
-    public int RoundsPerMinute => 20;
+    public int RoundsPerMinute => GameRules.SecondsPerMinute / GameRules.SecondsPerRound;
 
     /// <inheritdoc />
     public int RoundsPerHour => 1200;

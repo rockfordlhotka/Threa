@@ -45,8 +45,8 @@ public readonly record struct TimeSkip(TimeEventType Unit, int Count)
     /// <summary>Seconds per unit (a round is 3 seconds).</summary>
     public static long SecondsPer(TimeEventType unit) => unit switch
     {
-        TimeEventType.EndOfRound => 3,
-        TimeEventType.EndOfMinute => 60,
+        TimeEventType.EndOfRound => GameRules.SecondsPerRound,
+        TimeEventType.EndOfMinute => GameRules.SecondsPerMinute,
         TimeEventType.EndOfTurn => GameRules.SecondsPerTurn,
         TimeEventType.EndOfHour => 3600,
         TimeEventType.EndOfDay => 86400,

@@ -403,9 +403,9 @@
 
         return durationType switch
         {
-            "Rounds" => durationValue * 3L,
+            "Rounds" => durationValue * (long)GameMechanics.GameRules.SecondsPerRound,
             "Turns" => durationValue * (long)GameMechanics.GameRules.SecondsPerTurn, // 10 minutes
-            "Minutes" => durationValue * 60L,
+            "Minutes" => durationValue * (long)GameMechanics.GameRules.SecondsPerMinute,
             "Hours" => durationValue * 3600L,
             "Days" => durationValue * 86400L,
             _ => null
@@ -645,7 +645,7 @@
                 _ => DurationType.Rounds
             };
 
-            var durationVal = durationType == "Turns" ? durationValue * (GameMechanics.GameRules.SecondsPerTurn / 60) : durationValue;
+            var durationVal = durationType == "Turns" ? durationValue * (GameMechanics.GameRules.SecondsPerTurn / GameMechanics.GameRules.SecondsPerMinute) : durationValue;
 
             var templateDto = new EffectTemplateDto
             {
