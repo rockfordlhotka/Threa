@@ -41,22 +41,91 @@ public class ItemOperationResult
 /// Coordinates between the DAL and the effect system to ensure
 /// item effects are properly applied/removed during item operations.
 /// </summary>
+/// <remarks>
+/// The one way pages change a character's items: every operation checks that the caller may
+/// change the character (<see cref="Security.AccessChecks"/>, the rule the character's own
+/// business object uses) and that the item belongs to it.
+/// </remarks>
 public class ItemManagementService
 {
+  /// <summary>Shown when the caller may not change the character's items.</summary>
+  public const string NotAllowedMessage = "You can't change this character's items.";
+
   private readonly ICharacterItemDal _itemDal;
   private readonly IItemTemplateDal _templateDal;
   private readonly Effects.ItemEffectService _effectService;
   private readonly AmmoCompatibilityValidator _ammoValidator;
+  private readonly ApplicationContext _applicationContext;
+  private readonly IUnitOfWork _unitOfWork;
 
   public ItemManagementService(
     ICharacterItemDal itemDal,
     IItemTemplateDal templateDal,
-    Effects.ItemEffectService effectService)
+    Effects.ItemEffectService effectService,
+    ApplicationContext applicationContext,
+    IUnitOfWork unitOfWork)
   {
     _itemDal = itemDal;
     _templateDal = templateDal;
     _effectService = effectService;
     _ammoValidator = new AmmoCompatibilityValidator();
+    _applicationContext = applicationContext;
+    _unitOfWork = unitOfWork;
+  }
+
+  /// <summary>
+  /// Why the caller may not change <paramref name="item"/> (stored copy) of character
+  /// <paramref name="characterId"/>, or null when it may.
+  /// </summary>
+  private async Task<string?> RefusalAsync(int characterId, CharacterItem? item = null)
+  {
+    if (item != null && item.OwnerCharacterId != characterId)
+      return "That item doesn't belong to this character.";
+    if (!await Security.AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+      return NotAllowedMessage;
+    return null;
+  }
+
+  /// <summary>
+  /// Changes what an item holds or how much of it there is: its stack size, durability, name and
+  /// custom properties (e.g. loaded ammo). Who owns it, whether it's equipped and which container
+  /// it's in stay as stored; those change only through the operations that apply curses and item
+  /// effects (equip, unequip, move, remove, transfer). A stack size below 1 uses the item up
+  /// (deleted), which an equipped item can't be.
+  /// </summary>
+  /// <param name="characterId">The character that owns the item.</param>
+  /// <param name="item">The item with its new values.</param>
+  public async Task<ItemOperationResult> UpdateItemAsync(int characterId, CharacterItem item)
+  {
+    try
+    {
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        var stored = await _itemDal.GetItemAsync(item.Id);
+        if (await RefusalAsync(characterId, stored) is { } refusal)
+          return ItemOperationResult.Failed(refusal);
+
+        if (item.StackSize < 1)
+        {
+          if (stored.IsEquipped)
+            return ItemOperationResult.Failed("Unequip the item before using it up.");
+          await _itemDal.DeleteItemAsync(stored.Id);
+          stored.StackSize = 0;
+          return ItemOperationResult.Succeeded(stored);
+        }
+
+        stored.StackSize = item.StackSize;
+        stored.CurrentDurability = item.CurrentDurability;
+        stored.CustomName = item.CustomName;
+        stored.CustomProperties = item.CustomProperties;
+        var updated = await _itemDal.UpdateItemAsync(stored);
+        return ItemOperationResult.Succeeded(updated);
+      });
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
   }
 
   /// <summary>
@@ -71,6 +140,11 @@ public class ItemManagementService
   {
     try
     {
+      if (item.OwnerCharacterId != character.Id)
+        return ItemOperationResult.Failed("That item doesn't belong to this character.");
+      if (await RefusalAsync(character.Id) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
+
       // Get the template to check for effects
       var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
       item.Template = template;
@@ -119,6 +193,8 @@ public class ItemManagementService
       var item = await _itemDal.GetItemAsync(itemId);
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
 
       // Check if item is in a container - must be in direct inventory to equip
       if (item.ContainerItemId.HasValue)
@@ -195,6 +271,8 @@ public class ItemManagementService
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
 
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
       if (!item.IsEquipped)
         return ItemOperationResult.Failed("Item is not equipped.");
 
@@ -244,6 +322,9 @@ public class ItemManagementService
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
 
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
+
       // Check for curse blocking (both equip and possession curses)
       var curseCheck = _effectService.CanDropItem(character, itemId);
       if (!curseCheck.IsAllowed)
@@ -288,6 +369,11 @@ public class ItemManagementService
       var item = await _itemDal.GetItemAsync(itemId);
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
+
+      if (await RefusalAsync(fromCharacter.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
+      if (await RefusalAsync(toCharacter.Id) is { } toRefusal)
+        return ItemOperationResult.Failed(toRefusal);
 
       // Check curse blocking on source character
       var curseCheck = _effectService.CanDropItem(fromCharacter, itemId);
@@ -348,6 +434,13 @@ public class ItemManagementService
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
 
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
+      // Checked before anything changes (the unequip below)
+      if (containerItemId.HasValue
+          && (await _itemDal.GetItemAsync(containerItemId.Value)).OwnerCharacterId != character.Id)
+        return ItemOperationResult.Failed("That container doesn't belong to this character.");
+
       // If item is equipped, need to unequip first
       if (item.IsEquipped && containerItemId.HasValue)
       {
@@ -360,6 +453,7 @@ public class ItemManagementService
       if (containerItemId.HasValue)
       {
         var containerItem = await _itemDal.GetItemAsync(containerItemId.Value);
+
         if (containerItem != null)
         {
           var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
@@ -417,6 +511,9 @@ public class ItemManagementService
       var item = await _itemDal.GetItemAsync(itemId);
       if (item == null)
         return ItemOperationResult.Failed("Item not found.");
+
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
 
       var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
 

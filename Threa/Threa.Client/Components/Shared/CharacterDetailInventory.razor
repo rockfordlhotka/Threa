@@ -670,7 +670,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -730,7 +730,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -784,7 +784,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -831,7 +831,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -924,7 +924,12 @@
                     state.AmmoType = containerProps.AmmoType;
 
                 item.CustomProperties = state.ToJson();
-                await itemDal.UpdateItemAsync(item);
+                var saved = await itemManagementService.UpdateItemAsync(CharacterId, item);
+                if (!saved.Success)
+                {
+                    ShowFeedback(saved.ErrorMessage ?? "Not saved.", "alert-danger", "bi-exclamation-circle");
+                    return;
+                }
 
                 await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
                 {
@@ -940,7 +945,7 @@
             }
             catch (Exception ex)
             {
-                ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+                ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
             }
             finally
             {
@@ -984,9 +989,13 @@
 
         try
         {
-            // Update via DAL directly (quantity change doesn't need ItemManagementService)
             item.StackSize = editingQuantityValue;
-            await itemDal.UpdateItemAsync(item);
+            var saved = await itemManagementService.UpdateItemAsync(CharacterId, item);
+            if (!saved.Success)
+            {
+                ShowFeedback(saved.ErrorMessage ?? "Not saved.", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
 
             await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {
@@ -1003,7 +1012,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -1065,7 +1074,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {

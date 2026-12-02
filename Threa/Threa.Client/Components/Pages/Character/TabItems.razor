@@ -1,4 +1,5 @@
 @inject ICharacterItemDal itemDal
+@inject GameMechanics.Items.ItemManagementService itemService
 @inject IItemTemplateDal itemTemplateDal
 
 @using GameMechanics.Combat
@@ -573,13 +574,15 @@ else
                 CreatedAt = DateTime.UtcNow
             };
 
-            await itemDal.AddItemAsync(newItem);
+            var result = await itemService.AddItemToInventoryAsync(vm.Model, newItem);
+            if (!result.Success)
+                errorMessage = result.ErrorMessage;
             await LoadItemsAsync();
             StateHasChanged();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error adding item: {ex.Message}";
+            errorMessage = $"Error adding item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -622,12 +625,16 @@ else
             errorMessage = null;
             StateHasChanged();
 
-            await itemDal.DeleteItemAsync(itemId);
+            if (vm?.Model == null) return;
+            // Through the item service: curses that block dropping apply, and the item's effects go
+            var result = await itemService.RemoveItemFromInventoryAsync(vm.Model, itemId);
+            if (!result.Success)
+                errorMessage = result.ErrorMessage;
             await LoadItemsAsync();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error removing item: {ex.Message}";
+            errorMessage = $"Error removing item: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -648,24 +655,27 @@ else
         {
             errorMessage = null;
 
+            GameMechanics.Items.ItemOperationResult result;
             if (newQuantity <= 0)
             {
                 // Quantity 0 or less = remove item
-                await itemDal.DeleteItemAsync(itemId);
+                result = await itemService.RemoveItemFromInventoryAsync(vm!.Model!, itemId);
             }
             else
             {
                 // Clamp to valid range and update
                 item.StackSize = Math.Clamp(newQuantity, 1, maxStack);
-                await itemDal.UpdateItemAsync(item);
+                result = await itemService.UpdateItemAsync(vm!.Model!.Id, item);
             }
+            if (!result.Success)
+                errorMessage = result.ErrorMessage;
 
             await LoadItemsAsync();
             StateHasChanged();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error updating quantity: {ex.Message}";
+            errorMessage = $"Error updating quantity: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
     
@@ -674,13 +684,18 @@ else
         try
         {
             errorMessage = null;
-            await itemDal.EquipItemAsync(item.Id, slots);
+            if (vm?.Model == null) return;
+            // Through the item service, so the item's equip effects apply. One slot is the player's
+            // choice; several are the item's own slots (it occupies them all)
+            var result = await itemService.EquipItemAsync(vm.Model, item.Id, slots.Count == 1 ? slots[0] : null);
+            if (!result.Success)
+                errorMessage = result.ErrorMessage;
             await LoadItemsAsync();
             StateHasChanged();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error equipping item: {ex.Message}";
+            errorMessage = $"Error equipping item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -689,13 +704,17 @@ else
         try
         {
             errorMessage = null;
-            await itemDal.UnequipItemAsync(item.Id);
+            if (vm?.Model == null) return;
+            // Through the item service: cursed items stay on, and the item's equip effects go
+            var result = await itemService.UnequipItemAsync(vm.Model, item.Id);
+            if (!result.Success)
+                errorMessage = result.ErrorMessage;
             await LoadItemsAsync();
             StateHasChanged();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error unequipping item: {ex.Message}";
+            errorMessage = $"Error unequipping item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
