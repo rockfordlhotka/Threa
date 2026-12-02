@@ -1303,6 +1303,14 @@ private async Task LoadTableCharactersAsync()
         if (currentTargetingInteraction == null) return;
         if (confirmed)
         {
+            // The character may have changed since the attack was set up: refuse what it can't pay
+            if (character != null &&
+                !CombatService.CanPayAttackCost(character, currentTargetingInteraction.AttackerData))
+            {
+                errorMessage = "Not enough AP or FAT left for this attack.";
+                await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
+                return;
+            }
             // Deduct attack action costs when attacker locks in
             if (character != null)
             {
@@ -1323,6 +1331,13 @@ private async Task LoadTableCharactersAsync()
         if (confirmed)
         {
             // Deduct defense costs for active defense when defender locks in
+            if (character != null &&
+                !CombatService.CanPayDefenseCost(character, currentTargetingInteraction.DefenderData))
+            {
+                errorMessage = "Not enough AP or FAT left for this defense.";
+                await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
+                return;
+            }
             if (character != null &&
                 CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
             {

@@ -236,6 +236,53 @@ public class ActionPaymentTests : TestBase
     }
 
     [TestMethod]
+    public void RefundAction_AfterSpendingLastFat_FatBackPenaltyStays()
+    {
+        var c = Character();
+        c.Fatigue.Value = 1;
+        int vitPending = c.Vitality.PendingDamage;
+        var cost = ActionCost.For(ActionCostType.OneAPOneFat);
+
+        c.ActionPoints.PayAction(cost);
+        c.ActionPoints.RefundAction(cost);
+
+        Assert.AreEqual(1, c.Fatigue.Value, "The FAT paid comes back");
+        Assert.AreEqual(6, c.ActionPoints.Available);
+        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage,
+            "The FAT-0 penalty the payment caused stays");
+    }
+
+    [TestMethod]
+    public void PayAttackCost_MoreFatThanTheAttackerHas_RefusedAndNothingCharged()
+    {
+        var c = Character();
+        c.Fatigue.Value = 1;
+        var combat = Services!.GetRequiredService<CombatService>();
+        var data = new TargetingAttackerData { ActionCostType = ActionCostType.OneAPOneFat, FATBoost = 1 };
+
+        Assert.IsFalse(combat.CanPayAttackCost(c, data));
+        Assert.ThrowsExactly<InvalidOperationException>(() => combat.PayAttackCost(c, data));
+        Assert.AreEqual(1, c.Fatigue.Value);
+        Assert.AreEqual(6, c.ActionPoints.Available);
+        Assert.AreEqual(0, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public void PayDefenseCost_ActiveDefenseAtZeroFat_RefusedPassiveStillFree()
+    {
+        var c = Character();
+        c.Fatigue.Value = 0;
+        var combat = Services!.GetRequiredService<CombatService>();
+        var dodge = new TargetingDefenderData { DefenseType = DefenseType.Dodge, DefenseCostType = ActionCostType.OneAPOneFat };
+        var passive = new TargetingDefenderData { DefenseType = DefenseType.Passive };
+
+        Assert.IsFalse(combat.CanPayDefenseCost(c, dodge));
+        Assert.ThrowsExactly<InvalidOperationException>(() => combat.PayDefenseCost(c, dodge));
+        Assert.IsTrue(combat.CanPayDefenseCost(c, passive));
+        Assert.IsFalse(combat.PayDefenseCost(c, passive));
+    }
+
+    [TestMethod]
     public void ClearRoundState_AfterActing_CanRestAgain()
     {
         var c = Character();
