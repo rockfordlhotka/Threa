@@ -127,6 +127,10 @@ public class PlayerDal : IPlayerDal
         }
     }
 
+    /// <summary>A hash nobody's password matches, at the same work factor as real ones.</summary>
+    private static readonly Lazy<string> DummyHash =
+        new(() => BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString(), BCrypt.Net.BCrypt.GenerateSalt(12)));
+
     public async Task<Player> GetPlayerByEmailAsync(string email, string password)
     {
         try
@@ -136,27 +140,23 @@ public class PlayerDal : IPlayerDal
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Email", email);
             using var reader = await command.ExecuteReaderAsync();
-            if (!reader.Read())
-                throw new NotFoundException($"{nameof(Player)} {email}");
-            var id = reader.GetInt32(0);
-            var json = reader.GetString(1);
-            var result = System.Text.Json.JsonSerializer.Deserialize<Player>(json);
-            if (result != null)
+            Player? result = null;
+            if (reader.Read())
             {
-                result.Id = id;
-                if (!string.IsNullOrEmpty(password))
-                {
-                    // Verify the password using BCrypt
-                    if (string.IsNullOrEmpty(result.HashedPassword) || 
-                        !BCrypt.Net.BCrypt.Verify(password, result.HashedPassword))
-                        throw new NotFoundException($"{nameof(Player)} {email}");
-                }
-                return result;
+                result = System.Text.Json.JsonSerializer.Deserialize<Player>(reader.GetString(1));
+                if (result != null)
+                    result.Id = reader.GetInt32(0);
             }
-            else
-            {
+
+            // Always verify: this overload is the login check, so an empty password (or an
+            // account without a password hash) never matches. Lookups without a password use
+            // GetPlayerByEmailAsync(email). A missing user is checked against a dummy hash, so
+            // the response time doesn't tell whether the username exists.
+            var hash = string.IsNullOrEmpty(result?.HashedPassword) ? DummyHash.Value : result.HashedPassword;
+            bool verified = BCrypt.Net.BCrypt.Verify(password ?? string.Empty, hash);
+            if (result == null || string.IsNullOrEmpty(password) || string.IsNullOrEmpty(result.HashedPassword) || !verified)
                 throw new NotFoundException($"{nameof(Player)} {email}");
-            }
+            return result;
         }
         catch (NotFoundException)
         {

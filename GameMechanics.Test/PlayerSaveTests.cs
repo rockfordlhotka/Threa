@@ -94,6 +94,58 @@ public class PlayerSaveTests : TestBase
         Assert.IsTrue(BCrypt.Net.BCrypt.Verify(OriginalPassword, stored!.HashedPassword), "The password must not change");
     }
 
+    [DataTestMethod]
+    [DataRow("bob", "wrong-pw")]
+    [DataRow("nobody", OriginalPassword)]
+    public async Task Login_WithoutTheRightPassword_Refused(string username, string password)
+    {
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<UserValidation>>();
+
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync(username, password));
+        Assert.IsInstanceOfType<NotFoundException>(ex.BusinessException);
+    }
+
+    [DataTestMethod]
+    [DataRow("bob", "")]
+    [DataRow("bob", null)]
+    [DataRow("", OriginalPassword)]
+    [DataRow(null, OriginalPassword)]
+    public async Task Login_MissingUsernameOrPassword_RefusedBeforeTheLookup(string? username, string? password)
+    {
+        // UserValidation refuses these itself, whatever the DAL would do
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<UserValidation>>();
+
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync(username, password));
+        Assert.IsInstanceOfType<System.Security.SecurityException>(ex.BusinessException);
+    }
+
+    [TestMethod]
+    public async Task Login_RightPassword_SignsIn()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync();
+
+        var login = await provider.GetRequiredService<IDataPortal<UserValidation>>().ExecuteAsync("bob", OriginalPassword);
+
+        Assert.IsTrue(login.Principal.Identity!.IsAuthenticated);
+        Assert.AreEqual(saved.Id.ToString(), login.Principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+    }
+
+    [TestMethod]
+    public async Task GetPlayerByEmailWithPassword_EmptyPassword_NotFound()
+    {
+        // The password overload is the login check: an empty password must never skip verification
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("bob", ""));
+    }
+
     [TestMethod]
     public async Task PlayerEditSave_ChangeName_KeepsPasswordRolesAndEnabledState()
     {
