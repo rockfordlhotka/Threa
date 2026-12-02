@@ -13,6 +13,14 @@ namespace GameMechanics;
 [Serializable]
 public class EffectTemplateList : ReadOnlyListBase<EffectTemplateList, EffectTemplate>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        // The template library: signed-in callers read it; it's changed with EffectTemplateCreator/Deleter (staff)
+        Csla.Rules.BusinessRules.AddRule(typeof(EffectTemplateList), new GameMechanics.Security.IsSignedInRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
     #region Factory Methods
 
     /// <summary>

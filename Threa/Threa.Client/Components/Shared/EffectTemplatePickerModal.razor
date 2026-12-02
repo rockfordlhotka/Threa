@@ -11,7 +11,7 @@
 @implements IDisposable
 
 @inject IDataPortal<EffectTemplateList> templateListPortal
-@inject IEffectTemplateDal templateDal
+@inject IDataPortal<GameMechanics.EffectTemplateDeleter> TemplateDeleterPortal
 @inject DialogService DialogService
 @inject IGameTimeFormatService TimeFormat
 @inject ILogger<EffectTemplatePickerModal> Logger
@@ -149,6 +149,10 @@
                 <div class="modal-body">
                     <p>Are you sure you want to delete the template <strong>"@templateToDelete.Name"</strong>?</p>
                     <p class="text-muted small mb-0">This action cannot be undone.</p>
+                    @if (deleteError != null)
+                    {
+                        <div class="alert alert-danger mt-3 mb-0">@deleteError</div>
+                    }
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" @onclick="CancelDelete" disabled="@isDeleting">
@@ -186,6 +190,7 @@
     private string filterType = "";
     private Timer? debounceTimer;
     private EffectTemplate? templateToDelete;
+    private string? deleteError;
     private bool isDeleting = false;
 
     private static readonly EffectType[] FilterableTypes =
@@ -365,6 +370,7 @@
             return; // Can't delete system templates
 
         templateToDelete = template;
+        deleteError = null;
     }
 
     private void CancelDelete()
@@ -383,7 +389,7 @@
 
         try
         {
-            await templateDal.DeleteTemplateAsync(templateId);
+            await TemplateDeleterPortal.ExecuteAsync(templateId);
 
             // Reload templates
             await LoadTemplatesAsync();
@@ -392,8 +398,8 @@
         }
         catch (Exception ex)
         {
-            // TODO: Show error notification
             Logger.LogWarning(ex, "Couldn't delete effect template {TemplateId}", templateId);
+            deleteError = $"Not deleted: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

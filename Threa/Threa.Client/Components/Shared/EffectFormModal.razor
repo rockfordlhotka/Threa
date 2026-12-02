@@ -11,7 +11,7 @@
 @inject IChildDataPortal<EffectRecord> effectPortal
 @inject DialogService DialogService
 @inject ITimeEventPublisher TimeEventPublisher
-@inject IEffectTemplateDal EffectTemplateDal
+@inject IDataPortal<GameMechanics.EffectTemplateCreator> TemplateCreatorPortal
 
 <div class="p-3">
     <EditForm Model="@this" OnValidSubmit="SaveEffect">
@@ -537,7 +537,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error saving effect: {ex.Message}";
+            errorMessage = $"Error saving effect: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -661,12 +661,12 @@
                 CreatedAt = DateTime.UtcNow
             };
 
-            await EffectTemplateDal.SaveTemplateAsync(templateDto);
+            await TemplateCreatorPortal.ExecuteAsync(templateDto);
             ShowFeedback("Template saved!", "alert-success", "bi-check-circle");
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error saving template: {ex.Message}", "alert-danger", "bi-exclamation-triangle");
+            ShowFeedback($"Error saving template: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-triangle");
         }
         finally
         {
