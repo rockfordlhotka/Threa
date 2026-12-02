@@ -162,6 +162,10 @@
 </div>
 
 @code {
+    /// <summary>The page that owns and saves the character (Play, or the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
     [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
@@ -223,8 +227,7 @@
             }
         }
 
-        if (Character is Csla.Core.ISavable savable)
-            await savable.SaveAsync();
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         var message = BuildCompletionMessage();
         await OnHealingComplete.InvokeAsync(message);

@@ -1,0 +1,57 @@
+using System;
+using System.Threading.Tasks;
+using Csla;
+using Threa.Dal;
+
+namespace GameMechanics;
+
+/// <summary>A character's descriptive (narrative) fields.</summary>
+public enum NarrativeField
+{
+    Height,
+    Weight,
+    SkinDescription,
+    HairDescription,
+    Aliases,
+    Description,
+    Notes
+}
+
+/// <summary>
+/// Changes one of a character's narrative fields as its own unit of work, without saving the
+/// character's object graph. The page that edits it doesn't have to own (or re-save) the whole
+/// character, so an edit can't overwrite, or be overwritten by, the rest of the character held in
+/// another copy. The caller reloads its copy afterwards.
+/// </summary>
+[Serializable]
+public class CharacterNarrativeUpdater : CommandBase<CharacterNarrativeUpdater>
+{
+    /// <summary>Sets <paramref name="field"/> of character <paramref name="characterId"/> to <paramref name="value"/>.</summary>
+    [Execute]
+    private async Task ExecuteAsync(int characterId, NarrativeField field, string? value, [Inject] ICharacterDal dal)
+    {
+        var character = await dal.GetCharacterAsync(characterId);
+        value ??= string.Empty;
+        switch (field)
+        {
+            case NarrativeField.Height: character.Height = value; break;
+            case NarrativeField.Weight: character.Weight = value; break;
+            case NarrativeField.SkinDescription: character.SkinDescription = value; break;
+            case NarrativeField.HairDescription: character.HairDescription = value; break;
+            case NarrativeField.Aliases: character.Aliases = value; break;
+            case NarrativeField.Description: character.Description = value; break;
+            case NarrativeField.Notes: character.Notes = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(field), field, "Not a narrative field.");
+        }
+        await dal.SaveCharacterAsync(character);
+    }
+
+    /// <summary>Sets character <paramref name="characterId"/>'s birthdate (game-time epoch seconds).</summary>
+    [Execute]
+    private async Task ExecuteAsync(int characterId, long birthdate, [Inject] ICharacterDal dal)
+    {
+        var character = await dal.GetCharacterAsync(characterId);
+        character.Birthdate = birthdate;
+        await dal.SaveCharacterAsync(character);
+    }
+}

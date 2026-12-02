@@ -6,7 +6,7 @@
 @using Threa.Dal
 
 @inject ITableDal tableDal
-@inject IDataPortal<CharacterEdit> characterPortal
+@inject IDataPortal<CharacterNarrativeUpdater> narrativePortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IGameCalendarProvider CalendarProvider
 
@@ -195,9 +195,8 @@
 
         try
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
-            character.Birthdate = newBirthdate;
-            await characterPortal.UpdateAsync(character);
+            // Saved on its own (a unit of work), not by saving a separately fetched character
+            await narrativePortal.ExecuteAsync(CharacterId, newBirthdate);
 
             await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {

@@ -17,6 +17,23 @@ namespace GameMechanics
 
     public int CurrentSum => this.Sum(a => a.BaseValue);
 
+    // InitialSum lives in a plain field, so it's carried across a clone (every save clones);
+    // without it the saved copy would fail the attribute-sum rule
+    private const string InitialSumState = "threa.initialSum";
+
+    protected override void OnGetState(Csla.Serialization.Mobile.SerializationInfo info)
+    {
+      base.OnGetState(info);
+      info.AddValue(InitialSumState, _initialSum);
+    }
+
+    protected override void OnSetState(Csla.Serialization.Mobile.SerializationInfo info)
+    {
+      base.OnSetState(info);
+      if (info.Values.ContainsKey(InitialSumState))
+        _initialSum = info.GetValue<int>(InitialSumState);
+    }
+
     /// <summary>
     /// Rerolls all attribute base values. Should only be called during character creation.
     /// </summary>

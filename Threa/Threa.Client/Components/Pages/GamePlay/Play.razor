@@ -6,6 +6,7 @@
 @attribute [Authorize]
 
 @implements IDisposable
+@implements Threa.Services.ICharacterOwner
 
 @using GameMechanics.Messaging
 @using GameMechanics.Combat
@@ -352,7 +353,8 @@ else
         }
     </div>
 
-    <!-- Tab Content -->
+    <!-- Tab Content: Play owns the character and does every save (ICharacterOwner) -->
+    <CascadingValue Value="(Threa.Services.ICharacterOwner)this" IsFixed="true">
     <div class="tab-content">
         @if (activeTab == "Status")
         {
@@ -383,9 +385,10 @@ else
         }
         else if (activeTab == "Narrative")
         {
-            <TabPlayNarrative Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
+            <TabPlayNarrative Character="character" Table="table" OnCharacterReload="ReloadCharacterAsync" />
         }
     </div>
+    </CascadingValue>
 
     @* RadzenDialog must be in the interactive context for DialogService to work *@
     <RadzenDialog />
@@ -555,7 +558,7 @@ protected override async Task OnInitializedAsync()
                         if (character != null && !string.IsNullOrEmpty(table.Theme) && character.Setting != table.Theme)
                         {
                             character.Setting = table.Theme;
-                            character = await character.SaveAsync();
+                            await SaveCharacterAsync();
                         }
                     }
                 }
@@ -981,19 +984,46 @@ private async Task LoadTableCharactersAsync()
             _ => ""
         };
 
-    private async Task SaveCharacterAsync()
+    /// <summary>Replaces the page's character with the stored one (after a command changed it).</summary>
+    private async Task ReloadCharacterAsync()
     {
         if (character == null) return;
+        character = await characterPortal.FetchAsync(character.Id);
+        await LoadEquippedItemsAsync();
+        StateHasChanged();
+    }
+
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+
+    /// <summary>
+    /// The one place the character is saved. The data portal returns a new instance (it clones on
+    /// save), which replaces character and flows down to the tabs. One save at a time; a failed
+    /// save shows the error and leaves character (with its unsaved changes) as it was.
+    /// </summary>
+    async Task<GameMechanics.CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync()
+    {
+        if (character == null) return null;
+        await _saveGate.WaitAsync();
         try
         {
-            await characterPortal.UpdateAsync(character);
+            character = await characterPortal.UpdateAsync(character);
             StateHasChanged();
+            return character;
         }
         catch (Exception ex)
         {
             errorMessage = $"Failed to save character: {Threa.Services.UserErrors.Describe(ex)}";
+            StateHasChanged();
+            return null;
+        }
+        finally
+        {
+            _saveGate.Release();
         }
     }
+
+    /// <summary>Saves the character (the tabs' OnCharacterChanged and Play's own changes).</summary>
+    private Task SaveCharacterAsync() => ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync();
 
     // UI Helper methods
     private int GetWoundCount() => character?.Effects.Count(e => e.EffectType == Threa.Dal.Dto.EffectType.Wound) ?? 0;
@@ -1432,7 +1462,7 @@ private async Task LoadTableCharactersAsync()
                 // Save if any effects were removed
                 if (effectsToRemove.Count > 0 || linkedBySource.Count > 0)
                 {
-                    await characterPortal.UpdateAsync(character);
+                    await SaveCharacterAsync();
                 }
             }
         }
@@ -1553,9 +1583,9 @@ private async Task LoadTableCharactersAsync()
                     if (character != null)
                     {
                         var aftermath = CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction);
-                        if (aftermath.PhysicalityPenaltyDescription != null && character is Csla.Core.ISavable savable)
+                        if (aftermath.PhysicalityPenaltyDescription != null)
                         {
-                            await savable.SaveAsync();
+                            await SaveCharacterAsync();
                             AddLogEntry($"Physicality check: {aftermath.PhysicalityPenaltyDescription}", ActivityCategory.Combat);
                         }
                     }
@@ -1642,8 +1672,7 @@ private async Task LoadTableCharactersAsync()
             if (character != null)
             {
                 CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
-                if (character is Csla.Core.ISavable savable)
-                    await savable.SaveAsync();
+                await SaveCharacterAsync();
             }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }
@@ -1660,10 +1689,9 @@ private async Task LoadTableCharactersAsync()
         {
             // Deduct defense costs for active defense when defender locks in
             if (character != null &&
-                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData) &&
-                character is Csla.Core.ISavable savable)
+                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
             {
-                await savable.SaveAsync();
+                await SaveCharacterAsync();
             }
             // Current armor, shield and skills for damage resolution
             if (character != null)
@@ -1684,17 +1712,15 @@ private async Task LoadTableCharactersAsync()
         if (isTargetingAttacker && currentTargetingInteraction.AttackerConfirmed && character != null)
         {
             CombatService.RefundAttackCost(character, currentTargetingInteraction.AttackerData);
-            if (character is Csla.Core.ISavable savable)
-                await savable.SaveAsync();
+            await SaveCharacterAsync();
         }
 
         // Refund AP/FAT if defender already confirmed an active defense (costs were charged on confirm)
         if (!isTargetingAttacker && currentTargetingInteraction.DefenderConfirmed &&
             currentTargetingInteraction.DefenderData != null && character != null &&
-            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData) &&
-            character is Csla.Core.ISavable defenderSavable)
+            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData))
         {
-            await defenderSavable.SaveAsync();
+            await SaveCharacterAsync();
         }
 
         await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
@@ -1724,8 +1750,7 @@ private async Task LoadTableCharactersAsync()
             var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
             if (outcome.Applied)
             {
-                if (character is Csla.Core.ISavable savable)
-                    await savable.SaveAsync();
+                await SaveCharacterAsync();
 
                 AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
                     (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentTargetingInteraction.Resolution?.HitLocation}" : "") +
@@ -1849,15 +1874,8 @@ private async Task LoadTableCharactersAsync()
         if (result is string newImageUrl && !string.IsNullOrEmpty(newImageUrl))
         {
             character.ImageUrl = newImageUrl;
-            try
-            {
-                character = await characterPortal.UpdateAsync(character);
-                StateHasChanged();
-            }
-            catch (Exception ex)
-            {
-                errorMessage = $"Failed to save character image: {ex.Message}";
-            }
+            // A failure shows in the page's error line
+            await SaveCharacterAsync();
         }
     }
 

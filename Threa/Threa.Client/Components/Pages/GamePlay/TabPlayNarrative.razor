@@ -6,7 +6,13 @@
 @using Threa.Dal
 
 @inject ITimeEventPublisher TimeEventPublisher
+@inject IDataPortal<CharacterNarrativeUpdater> narrativePortal
 @inject IGameCalendarProvider CalendarProvider
+
+@if (!string.IsNullOrEmpty(saveError))
+{
+    <div class="alert alert-danger">@saveError</div>
+}
 
 <div class="row">
     <!-- Left: Appearance -->
@@ -260,7 +266,10 @@
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
     [Parameter]
-    public EventCallback OnCharacterChanged { get; set; }
+    /// <summary>Reloads the page's copy of the character after a field was saved.</summary>
+    public EventCallback OnCharacterReload { get; set; }
+
+    private string? saveError;
 
     private bool isEditingHeight;
     private bool isEditingWeight;
@@ -278,57 +287,66 @@
     private string editDescription = string.Empty;
     private string editNotes = string.Empty;
 
-    // Each edit changes the character the Play page holds and lets the page save it (one
-    // instance, one save). Fetching a separate copy here and saving that raced the page's own
-    // save of its older copy, which could write the old value back.
-    private async Task<bool> SaveFieldAsync(Action<CharacterEdit> change, string description)
+    // Each edit is saved on its own by a command (a unit of work), not by saving the whole
+    // character: the Play page's copy can't overwrite it, and it can't overwrite the rest of the
+    // character. The page reloads its copy afterwards. A failed save keeps the editor open.
+    private async Task<bool> SaveFieldAsync(NarrativeField field, string value, string description)
     {
         if (Character == null) return false;
-        change(Character);
-        await OnCharacterChanged.InvokeAsync();
+        saveError = null;
+        try
+        {
+            await narrativePortal.ExecuteAsync(Character.Id, field, value);
+        }
+        catch (Exception ex)
+        {
+            saveError = Threa.Services.UserErrors.Describe(ex);
+            return false;
+        }
+        await OnCharacterReload.InvokeAsync();
         await PublishUpdate(description);
         return true;
     }
 
     private async Task SaveHeight()
     {
-        if (await SaveFieldAsync(c => c.Height = editHeight, "Height updated"))
+        if (await SaveFieldAsync(NarrativeField.Height, editHeight, "Height updated"))
             isEditingHeight = false;
     }
 
     private async Task SaveWeight()
     {
-        if (await SaveFieldAsync(c => c.Weight = editWeight, "Weight updated"))
+        if (await SaveFieldAsync(NarrativeField.Weight, editWeight, "Weight updated"))
             isEditingWeight = false;
     }
 
     private async Task SaveSkin()
     {
-        if (await SaveFieldAsync(c => c.SkinDescription = editSkin, "Skin description updated"))
+        if (await SaveFieldAsync(NarrativeField.SkinDescription, editSkin, "Skin description updated"))
             isEditingSkin = false;
     }
 
     private async Task SaveHair()
     {
-        if (await SaveFieldAsync(c => c.HairDescription = editHair, "Hair description updated"))
+        if (await SaveFieldAsync(NarrativeField.HairDescription, editHair, "Hair description updated"))
             isEditingHair = false;
     }
 
     private async Task SaveAliases()
     {
-        if (await SaveFieldAsync(c => c.Aliases = editAliases, "Aliases updated"))
+        if (await SaveFieldAsync(NarrativeField.Aliases, editAliases, "Aliases updated"))
             isEditingAliases = false;
     }
 
     private async Task SaveDescription()
     {
-        if (await SaveFieldAsync(c => c.Description = editDescription, "Backstory updated"))
+        if (await SaveFieldAsync(NarrativeField.Description, editDescription, "Backstory updated"))
             isEditingDescription = false;
     }
 
     private async Task SaveNotes()
     {
-        if (await SaveFieldAsync(c => c.Notes = editNotes, "Notes updated"))
+        if (await SaveFieldAsync(NarrativeField.Notes, editNotes, "Notes updated"))
             isEditingNotes = false;
     }
 

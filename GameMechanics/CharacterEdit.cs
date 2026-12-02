@@ -1,7 +1,8 @@
-﻿using Csla;
+using Csla;
 using Csla.Core;
 using Csla.Rules;
 using Csla.Rules.CommonRules;
+using Csla.Serialization.Mobile;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Items;
 using GameMechanics.Reference;
@@ -10,6 +11,7 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Threa.Dal;
 using Threa.Dal.Dto;
@@ -495,9 +497,57 @@ namespace GameMechanics
     /// </summary>
     private void RebuildWalletForSetting(string setting)
     {
-      if (_walletPortal == null) return;
-      Wallet = _walletPortal.CreateChild(setting);
+      // The portal is a service: after a clone (every save clones) the field is empty, so
+      // resolve it from the application context
+      var portal = _walletPortal ?? ApplicationContext?.GetRequiredService<IChildDataPortal<WalletEditList>>();
+      if (portal == null) return;
+      Wallet = portal.CreateChild(setting);
     }
+
+    #region State that must survive a clone
+
+    // The data portal clones the object on every save, and a clone carries only CSLA-managed
+    // state. These caches live in plain fields, so they're carried explicitly; without them the
+    // saved copy the page keeps would lose its item and chip bonuses and its skill baseline.
+    private const string EquippedItemsState = "threa.equippedItems";
+    private const string ChipGrantedSkillsState = "threa.chipGrantedSkills";
+    private const string OriginalSkillLevelsState = "threa.originalSkillLevels";
+
+    protected override void OnGetState(SerializationInfo info, StateMode mode)
+    {
+      base.OnGetState(info, mode);
+      if (_equippedItems != null)
+        info.AddValue(EquippedItemsState, JsonSerializer.Serialize(_equippedItems.Select(e => WithTemplate(e)).ToList()));
+      if (_chipGrantedSkills != null)
+        info.AddValue(ChipGrantedSkillsState, JsonSerializer.Serialize(_chipGrantedSkills));
+      info.AddValue(OriginalSkillLevelsState, JsonSerializer.Serialize(_originalSkillLevels));
+    }
+
+    protected override void OnSetState(SerializationInfo info, StateMode mode)
+    {
+      base.OnSetState(info, mode);
+      _equippedItems = info.Values.ContainsKey(EquippedItemsState)
+        ? JsonSerializer.Deserialize<List<CharacterItem>>(info.GetValue<string>(EquippedItemsState))!
+            .Where(i => i.Template != null)
+            .Select(i => new EquippedItemInfo(i, i.Template!))
+            .ToList()
+        : null;
+      _chipGrantedSkills = info.Values.ContainsKey(ChipGrantedSkillsState)
+        ? JsonSerializer.Deserialize<List<Items.GrantedSkillInfo>>(info.GetValue<string>(ChipGrantedSkillsState))
+        : null;
+      if (info.Values.ContainsKey(OriginalSkillLevelsState))
+        _originalSkillLevels = JsonSerializer.Deserialize<Dictionary<string, int>>(info.GetValue<string>(OriginalSkillLevelsState))
+          ?? new Dictionary<string, int>();
+    }
+
+    /// <summary>The item with its template attached, as SetEquippedItems needs it.</summary>
+    private static CharacterItem WithTemplate(EquippedItemInfo equipped)
+    {
+      equipped.Item.Template ??= equipped.Template;
+      return equipped.Item;
+    }
+
+    #endregion
 
     [NonSerialized]
     [NotUndoable]

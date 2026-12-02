@@ -363,6 +363,10 @@
 </div>
 
 @code {
+    /// <summary>The page that owns and saves the character (Play, or the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
 [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
 [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 [Parameter] public int? InitialSV { get; set; }
@@ -568,10 +572,7 @@
         await CombatService.ApplyDurabilityLossAsync(result.AbsorptionSteps, EquippedItems);
 
         // Save character
-        if (Character is Csla.Core.ISavable savable)
-        {
-            await savable.SaveAsync();
-        }
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         // Build completion message
         var message = BuildCompletionMessage();

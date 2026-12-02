@@ -142,6 +142,9 @@
 }
 
 @code {
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
     [Parameter]
     public CharacterEdit? Character { get; set; }
 
@@ -205,9 +208,21 @@
 
         try
         {
-            // 1. Set IsArchived flag on character
+            // 1. Set IsArchived flag on character, saved by the modal that owns it (a failed save
+            //    shows there and leaves the NPC at the table)
             Character.IsArchived = true;
-            await characterPortal.UpdateAsync(Character);
+            if (Owner != null)
+            {
+                if (await Owner.SaveCharacterAsync() == null)
+                {
+                    Character.IsArchived = false;
+                    return;
+                }
+            }
+            else
+            {
+                await characterPortal.UpdateAsync(Character);
+            }
 
             // 2. Detach from table
             await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
@@ -217,7 +232,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to archive: {ex.Message}";
+            errorMessage = $"Failed to archive: {Threa.Services.UserErrors.Describe(ex)}";
             Character.IsArchived = false; // Revert on failure
         }
         finally
