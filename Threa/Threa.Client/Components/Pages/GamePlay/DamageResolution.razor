@@ -528,7 +528,7 @@
             ArmorPieces = armorAtLocation,
             Shield = shieldInfo,
             ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
-            ShieldBlockRV = shieldBlockResult?.RV
+            ShieldBlockRV = shieldBlockResult is { FocusFailure: null } ? shieldBlockResult.RV : null
         };
 
         // Resolve damage
