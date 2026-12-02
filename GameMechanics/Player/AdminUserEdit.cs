@@ -183,6 +183,8 @@ public class AdminUserEdit : BusinessBase<AdminUserEdit>
             if (string.IsNullOrWhiteSpace(player.Salt))
                 player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
             player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(NewPassword, player.Salt);
+            // A new password works at once, even during a wrong-password lockout
+            PasswordAttempts.Clear(player);
         }
 
         await dal.SavePlayerAsync(player);

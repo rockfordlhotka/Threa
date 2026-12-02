@@ -137,7 +137,7 @@ namespace GameMechanics.Player
 
         [Insert]
         [Update]
-        private async Task SaveAsync([Inject] IPlayerDal dal)
+        private async Task SaveAsync([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
         {
             // Update the stored player in place: SavePlayerAsync replaces the whole
             // record, so a fresh DTO would wipe the password hash, roles, IsEnabled
@@ -156,9 +156,8 @@ namespace GameMechanics.Player
             if (questionChanged && question.Length > 0 && newAnswer.Length == 0)
                 throw new InvalidOperationException("Enter the answer to the new secret question.");
             bool recoveryChanged = questionChanged || newAnswer.Length > 0;
-            if (recoveryChanged && !string.IsNullOrWhiteSpace(player.HashedPassword)
-                && (string.IsNullOrEmpty(CurrentPassword) || !BCrypt.Net.BCrypt.Verify(CurrentPassword, player.HashedPassword)))
-                throw new System.Security.SecurityException(
+            if (recoveryChanged)
+                await PasswordAttempts.VerifyCurrentPasswordAsync(dal, unitOfWork, player, CurrentPassword,
                     "Enter your current password to change the secret question or answer.");
             player.SecretQuestion = question;
             if (newAnswer.Length > 0)

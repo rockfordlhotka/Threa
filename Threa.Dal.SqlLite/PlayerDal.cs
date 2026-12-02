@@ -306,9 +306,11 @@ public class PlayerDal : IPlayerDal
         player.Salt = salt;
         player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(newPassword, salt);
 
-        // Clear recovery state
+        // Clear recovery state, and the wrong-password lockout: the new password works at once
         player.FailedRecoveryAttempts = 0;
         player.RecoveryLockoutUntil = null;
+        player.FailedPasswordAttempts = 0;
+        player.PasswordLockoutUntil = null;
 
         await SavePlayerAsync(player);
     }

@@ -82,7 +82,7 @@ namespace GameMechanics.Player
 
         [Insert]
         [Update]
-        private async Task SaveAsync([Inject] IPlayerDal dal)
+        private async Task SaveAsync([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
         {
             // Update the stored player in place: SavePlayerAsync replaces the whole
             // record, so a fresh DTO would wipe roles, recovery Q&A, lockout state, etc.
@@ -94,10 +94,9 @@ namespace GameMechanics.Player
             if (!string.IsNullOrWhiteSpace(NewPassword))
             {
                 // Changing a password needs the current one, so a session left signed in
-                // can't be used to take the account over
-                if (!string.IsNullOrWhiteSpace(player.HashedPassword)
-                    && (string.IsNullOrEmpty(OldPassword) || !BCrypt.Net.BCrypt.Verify(OldPassword, player.HashedPassword)))
-                    throw new System.Security.SecurityException("The current password is incorrect.");
+                // can't be used to take the account over (or to guess it: wrong ones lock out)
+                await PasswordAttempts.VerifyCurrentPasswordAsync(dal, unitOfWork, player, OldPassword,
+                    "The current password is incorrect.");
 
                 // Login verifies with BCrypt, so the password must be stored hashed
                 player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
