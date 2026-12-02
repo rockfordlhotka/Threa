@@ -11,6 +11,8 @@
 @inject ITimeEventPublisher TimeEventPublisher
 @inject DialogService DialogService
 @inject IGameTimeFormatService TimeFormat
+@inject IDataPortal<GameMechanics.GamePlay.PassedOutSetter> passedOutPortal
+@inject IActivityLogService ActivityLog
 
 <div class="row g-3">
     <!-- Health Management (unified damage/healing) -->
@@ -234,6 +236,29 @@
                 }
                 <button class="btn btn-outline-info btn-sm w-100" @onclick="OpenEffectManagement" disabled="@isProcessing">
                     <i class="bi bi-stars me-1"></i>Manage Effects
+                </button>
+            </div>
+        </div>
+
+        <!-- Consciousness: the GM can knock a character out or bring them round -->
+        <div class="card mt-3">
+            <div class="card-header @(Character?.IsPassedOut == true ? "bg-dark" : "bg-secondary") text-white">
+                <strong><i class="bi bi-moon-stars me-1"></i>Consciousness</strong>
+            </div>
+            <div class="card-body">
+                <p class="small mb-2">
+                    @if (Character?.IsPassedOut == true)
+                    {
+                        <span class="fw-bold">Passed out</span><span>: can't act until they come to (FAT and VIT 4+, or a Focus roll at the end of a round).</span>
+                    }
+                    else
+                    {
+                        <span>Conscious. Low FAT or VIT calls for a Focus roll at the end of each round to stay that way.</span>
+                    }
+                </p>
+                <button class="btn btn-outline-dark btn-sm w-100" @onclick="TogglePassedOut" disabled="@(isProcessing || Character == null || TableId == Guid.Empty)">
+                    <i class="bi @(Character?.IsPassedOut == true ? "bi-sunrise" : "bi-moon") me-1"></i>
+                    @(Character?.IsPassedOut == true ? "Bring round" : "Knock out")
                 </button>
             </div>
         </div>
@@ -613,6 +638,47 @@
         if (result is true)
         {
             await OnCharacterUpdated.InvokeAsync();
+        }
+    }
+
+    /// <summary>The page that owns the character (the GM's character modal).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private async Task TogglePassedOut()
+    {
+        if (Character == null || TableId == Guid.Empty) return;
+        bool passOut = !Character.IsPassedOut;
+        var name = Character.Name;
+        isProcessing = true;
+        try
+        {
+            Func<Task> change = () => passedOutPortal.ExecuteAsync(TableId, CharacterId, passOut);
+            bool saved;
+            if (Owner != null)
+            {
+                saved = await Owner.ChangeAndReloadAsync(change);
+            }
+            else
+            {
+                await change();
+                saved = true;
+                await OnCharacterUpdated.InvokeAsync();
+            }
+            if (saved)
+            {
+                var message = passOut ? $"{name} is knocked out" : $"{name} is brought round";
+                ActivityLog.Publish(TableId, message, "GM", ActivityCategory.Health);
+                ShowFeedback(message, "alert-success");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback(Threa.Services.UserErrors.Describe(ex), "alert-danger", "bi-exclamation-triangle");
+        }
+        finally
+        {
+            isProcessing = false;
         }
     }
 

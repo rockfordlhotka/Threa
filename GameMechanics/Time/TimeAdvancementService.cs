@@ -52,6 +52,11 @@ public class TimeAdvancementResult
     public List<string> Messages { get; init; } = new();
 
     /// <summary>
+    /// Characters who passed out or came to (one line each, for the activity log).
+    /// </summary>
+    public List<string> ConsciousnessChanges { get; init; } = new();
+
+    /// <summary>
     /// Whether all characters were successfully updated.
     /// </summary>
     public bool Success => FailedCharacterIds.Count == 0;
@@ -78,6 +83,7 @@ public class TimeAdvancementService
     private readonly ICharacterItemDal _itemDal;
     private readonly IItemTemplateDal _templateDal;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IDiceRoller _dice;
 
     public TimeAdvancementService(
         ITableDal tableDal,
@@ -86,9 +92,11 @@ public class TimeAdvancementService
         ITimeEventPublisher timeEventPublisher,
         ICharacterItemDal itemDal,
         IItemTemplateDal templateDal,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IDiceRoller dice)
     {
         _unitOfWork = unitOfWork;
+        _dice = dice;
         _tableDal = tableDal;
         _characterPortal = characterPortal;
         _effectPortal = effectPortal;
@@ -150,7 +158,9 @@ public class TimeAdvancementService
                     // Process end-of-round for each round
                     for (int i = 0; i < roundCount; i++)
                     {
-                        character.EndOfRound(_effectPortal);
+                        var consciousness = character.EndOfRound(_effectPortal, _dice);
+                        if (consciousness.Describe(character.Name) is { } change)
+                            result.ConsciousnessChanges.Add(change);
 
                         // Process any concentration result (deferred actions like ammo reload)
                         // Pass loadedCharacters so linked effects can be removed from other characters
@@ -232,7 +242,9 @@ public class TimeAdvancementService
                     SyncGameTime(character, currentTableTimeSeconds);
 
                     // Process the time skip
-                    character.ProcessTimeSkip(skipUnit, count, _effectPortal);
+                    var consciousness = character.ProcessTimeSkip(skipUnit, count, _effectPortal, _dice);
+                    if (consciousness.Describe(character.Name) is { } change)
+                        result.ConsciousnessChanges.Add(change);
 
                     // Process any concentration result (deferred actions like ammo reload)
                     // Pass loadedCharacters so linked effects can be removed from other characters

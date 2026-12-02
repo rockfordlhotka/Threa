@@ -39,6 +39,8 @@ public class Character
     public int ActionPointLocked { get; set; }
     public int ActionPointSpent { get; set; }
     public int ActionsTakenThisRound { get; set; }
+    // Passed out (low FAT/VIT at the end of a round, or set by the GM): can't act until they come to
+    public bool IsPassedOut { get; set; }
     public int VitValue { get; set; }
     public int VitBaseValue { get; set; }
     public int VitPendingHealing { get; set; }

@@ -221,6 +221,38 @@ public class TableTimeServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task AdvanceRounds_CharacterAtVitOne_PassesOutSavedAndLogged()
+    {
+        var (service, tableId) = await SetupAsync(inCombat: true);
+        int characterId = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(characterId);
+        character.Vitality.Value = 1;
+        _ = await character.SaveAsync();
+
+        await service.AdvanceRoundsAsync(tableId);
+
+        var after = await FetchCharacterAsync(characterId);
+        Assert.IsTrue(after.IsPassedOut, "Passed out, and it's saved");
+        Assert.IsFalse(after.CanAct);
+        CollectionAssert.Contains(_log, "Clockwatcher passes out");
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_PassedOutAndRecovered_ComesToAndLogged()
+    {
+        var (service, tableId) = await SetupAsync(inCombat: true);
+        int characterId = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(characterId);
+        character.IsPassedOut = true;
+        _ = await character.SaveAsync();
+
+        await service.AdvanceRoundsAsync(tableId);
+
+        Assert.IsFalse((await FetchCharacterAsync(characterId)).IsPassedOut);
+        CollectionAssert.Contains(_log, "Clockwatcher comes to");
+    }
+
+    [TestMethod]
     public async Task AdvanceRounds_SpentAP_RecoversAP()
     {
         var (service, tableId) = await SetupAsync(inCombat: true);
