@@ -132,6 +132,9 @@ public sealed class DefenseOptions
     public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal, ISkillDal skillDal)
     {
         var equipped = await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
+        // As in AttackOptions: a server-loaded character needs its items for item bonuses in its AS
+        if (character.GetEquippedItems() == null)
+            character.SetEquippedItems(equipped);
         var skills = await skillDal.GetAllSkillsAsync();
         return For(character, equipped.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)), skills);
     }

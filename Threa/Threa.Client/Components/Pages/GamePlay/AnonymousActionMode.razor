@@ -187,6 +187,13 @@
                                 <td class="fw-bold text-success">+@boostValue</td>
                             </tr>
                         }
+                        @if (resultLowPoolPenalty > 0)
+                        {
+                            <tr>
+                                <td>Low Fatigue/Vitality:</td>
+                                <td class="fw-bold text-danger">-@resultLowPoolPenalty</td>
+                            </tr>
+                        }
                         @if (resultWoundPenalty > 0)
                         {
                             <tr>
@@ -289,6 +296,7 @@
     private int resultTotalRoll;
     private int resultSV;
     private int resultWoundPenalty;
+    private int resultLowPoolPenalty;
     private int resultMultiActionPenalty;
 
     private int GetSelectedAttributeValue()
@@ -381,6 +389,7 @@
         // (with the low-pool penalties) - 5 + effects (wounds included) + boost, -1 if the
         // character already acted this round
         int attributeValue = Character.GetEffectiveAttribute(selectedAttribute);
+        resultLowPoolPenalty = attributeValue - SkillEdit.GetAttributeBase(Character, selectedAttribute);
         int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
         int effectiveValue = ActionAbilityScore.ForAttribute(Character, selectedAttribute) + boostValue - multiActionPenalty;
 

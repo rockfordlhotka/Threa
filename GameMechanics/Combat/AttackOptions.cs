@@ -90,7 +90,12 @@ public sealed class AttackOptions
         ISkillDal skillDal,
         IEnumerable<CharacterItem>? equippedItems = null)
     {
-        var equipped = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id))
+        var equippedItemList = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id)).ToList();
+        // A character loaded on the server (an NPC agent's) has no items set yet: without them its
+        // ability scores would miss the items' attribute and skill bonuses a page includes
+        if (character.GetEquippedItems() == null)
+            character.SetEquippedItems(equippedItemList);
+        var equipped = equippedItemList
             .Where(i => i.Template != null)
             .Select(i => new EquippedItemInfo(i, i.Template!))
             .ToList();

@@ -18,7 +18,7 @@ public static class ActionAbilityScore
     /// later actions all take −1.
     /// </summary>
     public static int MultipleActionPenalty(CharacterEdit character) =>
-        character.ActionPoints.ActionsTakenThisRound > 0 ? -1 : 0;
+        character.ActionPoints.MultiActionPenalty;
 
     /// <summary>
     /// The AS of an action that uses an attribute and no skill (skill level 0): the attribute, with
