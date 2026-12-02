@@ -427,8 +427,9 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
    - Shield durability reduced by absorbed SV
 
 2. **Armor Defense** (passive, no action required)
-   - Armor Skill AS + 4dF+ vs TV 8
-   - Success: Armor absorbs SV based on damage type rating
+   - Armor always absorbs SV based on its damage type rating
+   - Armor Skill AS + 4dF+ vs TV 8: the RV shifts the amount absorbed, from -3 to +4 (see
+     GAME_RULES_SPECIFICATION.md, Defense Sequence)
    - Armor durability reduced by absorbed SV
    - Multiple layers: outer absorbs before inner
    - Only armor covering hit location applies

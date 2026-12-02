@@ -12,7 +12,7 @@ public class DefaultGameTimeFormatService : IGameTimeFormatService
     #region Time Constants
 
     /// <inheritdoc />
-    public int SecondsPerRound => 3;
+    public int SecondsPerRound => GameRules.SecondsPerRound;
 
     /// <inheritdoc />
     public int RoundsPerMinute => 20;

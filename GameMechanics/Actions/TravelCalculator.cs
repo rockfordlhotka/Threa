@@ -14,7 +14,7 @@ public class TravelCalculator : ITravelCalculator
     /// <summary>
     /// Seconds per round constant for backward compatibility.
     /// </summary>
-    public const int SecondsPerRound = 3;
+    public const int SecondsPerRound = GameRules.SecondsPerRound;
 
     /// <summary>
     /// Rounds per minute constant for backward compatibility.

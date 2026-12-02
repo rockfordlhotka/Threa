@@ -47,7 +47,7 @@ public readonly record struct TimeSkip(TimeEventType Unit, int Count)
     {
         TimeEventType.EndOfRound => 3,
         TimeEventType.EndOfMinute => 60,
-        TimeEventType.EndOfTurn => 600,
+        TimeEventType.EndOfTurn => GameRules.SecondsPerTurn,
         TimeEventType.EndOfHour => 3600,
         TimeEventType.EndOfDay => 86400,
         TimeEventType.EndOfWeek => 604800,

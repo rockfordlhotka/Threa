@@ -105,7 +105,7 @@ public class Cooldown
         if (State != CooldownState.Active)
             return false;
 
-        RemainingSeconds -= 3.0;
+        RemainingSeconds -= GameRules.SecondsPerRound;
 
         if (RemainingSeconds <= 0)
         {

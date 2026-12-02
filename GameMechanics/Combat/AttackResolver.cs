@@ -5,7 +5,7 @@ namespace GameMechanics.Combat
   /// </summary>
   public class AttackResolver
   {
-    private const int PhysicalityTV = 8;
+    private const int PhysicalityTV = GameRules.StandardTV;
 
     private readonly IDiceRoller _diceRoller;
     private readonly HitLocationCalculator _hitLocationCalculator;

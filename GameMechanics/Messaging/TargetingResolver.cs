@@ -20,10 +20,10 @@ namespace GameMechanics.Messaging;
 public static class TargetingResolver
 {
     /// <summary>TV for the automatic Physicality damage-bonus check.</summary>
-    public const int PhysicalityTV = 8;
+    public const int PhysicalityTV = GameRules.StandardTV;
 
     /// <summary>TV for a shield block roll (Shield AS + 4dF+ vs 8).</summary>
-    public const int ShieldBlockTV = 8;
+    public const int ShieldBlockTV = GameRules.StandardTV;
 
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
@@ -391,7 +391,7 @@ public static class TargetingResolver
         IDiceRoller diceRoller)
     {
         // Medical actions resolve against a fixed TV (typically 8)
-        const int medicalTV = 8;
+        const int medicalTV = GameRules.StandardTV;
 
         int avBase = attackerData.SkillAS;
         avBase += attackerData.APBoost + attackerData.FATBoost;

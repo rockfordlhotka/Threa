@@ -5,7 +5,7 @@ namespace GameMechanics.Combat
   /// </summary>
   public class RangedAttackResolver
   {
-    private const int PhysicalityTV = 8;
+    private const int PhysicalityTV = GameRules.StandardTV;
 
     private readonly IDiceRoller _diceRoller;
 

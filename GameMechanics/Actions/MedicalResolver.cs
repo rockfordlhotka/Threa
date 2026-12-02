@@ -103,7 +103,7 @@ public class MedicalResolver
     /// <summary>
     /// Fixed Target Value for all medical checks.
     /// </summary>
-    public const int MedicalTV = 8;
+    public const int MedicalTV = GameRules.StandardTV;
 
     private readonly IDiceRoller _diceRoller;
 

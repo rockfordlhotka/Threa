@@ -84,7 +84,7 @@
                 <select class="form-select" @bind="durationType">
                     <option value="Permanent">Permanent</option>
                     <option value="Rounds">Rounds</option>
-                    <option value="Turns">Turns (60 rounds)</option>
+                    <option value="Turns">Turns (10 minutes)</option>
                     <option value="Minutes">Minutes</option>
                     <option value="Hours">Hours</option>
                     <option value="Days">Days</option>
@@ -377,15 +377,15 @@
             durationType = "Hours";
             durationValue = (int)(seconds / 3600);
         }
+        else if (seconds >= GameMechanics.GameRules.SecondsPerTurn && seconds % GameMechanics.GameRules.SecondsPerTurn == 0)
+        {
+            durationType = "Turns";
+            durationValue = (int)(seconds / GameMechanics.GameRules.SecondsPerTurn);
+        }
         else if (seconds >= 60 && seconds % 60 == 0)
         {
             durationType = "Minutes";
             durationValue = (int)(seconds / 60);
-        }
-        else if (seconds >= 600 && seconds % 600 == 0)
-        {
-            durationType = "Turns";
-            durationValue = (int)(seconds / 600);
         }
         else
         {
@@ -404,7 +404,7 @@
         return durationType switch
         {
             "Rounds" => durationValue * 3L,
-            "Turns" => durationValue * 600L, // 10 minutes = 600 seconds
+            "Turns" => durationValue * (long)GameMechanics.GameRules.SecondsPerTurn, // 10 minutes
             "Minutes" => durationValue * 60L,
             "Hours" => durationValue * 3600L,
             "Days" => durationValue * 86400L,
@@ -637,7 +637,7 @@
             var durationTypeEnum = durationType switch
             {
                 "Rounds" => DurationType.Rounds,
-                "Turns" => DurationType.Rounds, // Turns are just 60 rounds
+                "Turns" => DurationType.Minutes, // A turn is 10 minutes
                 "Minutes" => DurationType.Minutes,
                 "Hours" => DurationType.Hours,
                 "Days" => DurationType.Days,
@@ -645,7 +645,7 @@
                 _ => DurationType.Rounds
             };
 
-            var durationVal = durationType == "Turns" ? durationValue * 60 : durationValue;
+            var durationVal = durationType == "Turns" ? durationValue * (GameMechanics.GameRules.SecondsPerTurn / 60) : durationValue;
 
             var templateDto = new EffectTemplateDto
             {

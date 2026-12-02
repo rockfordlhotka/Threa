@@ -1,0 +1,29 @@
+namespace GameMechanics;
+
+/// <summary>
+/// The game's fixed numbers, in one place (design/GAME_RULES_SPECIFICATION.md, TIME_SYSTEM.md,
+/// COMBAT_SYSTEM.md). Code that needs one of these uses the constant, not its own copy.
+/// </summary>
+public static class GameRules
+{
+    /// <summary>A combat round lasts 3 seconds.</summary>
+    public const int SecondsPerRound = 3;
+
+    /// <summary>A minute: 60 seconds (20 rounds).</summary>
+    public const int SecondsPerMinute = 60;
+
+    /// <summary>A turn is 10 minutes.</summary>
+    public const int SecondsPerTurn = 600;
+
+    /// <summary>Rounds in a turn (200).</summary>
+    public const int RoundsPerTurn = SecondsPerTurn / SecondsPerRound;
+
+    /// <summary>
+    /// The standard target value for the fixed checks: Physicality bonus, shield block, armor
+    /// skill, medical (Average difficulty).
+    /// </summary>
+    public const int StandardTV = 8;
+
+    /// <summary>A success value of 8 or more is a critical success.</summary>
+    public const int CriticalSuccessValue = 8;
+}
