@@ -35,7 +35,11 @@ public class CharacterNarrativeUpdater : CommandBase<CharacterNarrativeUpdater>
 
     /// <summary>Sets <paramref name="field"/> of character <paramref name="characterId"/> to <paramref name="value"/>.</summary>
     [Execute]
-    private async Task ExecuteAsync(int characterId, NarrativeField field, string? value, [Inject] ICharacterDal dal)
+    private Task ExecuteAsync(int characterId, NarrativeField field, string? value, [Inject] ICharacterDal dal, [Inject] IUnitOfWork unitOfWork) =>
+        // Read and write in one transaction, so no other save can land in between
+        unitOfWork.RunAsync(() => SetNarrativeAsync(characterId, field, value, dal));
+
+    private static async Task SetNarrativeAsync(int characterId, NarrativeField field, string? value, ICharacterDal dal)
     {
         var character = await dal.GetCharacterAsync(characterId);
         value ??= string.Empty;
@@ -55,10 +59,11 @@ public class CharacterNarrativeUpdater : CommandBase<CharacterNarrativeUpdater>
 
     /// <summary>Sets character <paramref name="characterId"/>'s birthdate (game-time epoch seconds).</summary>
     [Execute]
-    private async Task ExecuteAsync(int characterId, long birthdate, [Inject] ICharacterDal dal)
-    {
-        var character = await dal.GetCharacterAsync(characterId);
-        character.Birthdate = birthdate;
-        await dal.SaveCharacterAsync(character);
-    }
+    private Task ExecuteAsync(int characterId, long birthdate, [Inject] ICharacterDal dal, [Inject] IUnitOfWork unitOfWork) =>
+        unitOfWork.RunAsync(async () =>
+        {
+            var character = await dal.GetCharacterAsync(characterId);
+            character.Birthdate = birthdate;
+            await dal.SaveCharacterAsync(character);
+        });
 }

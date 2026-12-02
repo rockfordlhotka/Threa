@@ -1012,12 +1012,31 @@ private async Task LoadTableCharactersAsync()
         catch (Exception ex)
         {
             errorMessage = SaveErrorPrefix + Threa.Services.UserErrors.Describe(ex);
+            // Changed elsewhere since it was loaded (a GM action, round processing): show the
+            // stored character, so the player can make the change again on current values
+            if (Threa.Services.UserErrors.IsConcurrency(ex))
+                await TryReloadAfterConflictAsync();
             StateHasChanged();
             return null;
         }
         finally
         {
             _saveGate.Release();
+        }
+    }
+
+    GameMechanics.CharacterEdit? Threa.Services.ICharacterOwner.CurrentCharacter => character;
+
+    /// <summary>Reloads the character after a refused save; keeps the error shown either way.</summary>
+    private async Task TryReloadAfterConflictAsync()
+    {
+        try
+        {
+            await ReloadCharacterCoreAsync();
+        }
+        catch
+        {
+            // The save error stays on screen; the next update message reloads the character
         }
     }
 

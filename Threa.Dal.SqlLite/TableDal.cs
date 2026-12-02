@@ -31,7 +31,7 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM GameTables WHERE GameMasterId = @GameMasterId";
+            var sql = "SELECT Json, Version FROM GameTables WHERE GameMasterId = @GameMasterId";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@GameMasterId", gameMasterId);
@@ -39,8 +39,7 @@ public class TableDal : ITableDal
             List<GameTable> tables = new();
             while (reader.Read())
             {
-                string json = reader.GetString(0);
-                var obj = JsonSerializer.Deserialize<GameTable>(json);
+                var obj = ReadTable(reader);
                 if (obj != null)
                     tables.Add(obj);
             }
@@ -57,15 +56,14 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM GameTables";
+            var sql = "SELECT Json, Version FROM GameTables";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             List<GameTable> tables = new();
             while (reader.Read())
             {
-                string json = reader.GetString(0);
-                var obj = JsonSerializer.Deserialize<GameTable>(json);
+                var obj = ReadTable(reader);
                 if (obj != null && obj.Status != TableStatus.Ended)
                     tables.Add(obj);
             }
@@ -82,15 +80,14 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM GameTables WHERE Id = @Id";
+            var sql = "SELECT Json, Version FROM GameTables WHERE Id = @Id";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = await command.ExecuteReaderAsync();
             if (!reader.Read())
                 throw new NotFoundException($"GameTable {id}");
-            string json = reader.GetString(0);
-            var result = JsonSerializer.Deserialize<GameTable>(json);
+            var result = ReadTable(reader);
             if (result == null)
                 throw new OperationFailedException($"GameTable {id} not found");
             return result;
@@ -105,43 +102,66 @@ public class TableDal : ITableDal
         }
     }
 
+    /// <summary>
+    /// Inserts a new table, or updates a stored one if it still has <see cref="GameTable.Version"/>;
+    /// otherwise throws <see cref="ConcurrencyException"/>. On success <paramref name="table"/>
+    /// carries the new version.
+    /// </summary>
     public async Task<GameTable> SaveTableAsync(GameTable table)
     {
         using var connection = _db.Open();
         try
         {
-            // Check if exists
-            var checkSql = "SELECT COUNT(*) FROM GameTables WHERE Id = @Id";
-            using var checkCommand = connection.CreateCommand();
-            checkCommand.CommandText = checkSql;
-            checkCommand.Parameters.AddWithValue("@Id", table.Id.ToString());
-            var exists = Convert.ToInt32(await checkCommand.ExecuteScalarAsync()) > 0;
-
-            string sql;
-            if (!exists)
-            {
-                sql = "INSERT INTO GameTables (Id, GameMasterId, Json) VALUES (@Id, @GameMasterId, @Json)";
-            }
-            else
-            {
-                sql = "UPDATE GameTables SET GameMasterId = @GameMasterId, Json = @Json WHERE Id = @Id";
-            }
-
             table.LastActivityAt = DateTime.UtcNow;
+            var json = JsonSerializer.Serialize(table);
 
-            using var command = connection.CreateCommand();
-            command.CommandText = sql;
-            command.Parameters.AddWithValue("@Id", table.Id.ToString());
-            command.Parameters.AddWithValue("@GameMasterId", table.GameMasterId);
-            command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(table));
-            await command.ExecuteNonQueryAsync();
+            // Only if nobody saved it since the caller loaded it
+            using var update = connection.CreateCommand(
+                "UPDATE GameTables SET GameMasterId = @GameMasterId, Json = @Json, Version = Version + 1 " +
+                "WHERE Id = @Id AND Version = @Version RETURNING Version");
+            update.Parameters.AddWithValue("@Id", table.Id.ToString());
+            update.Parameters.AddWithValue("@GameMasterId", table.GameMasterId);
+            update.Parameters.AddWithValue("@Json", json);
+            update.Parameters.AddWithValue("@Version", table.Version);
+            var newVersion = await update.ExecuteScalarAsync();
+            if (newVersion != null)
+            {
+                table.Version = Convert.ToInt32(newVersion);
+                return table;
+            }
 
+            using var check = connection.CreateCommand("SELECT COUNT(*) FROM GameTables WHERE Id = @Id");
+            check.Parameters.AddWithValue("@Id", table.Id.ToString());
+            if (Convert.ToInt64(await check.ExecuteScalarAsync()) > 0)
+                throw new ConcurrencyException(
+                    $"The table {table.Name} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
+
+            using var insert = connection.CreateCommand(
+                "INSERT INTO GameTables (Id, GameMasterId, Json, Version) VALUES (@Id, @GameMasterId, @Json, 1)");
+            insert.Parameters.AddWithValue("@Id", table.Id.ToString());
+            insert.Parameters.AddWithValue("@GameMasterId", table.GameMasterId);
+            insert.Parameters.AddWithValue("@Json", json);
+            await insert.ExecuteNonQueryAsync();
+            table.Version = 1;
             return table;
+        }
+        catch (ConcurrencyException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             throw new OperationFailedException("Error saving table", ex);
         }
+    }
+
+    /// <summary>A table from a row whose columns are Json, Version.</summary>
+    private static GameTable? ReadTable(SqliteDataReader reader)
+    {
+        var table = JsonSerializer.Deserialize<GameTable>(reader.GetString(0));
+        if (table != null)
+            table.Version = reader.GetInt32(1);
+        return table;
     }
 
     public async Task DeleteTableAsync(Guid id)
@@ -363,7 +383,7 @@ public class TableDal : ITableDal
         try
         {
             var sql = @"
-                SELECT gt.Json FROM GameTables gt
+                SELECT gt.Json, gt.Version FROM GameTables gt
                 INNER JOIN TableCharacters tc ON gt.Id = tc.TableId
                 WHERE tc.CharacterId = @CharacterId";
             using var command = connection.CreateCommand();
@@ -373,8 +393,7 @@ public class TableDal : ITableDal
             List<GameTable> tables = new();
             while (reader.Read())
             {
-                string json = reader.GetString(0);
-                var obj = JsonSerializer.Deserialize<GameTable>(json);
+                var obj = ReadTable(reader);
                 if (obj != null)
                     tables.Add(obj);
             }
@@ -392,7 +411,7 @@ public class TableDal : ITableDal
         try
         {
             var sql = @"
-                SELECT gt.Json FROM GameTables gt
+                SELECT gt.Json, gt.Version FROM GameTables gt
                 INNER JOIN TableCharacters tc ON gt.Id = tc.TableId
                 WHERE tc.CharacterId = @CharacterId
                 LIMIT 1";
@@ -402,8 +421,7 @@ public class TableDal : ITableDal
             using var reader = await command.ExecuteReaderAsync();
             if (reader.Read())
             {
-                string json = reader.GetString(0);
-                return JsonSerializer.Deserialize<GameTable>(json);
+                return ReadTable(reader);
             }
             return null;
         }

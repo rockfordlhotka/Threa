@@ -22,10 +22,12 @@ public class TableAgentKeyService
     public const string KeyPrefix = "threa_";
 
     private readonly ITableDal _tableDal;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public TableAgentKeyService(ITableDal tableDal)
+    public TableAgentKeyService(ITableDal tableDal, IUnitOfWork unitOfWork)
     {
         _tableDal = tableDal;
+        _unitOfWork = unitOfWork;
     }
 
     /// <summary>
@@ -34,13 +36,17 @@ public class TableAgentKeyService
     /// </summary>
     public async Task<string> CreateKeyAsync(Guid tableId)
     {
-        var table = await _tableDal.GetTableAsync(tableId);
         var secret = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var key = $"{KeyPrefix}{tableId:N}_{secret}";
 
-        table.AgentKeyHash = Hash(key);
-        table.AgentKeyCreatedAt = DateTime.UtcNow;
-        await _tableDal.SaveTableAsync(table);
+        // Read and write in one transaction, so no other save can land in between
+        await _unitOfWork.RunAsync(async () =>
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            table.AgentKeyHash = Hash(key);
+            table.AgentKeyCreatedAt = DateTime.UtcNow;
+            await _tableDal.SaveTableAsync(table);
+        });
         return key;
     }
 
@@ -49,13 +55,16 @@ public class TableAgentKeyService
     /// </summary>
     public async Task RevokeKeyAsync(Guid tableId)
     {
-        var table = await _tableDal.GetTableAsync(tableId);
-        if (table.AgentKeyHash is null)
-            return;
+        await _unitOfWork.RunAsync(async () =>
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            if (table.AgentKeyHash is null)
+                return;
 
-        table.AgentKeyHash = null;
-        table.AgentKeyCreatedAt = null;
-        await _tableDal.SaveTableAsync(table);
+            table.AgentKeyHash = null;
+            table.AgentKeyCreatedAt = null;
+            await _tableDal.SaveTableAsync(table);
+        });
     }
 
     /// <summary>

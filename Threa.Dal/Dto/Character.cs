@@ -6,6 +6,13 @@ public class Character
 {
     public int Id { get; set; }
     public int PlayerId { get; set; }
+
+    /// <summary>
+    /// The stored row's version (its own column, not part of the JSON). A save succeeds only if
+    /// the row still has this version; see <see cref="ConcurrencyException"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Version { get; set; }
     public string Name { get; set; } = string.Empty;
     public string TrueName { get; set; } = string.Empty;
     public string Aliases { get; set; } = string.Empty;

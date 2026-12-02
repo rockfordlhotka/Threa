@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -55,7 +55,7 @@ namespace Threa.Dal.Sqlite
             using var connection = _db.Open();
             try
             {
-                var sql = "SELECT Id, PlayerId, Json FROM Characters WHERE Id = @Id";
+                var sql = "SELECT Id, PlayerId, Json, Version FROM Characters WHERE Id = @Id";
                 using var command = connection.CreateCommand();
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@Id", id);
@@ -70,6 +70,7 @@ namespace Threa.Dal.Sqlite
                     throw new OperationFailedException($"Character {id} not found");
                 result.Id = characterId;
                 result.PlayerId = playerId;
+                result.Version = reader.GetInt32(3);
                 return result;
             }
             catch (NotFoundException)
@@ -91,7 +92,7 @@ namespace Threa.Dal.Sqlite
             using var connection = _db.Open();
             try
             {
-                var sql = "SELECT Id, PlayerId, Json FROM Characters WHERE PlayerId = @PlayerId";
+                var sql = "SELECT Id, PlayerId, Json, Version FROM Characters WHERE PlayerId = @PlayerId";
                 using var command = connection.CreateCommand();
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@PlayerId", playerId);
@@ -107,6 +108,7 @@ namespace Threa.Dal.Sqlite
                     {
                         obj.Id = characterId;
                         obj.PlayerId = characterPlayerId;
+                        obj.Version = reader.GetInt32(3);
                         characters.Add(obj);
                     }
                 }
@@ -123,7 +125,7 @@ namespace Threa.Dal.Sqlite
             using var connection = _db.Open();
             try
             {
-                var sql = "SELECT Id, PlayerId, Json FROM Characters";
+                var sql = "SELECT Id, PlayerId, Json, Version FROM Characters";
                 using var command = connection.CreateCommand();
                 command.CommandText = sql;
                 using var reader = await command.ExecuteReaderAsync();
@@ -138,6 +140,7 @@ namespace Threa.Dal.Sqlite
                     {
                         obj.Id = characterId;
                         obj.PlayerId = playerId;
+                        obj.Version = reader.GetInt32(3);
                         characters.Add(obj);
                     }
                 }
@@ -203,54 +206,56 @@ namespace Threa.Dal.Sqlite
             }
         }
 
+        /// <summary>
+        /// Inserts a new character (Id 0), or updates a stored one if it still has
+        /// <see cref="Character.Version"/>; otherwise throws <see cref="ConcurrencyException"/>.
+        /// On success <paramref name="character"/> carries the new id and version.
+        /// </summary>
         public async Task<Character> SaveCharacterAsync(Character character)
         {
             using var connection = _db.Open();
             try
             {
-                string sql;
-                using var command = connection.CreateCommand();
-
-                if (character.Id <= 0)
+                var json = System.Text.Json.JsonSerializer.Serialize(character);
+                if (character.Id > 0)
                 {
-                    // New character - insert
-                    sql = "INSERT INTO Characters (PlayerId, Json) VALUES (@PlayerId, @Json)";
-                    command.CommandText = sql;
-                    command.Parameters.AddWithValue("@PlayerId", character.PlayerId);
-                    command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(character));
-                    await command.ExecuteNonQueryAsync();
+                    // Only if nobody saved it since the caller loaded it
+                    using var update = connection.CreateCommand(
+                        "UPDATE Characters SET PlayerId = @PlayerId, Json = @Json, Version = Version + 1 " +
+                        "WHERE Id = @Id AND Version = @Version RETURNING Version");
+                    update.Parameters.AddWithValue("@Id", character.Id);
+                    update.Parameters.AddWithValue("@PlayerId", character.PlayerId);
+                    update.Parameters.AddWithValue("@Json", json);
+                    update.Parameters.AddWithValue("@Version", character.Version);
+                    var newVersion = await update.ExecuteScalarAsync();
+                    if (newVersion != null)
+                    {
+                        character.Version = Convert.ToInt32(newVersion);
+                        return character;
+                    }
 
-                    using var idCommand = connection.CreateCommand();
-                    idCommand.CommandText = "SELECT last_insert_rowid()";
-                    long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
-                    if (lastInsertId.HasValue)
-                    {
-                        character.Id = (int)lastInsertId.Value;
-                    }
+                    using var check = connection.CreateCommand("SELECT COUNT(*) FROM Characters WHERE Id = @Id");
+                    check.Parameters.AddWithValue("@Id", character.Id);
+                    if (Convert.ToInt64(await check.ExecuteScalarAsync()) > 0)
+                        throw new ConcurrencyException(
+                            $"{(string.IsNullOrWhiteSpace(character.Name) ? "This character" : character.Name)} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
                 }
-                else
-                {
-                    // Check if exists
-                    using var checkCommand = connection.CreateCommand();
-                    checkCommand.CommandText = "SELECT COUNT(*) FROM Characters WHERE Id = @Id";
-                    checkCommand.Parameters.AddWithValue("@Id", character.Id);
-                    var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;
 
-                    if (exists)
-                    {
-                        sql = "UPDATE Characters SET PlayerId = @PlayerId, Json = @Json WHERE Id = @Id";
-                    }
-                    else
-                    {
-                        sql = "INSERT INTO Characters (Id, PlayerId, Json) VALUES (@Id, @PlayerId, @Json)";
-                    }
-                    command.CommandText = sql;
-                    command.Parameters.AddWithValue("@Id", character.Id);
-                    command.Parameters.AddWithValue("@PlayerId", character.PlayerId);
-                    command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(character));
-                    await command.ExecuteNonQueryAsync();
-                }
+                // New, or an explicit id that isn't stored yet (seeding)
+                using var insert = connection.CreateCommand(character.Id > 0
+                    ? "INSERT INTO Characters (Id, PlayerId, Json, Version) VALUES (@Id, @PlayerId, @Json, 1) RETURNING Id"
+                    : "INSERT INTO Characters (PlayerId, Json, Version) VALUES (@PlayerId, @Json, 1) RETURNING Id");
+                if (character.Id > 0)
+                    insert.Parameters.AddWithValue("@Id", character.Id);
+                insert.Parameters.AddWithValue("@PlayerId", character.PlayerId);
+                insert.Parameters.AddWithValue("@Json", json);
+                character.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
+                character.Version = 1;
                 return character;
+            }
+            catch (ConcurrencyException)
+            {
+                throw;
             }
             catch (Exception ex)
             {

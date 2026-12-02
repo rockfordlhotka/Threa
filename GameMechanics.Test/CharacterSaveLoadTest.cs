@@ -118,11 +118,11 @@ namespace GameMechanics.Test
     }
 
     [TestMethod]
-    public async Task Character_XPBanked_GMAdditionMergedWithPlayerSave()
+    public async Task Character_XPBanked_GMAdditionThenPlayerSave_RefusesStaleSaveKeepsGmAddition()
     {
-      // This tests the concurrency fix for issue #26:
-      // When a player is editing a character and the GM adds XP to their bank,
-      // the player's save should not overwrite the GM's addition.
+      // Issue #26: when a player is editing a character and the GM adds XP to their bank,
+      // the player's save must not overwrite the GM's addition. The save is refused
+      // (optimistic concurrency); the player reloads and makes the change again.
 
       var provider = InitServices();
       var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -145,22 +145,25 @@ namespace GameMechanics.Test
       dbCharacter.XPBanked = 150;  // GM added 50 XP
       await dal.SaveCharacterAsync(dbCharacter);
 
-      // Player makes an unrelated change and saves
+      // Player makes an unrelated change and saves the copy loaded before the GM's change
       playerCopy.Name = "Updated Name";
+      var refused = await Assert.ThrowsExactlyAsync<DataPortalException>(() => playerCopy.SaveAsync());
+      Assert.IsInstanceOfType<ConcurrencyException>(refused.BusinessException);
 
-      // Save should merge GM's XP addition with player's (unchanged) XPBanked
-      playerCopy = await playerCopy.SaveAsync();
-
-      // Verify the XPBanked includes GM's addition
+      // The GM's addition is intact; the reloaded copy saves
       var reloaded = await dp.FetchAsync(characterId);
       Assert.AreEqual(150, reloaded.XPBanked, "XPBanked should include GM's 50 XP addition");
-      Assert.AreEqual("Updated Name", reloaded.Name, "Player's name change should persist");
+      reloaded.Name = "Updated Name";
+      reloaded = await reloaded.SaveAsync();
+      Assert.AreEqual("Updated Name", (await dp.FetchAsync(characterId)).Name);
+      Assert.AreEqual(150, (await dp.FetchAsync(characterId)).XPBanked);
     }
 
     [TestMethod]
-    public async Task Character_XPBanked_PlayerSpendingPreservedWithGMAddition()
+    public async Task Character_XPBanked_PlayerSpendsAfterGmAddition_SpendsFromReloadedBalance()
     {
-      // Tests that when both player spends XP AND GM adds XP, both changes are preserved
+      // When the player spends XP on a copy loaded before the GM added XP, the save is
+      // refused; spending again on the reloaded copy keeps both changes
 
       var provider = InitServices();
       var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -186,16 +189,15 @@ namespace GameMechanics.Test
       dbCharacter.XPBanked = 150;  // GM added 50 XP
       await dal.SaveCharacterAsync(dbCharacter);
 
-      // Player saves their character
-      playerCopy = await playerCopy.SaveAsync();
+      // The stale save is refused, so the GM's 150 isn't overwritten by 70
+      await Assert.ThrowsExactlyAsync<DataPortalException>(() => playerCopy.SaveAsync());
+      Assert.AreEqual(150, (await dal.GetCharacterAsync(characterId)).XPBanked);
 
-      // Verify both changes are merged:
-      // - Original: 100
-      // - Player spent: -30 (local copy becomes 70)
-      // - GM added: +50 (database becomes 150)
-      // - Final: 70 + (150 - 100) = 120
+      // The player spends again on the reloaded copy: 150 - 30
       var reloaded = await dp.FetchAsync(characterId);
-      Assert.AreEqual(120, reloaded.XPBanked, "XPBanked should be 120 (player spent 30, GM added 50)");
+      reloaded.SpendXP(30);
+      reloaded = await reloaded.SaveAsync();
+      Assert.AreEqual(120, (await dp.FetchAsync(characterId)).XPBanked, "XPBanked should be 120 (GM added 50, player spent 30)");
     }
   }
 }

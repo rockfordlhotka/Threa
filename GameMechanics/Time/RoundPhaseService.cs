@@ -27,6 +27,7 @@ public class RoundPhaseService
     private readonly TableTimeService _tableTime;
     private readonly ITimeEventPublisher _publisher;
     private readonly IActivityLogService _activityLog;
+    private readonly Threa.Dal.IUnitOfWork _unitOfWork;
 
     public RoundPhaseService(
         RoundPhaseTracker tracker,
@@ -35,8 +36,10 @@ public class RoundPhaseService
         IDataPortal<CharacterEdit> characterPortal,
         TableTimeService tableTime,
         ITimeEventPublisher publisher,
-        IActivityLogService activityLog)
+        IActivityLogService activityLog,
+        Threa.Dal.IUnitOfWork unitOfWork)
     {
+        _unitOfWork = unitOfWork;
         _tracker = tracker;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -284,27 +287,36 @@ public class RoundPhaseService
         IEnumerable<(int CharacterId, int Phase, int Units, ActionCostType CostType)> charges)
     {
         var charged = new List<int>();
-        foreach (var (characterId, phase, units, costType) in charges)
+        var messages = new List<string>();
+        // Each load and save in one transaction, so a player's save can't land in between (and
+        // the charge isn't refused as stale). The log is written after: nothing that publishes
+        // runs inside the unit.
+        await _unitOfWork.RunAsync(async () =>
         {
-            try
+            foreach (var (characterId, phase, units, costType) in charges)
             {
-                var character = await _characterPortal.FetchAsync(characterId);
-                if (!RoundPhaseCosts.CanAfford(character.ActionPoints.Available, character.Fatigue.Value, units, costType))
+                try
+                {
+                    var character = await _characterPortal.FetchAsync(characterId);
+                    if (!RoundPhaseCosts.CanAfford(character.ActionPoints.Available, character.Fatigue.Value, units, costType))
+                    {
+                        _tracker.Unschedule(tableId, round, phase, characterId);
+                        messages.Add($"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there");
+                        continue;
+                    }
+                    RoundPhaseCosts.Charge(character, units, costType);
+                    await _characterPortal.UpdateAsync(character);
+                    charged.Add(characterId);
+                }
+                catch (Exception ex)
                 {
                     _tracker.Unschedule(tableId, round, phase, characterId);
-                    Log(tableId, $"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there", source);
-                    continue;
+                    messages.Add($"Error: couldn't charge {names.Describe(characterId)}: {ex.Message}");
                 }
-                RoundPhaseCosts.Charge(character, units, costType);
-                await _characterPortal.UpdateAsync(character);
-                charged.Add(characterId);
             }
-            catch (Exception ex)
-            {
-                _tracker.Unschedule(tableId, round, phase, characterId);
-                Log(tableId, $"Error: couldn't charge {names.Describe(characterId)}: {ex.Message}", source);
-            }
-        }
+        });
+        foreach (var message in messages)
+            Log(tableId, message, source);
         return charged;
     }
 

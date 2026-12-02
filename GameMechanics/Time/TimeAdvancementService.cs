@@ -77,6 +77,7 @@ public class TimeAdvancementService
     private readonly ITimeEventPublisher _timeEventPublisher;
     private readonly ICharacterItemDal _itemDal;
     private readonly IItemTemplateDal _templateDal;
+    private readonly IUnitOfWork _unitOfWork;
 
     public TimeAdvancementService(
         ITableDal tableDal,
@@ -84,8 +85,10 @@ public class TimeAdvancementService
         IChildDataPortal<EffectRecord> effectPortal,
         ITimeEventPublisher timeEventPublisher,
         ICharacterItemDal itemDal,
-        IItemTemplateDal templateDal)
+        IItemTemplateDal templateDal,
+        IUnitOfWork unitOfWork)
     {
+        _unitOfWork = unitOfWork;
         _tableDal = tableDal;
         _characterPortal = characterPortal;
         _effectPortal = effectPortal;
@@ -116,45 +119,51 @@ public class TimeAdvancementService
 
         try
         {
-            // Load all characters at the table
-            var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
-
-            // Pre-load all characters so we can access them for linked effect removal
-            var loadedCharacters = new Dictionary<int, CharacterEdit>();
-            foreach (var tc in tableCharacters)
+            // Load, process and save in one transaction: nobody else's save can land between
+            // this load and save (so it can't be refused as stale or be overwritten), and the
+            // characters are saved all or nothing
+            await RunBatchAsync(async () =>
             {
-                try
-                {
-                    var character = await _characterPortal.FetchAsync(tc.CharacterId);
-                    loadedCharacters[tc.CharacterId] = character;
-                }
-                catch (Exception ex)
-                {
-                    result.FailedCharacterIds.Add(tc.CharacterId);
-                    result.Errors.Add($"Character {tc.CharacterId} load failed: {ex.Message}");
-                }
-            }
+                // Load all characters at the table
+                var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
 
-            await ProcessThenSaveAsync(loadedCharacters, result, async character =>
-            {
-                SyncGameTime(character, currentTableTimeSeconds);
-
-                // Process end-of-round for each round
-                for (int i = 0; i < roundCount; i++)
+                // Pre-load all characters so we can access them for linked effect removal
+                var loadedCharacters = new Dictionary<int, CharacterEdit>();
+                foreach (var tc in tableCharacters)
                 {
-                    character.EndOfRound(_effectPortal);
-
-                    // Process any concentration result (deferred actions like ammo reload)
-                    // Pass loadedCharacters so linked effects can be removed from other characters
-                    if (character.LastConcentrationResult != null)
+                    try
                     {
-                        var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
-                        if (!string.IsNullOrEmpty(concentrationMessage))
-                        {
-                            result.Messages.Add(concentrationMessage);
-                        }
+                        var character = await _characterPortal.FetchAsync(tc.CharacterId);
+                        loadedCharacters[tc.CharacterId] = character;
+                    }
+                    catch (Exception ex)
+                    {
+                        result.FailedCharacterIds.Add(tc.CharacterId);
+                        result.Errors.Add($"Character {tc.CharacterId} load failed: {ex.Message}");
                     }
                 }
+
+                await ProcessThenSaveAsync(loadedCharacters, result, async character =>
+                {
+                    SyncGameTime(character, currentTableTimeSeconds);
+
+                    // Process end-of-round for each round
+                    for (int i = 0; i < roundCount; i++)
+                    {
+                        character.EndOfRound(_effectPortal);
+
+                        // Process any concentration result (deferred actions like ammo reload)
+                        // Pass loadedCharacters so linked effects can be removed from other characters
+                        if (character.LastConcentrationResult != null)
+                        {
+                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                            if (!string.IsNullOrEmpty(concentrationMessage))
+                            {
+                                result.Messages.Add(concentrationMessage);
+                            }
+                        }
+                    }
+                });
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -194,42 +203,48 @@ public class TimeAdvancementService
 
         try
         {
-            // Load all characters at the table
-            var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
-
-            // Pre-load all characters so we can access them for linked effect removal
-            var loadedCharacters = new Dictionary<int, CharacterEdit>();
-            foreach (var tc in tableCharacters)
+            // Load, process and save in one transaction: nobody else's save can land between
+            // this load and save (so it can't be refused as stale or be overwritten), and the
+            // characters are saved all or nothing
+            await RunBatchAsync(async () =>
             {
-                try
-                {
-                    var character = await _characterPortal.FetchAsync(tc.CharacterId);
-                    loadedCharacters[tc.CharacterId] = character;
-                }
-                catch (Exception ex)
-                {
-                    result.FailedCharacterIds.Add(tc.CharacterId);
-                    result.Errors.Add($"Character {tc.CharacterId} load failed: {ex.Message}");
-                }
-            }
+                // Load all characters at the table
+                var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
 
-            await ProcessThenSaveAsync(loadedCharacters, result, async character =>
-            {
-                SyncGameTime(character, currentTableTimeSeconds);
-
-                // Process the time skip
-                character.ProcessTimeSkip(skipUnit, count, _effectPortal);
-
-                // Process any concentration result (deferred actions like ammo reload)
-                // Pass loadedCharacters so linked effects can be removed from other characters
-                if (character.LastConcentrationResult != null)
+                // Pre-load all characters so we can access them for linked effect removal
+                var loadedCharacters = new Dictionary<int, CharacterEdit>();
+                foreach (var tc in tableCharacters)
                 {
-                    var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
-                    if (!string.IsNullOrEmpty(concentrationMessage))
+                    try
                     {
-                        result.Messages.Add(concentrationMessage);
+                        var character = await _characterPortal.FetchAsync(tc.CharacterId);
+                        loadedCharacters[tc.CharacterId] = character;
+                    }
+                    catch (Exception ex)
+                    {
+                        result.FailedCharacterIds.Add(tc.CharacterId);
+                        result.Errors.Add($"Character {tc.CharacterId} load failed: {ex.Message}");
                     }
                 }
+
+                await ProcessThenSaveAsync(loadedCharacters, result, async character =>
+                {
+                    SyncGameTime(character, currentTableTimeSeconds);
+
+                    // Process the time skip
+                    character.ProcessTimeSkip(skipUnit, count, _effectPortal);
+
+                    // Process any concentration result (deferred actions like ammo reload)
+                    // Pass loadedCharacters so linked effects can be removed from other characters
+                    if (character.LastConcentrationResult != null)
+                    {
+                        var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                        if (!string.IsNullOrEmpty(concentrationMessage))
+                        {
+                            result.Messages.Add(concentrationMessage);
+                        }
+                    }
+                });
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -277,7 +292,7 @@ public class TimeAdvancementService
         {
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
-            return;
+            throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
         }
 
         foreach (var id in loadedCharacters.Keys)
@@ -289,11 +304,30 @@ public class TimeAdvancementService
             }
             catch (Exception ex)
             {
-                result.FailedCharacterIds.Add(id);
+                // The batch's transaction rolls back: the characters saved so far aren't either
+                result.UpdatedCharacterIds.Clear();
+                result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
                 result.Errors.Add($"Character {id} save failed: {ex.Message}");
+                result.Errors.Add("Nothing was saved: advance again.");
+                throw new BatchRolledBackException();
             }
         }
     }
+
+    /// <summary>Runs a batch in one unit of work; a save failure (already reported) rolls it back.</summary>
+    private async Task RunBatchAsync(Func<Task> batch)
+    {
+        try
+        {
+            await _unitOfWork.RunAsync(batch);
+        }
+        catch (BatchRolledBackException)
+        {
+            // The result already says what failed
+        }
+    }
+
+    private sealed class BatchRolledBackException : Exception;
 
     /// <summary>Brings a character's clock up to the table's.</summary>
     private static void SyncGameTime(CharacterEdit character, long currentTableTimeSeconds)
