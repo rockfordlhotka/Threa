@@ -1,0 +1,374 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Agents;
+using GameMechanics.Combat;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
+using GameMechanics.Time;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// NPC agents' actions as GM-approved proposals (design/NPC_AGENT_MCP.md, stage 4): nothing
+/// happens until the GM approves, then the exchange or declaration runs as the GM page runs it.
+/// </summary>
+[TestClass]
+public class NpcAgentActionTests : TestBase
+{
+    private DeterministicDiceRoller _dice = new();
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private sealed record Scenario(Guid TableId, int Brigand, int Guard, NpcAgentActions Actions, NpcProposalQueue Queue,
+        ITargetingInteractionManager Targeting, CombatService Combat);
+
+    /// <summary>
+    /// An active table in combat with a Brigand NPC (Swords, an arming sword in hand) and a Guard
+    /// player character, both with 6 AP and 10 FAT.
+    /// </summary>
+    private async Task<Scenario> SetupAsync()
+    {
+        _dice = new DeterministicDiceRoller();
+        var provider = InitServices();
+        var tableDal = provider.GetRequiredService<ITableDal>();
+        var table = await tableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Ambush", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1, IsInCombat = true,
+            StartTimeSeconds = 1_000_000
+        });
+
+        var sword = await provider.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Arming sword", ItemType = ItemType.Weapon, WeaponType = WeaponType.Sword,
+            EquipmentSlot = EquipmentSlot.MainHand, RelatedSkill = "Swords", DamageClass = 1,
+            DamageType = "Cutting", SVModifier = 2, IsActive = true
+        });
+
+        var characters = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var brigand = characters.Create(42);
+        brigand.Name = "Brigand";
+        brigand.IsNpc = true;
+        await brigand.Skills.AddSkillAsync("Swords",
+            provider.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            provider.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        brigand = await brigand.SaveAsync();
+        var guard = characters.Create(42);
+        guard.Name = "Guard";
+        guard = await guard.SaveAsync();
+
+        var characterDal = provider.GetRequiredService<ICharacterDal>();
+        foreach (var id in new[] { brigand.Id, guard.Id })
+        {
+            // Max AP comes from total skill levels; set the pools on the saved rows
+            var dto = await characterDal.GetCharacterAsync(id);
+            dto.Skills[0].Level += 200;
+            dto.ActionPointMax = 10;
+            dto.ActionPointAvailable = 6;
+            dto.FatValue = 10;
+            await characterDal.SaveCharacterAsync(dto);
+            await tableDal.AddCharacterToTableAsync(new TableCharacter
+            {
+                TableId = table.Id, CharacterId = id, PlayerId = 42, JoinedAt = DateTime.UtcNow
+            });
+        }
+
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var swordItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = sword.Id, OwnerCharacterId = brigand.Id, StackSize = 1
+        });
+        await itemDal.EquipItemAsync(swordItem.Id, [EquipmentSlot.MainHand]);
+
+        var actions = provider.GetRequiredService<NpcAgentActions>();
+        actions.PollInterval = TimeSpan.FromMilliseconds(10);
+        return new Scenario(table.Id, brigand.Id, guard.Id, actions, provider.GetRequiredService<NpcProposalQueue>(),
+            provider.GetRequiredService<ITargetingInteractionManager>(), provider.GetRequiredService<CombatService>());
+    }
+
+    private Task<CharacterEdit> FetchAsync(int id) =>
+        Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(id);
+
+    private static async Task<NpcProposal> WaitForProposalAsync(Scenario s)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            if (s.Queue.GetPending(s.TableId).FirstOrDefault() is { } p)
+                return p;
+            await Task.Delay(10);
+        }
+        throw new AssertFailedException("No proposal reached the GM.");
+    }
+
+    private static async Task<TargetingInteraction> WaitForAttackAsync(Scenario s, int attackerId)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            if (s.Targeting.GetActiveInteractionForAttacker(attackerId) is { AttackerConfirmed: true } interaction)
+                return interaction;
+            await Task.Delay(10);
+        }
+        throw new AssertFailedException("The attack never started.");
+    }
+
+    #region Attack
+
+    [TestMethod]
+    public async Task Attack_GmApproves_PlayerDefends_ResolvesAndCharges()
+    {
+        var s = await SetupAsync();
+        var noPhysicality = new AttackChoices { UsePhysicality = false };
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Arming sword", noPhysicality);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "Brigand attacks Guard with Arming sword");
+        Assert.IsNull(s.Targeting.GetActiveInteractionForAttacker(s.Brigand), "Nothing happens before the GM approves");
+
+        Assert.IsTrue(s.Queue.Approve(proposal.Id));
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+
+        // The player defends passively: script an SV 2 hit, location 10, damage roll 6
+        var guard = await FetchAsync(s.Guard);
+        var defenseOptions = await DefenseOptions.ForCharacterAsync(guard,
+            Services!.GetRequiredService<ICharacterItemDal>(), Services!.GetRequiredService<ISkillDal>());
+        int passiveTV = defenseOptions.DodgeAS - 1;
+        _dice.Queue4dFPlusResults(2 + passiveTV - interaction.AttackerData.SkillAS).QueueDiceRolls(10, 6);
+        var defense = defenseOptions.Build(new DefenseChoices { DefenseType = DefenseType.Passive });
+        await s.Combat.AttachDefenderEquipmentAsync(guard, defense);
+        await s.Targeting.UpdateDefenderDataAsync(interaction.InteractionId, defense, isConfirmed: true);
+
+        var result = await attack;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsTrue(result.Exchange!.IsHit);
+        Assert.AreEqual(2, result.Exchange.SuccessValue);
+        Assert.AreEqual("Arming sword", result.Exchange.Weapon);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "Attack: 1 AP + 1 FAT, saved");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Attack_GmRejects_NothingHappens()
+    {
+        var s = await SetupAsync();
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Reject(proposal.Id));
+        var result = await attack;
+
+        Assert.AreEqual("Rejected", result.Outcome);
+        Assert.IsNull(s.Targeting.GetActiveInteractionForAttacker(s.Brigand));
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task Attack_AgentCancelsWhileWaitingForGm_ProposalWithdrawn()
+    {
+        var s = await SetupAsync();
+        using var cts = new CancellationTokenSource();
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, cts.Token);
+        var proposal = await WaitForProposalAsync(s);
+        cts.Cancel();
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => attack);
+        Assert.AreEqual(ProposalStatus.Withdrawn, proposal.Status);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+        Assert.IsFalse(s.Queue.Approve(proposal.Id), "A withdrawn proposal can't be approved");
+    }
+
+    [TestMethod]
+    public async Task Attack_AgentCancelsAfterApproval_ExchangeCancelledAndRefunded()
+    {
+        var s = await SetupAsync();
+        using var cts = new CancellationTokenSource();
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, cts.Token);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+        cts.Cancel();
+
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => attack);
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Refunded");
+        Assert.AreEqual(10, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Attack_UnknownWeapon_RefusedWithTheWeaponList()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Halberd", null));
+
+        StringAssert.Contains(ex.Message, "Arming sword");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "The GM never sees it");
+    }
+
+    [TestMethod]
+    public async Task Attack_ByAPlayerCharacter_Refused()
+    {
+        var s = await SetupAsync();
+
+        await Assert.ThrowsExactlyAsync<AgentAccessException>(
+            () => s.Actions.AttackAsync(s.TableId, s.Guard, s.Brigand, null, null));
+    }
+
+    [TestMethod]
+    public async Task Attack_SecondWhileFirstPending_Refused()
+    {
+        var s = await SetupAsync();
+        var first = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        var proposal = await WaitForProposalAsync(s);
+
+        await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null));
+
+        s.Queue.Reject(proposal.Id);
+        await first;
+    }
+
+    [TestMethod]
+    public async Task GetWeaponNames_ListsMeleeWeapons()
+    {
+        var s = await SetupAsync();
+
+        var names = await s.Actions.GetWeaponNamesAsync(s.TableId, s.Brigand);
+
+        Assert.AreEqual("Arming sword", names[0]);
+    }
+
+    #endregion
+
+    #region Defend
+
+    [TestMethod]
+    public async Task Defend_GmApproves_DodgeResolvesAndChargesTheNpc()
+    {
+        var s = await SetupAsync();
+
+        // The player attacks the Brigand unarmed and locks in
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attack = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand", attack);
+        await s.Targeting.ConfirmAttackerAsync(interaction.InteractionId);
+
+        var defenses = await s.Actions.GetDefensesAsync(s.TableId, interaction.InteractionId);
+        CollectionAssert.Contains(defenses.ToList(), DefenseType.Dodge);
+
+        // A clear miss: attack roll -4, dodge roll +4
+        _dice.Queue4dFPlusResults(-4, 4);
+        var defend = s.Actions.DefendAsync(s.TableId, interaction.InteractionId, new DefenseChoices { DefenseType = DefenseType.Dodge });
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "Brigand defends against Guard's");
+        Assert.IsFalse(interaction.DefenderConfirmed);
+
+        s.Queue.Approve(proposal.Id);
+        var result = await defend;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsFalse(result.Exchange!.IsHit);
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "Dodge: 1 AP + 1 FAT");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Defend_UnknownAttack_Refused()
+    {
+        var s = await SetupAsync();
+
+        await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.DefendAsync(s.TableId, Guid.NewGuid(), new DefenseChoices()));
+    }
+
+    #endregion
+
+    #region Declarations
+
+    [TestMethod]
+    public async Task BuyBack_GmApproves_Declared()
+    {
+        var s = await SetupAsync();
+        var phases = Services!.GetRequiredService<RoundPhaseService>();
+        await phases.CallForBuyBacksAsync(s.TableId);
+
+        var declare = s.Actions.BuyBackAsync(s.TableId, s.Brigand, 2, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "buys back 2 phases, acting at P−2");
+        s.Queue.Approve(proposal.Id);
+        var result = await declare;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var state = await phases.GetAsync(s.TableId);
+        CollectionAssert.Contains(state!.DeclaredCharacterIds.ToList(), s.Brigand);
+    }
+
+    [TestMethod]
+    public async Task BuyBack_NotCalled_Refused()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.BuyBackAsync(s.TableId, s.Brigand, 1, ActionCostType.OneAPOneFat));
+        StringAssert.Contains(ex.Message, "aren't being called");
+    }
+
+    [TestMethod]
+    public async Task BuyBack_CallClosedBeforeApproval_Failed()
+    {
+        var s = await SetupAsync();
+        var phases = Services!.GetRequiredService<RoundPhaseService>();
+        await phases.CallForBuyBacksAsync(s.TableId);
+
+        var declare = s.Actions.BuyBackAsync(s.TableId, s.Brigand, 1, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        await phases.CloseBuyBacksAsync(s.TableId);
+        s.Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Failed", (await declare).Outcome);
+    }
+
+    [TestMethod]
+    public async Task BuyForward_HeldAction_Declared()
+    {
+        var s = await SetupAsync();
+        var phases = Services!.GetRequiredService<RoundPhaseService>();
+        await phases.CallForBuyBacksAsync(s.TableId);
+        await phases.CloseBuyBacksAsync(s.TableId);
+        await phases.PlayNextPhaseAsync(s.TableId);
+        await phases.CallForBuyForwardsAsync(s.TableId);
+
+        var declare = s.Actions.BuyForwardAsync(s.TableId, s.Brigand, PhaseSlotKind.Held, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "acts in P+1 with its held regular action");
+        s.Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Done", (await declare).Outcome);
+    }
+
+    #endregion
+}

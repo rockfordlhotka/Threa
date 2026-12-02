@@ -64,7 +64,7 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Lists attacks (and medical actions) on your table's NPCs that haven't resolved yet, " +
                  "oldest first, with who is attacking, which NPC, the weapon and how far the exchange " +
-                 "has got. Defending is not available yet.")]
+                 "has got. Answer one with defend.")]
     public async Task<PendingAttacks> GetPendingAttacksAsync() => new(await view.GetPendingAttacksAsync(TableId));
 
     /// <summary>Structured output must be an object, so the list is wrapped.</summary>

@@ -13,6 +13,7 @@ using Threa.Components;
 using Threa.Dal;
 using Threa.Services;
 using Threa.Client.Services;
+using ModelContextProtocol.Extensions.Tasks;
 using Threa.Mcp;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -69,11 +70,19 @@ builder.Services
         options.ServerInstructions =
             "Threa is a tabletop RPG assistant. Your agent key belongs to one game table, and you run " +
             "that table's NPCs for its game master. Start with get_table_state, then get_npc for the " +
-            "NPCs you control. The tools are read-only for now; acting for NPCs (with the GM's " +
-            "approval) comes later.";
+            "NPCs you control. Everything an NPC does is a proposal the GM approves or rejects: attack, " +
+            "defend (attacks on NPCs are in get_pending_attacks), and during the round timeline's calls " +
+            "buy_back_time and act_in_next_phase. Those tools wait for the GM, so call them as tasks if " +
+            "you can. get_proposals lists what is still waiting.";
     })
     .WithHttpTransport(o => o.Stateless = true)
-    .WithTools<NpcAgentTools>();
+    // The action tools wait for the GM, so they run as tasks when the client opts in. One
+    // process with an in-memory store: a restart loses in-flight tasks (and the GM's queue).
+    .WithTasks(new InMemoryMcpTaskStore { DefaultTimeToLive = TimeSpan.FromHours(2) },
+        t => t.ExecutionModeSelector = NpcAgentCallMode.Select)
+    .WithRequestFilters(f => f.AddCallToolFilter(NpcAgentCallMode.DetachTasks))
+    .WithTools<NpcAgentTools>()
+    .WithTools<NpcAgentActionTools>();
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

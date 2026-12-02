@@ -70,6 +70,9 @@ public static class ServiceCollectionExtensions
         // AI agents running a table's NPCs over MCP: the table's agent key and what the agent can read
         services.AddScoped<Agents.TableAgentKeyService>();
         services.AddScoped<Agents.NpcAgentView>();
+        // NPC agents' proposed actions wait in memory for the GM's approval
+        services.AddSingleton<Agents.NpcProposalQueue>();
+        services.AddScoped<Agents.NpcAgentActions>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace GameMechanics.Agents;
+
+/// <summary>What an NPC agent proposes.</summary>
+public enum ProposalKind
+{
+    Attack,
+    Defend,
+    BuyBack,
+    BuyForward
+}
+
+/// <summary>Where a proposal stands.</summary>
+public enum ProposalStatus
+{
+    /// <summary>Waiting for the GM.</summary>
+    Pending,
+    Approved,
+    Rejected,
+    /// <summary>The agent stopped waiting (its call or task was cancelled, or it timed out).</summary>
+    Withdrawn
+}
+
+/// <summary>
+/// An action an NPC agent wants to take, waiting for the GM. <see cref="Summary"/> is what the
+/// GM reads; it's for the GM only (it can reveal what the NPC is about to do).
+/// </summary>
+public sealed class NpcProposal
+{
+    public Guid Id { get; } = Guid.NewGuid();
+    public required Guid TableId { get; init; }
+    public required int NpcId { get; init; }
+    public required string NpcName { get; init; }
+    public required ProposalKind Kind { get; init; }
+    public required string Summary { get; init; }
+
+    /// <summary>For a defense, the exchange it answers; for an attack, the target.</summary>
+    public Guid? InteractionId { get; init; }
+    public int? TargetId { get; init; }
+
+    public DateTime CreatedAt { get; } = DateTime.UtcNow;
+    public ProposalStatus Status { get; internal set; } = ProposalStatus.Pending;
+
+    internal TaskCompletionSource<ProposalStatus> Decision { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+/// <summary>
+/// The NPC actions agents have proposed, per table, waiting for the GM to approve or reject
+/// them (design/NPC_AGENT_MCP.md, stage 4). In memory (a singleton): a server restart drops
+/// pending proposals, and the agent's waiting call or task ends with it.
+/// </summary>
+public class NpcProposalQueue
+{
+    private readonly object _lock = new();
+    private readonly Dictionary<Guid, NpcProposal> _pending = [];
+
+    /// <summary>Raised (outside the lock) with the table id whenever a table's queue changes.</summary>
+    public event Action<Guid>? Changed;
+
+    /// <summary>Adds a proposal for the GM. Refused (returns an error) when the same NPC
+    /// already has a proposal of this kind waiting for the same thing.</summary>
+    public (NpcProposal? Proposal, string? Error) Submit(NpcProposal proposal)
+    {
+        lock (_lock)
+        {
+            var duplicate = _pending.Values.FirstOrDefault(p =>
+                p.TableId == proposal.TableId && p.NpcId == proposal.NpcId && p.Kind == proposal.Kind &&
+                (proposal.Kind != ProposalKind.Defend || p.InteractionId == proposal.InteractionId));
+            if (duplicate != null)
+                return (null, $"{proposal.NpcName} already has a {Describe(proposal.Kind)} waiting for the GM.");
+            _pending[proposal.Id] = proposal;
+        }
+        Changed?.Invoke(proposal.TableId);
+        return (proposal, null);
+    }
+
+    /// <summary>The table's proposals waiting for the GM, oldest first.</summary>
+    public IReadOnlyList<NpcProposal> GetPending(Guid tableId)
+    {
+        lock (_lock)
+            return _pending.Values.Where(p => p.TableId == tableId).OrderBy(p => p.CreatedAt).ToList();
+    }
+
+    public NpcProposal? Get(Guid proposalId)
+    {
+        lock (_lock)
+            return _pending.GetValueOrDefault(proposalId);
+    }
+
+    /// <summary>GM: approves a pending proposal. False if it's no longer pending.</summary>
+    public bool Approve(Guid proposalId) => Decide(proposalId, ProposalStatus.Approved);
+
+    /// <summary>GM: rejects a pending proposal. False if it's no longer pending.</summary>
+    public bool Reject(Guid proposalId) => Decide(proposalId, ProposalStatus.Rejected);
+
+    /// <summary>The agent stops waiting. False if the GM already decided.</summary>
+    public bool Withdraw(Guid proposalId) => Decide(proposalId, ProposalStatus.Withdrawn);
+
+    /// <summary>
+    /// Waits for the GM's decision. Cancelling <paramref name="cancellationToken"/>, or waiting
+    /// longer than <paramref name="timeout"/>, withdraws the proposal; a decision the GM made
+    /// first still stands.
+    /// </summary>
+    public async Task<ProposalStatus> WaitForDecisionAsync(NpcProposal proposal, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        using (cts.Token.Register(() => Withdraw(proposal.Id)))
+            return await proposal.Decision.Task.ConfigureAwait(false);
+    }
+
+    private bool Decide(Guid proposalId, ProposalStatus status)
+    {
+        NpcProposal? proposal;
+        lock (_lock)
+        {
+            if (!_pending.Remove(proposalId, out proposal))
+                return false;
+            proposal.Status = status;
+        }
+        proposal.Decision.TrySetResult(status);
+        Changed?.Invoke(proposal.TableId);
+        return true;
+    }
+
+    internal static string Describe(ProposalKind kind) => kind switch
+    {
+        ProposalKind.Attack => "attack",
+        ProposalKind.Defend => "defense",
+        ProposalKind.BuyBack => "buy-back declaration",
+        _ => "buy-forward declaration"
+    };
+}

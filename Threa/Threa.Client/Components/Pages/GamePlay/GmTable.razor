@@ -487,6 +487,9 @@ else
 
         <!-- Right Panel: Time Controls & Activity -->
         <div class="col-md-6">
+            @* NPC agents' proposals waiting for the GM *@
+            <NpcProposalsPanel TableId="TableId" />
+
             @* Incoming Player Attacks on NPCs *@
             @if (pendingNpcTargetingRequests.Any())
             {

@@ -1,0 +1,65 @@
+@* NPC agents' proposed actions, waiting for the GM (design/NPC_AGENT_MCP.md, stage 4).
+   GM only: a proposal can reveal what an NPC is about to do. *@
+@using GameMechanics.Agents
+@implements IDisposable
+@inject NpcProposalQueue Queue
+
+@if (pending.Count > 0)
+{
+    <div class="card mb-3 border-warning">
+        <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-robot me-1"></i>NPC Agent Proposals</strong>
+            <span class="badge bg-dark">@pending.Count</span>
+        </div>
+        <div class="card-body py-2">
+            @foreach (var p in pending)
+            {
+                <div class="d-flex justify-content-between align-items-center gap-2 mb-2 p-2 rounded npc-proposal"
+                     style="background: var(--color-bg-tertiary);">
+                    <div class="small">
+                        <span class="badge bg-secondary me-1">@KindLabel(p.Kind)</span>
+                        @p.Summary
+                    </div>
+                    <div class="d-flex gap-1 flex-shrink-0">
+                        <button class="btn btn-sm btn-success" title="Approve" @onclick="() => Queue.Approve(p.Id)">
+                            <i class="bi bi-check-lg"></i> Approve
+                        </button>
+                        <button class="btn btn-sm btn-outline-danger" title="Reject" @onclick="() => Queue.Reject(p.Id)">
+                            <i class="bi bi-x-lg"></i> Reject
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    private IReadOnlyList<NpcProposal> pending = [];
+
+    protected override void OnInitialized() => Queue.Changed += OnQueueChanged;
+
+    protected override void OnParametersSet() => pending = Queue.GetPending(TableId);
+
+    public void Dispose() => Queue.Changed -= OnQueueChanged;
+
+    private void OnQueueChanged(Guid tableId)
+    {
+        if (tableId != TableId) return;
+        _ = InvokeAsync(() =>
+        {
+            pending = Queue.GetPending(TableId);
+            StateHasChanged();
+        });
+    }
+
+    private static string KindLabel(ProposalKind kind) => kind switch
+    {
+        ProposalKind.Attack => "Attack",
+        ProposalKind.Defend => "Defend",
+        ProposalKind.BuyBack => "Buy-back",
+        _ => "Buy-forward"
+    };
+}
