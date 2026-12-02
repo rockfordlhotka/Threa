@@ -557,13 +557,15 @@ public class DeleteCommand : AsyncCommand<EmailSettings>
             return 0;
         }
 
-        // The player and all their characters, all or nothing
-        var characters = await _characterDal.GetCharactersAsync(player.Id);
-        await _unitOfWork.RunAsync(async () =>
+        // The player and all their characters, all or nothing (read inside the unit, which holds
+        // the write lock, so a character created meanwhile can't be left behind)
+        var characters = await _unitOfWork.RunAsync(async () =>
         {
-            foreach (var character in characters)
+            var owned = await _characterDal.GetCharactersAsync(player.Id);
+            foreach (var character in owned)
                 await _characterDal.DeleteCharacterAsync(character.Id);
             await _playerDal.DeletePlayerAsync(player.Id);
+            return owned;
         });
         foreach (var character in characters)
             AnsiConsole.MarkupLine($"[grey]Deleted character:[/] {Markup.Escape(character.Name)}");

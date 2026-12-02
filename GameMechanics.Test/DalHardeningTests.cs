@@ -66,7 +66,7 @@ public class DalHardeningTests : TestBase
         {
             Assert.AreEqual(1, await CountAsync($"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'"), table);
         }
-        Assert.AreEqual(3, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
+        Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
         Assert.IsGreaterThan(0, await CountAsync("SELECT COUNT(*) FROM EffectTemplates"));
     }
 
@@ -74,50 +74,59 @@ public class DalHardeningTests : TestBase
     public async Task EnsureSchema_VersionOneDatabase_AddsMissingTablesKeepsReferenceEditsAndRemovesOrphans()
     {
         // A database from before the initializer: version 1 (TableDal's migration), no ItemEffects
-        // table, a GM who deleted every species but Human, and an item whose character is gone
+        // table, a GM who deleted every species but Human, an item whose character is gone and
+        // one left inside a deleted container
         var dbPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"test_{nameof(DalHardeningTests)}_legacy_{Guid.NewGuid():N}.db");
-        using (var legacy = new SqliteConnection($"Data Source={dbPath}"))
+        try
         {
-            legacy.Open();
-            using var setup = legacy.CreateCommand();
-            setup.CommandText = @"
-                CREATE TABLE SchemaVersion (Version INTEGER NOT NULL PRIMARY KEY, AppliedAt TEXT NOT NULL);
-                INSERT INTO SchemaVersion VALUES (1, '2026-02-15T05:03:29Z');
-                CREATE TABLE GameTables (Id TEXT NOT NULL PRIMARY KEY, GameMasterId INTEGER NOT NULL, Json TEXT);
-                CREATE TABLE TableCharacters (TableId TEXT NOT NULL, CharacterId INTEGER NOT NULL, Json TEXT, PlayerId INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (TableId, CharacterId));
-                CREATE TABLE TableNpcs (Id TEXT NOT NULL PRIMARY KEY, TableId TEXT NOT NULL, Json TEXT);
-                CREATE TABLE Characters (Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, PlayerId INTEGER NOT NULL, Json TEXT);
-                INSERT INTO Characters (Id, PlayerId, Json) VALUES (1, 1, '{}');
-                CREATE TABLE CharacterItems (Id TEXT NOT NULL PRIMARY KEY, OwnerCharacterId INTEGER NOT NULL, Json TEXT NOT NULL);
-                INSERT INTO CharacterItems VALUES ('a', 1, '{}'), ('orphan', 2, '{}');
-                CREATE TABLE Species (Id TEXT NOT NULL PRIMARY KEY, Name TEXT NOT NULL, Json TEXT NOT NULL);
-                INSERT INTO Species VALUES ('Human', 'Human', '{""Id"":""Human"",""Name"":""Human""}');";
-            setup.ExecuteNonQuery();
+            using (var legacy = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                legacy.Open();
+                using var setup = legacy.CreateCommand();
+                setup.CommandText = @"
+                    CREATE TABLE SchemaVersion (Version INTEGER NOT NULL PRIMARY KEY, AppliedAt TEXT NOT NULL);
+                    INSERT INTO SchemaVersion VALUES (1, '2026-02-15T05:03:29Z');
+                    CREATE TABLE GameTables (Id TEXT NOT NULL PRIMARY KEY, GameMasterId INTEGER NOT NULL, Json TEXT);
+                    CREATE TABLE TableCharacters (TableId TEXT NOT NULL, CharacterId INTEGER NOT NULL, Json TEXT, PlayerId INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (TableId, CharacterId));
+                    CREATE TABLE TableNpcs (Id TEXT NOT NULL PRIMARY KEY, TableId TEXT NOT NULL, Json TEXT);
+                    CREATE TABLE Characters (Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, PlayerId INTEGER NOT NULL, Json TEXT);
+                    INSERT INTO Characters (Id, PlayerId, Json) VALUES (1, 1, '{}');
+                    CREATE TABLE CharacterItems (Id TEXT NOT NULL PRIMARY KEY, OwnerCharacterId INTEGER NOT NULL, Json TEXT NOT NULL);
+                    INSERT INTO CharacterItems VALUES ('a', 1, '{}'), ('orphan', 2, '{}'),
+                        ('stranded', 1, '{""ContainerItemId"":""gone""}');
+                    CREATE TABLE Species (Id TEXT NOT NULL PRIMARY KEY, Name TEXT NOT NULL, Json TEXT NOT NULL);
+                    INSERT INTO Species VALUES ('Human', 'Human', '{""Id"":""Human"",""Name"":""Human""}');";
+                setup.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+            var services = new ServiceCollection();
+            services.AddTestSqlite(dbPath);
+            await using var provider = services.BuildServiceProvider();
+            var db = provider.GetRequiredService<SqliteDatabase>();
+
+            db.EnsureSchema();
+
+            using var connection = db.Open();
+            long Count(string sql)
+            {
+                using var command = connection.CreateCommand(sql);
+                return Convert.ToInt64(command.ExecuteScalar());
+            }
+            Assert.AreEqual(SqliteDatabase.SchemaVersion, Count("SELECT MAX(Version) FROM SchemaVersion"));
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ItemEffects'"));
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM Species"), "the GM's deleted species stay deleted");
+            Assert.IsGreaterThan(0, Count("SELECT COUNT(*) FROM MagicSchools"), "a new table starts with the defaults");
+            Assert.AreEqual(2, Count("SELECT COUNT(*) FROM CharacterItems"));
+            Assert.AreEqual(0, Count("SELECT COUNT(*) FROM CharacterItems WHERE Id = 'orphan'"));
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM CharacterItems WHERE Id = 'stranded' AND json_extract(Json, '$.ContainerItemId') IS NULL"),
+                "an item inside a deleted container goes back to the inventory");
         }
-        SqliteConnection.ClearAllPools();
-        var services = new ServiceCollection();
-        services.AddTestSqlite(dbPath);
-        await using var provider = services.BuildServiceProvider();
-        var db = provider.GetRequiredService<SqliteDatabase>();
-
-        db.EnsureSchema();
-
-        using var connection = db.Open();
-        long Count(string sql)
+        finally
         {
-            using var command = connection.CreateCommand(sql);
-            return Convert.ToInt64(command.ExecuteScalar());
+            SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                try { System.IO.File.Delete(dbPath + suffix); } catch { }
         }
-        Assert.AreEqual(3, Count("SELECT MAX(Version) FROM SchemaVersion"));
-        Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ItemEffects'"));
-        Assert.AreEqual(1, Count("SELECT COUNT(*) FROM Species"), "the GM's deleted species stay deleted");
-        Assert.IsGreaterThan(0, Count("SELECT COUNT(*) FROM MagicSchools"), "a new table starts with the defaults");
-        Assert.AreEqual(1, Count("SELECT COUNT(*) FROM CharacterItems"));
-        Assert.AreEqual(0, Count("SELECT COUNT(*) FROM CharacterItems WHERE Id = 'orphan'"));
-        connection.Dispose();
-        SqliteConnection.ClearAllPools();
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-            try { System.IO.File.Delete(dbPath + suffix); } catch { }
     }
 
     // ---- Units of work ----
@@ -156,6 +165,60 @@ public class DalHardeningTests : TestBase
 
         Assert.AreEqual(2, count);
         Assert.HasCount(2, await characterDal.GetAllCharactersAsync());
+    }
+
+    [TestMethod]
+    public async Task Open_InsideUnitWhileAnotherFlowUsesItsConnection_Throws()
+    {
+        InitServices(seedData: false);
+        var unitOfWork = Services!.GetRequiredService<IUnitOfWork>();
+
+        await unitOfWork.RunAsync(async () =>
+        {
+            var inUse = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+            // Background work started inside the unit, holding the unit's connection
+            var background = Task.Run(async () =>
+            {
+                using var session = Db.Open();
+                inUse.SetResult();
+                await release.Task;
+            });
+            await inUse.Task;
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => Db.Open());
+
+            release.SetResult();
+            await background;
+            // Once the other call is done, the unit's connection is free again
+            using var after = Db.Open();
+        });
+    }
+
+    [TestMethod]
+    public async Task ApplyEffectAsync_ReplaceFailsPartWay_KeepsTheEffectItWasReplacing()
+    {
+        InitServices(seedData: false);
+        var definition = await Services!.GetRequiredService<IEffectDefinitionDal>().SaveDefinitionAsync(new EffectDefinition
+        {
+            Name = "Dazed",
+            IsStackable = false,
+            StackBehavior = StackBehavior.Replace
+        });
+        var effectDal = Services!.GetRequiredService<ICharacterEffectDal>();
+        var existing = await effectDal.ApplyEffectAsync(new CharacterEffect { CharacterId = 1, EffectDefinitionId = definition.Id });
+        // Another character's effect, whose id the new one reuses so its insert fails after the
+        // replace has removed the existing effect
+        await ExecuteAsync("INSERT INTO CharacterEffects VALUES ('11111111-1111-1111-1111-111111111111', 2, 1, '{}');");
+
+        await Assert.ThrowsExactlyAsync<OperationFailedException>(() => effectDal.ApplyEffectAsync(new CharacterEffect
+        {
+            Id = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            CharacterId = 1,
+            EffectDefinitionId = definition.Id
+        }));
+
+        Assert.IsNotNull(await effectDal.GetEffectAsync(existing.Id), "the replace rolled back");
     }
 
     // ---- Cascading deletes ----
@@ -217,6 +280,24 @@ public class DalHardeningTests : TestBase
 
         Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterItems"));
         Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemEffects"));
+    }
+
+    [TestMethod]
+    public async Task DeleteItemAsync_ContainerHoldsItems_MovesThemToInventory()
+    {
+        InitServices(seedData: false);
+        var (character, _) = await SeedCharacterAtTableAsync();
+        var bagId = Guid.NewGuid();
+        var coinId = Guid.NewGuid();
+        await ExecuteAsync($@"
+            INSERT INTO CharacterItems VALUES ('{bagId}', {character.Id}, '{{""Id"":""{bagId}""}}');
+            INSERT INTO CharacterItems VALUES ('{coinId}', {character.Id}, '{{""Id"":""{coinId}"",""ContainerItemId"":""{bagId}""}}');");
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+
+        await itemDal.DeleteItemAsync(bagId);
+
+        var coin = await itemDal.GetItemAsync(coinId);
+        Assert.IsNull(coin.ContainerItemId);
     }
 
     [TestMethod]

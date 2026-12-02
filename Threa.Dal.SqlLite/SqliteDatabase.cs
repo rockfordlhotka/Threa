@@ -19,8 +19,14 @@ public sealed class SqliteDatabase : IUnitOfWork
 {
     private readonly string _connectionString;
     private readonly AsyncLocal<DbSession?> _ambient = new();
+    // The unit whose connection this flow is already using (set by a DAL call's Open, so the
+    // calls nested in it count as the same caller)
+    private readonly AsyncLocal<DbSession?> _joinedOn = new();
     private readonly object _schemaLock = new();
     private volatile bool _schemaReady;
+
+    /// <summary>The schema version this code brings a database to.</summary>
+    public static int SchemaVersion => SchemaInitializer.CurrentVersion;
 
     /// <param name="dbPath">The database file path (a bare path, not a connection string).</param>
     public SqliteDatabase(string dbPath)
@@ -40,7 +46,16 @@ public sealed class SqliteDatabase : IUnitOfWork
     {
         var ambient = _ambient.Value;
         if (ambient is { IsActive: true })
+        {
+            // A DAL call nested in another one on the same flow (e.g. a lookup while a reader is
+            // open) may share the connection; a call from a task running alongside may not: one
+            // SqliteConnection can't be used from two threads at once
+            if (!ambient.TryEnter(nested: _joinedOn.Value == ambient))
+                throw new InvalidOperationException(
+                    "A DAL call ran concurrently with another one inside a unit of work. Start background work outside the unit.");
+            _joinedOn.Value = ambient;
             return ambient.Join();
+        }
 
         EnsureSchema();
         return new DbSession(OpenConnection(), ownsConnection: true);
@@ -139,6 +154,21 @@ public sealed class DbSession : IDisposable
     /// <summary>True while a unit of work is using this session.</summary>
     internal bool IsActive => !_disposed && _transaction != null;
 
+    // DAL calls currently sharing this unit's connection
+    private int _activeJoins;
+
+    /// <summary>
+    /// Admits a DAL call to the unit's connection: always when it's nested in a call already
+    /// using it on the same flow, otherwise only when no other call is using it.
+    /// </summary>
+    internal bool TryEnter(bool nested)
+    {
+        if (Interlocked.Increment(ref _activeJoins) == 1 || nested)
+            return true;
+        Interlocked.Decrement(ref _activeJoins);
+        return false;
+    }
+
     internal DbSession Join() => new(Connection, ownsConnection: false, owner: this);
 
     /// <summary>Creates a command on this connection, in the unit of work's transaction if any.</summary>
@@ -162,6 +192,8 @@ public sealed class DbSession : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        if (_owner != null)
+            Interlocked.Decrement(ref _owner._activeJoins);
         if (_ownsConnection)
             Connection.Dispose();
     }

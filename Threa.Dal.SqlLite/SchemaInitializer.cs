@@ -274,6 +274,10 @@ internal static class SchemaInitializer
         Execute(connection, transaction, @"
             DELETE FROM CharacterItems WHERE OwnerCharacterId NOT IN (SELECT Id FROM Characters);
             DELETE FROM ItemEffects WHERE ItemId NOT IN (SELECT Id FROM CharacterItems);
+            -- Items left inside a deleted container go back to the owner's inventory
+            UPDATE CharacterItems SET Json = json_set(Json, '$.ContainerItemId', NULL)
+                WHERE json_extract(Json, '$.ContainerItemId') IS NOT NULL
+                  AND json_extract(Json, '$.ContainerItemId') NOT IN (SELECT Id FROM CharacterItems);
             DELETE FROM CharacterEffects WHERE CharacterId NOT IN (SELECT Id FROM Characters);
             DELETE FROM CharacterMana WHERE CharacterId NOT IN (SELECT Id FROM Characters);
             DELETE FROM TableCharacters

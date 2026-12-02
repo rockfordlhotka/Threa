@@ -195,7 +195,8 @@ public class CharacterItemDal : ICharacterItemDal
     {
         try
         {
-            // The item's effects go with it
+            // The item's effects go with it; anything inside it (a container) moves to the
+            // owner's inventory instead of pointing at a container that no longer exists
             await _db.RunAsync(async () =>
             {
                 using var connection = _db.Open();
@@ -207,6 +208,12 @@ public class CharacterItemDal : ICharacterItemDal
                 using var effects = connection.CreateCommand("DELETE FROM ItemEffects WHERE ItemId = @Id");
                 effects.Parameters.AddWithValue("@Id", id.ToString());
                 await effects.ExecuteNonQueryAsync();
+
+                using var contents = connection.CreateCommand(
+                    "UPDATE CharacterItems SET Json = json_set(Json, '$.ContainerItemId', NULL) " +
+                    "WHERE json_extract(Json, '$.ContainerItemId') = @Id");
+                contents.Parameters.AddWithValue("@Id", id.ToString());
+                await contents.ExecuteNonQueryAsync();
             });
         }
         catch (NotFoundException)

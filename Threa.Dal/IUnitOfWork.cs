@@ -10,7 +10,8 @@ namespace Threa.Dal;
 /// </summary>
 /// <remarks>
 /// Don't start background work (fire-and-forget tasks) inside a unit: it would share the
-/// unit's connection.
+/// unit's connection, and a DAL call running concurrently with another one in the unit throws
+/// <see cref="System.InvalidOperationException"/>.
 /// </remarks>
 public interface IUnitOfWork
 {
