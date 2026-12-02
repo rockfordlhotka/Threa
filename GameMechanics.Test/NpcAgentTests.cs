@@ -90,7 +90,13 @@ public class NpcAgentTests : TestBase
 
         var stored = await Services!.GetRequiredService<ITableDal>().GetTableAsync(tableId);
         Assert.IsNotNull(stored.AgentKeyHash);
-        Assert.IsFalse(stored.AgentKeyHash.Contains(key.Split('_')[2]), "The secret must not be stored");
+        // The key is threa_{table id, 32 hex}_{secret}; the secret is base64url, which can itself
+        // contain '_', so it's everything after the table id (not Split('_')[2], which can be a
+        // fragment or empty, and "" is contained in any string)
+        var secret = key[(TableAgentKeyService.KeyPrefix.Length + 32 + 1)..];
+        Assert.AreEqual(43, secret.Length, "32 random bytes in base64url");
+        Assert.IsFalse(stored.AgentKeyHash.Contains(secret), "The secret must not be stored");
+        Assert.IsFalse(stored.AgentKeyHash.Contains(key), "The key must not be stored");
     }
 
     [TestMethod]
