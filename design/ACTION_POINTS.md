@@ -20,6 +20,8 @@ Max AP = TotalSkillLevels / 20 (minimum 1)
 - Experienced character with 47 total skill levels: Max AP = 2 (47/20 = 2.35 → 2)
 - Veteran character with 120 total skill levels: Max AP = 6 (120/20 = 6)
 
+**Max AP limits recovery, not how much AP a character can hold** (see Action Point Recovery).
+
 **Note**: Total Skill Levels is the sum of all individual skill levels the character has, not the count of skills. A character with Swords 3, Dodge 2, and Focus 4 has 9 total skill levels.
 
 ---
@@ -79,7 +81,8 @@ AP Recovery = Current FAT / 4 (minimum 1)
 **Recovery Rules**:
 - Recovery is calculated from **current FAT**, not maximum FAT
 - At least 1 AP is always recovered, even at very low FAT
-- Recovered AP cannot exceed Max AP
+- Recovery can bring Available AP up to Max AP but not past it
+- Max AP is not a cap on Available AP: a character can hold more than Max AP (e.g. AP set by the GM), and recovery never takes any away; AP locked by resting comes back in full
 - Recovery happens automatically at round end
 
 **Examples**:
@@ -106,7 +109,7 @@ AP exists in three states during a round:
 2. Add recovery to Available
 3. Return Locked AP to Available
 4. Reset Spent to 0
-5. Cap Available at Max AP
+5. Recovery stops at Max AP; Available above Max (or locked AP coming back) is kept
 
 ---
 
@@ -152,7 +155,7 @@ Characters can choose to rest instead of taking combat actions:
 - 2 pending FAT healing is queued
 - Remaining 2 AP is locked
 - No other actions possible until next round
-- At round end: recovers normal AP + locked AP returns
+- At round end: locked AP returns in full, and recovery fills up to Max AP (not past it)
 
 ---
 

@@ -165,7 +165,8 @@ else
                     <div class="resource-pool text-center p-2 rounded" style="min-width: 90px; background: var(--color-bg-tertiary);">
                         <small class="d-block" style="font-family: var(--font-display); letter-spacing: 0.1em;">AP</small>
                         <div class="d-flex justify-content-center gap-1 my-1">
-                            @for (int i = 0; i < character.ActionPoints.Max; i++)
+                            @* AP can be above Max (Max limits recovery only): one pip per point, whichever is larger *@
+                            @for (int i = 0; i < Math.Max(character.ActionPoints.Max, character.ActionPoints.Available); i++)
                             {
                                 var isAvailable = i < character.ActionPoints.Available;
                                 <div class="ap-pip @(isAvailable ? "available" : "spent")">

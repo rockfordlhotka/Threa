@@ -112,3 +112,71 @@ public class ActionPointsRecoveryTests : TestBase
         Assert.AreEqual(1, c.ActionPoints.Recovery);
     }
 }
+
+/// <summary>
+/// ACTION_POINTS.md: Max AP limits recovery, not how much AP a character can hold.
+/// </summary>
+[TestClass]
+public class ActionPointsAboveMaxTests : TestBase
+{
+    private CharacterEdit CreateCharacter()
+    {
+        var provider = InitServices();
+        return provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+    }
+
+    [TestMethod]
+    public void EndOfRound_AvailableAboveMax_KeepsItAndRecoversNothing()
+    {
+        var c = CreateCharacter();
+        int above = c.ActionPoints.Max + 3;
+        c.ActionPoints.Available = above;
+
+        c.ActionPoints.EndOfRound();
+
+        Assert.AreEqual(above, c.ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public void EndOfRound_BelowMax_RecoveryStopsAtMax()
+    {
+        var c = CreateCharacter();
+        c.Fatigue.Value = 40; // recovery 10, far more than the gap
+        c.ActionPoints.Available = c.ActionPoints.Max - 1;
+
+        c.ActionPoints.EndOfRound();
+
+        Assert.AreEqual(c.ActionPoints.Max, c.ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public void EndOfRound_LockedAboveMax_ComesBackInFull()
+    {
+        // AP locked by resting is the character's own AP, not recovery
+        var c = CreateCharacter();
+        c.ActionPoints.Available = 0;
+        c.ActionPoints.Locked = c.ActionPoints.Max + 2;
+
+        c.ActionPoints.EndOfRound();
+
+        Assert.AreEqual(c.ActionPoints.Max + 2, c.ActionPoints.Available);
+        Assert.AreEqual(0, c.ActionPoints.Locked);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task Fetch_SavedAboveMax_KeepsAvailable()
+    {
+        var c = CreateCharacter();
+        c.Name = "Charged up";
+        c = await c.SaveAsync();
+        int above = c.ActionPoints.Max + 2;
+        var dal = Services!.GetRequiredService<Threa.Dal.ICharacterDal>();
+        var dto = await dal.GetCharacterAsync(c.Id);
+        dto.ActionPointAvailable = above;
+        await dal.SaveCharacterAsync(dto);
+
+        var fetched = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(c.Id);
+
+        Assert.AreEqual(above, fetched.ActionPoints.Available, "Loading (and its rules) doesn't cap AP at Max");
+    }
+}

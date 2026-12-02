@@ -99,7 +99,7 @@ At the end of each round, the following occur in order:
    - Recover FAT / 4 AP (minimum 1)
    - Return Locked AP to Available
    - Reset Spent AP to 0
-   - Cap at Max AP
+   - Recovery stops at Max AP (AP already above Max is kept)
 
 5. **Cooldown Advancement**
    - Active cooldowns progress by 1 round (3 seconds)
