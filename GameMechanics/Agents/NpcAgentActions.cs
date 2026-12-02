@@ -1,0 +1,546 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using GameMechanics.Time;
+using Threa.Dal;
+
+namespace GameMechanics.Agents;
+
+/// <summary>How an NPC agent's action ended.</summary>
+public enum AgentActionOutcome
+{
+    /// <summary>The GM approved and the action happened (an exchange resolved, a declaration was made).</summary>
+    Done,
+    /// <summary>The GM rejected it.</summary>
+    Rejected,
+    /// <summary>Nobody decided in time, or the agent stopped waiting.</summary>
+    Withdrawn,
+    /// <summary>The GM approved, but it couldn't happen (the situation changed).</summary>
+    Failed,
+    /// <summary>The exchange was called off (by the attacker, or the agent stopped waiting for its own attack).</summary>
+    Cancelled
+}
+
+/// <summary>A resolved attack, as the NPC's agent sees it.</summary>
+public sealed record AgentExchangeResult(
+    Guid InteractionId,
+    string Attacker,
+    string Defender,
+    string? Weapon,
+    bool IsHit,
+    int AttackValue,
+    int TargetValue,
+    int SuccessValue,
+    string? HitLocation,
+    int FatigueDamage,
+    int VitalityDamage,
+    int Wounds,
+    string? Summary);
+
+/// <summary>What an NPC agent's proposed action came to.</summary>
+public sealed record AgentActionResult(
+    string Outcome,
+    string Message,
+    Guid? ProposalId,
+    AgentExchangeResult? Exchange = null)
+{
+    internal static AgentActionResult From(AgentActionOutcome outcome, string message, Guid? proposalId, AgentExchangeResult? exchange = null) =>
+        new(outcome.ToString(), message, proposalId, exchange);
+}
+
+/// <summary>A proposal waiting for the GM, as an agent sees it.</summary>
+public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
+
+/// <summary>
+/// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
+/// allow it. The message says why, for the agent.
+/// </summary>
+public sealed class AgentActionException(string message) : Exception(message);
+
+/// <summary>
+/// What NPC agents can do, each as a proposal the GM approves (design/NPC_AGENT_MCP.md, stage 4):
+/// attack, defend, and declare in the round's buy-back and buy-forward calls. Each action is
+/// checked before the GM sees it and again when the GM approves (the table may have moved on),
+/// then runs the way the GM page would run it: the exchange through
+/// <see cref="ITargetingInteractionManager"/> and <see cref="CombatService"/>, a declaration
+/// through <see cref="RoundPhaseService"/>.
+/// </summary>
+/// <remarks>
+/// Proposals never go to the shared activity log: players would see what the NPCs are about to do.
+/// </remarks>
+public class NpcAgentActions
+{
+    private readonly NpcProposalQueue _queue;
+    private readonly ITargetingInteractionManager _targeting;
+    private readonly CombatService _combat;
+    private readonly RoundPhaseService _roundPhases;
+    private readonly IDataPortal<TableEdit> _tablePortal;
+    private readonly IDataPortal<TableCharacterList> _characterListPortal;
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
+    private readonly ICharacterItemDal _itemDal;
+    private readonly IItemTemplateDal _templateDal;
+    private readonly ISkillDal _skillDal;
+    private readonly IActivityLogService _activityLog;
+
+    public NpcAgentActions(
+        NpcProposalQueue queue,
+        ITargetingInteractionManager targeting,
+        CombatService combat,
+        RoundPhaseService roundPhases,
+        IDataPortal<TableEdit> tablePortal,
+        IDataPortal<TableCharacterList> characterListPortal,
+        IDataPortal<CharacterEdit> characterPortal,
+        ICharacterItemDal itemDal,
+        IItemTemplateDal templateDal,
+        ISkillDal skillDal,
+        IActivityLogService activityLog)
+    {
+        _queue = queue;
+        _targeting = targeting;
+        _combat = combat;
+        _roundPhases = roundPhases;
+        _tablePortal = tablePortal;
+        _characterListPortal = characterListPortal;
+        _characterPortal = characterPortal;
+        _itemDal = itemDal;
+        _templateDal = templateDal;
+        _skillDal = skillDal;
+        _activityLog = activityLog;
+    }
+
+    /// <summary>How long a proposal waits for the GM before it's withdrawn.</summary>
+    public TimeSpan DecisionTimeout { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>How long an approved exchange waits for the other side before the agent stops waiting.</summary>
+    public TimeSpan ExchangeTimeout { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>How often a waiting exchange is checked.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>The table's proposals waiting for the GM.</summary>
+    public IReadOnlyList<AgentProposal> GetPendingProposals(Guid tableId) =>
+        _queue.GetPending(tableId)
+            .Select(p => new AgentProposal(p.Id, p.NpcId, p.NpcName, p.Kind.ToString(), p.Summary, p.CreatedAt))
+            .ToList();
+
+    #region Attack
+
+    /// <summary>The NPC's weapons: melee (equipped, then unarmed) and ranged, by name.</summary>
+    public async Task<IReadOnlyList<string>> GetWeaponNamesAsync(Guid tableId, int npcId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
+        return options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name)).Distinct().ToList();
+    }
+
+    /// <summary>
+    /// Proposes an attack by an NPC on another character at the table, waits for the GM, and on
+    /// approval makes it: the NPC pays and confirms, the target defends (a player on their Play
+    /// page, the GM or an agent for an NPC), and the result comes back. Cancelling before the
+    /// exchange resolves calls the attack off and refunds it.
+    /// </summary>
+    /// <param name="weapon">A weapon name from <see cref="GetWeaponNamesAsync"/>; null for the
+    /// NPC's first melee weapon (equipped, else unarmed).</param>
+    /// <exception cref="AgentActionException">The attack can't be proposed.</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> AttackAsync(Guid tableId, int npcId, int targetId, string? weapon,
+        AttackChoices? choices, CancellationToken cancellationToken = default)
+    {
+        var plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = plan.Npc.Name,
+            Kind = ProposalKind.Attack,
+            TargetId = targetId,
+            Summary = plan.Summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        // The table may have moved on since the proposal: plan again with fresh state
+        try
+        {
+            plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the attack can't be made now: {ex.Message}", proposal.Id);
+        }
+
+        var npc = plan.Npc;
+        var (interaction, _) = await _targeting.StartInteractionAsync(
+            tableId, npc.Id, npc.Name, plan.Target.CharacterId, plan.Target.CharacterName, plan.Attack);
+        _combat.PayAttackCost(npc, plan.Attack);
+        npc = await npc.SaveAsync();
+        await _targeting.ConfirmAttackerAsync(interaction.InteractionId);
+
+        TargetingInteraction? done;
+        try
+        {
+            done = await WaitForExchangeAsync(interaction.InteractionId, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // The agent called it off: cancel the exchange and give the cost back
+            if (_targeting.GetInteraction(interaction.InteractionId) is { State: not TargetingState.Resolved })
+            {
+                await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack");
+                var refund = await _characterPortal.FetchAsync(npc.Id);
+                _combat.RefundAttackCost(refund, plan.Attack);
+                _ = await refund.SaveAsync();
+            }
+            throw;
+        }
+
+        if (done?.State != TargetingState.Resolved || done.Resolution is null)
+            return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                $"The attack on {plan.Target.CharacterName} was cancelled before it resolved.", proposal.Id);
+
+        // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
+        var attacker = await _characterPortal.FetchAsync(npc.Id);
+        await _combat.ConsumeAmmoAsync(done);
+        _combat.ApplyAttackerAftermath(attacker, done);
+        _ = await attacker.SaveAsync();
+
+        var exchange = ToExchange(done);
+        return AgentActionResult.From(AgentActionOutcome.Done,
+            exchange.IsHit
+                ? $"{npc.Name} hit {plan.Target.CharacterName} (SV {exchange.SuccessValue})."
+                : $"{npc.Name} missed {plan.Target.CharacterName} (SV {exchange.SuccessValue}).",
+            proposal.Id, exchange);
+    }
+
+    private sealed record AttackPlan(CharacterEdit Npc, TableCharacterInfo Target, TargetingAttackerData Attack, string Summary);
+
+    private async Task<AttackPlan> PlanAttackAsync(Guid tableId, int npcId, int targetId, string? weapon, AttackChoices? choices)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        if (targetId == npcId)
+            throw new AgentActionException("An NPC can't attack itself.");
+        var target = characters.FirstOrDefault(c => c.CharacterId == targetId)
+            ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
+        if (_targeting.GetActiveInteractionForAttacker(npcId) is { } busy)
+            throw new AgentActionException($"{npc.Name} is already attacking {busy.DefenderName}; wait for that exchange to resolve.");
+
+        var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
+        choices ??= new AttackChoices();
+        TargetingAttackerData attack;
+        if (string.IsNullOrWhiteSpace(weapon))
+            attack = options.BuildMelee(null, choices);
+        else if (options.FindRangedWeapon(weapon) is { } ranged)
+            attack = options.BuildRanged(ranged, choices);
+        else if (options.FindMeleeWeapon(weapon) is { } melee)
+            attack = options.BuildMelee(melee, choices);
+        else
+            throw new AgentActionException($"{npc.Name} has no weapon \"{weapon}\". Weapons: " +
+                string.Join(", ", options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name))) + ".");
+
+        var cost = CombatService.GetAttackCost(attack);
+        if (npc.ActionPoints.Available < cost.AP || npc.Fatigue.Value < cost.FAT)
+            throw new AgentActionException(
+                $"{npc.Name} can't pay for the attack ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
+
+        var summary = $"{npc.Name} attacks {target.CharacterName} with {attack.WeaponName ?? "an unarmed strike"} " +
+                      $"(AS {attack.SkillAS}, {Describe(cost)}";
+        if (choices.CalledShotLocation is { } location)
+            summary += $", called shot: {location}";
+        if (choices.IsMoving)
+            summary += ", moving";
+        if (attack.ActionType == TargetingActionType.RangedAttack && choices.Range is { } range)
+            summary += $", {range} range";
+        summary += ")";
+
+        return new AttackPlan(npc, target, attack, summary);
+    }
+
+    #endregion
+
+    #region Defend
+
+    /// <summary>The defenses the NPC can use against an attack on it (passive is always one).</summary>
+    public async Task<IReadOnlyList<DefenseType>> GetDefensesAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
+        return options.GetAvailable(interaction.AttackerData.ActionType);
+    }
+
+    /// <summary>
+    /// Proposes an NPC's defense against an attack on it, waits for the GM, and on approval
+    /// defends: pays for an active defense, locks it in, and once the attacker has confirmed,
+    /// the exchange resolves and the hit is applied to the NPC. Once approved, the defense goes
+    /// ahead even if the agent stops waiting (a defense can't be taken back).
+    /// </summary>
+    /// <exception cref="AgentActionException">The defense can't be proposed.</exception>
+    public async Task<AgentActionResult> DefendAsync(Guid tableId, Guid interactionId, DefenseChoices choices,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await PlanDefenseAsync(tableId, interactionId, choices);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = plan.Npc.Id,
+            NpcName = plan.Npc.Name,
+            Kind = ProposalKind.Defend,
+            InteractionId = interactionId,
+            Summary = plan.Summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            plan = await PlanDefenseAsync(tableId, interactionId, choices);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the defense can't be made now: {ex.Message}", proposal.Id);
+        }
+
+        var npc = plan.Npc;
+        var defense = plan.Options.Build(choices);
+        await _combat.AttachDefenderEquipmentAsync(npc, defense);
+        bool paid = _combat.PayDefenseCost(npc, defense);
+        if (paid)
+            npc = await npc.SaveAsync();
+        await _targeting.UpdateDefenderDataAsync(interactionId, defense, isConfirmed: true);
+
+        // Committed: wait for the attacker even if the agent stops waiting, so the hit is applied
+        var done = await WaitForExchangeAsync(interactionId, CancellationToken.None);
+        if (done?.State != TargetingState.Resolved || done.Resolution is null)
+        {
+            if (paid)
+            {
+                var refund = await _characterPortal.FetchAsync(npc.Id);
+                _combat.RefundDefenseCost(refund, defense);
+                _ = await refund.SaveAsync();
+            }
+            return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
+        }
+
+        // The NPC's side of the result, as the GM page applies it
+        await _targeting.AcceptDamageAsync(interactionId);
+        var defender = await _characterPortal.FetchAsync(npc.Id);
+        var outcome = await _combat.ApplyHitAsync(defender, done);
+        if (outcome.Applied)
+        {
+            _ = await defender.SaveAsync();
+            _activityLog.Publish(tableId,
+                $"{done.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
+                (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {done.Resolution.HitLocation}" : "") +
+                $" from {done.AttackerName}", TableTimeService.GmSource, ActivityCategory.Combat);
+        }
+
+        var exchange = ToExchange(done);
+        return AgentActionResult.From(AgentActionOutcome.Done,
+            exchange.IsHit
+                ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s)."
+                : $"{npc.Name} avoided {done.AttackerName}'s attack.",
+            proposal.Id, exchange);
+    }
+
+    private sealed record DefensePlan(CharacterEdit Npc, TargetingInteraction Interaction, DefenseOptions Options, string Summary);
+
+    private async Task<DefensePlan> PlanDefenseAsync(Guid tableId, Guid interactionId, DefenseChoices choices)
+    {
+        var (npc, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
+        if (options.Validate(choices, interaction.AttackerData.ActionType) is { } error)
+            throw new AgentActionException(error);
+
+        var defense = options.Build(choices);
+        var cost = CombatService.GetDefenseCost(defense);
+        var summary = $"{npc.Name} defends against {interaction.AttackerName}'s " +
+                      $"{interaction.AttackerData.WeaponName ?? Describe(interaction.AttackerData.ActionType)}: {choices.DefenseType}" +
+                      (cost is { } c ? $" ({Describe(c)})" : " (free)");
+        return new DefensePlan(npc, interaction, options, summary);
+    }
+
+    private async Task<(CharacterEdit Npc, TargetingInteraction Interaction, DefenseOptions Options)> PlanDefenseContextAsync(
+        Guid tableId, Guid interactionId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var interaction = _targeting.GetInteraction(interactionId);
+        if (interaction is null || interaction.TableId != tableId)
+            throw new AgentActionException("There's no such attack at this table (see get_pending_attacks).");
+        if (interaction.State is TargetingState.Resolved or TargetingState.Cancelled)
+            throw new AgentActionException("That attack has already resolved or been cancelled.");
+        if (interaction.DefenderConfirmed)
+            throw new AgentActionException($"{interaction.DefenderName}'s defense is already locked in.");
+
+        var (npc, _) = await FetchNpcAsync(tableId, interaction.DefenderId);
+        var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
+        return (npc, interaction, options);
+    }
+
+    #endregion
+
+    #region Round timeline declarations
+
+    /// <summary>
+    /// Proposes an NPC's phase 0 declaration: buy back <paramref name="phases"/> phases (0 = don't).
+    /// On approval it's declared (hidden until the GM closes the call, like everyone's).
+    /// </summary>
+    public async Task<AgentActionResult> BuyBackAsync(Guid tableId, int npcId, int phases, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var check = await _roundPhases.CheckBuyBackAsync(tableId, npcId, phases, costType);
+        if (!check.Succeeded)
+            throw new AgentActionException(check.Error!);
+
+        var (ap, fat) = RoundPhaseCosts.Cost(phases, costType);
+        return await DeclareAsync(tableId, npc, ProposalKind.BuyBack,
+            phases == 0
+                ? $"{npc.Name} doesn't buy back"
+                : $"{npc.Name} buys back {phases} phase{(phases == 1 ? "" : "s")}, acting at {RoundPhaseState.FormatPhase(-phases)} ({Describe(new ActionCost(ap, fat))})",
+            () => _roundPhases.DeclareBuyBackAsync(tableId, npcId, phases, costType),
+            phases == 0 ? $"{npc.Name} declared no buy-back." : $"{npc.Name} declared a buy-back of {phases}; it's revealed when the GM closes phase 0.",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Proposes an NPC's declaration in a buy-forward call: act in the called phase with its held
+    /// regular action (free, once a round) or an extra action (1 AP + 1 FAT, or 2 AP).
+    /// </summary>
+    public async Task<AgentActionResult> BuyForwardAsync(Guid tableId, int npcId, PhaseSlotKind kind, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var check = await _roundPhases.CheckBuyForwardAsync(tableId, npcId, kind, costType);
+        if (!check.Succeeded)
+            throw new AgentActionException(check.Error!);
+
+        var phase = RoundPhaseState.FormatPhase(check.State.CallPhase ?? 1);
+        var (ap, fat) = RoundPhaseCosts.Cost(kind == PhaseSlotKind.Extra ? 1 : 0, costType);
+        return await DeclareAsync(tableId, npc, ProposalKind.BuyForward,
+            kind == PhaseSlotKind.Held
+                ? $"{npc.Name} acts in {phase} with its held regular action (free)"
+                : $"{npc.Name} takes an extra action in {phase} ({Describe(new ActionCost(ap, fat))})",
+            () => _roundPhases.DeclareBuyForwardAsync(tableId, npcId, kind, costType),
+            $"{npc.Name} declared for {phase}; it's revealed when the GM closes the call.",
+            cancellationToken);
+    }
+
+    private async Task<AgentActionResult> DeclareAsync(Guid tableId, CharacterEdit npc, ProposalKind kind, string summary,
+        Func<Task<RoundPhaseResult>> declare, string doneMessage, CancellationToken cancellationToken)
+    {
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npc.Id,
+            NpcName = npc.Name,
+            Kind = kind,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        var result = await declare();
+        return result.Succeeded
+            ? AgentActionResult.From(AgentActionOutcome.Done, doneMessage, proposal.Id)
+            : AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but it can't be declared now: {result.Error}", proposal.Id);
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private NpcProposal Submit(NpcProposal proposal)
+    {
+        var (submitted, error) = _queue.Submit(proposal);
+        return submitted ?? throw new AgentActionException(error!);
+    }
+
+    private static AgentActionResult NotApproved(ProposalStatus decision, NpcProposal proposal, CancellationToken cancellationToken)
+    {
+        // The agent's own cancellation ends the call as cancelled, not with a result
+        cancellationToken.ThrowIfCancellationRequested();
+        return decision == ProposalStatus.Rejected
+            ? AgentActionResult.From(AgentActionOutcome.Rejected, $"The GM rejected: {proposal.Summary}.", proposal.Id)
+            : AgentActionResult.From(AgentActionOutcome.Withdrawn, $"The GM didn't decide in time; withdrawn: {proposal.Summary}.", proposal.Id);
+    }
+
+    /// <summary>Waits until the exchange resolves or is cancelled (null when it's gone).</summary>
+    private async Task<TargetingInteraction?> WaitForExchangeAsync(Guid interactionId, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + ExchangeTimeout;
+        while (true)
+        {
+            var interaction = _targeting.GetInteraction(interactionId);
+            if (interaction is null or { State: TargetingState.Resolved or TargetingState.Cancelled })
+                return interaction;
+            if (DateTime.UtcNow > deadline)
+                return interaction;
+            await Task.Delay(PollInterval, cancellationToken);
+        }
+    }
+
+    private async Task RequireActiveTableAsync(Guid tableId)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (table.Status != Threa.Dal.Dto.TableStatus.Active)
+            throw new AgentActionException($"The table is {table.StatusDisplay.ToLowerInvariant()}, not active.");
+    }
+
+    private async Task<(CharacterEdit Npc, TableCharacterList Characters)> FetchNpcAsync(Guid tableId, int npcId)
+    {
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        var info = characters.FirstOrDefault(c => c.CharacterId == npcId);
+        if (info is null || !info.IsNpc)
+            throw new AgentAccessException($"Character {npcId} isn't an NPC at your table.");
+        return (await _characterPortal.FetchAsync(npcId), characters);
+    }
+
+    private static AgentExchangeResult ToExchange(TargetingInteraction interaction)
+    {
+        var r = interaction.Resolution!;
+        return new AgentExchangeResult(
+            interaction.InteractionId,
+            interaction.AttackerName,
+            interaction.DefenderName,
+            interaction.AttackerData.WeaponName,
+            r.IsHit,
+            r.AttackerAV,
+            r.DefenderTV,
+            r.SuccessValue,
+            r.IsHit ? r.HitLocation.ToString() : null,
+            r.FATDamage,
+            r.VITDamage,
+            r.WoundCount,
+            string.IsNullOrEmpty(r.DamageSummary) ? null : r.DamageSummary);
+    }
+
+    private static string Describe(ActionCost cost) =>
+        (cost.AP, cost.FAT) switch
+        {
+            (0, 0) => "free",
+            (_, 0) => $"{cost.AP} AP",
+            (0, _) => $"{cost.FAT} FAT",
+            _ => $"{cost.AP} AP + {cost.FAT} FAT"
+        };
+
+    private static string Describe(TargetingActionType type) => type switch
+    {
+        TargetingActionType.RangedAttack => "ranged attack",
+        TargetingActionType.MeleeAttack => "melee attack",
+        _ => type.ToString()
+    };
+
+    #endregion
+}

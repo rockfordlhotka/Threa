@@ -1,0 +1,224 @@
+using System.ComponentModel;
+using GameMechanics;
+using GameMechanics.Agents;
+using GameMechanics.Combat;
+using GameMechanics.Messaging;
+using GameMechanics.Time;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Threa.Mcp;
+
+/// <summary>
+/// MCP tools for an NPC agent's actions: attack, defend, and the round's buy-back and
+/// buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
+/// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
+/// </summary>
+/// <remarks>
+/// The table comes from the agent key's claims on the MCP request (<see cref="MessageContext.User"/>),
+/// not the HTTP context: a task runs in the background after the HTTP request has ended.
+/// </remarks>
+[McpServerToolType]
+public sealed class NpcAgentActionTools(NpcAgentActions actions)
+{
+    public const string Attack = "attack";
+    public const string Defend = "defend";
+    public const string BuyBackTime = "buy_back_time";
+    public const string ActInNextPhase = "act_in_next_phase";
+
+    private const string WaitsForGm =
+        " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
+        " and, for an exchange, until it resolves; as a plain call it waits just as long.";
+
+    private const string PayWithDescription =
+        "How to pay the base cost: \"AP+FAT\" (1 AP + 1 FAT, the default) or \"2AP\".";
+
+    [McpServerTool(Name = Attack, Title = "Attack", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes an attack by one of your NPCs on a character at the table." + WaitsForGm +
+                 " Once approved, the NPC pays (1 AP + 1 FAT, or 2 AP, plus boosts), the target defends, and the result " +
+                 "comes back (hit or miss, SV, damage). Cancelling before it resolves calls the attack off and refunds it. " +
+                 "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon.")]
+    public async Task<AgentActionResult> AttackAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The attacking NPC's character id.")] int npcId,
+        [Description("The target's character id, from get_table_state.")] int targetId,
+        [Description("Optional weapon name, from get_npc's equipped items (also \"Punch\" or \"Kick\").")] string? weapon = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional AP spent for +1 AV each.")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 AV each.")] int fatBoost = 0,
+        [Description("Optional called shot (-2 AV): Head, Torso, LeftArm, RightArm, LeftLeg or RightLeg.")] string? calledShot = null,
+        [Description("Optional: the NPC is moving (-2 AV).")] bool moving = false,
+        [Description("Ranged only: Short, Medium (default), Long or Extreme.")] string? range = null,
+        [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(async () =>
+        {
+            var choices = new AttackChoices
+            {
+                CostType = ParseCost(payWith),
+                APBoost = NotNegative(apBoost, nameof(apBoost)),
+                FATBoost = NotNegative(fatBoost, nameof(fatBoost)),
+                CalledShotLocation = ParseEnum<HitLocation>(calledShot, nameof(calledShot)),
+                IsMoving = moving,
+                Range = ParseEnum<RangeCategory>(range, nameof(range)),
+                FireMode = ParseEnum<FireMode>(fireMode, nameof(fireMode))
+            };
+
+            if (string.IsNullOrWhiteSpace(weapon))
+            {
+                var names = await actions.GetWeaponNamesAsync(tableId, npcId);
+                if (names.Count > 1)
+                    weapon = await NpcAgentCallMode.AskChoiceAsync(request, "weapon",
+                        "Which weapon should the NPC attack with?", "Weapon",
+                        [.. names.Select(n => (n, n))], cancellationToken);
+            }
+
+            return await actions.AttackAsync(tableId, npcId, targetId, weapon, choices, cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = Defend, Title = "Defend", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes how one of your NPCs defends against an attack on it (an interaction from get_pending_attacks)." +
+                 WaitsForGm + " Once approved the defense is locked in (an active defense costs 1 AP + 1 FAT, or 2 AP, " +
+                 "plus boosts); when the attacker has confirmed, the exchange resolves, the hit is applied to the NPC " +
+                 "and the result comes back. An approved defense goes ahead even if you stop waiting. If you leave out " +
+                 "the defense you may be asked; otherwise it's Passive (free).")]
+    public async Task<AgentActionResult> DefendAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
+        [Description("Optional: Passive, Dodge, Parry (melee only, needs a melee weapon in hand) or ShieldBlock (needs a shield).")]
+        string? defense = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional AP spent for +1 TV each (active defenses).")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 TV each (active defenses).")] int fatBoost = 0,
+        [Description("Optional, against ranged attacks: the NPC is moving.")] bool moving = false,
+        [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
+        [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
+        [Description("Optional cover: None (default), Half, ThreeQuarters or Full.")] string? cover = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(async () =>
+        {
+            var defenseType = ParseEnum<DefenseType>(defense, nameof(defense));
+            if (defenseType is null)
+            {
+                var available = await actions.GetDefensesAsync(tableId, interactionId);
+                if (available.Count > 1)
+                {
+                    var chosen = await NpcAgentCallMode.AskChoiceAsync(request, "defense",
+                        "How should the NPC defend?", "Defense",
+                        [.. available.Select(d => (d.ToString(), d.ToString()))], cancellationToken);
+                    defenseType = ParseEnum<DefenseType>(chosen, nameof(defense));
+                }
+            }
+
+            var choices = new DefenseChoices
+            {
+                DefenseType = defenseType ?? DefenseType.Passive,
+                CostType = ParseCost(payWith),
+                APBoost = NotNegative(apBoost, nameof(apBoost)),
+                FATBoost = NotNegative(fatBoost, nameof(fatBoost)),
+                IsMoving = moving,
+                IsProne = prone,
+                IsCrouching = crouching,
+                Cover = ParseEnum<CoverType>(cover, nameof(cover)) ?? CoverType.None
+            };
+            return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("While the GM calls for buy-backs (round timeline stage BuyBackCall), proposes how many phases one of " +
+                 "your NPCs buys back: n phases gives an extra action at P-n for n × (1 AP + 1 FAT), or 2 AP each, " +
+                 "keeping enough for the action. 0 declares no buy-back." + WaitsForGm +
+                 " Once approved it's declared, hidden like everyone's until the GM closes the call.")]
+    public async Task<AgentActionResult> BuyBackTimeAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Phases to buy back (0 = none).")] int phases,
+        [Description(PayWithDescription)] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.BuyBackAsync(tableId, npcId, phases, ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = ActInNextPhase, Title = "Act in the next phase", ReadOnly = false, Destructive = false,
+        Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("While the GM calls for buy-forwards (round timeline stage BuyForwardCall), proposes that one of your NPCs " +
+                 "acts in the called phase: \"held\" uses its regular action held from P (free, once a round, only if it " +
+                 "hasn't acted in P), \"extra\" buys another action (1 AP + 1 FAT, or 2 AP, on top of the action)." + WaitsForGm +
+                 " Once approved it's declared, hidden until the GM closes the call. An NPC that doesn't act needs no call.")]
+    public async Task<AgentActionResult> ActInNextPhaseAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("\"held\" or \"extra\".")] string action,
+        [Description(PayWithDescription)] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            var kind = action?.Trim().ToLowerInvariant() switch
+            {
+                "held" => PhaseSlotKind.Held,
+                "extra" => PhaseSlotKind.Extra,
+                _ => throw new McpException("action must be \"held\" or \"extra\".")
+            };
+            return actions.BuyForwardAsync(tableId, npcId, kind, ParseCost(payWith), cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = "get_proposals", Title = "Get proposals waiting for the GM",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Lists your table's NPC proposals that are waiting for the GM to approve or reject them, oldest first.")]
+    public Proposals GetProposals(RequestContext<CallToolRequestParams> request) =>
+        new(actions.GetPendingProposals(TableIdOf(request)));
+
+    /// <summary>Structured output must be an object, so the list is wrapped.</summary>
+    public sealed record Proposals(IReadOnlyList<AgentProposal> Pending);
+
+    private static Guid TableIdOf(RequestContext<CallToolRequestParams> request) =>
+        (request.User ?? throw new McpException("The request isn't authenticated.")).GetAgentTableId();
+
+    /// <summary>Turns the agent-facing failures into tool errors the agent can read.</summary>
+    private static async Task<AgentActionResult> RunAsync(Func<Task<AgentActionResult>> action)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    private static ActionCostType ParseCost(string? payWith) =>
+        payWith?.Replace(" ", "").ToUpperInvariant() switch
+        {
+            null or "" or "AP+FAT" or "1AP+1FAT" => ActionCostType.OneAPOneFat,
+            "2AP" => ActionCostType.TwoAP,
+            _ => throw new McpException("payWith must be \"AP+FAT\" or \"2AP\".")
+        };
+
+    private static int NotNegative(int value, string name) =>
+        value >= 0 ? value : throw new McpException($"{name} can't be negative.");
+
+    private static T? ParseEnum<T>(string? value, string name) where T : struct, Enum
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (Enum.TryParse<T>(value.Trim(), ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+            return parsed;
+        throw new McpException($"{name} must be one of: {string.Join(", ", Enum.GetNames<T>())}.");
+    }
+}

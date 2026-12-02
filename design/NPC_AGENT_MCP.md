@@ -19,7 +19,7 @@ The game master stays in charge: agents read the table freely, but every action 
 - `POST /mcp` in the Threa host (`Threa/Threa/Program.cs`). It has to run in the web app's process,
   because combat state (`TargetingInteractionManager`, messaging) lives in in-memory singletons there.
 - Stateless: no `Mcp-Session-Id`. Anything that spans calls is either in the game (tables, characters,
-  targeting interactions) or, later, in a task store.
+  targeting interactions, the GM's proposal queue) or in the in-memory task store.
 
 ## Agent key
 
@@ -99,18 +99,44 @@ each later phase, end the round.
   whose phase it is (Rocky, 2026-12-01: the GM advances the phases).
 - The old test-only `InitiativeCalculator`, `RoundManager` and `TimeManager` are gone.
 
-### 4. GM approval queue, `attack` and `defend`
+### 4. GM approval queue, `attack` and `defend` (done)
 
-- An in-memory approval queue (singleton) of proposed NPC actions. It shows on the GM table page,
-  where the GM can approve or reject each one.
-- `attack(npcId, targetId, weapon?)` and `defend(interactionId, defense?)` run as **Tasks**: the task
-  sits at *working: awaiting GM approval*, then the exchange runs through `TargetingInteractionManager`
-  and `CombatService`, and the task completes with the resolution (or with the GM's rejection).
-- Choices the agent left open (which weapon, which defense) are asked with **MRTR** outside a task,
-  or `ElicitAsync` inside one. RockBot's `ResearchCallMode` shows how to tell the two apart in SDK 2.2.0.
-- `buy_back_time(npcId, phases)` and `act_in_next_phase(npcId, held|extra)`: an NPC's declarations in a call, also proposals the GM approves (`RoundPhaseService.DeclareBuyBackAsync` / `DeclareBuyForwardAsync`).
-- Server setup: `WithTasks(new InMemoryMcpTaskStore { ... }, t => t.ExecutionModeSelector = ...)`, as RockBot's ResearchAgent does.
+Every NPC action is a proposal the GM approves or rejects. Nothing happens until the GM approves.
 
+- `NpcProposalQueue` (singleton, in memory) holds each table's pending proposals. The GM table
+  page shows them in an **NPC Agent Proposals** card (only while something is waiting), each
+  with Approve and Reject. Proposals never go to the shared activity log: players would see
+  what the NPCs are about to do.
+- `NpcAgentActions` (GameMechanics) checks each action before the GM sees it (the NPC is the
+  table's, the target is at the table, the weapon or defense exists, the NPC can pay), and again
+  when the GM approves, since the table may have moved on (an approved action that can no longer
+  happen ends `Failed`). Then it runs the action as the GM page would:
+  - **attack**: the NPC pays, confirms, the target defends (a player on the Play page, the GM,
+    or an agent's `defend` for an NPC), and the result comes back. The attacker's aftermath (ammo,
+    a poor Physicality check's AV penalty) is applied. Cancelling before the exchange resolves
+    calls it off and refunds the cost.
+  - **defend**: the NPC pays for an active defense, locks it in, and when the attacker has
+    confirmed, the exchange resolves and the hit is applied to the NPC (as the GM's "accept
+    damage" does). An approved defense goes ahead even if the agent stops waiting.
+  - **buy_back_time** / **act_in_next_phase**: the declaration is made through `RoundPhaseService`,
+    hidden until the GM closes the call like everyone's.
+- One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an
+  hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
+- Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
+  `act_in_next_phase`, and the read tool `get_proposals`. Results are `AgentActionResult`:
+  `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
+  resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
+- The action tools run as **Tasks** when the client opts in (`WithTasks` with an
+  `InMemoryMcpTaskStore`, 2 h TTL; `NpcAgentCallMode.Select`); as plain calls they wait just as
+  long. SDK 2.2.0 gives a tool no way to set the task's status message, so "waiting for the GM"
+  shows in `get_proposals` instead.
+- Choices left open (attack without a weapon, defend without a defense) are asked with
+  `ElicitAsync` inside a task and **MRTR** outside one (`NpcAgentCallMode.AskChoiceAsync`, the
+  ResearchCallMode approach). If the client can't answer: the first melee weapon, or Passive.
+- A task's tool runs after the HTTP request has ended, but would inherit its `HttpContext`, and
+  CSLA's ASP.NET Core context manager would use the disposed context. The call-tool filter
+  `NpcAgentCallMode.DetachTasks` runs task-mode action tools without the request's execution
+  context. The table id comes from the MCP request's user claims, not `HttpContext`.
 ### 5. Waiting for the NPCs' turn
 
 - `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a call for

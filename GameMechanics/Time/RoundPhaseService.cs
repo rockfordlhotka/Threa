@@ -151,12 +151,26 @@ public class RoundPhaseService
     /// </summary>
     public async Task<RoundPhaseResult> DeclareBuyBackAsync(Guid tableId, int characterId, int phases, ActionCostType costType)
     {
+        var check = await CheckBuyBackAsync(tableId, characterId, phases, costType);
+        if (!check.Succeeded)
+            return check;
+        return _tracker.DeclareBuyBack(tableId, check.State.Round, new BuyBackDeclaration(characterId, phases, costType));
+    }
+
+    /// <summary>
+    /// Whether <see cref="DeclareBuyBackAsync"/> would accept this declaration now, without
+    /// making it (an NPC agent's proposal is checked before the GM sees it).
+    /// </summary>
+    public async Task<RoundPhaseResult> CheckBuyBackAsync(Guid tableId, int characterId, int phases, ActionCostType costType)
+    {
         var (table, error) = await FetchInCombatAsync(tableId);
         if (error != null)
             return error;
         var state = _tracker.Get(tableId, table!.CurrentRound);
         if (state.Stage != RoundStage.BuyBackCall)
             return new RoundPhaseResult(state, "Buy-backs aren't being called.");
+        if (phases < 0)
+            return new RoundPhaseResult(state, "Phases bought back can't be negative.");
 
         var (character, notAtTable) = await FetchAtTableAsync(tableId, characterId, state);
         if (notAtTable != null)
@@ -168,7 +182,7 @@ public class RoundPhaseService
                 ? $"{character!.Name} can't afford to buy back any phases."
                 : $"{character!.Name} can buy back at most {max} phase{(max == 1 ? "" : "s")}.");
 
-        return _tracker.DeclareBuyBack(tableId, table.CurrentRound, new BuyBackDeclaration(characterId, phases, costType));
+        return new RoundPhaseResult(state, null);
     }
 
     /// <summary>
@@ -178,12 +192,28 @@ public class RoundPhaseService
     /// </summary>
     public async Task<RoundPhaseResult> DeclareBuyForwardAsync(Guid tableId, int characterId, PhaseSlotKind kind, ActionCostType costType)
     {
+        var check = await CheckBuyForwardAsync(tableId, characterId, kind, costType);
+        if (!check.Succeeded)
+            return check;
+        return _tracker.DeclareBuyForward(tableId, check.State.Round, new BuyForwardDeclaration(characterId, kind, costType));
+    }
+
+    /// <summary>
+    /// Whether <see cref="DeclareBuyForwardAsync"/> would accept this declaration now, without
+    /// making it.
+    /// </summary>
+    public async Task<RoundPhaseResult> CheckBuyForwardAsync(Guid tableId, int characterId, PhaseSlotKind kind, ActionCostType costType)
+    {
         var (table, error) = await FetchInCombatAsync(tableId);
         if (error != null)
             return error;
         var state = _tracker.Get(tableId, table!.CurrentRound);
         if (state.Stage != RoundStage.BuyForwardCall)
             return new RoundPhaseResult(state, "Buy-forwards aren't being called.");
+        if (kind == PhaseSlotKind.BoughtBack)
+            return new RoundPhaseResult(state, "A buy-forward is a held or an extra action.");
+        if (kind == PhaseSlotKind.Held && _tracker.HasHeldAction(tableId, state.Round, characterId))
+            return new RoundPhaseResult(state, "The regular action has already been held to an earlier phase.");
 
         var (character, notAtTable) = await FetchAtTableAsync(tableId, characterId, state);
         if (notAtTable != null)
@@ -195,7 +225,7 @@ public class RoundPhaseService
                 ? $"{character.Name} can't afford an extra action."
                 : $"{character.Name} can't afford an action.");
 
-        return _tracker.DeclareBuyForward(tableId, table.CurrentRound, new BuyForwardDeclaration(characterId, kind, costType));
+        return new RoundPhaseResult(state, null);
     }
 
     /// <summary>Withdraws a character's declaration in the open call.</summary>

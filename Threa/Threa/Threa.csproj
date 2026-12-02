@@ -45,6 +45,7 @@
   </Target>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="2.2.0" />
     <ProjectReference Include="..\..\GameMechanics\GameMechanics.csproj" />
     <ProjectReference Include="..\..\GameMechanics.Messaging.InMemory\GameMechanics.Messaging.InMemory.csproj" />
     <ProjectReference Include="..\..\Threa.Dal.SqlLite\Threa.Dal.Sqlite.csproj" />
