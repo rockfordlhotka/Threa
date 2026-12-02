@@ -158,10 +158,12 @@ private async Task FetchAsync(int id, [Inject] ICharacterDal dal, ...) { ... }
 ## Common Tasks
 
 ### Adding a new skill check
-1. Create request class (see `AttackRequest` pattern)
-2. Create resolver with `IDiceRoller` injection
-3. Use `CombatResultTables` or create skill-specific result table
+1. Put the rule in GameMechanics as a static resolver that takes an `IDiceRoller` (the `TargetingResolver` / `MedicalResolver` style), not in a Razor component
+2. Apply its result to characters through a domain service that loads and saves them via `IDataPortal` (the `CombatService` style), or through the page's `ICharacterOwner`
+3. Use the result tables the live path uses (`DamageTables`, `ResultTables`)
 4. Add tests using `DeterministicDiceRoller`
+
+(`AttackRequest`/`AttackResolver` and the other older resolvers aren't wired into the app; don't build on them.)
 
 ### Adding a CSLA property
 Use the full PropertyInfo pattern with appropriate `GetProperty`/`SetProperty` or `LoadProperty` based on whether dirty tracking is needed.

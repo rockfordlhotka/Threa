@@ -496,7 +496,6 @@ private bool isTargetingAttacker;
 private List<MeleeWeaponInfo>? targetingAttackerWeapons;
 private List<GameMechanics.GamePlay.TableCharacterInfo> tableCharacters = new();
 
-// Semaphore to prevent concurrent processing of time skip messages
 
 // Back button interception: track open Radzen dialogs so the back button dismisses them
 // instead of navigating away from the play page.
@@ -1097,18 +1096,6 @@ private async Task LoadTableCharactersAsync()
         Threa.Dal.Dto.EffectType.ItemEffect => "var(--color-accent-primary)",
         _ => "var(--color-text-primary)"
     };
-
-    // ================================
-    // Concentration Result Processing
-    // ================================
-    /// <summary>
-    /// Payload structure for sustained break result.
-    /// </summary>
-    private class SustainedBreakPayload
-    {
-        public List<Guid>? LinkedEffectIds { get; set; }
-        public string? SpellName { get; set; }
-    }
 
     // ================================
     // Targeting Event Handlers

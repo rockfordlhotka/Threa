@@ -1189,13 +1189,6 @@ else
         StateHasChanged();
     }
 
-    /// <summary>
-    /// Schedules multiple delayed refreshes to catch character updates from players.
-    /// This is a fallback mechanism in case CharacterUpdateReceived messages are missed.
-    /// NOTE: This method is deprecated - time processing is now server-side in TimeAdvancementService.
-    /// </summary>
-    [Obsolete("Time processing is now server-side. This method is no longer needed.")]
-
     // NPC agent access: the key is shown once, right after it is created
     private string? newAgentKey;
     private DateTime? agentKeyCreatedAt;
