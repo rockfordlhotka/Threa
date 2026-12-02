@@ -119,7 +119,16 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var tableDal = scope.ServiceProvider.GetRequiredService<ITableDal>();
-    await tableDal.ResetAllConnectionStatusesAsync();
+    try
+    {
+        var reset = await tableDal.ResetAllConnectionStatusesAsync();
+        app.Logger.LogInformation("Reset {Count} character connection statuses to Disconnected", reset);
+    }
+    catch (Exception ex)
+    {
+        // Stale "connected" badges are cosmetic; don't keep the site from starting
+        app.Logger.LogError(ex, "Couldn't reset character connection statuses");
+    }
 }
 
 // Configure the HTTP request pipeline.

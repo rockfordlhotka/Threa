@@ -326,7 +326,12 @@ public class TableDal : ITableDal
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", npc.Id.ToString());
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(npc));
-            await command.ExecuteNonQueryAsync();
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"TableNpc {npc.Id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -480,7 +485,7 @@ public class TableDal : ITableDal
         }
     }
 
-    public async Task ResetAllConnectionStatusesAsync()
+    public async Task<int> ResetAllConnectionStatusesAsync()
     {
         using var connection = _db.Open();
         try
@@ -489,12 +494,11 @@ public class TableDal : ITableDal
                 "UPDATE TableCharacters SET Json = json_set(Json, '$.ConnectionStatus', @Disconnected) " +
                 "WHERE json_extract(Json, '$.ConnectionStatus') IS NOT @Disconnected");
             command.Parameters.AddWithValue("@Disconnected", (int)ConnectionStatus.Disconnected);
-            var count = await command.ExecuteNonQueryAsync();
-            Console.WriteLine($"[TableDal] Reset {count} character connection statuses to Disconnected");
+            return await command.ExecuteNonQueryAsync();
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[TableDal] Error resetting connection statuses: {ex}");
+            throw new OperationFailedException("Error resetting connection statuses", ex);
         }
     }
 
@@ -516,8 +520,7 @@ public class TableDal : ITableDal
         }
         catch (Exception ex)
         {
-            // Log but don't throw - connection tracking is not critical
-            Console.WriteLine($"[TableDal] Error updating character connection status: {ex}");
+            throw new OperationFailedException("Error updating character connection status", ex);
         }
     }
 }

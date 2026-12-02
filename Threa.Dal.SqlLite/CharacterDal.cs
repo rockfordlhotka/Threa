@@ -166,13 +166,6 @@ namespace Threa.Dal.Sqlite
             }
         }
 
-        public Task<List<Character>> GetTableNpcsAsync(Guid tableId)
-        {
-            // Full implementation requires TableDal integration (Phase 25)
-            // For Phase 23, provide a stub that throws NotImplementedException
-            throw new NotImplementedException("GetTableNpcsAsync requires Phase 25 table integration");
-        }
-
         public async Task<List<string>> GetNpcCategoriesAsync()
         {
             try

@@ -41,6 +41,10 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 - **Transactions**: wrap multi-statement writes in `IUnitOfWork.RunAsync(...)` (`SqliteDatabase` implements it). Every DAL call inside joins the unit's connection and transaction (`BEGIN IMMEDIATE`); a nested unit joins the outer one. Don't start background tasks inside a unit.
 - **Single-field changes** to a JSON row use `json_set` in one `UPDATE` (see `TableDal.UpdateGmNotesAsync`), not read-modify-write.
 - **Deletes cascade in code** (there are no foreign keys): deleting a character, table or item removes the rows that belong to it.
+- **Not found**: a getter whose result type is nullable (`Task<Player?>`) returns null for a missing row; one whose result isn't (`Task<Character>`) throws `NotFoundException`. An update by id that matches no row throws `NotFoundException`; a delete of a missing row does nothing.
+- **Errors**: `NotFoundException`, `ConcurrencyException` and the rule refusals the DAL still makes (`InvalidOperationException` for protected reference data; `OperationFailedException` with a user-facing message for item equip/move, until those rules move to GameMechanics) pass through; anything else is wrapped in `OperationFailedException` with a fixed message (never the SQL error text; the cause is the inner exception). The DAL doesn't log or swallow: callers that can carry on (e.g. `PlayerConnectionTracker`) catch and log with `ILogger`.
+- New rows get their id with `INSERT ... RETURNING Id` (connections are per call, so `last_insert_rowid()` on another connection is wrong).
+- Test data comes from `GameMechanics.Test/TestDataSeeder.cs` (through the DAL interfaces); the app never seeds.
 
 ## Core Game Mechanics
 

@@ -11,7 +11,6 @@ public interface ICharacterDal
     Task<List<Character>> GetCharactersAsync(int playerId);
     Task<List<Character>> GetAllCharactersAsync();
     Task<List<Character>> GetNpcTemplatesAsync();
-    Task<List<Character>> GetTableNpcsAsync(Guid tableId);
     Task<List<string>> GetNpcCategoriesAsync();
     /// <summary>
     /// Gets archived NPCs for the archive browser.

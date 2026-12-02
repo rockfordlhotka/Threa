@@ -36,7 +36,6 @@ public class TimeAdvancementRollbackTests : TestBase
         public Task<List<Character>> GetCharactersAsync(int playerId) => inner.GetCharactersAsync(playerId);
         public Task<List<Character>> GetAllCharactersAsync() => inner.GetAllCharactersAsync();
         public Task<List<Character>> GetNpcTemplatesAsync() => inner.GetNpcTemplatesAsync();
-        public Task<List<Character>> GetTableNpcsAsync(Guid tableId) => inner.GetTableNpcsAsync(tableId);
         public Task<List<string>> GetNpcCategoriesAsync() => inner.GetNpcCategoriesAsync();
         public Task<List<Character>> GetArchivedNpcsAsync() => inner.GetArchivedNpcsAsync();
         public Task<Character> GetCharacterAsync(int id) => inner.GetCharacterAsync(id);

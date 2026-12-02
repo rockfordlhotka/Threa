@@ -16,24 +16,9 @@ public class ImageDal : IImageDal
         using var connection = _db.Open();
         try
         {
-            var sql = "INSERT INTO Images (Image) VALUES (@Image)";
-            using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            using var command = connection.CreateCommand("INSERT INTO Images (Image) VALUES (@Image) RETURNING Id");
             command.Parameters.AddWithValue("@Image", data);
-            await command.ExecuteNonQueryAsync();
-
-            using var idCommand = connection.CreateCommand("SELECT last_insert_rowid()");
-            {
-                long? lastInsertId = (long?)idCommand.ExecuteScalar();
-                if (lastInsertId.HasValue)
-                {
-                    return (int)lastInsertId.Value;
-                }
-                else
-                {
-                    throw new OperationFailedException("Error getting last insert id");
-                }
-            }
+            return Convert.ToInt32(await command.ExecuteScalarAsync());
         }
         catch (Exception ex)
         {
@@ -72,6 +57,10 @@ public class ImageDal : IImageDal
                 throw new NotFoundException($"Image {id}");
             return reader.GetString(0);
         }
+        catch (NotFoundException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             throw new OperationFailedException($"Error getting image {id}", ex);
@@ -88,11 +77,16 @@ public class ImageDal : IImageDal
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             command.Parameters.AddWithValue("@Image", data);
-            await command.ExecuteNonQueryAsync();
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Image {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             throw new OperationFailedException($"Error updating image {id}", ex);
         }
-}
+    }
 }

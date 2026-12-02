@@ -363,10 +363,85 @@ public class DalHardeningTests : TestBase
         var tableDal = Services!.GetRequiredService<ITableDal>();
         await tableDal.UpdateGmNotesAsync(table.Id, character.Id, "keep me");
 
-        await tableDal.ResetAllConnectionStatusesAsync();
+        var changed = await tableDal.ResetAllConnectionStatusesAsync();
 
+        Assert.AreEqual(1, changed);
         var row = (await tableDal.GetTableCharactersAsync(table.Id)).Single();
         Assert.AreEqual(ConnectionStatus.Disconnected, row.ConnectionStatus);
         Assert.AreEqual("keep me", row.GmNotes);
+    }
+
+    [TestMethod]
+    public async Task UpdateTableNpcAsync_UnknownNpc_ThrowsNotFound()
+    {
+        InitServices(seedData: false);
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+
+        await Assert.ThrowsExactlyAsync<NotFoundException>(() =>
+            tableDal.UpdateTableNpcAsync(new TableNpc { Id = Guid.NewGuid(), TableId = Guid.NewGuid(), Name = "Nobody" }));
+    }
+
+    // ---- Not-found semantics: a nullable result means null when missing, otherwise NotFoundException ----
+
+    [TestMethod]
+    public async Task GetImage_UnknownId_ThrowsNotFound()
+    {
+        InitServices(seedData: false);
+        var imageDal = Services!.GetRequiredService<IImageDal>();
+
+        await Assert.ThrowsExactlyAsync<NotFoundException>(() => imageDal.GetImage(12345));
+        await Assert.ThrowsExactlyAsync<NotFoundException>(() => imageDal.UpdateImage(12345, "data"));
+    }
+
+    [TestMethod]
+    public async Task AddImage_ThenGetImage_ReturnsIt()
+    {
+        InitServices(seedData: false);
+        var imageDal = Services!.GetRequiredService<IImageDal>();
+
+        var first = await imageDal.AddImage("one");
+        var second = await imageDal.AddImage("two");
+
+        Assert.AreNotEqual(first, second);
+        Assert.AreEqual("two", await imageDal.GetImage(second));
+    }
+
+    // ---- Players ----
+
+    [TestMethod]
+    public async Task SavePlayerAsync_ExplicitIdNotStored_InsertsWithThatId()
+    {
+        InitServices(seedData: false);
+        var playerDal = Services!.GetRequiredService<IPlayerDal>();
+
+        var saved = await playerDal.SavePlayerAsync(new Threa.Dal.Dto.Player { Id = 42, Email = "rocky", Name = "Rocky" });
+
+        Assert.AreEqual(42, saved.Id);
+        Assert.AreEqual("Rocky", (await playerDal.GetPlayerAsync(42))?.Name);
+        Assert.AreEqual(42, (await playerDal.GetPlayerByEmailAsync("rocky"))?.Id);
+    }
+
+    [TestMethod]
+    public async Task SavePlayerAsync_EmailChanged_LookupUsesTheNewEmail()
+    {
+        InitServices(seedData: false);
+        var playerDal = Services!.GetRequiredService<IPlayerDal>();
+        var player = await playerDal.SavePlayerAsync(new Threa.Dal.Dto.Player { Email = "old-name", Name = "Pat" });
+
+        player.Email = "new-name";
+        await playerDal.SavePlayerAsync(player);
+
+        Assert.IsNull(await playerDal.GetPlayerByEmailAsync("old-name"));
+        Assert.AreEqual(player.Id, (await playerDal.GetPlayerByEmailAsync("new-name"))?.Id);
+    }
+
+    [TestMethod]
+    public async Task SeedData_TestPlayers_AreStored()
+    {
+        InitServices();
+        var playerDal = Services!.GetRequiredService<IPlayerDal>();
+
+        Assert.IsNotNull(await playerDal.GetPlayerAsync(42));
+        Assert.IsNotNull(await playerDal.GetPlayerAsync(43));
     }
 }
