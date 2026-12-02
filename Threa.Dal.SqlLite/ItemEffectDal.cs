@@ -13,47 +13,24 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class ItemEffectDal : IItemEffectDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
     private readonly IEffectDefinitionDal _definitionDal;
     private readonly ICharacterItemDal _itemDal;
 
-    public ItemEffectDal(SqliteConnection connection, IEffectDefinitionDal definitionDal, ICharacterItemDal itemDal)
+    public ItemEffectDal(SqliteDatabase db, IEffectDefinitionDal definitionDal, ICharacterItemDal itemDal)
     {
-        Connection = connection;
+        _db = db;
         _definitionDal = definitionDal;
         _itemDal = itemDal;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS ItemEffects (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    ItemId TEXT NOT NULL,
-                    EffectDefinitionId INTEGER NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_ItemEffects_ItemId ON ItemEffects(ItemId);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating ItemEffects table", ex);
-        }
     }
 
     public async Task<List<ItemEffect>> GetItemEffectsAsync(Guid itemId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM ItemEffects WHERE ItemId = @ItemId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@ItemId", itemId.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -110,10 +87,11 @@ public class ItemEffectDal : IItemEffectDal
 
     public async Task<ItemEffect?> GetEffectAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM ItemEffects WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             using var reader = await command.ExecuteReaderAsync();
@@ -135,6 +113,7 @@ public class ItemEffectDal : IItemEffectDal
 
     public async Task<ItemEffect> ApplyEffectAsync(ItemEffect effect)
     {
+        using var connection = _db.Open();
         var definition = await _definitionDal.GetDefinitionAsync(effect.EffectDefinitionId);
         effect.Definition = definition;
 
@@ -177,7 +156,7 @@ public class ItemEffectDal : IItemEffectDal
         try
         {
             var sql = "INSERT INTO ItemEffects (Id, ItemId, EffectDefinitionId, Json) VALUES (@Id, @ItemId, @EffectDefinitionId, @Json)";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effect.Id.ToString());
             command.Parameters.AddWithValue("@ItemId", effect.ItemId.ToString());
@@ -194,10 +173,11 @@ public class ItemEffectDal : IItemEffectDal
 
     public async Task<ItemEffect> UpdateEffectAsync(ItemEffect effect)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "UPDATE ItemEffects SET Json = @Json WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", effect.Id.ToString());
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(effect));
@@ -218,10 +198,11 @@ public class ItemEffectDal : IItemEffectDal
 
     public async Task RemoveEffectAsync(Guid id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM ItemEffects WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
             await command.ExecuteNonQueryAsync();
@@ -234,10 +215,11 @@ public class ItemEffectDal : IItemEffectDal
 
     public async Task RemoveAllEffectsAsync(Guid itemId)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM ItemEffects WHERE ItemId = @ItemId";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@ItemId", itemId.ToString());
             await command.ExecuteNonQueryAsync();

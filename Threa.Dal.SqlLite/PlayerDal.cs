@@ -5,43 +5,20 @@ namespace Threa.Dal.Sqlite;
 
 public class PlayerDal : IPlayerDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public PlayerDal(SqliteConnection connection)
+    public PlayerDal(SqliteDatabase db)
     {
-        Connection = connection;
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS 
-                Players (
-                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                    Email TEXT NOT NULL,
-                    Json TEXT
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS 
-                IX_Players_Email ON Players (Email);
-
-                CREATE UNIQUE INDEX IF NOT EXISTS 
-                IX_Players_Id ON Players (Id);"
-            ;
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating player table", ex);
-        }
+        _db = db;
     }
 
     public async Task<IEnumerable<Player>> GetAllPlayersAsync()
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Id, Json FROM Players";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var players = new List<Player>();
@@ -66,10 +43,11 @@ public class PlayerDal : IPlayerDal
 
     public async Task DeletePlayerAsync(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM Players WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             await command.ExecuteNonQueryAsync();
@@ -82,10 +60,11 @@ public class PlayerDal : IPlayerDal
 
     public async Task<Player?> GetPlayerAsync(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM Players WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -105,10 +84,11 @@ public class PlayerDal : IPlayerDal
 
     public async Task<Player?> GetPlayerByEmailAsync(string email)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Id, Json FROM Players WHERE Email = @Email COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Email", email);
             using var reader = await command.ExecuteReaderAsync();
@@ -133,10 +113,11 @@ public class PlayerDal : IPlayerDal
 
     public async Task<Player> GetPlayerByEmailAsync(string email, string password)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Id, Json FROM Players WHERE Email = @Email COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Email", email);
             using var reader = await command.ExecuteReaderAsync();
@@ -170,10 +151,11 @@ public class PlayerDal : IPlayerDal
 
     public async Task<Player> SavePlayerAsync(Player player)
     {
+        using var connection = _db.Open();
         try
         {
             string sql;
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             if (player.Id <= 0)
             {
                 sql = "INSERT INTO Players (Email, Json) VALUES (@Email, @Json)";
@@ -191,7 +173,7 @@ public class PlayerDal : IPlayerDal
             if (player.Id <= 0)
             {
                 sql = "SELECT last_insert_rowid()";
-                using var idCommand = Connection.CreateCommand();
+                using var idCommand = connection.CreateCommand();
                 idCommand.CommandText = sql;
                 long? lastInsertId = (long?)idCommand.ExecuteScalar();
                 if (lastInsertId.HasValue)
@@ -209,6 +191,7 @@ public class PlayerDal : IPlayerDal
 
     public async Task ChangePassword(int id, string oldPassword, string newPassword)
     {
+        using var connection = _db.Open();
         var existingPlayer = await GetPlayerAsync(id)
             ?? throw new NotFoundException($"{nameof(Player)} {id}");
         try
@@ -225,7 +208,7 @@ public class PlayerDal : IPlayerDal
             existingPlayer.HashedPassword = BCrypt.Net.BCrypt.HashPassword(newPassword, existingPlayer.Salt);
 
             var sql = "UPDATE Players SET Json = @Json WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", existingPlayer.Id);
             command.Parameters.AddWithValue("@Json", System.Text.Json.JsonSerializer.Serialize(existingPlayer));

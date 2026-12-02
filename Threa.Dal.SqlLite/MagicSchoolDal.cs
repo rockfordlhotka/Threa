@@ -12,86 +12,27 @@ namespace Threa.Dal.Sqlite;
 /// SQLite implementation for magic school data access.
 /// </summary>
 /// <remarks>
-/// The core schools are inserted only when the MagicSchools table is first created,
+/// The core schools are inserted only when the MagicSchools table is first created (<see cref="SchemaInitializer"/>),
 /// so schools a GM deletes stay deleted and edits survive restarts.
 /// </remarks>
 public class MagicSchoolDal : IMagicSchoolDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public MagicSchoolDal(SqliteConnection connection)
+    public MagicSchoolDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            if (TableExists())
-                return;
-
-            // Create and seed atomically, so a concurrent first use can neither
-            // seed twice nor observe an empty table.
-            using var transaction = Connection.BeginTransaction();
-
-            // Re-check inside the write lock: another connection may have won the race.
-            if (TableExists(transaction))
-            {
-                transaction.Commit();
-                return;
-            }
-
-            using (var command = Connection.CreateCommand())
-            {
-                command.Transaction = transaction;
-                command.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS MagicSchools (
-                        Id TEXT NOT NULL PRIMARY KEY,
-                        Name TEXT NOT NULL,
-                        Json TEXT NOT NULL
-                    );
-                ";
-                command.ExecuteNonQuery();
-            }
-
-            foreach (var school in GetHardcodedSchools())
-            {
-                using var insert = Connection.CreateCommand();
-                insert.Transaction = transaction;
-                insert.CommandText = "INSERT OR IGNORE INTO MagicSchools (Id, Name, Json) VALUES (@Id, @Name, @Json)";
-                insert.Parameters.AddWithValue("@Id", school.Id);
-                insert.Parameters.AddWithValue("@Name", school.Name);
-                insert.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(school));
-                insert.ExecuteNonQuery();
-            }
-
-            transaction.Commit();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating MagicSchools table", ex);
-        }
-    }
-
-    private bool TableExists(SqliteTransaction? transaction = null)
-    {
-        using var command = Connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'MagicSchools'";
-        var count = (long?)command.ExecuteScalar() ?? 0;
-        return count > 0;
+        _db = db;
     }
 
     public async Task<List<MagicSchoolDefinition>> GetAllSchoolsAsync()
     {
+        using var connection = _db.Open();
         try
         {
             // rowid order keeps the seeded order with new schools appended;
             // MagicSchoolInfoList sorts by DisplayOrder itself
             var sql = "SELECT Json FROM MagicSchools ORDER BY rowid";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var schools = new List<MagicSchoolDefinition>();
@@ -111,10 +52,11 @@ public class MagicSchoolDal : IMagicSchoolDal
 
     public async Task<MagicSchoolDefinition?> GetSchoolAsync(string id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM MagicSchools WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -130,12 +72,13 @@ public class MagicSchoolDal : IMagicSchoolDal
 
     public async Task<MagicSchoolDefinition> SaveSchoolAsync(MagicSchoolDefinition school)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = @"
                 INSERT INTO MagicSchools (Id, Name, Json) VALUES (@Id, @Name, @Json)
                 ON CONFLICT(Id) DO UPDATE SET Name = excluded.Name, Json = excluded.Json";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", school.Id);
             command.Parameters.AddWithValue("@Name", school.Name);
@@ -151,6 +94,7 @@ public class MagicSchoolDal : IMagicSchoolDal
 
     public async Task DeleteSchoolAsync(string id)
     {
+        using var connection = _db.Open();
         var existing = await GetSchoolAsync(id);
         if (existing == null)
             return;
@@ -163,7 +107,7 @@ public class MagicSchoolDal : IMagicSchoolDal
         try
         {
             var sql = "DELETE FROM MagicSchools WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             await command.ExecuteNonQueryAsync();
@@ -177,7 +121,7 @@ public class MagicSchoolDal : IMagicSchoolDal
     /// <summary>
     /// Core magic schools, inserted when the MagicSchools table is first created.
     /// </summary>
-    private static List<MagicSchoolDefinition> GetHardcodedSchools()
+    internal static List<MagicSchoolDefinition> GetHardcodedSchools()
     {
         return
         [

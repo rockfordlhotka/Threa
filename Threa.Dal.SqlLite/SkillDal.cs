@@ -12,42 +12,20 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class SkillDal : ISkillDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public SkillDal(SqliteConnection connection)
+    public SkillDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS Skills (
-                    Id TEXT NOT NULL PRIMARY KEY,
-                    Name TEXT NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_Skills_Name ON Skills(Name);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating Skills table", ex);
-        }
+        _db = db;
     }
 
     public async Task<List<Skill>> GetAllSkillsAsync()
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM Skills ORDER BY Name";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var skills = new List<Skill>();
@@ -68,10 +46,11 @@ public class SkillDal : ISkillDal
 
     public async Task<Skill?> GetSkillAsync(string id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM Skills WHERE Id = @Id COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -88,6 +67,7 @@ public class SkillDal : ISkillDal
 
     public async Task<Skill> SaveSkillAsync(Skill skill)
     {
+        using var connection = _db.Open();
         try
         {
             // Check if skill exists
@@ -102,7 +82,7 @@ public class SkillDal : ISkillDal
                 sql = "UPDATE Skills SET Name = @Name, Json = @Json WHERE Id = @Id COLLATE NOCASE";
             }
 
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", skill.Id);
             command.Parameters.AddWithValue("@Name", skill.Name);
@@ -119,10 +99,11 @@ public class SkillDal : ISkillDal
 
     public async Task DeleteSkillAsync(string id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "DELETE FROM Skills WHERE Id = @Id COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             await command.ExecuteNonQueryAsync();

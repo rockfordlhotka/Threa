@@ -528,11 +528,13 @@ public class DeleteCommand : AsyncCommand<EmailSettings>
 {
     private readonly IPlayerDal _playerDal;
     private readonly ICharacterDal _characterDal;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public DeleteCommand(IPlayerDal playerDal, ICharacterDal characterDal)
+    public DeleteCommand(IPlayerDal playerDal, ICharacterDal characterDal, IUnitOfWork unitOfWork)
     {
         _playerDal = playerDal;
         _characterDal = characterDal;
+        _unitOfWork = unitOfWork;
     }
 
     public override async Task<int> ExecuteAsync(CommandContext context, EmailSettings settings, CancellationToken cancellationToken)
@@ -555,16 +557,18 @@ public class DeleteCommand : AsyncCommand<EmailSettings>
             return 0;
         }
 
-        // Delete all characters
-        var characters = await _characterDal.GetCharactersAsync(player.Id);
-        foreach (var character in characters)
+        // The player and all their characters, all or nothing (read inside the unit, which holds
+        // the write lock, so a character created meanwhile can't be left behind)
+        var characters = await _unitOfWork.RunAsync(async () =>
         {
-            await _characterDal.DeleteCharacterAsync(character.Id);
+            var owned = await _characterDal.GetCharactersAsync(player.Id);
+            foreach (var character in owned)
+                await _characterDal.DeleteCharacterAsync(character.Id);
+            await _playerDal.DeletePlayerAsync(player.Id);
+            return owned;
+        });
+        foreach (var character in characters)
             AnsiConsole.MarkupLine($"[grey]Deleted character:[/] {Markup.Escape(character.Name)}");
-        }
-
-        // Delete player
-        await _playerDal.DeletePlayerAsync(player.Id);
 
         AnsiConsole.MarkupLine($"[green]Deleted user:[/] {Markup.Escape(settings.Email)}");
         if (characters.Count > 0)

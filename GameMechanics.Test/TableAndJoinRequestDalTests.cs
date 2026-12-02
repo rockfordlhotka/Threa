@@ -4,6 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Threading.Tasks;
 using Threa.Dal;
+using Threa.Dal.Sqlite;
 using Threa.Dal.Dto;
 
 namespace GameMechanics.Test;
@@ -57,10 +58,9 @@ public class TableAndJoinRequestDalTests : TestBase
         });
 
         // Rows written by older versions have 0 in the PlayerId column
-        var connection = provider.GetRequiredService<SqliteConnection>();
-        using (var command = connection.CreateCommand())
+        using (var connection = provider.GetRequiredService<SqliteDatabase>().Open())
+        using (var command = connection.CreateCommand("UPDATE TableCharacters SET PlayerId = 0"))
         {
-            command.CommandText = "UPDATE TableCharacters SET PlayerId = 0";
             await command.ExecuteNonQueryAsync();
         }
 

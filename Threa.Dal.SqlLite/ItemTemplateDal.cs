@@ -12,32 +12,11 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class ItemTemplateDal : IItemTemplateDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public ItemTemplateDal(SqliteConnection connection)
+    public ItemTemplateDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS ItemTemplates (
-                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                    Json TEXT NOT NULL
-                );
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating ItemTemplates table", ex);
-        }
+        _db = db;
     }
 
     /// <summary>
@@ -63,10 +42,11 @@ public class ItemTemplateDal : IItemTemplateDal
 
     public async Task<List<ItemTemplate>> GetAllTemplatesAsync()
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Id, Json FROM ItemTemplates";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var templates = new List<ItemTemplate>();
@@ -99,10 +79,11 @@ public class ItemTemplateDal : IItemTemplateDal
 
     public async Task<ItemTemplate> GetTemplateAsync(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Id, Json FROM ItemTemplates WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -139,6 +120,7 @@ public class ItemTemplateDal : IItemTemplateDal
 
     public async Task<ItemTemplate> SaveTemplateAsync(ItemTemplate template)
     {
+        using var connection = _db.Open();
         try
         {
             // Sync legacy EquipmentSlot from EquipmentSlots before saving
@@ -148,7 +130,7 @@ public class ItemTemplateDal : IItemTemplateDal
                 template.EquipmentSlots = [template.EquipmentSlot];
 
             string sql;
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
 
             if (template.Id <= 0)
             {
@@ -158,7 +140,7 @@ public class ItemTemplateDal : IItemTemplateDal
                 command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(template));
                 await command.ExecuteNonQueryAsync();
 
-                using var idCommand = Connection.CreateCommand();
+                using var idCommand = connection.CreateCommand();
                 idCommand.CommandText = "SELECT last_insert_rowid()";
                 long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
                 if (lastInsertId.HasValue)
@@ -169,7 +151,7 @@ public class ItemTemplateDal : IItemTemplateDal
             else
             {
                 // Check if exists
-                using var checkCommand = Connection.CreateCommand();
+                using var checkCommand = connection.CreateCommand();
                 checkCommand.CommandText = "SELECT COUNT(*) FROM ItemTemplates WHERE Id = @Id";
                 checkCommand.Parameters.AddWithValue("@Id", template.Id);
                 var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;

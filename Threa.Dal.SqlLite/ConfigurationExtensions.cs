@@ -1,5 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Threa.Dal.Sqlite;
 
@@ -13,11 +12,11 @@ public static class SqliteConfigurationExtensions
     public static void AddSqlite(this IServiceCollection services)
     {
         RegisterDalServices(services);
-        services.AddScoped<SqliteConnection>(provider =>
+        services.AddSingleton(provider =>
         {
             var config = provider.GetService<IConfiguration>();
             var dbPath = config?["ConnectionStrings:Sqlite"] ?? "threa.db";
-            return CreateConnection(dbPath);
+            return new SqliteDatabase(dbPath);
         });
     }
 
@@ -30,11 +29,14 @@ public static class SqliteConfigurationExtensions
     public static void AddTestSqlite(this IServiceCollection services, string databasePath)
     {
         RegisterDalServices(services);
-        services.AddScoped<SqliteConnection>(provider => CreateConnection(databasePath));
+        services.AddSingleton(_ => new SqliteDatabase(databasePath));
     }
 
     private static void RegisterDalServices(IServiceCollection services)
     {
+        // Each DAL call opens its own pooled connection (SqliteDatabase.Open), so the DALs
+        // hold no connection and nothing lives for a whole Blazor circuit
+        services.AddSingleton<IUnitOfWork>(provider => provider.GetRequiredService<SqliteDatabase>());
         services.AddTransient<IPlayerDal, PlayerDal>();
         services.AddTransient<ICharacterDal, CharacterDal>();
         services.AddTransient<IImageDal, ImageDal>();
@@ -52,19 +54,5 @@ public static class SqliteConfigurationExtensions
         services.AddTransient<IManaDal, ManaDal>();
         services.AddTransient<ISpellDefinitionDal, SpellDefinitionDal>();
         services.AddTransient<ILocationEffectDal, LocationEffectDal>();
-    }
-
-    private static SqliteConnection CreateConnection(string dbPath)
-    {
-        // Use shared cache and disable connection caching to ensure cross-connection visibility
-        var conn = new SqliteConnection($"Data Source={dbPath};Cache=Shared");
-        conn.Open();
-        // Enable WAL mode for better concurrent read/write support
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA read_uncommitted=1;";
-            cmd.ExecuteNonQuery();
-        }
-        return conn;
     }
 }

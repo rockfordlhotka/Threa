@@ -12,42 +12,20 @@ namespace Threa.Dal.Sqlite;
 /// </summary>
 public class EffectDefinitionDal : IEffectDefinitionDal
 {
-    private readonly SqliteConnection Connection;
+    private readonly SqliteDatabase _db;
 
-    public EffectDefinitionDal(SqliteConnection connection)
+    public EffectDefinitionDal(SqliteDatabase db)
     {
-        Connection = connection;
-        InitializeTable();
-    }
-
-    private void InitializeTable()
-    {
-        try
-        {
-            var sql = @"
-                CREATE TABLE IF NOT EXISTS EffectDefinitions (
-                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                    Name TEXT NOT NULL,
-                    Json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_EffectDefinitions_Name ON EffectDefinitions(Name);
-            ";
-            using var command = Connection.CreateCommand();
-            command.CommandText = sql;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException("Error creating EffectDefinitions table", ex);
-        }
+        _db = db;
     }
 
     public async Task<List<EffectDefinition>> GetAllDefinitionsAsync()
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM EffectDefinitions";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var definitions = new List<EffectDefinition>();
@@ -74,10 +52,11 @@ public class EffectDefinitionDal : IEffectDefinitionDal
 
     public async Task<EffectDefinition> GetDefinitionAsync(int id)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM EffectDefinitions WHERE Id = @Id";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -101,10 +80,11 @@ public class EffectDefinitionDal : IEffectDefinitionDal
 
     public async Task<EffectDefinition?> GetDefinitionByNameAsync(string name)
     {
+        using var connection = _db.Open();
         try
         {
             var sql = "SELECT Json FROM EffectDefinitions WHERE Name = @Name COLLATE NOCASE";
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Name", name);
             using var reader = await command.ExecuteReaderAsync();
@@ -131,10 +111,11 @@ public class EffectDefinitionDal : IEffectDefinitionDal
 
     public async Task<EffectDefinition> SaveDefinitionAsync(EffectDefinition definition)
     {
+        using var connection = _db.Open();
         try
         {
             string sql;
-            using var command = Connection.CreateCommand();
+            using var command = connection.CreateCommand();
 
             if (definition.Id <= 0)
             {
@@ -145,7 +126,7 @@ public class EffectDefinitionDal : IEffectDefinitionDal
                 command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(definition));
                 await command.ExecuteNonQueryAsync();
 
-                using var idCommand = Connection.CreateCommand();
+                using var idCommand = connection.CreateCommand();
                 idCommand.CommandText = "SELECT last_insert_rowid()";
                 long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
                 if (lastInsertId.HasValue)
@@ -156,7 +137,7 @@ public class EffectDefinitionDal : IEffectDefinitionDal
             else
             {
                 // Check if exists
-                using var checkCommand = Connection.CreateCommand();
+                using var checkCommand = connection.CreateCommand();
                 checkCommand.CommandText = "SELECT COUNT(*) FROM EffectDefinitions WHERE Id = @Id";
                 checkCommand.Parameters.AddWithValue("@Id", definition.Id);
                 var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;

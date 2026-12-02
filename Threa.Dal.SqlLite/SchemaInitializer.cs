@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace Threa.Dal.Sqlite;
+
+/// <summary>
+/// The database schema in one place: ordered migrations, each applied once and recorded in
+/// <c>SchemaVersion</c>. <see cref="SqliteDatabase"/> runs it on first use, so every table exists
+/// before any DAL touches it (the DALs no longer run DDL themselves).
+/// </summary>
+/// <remarks>
+/// Add a migration by appending to <see cref="Migrations"/> with the next number. Never change a
+/// released migration: databases that already applied it won't run it again.
+/// </remarks>
+internal static class SchemaInitializer
+{
+    private sealed record Migration(int Version, string Description, Action<SqliteConnection, SqliteTransaction> Apply);
+
+    private static readonly Migration[] Migrations =
+    [
+        new(1, "Game tables; PlayerId on TableCharacters", CreateGameTables),
+        new(2, "Every other table (seeding the reference data a new table starts with)", CreateRemainingTables),
+        new(3, "Remove rows left behind by deleted characters, items and tables", RemoveOrphans),
+    ];
+
+    /// <summary>The schema version this code expects.</summary>
+    public static int CurrentVersion => Migrations[^1].Version;
+
+    public static void Migrate(SqliteConnection connection)
+    {
+        // Not allowed inside a transaction; persistent once set
+        Execute(connection, null, "PRAGMA journal_mode=WAL;");
+        Execute(connection, null, @"
+            CREATE TABLE IF NOT EXISTS SchemaVersion (
+                Version INTEGER NOT NULL PRIMARY KEY,
+                AppliedAt TEXT NOT NULL
+            );");
+
+        // One write transaction for the whole upgrade: a second process starting at the same
+        // time waits, then finds the work done
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var version = GetVersion(connection, transaction);
+        foreach (var migration in Migrations)
+        {
+            if (migration.Version <= version)
+                continue;
+            try
+            {
+                migration.Apply(connection, transaction);
+            }
+            catch (Exception ex)
+            {
+                throw new OperationFailedException($"Error applying schema migration {migration.Version} ({migration.Description})", ex);
+            }
+            using var record = connection.CreateCommand();
+            record.Transaction = transaction;
+            record.CommandText = "INSERT OR REPLACE INTO SchemaVersion (Version, AppliedAt) VALUES (@Version, @AppliedAt)";
+            record.Parameters.AddWithValue("@Version", migration.Version);
+            record.Parameters.AddWithValue("@AppliedAt", DateTime.UtcNow.ToString("o"));
+            record.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
+    /// <summary>The highest applied migration (0 for a new database). Errors propagate.</summary>
+    internal static int GetVersion(SqliteConnection connection, SqliteTransaction? transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COALESCE(MAX(Version), 0) FROM SchemaVersion";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    private static void CreateGameTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS GameTables (
+                Id TEXT NOT NULL PRIMARY KEY,
+                GameMasterId INTEGER NOT NULL,
+                Json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS TableCharacters (
+                TableId TEXT NOT NULL,
+                CharacterId INTEGER NOT NULL,
+                Json TEXT,
+                PRIMARY KEY (TableId, CharacterId)
+            );
+
+            CREATE TABLE IF NOT EXISTS TableNpcs (
+                Id TEXT NOT NULL PRIMARY KEY,
+                TableId TEXT NOT NULL,
+                Json TEXT
+            );");
+
+        if (!ColumnExists(connection, transaction, "TableCharacters", "PlayerId"))
+            Execute(connection, transaction, "ALTER TABLE TableCharacters ADD COLUMN PlayerId INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private static void CreateRemainingTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS Players (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                Email TEXT NOT NULL,
+                Json TEXT
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_Players_Email ON Players (Email);
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_Players_Id ON Players (Id);
+
+            CREATE TABLE IF NOT EXISTS Characters (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                PlayerId INTEGER NOT NULL,
+                Json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS Images (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                Image TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS ItemTemplates (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                Json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS CharacterItems (
+                Id TEXT NOT NULL PRIMARY KEY,
+                OwnerCharacterId INTEGER NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_CharacterItems_Owner ON CharacterItems(OwnerCharacterId);
+
+            CREATE TABLE IF NOT EXISTS EffectDefinitions (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_EffectDefinitions_Name ON EffectDefinitions(Name);
+
+            CREATE TABLE IF NOT EXISTS CharacterEffects (
+                Id TEXT NOT NULL PRIMARY KEY,
+                CharacterId INTEGER NOT NULL,
+                EffectDefinitionId INTEGER NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_CharacterEffects_CharacterId ON CharacterEffects(CharacterId);
+
+            CREATE TABLE IF NOT EXISTS ItemEffects (
+                Id TEXT NOT NULL PRIMARY KEY,
+                ItemId TEXT NOT NULL,
+                EffectDefinitionId INTEGER NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_ItemEffects_ItemId ON ItemEffects(ItemId);
+
+            CREATE TABLE IF NOT EXISTS Skills (
+                Id TEXT NOT NULL PRIMARY KEY,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_Skills_Name ON Skills(Name);
+
+            CREATE TABLE IF NOT EXISTS JoinRequests (
+                Id TEXT NOT NULL PRIMARY KEY,
+                CharacterId INTEGER NOT NULL,
+                TableId TEXT NOT NULL,
+                PlayerId INTEGER NOT NULL,
+                Status INTEGER NOT NULL,
+                Json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS IX_JoinRequests_PlayerId ON JoinRequests(PlayerId);
+            CREATE INDEX IF NOT EXISTS IX_JoinRequests_TableId ON JoinRequests(TableId);
+            CREATE INDEX IF NOT EXISTS IX_JoinRequests_CharacterId ON JoinRequests(CharacterId);
+
+            CREATE TABLE IF NOT EXISTS CharacterMana (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                CharacterId INTEGER NOT NULL,
+                MagicSchool INTEGER NOT NULL,
+                Json TEXT NOT NULL,
+                UNIQUE(CharacterId, MagicSchool)
+            );
+            CREATE INDEX IF NOT EXISTS IX_CharacterMana_CharacterId ON CharacterMana(CharacterId);
+
+            CREATE TABLE IF NOT EXISTS SpellDefinitions (
+                SkillId TEXT NOT NULL PRIMARY KEY,
+                MagicSchool INTEGER NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_SpellDefinitions_MagicSchool ON SpellDefinitions(MagicSchool);
+
+            CREATE TABLE IF NOT EXISTS SpellLocations (
+                Id TEXT NOT NULL PRIMARY KEY,
+                CampaignId INTEGER,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_SpellLocations_CampaignId ON SpellLocations(CampaignId);
+
+            CREATE TABLE IF NOT EXISTS LocationEffects (
+                Id TEXT NOT NULL PRIMARY KEY,
+                LocationId TEXT NOT NULL,
+                IsActive INTEGER NOT NULL DEFAULT 1,
+                Json TEXT NOT NULL,
+                FOREIGN KEY (LocationId) REFERENCES SpellLocations(Id)
+            );
+            CREATE INDEX IF NOT EXISTS IX_LocationEffects_LocationId ON LocationEffects(LocationId);
+            CREATE INDEX IF NOT EXISTS IX_LocationEffects_IsActive ON LocationEffects(IsActive);
+
+            CREATE TABLE IF NOT EXISTS EffectTemplates (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Name TEXT NOT NULL,
+                EffectType INTEGER NOT NULL,
+                Description TEXT,
+                IconName TEXT,
+                Color TEXT,
+                DefaultDurationValue INTEGER,
+                DurationType INTEGER NOT NULL DEFAULT 0,
+                StateJson TEXT,
+                Tags TEXT,
+                IsSystem INTEGER NOT NULL DEFAULT 0,
+                IsActive INTEGER NOT NULL DEFAULT 1,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT
+            );");
+
+        // Species and magic schools start with the defaults only when their table is new, so
+        // ones a GM deleted stay deleted
+        if (!TableExists(connection, transaction, "Species"))
+        {
+            Execute(connection, transaction, @"
+                CREATE TABLE Species (
+                    Id TEXT NOT NULL PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    Json TEXT NOT NULL
+                );");
+            foreach (var species in SpeciesDal.GetHardcodedSpecies())
+                InsertNamedJson(connection, transaction, "Species", species.Id, species.Name, JsonSerializer.Serialize(species));
+        }
+
+        if (!TableExists(connection, transaction, "MagicSchools"))
+        {
+            Execute(connection, transaction, @"
+                CREATE TABLE MagicSchools (
+                    Id TEXT NOT NULL PRIMARY KEY,
+                    Name TEXT NOT NULL,
+                    Json TEXT NOT NULL
+                );");
+            foreach (var school in MagicSchoolDal.GetHardcodedSchools())
+                InsertNamedJson(connection, transaction, "MagicSchools", school.Id, school.Name, JsonSerializer.Serialize(school));
+        }
+
+        // The effect templates were seeded whenever the table was empty
+        using var count = connection.CreateCommand();
+        count.Transaction = transaction;
+        count.CommandText = "SELECT COUNT(*) FROM EffectTemplates";
+        if (Convert.ToInt64(count.ExecuteScalar()) == 0)
+        {
+            foreach (var template in EffectTemplateDal.GetSeedTemplates())
+            {
+                using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                EffectTemplateDal.PrepareInsert(insert, template, withId: false);
+                insert.ExecuteNonQuery();
+            }
+        }
+    }
+
+    private static void RemoveOrphans(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        // There are no foreign keys, and deleting a character or table used to leave these behind
+        Execute(connection, transaction, @"
+            DELETE FROM CharacterItems WHERE OwnerCharacterId NOT IN (SELECT Id FROM Characters);
+            DELETE FROM ItemEffects WHERE ItemId NOT IN (SELECT Id FROM CharacterItems);
+            -- Items left inside a deleted container go back to the owner's inventory
+            UPDATE CharacterItems SET Json = json_set(Json, '$.ContainerItemId', NULL)
+                WHERE json_extract(Json, '$.ContainerItemId') IS NOT NULL
+                  AND json_extract(Json, '$.ContainerItemId') NOT IN (SELECT Id FROM CharacterItems);
+            DELETE FROM CharacterEffects WHERE CharacterId NOT IN (SELECT Id FROM Characters);
+            DELETE FROM CharacterMana WHERE CharacterId NOT IN (SELECT Id FROM Characters);
+            DELETE FROM TableCharacters
+                WHERE CharacterId NOT IN (SELECT Id FROM Characters)
+                   OR TableId NOT IN (SELECT Id FROM GameTables);
+            DELETE FROM TableNpcs WHERE TableId NOT IN (SELECT Id FROM GameTables);
+            DELETE FROM JoinRequests
+                WHERE CharacterId NOT IN (SELECT Id FROM Characters)
+                   OR TableId NOT IN (SELECT Id FROM GameTables);");
+    }
+
+    private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)
+    {
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = $"INSERT OR IGNORE INTO {table} (Id, Name, Json) VALUES (@Id, @Name, @Json)";
+        insert.Parameters.AddWithValue("@Id", id);
+        insert.Parameters.AddWithValue("@Name", name);
+        insert.Parameters.AddWithValue("@Json", json);
+        insert.ExecuteNonQuery();
+    }
+
+    private static bool TableExists(SqliteConnection connection, SqliteTransaction transaction, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @Name";
+        command.Parameters.AddWithValue("@Name", table);
+        return Convert.ToInt64(command.ExecuteScalar()) > 0;
+    }
+
+    private static bool ColumnExists(SqliteConnection connection, SqliteTransaction transaction, string table, string column)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info(@Table) WHERE name = @Column";
+        command.Parameters.AddWithValue("@Table", table);
+        command.Parameters.AddWithValue("@Column", column);
+        return Convert.ToInt64(command.ExecuteScalar()) > 0;
+    }
+
+    private static void Execute(SqliteConnection connection, SqliteTransaction? transaction, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+}

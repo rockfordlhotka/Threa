@@ -46,11 +46,6 @@ public interface ITableDal
     Task<TableCharacter> AddCharacterToTableAsync(TableCharacter tableCharacter);
 
     /// <summary>
-    /// Updates a character's status at a table.
-    /// </summary>
-    Task UpdateTableCharacterAsync(TableCharacter tableCharacter);
-
-    /// <summary>
     /// Removes a character from a table.
     /// </summary>
     Task RemoveCharacterFromTableAsync(Guid tableId, int characterId);
