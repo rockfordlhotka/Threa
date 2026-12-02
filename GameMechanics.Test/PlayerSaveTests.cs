@@ -94,6 +94,42 @@ public class PlayerSaveTests : TestBase
         Assert.IsTrue(BCrypt.Net.BCrypt.Verify(OriginalPassword, stored!.HashedPassword), "The password must not change");
     }
 
+    [DataTestMethod]
+    [DataRow("")]
+    [DataRow(null)]
+    [DataRow("wrong-pw")]
+    public async Task Login_WithoutTheRightPassword_Refused(string? password)
+    {
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+        var portal = provider.GetRequiredService<IDataPortal<UserValidation>>();
+
+        await Assert.ThrowsAsync<DataPortalException>(() => portal.ExecuteAsync("bob", password!));
+    }
+
+    [TestMethod]
+    public async Task Login_RightPassword_SignsIn()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync();
+
+        var login = await provider.GetRequiredService<IDataPortal<UserValidation>>().ExecuteAsync("bob", OriginalPassword);
+
+        Assert.IsTrue(login.Principal.Identity!.IsAuthenticated);
+        Assert.AreEqual(saved.Id.ToString(), login.Principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+    }
+
+    [TestMethod]
+    public async Task GetPlayerByEmailWithPassword_EmptyPassword_NotFound()
+    {
+        // The password overload is the login check: an empty password must never skip verification
+        var provider = InitServices(seedData: false);
+        await AddFullPlayerAsync();
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("bob", ""));
+    }
+
     [TestMethod]
     public async Task PlayerEditSave_ChangeName_KeepsPasswordRolesAndEnabledState()
     {

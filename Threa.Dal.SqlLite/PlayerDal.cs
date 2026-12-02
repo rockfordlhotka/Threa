@@ -144,13 +144,13 @@ public class PlayerDal : IPlayerDal
             if (result != null)
             {
                 result.Id = id;
-                if (!string.IsNullOrEmpty(password))
-                {
-                    // Verify the password using BCrypt
-                    if (string.IsNullOrEmpty(result.HashedPassword) || 
-                        !BCrypt.Net.BCrypt.Verify(password, result.HashedPassword))
-                        throw new NotFoundException($"{nameof(Player)} {email}");
-                }
+                // Always verify: this overload is the login check, so an empty password (or an
+                // account without a password hash) never matches. Lookups without a password use
+                // GetPlayerByEmailAsync(email).
+                if (string.IsNullOrEmpty(password) ||
+                    string.IsNullOrEmpty(result.HashedPassword) ||
+                    !BCrypt.Net.BCrypt.Verify(password, result.HashedPassword))
+                    throw new NotFoundException($"{nameof(Player)} {email}");
                 return result;
             }
             else

@@ -20,6 +20,10 @@ public class UserValidation : CommandBase<UserValidation>
     [Execute]
     private async Task Execute(string username, string password, [Inject] IPlayerDal dal)
     {
+        // Credentials are required here, not only in the DAL: a missing password must never
+        // turn into "look the user up without checking"
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+            throw new System.Security.SecurityException("Invalid credentials");
         var player = await dal.GetPlayerByEmailAsync(username, password);
         if (!player.IsEnabled)
             throw new InvalidOperationException("Account is disabled");
