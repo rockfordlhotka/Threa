@@ -42,7 +42,7 @@
                             <label class="form-check-label @(!Shown(Options.CanActiveDefense) ? "text-muted" : "")" for="defDodge">
                                 <strong>Dodge</strong>
                                 <small class="@(!Shown(Options.CanActiveDefense) ? "text-danger" : "text-muted") d-block">
-                                    @(Shown(Options.CanActiveDefense) ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : "Not enough resources")
+                                    @(Shown(Options.CanActiveDefense) ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : UnavailableReason)
                                 </small>
                             </label>
                         </div>
@@ -75,7 +75,7 @@
                                     <small class="@(!Shown(Options.CanShieldBlock) ? "text-danger" : "text-muted") d-block">
                                         @(Shown(Options.CanShieldBlock)
                                             ? $"{Options.ShieldName ?? "Shield"}: Shield AS + roll vs 8 to absorb; TV stays passive (1 AP + 1 FAT)"
-                                            : "Not enough resources")
+                                            : UnavailableReason)
                                     </small>
                                 </label>
                             </div>
@@ -340,13 +340,18 @@
             Cover = cover
         });
 
+    // Why an active defense isn't offered: the defender can't act at all, or can't pay
+    private string UnavailableReason =>
+        !Options.CanAct ? "Can't act (passed out, FAT 0 or VIT 1): passive only" : "Not enough resources";
+
     // The attacker sees the defender's choices read-only, without the defender's options
     private bool Shown(bool available) => IsReadOnly || available;
 
     private string GetParryHint() =>
         IsReadOnly ? "TV = Weapon AS + roll (1 AP + 1 FAT)"
         : !Options.HasParryWeapon ? "Needs a melee weapon equipped"
+        : !Options.CanAct ? UnavailableReason
         : Options.IsInParryMode ? $"FREE while in Parry Mode ({Options.ParryWeaponName})"
-        : !Options.CanParry ? "Not enough resources"
+        : !Options.CanParry ? UnavailableReason
         : $"TV = {Options.ParrySkillName} AS + roll (1 AP + 1 FAT)";
 }

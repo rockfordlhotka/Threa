@@ -305,7 +305,9 @@ public class RoundPhaseService
                     if (!RoundPhaseCosts.CanAfford(character, units, costType))
                     {
                         _tracker.Unschedule(tableId, round, phase, characterId);
-                        messages.Add($"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there");
+                        messages.Add(character.CannotActReason is { } cannotAct
+                            ? $"{cannotAct}, so won't act in {RoundPhaseState.FormatPhase(phase)}"
+                            : $"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there");
                         continue;
                     }
                     RoundPhaseCosts.Charge(character, units, costType);
