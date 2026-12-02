@@ -211,18 +211,9 @@
                                             <td class="fw-bold text-danger">@GetMultiActionPenalty()</td>
                                         </tr>
                                     }
-                                    @if (GetEffectModifier() != 0)
-                                    {
-                                        <tr>
-                                            <td>Effect Modifiers:</td>
-                                            <td class="fw-bold @(GetEffectModifier() >= 0 ? "text-success" : "text-danger")">
-                                                @(GetEffectModifier() >= 0 ? "+" : "")@GetEffectModifier()
-                                            </td>
-                                        </tr>
-                                    }
                                     <tr class="table-active">
                                         <td><strong>Effective AS:</strong></td>
-                                        <td><strong class="fs-5">@(ShieldSkillAS + boostValue + GetMultiActionPenalty() + GetEffectModifier())</strong></td>
+                                        <td><strong class="fs-5">@(ShieldSkillAS + boostValue + GetMultiActionPenalty())</strong></td>
                                     </tr>
                                 }
                                 else if (defenseType == DefenseTypeOption.Passive)
@@ -259,15 +250,6 @@
                                         <tr>
                                             <td>Multi-Action Penalty:</td>
                                             <td class="fw-bold text-danger">@GetMultiActionPenalty()</td>
-                                        </tr>
-                                    }
-                                    @if (GetEffectModifier() != 0)
-                                    {
-                                        <tr>
-                                            <td>Effect Modifiers:</td>
-                                            <td class="fw-bold @(GetEffectModifier() >= 0 ? "text-success" : "text-danger")">
-                                                @(GetEffectModifier() >= 0 ? "+" : "")@GetEffectModifier()
-                                            </td>
                                         </tr>
                                     }
                                     <tr class="table-active">
@@ -854,23 +836,9 @@
 
     private int GetMultiActionPenalty() => Character?.ActionPoints.MultiActionPenalty ?? 0;
 
-    private int GetEffectModifier()
-    {
-        if (Character == null) return 0;
-        // For defense, use the Dodge skill for effect modifiers (or the specific skill being used)
-        var skillName = defenseType switch
-        {
-            DefenseTypeOption.Dodge or DefenseTypeOption.Passive => "Dodge",
-            DefenseTypeOption.Parry => WeaponSkillName,
-            DefenseTypeOption.ShieldBlock => "Shield",
-            _ => "Dodge"
-        };
-        var dodgeSkill = Character.Skills.FirstOrDefault(s => s.Name.Equals("Dodge", StringComparison.OrdinalIgnoreCase));
-        var attrName = dodgeSkill?.PrimaryAttribute ?? "AGI";
-        return Character.Effects.GetAbilityScoreModifier(skillName, attrName, GetBaseAS());
-    }
-
-    private int GetEffectiveAS() => GetBaseAS() + boostValue + GetMultiActionPenalty() + GetEffectModifier();
+    // The skill AS already includes effects; the multiple-action penalty applies to a defense that
+    // is an action (costs AP), not to passive defense
+    private int GetEffectiveAS() => GetBaseAS() + boostValue + (RequiresCost() ? GetMultiActionPenalty() : 0);
     private int GetPassiveTV() => GetDodgeAS() - 1;
 
     private int GetAvailableAPForBoost()
@@ -1002,6 +970,9 @@
     {
         if (!CanDefend() || Character == null) return;
 
+        // The AS is read before the action is counted and paid for
+        int effectiveAS = GetEffectiveAS();
+
         // Deduct costs if required
         if (RequiresCost())
         {
@@ -1009,7 +980,6 @@
         }
 
         // Roll defense
-        int effectiveAS = GetEffectiveAS();
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();
         int tv = effectiveAS + diceRoll;
 
@@ -1031,11 +1001,13 @@
     {
         if (!CanDefend() || Character == null) return;
 
+        // The AS is read before the action is counted and paid for
+        int effectiveAS = ShieldSkillAS + boostValue + GetMultiActionPenalty();
+
         // Deduct costs
         DeductCosts();
 
         // Roll shield block vs TV 8
-        int effectiveAS = ShieldSkillAS + boostValue + GetMultiActionPenalty() + GetEffectModifier();
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();
         int rollTotal = effectiveAS + diceRoll;
         bool success = rollTotal >= 8;

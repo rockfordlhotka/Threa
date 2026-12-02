@@ -233,15 +233,6 @@
                                         <td class="fw-bold text-danger">@GetMultiActionPenalty()</td>
                                     </tr>
                                 }
-                                @if (GetEffectModifier() != 0)
-                                {
-                                    <tr>
-                                        <td>Effect Modifiers:</td>
-                                        <td class="fw-bold @(GetEffectModifier() >= 0 ? "text-success" : "text-danger")">
-                                            @(GetEffectModifier() >= 0 ? "+" : "")@GetEffectModifier()
-                                        </td>
-                                    </tr>
-                                }
                                 <tr class="table-active">
                                     <td><strong>Effective AS:</strong></td>
                                     <td><strong class="fs-5">@GetEffectiveAS()</strong></td>
@@ -512,19 +503,12 @@
         return Character?.ActionPoints.MultiActionPenalty ?? 0;
     }
 
-    private int GetEffectModifier()
-    {
-        if (Character == null) return 0;
-        var skill = GetSelectedSkill();
-        if (skill == null) return 0;
-        return Character.Effects.GetAbilityScoreModifier(skill.Name, skill.PrimaryAttribute, skill.AbilityScore);
-    }
-
     private int GetEffectiveAS()
     {
         var skill = GetSelectedSkill();
         if (skill == null) return 0;
-        return skill.AbilityScore + boostValue + GetMultiActionPenalty() + GetEffectModifier() + GetActiveAVModifier();
+        // The skill AS already includes effects (ActionAbilityScore)
+        return skill.AbilityScore + boostValue + GetMultiActionPenalty() + GetActiveAVModifier();
     }
 
     private int GetAvailableAPForBoost()
@@ -605,13 +589,16 @@
         var totalAPCost = baseAPCost + boostAPCost;
         var totalFATCost = baseFATCost + boostFATCost;
 
+        // The AS is read before the action is counted and paid for, so the round's first
+        // attack takes no multiple-action penalty
+        int effectiveAS = GetEffectiveAS();
+
         Character.ActionPoints.Available -= totalAPCost;
         Character.ActionPoints.ActionsTakenThisRound += 1;
         if (totalFATCost > 0)
             Character.Fatigue.Value -= totalFATCost;
 
         // Roll attack
-        int effectiveAS = GetEffectiveAS();
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();
         int av = effectiveAS + diceRoll;
 

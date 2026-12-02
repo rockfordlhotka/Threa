@@ -558,6 +558,14 @@
             CombatStanceBehavior.EndParryMode(Character);
         }
 
+        // The action's AS (ActionAbilityScore), read before the action is counted: the skill AS
+        // (attribute, level, item and chip bonuses, effects and wounds) + boost, -1 if the
+        // character already acted this round
+        int baseAS = selectedSkill.AbilityScore;
+        int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
+        int effectiveAS = baseAS + boostValue - multiActionPenalty;
+        int woundPenalty = 0; // wounds are already in the skill AS
+
         // Deduct costs
         var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
         var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
@@ -566,25 +574,6 @@
         Character.ActionPoints.ActionsTakenThisRound += 1;
         if ((fatCost + boostFATCost) > 0)
             Character.Fatigue.Value -= (fatCost + boostFATCost);
-
-        // Calculate effective AS
-        // IMPORTANT: selectedSkill.AbilityScore already includes attribute value,
-        // skill level, -5 offset, item bonuses, effect modifiers, and fatigue penalty.
-        int baseAS = selectedSkill.AbilityScore;
-        int effectiveAS = baseAS + boostValue;
-
-        // Apply wound penalty BEFORE rolling
-        int woundCount = Character.Effects.Count(e => e.EffectType == EffectType.Wound);
-        int woundPenalty = woundCount * 2;
-        effectiveAS -= woundPenalty;
-
-        // Apply multi-action penalty BEFORE rolling (ActionsTakenThisRound already incremented)
-        int multiActionPenalty = 0;
-        if (Character.ActionPoints.ActionsTakenThisRound > 1)
-        {
-            multiActionPenalty = (Character.ActionPoints.ActionsTakenThisRound - 1) * 2;
-            effectiveAS -= multiActionPenalty;
-        }
 
         // Roll and calculate result
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();

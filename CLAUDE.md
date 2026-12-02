@@ -58,6 +58,7 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 - **Eight Attributes**: STR (Physicality), DEX (Dodge), END (Drive), INT (Reasoning), ITT (Awareness), WIL (Focus), PHY (Influence), SOC (Bearing)
 - **Fixed numbers live in `GameMechanics/GameRules.cs`**: a round is 3 s, a turn 10 minutes (600 s), the standard TV 8, a critical SV 8. Use the constant, not a literal
 - **Armor always absorbs**; the armor skill check's RV only shifts the amount (GAME_RULES "Defense Sequence")
+- **An action's AS** (`GameMechanics/ActionAbilityScore.cs`): the skill AS is `SkillEdit.AbilityScore` (attribute with low-pool penalties, level, equipped items' skill bonus, chip bonus, effects and wounds) and nothing is added on top again; then + boost + `ActionAbilityScore.MultipleActionPenalty` (-1 once the character has acted this round, not cumulative), read **before** `ActionsTakenThisRound += 1`. No-skill actions use `ActionAbilityScore.ForAttribute`
 
 ### Combat Flow (live)
 

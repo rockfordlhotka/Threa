@@ -401,7 +401,9 @@ namespace GameMechanics
         // Apply chip override: if chip provides higher skill level than native, use the difference
         // (compare levels, not Bonus = level - 5)
         var chipBonus = character.GetChipSkillLevelBonus(Name, Level);
-        var baseAS = Bonus + chipBonus + GetAttributeBase(character, PrimaryAttribute);
+        // Equipped items' flat bonus to this skill (EQUIPMENT_SYSTEM "Skill Bonuses")
+        var itemBonus = character.GetSkillItemBonus(Name);
+        var baseAS = Bonus + chipBonus + itemBonus + GetAttributeBase(character, PrimaryAttribute);
 
         // Apply ability score modifiers from active effects (wounds, debuffs, etc.)
         var effectModifier = character.Effects.GetAbilityScoreModifier(Name, PrimaryAttribute, baseAS);
