@@ -106,9 +106,10 @@
                 Message = "Invalid credentials";
             }
         }
-        catch (DataPortalException ex)
+        catch (DataPortalException)
         {
-            Message = $"{ex.BusinessException.GetType().Name} {ex.BusinessExceptionMessage}";
+            // One message for every failure: details would tell an attacker which part was wrong
+            Message = "Invalid credentials";
         }
     }
 

@@ -9,7 +9,8 @@ namespace GameMechanics.Player;
 /// CSLA command for password recovery workflow.
 /// Step 1: GetSecretQuestion - Fetches question for username
 /// Step 2: ValidateAnswer - Validates secret answer
-/// Step 3: ResetPassword - Sets new password
+/// Step 3: ResetPassword - Sets new password; needs the secret answer again, which is
+/// re-validated (with the lockout) in the same execution
 /// </summary>
 [Serializable]
 public class PasswordRecovery : CommandBase<PasswordRecovery>
@@ -179,6 +180,28 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         if (string.IsNullOrEmpty(NewPassword) || NewPassword.Length < 6)
         {
             ErrorMessage = "Password must be at least 6 characters.";
+            PasswordResetSuccess = false;
+            return;
+        }
+
+        // The reset stands on its own: nothing ties it to an earlier step-2 call (the command
+        // can be executed directly), so the secret answer and the lockout are checked again here.
+        IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+        if (IsLockedOut)
+        {
+            ErrorMessage = "Too many failed attempts. Please try again later.";
+            PasswordResetSuccess = false;
+            return;
+        }
+        IsAnswerValid = !string.IsNullOrEmpty(SecretAnswer)
+            && await dal.ValidateSecretAnswerAsync(Username, SecretAnswer);
+        if (!IsAnswerValid)
+        {
+            RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
+            IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+            ErrorMessage = IsLockedOut
+                ? "Too many failed attempts. Please try again later."
+                : "The answer to the security question is incorrect.";
             PasswordResetSuccess = false;
             return;
         }
