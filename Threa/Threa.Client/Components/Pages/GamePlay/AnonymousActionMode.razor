@@ -187,6 +187,13 @@
                                 <td class="fw-bold text-success">+@boostValue</td>
                             </tr>
                         }
+                        @if (resultLowPoolPenalty > 0)
+                        {
+                            <tr>
+                                <td>Low Fatigue/Vitality:</td>
+                                <td class="fw-bold text-danger">-@resultLowPoolPenalty</td>
+                            </tr>
+                        }
                         @if (resultWoundPenalty > 0)
                         {
                             <tr>
@@ -289,6 +296,7 @@
     private int resultTotalRoll;
     private int resultSV;
     private int resultWoundPenalty;
+    private int resultLowPoolPenalty;
     private int resultMultiActionPenalty;
 
     private int GetSelectedAttributeValue()
@@ -377,6 +385,14 @@
             CombatStanceBehavior.EndParryMode(Character);
         }
 
+        // The action's AS (ActionAbilityScore), read before the action is counted: attribute
+        // (with the low-pool penalties) - 5 + effects (wounds included) + boost, -1 if the
+        // character already acted this round
+        int attributeValue = Character.GetEffectiveAttribute(selectedAttribute);
+        resultLowPoolPenalty = attributeValue - SkillEdit.GetAttributeBase(Character, selectedAttribute);
+        int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
+        int effectiveValue = ActionAbilityScore.ForAttribute(Character, selectedAttribute) + boostValue - multiActionPenalty;
+
         // Deduct costs
         var apCost = costType == ActionCostType.TwoAP ? 2 : 1;
         var fatCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
@@ -385,26 +401,6 @@
         Character.ActionPoints.ActionsTakenThisRound += 1;
         if ((fatCost + boostFATCost) > 0)
             Character.Fatigue.Value -= (fatCost + boostFATCost);
-
-        // Calculate effective value using standard AS formula
-        int attributeValue = Character.GetEffectiveAttribute(selectedAttribute);
-        // Anonymous actions use skill level 0: AS = Attribute + 0 - 5 = Attribute - 5
-        // GetEffectiveAttribute already includes item bonuses and effect attribute modifiers
-        int baseAS = attributeValue - 5;
-        
-        // Apply ability score modifiers from active effects (wounds, buffs, debuffs, etc.)
-        // Use empty string for skill name since this is an anonymous action
-        var effectASModifier = Character.Effects.GetAbilityScoreModifier("", selectedAttribute, baseAS);
-        
-        // Calculate multi-action penalty (ActionsTakenThisRound already incremented)
-        int multiActionPenalty = 0;
-        if (Character.ActionPoints.ActionsTakenThisRound > 1)
-        {
-            multiActionPenalty = (Character.ActionPoints.ActionsTakenThisRound - 1) * 2;
-        }
-        
-        // Apply all modifiers: boost, effects, and multi-action penalty
-        int effectiveValue = baseAS + boostValue + effectASModifier - multiActionPenalty;
         
         // Track wound penalty for display separately (wounds are already included in effectASModifier)
         // This is needed for the result breakdown shown to the player

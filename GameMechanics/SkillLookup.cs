@@ -66,12 +66,12 @@ public static class SkillLookup
         GetAbilityScore(character, granted.SkillName, granted.PrimaryAttribute, granted.SkillLevel);
 
     /// <summary>
-    /// AS = attribute + level - 5 + effect modifiers, as <see cref="SkillEdit.AbilityScore"/>
-    /// computes it for a learned skill.
+    /// AS = attribute + level - 5 + equipped items' skill bonus + effect modifiers, as
+    /// <see cref="SkillEdit.AbilityScore"/> computes it for a learned skill.
     /// </summary>
     public static int GetAbilityScore(CharacterEdit character, string skillName, string primaryAttribute, int level)
     {
-        int baseAS = level - 5 + SkillEdit.GetAttributeBase(character, primaryAttribute);
+        int baseAS = level - 5 + character.GetSkillItemBonus(skillName) + SkillEdit.GetAttributeBase(character, primaryAttribute);
         return baseAS + character.Effects.GetAbilityScoreModifier(skillName, primaryAttribute, baseAS);
     }
 
