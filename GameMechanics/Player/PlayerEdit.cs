@@ -137,37 +137,44 @@ namespace GameMechanics.Player
 
         [Insert]
         [Update]
-        private async Task SaveAsync([Inject] IPlayerDal dal)
+        private async Task SaveAsync([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
         {
-            // Update the stored player in place: SavePlayerAsync replaces the whole
-            // record, so a fresh DTO would wipe the password hash, roles, IsEnabled
-            // and recovery lockout state.
-            var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
-                ?? new Threa.Dal.Dto.Player { Id = Id };
-            player.Name = Name;
-            player.Email = Email;
-            player.ImageUrl = ImageUrl;
-            player.ContactEmail = ContactEmail;
-            player.UseGravatar = UseGravatar;
-
             var question = SecretQuestion ?? string.Empty;
             var newAnswer = (SecretAnswer ?? string.Empty).Trim().ToLowerInvariant();
-            bool questionChanged = question != (player.SecretQuestion ?? string.Empty);
+            var stored = Id > 0 ? await dal.GetPlayerAsync(Id) : null;
+            bool questionChanged = question != (stored?.SecretQuestion ?? string.Empty);
             if (questionChanged && question.Length > 0 && newAnswer.Length == 0)
                 throw new InvalidOperationException("Enter the answer to the new secret question.");
             bool recoveryChanged = questionChanged || newAnswer.Length > 0;
-            if (recoveryChanged && !string.IsNullOrWhiteSpace(player.HashedPassword)
-                && (string.IsNullOrEmpty(CurrentPassword) || !BCrypt.Net.BCrypt.Verify(CurrentPassword, player.HashedPassword)))
-                throw new System.Security.SecurityException(
+            // Checked before the save's transaction, so a recorded failure doesn't roll back with it
+            if (recoveryChanged && stored != null)
+                await PasswordAttempts.VerifyCurrentPasswordAsync(dal, unitOfWork, stored, CurrentPassword,
                     "Enter your current password to change the secret question or answer.");
-            player.SecretQuestion = question;
-            if (newAnswer.Length > 0)
-            {
-                // Stored trimmed and lowercase, as registration does and recovery expects
-                player.SecretAnswer = newAnswer;
-            }
 
-            var result = await dal.SavePlayerAsync(player);
+            // Update the stored player in place, read and written in one transaction:
+            // SavePlayerAsync replaces the whole record, so a fresh DTO would wipe the password
+            // hash, roles, IsEnabled and lockout state, and a copy read earlier could undo a
+            // failed sign-in recorded meanwhile. (A new answer is hashed inside the save: rare
+            // enough that holding the write lock for it doesn't matter.)
+            var result = await unitOfWork.RunAsync(async () =>
+            {
+                var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
+                    ?? new Threa.Dal.Dto.Player { Id = Id };
+                player.Name = Name;
+                player.Email = Email;
+                player.ImageUrl = ImageUrl;
+                player.ContactEmail = ContactEmail;
+                player.UseGravatar = UseGravatar;
+                player.SecretQuestion = question;
+                if (newAnswer.Length > 0)
+                {
+                    // Stored trimmed and lowercase, as registration does and recovery expects
+                    player.SecretAnswer = newAnswer;
+                }
+                if (recoveryChanged)
+                    PasswordAttempts.Clear(player);
+                return await dal.SavePlayerAsync(player);
+            });
             LoadProperty(IdProperty, result.Id);
             LoadProperty(SecretAnswerProperty, string.Empty);
             LoadProperty(CurrentPasswordProperty, string.Empty);

@@ -105,7 +105,7 @@
             }
             else
             {
-                Message = "Invalid credentials";
+                Message = FailedMessage;
             }
         }
         catch (DataPortalException ex)
@@ -115,9 +115,13 @@
             // credentials (NotFound, or a missing username/password) are ordinary and not logged.
             if (ex.BusinessException is not (Threa.Dal.NotFoundException or System.Security.SecurityException))
                 Logger.LogWarning(ex.BusinessException ?? ex, "Login failed with an error");
-            Message = "Invalid credentials";
+            Message = FailedMessage;
         }
     }
+
+    // The same for every failure (no hint whether the username exists or is locked)
+    private const string FailedMessage =
+        "Invalid credentials. After 5 wrong passwords in a row, signing in to that account pauses for 15 minutes.";
 
     public class UserInfo
     {

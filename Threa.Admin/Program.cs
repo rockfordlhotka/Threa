@@ -617,6 +617,9 @@ public class SetPasswordCommand : AsyncCommand<PasswordSettings>
         // Update password
         player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
         player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(password, player.Salt);
+        // A new password works at once, even during a wrong-password lockout
+        player.FailedPasswordAttempts = 0;
+        player.PasswordLockoutUntil = null;
         await _dal.SavePlayerAsync(player);
 
         AnsiConsole.MarkupLine($"[green]Password updated for:[/] {Markup.Escape(settings.Email)}");

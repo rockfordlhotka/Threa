@@ -14,6 +14,9 @@ public class Player
     public string SecretAnswer { get; set; } = string.Empty;  // Stored lowercase, trimmed
     public int FailedRecoveryAttempts { get; set; } = 0;
     public DateTime? RecoveryLockoutUntil { get; set; }
+    // Wrong passwords in a row (sign-in and current-password checks) and the lockout they started
+    public int FailedPasswordAttempts { get; set; }
+    public DateTime? PasswordLockoutUntil { get; set; }
     public string ContactEmail { get; set; } = string.Empty;  // For Gravatar (separate from Email which stores username)
     public bool UseGravatar { get; set; } = true;  // Default to using Gravatar when ContactEmail provided
 }

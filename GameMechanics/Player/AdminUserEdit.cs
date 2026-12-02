@@ -158,7 +158,7 @@ public class AdminUserEdit : BusinessBase<AdminUserEdit>
     }
 
     [Update]
-    private async Task Update([Inject] IPlayerDal dal)
+    private async Task Update([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
     {
         // Build roles string
         var rolesList = new System.Collections.Generic.List<string>();
@@ -167,24 +167,34 @@ public class AdminUserEdit : BusinessBase<AdminUserEdit>
         if (IsPlayer) rolesList.Add(Roles.Player);
         var roles = rolesList.Count > 0 ? string.Join(",", rolesList) : null;
 
-        // Update the stored player in place: SavePlayerAsync replaces the whole record,
-        // so fields this editor doesn't show (password, recovery Q&A, contact email,
-        // Gravatar, lockout state) must come from the existing record.
-        var player = await dal.GetPlayerAsync(Id)
-            ?? throw new InvalidOperationException($"Player {Id} not found");
-        player.Email = Email;
-        player.Name = Name;
-        player.Roles = roles;
-        player.IsEnabled = IsEnabled;
-
-        // If new password is set, hash it
+        // A new password is hashed before the transaction (BCrypt shouldn't hold the write lock)
+        string? salt = null, hash = null;
         if (!string.IsNullOrWhiteSpace(NewPassword))
         {
-            if (string.IsNullOrWhiteSpace(player.Salt))
-                player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
-            player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(NewPassword, player.Salt);
+            salt = BCrypt.Net.BCrypt.GenerateSalt(12);
+            hash = BCrypt.Net.BCrypt.HashPassword(NewPassword, salt);
         }
 
-        await dal.SavePlayerAsync(player);
+        // Update the stored player in place, read and written in one transaction:
+        // SavePlayerAsync replaces the whole record, so fields this editor doesn't show
+        // (password, recovery Q&A, contact email, Gravatar, lockout state) must come from
+        // the stored record as it is now.
+        await unitOfWork.RunAsync(async () =>
+        {
+            var player = await dal.GetPlayerAsync(Id)
+                ?? throw new InvalidOperationException($"Player {Id} not found");
+            player.Email = Email;
+            player.Name = Name;
+            player.Roles = roles;
+            player.IsEnabled = IsEnabled;
+            if (hash != null)
+            {
+                player.Salt = salt!;
+                player.HashedPassword = hash;
+                // A new password works at once, even during a wrong-password lockout
+                PasswordAttempts.Clear(player);
+            }
+            await dal.SavePlayerAsync(player);
+        });
     }
 }
