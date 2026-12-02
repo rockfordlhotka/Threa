@@ -242,12 +242,15 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         // same step with the same token
         if (NewPassword.Length < 6)
         {
-            IsTokenValid = !string.IsNullOrEmpty(ResetToken);
-            ErrorMessage = "Password must be at least 6 characters.";
+            // Checked (not used up), so a reset that has expired goes back to the answer step now
+            IsTokenValid = await CheckResetTokenAsync(dal, unitOfWork, consume: false);
+            ErrorMessage = IsTokenValid
+                ? "Password must be at least 6 characters."
+                : "The reset has expired or was already used. Answer the security question again.";
             return;
         }
 
-        IsTokenValid = await ConsumeResetTokenAsync(dal, unitOfWork);
+        IsTokenValid = await CheckResetTokenAsync(dal, unitOfWork, consume: true);
         if (!IsTokenValid)
         {
             ErrorMessage = "The reset has expired or was already used. Answer the security question again.";
@@ -285,10 +288,11 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
     }
 
     /// <summary>
-    /// Whether <see cref="ResetToken"/> is <see cref="Username"/>'s current, unexpired token; a
-    /// matching one is used up (cleared) in the same transaction, so it works once.
+    /// Whether <see cref="ResetToken"/> is <see cref="Username"/>'s current, unexpired token. With
+    /// <paramref name="consume"/>, a matching one is used up (cleared) in the same transaction, so
+    /// it works once.
     /// </summary>
-    private Task<bool> ConsumeResetTokenAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
+    private Task<bool> CheckResetTokenAsync(IPlayerDal dal, IUnitOfWork unitOfWork, bool consume)
     {
         if (string.IsNullOrEmpty(ResetToken))
             return Task.FromResult(false);
@@ -301,6 +305,8 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
                 || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.ASCII.GetBytes(stored), System.Text.Encoding.ASCII.GetBytes(offered)))
                 return false;
+            if (!consume)
+                return true;
             player.ResetTokenHash = null;
             player.ResetTokenExpiresUtc = null;
             await dal.SavePlayerAsync(player);

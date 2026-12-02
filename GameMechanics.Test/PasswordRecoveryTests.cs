@@ -241,6 +241,23 @@ public class PasswordRecoveryTests : TestBase
     }
 
     [TestMethod]
+    public async Task ResetPassword_ShortPasswordWithAnExpiredToken_BackToTheAnswerStep()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var player = await dal.GetPlayerByEmailAsync("testuser");
+        player!.ResetTokenExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+        await dal.SavePlayerAsync(player);
+
+        var cmd = await ResetAsync(portal, token, "short");
+
+        Assert.IsFalse(cmd.IsTokenValid);
+        StringAssert.Contains(cmd.ErrorMessage, "expired");
+    }
+
+    [TestMethod]
     public async Task ResetPassword_AnotherAccountsToken_Refused()
     {
         var provider = InitServices();
