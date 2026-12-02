@@ -44,10 +44,12 @@ public class TargetingExchangeTests : TestBase
         var subscriber = provider.GetRequiredService<ITimeEventSubscriber>();
         await subscriber.ConnectAsync();
         await subscriber.SubscribeAsync();
-        subscriber.TargetingRequestReceived += (_, m) => _published.Add(m);
-        subscriber.TargetingUpdateReceived += (_, m) => _published.Add(m);
-        subscriber.TargetingResultReceived += (_, m) => _published.Add(m);
-        subscriber.TargetingCancelledReceived += (_, m) => _published.Add(m);
+        // Messages arrive on the publishing thread, and some tests publish from two at once:
+        // a plain List.Add from both can lose one
+        subscriber.TargetingRequestReceived += (_, m) => Record(m);
+        subscriber.TargetingUpdateReceived += (_, m) => Record(m);
+        subscriber.TargetingResultReceived += (_, m) => Record(m);
+        subscriber.TargetingCancelledReceived += (_, m) => Record(m);
 
         return (provider.GetRequiredService<ITargetingInteractionManager>(), provider.GetRequiredService<CombatService>());
     }
@@ -75,7 +77,18 @@ public class TargetingExchangeTests : TestBase
         ITargetingInteractionManager manager, TargetingAttackerData data, int attackerId = AttackerId) =>
         manager.StartInteractionAsync(TableId, attackerId, $"Attacker {attackerId}", DefenderId, "Defender", data);
 
-    private IEnumerable<T> Published<T>() => _published.OfType<T>();
+    private void Record(object message)
+    {
+        lock (_published)
+            _published.Add(message);
+    }
+
+    /// <summary>The messages of type <typeparamref name="T"/> published so far (a snapshot).</summary>
+    private IEnumerable<T> Published<T>()
+    {
+        lock (_published)
+            return _published.OfType<T>().ToList();
+    }
 
     [TestMethod]
     public async Task MeleeExchange_PassiveDefenseHit_ResolvesAndAppliesPendingDamage()
