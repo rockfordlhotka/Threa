@@ -4,7 +4,7 @@
 @using Radzen.Blazor
 
 @inject Radzen.DialogService DialogService
-@inject IEffectTemplateDal EffectTemplateDal
+@inject IDataPortal<GameMechanics.EffectTemplateCreator> TemplateCreatorPortal
 
 <div class="effect-edit-dialog">
     <!-- Basic Information Section -->
@@ -285,14 +285,14 @@
                 CreatedAt = DateTime.UtcNow
             };
 
-            var saved = await EffectTemplateDal.SaveTemplateAsync(templateDto);
-            Effect.EffectDefinitionId = saved.Id;
+            var saved = await TemplateCreatorPortal.ExecuteAsync(templateDto);
+            Effect.EffectDefinitionId = saved.TemplateId;
             templateFeedback = "Template saved!";
             templateFeedbackClass = "text-success";
         }
         catch (Exception ex)
         {
-            templateFeedback = $"Error: {ex.Message}";
+            templateFeedback = $"Error: {Threa.Services.UserErrors.Describe(ex)}";
             templateFeedbackClass = "text-danger";
         }
         finally

@@ -14,6 +14,14 @@ namespace GameMechanics;
 [Serializable]
 public class EffectTemplate : ReadOnlyBase<EffectTemplate>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        // The template library: signed-in callers read it; it's changed with EffectTemplateCreator/Deleter (staff)
+        Csla.Rules.BusinessRules.AddRule(typeof(EffectTemplate), new GameMechanics.Security.IsSignedInRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
     #region Properties
 
     public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));

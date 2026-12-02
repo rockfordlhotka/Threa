@@ -235,6 +235,78 @@ public class AuthorizationTests : TestBase
 
     #endregion
 
+    #region Effect templates
+
+    private static EffectTemplateDto NewTemplate(string name) => new()
+    {
+        Name = name, EffectType = EffectType.Buff, Description = "", Tags = "", CreatedAt = DateTime.UtcNow
+    };
+
+    [TestMethod]
+    public async Task GameMaster_CreateEffectTemplate_AlwaysANewUserTemplate()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var existing = await dal.SaveTemplateAsync(NewTemplate("Keep me"));
+        SignIn(Gm, Roles.GameMaster);
+
+        // An id and the system flag in the request can't overwrite or protect anything
+        var request = NewTemplate("Haste");
+        request.Id = existing.Id;
+        request.IsSystem = true;
+        var created = await Portal<EffectTemplateCreator>().ExecuteAsync(request);
+
+        Assert.AreNotEqual(existing.Id, created.TemplateId);
+        var stored = await dal.GetTemplateAsync(created.TemplateId);
+        Assert.AreEqual("Haste", stored!.Name);
+        Assert.IsFalse(stored.IsSystem);
+        Assert.AreEqual("Keep me", (await dal.GetTemplateAsync(existing.Id))!.Name);
+    }
+
+    [TestMethod]
+    public async Task Player_EffectTemplateCreateAndDelete_Refused()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var template = await dal.SaveTemplateAsync(NewTemplate("Bless"));
+        SignIn(Alice, Roles.Player);
+
+        await Denied(() => Portal<EffectTemplateCreator>().ExecuteAsync(NewTemplate("Mine")));
+        await Denied(() => Portal<EffectTemplateDeleter>().ExecuteAsync(template.Id));
+
+        Assert.IsTrue((await dal.GetTemplateAsync(template.Id))!.IsActive, "Still in the library (the delete is soft)");
+        _ = await Portal<EffectTemplateList>().FetchAsync();
+    }
+
+    [TestMethod]
+    public async Task GameMaster_DeleteEffectTemplate_UserTemplateGoesSystemTemplateRefused()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var user = await dal.SaveTemplateAsync(NewTemplate("Bless"));
+        var system = NewTemplate("Stunned");
+        system.IsSystem = true;
+        system = await dal.SaveTemplateAsync(system);
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<EffectTemplateDeleter>().ExecuteAsync(user.Id);
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateDeleter>().ExecuteAsync(system.Id));
+
+        Assert.IsTrue((await dal.GetTemplateAsync(user.Id)) is null or { IsActive: false });
+        Assert.IsTrue((await dal.GetTemplateAsync(system.Id))!.IsActive);
+    }
+
+    [TestMethod]
+    public async Task Anonymous_EffectTemplates_Refused()
+    {
+        await SetupAsync();
+        SignOut();
+
+        await Denied(() => Portal<EffectTemplateList>().FetchAsync());
+    }
+
+    #endregion
+
     #region NPC lifecycle and GM notes
 
     [TestMethod]
