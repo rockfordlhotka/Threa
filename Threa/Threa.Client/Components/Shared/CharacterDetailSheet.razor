@@ -409,9 +409,7 @@
             if (editingCharacter.Vitality.Value > editingCharacter.Vitality.BaseValue)
                 editingCharacter.Vitality.Value = editingCharacter.Vitality.BaseValue;
 
-            // Cap AP at new max if needed (skills may have changed AP max)
-            if (editingCharacter.ActionPoints.Available > editingCharacter.ActionPoints.Max)
-                editingCharacter.ActionPoints.Available = editingCharacter.ActionPoints.Max;
+            // AP isn't capped at Max (Max limits recovery only), so a lower Max leaves Available alone
 
             await characterPortal.UpdateAsync(editingCharacter);
 

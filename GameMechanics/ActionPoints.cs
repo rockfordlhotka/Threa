@@ -75,12 +75,15 @@ namespace GameMechanics
       if (Parent is CharacterEdit character)
         RecalculateRecovery(character);
 
-      Available += Recovery + Locked;
+      // AP locked by resting comes back in full. Recovery can bring Available up to Max but not
+      // past it, and never takes away AP a character already has above Max (ACTION_POINTS.md:
+      // recovered AP can't exceed Max AP; Max isn't a cap on Available itself).
+      var restored = Available + Locked;
+      var recovered = Math.Max(0, Math.Min(Recovery, Max - restored));
+      Available = restored + recovered;
       Spent = 0;
       ActionsTakenThisRound = 0; // Reset action count at end of round
       Locked = 0;
-      if (Available > Max)
-        Available = Max;
     }
 
     public void Rest(int points)
@@ -160,11 +163,8 @@ namespace GameMechanics
     /// </summary>
     internal void RecalculateMax(CharacterEdit character)
     {
-      var newMax = CalculateMax(character.Skills.TotalSkillLevels);
-      Max = newMax;
-      // Ensure Available doesn't exceed new Max
-      if (Available > Max)
-        Available = Max;
+      // Max limits recovery only; a character can hold more AP than Max, so Available is left alone
+      Max = CalculateMax(character.Skills.TotalSkillLevels);
     }
 
     /// <summary>
