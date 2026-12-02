@@ -52,6 +52,21 @@ public class PasswordLockoutTests : TestBase
     }
 
     [TestMethod]
+    public async Task Login_WrongPasswordsDuringLockout_DontExtendIt()
+    {
+        InitServices(seedData: false);
+        await AddBobAsync();
+        await WrongLoginsAsync(PasswordAttempts.MaxFailures);
+        var lockedUntil = (await Dal.GetPlayerByEmailAsync("bob"))!.PasswordLockoutUntil;
+
+        await WrongLoginsAsync(3);
+
+        var stored = await Dal.GetPlayerByEmailAsync("bob");
+        Assert.AreEqual(lockedUntil, stored!.PasswordLockoutUntil);
+        Assert.AreEqual(PasswordAttempts.MaxFailures, stored.FailedPasswordAttempts);
+    }
+
+    [TestMethod]
     public async Task Login_FourWrongThenRight_SignsInAndClearsTheCount()
     {
         InitServices(seedData: false);

@@ -63,10 +63,11 @@ public static class PasswordAttempts
 
     /// <summary>
     /// The current-password check for a signed-in change: refused while locked out; a wrong password
-    /// is recorded and refused; a right one clears the count on <paramref name="player"/> (saved with
-    /// the caller's change). An account without a password has nothing to check.
+    /// is recorded and refused. An account without a password has nothing to check. Call it before
+    /// (outside) the unit of work that saves the change, so a recorded failure isn't rolled back with
+    /// it; the caller clears the count (<see cref="Clear"/>) on the record it saves.
     /// </summary>
-    /// <param name="player">The stored record the caller will change and save.</param>
+    /// <param name="player">The stored record.</param>
     /// <param name="refusal">The message for a wrong password.</param>
     public static async Task VerifyCurrentPasswordAsync(IPlayerDal dal, IUnitOfWork unitOfWork,
         Threa.Dal.Dto.Player player, string? password, string refusal)
@@ -80,6 +81,5 @@ public static class PasswordAttempts
             await RecordFailureAsync(dal, unitOfWork, player.Id);
             throw new System.Security.SecurityException(refusal);
         }
-        Clear(player);
     }
 }

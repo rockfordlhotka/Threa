@@ -36,8 +36,13 @@ public class UserValidation : CommandBase<UserValidation>
         }
         catch (NotFoundException)
         {
+            // A locked account isn't counted further (the lockout isn't extended by more guesses).
+            // The other cases do the same transaction (taking the write lock, reading the record),
+            // so the time a failure takes doesn't tell whether the username exists either.
             if (account != null && !PasswordAttempts.IsLockedOut(account))
                 await PasswordAttempts.RecordFailureAsync(dal, unitOfWork, account.Id);
+            else
+                await unitOfWork.RunAsync(async () => { _ = await dal.GetPlayerByEmailAsync(username); });
             throw;
         }
         if (PasswordAttempts.IsLockedOut(player))

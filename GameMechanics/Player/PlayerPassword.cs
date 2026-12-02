@@ -84,25 +84,40 @@ namespace GameMechanics.Player
         [Update]
         private async Task SaveAsync([Inject] IPlayerDal dal, [Inject] IUnitOfWork unitOfWork)
         {
-            // Update the stored player in place: SavePlayerAsync replaces the whole
-            // record, so a fresh DTO would wipe roles, recovery Q&A, lockout state, etc.
-            var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
-                ?? new Threa.Dal.Dto.Player { Id = Id };
-            player.Name = Name;
-            player.Email = Email;
-            player.ImageUrl = ImageUrl;
+            string? salt = null, hash = null;
             if (!string.IsNullOrWhiteSpace(NewPassword))
             {
                 // Changing a password needs the current one, so a session left signed in
-                // can't be used to take the account over (or to guess it: wrong ones lock out)
-                await PasswordAttempts.VerifyCurrentPasswordAsync(dal, unitOfWork, player, OldPassword,
-                    "The current password is incorrect.");
-
+                // can't be used to take the account over (or to guess it: wrong ones lock out).
+                // Checked and hashed before the save's transaction: a recorded failure must not
+                // roll back with it, and BCrypt shouldn't hold the write lock.
+                if (Id > 0 && await dal.GetPlayerAsync(Id) is { } current)
+                    await PasswordAttempts.VerifyCurrentPasswordAsync(dal, unitOfWork, current, OldPassword,
+                        "The current password is incorrect.");
                 // Login verifies with BCrypt, so the password must be stored hashed
-                player.Salt = BCrypt.Net.BCrypt.GenerateSalt(12);
-                player.HashedPassword = BCrypt.Net.BCrypt.HashPassword(NewPassword, player.Salt);
+                salt = BCrypt.Net.BCrypt.GenerateSalt(12);
+                hash = BCrypt.Net.BCrypt.HashPassword(NewPassword, salt);
             }
-            var result = await dal.SavePlayerAsync(player);
+
+            // Update the stored player in place, read and written in one transaction:
+            // SavePlayerAsync replaces the whole record, so a fresh DTO would wipe roles,
+            // recovery Q&A and lockout state, and a copy read earlier could undo a failed
+            // sign-in recorded meanwhile.
+            var result = await unitOfWork.RunAsync(async () =>
+            {
+                var player = (Id > 0 ? await dal.GetPlayerAsync(Id) : null)
+                    ?? new Threa.Dal.Dto.Player { Id = Id };
+                player.Name = Name;
+                player.Email = Email;
+                player.ImageUrl = ImageUrl;
+                if (hash != null)
+                {
+                    player.Salt = salt!;
+                    player.HashedPassword = hash;
+                    PasswordAttempts.Clear(player);
+                }
+                return await dal.SavePlayerAsync(player);
+            });
             LoadProperty(IdProperty, result.Id);
             LoadProperty(NewPasswordProperty, string.Empty);
             LoadProperty(OldPasswordProperty, string.Empty);
