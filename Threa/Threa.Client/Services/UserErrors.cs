@@ -11,6 +11,8 @@ public static class UserErrors
     public static string? Describe(Exception? ex) => ex switch
     {
         null => null,
+        // Written for users: names the record that changed elsewhere
+        Threa.Dal.ConcurrencyException ce => ce.Message,
         // A save refused because the object breaks its rules: the broken rules are the message
         Csla.Rules.ValidationException ve => string.IsNullOrWhiteSpace(ve.Message) ? Generic : ve.Message,
         Csla.DataPortalException dpe when IsInfrastructure(dpe.BusinessException)
@@ -28,6 +30,17 @@ public static class UserErrors
         vm.Exception is not null ? Describe(vm.Exception)
         : string.IsNullOrWhiteSpace(vm.ViewModelErrorText) ? null
         : vm.ViewModelErrorText;
+
+    /// <summary>
+    /// True when a save was refused because the record changed elsewhere since it was loaded
+    /// (<see cref="Threa.Dal.ConcurrencyException"/>): reload it, then show <see cref="Describe"/>.
+    /// </summary>
+    public static bool IsConcurrency(Exception? ex) => ex switch
+    {
+        Threa.Dal.ConcurrencyException => true,
+        Csla.DataPortalException dpe => dpe.BusinessException is Threa.Dal.ConcurrencyException,
+        _ => false
+    };
 
     /// <summary>Failures whose message describes the storage, not the user's request.</summary>
     private static bool IsInfrastructure(Exception? ex) =>

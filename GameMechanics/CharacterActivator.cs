@@ -28,25 +28,19 @@ namespace GameMechanics
     }
 
     [Execute]
-    private async Task ExecuteAsync(int characterId, [Inject] ICharacterDal dal)
+    private async Task ExecuteAsync(int characterId, [Inject] ICharacterDal dal, [Inject] IUnitOfWork unitOfWork)
     {
-      // Fetch the character
-      var character = await dal.GetCharacterAsync(characterId);
-      
-      if (character != null && !character.IsPlayable)
+      // Read and write in one transaction, so no other save can land in between
+      var activated = await unitOfWork.RunAsync(async () =>
       {
-        // Activate the character
+        var character = await dal.GetCharacterAsync(characterId);
+        if (character == null || character.IsPlayable)
+          return false;
         character.IsPlayable = true;
-        
-        // Save the updated character
         await dal.SaveCharacterAsync(character);
-        
-        LoadProperty(SuccessProperty, true);
-      }
-      else
-      {
-        LoadProperty(SuccessProperty, false);
-      }
+        return true;
+      });
+      LoadProperty(SuccessProperty, activated);
     }
   }
 }

@@ -32,6 +32,7 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 - **One owner saves.** The Play page and the GM's character modal own their character and implement `ICharacterOwner` (`Threa.Client/Services/CharacterOwner.cs`), cascaded to their tabs. Components change the character and save through `CharacterSaving.SaveAsync(Owner, Character)` (or the owner's `OnCharacterChanged`), never by saving it themselves.
 - **Small edits are commands** (a unit of work on the stored record), not whole-graph saves: e.g. `CharacterNarrativeUpdater`. Run them through `Owner.ChangeAndReloadAsync(...)` so they don't race the owner's saves.
 - State a BO keeps in plain fields must survive the clone: carry it in `OnGetState`/`OnSetState` (see `CharacterEdit`, `AttributeEditList`).
+- **Optimistic concurrency**: characters and tables carry a row `Version`. A save from a copy loaded before someone else's save is refused with `ConcurrencyException` (wrapped in a `DataPortalException`) instead of overwriting it. Owners reload on it (`UserErrors.IsConcurrency`) and show the message; the user makes the change again. Read-modify-write code (commands, services) does its load and save inside one `IUnitOfWork.RunAsync`, so nothing can land in between (see `CharacterNarrativeUpdater`, `TimeAdvancementService`).
 
 ### Data access (SQLite)
 

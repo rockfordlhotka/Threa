@@ -720,6 +720,19 @@
         catch (Exception ex)
         {
             saveError = $"Couldn't save {changed.Name}: {Threa.Services.UserErrors.Describe(ex)}";
+            // Changed elsewhere since it was loaded (the player, round processing): show the
+            // stored character, so the GM can make the change again on current values
+            if (Threa.Services.UserErrors.IsConcurrency(ex))
+            {
+                try
+                {
+                    await ReloadCharacterCoreAsync();
+                }
+                catch
+                {
+                    // The save error stays on screen; the next update message reloads it
+                }
+            }
             StateHasChanged();
             return null;
         }

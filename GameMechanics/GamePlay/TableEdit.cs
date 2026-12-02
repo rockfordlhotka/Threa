@@ -32,6 +32,17 @@ public class TableEdit : BusinessBase<TableEdit>
         private set => LoadProperty(IdProperty, value);
     }
 
+    public static readonly PropertyInfo<int> VersionProperty = RegisterProperty<int>(nameof(Version));
+    /// <summary>
+    /// The stored version this object was loaded from. Saving fails with a concurrency error
+    /// (<see cref="Threa.Dal.ConcurrencyException"/>) if the stored table changed since.
+    /// </summary>
+    public int Version
+    {
+        get => GetProperty(VersionProperty);
+        private set => LoadProperty(VersionProperty, value);
+    }
+
     public static readonly PropertyInfo<string> NameProperty = RegisterProperty<string>(nameof(Name));
     [Required]
     [Display(Name = "Table Name")]
@@ -331,6 +342,7 @@ public class TableEdit : BusinessBase<TableEdit>
         }
         var result = await dal.SaveTableAsync(toSave);
         Id = result.Id;
+        Version = result.Version;
     }
 
     [Update]
@@ -338,9 +350,13 @@ public class TableEdit : BusinessBase<TableEdit>
     {
         using (BypassPropertyChecks)
         {
+            // Mapped over the stored copy so fields this object doesn't carry (the agent key)
+            // survive; the save checks the version this object was loaded from
             var existing = await dal.GetTableAsync(Id);
             MapToDto(existing);
+            existing.Version = Version;
             await dal.SaveTableAsync(existing);
+            Version = existing.Version;
         }
     }
 
@@ -353,6 +369,7 @@ public class TableEdit : BusinessBase<TableEdit>
     private void MapFromDto(GameTable dto)
     {
         Id = dto.Id;
+        Version = dto.Version;
         Name = dto.Name;
         GameMasterId = dto.GameMasterId;
         CampaignId = dto.CampaignId;

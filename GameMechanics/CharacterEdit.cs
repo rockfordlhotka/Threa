@@ -205,6 +205,17 @@ namespace GameMechanics
       private set => LoadProperty(IdProperty, value);
     }
 
+    public static readonly PropertyInfo<int> VersionProperty = RegisterProperty<int>(nameof(Version));
+    /// <summary>
+    /// The stored version this object was loaded from. Saving fails with a concurrency error
+    /// (<see cref="Threa.Dal.ConcurrencyException"/>) if the stored character changed since.
+    /// </summary>
+    public int Version
+    {
+      get => GetProperty(VersionProperty);
+      private set => LoadProperty(VersionProperty, value);
+    }
+
     public static readonly PropertyInfo<int> PlayerIdProperty = RegisterProperty<int>(nameof(PlayerId));
     public int PlayerId
     {
@@ -723,18 +734,6 @@ namespace GameMechanics
     private Dictionary<string, int> _originalSkillLevels = new Dictionary<string, int>();
 
     /// <summary>
-    /// Original XPBanked value when the character was fetched.
-    /// Used for concurrency handling - allows merging GM XP additions with player spending.
-    /// This must be a CSLA-managed property to survive data portal serialization.
-    /// </summary>
-    public static readonly PropertyInfo<int> OriginalXPBankedProperty = RegisterProperty<int>(nameof(OriginalXPBanked));
-    private int OriginalXPBanked
-    {
-      get => GetProperty(OriginalXPBankedProperty);
-      set => SetProperty(OriginalXPBankedProperty, value);
-    }
-
-    /// <summary>
     /// Gets the original skill levels when the character was loaded or created.
     /// Skills can be decreased to their original level during character creation (before activation).
     /// Note: CSLA business objects are not thread-safe. This property returns the internal dictionary
@@ -1151,9 +1150,6 @@ namespace GameMechanics
 
       // Capture the baseline skill levels for this new character
       CaptureOriginalSkillLevels();
-
-      // Nothing is stored yet, so the XP merge baseline is the initial bank
-      OriginalXPBanked = XPBanked;
     }
 
     private static readonly string[] mapIgnore =
@@ -1170,6 +1166,7 @@ namespace GameMechanics
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
         nameof(TableIds),
+        nameof(Version),
         nameof(TotalBaseValue),
         nameof(Threa.Dal.Dto.Character.ActionPointAvailable),
         nameof(Threa.Dal.Dto.Character.ActionPointMax),
@@ -1211,6 +1208,7 @@ namespace GameMechanics
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);
+        Version = existing.Version;
         Fatigue = fatPortal.FetchChild(existing);
         Vitality = vitPortal.FetchChild(existing);
         ActionPoints = actionPointsPortal.FetchChild(existing);
@@ -1251,9 +1249,6 @@ namespace GameMechanics
 
       // Capture the baseline skill levels when loading an existing character
       CaptureOriginalSkillLevels();
-
-      // Capture original XPBanked for concurrency handling with GM XP additions
-      OriginalXPBanked = XPBanked;
     }
 
     [Insert]
@@ -1280,10 +1275,7 @@ namespace GameMechanics
       }
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
-
-      // The saved object keeps being edited by the UI; rebase the XP merge so the
-      // next save does not treat the initial XPBanked as a GM addition.
-      OriginalXPBanked = toSave.XPBanked;
+      Version = result.Version;
     }
 
     [Update]
@@ -1299,20 +1291,12 @@ namespace GameMechanics
       using (BypassPropertyChecks)
       {
         var existing = await dal.GetCharacterAsync(Id);
-
-        // Handle XPBanked concurrency: merge GM additions with player changes
-        // This allows GM to add XP while player is editing without loss
-        int databaseXPBanked = existing.XPBanked;
-        int gmDelta = databaseXPBanked - OriginalXPBanked;
+        // The save checks the version this object was loaded from, not the fresh copy's: if the
+        // stored character changed since (a GM's XP award, a command, another page's save), the
+        // DAL refuses it with a ConcurrencyException instead of overwriting that change
+        existing.Version = Version;
 
         Csla.Data.DataMapper.Map(this, existing, mapIgnore);
-
-        // Apply GM's XP changes after mapping (to the DTO, not business object)
-        // This merges: player's XP spending + GM's XP additions
-        if (gmDelta != 0)
-        {
-          existing.XPBanked += gmDelta;
-        }
 
         fatPortal.UpdateChild(Fatigue, existing);
         vitPortal.UpdateChild(Vitality, existing);
@@ -1336,12 +1320,7 @@ namespace GameMechanics
           }
         }
         await dal.SaveCharacterAsync(existing);
-
-        // The saved object keeps being edited by the UI (Save returns it), so rebase
-        // the XP merge on what was just written. Otherwise the next save re-applies
-        // this save's spending (or the GM delta) a second time.
-        XPBanked = existing.XPBanked;
-        OriginalXPBanked = existing.XPBanked;
+        Version = existing.Version;
       }
     }
 

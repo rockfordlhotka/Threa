@@ -64,7 +64,7 @@ public partial class SaveDataLossTests : TestBase
     }
 
     [TestMethod]
-    public async Task CharacterEditSave_GmAddsXpThenPlayerSavesTwice_KeepsGmAdditionOnce()
+    public async Task CharacterEditSave_GmAddsXpThenStalePlayerSave_RefusedAndReloadKeepsAdditionOnce()
     {
         var provider = InitServices();
         var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -82,10 +82,16 @@ public partial class SaveDataLossTests : TestBase
         dto.XPBanked = 150;
         await dal.SaveCharacterAsync(dto);
 
+        // The copy loaded before the grant can't be saved over it
+        player.Name = "First save";
+        await Assert.ThrowsExactlyAsync<DataPortalException>(() => player.SaveAsync());
+        Assert.AreEqual(150, (await dal.GetCharacterAsync(character.Id)).XPBanked);
+
+        // Reloaded, it saves twice: each save carries the version the previous one returned
+        player = await dp.FetchAsync(character.Id);
         player.Name = "First save";
         player = await player.SaveAsync();
-        Assert.AreEqual(150, (await dal.GetCharacterAsync(character.Id)).XPBanked);
-        Assert.AreEqual(150, player.XPBanked, "Saved object should show the merged balance");
+        Assert.AreEqual(150, player.XPBanked);
 
         player.SpendXP(10);
         player = await player.SaveAsync();

@@ -23,6 +23,7 @@ internal static class SchemaInitializer
         new(1, "Game tables; PlayerId on TableCharacters", CreateGameTables),
         new(2, "Every other table (seeding the reference data a new table starts with)", CreateRemainingTables),
         new(3, "Remove rows left behind by deleted characters, items and tables", RemoveOrphans),
+        new(4, "Row versions on Characters and GameTables (optimistic concurrency)", AddRowVersions),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -287,6 +288,15 @@ internal static class SchemaInitializer
             DELETE FROM JoinRequests
                 WHERE CharacterId NOT IN (SELECT Id FROM Characters)
                    OR TableId NOT IN (SELECT Id FROM GameTables);");
+    }
+
+    private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        foreach (var table in new[] { "Characters", "GameTables" })
+        {
+            if (!ColumnExists(connection, transaction, table, "Version"))
+                Execute(connection, transaction, $"ALTER TABLE {table} ADD COLUMN Version INTEGER NOT NULL DEFAULT 1");
+        }
     }
 
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)
