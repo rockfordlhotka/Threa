@@ -6,6 +6,7 @@ using GameMechanics.Agents;
 using GameMechanics.GamePlay;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
+using GameMechanics.Time;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -208,6 +209,39 @@ public class NpcAgentTests : TestBase
         Assert.AreEqual("Bandit", state.Npcs.Single().Name);
         Assert.AreEqual(pcId, state.PlayerCharacters.Single().Id);
         Assert.AreEqual(0, state.PendingAttacksOnNpcs);
+        Assert.IsNull(state.Timeline, "No round timeline outside combat");
+    }
+
+    [TestMethod]
+    public async Task GetTableStateAsync_InCombat_ShowsTheRoundTimeline()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var pcId = await AddCharacterAsync(tableId, "Hero", isNpc: false);
+        await Services!.GetRequiredService<TableTimeService>().StartCombatAsync(tableId);
+
+        // Phase 0 with the declarations hidden: the agent sees only which NPCs have declared
+        var tracker = Services!.GetRequiredService<RoundPhaseTracker>();
+        tracker.CallForBuyBacks(tableId, 1);
+        tracker.DeclareBuyBack(tableId, 1, new BuyBackDeclaration(npcId, 1, ActionCostType.OneAPOneFat));
+        tracker.DeclareBuyBack(tableId, 1, new BuyBackDeclaration(pcId, 2, ActionCostType.OneAPOneFat));
+        var view = Services!.GetRequiredService<NpcAgentView>();
+
+        var declaring = (await view.GetTableStateAsync(tableId)).Timeline!;
+        Assert.AreEqual("BuyBackCall", declaring.Stage);
+        CollectionAssert.AreEqual(new[] { npcId }, declaring.NpcsDeclared.ToArray());
+        Assert.AreEqual(0, declaring.Schedule.Count);
+
+        tracker.CloseBuyBacks(tableId, 1);
+        tracker.PlayNextPhase(tableId, 1);
+        var playing = (await view.GetTableStateAsync(tableId)).Timeline!;
+
+        Assert.AreEqual("Timeline", playing.Stage);
+        Assert.AreEqual("P-2", playing.CurrentPhase);
+        Assert.AreEqual("P-1", playing.NextPhase);
+        Assert.IsTrue(playing.Schedule.Any(s => s.Phase == "P-1" && s.Name == "Bandit" && s.Kind == "BoughtBack"));
+        Assert.IsTrue(playing.Schedule.Any(s => s.Phase == "P-2" && s.Name == "Hero"));
     }
 
     [TestMethod]

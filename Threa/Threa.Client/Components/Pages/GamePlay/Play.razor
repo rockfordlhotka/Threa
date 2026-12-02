@@ -251,6 +251,19 @@ else
         </div>
     </div>
 
+    <!-- Round timeline: where the round is, and this character's declarations -->
+    @if (table != null && table.IsInCombat)
+    {
+        <div class="card mb-3">
+            <div class="card-body py-2">
+                <RoundPhasePanel TableId="table.Id" CharacterId="character.Id"
+                                 Characters="tableCharacters"
+                                 AvailableAp="character.ActionPoints.Available"
+                                 CurrentFat="character.Fatigue.Value" />
+            </div>
+        </div>
+    }
+
     <!-- Local Time Management Panel (only visible when no table) -->
     @if (table == null)
     {

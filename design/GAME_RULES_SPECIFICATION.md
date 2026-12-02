@@ -382,6 +382,8 @@ Characters in the same phase act simultaneously. Earlier phases resolve before l
 
 **Buying forward (more actions):** after their regular action, a character can take more actions in the round, each in a **later phase** than their previous one. Each costs **1 AP + 1 FAT (or 2 AP) on top of** the action's own cost.
 
+**The GM runs the timeline:** the GM calls for buy-backs (phase 0), plays each bought-back phase and then P, and after P calls for buy-forwards before each later phase: everyone declares at the same time whether they act in it, with a held regular action or a bought-forward one. The GM ends the round when nobody acts further (the steps are in [TIME_SYSTEM.md](TIME_SYSTEM.md#the-round-timeline)).
+
 **Paying with AP:** as with every action cost, any 1 AP + 1 FAT here can be paid as **2 AP** instead.
 
 **Multiple-action penalty:** every action after a character's first in the round takes **−1 AS**, however it was bought (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).

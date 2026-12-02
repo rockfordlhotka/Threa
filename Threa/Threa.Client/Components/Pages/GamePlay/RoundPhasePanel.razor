@@ -1,0 +1,335 @@
+@* The round timeline (design/TIME_SYSTEM.md, "The Round Timeline"). The GM moves the round
+   along and can declare for anyone; a player declares for their own character and sees
+   where the round is. Declarations stay hidden until the GM closes each call. *@
+@using GameMechanics.Time
+@using GameMechanics.GamePlay
+@implements IDisposable
+@inject RoundPhaseService RoundPhases
+@inject RoundPhaseTracker Tracker
+
+@if (state != null)
+{
+    <div class="round-phase-panel">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <strong>Round @state.Round</strong>
+            <span class="badge @StageBadge">@state.Describe()</span>
+        </div>
+
+        @if (!string.IsNullOrEmpty(error))
+        {
+            <div class="alert alert-warning small py-1 px-2 mb-2">@error</div>
+        }
+
+        @* The schedule: who bought back, and who acts after P *@
+        @if (state.Schedule.Any() || state.CurrentPhase != null)
+        {
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                @foreach (var phase in SchedulePhases)
+                {
+                    var current = state.CurrentPhase == phase;
+                    <div class="px-2 py-1 rounded small @(current ? "bg-primary text-white" : "")"
+                         style="@(current ? "" : "background: var(--color-bg-tertiary);")">
+                        <strong>@RoundPhaseState.FormatPhase(phase)</strong>
+                        @if (phase == 0)
+                        {
+                            <span> everyone</span>
+                        }
+                        else
+                        {
+                            @foreach (var slot in state.InPhase(phase).Where(s => IsShown(s.CharacterId)))
+                            {
+                                <span class="ms-1 @(slot.CharacterId == CharacterId ? "fw-bold" : "")">@NameOf(slot.CharacterId)@(slot.Kind == PhaseSlotKind.Extra ? "+" : "")</span>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        @if (IsGm)
+        {
+            @GmControls
+        }
+        else if (CharacterId is { } me)
+        {
+            @PlayerControls(me)
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The table.</summary>
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>GM view: round controls, and declarations for any character.</summary>
+    [Parameter] public bool IsGm { get; set; }
+
+    /// <summary>Player view: the character the player declares for.</summary>
+    [Parameter] public int? CharacterId { get; set; }
+
+    /// <summary>The characters at the table (names; hidden NPCs aren't shown to players).</summary>
+    [Parameter] public IEnumerable<TableCharacterInfo>? Characters { get; set; }
+
+    /// <summary>The player's character's AP and FAT, to offer only the buy-backs they can afford.</summary>
+    [Parameter] public int AvailableAp { get; set; }
+    [Parameter] public int CurrentFat { get; set; }
+
+    /// <summary>GM: ends the round (the page advances the table a round).</summary>
+    [Parameter] public EventCallback OnEndRound { get; set; }
+
+    private RoundPhaseState? state;
+    private string? error;
+    private object? ownDeclaration;
+
+    // Declaration inputs: per character for the GM, one set for a player
+    private readonly Dictionary<int, int> buyBackInput = [];
+    private readonly Dictionary<int, string> forwardInput = [];
+    private readonly Dictionary<int, ActionCostType> costInput = [];
+
+    private (Guid, int?)? loadedFor;
+
+    // The page re-renders often; reload only for a different table or character (the
+    // tracker's Changed event covers everything else, including a new round)
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor == (TableId, CharacterId)) return;
+        loadedFor = (TableId, CharacterId);
+        await LoadAsync();
+    }
+
+    protected override void OnInitialized() => Tracker.Changed += OnTrackerChanged;
+
+    public void Dispose() => Tracker.Changed -= OnTrackerChanged;
+
+    private void OnTrackerChanged(Guid tableId)
+    {
+        if (tableId != TableId) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadAsync()
+    {
+        state = await RoundPhases.GetAsync(TableId);
+        ownDeclaration = CharacterId is { } me && !IsGm
+            ? await RoundPhases.GetOwnDeclarationAsync(TableId, me)
+            : null;
+    }
+
+    private IEnumerable<int> SchedulePhases =>
+        state!.Schedule.Select(s => s.Phase)
+            .Append(0)
+            .Concat(state.CurrentPhase is { } c ? [c] : [])
+            .Distinct().Order();
+
+    private IEnumerable<TableCharacterInfo> Shown =>
+        (Characters ?? []).Where(c => IsGm || !c.IsNpc || c.VisibleToPlayers);
+
+    private bool IsShown(int characterId) => Shown.Any(c => c.CharacterId == characterId);
+
+    private string NameOf(int characterId) =>
+        Characters?.FirstOrDefault(c => c.CharacterId == characterId)?.CharacterName ?? $"#{characterId}";
+
+    private string StageBadge => state!.Stage switch
+    {
+        RoundStage.BuyBackCall or RoundStage.BuyForwardCall => "bg-warning text-dark",
+        RoundStage.Timeline => "bg-info",
+        _ => "bg-secondary"
+    };
+
+    private async Task RunAsync(Func<Task<RoundPhaseResult>> call)
+    {
+        var result = await call();
+        error = result.Error;
+        state = result.State;
+        await LoadAsync();
+    }
+
+    private ActionCostType CostOf(int id) => costInput.GetValueOrDefault(id, ActionCostType.OneAPOneFat);
+
+    private RenderFragment CostSelect(int id) => @<select class="form-select form-select-sm" style="width: auto;"
+                                                          value="@CostOf(id)"
+                                                          @onchange="e => costInput[id] = Enum.Parse<ActionCostType>(e.Value!.ToString()!)">
+        <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT each</option>
+        <option value="@ActionCostType.TwoAP">2 AP each</option>
+    </select>;
+
+    #region GM
+
+    private RenderFragment GmControls => @<div>
+        @switch (state!.Stage)
+        {
+            case RoundStage.Start:
+                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CallForBuyBacksAsync(TableId))">
+                    <i class="bi bi-megaphone me-1"></i>Call for buy-backs
+                </button>
+                break;
+
+            case RoundStage.BuyBackCall:
+                @DeclarationTable(buyBack: true)
+                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CloseBuyBacksAsync(TableId))">
+                    <i class="bi bi-eye me-1"></i>Close buy-backs and reveal
+                </button>
+                break;
+
+            case RoundStage.BuyForwardCall:
+                @DeclarationTable(buyBack: false)
+                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CloseBuyForwardsAsync(TableId))">
+                    <i class="bi bi-eye me-1"></i>Close and reveal who acts in @RoundPhaseState.FormatPhase(state.CallPhase ?? 1)
+                </button>
+                break;
+
+            case RoundStage.Timeline:
+                @if (state.NextPhase is { } next)
+                {
+                    <button class="btn btn-primary w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.PlayNextPhaseAsync(TableId))">
+                        <i class="bi bi-play-fill me-1"></i>@(next == 0 ? "Play the primary phase P" : $"Play phase {RoundPhaseState.FormatPhase(next)}")
+                    </button>
+                }
+                else if (state.CurrentPhase is >= 0)
+                {
+                    <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CallForBuyForwardsAsync(TableId))">
+                        <i class="bi bi-megaphone me-1"></i>Call for buy-forwards (@RoundPhaseState.FormatPhase(state.CurrentPhase.Value + 1))
+                    </button>
+                }
+                break;
+        }
+        <button class="btn @(state.Stage == RoundStage.Timeline && state.CurrentPhase is >= 0 && state.NextPhase == null ? "btn-primary" : "btn-outline-primary") w-100"
+                @onclick="EndRound">
+            <i class="bi bi-skip-end-fill me-1"></i>End round
+        </button>
+    </div>;
+
+    private RenderFragment DeclarationTable(bool buyBack) => @<div class="mb-2">
+        <div class="small mb-1" style="color: var(--color-text-muted);">
+            @(buyBack
+                ? "Players declare on their Play page; enter declarations made out loud, and the NPCs'. Values stay hidden until you close."
+                : "Who acts in the next phase? Players declare on their Play page; enter the rest here.")
+        </div>
+        @foreach (var c in Shown.OrderBy(c => c.IsNpc).ThenBy(c => c.CharacterName))
+        {
+            var id = c.CharacterId;
+            var declared = state!.DeclaredCharacterIds.Contains(id);
+            <div class="d-flex align-items-center gap-1 mb-1 small">
+                <span class="flex-grow-1 text-truncate">
+                    <i class="bi @(declared ? "bi-check-circle-fill text-success" : "bi-circle") me-1"></i>
+                    @c.CharacterName
+                    @if (c.IsNpc) { <span class="badge bg-secondary ms-1">NPC</span> }
+                </span>
+                @if (buyBack)
+                {
+                    <input type="number" min="0" class="form-control form-control-sm" style="width: 4.5em;"
+                           value="@buyBackInput.GetValueOrDefault(id)"
+                           @onchange="e => buyBackInput[id] = int.TryParse(e.Value?.ToString(), out var n) ? n : 0" />
+                    @CostSelect(id)
+                    <button class="btn btn-sm btn-outline-primary"
+                            @onclick="() => RunAsync(() => RoundPhases.DeclareBuyBackAsync(TableId, id, buyBackInput.GetValueOrDefault(id), CostOf(id)))">Set</button>
+                }
+                else
+                {
+                    <select class="form-select form-select-sm" style="width: auto;" value="@forwardInput.GetValueOrDefault(id, "")"
+                            @onchange="e => forwardInput[id] = e.Value?.ToString() ?? string.Empty">
+                        <option value="">Not acting</option>
+                        @if (!Tracker.HasHeldAction(TableId, state.Round, id))
+                        {
+                            <option value="@PhaseSlotKind.Held">Held regular action</option>
+                        }
+                        <option value="@PhaseSlotKind.Extra">Extra action</option>
+                    </select>
+                    @CostSelect(id)
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => SetForwardAsync(id)">Set</button>
+                }
+            </div>
+        }
+    </div>;
+
+    private Task SetForwardAsync(int id)
+    {
+        var choice = forwardInput.GetValueOrDefault(id, "");
+        return RunAsync(() => string.IsNullOrEmpty(choice)
+            ? RoundPhases.WithdrawAsync(TableId, id)
+            : RoundPhases.DeclareBuyForwardAsync(TableId, id, Enum.Parse<PhaseSlotKind>(choice), CostOf(id)));
+    }
+
+    private async Task EndRound()
+    {
+        error = null;
+        await OnEndRound.InvokeAsync();
+    }
+
+    #endregion
+
+    #region Player
+
+    private RenderFragment PlayerControls(int me) => @<div>
+        @{
+            var myPhases = state!.Schedule.Where(s => s.CharacterId == me).Select(s => RoundPhaseState.FormatPhase(s.Phase)).ToList();
+            var inCurrent = state.CurrentPhase is { } cur && (cur == 0 || state.InPhase(cur).Any(s => s.CharacterId == me));
+        }
+        @if (state.Stage == RoundStage.Timeline && state.CurrentPhase != null)
+        {
+            <div class="small mb-2">
+                @if (inCurrent)
+                {
+                    <span class="badge bg-success">Your phase</span>
+                    @(state.CurrentPhase == 0 ? " Take your regular action now, or hold it." : " Take your action now.")
+                }
+                else
+                {
+                    <span style="color: var(--color-text-muted);">Not your phase.</span>
+                }
+            </div>
+        }
+        @if (myPhases.Any())
+        {
+            <div class="small mb-2">You act in: @string.Join(", ", myPhases)@(state.Stage == RoundStage.Timeline && !Tracker.HasHeldAction(TableId, state.Round, me) ? ", and P (or later, held)" : "")</div>
+        }
+
+        @if (state.Stage == RoundStage.BuyBackCall)
+        {
+            int max = RoundPhaseCosts.MaxBuyBack(AvailableAp, CurrentFat, CostOf(me));
+            <div class="small mb-1">
+                Phase 0: buy back phases for an extra action before P? Everyone declares at once; nobody sees it until the GM closes.
+            </div>
+            <div class="d-flex align-items-center gap-1 mb-1">
+                <input type="number" min="0" max="@max" class="form-control form-control-sm" style="width: 4.5em;"
+                       value="@buyBackInput.GetValueOrDefault(me)"
+                       @onchange="e => buyBackInput[me] = int.TryParse(e.Value?.ToString(), out var n) ? n : 0" />
+                @CostSelect(me)
+                <button class="btn btn-sm btn-warning"
+                        @onclick="() => RunAsync(() => RoundPhases.DeclareBuyBackAsync(TableId, me, buyBackInput.GetValueOrDefault(me), CostOf(me)))">Declare</button>
+            </div>
+            <div class="small" style="color: var(--color-text-muted);">
+                You can buy back up to @max. @(ownDeclaration is BuyBackDeclaration d ? $"Declared: {d.Phases}." : "Not declared yet.")
+            </div>
+        }
+        else if (state.Stage == RoundStage.BuyForwardCall)
+        {
+            var phase = RoundPhaseState.FormatPhase(state.CallPhase ?? 1);
+            var held = Tracker.HasHeldAction(TableId, state.Round, me);
+            <div class="small mb-1">Do you act in @phase? Everyone declares at once.</div>
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                @if (!held)
+                {
+                    <button class="btn btn-sm btn-outline-success"
+                            @onclick="() => RunAsync(() => RoundPhases.DeclareBuyForwardAsync(TableId, me, PhaseSlotKind.Held, CostOf(me)))">Held regular action</button>
+                }
+                <button class="btn btn-sm btn-outline-warning"
+                        @onclick="() => RunAsync(() => RoundPhases.DeclareBuyForwardAsync(TableId, me, PhaseSlotKind.Extra, CostOf(me)))">Extra action</button>
+                @CostSelect(me)
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => RunAsync(() => RoundPhases.WithdrawAsync(TableId, me))">Not acting</button>
+            </div>
+            <div class="small" style="color: var(--color-text-muted);">
+                @(ownDeclaration is BuyForwardDeclaration f
+                    ? $"Declared: {(f.Kind == PhaseSlotKind.Held ? "held regular action" : "extra action")}."
+                    : "Not acting.")
+                @(held ? " Your regular action was already held to an earlier phase." : " Use \"held\" only if you haven't taken your regular action yet.")
+            </div>
+        }
+    </div>;
+
+    #endregion
+}

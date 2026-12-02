@@ -564,9 +564,9 @@ else
                         <!-- Context-Aware Time Buttons -->
                         @if (table.IsInCombat)
                         {
-                            <button class="btn btn-primary w-100" @onclick="AdvanceRound">
-                                +1 Round
-                            </button>
+                            <RoundPhasePanel TableId="TableId" IsGm="true"
+                                             Characters="tableCharacters"
+                                             OnEndRound="AdvanceRound" />
                         }
                         else
                         {

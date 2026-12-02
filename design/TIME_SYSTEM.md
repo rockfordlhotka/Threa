@@ -36,6 +36,34 @@ timeline of phases around the **primary phase** P (full rule:
 
 When nobody wants to act any further (or nobody has AP left), **End of Round Processing** follows.
 
+### The Round Timeline
+
+The GM runs the round, one step at a time; the app tracks where it is
+(`GameMechanics/Time/RoundPhaseService.cs`, state in the singleton `RoundPhaseTracker`):
+
+1. **Call for buy-backs** (phase 0). Each character declares how many phases they buy back
+   (0 up to what they can pay while keeping enough for the action: 1 AP + 1 FAT, or 2 AP) and
+   how they pay. Players declare on the Play page; the GM enters declarations made out loud,
+   and the NPCs'. Declarations stay hidden, even from the GM, until the GM closes the call.
+2. **Close buy-backs.** The buy-backs are revealed and charged: n × (1 AP + 1 FAT), or 2 AP each.
+   A character who can no longer pay (they spent AP since declaring) doesn't get the phase.
+3. **Play a phase** like P−2, then the next phase anyone bought back to, and so on (phases
+   nobody bought back to are skipped).
+4. **Play the primary phase P.** Everyone may take their regular action, or hold it.
+5. **Call for buy-forwards** for P+1. Each character declares, at once and hidden, whether they
+   act in P+1: with their **held regular action** (free, once a round) or an **extra action**
+   (1 AP + 1 FAT, or 2 AP, on top of the action's own cost).
+6. **Close the call** (extra actions are charged) and **play P+1**. Repeat 5 and 6 for P+2 and on.
+7. **End the round** when nobody acts further: end-of-round processing runs on every
+   character (`TableTimeService.AdvanceRoundsAsync`) and the next round starts at step 1.
+   The GM can end the round at any step.
+
+Everyone sees the current phase and who acts in each phase. Nothing stops a character acting
+outside their phase: the GM runs the table and the app leaves that call to the GM. The timeline
+is in memory: a server restart starts the round's timeline again (the table's round and the
+characters' AP and FAT are saved as usual). Starting or ending combat, or advancing a round,
+starts a fresh timeline.
+
 ### Action Phase
 
 In the phase they act in, a character may:
