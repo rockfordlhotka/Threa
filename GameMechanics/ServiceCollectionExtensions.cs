@@ -73,6 +73,8 @@ public static class ServiceCollectionExtensions
         // NPC agents' proposed actions wait in memory for the GM's approval
         services.AddSingleton<Agents.NpcProposalQueue>();
         services.AddScoped<Agents.NpcAgentActions>();
+        // ...and wait until an NPC has something to decide
+        services.AddScoped<Agents.NpcTurnWatcher>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

@@ -1,0 +1,275 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using GameMechanics.Time;
+
+namespace GameMechanics.Agents;
+
+/// <summary>Something at the table that an NPC agent may need to decide about.</summary>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase or Attacked.</param>
+/// <param name="Message">What happened and what the agent can do about it.</param>
+/// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
+/// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
+/// <param name="InteractionId">For an attack: the id to pass to defend.</param>
+/// <param name="IsNew">True when it wasn't in the cursor the agent passed in.</param>
+public sealed record AgentTurnNeed(
+    string Kind,
+    string Message,
+    IReadOnlyList<int> NpcIds,
+    string? Phase,
+    Guid? InteractionId,
+    bool IsNew);
+
+/// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
+/// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
+/// <param name="Cursor">Pass it to the next wait, so nothing already reported wakes the agent again.</param>
+/// <param name="Needs">Everything open now (new or not), plus a combat start or end that's new.</param>
+public sealed record AgentTurnResult(
+    string Status,
+    string Cursor,
+    bool InCombat,
+    int Round,
+    string? Stage,
+    string? CurrentPhase,
+    IReadOnlyList<AgentTurnNeed> Needs);
+
+/// <summary>
+/// Waits until a table's NPCs have something to decide (design/NPC_AGENT_MCP.md, stage 5): combat
+/// starting or ending, a call for buy-backs or buy-forwards, a phase in which an NPC acts, or an
+/// attack on an NPC.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
+/// <c>phase:3:-2</c>, <c>attack:{id}</c>). The cursor a wait returns holds the keys open at the
+/// time, and the next wait returns only when a key the cursor doesn't hold appears, or combat ends.
+/// So the agent isn't woken twice for the same phase or attack, and a declaration or a resolved
+/// exchange (which changes nothing an NPC has to decide) doesn't wake it at all.
+/// </para>
+/// <para>
+/// It wakes on <see cref="RoundPhaseTracker.Changed"/> (every timeline step, and combat starting or
+/// ending, which resets the timeline); attacks on NPCs are in memory and checked every
+/// <see cref="PollInterval"/>; everything is read again every <see cref="RefreshInterval"/>
+/// (an NPC joining the table, a change made some other way).
+/// </para>
+/// </remarks>
+public class NpcTurnWatcher
+{
+    private const string CombatOn = "combat:on";
+    private const string CombatOff = "combat:off";
+
+    private readonly IDataPortal<TableEdit> _tablePortal;
+    private readonly IDataPortal<TableCharacterList> _characterListPortal;
+    private readonly ITargetingInteractionManager _targeting;
+    private readonly RoundPhaseTracker _roundPhases;
+
+    public NpcTurnWatcher(
+        IDataPortal<TableEdit> tablePortal,
+        IDataPortal<TableCharacterList> characterListPortal,
+        ITargetingInteractionManager targeting,
+        RoundPhaseTracker roundPhases)
+    {
+        _tablePortal = tablePortal;
+        _characterListPortal = characterListPortal;
+        _targeting = targeting;
+        _roundPhases = roundPhases;
+    }
+
+    /// <summary>How often attacks on the NPCs are checked while waiting.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>How often the whole table is read again while waiting.</summary>
+    public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Returns as soon as something not in <paramref name="cursor"/> needs an NPC decision, or
+    /// after <paramref name="timeout"/> with status "TimedOut". With no cursor, anything open now
+    /// counts as new (combat being under way included); a table out of combat with nothing open waits.
+    /// </summary>
+    /// <exception cref="AgentActionException">The cursor isn't one this method returned.</exception>
+    public async Task<AgentTurnResult> WaitAsync(Guid tableId, string? cursor, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var seen = DecodeCursor(cursor);
+        var deadline = DateTime.UtcNow + timeout;
+
+        using var signal = new SemaphoreSlim(0);
+        void OnChanged(Guid id)
+        {
+            if (id == tableId)
+                signal.Release();
+        }
+
+        _roundPhases.Changed += OnChanged;
+        try
+        {
+            while (true)
+            {
+                var situation = await ReadAsync(tableId);
+                if (situation.Items.Any(i => !seen.Contains(i.Key)))
+                    return situation.ToResult("Decide", seen);
+
+                // Nothing new: wait for the timeline to move, an attack on an NPC, or a refresh
+                var refreshAt = DateTime.UtcNow + RefreshInterval;
+                while (true)
+                {
+                    var now = DateTime.UtcNow;
+                    var until = deadline < refreshAt ? deadline : refreshAt;
+                    if (now >= until)
+                        break;
+                    var wait = until - now < PollInterval ? until - now : PollInterval;
+                    if (await signal.WaitAsync(wait, cancellationToken))
+                        break;
+                    if (AttackItems(situation.NpcIds).Any(i => !seen.Contains(i.Key)))
+                        break;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                    return (await ReadAsync(tableId)) is var last && last.Items.Any(i => !seen.Contains(i.Key))
+                        ? last.ToResult("Decide", seen)
+                        : last.ToResult("TimedOut", seen);
+            }
+        }
+        finally
+        {
+            _roundPhases.Changed -= OnChanged;
+        }
+    }
+
+    /// <summary>What's open at the table now, without waiting. The cursor marks what counts as new.</summary>
+    public async Task<AgentTurnResult> PeekAsync(Guid tableId, string? cursor = null)
+    {
+        var seen = DecodeCursor(cursor);
+        var situation = await ReadAsync(tableId);
+        return situation.ToResult(situation.Items.Any(i => !seen.Contains(i.Key)) ? "Decide" : "TimedOut", seen);
+    }
+
+    private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
+        string? Phase = null, Guid? InteractionId = null);
+
+    private sealed record Situation(bool InCombat, int Round, RoundPhaseState? Timeline,
+        IReadOnlyList<int> NpcIds, IReadOnlyList<Item> Items)
+    {
+        public AgentTurnResult ToResult(string status, IReadOnlySet<string> seen)
+        {
+            var needs = Items
+                // Being in or out of combat is news only when it changed
+                .Where(i => !(i.Key is CombatOn or CombatOff) || !seen.Contains(i.Key))
+                .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, !seen.Contains(i.Key)))
+                .ToList();
+            return new AgentTurnResult(
+                status,
+                EncodeCursor(Items.Select(i => i.Key)),
+                InCombat,
+                Round,
+                InCombat ? Timeline?.Stage.ToString() : null,
+                InCombat ? Phase(Timeline?.CurrentPhase) : null,
+                needs);
+        }
+    }
+
+    private async Task<Situation> ReadAsync(Guid tableId)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        var characters = await _characterListPortal.FetchAsync(tableId);
+        var npcs = characters.Where(c => c.IsNpc).ToList();
+        var npcIds = npcs.Select(c => c.CharacterId).ToList();
+        string Name(int id) => characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName ?? $"#{id}";
+        string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(Name));
+
+        var items = new List<Item>();
+        if (!table.IsInCombat)
+        {
+            items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
+            items.AddRange(AttackItems(npcIds));
+            return new Situation(false, table.CurrentRound, null, npcIds, items);
+        }
+
+        int round = table.CurrentRound;
+        var timeline = _roundPhases.Get(tableId, round);
+        items.Add(new Item(CombatOn, "CombatStarted",
+            $"The table is in combat, round {round}. The round runs on the timeline: wait for the GM's calls and phases.", []));
+
+        switch (timeline.Stage)
+        {
+            case RoundStage.BuyBackCall:
+            {
+                var undeclared = npcIds.Where(id => !timeline.DeclaredCharacterIds.Contains(id)).ToList();
+                items.Add(new Item($"buyback:{round}", "BuyBackCall",
+                    "The GM is calling for buy-backs (phase 0). Declare for each NPC with buy_back_time: " +
+                    "phases to buy back for an extra, earlier action, or 0 for none. " +
+                    (undeclared.Count > 0 ? $"Not declared yet: {Names(undeclared)}." : "Every NPC has declared."),
+                    undeclared, "0"));
+                break;
+            }
+            case RoundStage.BuyForwardCall when timeline.CallPhase is { } call:
+                items.Add(new Item($"buyforward:{round}:{call}", "BuyForwardCall",
+                    $"The GM is asking who acts in {Phase(call)}. For an NPC that should act then, call " +
+                    "act_in_next_phase (\"held\" if it hasn't used its regular action, else \"extra\"). " +
+                    "NPCs that don't act need nothing.",
+                    npcIds, Phase(call)));
+                break;
+            case RoundStage.Timeline when timeline.CurrentPhase is { } phase:
+            {
+                var acting = phase == 0
+                    ? npcIds
+                    : timeline.InPhase(phase).Select(s => s.CharacterId).Where(npcIds.Contains).Distinct().ToList();
+                if (acting.Count > 0)
+                    items.Add(new Item($"phase:{round}:{phase}", "NpcPhase",
+                        phase == 0
+                            ? $"Phase P, the primary phase: every NPC may take its regular action now (attack), or hold it for a later phase. NPCs: {Names(acting)}."
+                            : $"Phase {Phase(phase)}: {Names(acting)} act now.",
+                        acting, Phase(phase)));
+                break;
+            }
+        }
+
+        items.AddRange(AttackItems(npcIds));
+        return new Situation(true, round, timeline, npcIds, items);
+    }
+
+    /// <summary>Attacks on the NPCs that are still waiting for the NPC's defense.</summary>
+    private IEnumerable<Item> AttackItems(IReadOnlyList<int> npcIds) =>
+        npcIds.SelectMany(_targeting.GetPendingInteractionsForDefender)
+            .Where(i => i.State is not (TargetingState.Resolved or TargetingState.Cancelled) && !i.DefenderConfirmed)
+            .DistinctBy(i => i.InteractionId)
+            .OrderBy(i => i.CreatedAt)
+            .Select(i => new Item($"attack:{i.InteractionId:N}", "Attacked",
+                $"{i.AttackerName} is attacking {i.DefenderName}" +
+                (i.AttackerData.WeaponName is { } w ? $" with {w}" : "") +
+                ". Answer with defend (interaction id below).",
+                [i.DefenderId], null, i.InteractionId));
+
+    private static string? Phase(int? phase) =>
+        phase is { } p ? RoundPhaseState.FormatPhase(p).Replace('−', '-') : null;
+
+    private static string EncodeCursor(IEnumerable<string> keys) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join("\n", keys)))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>The keys in a cursor. No cursor means nothing seen, and not being in combat isn't news.</summary>
+    private static HashSet<string> DecodeCursor(string? cursor)
+    {
+        if (string.IsNullOrWhiteSpace(cursor))
+            return [CombatOff];
+        try
+        {
+            var base64 = cursor.Trim().Replace('-', '+').Replace('_', '/');
+            base64 = base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '=');
+            var keys = Encoding.UTF8.GetString(Convert.FromBase64String(base64)).Split('\n');
+            if (!keys.Contains(CombatOn) && !keys.Contains(CombatOff))
+                throw new FormatException();
+            return [.. keys];
+        }
+        catch (FormatException)
+        {
+            throw new AgentActionException("That cursor isn't one wait_for_npc_turn returned; leave it out to start over.");
+        }
+    }
+}

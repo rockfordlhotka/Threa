@@ -137,8 +137,30 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   CSLA's ASP.NET Core context manager would use the disposed context. The call-tool filter
   `NpcAgentCallMode.DetachTasks` runs task-mode action tools without the request's execution
   context. The table id comes from the MCP request's user claims, not `HttpContext`.
-### 5. Waiting for the NPCs' turn
 
-- `wait_for_npc_turn`, a task that completes when something needs an NPC decision: a call for
-  buy-backs or buy-forwards, a phase an NPC acts in (`RoundPhaseTracker.Changed`), a player attacking an NPC, or combat starting or ending.
-- A RockBot guide (skill) for running NPCs: read state, decide, propose, wait.
+### 5. Waiting for the NPCs' turn (done)
+
+- `wait_for_npc_turn` (`Threa/Threa/Mcp/NpcAgentTurnTools.cs`, a task when the client opts in,
+  like the action tools) returns when an NPC has something to decide. `NpcTurnWatcher`
+  (GameMechanics) reports each kind of need with a key:
+
+  | Need | Key | When |
+  |------|-----|------|
+  | `CombatStarted` / `CombatEnded` | `combat:on` / `combat:off` | Combat starts or ends |
+  | `BuyBackCall` | `buyback:{round}` | The GM calls for buy-backs (lists NPCs that haven't declared) |
+  | `NpcPhase` | `phase:{round}:{phase}` | The GM plays P (every NPC), or a phase an NPC bought back or forward to |
+  | `BuyForwardCall` | `buyforward:{round}:{phase}` | The GM calls for buy-forwards |
+  | `Attacked` | `attack:{interaction}` | An attack on an NPC is waiting for its defense |
+
+- The result's **cursor** holds the keys open at the time; the next wait returns only when a key
+  it doesn't hold appears (or combat ends). So the agent isn't woken twice for the same phase or
+  attack, and declarations or resolved exchanges don't wake it. Without a cursor, whatever is open
+  now is returned at once, except that being out of combat isn't news. `Needs` lists everything
+  open, with `IsNew` on what woke the agent.
+- It wakes on `RoundPhaseTracker.Changed` (every timeline step; combat starting or ending and a
+  new round reset the timeline), checks attacks on NPCs (in memory) every 0.5 s, and reads the
+  table again every 15 s. It waits up to `waitMinutes` (default 30, at most 110, under the task
+  store's 2 h TTL), then returns `TimedOut`.
+- The RockBot guide is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
+  wait, decide and propose, wait again) with what to do for each need, and defaults for playing
+  the NPCs. The server's `initialize` instructions are its short version.
