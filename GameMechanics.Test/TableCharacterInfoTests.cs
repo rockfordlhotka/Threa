@@ -1,10 +1,12 @@
 using Csla;
 using Csla.Configuration;
 using GameMechanics.GamePlay;
+using GameMechanics.Effects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -13,6 +15,43 @@ namespace GameMechanics.Test;
 [TestClass]
 public class TableCharacterInfoTests : TestBase
 {
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task TableCharacterList_EffectsSavedOnTheCharacter_AreCounted()
+    {
+        // CharacterEdit keeps effects in the character record; the table roster has to read them there
+        var provider = InitServices();
+        var table = await provider.GetRequiredService<ITableDal>().SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Ambush", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1
+        });
+        var characters = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var character = characters.Create(42);
+        character.Name = "Wounded";
+        character = await character.SaveAsync();
+        await provider.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = table.Id, CharacterId = character.Id, PlayerId = 42, JoinedAt = DateTime.UtcNow
+        });
+
+        var effects = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        character = await characters.FetchAsync(character.Id);
+        character.Effects.AddEffect(effects.CreateChild(EffectType.Wound, "Light", "LeftArm", null, null));
+        var ended = effects.CreateChild(EffectType.Buff, "Faded", null, null, null);
+        ended.IsActive = false;
+        character.Effects.AddEffect(ended);
+        character.Effects.AddEffect(effects.CreateChild(EffectType.Buff, "Blessed", null, null, null));
+        _ = await character.SaveAsync();
+
+        var list = await provider.GetRequiredService<IDataPortal<TableCharacterList>>().FetchAsync(table.Id);
+        var info = list.Single(c => c.CharacterId == character.Id);
+
+        Assert.AreEqual(1, info.WoundCount);
+        Assert.AreEqual("Light", info.WoundSummary);
+        Assert.AreEqual(1, info.EffectCount, "Inactive effects aren't counted");
+        Assert.AreEqual("Blessed", info.EffectSummary);
+    }
 
     [TestMethod]
     public void TableCharacterInfo_PopulatesPendingPools_FromCharacterDto()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
@@ -134,46 +135,27 @@ public class TimeAdvancementService
                 }
             }
 
-            foreach (var kvp in loadedCharacters)
+            await ProcessThenSaveAsync(loadedCharacters, result, async character =>
             {
-                try
+                SyncGameTime(character, currentTableTimeSeconds);
+
+                // Process end-of-round for each round
+                for (int i = 0; i < roundCount; i++)
                 {
-                    var character = kvp.Value;
+                    character.EndOfRound(_effectPortal);
 
-                    // Sync character's game time with table
-                    if (currentTableTimeSeconds > 0 &&
-                        (character.CurrentGameTimeSeconds == 0 || character.CurrentGameTimeSeconds < currentTableTimeSeconds))
+                    // Process any concentration result (deferred actions like ammo reload)
+                    // Pass loadedCharacters so linked effects can be removed from other characters
+                    if (character.LastConcentrationResult != null)
                     {
-                        character.CurrentGameTimeSeconds = currentTableTimeSeconds;
-                    }
-
-                    // Process end-of-round for each round
-                    for (int i = 0; i < roundCount; i++)
-                    {
-                        character.EndOfRound(_effectPortal);
-
-                        // Process any concentration result (deferred actions like ammo reload)
-                        // Pass loadedCharacters so linked effects can be removed from other characters
-                        if (character.LastConcentrationResult != null)
+                        var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                        if (!string.IsNullOrEmpty(concentrationMessage))
                         {
-                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
-                            if (!string.IsNullOrEmpty(concentrationMessage))
-                            {
-                                result.Messages.Add(concentrationMessage);
-                            }
+                            result.Messages.Add(concentrationMessage);
                         }
                     }
-
-                    // Save the updated character
-                    await _characterPortal.UpdateAsync(character);
-                    result.UpdatedCharacterIds.Add(kvp.Key);
                 }
-                catch (Exception ex)
-                {
-                    result.FailedCharacterIds.Add(kvp.Key);
-                    result.Errors.Add($"Character {kvp.Key}: {ex.Message}");
-                }
-            }
+            });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
 
@@ -231,43 +213,24 @@ public class TimeAdvancementService
                 }
             }
 
-            foreach (var kvp in loadedCharacters)
+            await ProcessThenSaveAsync(loadedCharacters, result, async character =>
             {
-                try
+                SyncGameTime(character, currentTableTimeSeconds);
+
+                // Process the time skip
+                character.ProcessTimeSkip(skipUnit, count, _effectPortal);
+
+                // Process any concentration result (deferred actions like ammo reload)
+                // Pass loadedCharacters so linked effects can be removed from other characters
+                if (character.LastConcentrationResult != null)
                 {
-                    var character = kvp.Value;
-
-                    // Sync character's game time with table
-                    if (currentTableTimeSeconds > 0 &&
-                        (character.CurrentGameTimeSeconds == 0 || character.CurrentGameTimeSeconds < currentTableTimeSeconds))
+                    var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                    if (!string.IsNullOrEmpty(concentrationMessage))
                     {
-                        character.CurrentGameTimeSeconds = currentTableTimeSeconds;
+                        result.Messages.Add(concentrationMessage);
                     }
-
-                    // Process the time skip
-                    character.ProcessTimeSkip(skipUnit, count, _effectPortal);
-
-                    // Process any concentration result (deferred actions like ammo reload)
-                    // Pass loadedCharacters so linked effects can be removed from other characters
-                    if (character.LastConcentrationResult != null)
-                    {
-                        var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
-                        if (!string.IsNullOrEmpty(concentrationMessage))
-                        {
-                            result.Messages.Add(concentrationMessage);
-                        }
-                    }
-
-                    // Save the updated character
-                    await _characterPortal.UpdateAsync(character);
-                    result.UpdatedCharacterIds.Add(kvp.Key);
                 }
-                catch (Exception ex)
-                {
-                    result.FailedCharacterIds.Add(kvp.Key);
-                    result.Errors.Add($"Character {kvp.Key}: {ex.Message}");
-                }
-            }
+            });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
             result.Messages.Add($"Processed {timeDescription} for {result.UpdatedCharacterIds.Count} character(s)");
@@ -281,6 +244,65 @@ public class TimeAdvancementService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Processes every loaded character, then saves them all. Saving only after everyone is
+    /// processed matters: one character's processing can change another (linked effects ending
+    /// with the caster's concentration, medical healing on a patient), and that change has to be
+    /// in the other character's save.
+    /// </summary>
+    /// <remarks>
+    /// If any character's processing fails, nothing is saved and the error names the character:
+    /// saving the others could keep half of a change between two characters (a patient saved
+    /// with the healing while the healer, unsaved, still has the treatment that heals again).
+    /// </remarks>
+    private async Task ProcessThenSaveAsync(Dictionary<int, CharacterEdit> loadedCharacters,
+        TimeAdvancementResult result, Func<CharacterEdit, Task> process)
+    {
+        var failed = new List<int>();
+        foreach (var (id, character) in loadedCharacters)
+        {
+            try
+            {
+                await process(character);
+            }
+            catch (Exception ex)
+            {
+                failed.Add(id);
+                result.Errors.Add($"Character {id}: {ex.Message}");
+            }
+        }
+        if (failed.Count > 0)
+        {
+            result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
+            result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
+            return;
+        }
+
+        foreach (var id in loadedCharacters.Keys)
+        {
+            try
+            {
+                await _characterPortal.UpdateAsync(loadedCharacters[id]);
+                result.UpdatedCharacterIds.Add(id);
+            }
+            catch (Exception ex)
+            {
+                result.FailedCharacterIds.Add(id);
+                result.Errors.Add($"Character {id} save failed: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Brings a character's clock up to the table's.</summary>
+    private static void SyncGameTime(CharacterEdit character, long currentTableTimeSeconds)
+    {
+        if (currentTableTimeSeconds > 0 &&
+            (character.CurrentGameTimeSeconds == 0 || character.CurrentGameTimeSeconds < currentTableTimeSeconds))
+        {
+            character.CurrentGameTimeSeconds = currentTableTimeSeconds;
+        }
     }
 
     /// <summary>
@@ -394,13 +416,17 @@ public class TimeAdvancementService
                     return result.Message;
             }
 
-            // Clear the result after processing
-            character.LastConcentrationResult = null;
             return result.Success ? result.Message : null;
         }
         catch (Exception ex)
         {
             return $"Error processing concentration result: {ex.Message}";
+        }
+        finally
+        {
+            // Handled once: the success paths above return early, and with several rounds in
+            // one advance a result left set would be applied again every round
+            character.LastConcentrationResult = null;
         }
     }
 

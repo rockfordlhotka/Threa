@@ -19,6 +19,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     private readonly ConcurrentDictionary<Guid, TargetingInteraction> _interactions = new();
     private readonly ConcurrentDictionary<int, Queue<Guid>> _defenderQueues = new();
     private readonly ConcurrentDictionary<int, Guid> _activeDefenderInteractions = new();
+    /// <summary>One lock per exchange: its state changes (update, cancel, resolve) are atomic.</summary>
+    private readonly ConcurrentDictionary<Guid, object> _interactionLocks = new();
     private readonly ITimeEventPublisher _publisher;
     private readonly IDiceRoller _diceRoller;
     private readonly ILogger<TargetingInteractionManager> _logger;
@@ -173,13 +175,23 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             return;
         }
 
-        interaction.AttackerData = data;
-        interaction.AttackerConfirmed = isConfirmed;
-        interaction.UpdatedAt = DateTime.UtcNow;
-
-        if (isConfirmed)
+        bool bothConfirmed;
+        lock (LockFor(interactionId))
         {
-            interaction.State = TargetingState.AttackerConfirmed;
+            if (IsFinished(interaction))
+            {
+                _logger.LogDebug("Ignored attacker update for finished interaction {InteractionId}", interactionId);
+                return;
+            }
+
+            interaction.AttackerData = data;
+            interaction.AttackerConfirmed = isConfirmed;
+            interaction.UpdatedAt = DateTime.UtcNow;
+            if (isConfirmed)
+            {
+                interaction.State = TargetingState.AttackerConfirmed;
+            }
+            bothConfirmed = interaction.AttackerConfirmed && interaction.DefenderConfirmed;
         }
 
         _logger.LogDebug("Updated attacker data for interaction {InteractionId}, Confirmed: {Confirmed}",
@@ -197,8 +209,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         await EnsureConnectedAsync();
         await _publisher.PublishTargetingUpdateAsync(message);
 
-        // Check if both parties confirmed
-        if (interaction.AttackerConfirmed && interaction.DefenderConfirmed)
+        if (bothConfirmed)
         {
             await ResolveInteractionAsync(interactionId);
         }
@@ -215,18 +226,27 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             return;
         }
 
-        interaction.DefenderData = data;
-        interaction.DefenderConfirmed = isConfirmed;
-        interaction.UpdatedAt = DateTime.UtcNow;
-
-        if (interaction.State == TargetingState.Initiated)
+        bool bothConfirmed;
+        lock (LockFor(interactionId))
         {
-            interaction.State = TargetingState.DefenderViewing;
-        }
+            if (IsFinished(interaction))
+            {
+                _logger.LogDebug("Ignored defender update for finished interaction {InteractionId}", interactionId);
+                return;
+            }
 
-        if (isConfirmed)
-        {
-            interaction.State = TargetingState.DefenderConfirmed;
+            interaction.DefenderData = data;
+            interaction.DefenderConfirmed = isConfirmed;
+            interaction.UpdatedAt = DateTime.UtcNow;
+            if (interaction.State == TargetingState.Initiated)
+            {
+                interaction.State = TargetingState.DefenderViewing;
+            }
+            if (isConfirmed)
+            {
+                interaction.State = TargetingState.DefenderConfirmed;
+            }
+            bothConfirmed = interaction.AttackerConfirmed && interaction.DefenderConfirmed;
         }
 
         _logger.LogDebug("Updated defender data for interaction {InteractionId}, Confirmed: {Confirmed}",
@@ -244,8 +264,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         await EnsureConnectedAsync();
         await _publisher.PublishTargetingUpdateAsync(message);
 
-        // Check if both parties confirmed
-        if (interaction.AttackerConfirmed && interaction.DefenderConfirmed)
+        if (bothConfirmed)
         {
             await ResolveInteractionAsync(interactionId);
         }
@@ -278,7 +297,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     }
 
     /// <summary>
-    /// Cancels a targeting interaction.
+    /// Cancels a targeting interaction. A resolved exchange stays resolved (its result may
+    /// already be applied), and cancelling twice does nothing.
     /// </summary>
     public async Task CancelAsync(Guid interactionId, string? reason = null)
     {
@@ -287,8 +307,15 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             return;
         }
 
-        interaction.State = TargetingState.Cancelled;
-        interaction.UpdatedAt = DateTime.UtcNow;
+        lock (LockFor(interactionId))
+        {
+            if (IsFinished(interaction))
+            {
+                return;
+            }
+            interaction.State = TargetingState.Cancelled;
+            interaction.UpdatedAt = DateTime.UtcNow;
+        }
 
         _logger.LogInformation("Cancelled targeting interaction {InteractionId}: {Reason}",
             interactionId, reason ?? "No reason provided");
@@ -313,7 +340,9 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     }
 
     /// <summary>
-    /// Resolves the targeting interaction and calculates results.
+    /// Resolves the targeting interaction and calculates results. An exchange resolves exactly
+    /// once: a later call (both sides confirming at the same moment, or a re-confirm) returns the
+    /// first result without rolling again; a cancelled exchange returns null.
     /// </summary>
     public async Task<TargetingResolutionData?> ResolveInteractionAsync(Guid interactionId)
     {
@@ -322,34 +351,45 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             return null;
         }
 
-        if (interaction.DefenderData == null)
-        {
-            _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
-            return null;
-        }
-
-        var attackerData = interaction.AttackerData;
-        var defenderData = interaction.DefenderData;
-
-        // Use existing resolvers based on action type
         TargetingResolutionData resolution;
+        lock (LockFor(interactionId))
+        {
+            if (interaction.State == TargetingState.Resolved)
+            {
+                return interaction.Resolution;
+            }
+            if (interaction.State == TargetingState.Cancelled)
+            {
+                return null;
+            }
+            if (interaction.DefenderData == null)
+            {
+                _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
+                return null;
+            }
 
-        if (attackerData.ActionType == TargetingActionType.RangedAttack)
-        {
-            resolution = TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller);
-        }
-        else if (attackerData.ActionType == TargetingActionType.Medical)
-        {
-            resolution = TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller);
-        }
-        else
-        {
-            resolution = TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller);
-        }
+            // The roll and the state change happen under the exchange's lock, so cancels, late
+            // updates and other resolves see either the whole result or none of it. If the
+            // resolver throws, nothing has changed and the exchange can still be cancelled.
+            var attackerData = interaction.AttackerData;
+            var defenderData = interaction.DefenderData;
+            if (attackerData.ActionType == TargetingActionType.RangedAttack)
+            {
+                resolution = TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller);
+            }
+            else if (attackerData.ActionType == TargetingActionType.Medical)
+            {
+                resolution = TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller);
+            }
+            else
+            {
+                resolution = TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller);
+            }
 
-        interaction.Resolution = resolution;
-        interaction.State = TargetingState.Resolved;
-        interaction.UpdatedAt = DateTime.UtcNow;
+            interaction.Resolution = resolution;
+            interaction.State = TargetingState.Resolved;
+            interaction.UpdatedAt = DateTime.UtcNow;
+        }
 
         _logger.LogInformation("Resolved targeting interaction {InteractionId}: Hit={IsHit}, SV={SV}",
             interactionId, resolution.IsHit, resolution.SuccessValue);
@@ -409,8 +449,14 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             await Task.Delay(TimeSpan.FromMinutes(5));
             _interactions.TryRemove(interaction.InteractionId, out _);
+            _interactionLocks.TryRemove(interaction.InteractionId, out _);
         });
     }
+
+    private object LockFor(Guid interactionId) => _interactionLocks.GetOrAdd(interactionId, _ => new object());
+
+    private static bool IsFinished(TargetingInteraction interaction) =>
+        interaction.State is TargetingState.Resolved or TargetingState.Cancelled;
 
     private async Task ProcessNextInQueueAsync(int defenderId)
     {
