@@ -127,8 +127,15 @@ public static class RoundPhaseCosts
         return n;
     }
 
+    /// <summary>The furthest the character can buy back: none if they can't act at all
+    /// (<see cref="CharacterEdit.CanAct"/>).</summary>
     public static int MaxBuyBack(CharacterEdit character, ActionCostType costType) =>
-        MaxBuyBack(character.ActionPoints.Available, character.Fatigue.Value, costType);
+        character.CanAct ? MaxBuyBack(character.ActionPoints.Available, character.Fatigue.Value, costType) : 0;
+
+    /// <summary>Whether the character can act and pay <paramref name="units"/> of time and still
+    /// afford the action it buys.</summary>
+    public static bool CanAfford(CharacterEdit character, int units, ActionCostType costType) =>
+        character.CanAct && CanAfford(character.ActionPoints.Available, character.Fatigue.Value, units, costType);
 
     /// <summary>Takes the cost off the character's AP and FAT (<see cref="ActionPoints.Pay"/>).
     /// Buying time isn't itself an action, so the action count doesn't change; the AP is spent,

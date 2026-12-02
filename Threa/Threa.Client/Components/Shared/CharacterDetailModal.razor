@@ -546,6 +546,14 @@
         if (currentTargetingInteraction == null) return;
         if (confirmed)
         {
+            // The character may have changed since the attack was set up: refuse what it can't pay
+            if (character != null &&
+                !CombatService.CanPayAttackCost(character, currentTargetingInteraction.AttackerData))
+            {
+                saveError = "Not enough AP or FAT left for this attack.";
+                await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
+                return;
+            }
             // Deduct attack action costs when the attacker locks in
             if (character != null)
             {
@@ -566,6 +574,13 @@
         if (confirmed)
         {
             // Deduct defense costs for an active defense when the defender locks in
+            if (character != null &&
+                !CombatService.CanPayDefenseCost(character, currentTargetingInteraction.DefenderData))
+            {
+                saveError = "Not enough AP or FAT left for this defense.";
+                await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
+                return;
+            }
             if (character != null &&
                 CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
             {

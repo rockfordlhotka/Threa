@@ -179,6 +179,8 @@ public class RoundPhaseService
         if (notAtTable != null)
             return notAtTable;
 
+        if (phases > 0 && character!.CannotActReason is { } cannotAct)
+            return new RoundPhaseResult(state, $"{cannotAct}.");
         int max = RoundPhaseCosts.MaxBuyBack(character!, costType);
         if (phases > max)
             return new RoundPhaseResult(state, max == 0
@@ -222,8 +224,10 @@ public class RoundPhaseService
         if (notAtTable != null)
             return notAtTable;
 
+        if (character!.CannotActReason is { } cannotAct)
+            return new RoundPhaseResult(state, $"{cannotAct}.");
         int units = kind == PhaseSlotKind.Extra ? 1 : 0;
-        if (!RoundPhaseCosts.CanAfford(character!.ActionPoints.Available, character.Fatigue.Value, units, costType))
+        if (!RoundPhaseCosts.CanAfford(character, units, costType))
             return new RoundPhaseResult(state, kind == PhaseSlotKind.Extra
                 ? $"{character.Name} can't afford an extra action."
                 : $"{character.Name} can't afford an action.");
@@ -298,10 +302,12 @@ public class RoundPhaseService
                 try
                 {
                     var character = await _characterPortal.FetchAsync(characterId);
-                    if (!RoundPhaseCosts.CanAfford(character.ActionPoints.Available, character.Fatigue.Value, units, costType))
+                    if (!RoundPhaseCosts.CanAfford(character, units, costType))
                     {
                         _tracker.Unschedule(tableId, round, phase, characterId);
-                        messages.Add($"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there");
+                        messages.Add(character.CannotActReason is { } cannotAct
+                            ? $"{cannotAct}, so won't act in {RoundPhaseState.FormatPhase(phase)}"
+                            : $"{names.Describe(characterId)} can no longer pay for {RoundPhaseState.FormatPhase(phase)} and won't act there");
                         continue;
                     }
                     RoundPhaseCosts.Charge(character, units, costType);

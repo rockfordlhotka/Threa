@@ -1,4 +1,4 @@
-﻿using Csla;
+using Csla;
 using GameMechanics.Reference;
 using System;
 using Threa.Dal.Dto;
@@ -83,20 +83,40 @@ namespace GameMechanics
           PendingDamage -= damage;
           Value -= damage;
           if (Value <= 0)
-          {
-            // FAT just dropped to 0 or below: the excess spills into VIT, plus 2 VIT.
-            // The excess includes FAT damage still pending (already taken, just not
-            // applied yet), so a hit for 5 on FAT 3 costs 2 + 2 VIT however the
-            // pending pool is spread over rounds.
-            int overflow = -Value + PendingDamage;
-            Value = 0;
-            PendingDamage = 0;
-            Character.Vitality.PendingDamage += overflow + FatigueZeroVitalityDamage;
-          }
+            Character.Vitality.PendingDamage += DroppedToZero();
         }
       }
 
       CheckFocusRolls();
+    }
+
+    /// <summary>
+    /// Spends FAT at once (an action's cost, see <see cref="ActionPoints.Pay"/>). Spending the
+    /// last of it is FAT dropping to 0: the FAT-0 penalty applies, and because the character did
+    /// it to themselves by acting, the VIT damage is taken at once, not through the pending pool.
+    /// With FAT already at 0 there's nothing left to spend.
+    /// </summary>
+    public void Spend(int amount)
+    {
+      if (amount <= 0 || Value <= 0)
+        return;
+      Value -= amount;
+      if (Value <= 0)
+        Character.Vitality.TakeDamageNow(DroppedToZero());
+    }
+
+    /// <summary>
+    /// FAT just dropped to 0 or below: sets FAT to 0 and returns the VIT damage, the excess plus
+    /// 2 (GAME_RULES_SPECIFICATION.md "FAT = 0"). The excess includes FAT damage still pending
+    /// (already taken, just not applied yet), so a hit for 5 on FAT 3 costs 2 + 2 VIT however
+    /// the pending pool is spread over rounds.
+    /// </summary>
+    private int DroppedToZero()
+    {
+      int overflow = -Value + PendingDamage;
+      Value = 0;
+      PendingDamage = 0;
+      return overflow + FatigueZeroVitalityDamage;
     }
 
     private void CheckFocusRolls()

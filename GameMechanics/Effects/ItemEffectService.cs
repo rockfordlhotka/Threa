@@ -420,9 +420,11 @@ public class ItemEffectService
     if (existing != null)
       return ItemEffectApplicationResult.Failed("This effect is already active.");
 
-    // Check and deduct AP cost
+    // Check and deduct AP cost (a paid toggle takes effort: not while the character can't act)
     if (effectDef.ToggleApCost > 0)
     {
+      if (character.CannotActReason is { } cannotAct)
+        return ItemEffectApplicationResult.Failed($"{cannotAct}.");
       if (character.ActionPoints.Available < effectDef.ToggleApCost)
         return ItemEffectApplicationResult.Failed(
           $"Insufficient AP. Need {effectDef.ToggleApCost}, have {character.ActionPoints.Available}.");
@@ -458,9 +460,11 @@ public class ItemEffectService
     if (existing == null)
       return ItemEffectApplicationResult.Failed("This effect is not currently active.");
 
-    // Check and deduct AP cost
+    // Check and deduct AP cost (a paid toggle takes effort: not while the character can't act)
     if (effectDef.ToggleApCost > 0)
     {
+      if (character.CannotActReason is { } cannotAct)
+        return ItemEffectApplicationResult.Failed($"{cannotAct}.");
       if (character.ActionPoints.Available < effectDef.ToggleApCost)
         return ItemEffectApplicationResult.Failed(
           $"Insufficient AP. Need {effectDef.ToggleApCost}, have {character.ActionPoints.Available}.");

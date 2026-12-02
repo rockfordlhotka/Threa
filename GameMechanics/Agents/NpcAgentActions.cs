@@ -278,6 +278,8 @@ public class NpcAgentActions
                 string.Join(", ", options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name))) + ".");
 
         var cost = CombatService.GetAttackCost(attack);
+        if (npc.CannotActReason is { } cannotAct)
+            throw new AgentActionException($"{cannotAct}: it can't attack.");
         if (npc.ActionPoints.Available < cost.AP || npc.Fatigue.Value < cost.FAT)
             throw new AgentActionException(
                 $"{npc.Name} can't pay for the attack ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");

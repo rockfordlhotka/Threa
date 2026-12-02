@@ -103,7 +103,22 @@ public class CombatService
         ActionCost.For(costType, apBoost, fatBoost);
 
     /// <summary>
-    /// Charges the attacker when they lock in their attack.
+    /// Whether the attacker has the AP and FAT for the attack as it stands. Check before
+    /// <see cref="PayAttackCost"/>: the character may have changed since the attack was built.
+    /// </summary>
+    public bool CanPayAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
+        attacker.ActionPoints.CanPay(GetAttackCost(data));
+
+    /// <summary>
+    /// Whether the defender has the AP and FAT for the defense (a passive defense is free).
+    /// Check before <see cref="PayDefenseCost"/>.
+    /// </summary>
+    public bool CanPayDefenseCost(CharacterEdit defender, TargetingDefenderData data) =>
+        GetDefenseCost(data) is not { } cost || defender.ActionPoints.CanPay(cost);
+
+    /// <summary>
+    /// Charges the attacker when they lock in their attack. Throws
+    /// <see cref="InvalidOperationException"/> if they can't pay (<see cref="CanPayAttackCost"/>).
     /// </summary>
     public void PayAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
         Charge(attacker, GetAttackCost(data));
@@ -116,7 +131,8 @@ public class CombatService
 
     /// <summary>
     /// Charges the defender for an active defense. Returns false (and charges nothing)
-    /// for a passive defense.
+    /// for a passive defense. Throws <see cref="InvalidOperationException"/> if they can't pay
+    /// (<see cref="CanPayDefenseCost"/>).
     /// </summary>
     public bool PayDefenseCost(CharacterEdit defender, TargetingDefenderData data)
     {
@@ -137,8 +153,16 @@ public class CombatService
         return true;
     }
 
-    private static void Charge(CharacterEdit character, ActionCost cost) =>
+    // Refuses what the character can't pay: FAT can't be overdrawn (spending the last of it
+    // floors at 0 with the FAT-0 penalty), so a refund of an overdrawn cost would give back
+    // FAT that was never taken.
+    private static void Charge(CharacterEdit character, ActionCost cost)
+    {
+        if (!character.ActionPoints.CanPay(cost))
+            throw new InvalidOperationException(
+                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
         character.ActionPoints.PayAction(cost);
+    }
 
     private static void Refund(CharacterEdit character, ActionCost cost) =>
         character.ActionPoints.RefundAction(cost);

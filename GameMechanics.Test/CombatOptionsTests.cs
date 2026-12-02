@@ -330,7 +330,8 @@ public class CombatOptionsTests : TestBase
     [TestMethod]
     [DataRow(1, 0, false, DisplayName = "1 AP, no FAT: can't pay")]
     [DataRow(1, 1, true, DisplayName = "1 AP + 1 FAT")]
-    [DataRow(2, 0, true, DisplayName = "2 AP")]
+    [DataRow(2, 0, false, DisplayName = "2 AP at FAT 0: can't act")]
+    [DataRow(2, 1, true, DisplayName = "2 AP")]
     public async Task For_ApAndFat_DecideActiveDefenses(int ap, int fat, bool canActive)
     {
         var c = await CreateFighterAsync();

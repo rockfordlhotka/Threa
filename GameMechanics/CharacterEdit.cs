@@ -459,6 +459,21 @@ namespace GameMechanics
       set => SetProperty(IsPassedOutProperty, value);
     }
 
+    /// <summary>
+    /// Whether the character can take actions at all (GAME_RULES_SPECIFICATION.md, low FAT and
+    /// VIT): not passed out, FAT above 0 and VIT above 1. Passive defense and resting don't need it.
+    /// </summary>
+    public bool CanAct => CannotActReason is null;
+
+    /// <summary>
+    /// Why the character can't take actions (for messages), or null if they can.
+    /// </summary>
+    public string? CannotActReason =>
+      IsPassedOut ? $"{Name} is passed out" :
+      Fatigue.Value <= 0 ? $"{Name} has no FAT left" :
+      Vitality.Value <= 1 ? $"{Name} is too badly hurt to act (VIT {Vitality.Value})" :
+      null;
+
     public static readonly PropertyInfo<bool> IsPlayableProperty = RegisterProperty<bool>(nameof(IsPlayable));
     [Display(Name = "Is playable")]
     public bool IsPlayable
@@ -1162,6 +1177,8 @@ namespace GameMechanics
         nameof(Effects),
         nameof(Wallet),
         nameof(IsPassedOut),
+        nameof(CanAct),
+        nameof(CannotActReason),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),

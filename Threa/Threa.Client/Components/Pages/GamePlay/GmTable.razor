@@ -1786,6 +1786,13 @@ else
         {
             // Deduct defense costs from the NPC when the GM locks in their defense
             if (targetedNpc != null &&
+                !CombatService.CanPayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
+            {
+                errorMessage = "Not enough AP or FAT left for this defense.";
+                await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.DefenderData, false);
+                return;
+            }
+            if (targetedNpc != null &&
                 CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
             {
                 // The saved copy replaces the kept one: the hit below is applied to it and saved again

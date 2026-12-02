@@ -139,12 +139,13 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Whether the character has the AP and FAT to pay <paramref name="cost"/>.
+    /// Whether the character can act (<see cref="CharacterEdit.CanAct"/>: not passed out, FAT
+    /// above 0, VIT above 1) and has the AP and FAT to pay <paramref name="cost"/>.
     /// </summary>
     public bool CanPay(Combat.ActionCost cost)
     {
       var character = Character;
-      return Available >= cost.AP && character.Fatigue.Value >= cost.FAT;
+      return character.CanAct && Available >= cost.AP && character.Fatigue.Value >= cost.FAT;
     }
 
     /// <summary>
@@ -183,19 +184,20 @@ namespace GameMechanics
     /// <summary>
     /// Pays a cost that isn't itself an action (buying time on the round timeline, toggling an
     /// item effect): AP and FAT as for an action, but the action count doesn't change. Spent AP
-    /// still means the character can't rest this round.
+    /// still means the character can't rest this round. Spending the last FAT is FAT dropping to
+    /// 0 (<see cref="Fatigue.Spend"/>): the FAT-0 penalty (excess + 2 VIT) applies.
     /// </summary>
     public void Pay(Combat.ActionCost cost)
     {
       var character = Character;
       Available -= cost.AP;
       Spent += cost.AP;
-      if (cost.FAT != 0)
-        character.Fatigue.Value -= cost.FAT;
+      character.Fatigue.Spend(cost.FAT);
     }
 
     /// <summary>
-    /// Gives back what <see cref="Pay(Combat.ActionCost)"/> charged.
+    /// Gives back what <see cref="Pay(Combat.ActionCost)"/> charged. A FAT-0 penalty the payment
+    /// caused stays: the VIT damage is already queued.
     /// </summary>
     public void Refund(Combat.ActionCost cost)
     {
