@@ -444,7 +444,8 @@
     private int GetApPercent()
     {
         if (Character?.ActionPoints.Max <= 0) return 0;
-        return Character!.ActionPoints.Available * 100 / Character.ActionPoints.Max;
+        // AP can be above Max; the bar stops at full
+        return Math.Min(100, Character!.ActionPoints.Available * 100 / Character.ActionPoints.Max);
     }
 
     private async Task OpenSkillPicker()

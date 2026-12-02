@@ -109,7 +109,7 @@ AP exists in three states during a round:
 2. Add recovery to Available
 3. Return Locked AP to Available
 4. Reset Spent to 0
-5. Cap Available at Max AP
+5. Recovery stops at Max AP; Available above Max (or locked AP coming back) is kept
 
 ---
 
@@ -155,7 +155,7 @@ Characters can choose to rest instead of taking combat actions:
 - 2 pending FAT healing is queued
 - Remaining 2 AP is locked
 - No other actions possible until next round
-- At round end: recovers normal AP + locked AP returns
+- At round end: locked AP returns in full, and recovery fills up to Max AP (not past it)
 
 ---
 
