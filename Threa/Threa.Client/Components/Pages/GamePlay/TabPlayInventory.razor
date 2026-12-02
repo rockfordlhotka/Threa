@@ -1879,7 +1879,13 @@
 
         // Update the item's stack size
         item.StackSize -= quantity;
-        await itemDal.UpdateItemAsync(item);
+        var result = await itemService.UpdateItemAsync(Character!.Id, item);
+        if (!result.Success)
+        {
+            errorMessage = result.ErrorMessage;
+            await LoadItemsAsync();
+            return;
+        }
 
         successMessage = $"Dropped {quantity}x {itemName}.";
         selectedItem = null;

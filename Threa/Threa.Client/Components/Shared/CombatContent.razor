@@ -15,6 +15,7 @@
 @inject ItemEffectService ImplantEffectService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject ISkillDal SkillDal
+@inject GameMechanics.Items.ItemManagementService ItemService
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
@@ -1137,7 +1138,7 @@
                     var previousAmmo = ammoState.LoadedAmmo;
                     ammoState.LoadedAmmo = data.AmmoRemaining;
                     item.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(item.CustomProperties, ammoState);
-                    await CharacterItemDal.UpdateItemAsync(item);
+                    await SaveItemAsync(item);
 
                     // If weapon has a loaded magazine, update its state too
                     if (ammoState.LoadedMagazineId.HasValue)
@@ -1150,7 +1151,7 @@
                             var ammoConsumed = previousAmmo - data.AmmoRemaining;
                             magazineState.LoadedAmmo = Math.Max(0, magazineState.LoadedAmmo - ammoConsumed);
                             magazineItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(magazineItem.CustomProperties, magazineState);
-                            await CharacterItemDal.UpdateItemAsync(magazineItem);
+                            await SaveItemAsync(magazineItem);
 
                             // Update local cache if present
                             var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
@@ -1223,7 +1224,7 @@
                     // Set LoadedMagazineId when loading from a magazine, clear it when loading loose ammo
                     ammoState.LoadedMagazineId = data.IsLooseAmmo ? null : data.AmmoSourceItemId;
                     weaponItem.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weaponItem.CustomProperties, ammoState);
-                    await CharacterItemDal.UpdateItemAsync(weaponItem);
+                    await SaveItemAsync(weaponItem);
                 }
             }
         }
@@ -1240,16 +1241,9 @@
                     if (ammoSource.IsLooseAmmo)
                     {
                         // Update stack size for loose ammo
+                        // An empty stack is used up (the item service deletes it)
                         sourceItem.StackSize = data.AmmoSourceRemaining;
-                        if (sourceItem.StackSize <= 0)
-                        {
-                            // Delete the item if empty
-                            await CharacterItemDal.DeleteItemAsync(data.AmmoSourceItemId);
-                        }
-                        else
-                        {
-                            await CharacterItemDal.UpdateItemAsync(sourceItem);
-                        }
+                        await SaveItemAsync(sourceItem);
                     }
                     else
                     {
@@ -1257,7 +1251,7 @@
                         var containerState = AmmoContainerState.FromJson(sourceItem.CustomProperties);
                         containerState.LoadedAmmo = data.AmmoSourceRemaining;
                         sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, containerState);
-                        await CharacterItemDal.UpdateItemAsync(sourceItem);
+                        await SaveItemAsync(sourceItem);
                     }
                 }
             }
@@ -1286,7 +1280,7 @@
                     var ammoState = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
                     ammoState.LoadedAmmo = data.RemainingAmmo;
                     weaponItem.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weaponItem.CustomProperties, ammoState);
-                    await CharacterItemDal.UpdateItemAsync(weaponItem);
+                    await SaveItemAsync(weaponItem);
                 }
 
                 // For immediate unloads, create loose ammo in inventory
@@ -1297,6 +1291,18 @@
 
         combatMode = CombatMode.Default;
         await InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>
+    /// Saves an item's new ammo or stack values through the item service, which checks that the
+    /// caller may change this character's items.
+    /// </summary>
+    private async Task SaveItemAsync(CharacterItem item)
+    {
+        if (Character == null) return;
+        var result = await ItemService.UpdateItemAsync(Character.Id, item);
+        if (!result.Success)
+            LogActivity($"Couldn't update {item.Template?.Name ?? "an item"}: {result.ErrorMessage}", ActivityCategory.Combat);
     }
 
     private async Task CreateLooseAmmoFromUnload(UnloadCompleteData data)
@@ -1327,7 +1333,7 @@
         {
             // Add to existing stack
             existingLooseAmmo.StackSize += data.RoundsUnloaded;
-            await CharacterItemDal.UpdateItemAsync(existingLooseAmmo);
+            await SaveItemAsync(existingLooseAmmo);
         }
         else
         {
@@ -1357,7 +1363,9 @@
                     StackSize = data.RoundsUnloaded,
                     CreatedAt = DateTime.UtcNow
                 };
-                await CharacterItemDal.AddItemAsync(newAmmo);
+                var added = await ItemService.AddItemToInventoryAsync(Character, newAmmo);
+                if (!added.Success)
+                    LogActivity($"Couldn't put the unloaded rounds in inventory: {added.ErrorMessage}", ActivityCategory.Combat);
             }
         }
     }

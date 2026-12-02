@@ -346,6 +346,33 @@
     [Parameter]
     public int CharacterId { get; set; }
 
+    /// <summary>The modal that owns the character: item effects are saved through it, so its copy reloads.</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    /// <summary>
+    /// Runs an item operation on the stored character and keeps the item effects it changed
+    /// (possession, equip and curse effects live on the character, not the item): the character is
+    /// saved, through the owning modal so the modal's copy reloads rather than going stale.
+    /// </summary>
+    private async Task<GameMechanics.Items.ItemOperationResult> RunWithCharacterAsync(
+        Func<CharacterEdit, Task<GameMechanics.Items.ItemOperationResult>> operation)
+    {
+        var result = GameMechanics.Items.ItemOperationResult.Failed("The change wasn't made.");
+        async Task Change()
+        {
+            var character = await characterPortal.FetchAsync(CharacterId);
+            result = await operation(character);
+            if (result.Success && character.IsDirty)
+                character = await character.SaveAsync();
+        }
+        if (Owner != null)
+            await Owner.ChangeAndReloadAsync(Change);
+        else
+            await Change();
+        return result;
+    }
+
     [Parameter]
     public Guid TableId { get; set; }
 
@@ -647,7 +674,7 @@
                 }
             }
 
-            var result = await itemManagementService.AddItemToInventoryAsync(character, newItem);
+            var result = await RunWithCharacterAsync(c => itemManagementService.AddItemToInventoryAsync(c, newItem));
 
             if (result.Success)
             {
@@ -670,7 +697,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -707,7 +734,7 @@
                 return;
             }
 
-            var result = await itemManagementService.RemoveItemFromInventoryAsync(character, item.Id);
+            var result = await RunWithCharacterAsync(c => itemManagementService.RemoveItemFromInventoryAsync(c, item.Id));
 
             if (result.Success)
             {
@@ -730,7 +757,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -761,7 +788,7 @@
                 return;
             }
 
-            var result = await itemManagementService.EquipItemAsync(character, item.Id, targetSlot);
+            var result = await RunWithCharacterAsync(c => itemManagementService.EquipItemAsync(c, item.Id, targetSlot));
 
             if (result.Success)
             {
@@ -784,7 +811,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -808,7 +835,7 @@
                 return;
             }
 
-            var result = await itemManagementService.UnequipItemAsync(character, item.Id);
+            var result = await RunWithCharacterAsync(c => itemManagementService.UnequipItemAsync(c, item.Id));
 
             if (result.Success)
             {
@@ -831,7 +858,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -924,7 +951,13 @@
                     state.AmmoType = containerProps.AmmoType;
 
                 item.CustomProperties = state.ToJson();
-                await itemDal.UpdateItemAsync(item);
+                var saved = await itemManagementService.UpdateItemAsync(CharacterId, item);
+                if (!saved.Success)
+                {
+                    ShowFeedback(saved.ErrorMessage ?? "Not saved.", "alert-danger", "bi-exclamation-circle");
+                    await LoadItemsAsync();
+                    return;
+                }
 
                 await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
                 {
@@ -940,7 +973,7 @@
             }
             catch (Exception ex)
             {
-                ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+                ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
             }
             finally
             {
@@ -984,9 +1017,15 @@
 
         try
         {
-            // Update via DAL directly (quantity change doesn't need ItemManagementService)
             item.StackSize = editingQuantityValue;
-            await itemDal.UpdateItemAsync(item);
+            var saved = await itemManagementService.UpdateItemAsync(CharacterId, item);
+            if (!saved.Success)
+            {
+                ShowFeedback(saved.ErrorMessage ?? "Not saved.", "alert-danger", "bi-exclamation-circle");
+                editingQuantityItemId = null;
+                await LoadItemsAsync();
+                return;
+            }
 
             await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {
@@ -1003,7 +1042,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -1065,7 +1104,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error: {ex.Message}", "alert-danger", "bi-exclamation-circle");
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
