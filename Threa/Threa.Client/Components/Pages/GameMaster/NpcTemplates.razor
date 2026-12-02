@@ -19,6 +19,7 @@
 @inject DialogService DialogService
 @inject Threa.Services.NpcAutoNamingService NamingService
 @inject Threa.Dal.ICharacterDal CharacterDal
+@inject IDataPortal<CharacterEdit> CharacterPortal
 
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
 
@@ -508,7 +509,7 @@ else
 
         try
         {
-            await CharacterDal.DeleteCharacterAsync(deleteTarget.Id);
+            await CharacterPortal.DeleteAsync(deleteTarget.Id);
             showDeleteConfirm = false;
             deleteTarget = null;
             deleteError = null;
@@ -521,7 +522,7 @@ else
         }
         catch (Exception ex)
         {
-            deleteError = $"Failed to delete template: {ex.Message}";
+            deleteError = $"Failed to delete template: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

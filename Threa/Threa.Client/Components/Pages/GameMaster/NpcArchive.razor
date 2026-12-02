@@ -9,8 +9,11 @@
 @using Threa.Dal.Dto
 
 @inject ICharacterDal CharacterDal
-@inject ITableDal TableDal
 @inject IDataPortal<GameMechanics.CharacterEdit> CharacterPortal
+@inject IDataPortal<GameMechanics.GamePlay.NpcRestorer> RestorerPortal
+@inject IDataPortal<GameMechanics.GamePlay.TableList> TableListPortal
+@inject Csla.ApplicationContext ApplicationContext
+@inject GameMechanics.Messaging.ITimeEventPublisher TimeEventPublisher
 @inject NavigationManager Navigation
 
 <PageTitle>NPC Archive - Threa</PageTitle>
@@ -186,7 +189,7 @@
 
 @code {
     private List<Character>? archivedNpcs;
-    private List<GameTable>? availableTables;
+    private List<GameMechanics.GamePlay.TableInfo>? availableTables;
     private bool isLoading = true;
     private bool isProcessing;
     private string? errorMessage;
@@ -215,7 +218,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load archive: {ex.Message}";
+            errorMessage = $"Failed to load archive: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -232,11 +235,17 @@
         // Load available tables
         try
         {
-            availableTables = await TableDal.GetActiveTablesAsync();
+            // Only the tables this game master runs (an administrator: any); NpcRestorer checks it too
+            var user = ApplicationContext.User;
+            var me = GameMechanics.Security.ThreaPrincipal.PlayerId(user);
+            var isAdmin = GameMechanics.Security.ThreaPrincipal.IsAdministrator(user);
+            availableTables = (await TableListPortal.FetchAsync())
+                .Where(t => isAdmin || t.GameMasterId == me)
+                .ToList();
         }
         catch
         {
-            availableTables = new List<GameTable>();
+            availableTables = new List<GameMechanics.GamePlay.TableInfo>();
         }
     }
 
@@ -254,26 +263,17 @@
 
         try
         {
-            // 1. Load character via portal for updating
-            var character = await CharacterPortal.FetchAsync(restoreNpc.Id);
-
-            // 2. Clear archive flag and set hidden (per CONTEXT.md)
-            character.IsArchived = false;
-            character.VisibleToPlayers = false; // Restored NPCs return hidden
-
-            // 3. Save character
-            await CharacterPortal.UpdateAsync(character);
-
-            // 4. Attach to selected table
-            var tableChar = new TableCharacter
-            {
-                TableId = selectedTableId,
-                CharacterId = restoreNpc.Id,
-                PlayerId = restoreNpc.PlayerId,
-                JoinedAt = DateTime.UtcNow,
-                ConnectionStatus = ConnectionStatus.Connected
-            };
-            await TableDal.AddCharacterToTableAsync(tableChar);
+            // Unarchived, hidden from the players, and at the table: all or nothing
+            await RestorerPortal.ExecuteAsync(restoreNpc.Id, selectedTableId);
+            // The table's pages (the GM's, players') refresh their rosters
+            if (TimeEventPublisher.IsConnected)
+                await TimeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+                {
+                    CharacterId = restoreNpc.Id,
+                    UpdateType = GameMechanics.Messaging.CharacterUpdateType.General,
+                    CampaignId = selectedTableId.ToString(),
+                    Description = "Restored"
+                });
 
             successMessage = $"Restored {restoreNpc.Name} to table (hidden state)";
             CloseRestoreModal();
@@ -281,7 +281,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to restore: {ex.Message}";
+            errorMessage = $"Failed to restore: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -308,14 +308,14 @@
 
         try
         {
-            await CharacterDal.DeleteCharacterAsync(deleteNpc.Id);
+            await CharacterPortal.DeleteAsync(deleteNpc.Id);
             successMessage = $"Deleted {deleteNpc.Name} permanently";
             CloseDeleteModal();
             await LoadArchivedNpcs();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to delete: {ex.Message}";
+            errorMessage = $"Failed to delete: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

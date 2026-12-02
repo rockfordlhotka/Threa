@@ -6,8 +6,8 @@
 
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterDetacher> detacherPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
-@inject ICharacterDal characterDal
-@inject ITableDal tableDal
+@inject IDataPortal<GameMechanics.GamePlay.NpcArchiver> archiverPortal
+@inject GameMechanics.Messaging.ITimeEventPublisher TimeEventPublisher
 @inject DialogService DialogService
 
 <div class="row justify-content-center">
@@ -192,7 +192,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error: {ex.Message}";
+            errorMessage = $"Error: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -205,53 +205,38 @@
     {
         if (Character == null || !Character.IsNpc) return;
         isProcessing = true;
-        bool archived = false;
 
         try
         {
-            // 1. Set IsArchived flag on character, saved by the modal that owns it (a failed save
-            //    shows there and leaves the NPC at the table)
-            Character.IsArchived = true;
-            if (Owner != null)
-            {
-                var saved = await Owner.SaveCharacterAsync(Character);
-                if (saved == null)
-                {
-                    Character.IsArchived = false;
-                    return;
-                }
-                Character = saved;
-            }
-            else
-            {
-                Character = await characterPortal.UpdateAsync(Character);
-            }
-            archived = true;
+            // Archived and off the table in one unit of work. Not through the owner's reload:
+            // the modal closes next, and an owner save of its older copy is refused as stale.
+            await archiverPortal.ExecuteAsync(CharacterId, TableId);
+            await PublishRemovedAsync("Archived");
 
-            // 2. Detach from table
-            await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
-
-            // 3. Notify parent that character was removed
             await OnCharacterRemoved.InvokeAsync();
         }
         catch (Exception ex)
         {
             errorMessage = $"Failed to archive: {Threa.Services.UserErrors.Describe(ex)}";
-            // Archived but still at the table: undo the archive so the NPC isn't half-removed
-            if (archived && Character != null)
-            {
-                Character.IsArchived = false;
-                if (Owner != null)
-                    await Owner.SaveCharacterAsync(Character);
-                else
-                    Character = await characterPortal.UpdateAsync(Character);
-            }
         }
         finally
         {
             isProcessing = false;
         }
     }
+    /// <summary>Tells the table's other pages (players' Play pages) to refresh: the NPC left the table.</summary>
+    private async Task PublishRemovedAsync(string description)
+    {
+        if (!TimeEventPublisher.IsConnected) return;
+        await TimeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+        {
+            CharacterId = CharacterId,
+            UpdateType = GameMechanics.Messaging.CharacterUpdateType.General,
+            CampaignId = TableId.ToString(),
+            Description = description
+        });
+    }
+
     private void ConfirmDeleteNpc()
     {
         showDeleteNpcConfirm = true;
@@ -285,18 +270,15 @@
 
         try
         {
-            // 1. Detach from table first (avoid FK constraint issues)
-            await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
+            // Deleting the character takes it off the table too
+            await characterPortal.DeleteAsync(CharacterId);
+            await PublishRemovedAsync("Deleted");
 
-            // 2. Delete character permanently
-            await characterDal.DeleteCharacterAsync(CharacterId);
-
-            // 3. Notify parent that character was removed
             await OnCharacterRemoved.InvokeAsync();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to delete: {ex.Message}";
+            errorMessage = $"Failed to delete: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

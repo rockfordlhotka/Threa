@@ -424,6 +424,20 @@ public class DalHardeningTests : TestBase
     }
 
     [TestMethod]
+    public async Task SaveCharacterAsync_CharacterDeletedSinceLoaded_ThrowsNotFoundAndStaysDeleted()
+    {
+        InitServices(seedData: false);
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var character = await characterDal.SaveCharacterAsync(new Character { PlayerId = 5, Name = "Thorn", Species = "Human" });
+        await characterDal.DeleteCharacterAsync(character.Id);
+
+        character.Notes = "back again";
+        await Assert.ThrowsExactlyAsync<NotFoundException>(() => characterDal.SaveCharacterAsync(character));
+
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM Characters"));
+    }
+
+    [TestMethod]
     public async Task SavePlayerAsync_EmailChanged_LookupUsesTheNewEmail()
     {
         InitServices(seedData: false);

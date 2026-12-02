@@ -5,7 +5,7 @@
 @using GameMechanics.Time.Calendars
 @using Threa.Dal
 
-@inject ITableDal tableDal
+@inject IDataPortal<GameMechanics.GamePlay.GmNotesUpdater> gmNotesPortal
 @inject IDataPortal<CharacterNarrativeUpdater> narrativePortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IGameCalendarProvider CalendarProvider
@@ -138,6 +138,10 @@
                 {
                     <small class="text-muted"><i class="bi bi-arrow-repeat"></i> Saving...</small>
                 }
+                @if (gmNotesError != null)
+                {
+                    <small class="text-danger d-block">@gmNotesError</small>
+                }
             </div>
         </div>
     </div>
@@ -172,6 +176,7 @@
     public EventCallback OnCharacterUpdated { get; set; }
 
     private string? gmNotes;
+    private string? gmNotesError;
     private bool isSaving;
     private bool showBirthdatePicker;
 
@@ -234,8 +239,13 @@
         isSaving = true;
         try
         {
-            await tableDal.UpdateGmNotesAsync(TableId, CharacterId, gmNotes);
+            await gmNotesPortal.ExecuteAsync(TableId, CharacterId, gmNotes);
+            gmNotesError = null;
             await OnGmNotesChanged.InvokeAsync(gmNotes);
+        }
+        catch (Exception ex)
+        {
+            gmNotesError = $"Notes not saved: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

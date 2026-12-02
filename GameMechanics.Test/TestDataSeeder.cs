@@ -221,9 +221,9 @@ public class TestDataSeeder
     {
         var dal = services.GetRequiredService<ICharacterDal>();
 
+        // Stored as id 1 (the first character in a new database), which tests refer to
         var character = new Character
         {
-            Id = 1,
             PlayerId = 42,
             Name = "Illiante",
             Species = "Human",
