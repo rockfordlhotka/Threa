@@ -140,25 +140,43 @@ public class PasswordRecoveryTests : TestBase
         Assert.IsTrue(checkCmd.ErrorMessage.Contains("Too many failed attempts"));
     }
 
-    [TestMethod]
-    public async Task ResetPassword_ValidPassword_Succeeds()
+    /// <summary>Step 2 with the right answer: the reset token it returns.</summary>
+    private static async Task<string> TokenAsync(IDataPortal<PasswordRecovery> portal, string username = "testuser", string answer = "secret")
     {
-        // Arrange
-        var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
-
-        // Act
         var cmd = await portal.CreateAsync();
-        cmd.Username = "testuser";
-        cmd.SecretAnswer = "secret";
-        cmd.NewPassword = "newpassword123";
+        cmd.Username = username;
+        cmd.SecretAnswer = answer;
         cmd = await portal.ExecuteAsync(cmd);
+        Assert.IsTrue(cmd.IsAnswerValid);
+        Assert.IsFalse(string.IsNullOrEmpty(cmd.ResetToken), "A right answer returns a reset token");
+        return cmd.ResetToken;
+    }
 
-        // Assert
+    /// <summary>Step 3: a new password with a reset token.</summary>
+    private static async Task<PasswordRecovery> ResetAsync(IDataPortal<PasswordRecovery> portal, string token, string newPassword, string username = "testuser")
+    {
+        var cmd = await portal.CreateAsync();
+        cmd.Username = username;
+        cmd.ResetToken = token;
+        cmd.NewPassword = newPassword;
+        return await portal.ExecuteAsync(cmd);
+    }
+
+    private async Task<IDataPortal<PasswordRecovery>> SetupUserAsync(IServiceProvider provider, string username = "testuser", string answer = "secret")
+    {
+        await ClearPlayersAsync();
+        await CreateTestUser(provider.GetRequiredService<IDataPortal<UserRegistration>>(), username, answer);
+        return provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_WithTheTokenFromARightAnswer_Succeeds()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+
+        var cmd = await ResetAsync(portal, await TokenAsync(portal), "newpassword123");
+
         Assert.IsTrue(cmd.PasswordResetSuccess);
         Assert.AreEqual(string.Empty, cmd.ErrorMessage);
         var login = await provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("testuser", "newpassword123");
@@ -167,27 +185,104 @@ public class PasswordRecoveryTests : TestBase
 
     [DataTestMethod]
     [DataRow("")]
-    [DataRow("wrong answer")]
-    public async Task ResetPassword_WithoutTheRightAnswer_RefusedAndPasswordUnchanged(string answer)
+    [DataRow("0000000000000000000000000000000000000000000000000000000000000000")]
+    public async Task ResetPassword_WithoutAValidToken_RefusedEvenWithTheRightAnswer(string token)
     {
-        // Step 3 can be executed on its own (it's a data portal command), so it must check the answer itself
+        // Step 3 can be executed on its own (it's a data portal command): the answer alone,
+        // or a made-up token, doesn't reset the password
         var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
+        var portal = await SetupUserAsync(provider);
+        await TokenAsync(portal); // a real token exists, but isn't the one offered
 
         var cmd = await portal.CreateAsync();
         cmd.Username = "testuser";
-        cmd.SecretAnswer = answer;
+        cmd.SecretAnswer = "secret";
+        cmd.ResetToken = token;
         cmd.NewPassword = "hijacked123";
         cmd = await portal.ExecuteAsync(cmd);
 
         Assert.IsFalse(cmd.PasswordResetSuccess);
-        Assert.IsFalse(cmd.IsAnswerValid);
+        Assert.IsFalse(cmd.IsTokenValid);
         var dal = provider.GetRequiredService<IPlayerDal>();
         await Assert.ThrowsAsync<Exception>(() => dal.GetPlayerByEmailAsync("testuser", "hijacked123"),
             "The new password must not work");
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_TokenUsedTwice_SecondRefused()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
+
+        Assert.IsTrue((await ResetAsync(portal, token, "newpassword123")).PasswordResetSuccess);
+        var again = await ResetAsync(portal, token, "hijacked123");
+
+        Assert.IsFalse(again.PasswordResetSuccess);
+        Assert.IsFalse(again.IsTokenValid);
+        Assert.IsNotNull(await provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("testuser", "newpassword123"));
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_ExpiredToken_Refused()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var player = await dal.GetPlayerByEmailAsync("testuser");
+        player!.ResetTokenExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+        await dal.SavePlayerAsync(player);
+
+        var cmd = await ResetAsync(portal, token, "newpassword123");
+
+        Assert.IsFalse(cmd.PasswordResetSuccess);
+        Assert.IsFalse(cmd.IsTokenValid);
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_ShortPasswordWithAnExpiredToken_BackToTheAnswerStep()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        var player = await dal.GetPlayerByEmailAsync("testuser");
+        player!.ResetTokenExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+        await dal.SavePlayerAsync(player);
+
+        var cmd = await ResetAsync(portal, token, "short");
+
+        Assert.IsFalse(cmd.IsTokenValid);
+        StringAssert.Contains(cmd.ErrorMessage, "expired");
+    }
+
+    [TestMethod]
+    public async Task ResetPassword_AnotherAccountsToken_Refused()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+        await CreateTestUser(provider.GetRequiredService<IDataPortal<UserRegistration>>(), "victim", "other");
+        await TokenAsync(portal, "victim", "other");
+        var mine = await TokenAsync(portal);
+
+        var cmd = await ResetAsync(portal, mine, "hijacked123", username: "victim");
+
+        Assert.IsFalse(cmd.PasswordResetSuccess);
+        await Assert.ThrowsAsync<Exception>(() => provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("victim", "hijacked123"));
+    }
+
+    [TestMethod]
+    public async Task ResetToken_NotStoredInTheClear()
+    {
+        var provider = InitServices();
+        var portal = await SetupUserAsync(provider);
+
+        var token = await TokenAsync(portal);
+
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("testuser");
+        Assert.IsNotNull(stored!.ResetTokenHash);
+        Assert.AreNotEqual(token, stored.ResetTokenHash);
     }
 
     [TestMethod]
@@ -196,10 +291,7 @@ public class PasswordRecoveryTests : TestBase
         // Each guess reads and rewrites the attempt counter; in parallel they used to overwrite
         // each other and the lockout never tripped
         var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
+        var portal = await SetupUserAsync(provider);
 
         await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(async () =>
         {
@@ -213,74 +305,39 @@ public class PasswordRecoveryTests : TestBase
     }
 
     [TestMethod]
-    public async Task ResetPassword_RightAnswerShortPassword_AnswerAcceptedPasswordRefused()
+    public async Task ResetPassword_ShortPassword_RefusedAndTheTokenStillWorks()
     {
         var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
 
-        var cmd = await portal.CreateAsync();
-        cmd.Username = "testuser";
-        cmd.SecretAnswer = "secret";
-        cmd.NewPassword = "short";
-        cmd = await portal.ExecuteAsync(cmd);
+        var shortOne = await ResetAsync(portal, token, "short");
+        var fixedOne = await ResetAsync(portal, token, "newpassword123");
 
-        Assert.IsTrue(cmd.IsAnswerValid, "The page stays on the new-password step");
-        Assert.IsFalse(cmd.PasswordResetSuccess);
-        StringAssert.Contains(cmd.ErrorMessage, "at least 6 characters");
+        Assert.IsFalse(shortOne.PasswordResetSuccess);
+        Assert.IsTrue(shortOne.IsTokenValid, "The page stays on the new-password step");
+        StringAssert.Contains(shortOne.ErrorMessage, "at least 6 characters");
+        Assert.IsTrue(fixedOne.PasswordResetSuccess);
     }
 
     [TestMethod]
-    public async Task ResetPassword_WrongAnswers_LockOutEvenTheRightAnswer()
+    public async Task ResetPassword_LockedOutAfterTheToken_Refused()
     {
         var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
+        var portal = await SetupUserAsync(provider);
+        var token = await TokenAsync(portal);
 
         for (int i = 0; i < 3; i++)
         {
             var wrong = await portal.CreateAsync();
             wrong.Username = "testuser";
             wrong.SecretAnswer = "guess";
-            wrong.NewPassword = "hijacked123";
             await portal.ExecuteAsync(wrong);
         }
-
-        var cmd = await portal.CreateAsync();
-        cmd.Username = "testuser";
-        cmd.SecretAnswer = "secret";
-        cmd.NewPassword = "newpassword123";
-        cmd = await portal.ExecuteAsync(cmd);
+        var cmd = await ResetAsync(portal, token, "newpassword123");
 
         Assert.IsTrue(cmd.IsLockedOut);
         Assert.IsFalse(cmd.PasswordResetSuccess);
-    }
-
-    [TestMethod]
-    public async Task ResetPassword_ShortPassword_Fails()
-    {
-        // Arrange
-        var provider = InitServices();
-        var portal = provider.GetRequiredService<IDataPortal<PasswordRecovery>>();
-        var registrationPortal = provider.GetRequiredService<IDataPortal<UserRegistration>>();
-
-        await ClearPlayersAsync();
-        await CreateTestUser(registrationPortal, "testuser", "secret");
-
-        // Act
-        var cmd = await portal.CreateAsync();
-        cmd.Username = "testuser";
-        cmd.SecretAnswer = "secret";
-        cmd.NewPassword = "short"; // Less than 6 chars
-        cmd = await portal.ExecuteAsync(cmd);
-
-        // Assert
-        Assert.IsFalse(cmd.PasswordResetSuccess);
-        Assert.IsTrue(cmd.ErrorMessage.Contains("at least 6 characters"));
     }
 
     [TestMethod]
