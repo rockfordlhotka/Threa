@@ -2071,9 +2071,6 @@
                 }
             }
 
-            // Spend AP and FAT based on reload type
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
-
             // Create concentration effect for the reload
             var behaviorState = ConcentrationBehavior.CreateAmmoContainerReloadState(
                 result.ContainerId,
@@ -2093,6 +2090,8 @@
             effect.Source = "Player";
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
+            // Paid once the effect exists, so a failure above costs nothing
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2102,7 +2101,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error starting reload: {ex.Message}";
+            errorMessage = $"Error starting reload: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -2179,9 +2178,6 @@
                 }
             }
 
-            // Spend AP and FAT based on unload type
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
-
             // Create concentration effect for the unload
             var behaviorState = ConcentrationBehavior.CreateAmmoContainerUnloadState(
                 result.ContainerId,
@@ -2201,6 +2197,8 @@
             effect.Source = "Player";
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
+            // Paid once the effect exists, so a failure above costs nothing
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2210,7 +2208,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error starting unload: {ex.Message}";
+            errorMessage = $"Error starting unload: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -2419,9 +2417,6 @@
                 }
             }
 
-            // Spend AP and FAT based on reload type
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
-
             // Create concentration effect for the reload
             var behaviorState = ConcentrationBehavior.CreateWeaponReloadState(
                 result.WeaponItemId,
@@ -2442,6 +2437,8 @@
             effect.Source = "Player";
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
+            // Paid once the effect exists, so a failure above costs nothing
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2451,7 +2448,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error starting reload: {ex.Message}";
+            errorMessage = $"Error starting reload: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -2525,9 +2522,6 @@
                 }
             }
 
-            // Spend AP and FAT based on unload type
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
-
             // Create concentration effect for the unload
             var behaviorState = ConcentrationBehavior.CreateWeaponUnloadState(
                 result.WeaponItemId,
@@ -2547,6 +2541,8 @@
             effect.Source = "Player";
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
+            // Paid once the effect exists, so a failure above costs nothing
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2556,7 +2552,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error starting unload: {ex.Message}";
+            errorMessage = $"Error starting unload: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

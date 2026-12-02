@@ -262,7 +262,7 @@ public class TimeAdvancementService
     }
 
     /// <summary>
-    /// When combat ends without another round passing: gives back AP locked by resting and starts
+    /// When combat starts or ends without another round passing: gives back AP locked by resting and starts
     /// the action count and spent AP over, for each character at the table that has any (no
     /// recovery: no time passes). One transaction, like the other batches.
     /// </summary>

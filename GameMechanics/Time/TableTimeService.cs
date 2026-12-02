@@ -131,6 +131,12 @@ public class TableTimeService
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId);
 
+        // Actions taken out of combat (e.g. reloading between fights) don't count against the
+        // first round: no multiple-action penalty, and the character can still rest
+        var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
+        if (cleared.Errors.Count > 0)
+            Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
+
         var log = Log(tableId, "Combat started!", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
         await _publisher.PublishCombatStateAsync(new CombatStateMessage
