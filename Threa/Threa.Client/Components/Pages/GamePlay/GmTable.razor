@@ -1189,18 +1189,6 @@ else
         StateHasChanged();
     }
 
-    /// <summary>
-    /// Schedules multiple delayed refreshes to catch character updates from players.
-    /// This is a fallback mechanism in case CharacterUpdateReceived messages are missed.
-    /// NOTE: This method is deprecated - time processing is now server-side in TimeAdvancementService.
-    /// </summary>
-    [Obsolete("Time processing is now server-side. This method is no longer needed.")]
-    private async Task ScheduleDelayedRefreshesAsync()
-    {
-        // No-op: time processing is now done server-side by TimeAdvancementService
-        await Task.CompletedTask;
-    }
-
     // NPC agent access: the key is shown once, right after it is created
     private string? newAgentKey;
     private DateTime? agentKeyCreatedAt;
@@ -1275,11 +1263,6 @@ else
         }
     }
 
-    private async Task SaveStartTime()
-    {
-        if (table == null) return;
-        await SaveTable();
-    }
 
     private Task HandleLobbyTimeSet(long epochSeconds) =>
         RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
@@ -1290,10 +1273,6 @@ else
         await RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
     }
 
-    private void SelectCharacter(GameMechanics.GamePlay.TableCharacterInfo character)
-    {
-        selectedCharacter = character;
-    }
 
     private async Task OpenCharacterDetails(GameMechanics.GamePlay.TableCharacterInfo character)
     {
@@ -1346,23 +1325,7 @@ else
             _ => "bg-secondary"
         };
 
-    private string GetConnectionBadgeClass(Threa.Dal.Dto.ConnectionStatus status) =>
-        status switch
-        {
-            Threa.Dal.Dto.ConnectionStatus.Connected => "bg-success",
-            Threa.Dal.Dto.ConnectionStatus.Disconnected => "bg-danger",
-            Threa.Dal.Dto.ConnectionStatus.Away => "bg-warning",
-            _ => "bg-secondary"
-        };
 
-    private string GetConnectionIndicatorClass(Threa.Dal.Dto.ConnectionStatus status) =>
-        status switch
-        {
-            Threa.Dal.Dto.ConnectionStatus.Connected => "connected",
-            Threa.Dal.Dto.ConnectionStatus.Disconnected => "disconnected",
-            Threa.Dal.Dto.ConnectionStatus.Away => "away",
-            _ => ""
-        };
 
     private string? GetHealthStatus(GameMechanics.GamePlay.TableCharacterInfo character)
     {
@@ -1377,18 +1340,6 @@ else
         return null;
     }
 
-    private string GetHealthStatusBadgeClass(GameMechanics.GamePlay.TableCharacterInfo character)
-    {
-        var fatPercent = GetPercent(character.FatValue, character.FatMax);
-        var vitPercent = GetPercent(character.VitValue, character.VitMax);
-
-        if (character.FatValue <= 0) return "bg-dark";
-        if (vitPercent <= 25) return "bg-danger";
-        if (fatPercent <= 25) return "bg-warning text-dark";
-        if (vitPercent <= 50) return "bg-warning text-dark";
-
-        return "bg-secondary";
-    }
 
     private int GetPercent(int value, int max) =>
         max > 0 ? (value * 100 / max) : 0;

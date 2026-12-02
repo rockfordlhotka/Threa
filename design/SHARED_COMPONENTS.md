@@ -35,37 +35,6 @@ A reusable component for displaying a resource pool (like health or energy) with
 
 ---
 
-## 2. SkillRow
-
-A compact component to display a single skill in a list, with a button to use it.
-
-**Location**: `Threa.Client/Components/Shared/SkillRow.razor`
-
-### Parameters
-
-| Name               | Type            | Default | Description                                             |
-|--------------------|-----------------|---------|---------------------------------------------------------|
-| `SkillName`        | `string`        |         | The name of the skill.                                  |
-| `Level`            | `int`           |         | The level of the skill.                                 |
-| `AbilityScore`     | `int`           |         | The character's ability score for this skill.           |
-| `PrimaryAttribute` | `string`        |         | The primary attribute associated with the skill.        |
-| `OnUse`            | `EventCallback` |         | The callback invoked when the "Use" button is clicked.  |
-| `CanUse`           | `bool`          | `true`  | If false, the component is styled as disabled.          |
-
-### Example Usage
-
-```razor
-<SkillRow 
-    SkillName="Swords" 
-    Level="5" 
-    AbilityScore="12" 
-    PrimaryAttribute="DEX" 
-    OnUse="@(() => Console.WriteLine("Used Swords skill"))" 
-    CanUse="true" />
-```
-
----
-
 ## 3. EffectIcon
 
 A component to display a small icon representing an active status effect.
