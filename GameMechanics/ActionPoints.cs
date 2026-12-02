@@ -172,6 +172,28 @@ namespace GameMechanics
       PayAction(Combat.ActionCost.For(costType, apBoost, fatBoost));
 
     /// <summary>
+    /// Starts an action: reads whether low FAT or VIT calls for a Focus roll (before paying, as
+    /// the action's AS is read), pays the cost (<see cref="PayAction(Combat.ActionCost)"/>), then
+    /// rolls. On a failed roll the action fails, but the cost stays spent and the action counted
+    /// (<see cref="FocusToAct"/>). Check <see cref="CanPay(Combat.ActionCost)"/> first.
+    /// </summary>
+    public ActionAttempt StartAction(Combat.ActionCost cost, IDiceRoller dice,
+      System.Collections.Generic.IEnumerable<Skill>? skillDefinitions = null)
+    {
+      var character = Character;
+      var tv = FocusToAct.RequiredTV(character);
+      PayAction(cost);
+      return new ActionAttempt
+      {
+        Focus = tv is { } t ? FocusToAct.Roll(character, t, dice, skillDefinitions) : null
+      };
+    }
+
+    /// <inheritdoc cref="StartAction(Combat.ActionCost, IDiceRoller, System.Collections.Generic.IEnumerable{Skill}?)"/>
+    public ActionAttempt StartAction(ActionCostType costType, int apBoost, int fatBoost, IDiceRoller dice) =>
+      StartAction(Combat.ActionCost.For(costType, apBoost, fatBoost), dice);
+
+    /// <summary>
     /// Gives back what <see cref="PayAction(Combat.ActionCost)"/> charged, when the action is
     /// cancelled before it happens.
     /// </summary>

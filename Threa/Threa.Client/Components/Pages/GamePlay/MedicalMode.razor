@@ -5,6 +5,7 @@
 @using GameMechanics
 
 @inject Radzen.DialogService DialogService
+@inject GameMechanics.IDiceRoller DiceRoller
 @inject IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 
 <div class="medical-mode">
@@ -512,7 +513,14 @@
             }
         }
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+        var attempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
+        if (!attempt.Succeeded)
+        {
+            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
+            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+            await OnMedicalComplete.InvokeAsync(new MedicalCompleteData { Message = attempt.Focus!.Describe(Character.Name) });
+            return;
+        }
 
         // Create request and resolve using skill definition data
         // AbilityScore is pre-computed and already includes wounds, effects, and attribute bonuses

@@ -196,11 +196,12 @@ public class NpcAgentActions
         var npc = plan.Npc;
         var (interaction, _) = await _targeting.StartInteractionAsync(
             tableId, npc.Id, npc.Name, plan.Target.CharacterId, plan.Target.CharacterName, plan.Attack);
+        ActionAttempt attempt = default!;
         try
         {
             npc = await ChangeNpcAsync(npc.Id, n =>
             {
-                _combat.PayAttackCost(n, plan.Attack);
+                attempt = _combat.PayAttackCost(n, plan.Attack);
                 return Task.FromResult(true);
             });
         }
@@ -208,6 +209,14 @@ public class NpcAgentActions
         {
             await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
             throw;
+        }
+        if (!attempt.Succeeded)
+        {
+            // Low FAT or VIT and a failed Focus roll: the attack fails, its cost stays spent
+            var failure = attempt.Focus!.Describe(npc.Name);
+            await _targeting.CancelAsync(interaction.InteractionId, failure);
+            _activityLog.Publish(tableId, failure, npc.Name, ActivityCategory.Combat);
+            return AgentActionResult.From(AgentActionOutcome.Failed, failure, proposal.Id);
         }
         await _targeting.ConfirmAttackerAsync(interaction.InteractionId);
 
@@ -351,6 +360,9 @@ public class NpcAgentActions
             paid = _combat.PayDefenseCost(n, defense);
             return Task.FromResult(paid);
         });
+        // A failed Focus roll (low FAT or VIT) turned the defense passive; the cost stays spent
+        if (defense.FocusFailure is { } focusFailure)
+            _activityLog.Publish(tableId, focusFailure, npc.Name, ActivityCategory.Combat);
         await _targeting.UpdateDefenderDataAsync(interactionId, defense, isConfirmed: true);
 
         // Committed: wait for the attacker even if the agent stops waiting, so the hit is applied

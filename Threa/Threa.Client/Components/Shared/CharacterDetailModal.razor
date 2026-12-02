@@ -557,8 +557,18 @@
             // Deduct attack action costs when the attacker locks in
             if (character != null)
             {
-                CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
+                var attempt = CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
                 await SaveCharacterAsync();
+                if (!attempt.Succeeded)
+                {
+                    // Low FAT or VIT and a failed Focus roll: the attack fails, its cost stays spent
+                    var failure = attempt.Focus!.Describe(character.Name);
+                    saveError = failure;
+                    await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, failure);
+                    showTargetingModal = false;
+                    currentTargetingInteraction = null;
+                    return;
+                }
             }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }

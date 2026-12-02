@@ -3,6 +3,7 @@
 @using Threa.Client.Components.Shared
 
 @inject Radzen.DialogService DialogService
+@inject GameMechanics.IDiceRoller DiceRoller
 
 <div class="anonymous-action-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -389,7 +390,14 @@
         int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
         int effectiveValue = ActionAbilityScore.ForAttribute(Character, selectedAttribute) + boostValue - multiActionPenalty;
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+        var attempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
+        if (!attempt.Succeeded)
+        {
+            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
+            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+            await OnActionComplete.InvokeAsync(attempt.Focus!.Describe(Character.Name));
+            return;
+        }
         
         // Track wound penalty for display separately (wounds are already included in effectASModifier)
         // This is needed for the result breakdown shown to the player

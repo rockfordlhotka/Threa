@@ -22,6 +22,10 @@ public static class TargetingResolver
     /// <summary>TV for the automatic Physicality damage-bonus check.</summary>
     public const int PhysicalityTV = GameRules.StandardTV;
 
+    // A defender who failed the Focus roll to act defended passively: say so first
+    private static string WithFocusFailure(TargetingDefenderData defender, string breakdown) =>
+        defender.FocusFailure is { } failure ? $"{failure}. {breakdown}" : breakdown;
+
     /// <summary>TV for a shield block roll (Shield AS + 4dF+ vs 8).</summary>
     public const int ShieldBlockTV = GameRules.StandardTV;
 
@@ -162,7 +166,7 @@ public static class TargetingResolver
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,
-            DefenseBreakdown = defenseBreakdown,
+            DefenseBreakdown = WithFocusFailure(defenderData, defenseBreakdown),
             PhysicalityRV = physRV,
             PhysicalitySVBonus = physBonus?.SVModifier ?? 0,
             PhysicalityAVPenalty = physBonus?.AttackerAVPenalty ?? 0,
@@ -297,7 +301,7 @@ public static class TargetingResolver
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,
-            DefenseBreakdown = defenseBreakdown,
+            DefenseBreakdown = WithFocusFailure(defenderData, defenseBreakdown),
             WeaponItemId = attackerData.WeaponItemId,
             AmmoConsumed = ammoConsumed,
             AmmoRemaining = ammoRemaining
