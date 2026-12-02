@@ -12,7 +12,8 @@ namespace Threa.Mcp;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The action tools (<see cref="NpcAgentActionTools"/>) wait for the GM, so they run as Tasks
+/// The action tools (<see cref="NpcAgentActionTools"/>) wait for the GM, and
+/// <see cref="NpcAgentTurnTools.WaitForNpcTurn"/> waits for the table, so they run as Tasks
 /// extension tasks when the client opts in (<see cref="McpTaskExecutionMode.Optional"/>); the
 /// read tools always answer at once. As a plain call an action waits just as long, holding the
 /// HTTP request open.
@@ -29,16 +30,18 @@ namespace Threa.Mcp;
 /// </remarks>
 internal static class NpcAgentCallMode
 {
-    /// <summary>The tools that run as tasks when the client opts in.</summary>
-    public static readonly IReadOnlySet<string> ActionTools = new HashSet<string>(StringComparer.Ordinal)
+    /// <summary>The tools that run as tasks when the client opts in: the actions, and waiting for
+    /// the NPCs' turn.</summary>
+    public static readonly IReadOnlySet<string> TaskTools = new HashSet<string>(StringComparer.Ordinal)
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
-        NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase
+        NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase,
+        NpcAgentTurnTools.WaitForNpcTurn
     };
 
     /// <summary>The selector the server registers with <c>WithTasks</c>.</summary>
     public static McpTaskExecutionMode Select(RequestContext<CallToolRequestParams> request) =>
-        request.Params?.Name is { } name && ActionTools.Contains(name)
+        request.Params?.Name is { } name && TaskTools.Contains(name)
             ? McpTaskExecutionMode.Optional
             : McpTaskExecutionMode.Synchronous;
 
@@ -54,7 +57,7 @@ internal static class NpcAgentCallMode
         McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         (request, cancellationToken) =>
         {
-            if (!IsTask(request) || request.Params?.Name is not { } name || !ActionTools.Contains(name))
+            if (!IsTask(request) || request.Params?.Name is not { } name || !TaskTools.Contains(name))
                 return next(request, cancellationToken);
 
             Task<CallToolResult> detached;

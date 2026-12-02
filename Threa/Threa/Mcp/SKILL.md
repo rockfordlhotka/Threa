@@ -1,0 +1,109 @@
+# Threa NPC Agent — Skill Document
+
+## Overview
+
+Threa is a tabletop RPG assistant. Your agent key belongs to **one game table**, and you run that
+table's NPCs for its game master (GM). You can read the table freely, but **everything an NPC does
+is a proposal the GM approves or rejects** on their screen. Nothing happens until they approve, and
+they can't edit a proposal, only approve or reject it.
+
+> **Source of truth:** this document lives in the Threa repo at `Threa/Threa/Mcp/SKILL.md`. It is
+> written for the NPC agent (built on the RockBot framework) that runs a table's NPCs: give it to
+> that agent as its guide or skill, and update the agent's copy after editing it here. The
+> server's `initialize` instructions are a short version of it.
+
+## Conventions (read these first)
+
+- **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
+  `get_table_state`; NPC tools only accept your table's NPCs.
+- **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `buy_back_time`
+  and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+  tasks they stay `working` until done; as plain calls they hold the request open just as long.
+- **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
+- **Costs:** an attack or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
+  plus any boosts (each AP or FAT boost is +1). Buying time costs the same per phase. Every action
+  after a character's first in a round takes −1 AS. Check an NPC's AP and FAT in
+  `get_table_state` before proposing; a proposal it can't pay for is refused at once.
+- **Errors are tool errors** with a message that says why (wrong phase, can't pay, no such
+  weapon). Read it, fix the call or drop the idea; don't retry the same call unchanged.
+- **Action results** have `Outcome`: `Done`, `Rejected` (the GM said no), `Withdrawn` (nobody
+  decided within an hour, or you cancelled), `Failed` (approved, but the table moved on and it
+  can't happen now) or `Cancelled` (the exchange was called off). An exchange also returns the
+  hit, AV, TV, SV, location and damage.
+
+## Tools
+
+| Tool | Use it to |
+|------|-----------|
+| `get_table_state` | The table: combat, round, game time, every NPC (FAT/VIT, AP, wounds, effects, disposition), the player characters in brief, attacks waiting on NPCs, and in combat the round timeline (stage, current/next phase, who acts when). |
+| `get_npc` | One NPC's full sheet: attributes, skills with AS, equipped items, active effects. |
+| `observe_character` | What your NPCs can see of a player character: appearance, visible wounds, worn and held gear. Never their sheet. |
+| `get_pending_attacks` | Attacks on your NPCs that haven't resolved, with interaction ids for `defend`. |
+| `get_proposals` | Your proposals still waiting for the GM. |
+| `wait_for_npc_turn` | **Waits until an NPC has something to decide**, and says what. The heart of the loop below. |
+| `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. |
+| `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. |
+| `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
+| `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
+
+## The loop
+
+1. **Get oriented** (once, and whenever you lose track): `get_table_state`, then `get_npc` for each
+   NPC you'll run. Use `observe_character` on the player characters your NPCs are facing.
+2. **Wait:** `wait_for_npc_turn` with no cursor the first time. It returns at once with whatever
+   is open now; later calls pass back the `Cursor` from the last result.
+3. **Read the result.** `Needs` lists everything open; **`IsNew` marks what woke you**. Each need
+   has a `Kind`, a `Message`, the `NpcIds` it concerns, and a `Phase` or `InteractionId`.
+4. **Decide and propose** for each new need (table below). Start the proposals as tasks so several
+   NPCs can wait on the GM at once; you don't have to wait for one before proposing the next.
+5. **Wait again** with the new cursor. On `"TimedOut"` nothing came up: just wait again.
+
+| `Kind` | What happened | What to do |
+|--------|---------------|------------|
+| `CombatStarted` | Combat began (or was already under way on your first wait). | Refresh with `get_table_state`; size up the player characters. Then wait: the GM runs the round. |
+| `BuyBackCall` | Phase 0: the GM asks who buys back time. `NpcIds` = NPCs that haven't declared. | `buy_back_time` for each NPC: `phases: 0` unless acting early is worth the AP and FAT. Declarations are hidden until the GM closes the call. |
+| `NpcPhase` | A phase in which NPCs act. In `"P"` every NPC may take its regular action; in other phases, the NPCs in `NpcIds` bought time to act there. | `attack` with each NPC that should act now. An NPC that holds its action in P does nothing now and declares `held` in the next buy-forward call. |
+| `BuyForwardCall` | After P: the GM asks who acts in the next phase (`Phase`). | `act_in_next_phase` for each NPC that should act then (`held` if it held its regular action, else `extra`). NPCs that don't act need no call. |
+| `Attacked` | A character is attacking an NPC (`InteractionId`, `NpcIds` = the defender). | `defend` with that interaction id. Passive is free; an active defense raises the TV but costs AP and FAT the NPC may want for its own action. |
+| `CombatEnded` | Combat is over. | Stop proposing combat actions; wait for the next combat. |
+
+## Playing the NPCs
+
+These are defaults; the GM's word (in their instructions to you, or a rejected proposal) wins.
+
+- **Play each NPC as the character it is.** Its disposition (`Hostile`, `Neutral`, …), description,
+  wounds and gear say how it behaves. There are no tools for moving, fleeing or talking yet: an
+  NPC that shouldn't fight on (badly wounded, outmatched, not hostile) simply doesn't attack, and
+  defends passively or not at all.
+- **Mind the pools.** AP pays for actions and defenses for the whole round, and FAT damage hurts.
+  Don't spend an NPC's last AP buying back time if it then can't defend.
+- **Target what the NPC can see and reach.** Use `observe_character` for the gear and wounds
+  that are visible; never assume knowledge of a player's sheet.
+- **One exchange at a time per NPC.** An NPC that's already attacking can't start another attack
+  until that one resolves.
+- **A rejection is information.** Don't re-propose the same thing; adjust, or let the NPC hold.
+
+## Common workflows
+
+**Phase P: two NPCs attack** (start both as tasks, then wait)
+```json
+attack({ "npcId": 12, "targetId": 7, "weapon": "Arming sword" })
+attack({ "npcId": 13, "targetId": 7, "weapon": "Short bow", "range": "Short" })
+wait_for_npc_turn({ "cursor": "<from the last result>" })
+```
+
+**A player attacks an NPC**
+```json
+defend({ "interactionId": "<InteractionId from the need>", "defense": "Dodge" })
+```
+
+**Buy-back call: one NPC acts early, the other doesn't**
+```json
+buy_back_time({ "npcId": 12, "phases": 1 })
+buy_back_time({ "npcId": 13, "phases": 0 })
+```
+
+**Buy-forward call: an NPC that held its action in P acts in P+1**
+```json
+act_in_next_phase({ "npcId": 12, "action": "held" })
+```

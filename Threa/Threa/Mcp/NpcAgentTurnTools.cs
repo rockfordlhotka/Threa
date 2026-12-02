@@ -1,0 +1,53 @@
+using System.ComponentModel;
+using GameMechanics.Agents;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Threa.Mcp;
+
+/// <summary>
+/// The MCP tool an NPC agent waits with: it returns when one of the table's NPCs has something
+/// to decide (<see cref="NpcTurnWatcher"/>). It runs as a Tasks extension task when the client
+/// opts in (<see cref="NpcAgentCallMode"/>), like the action tools.
+/// </summary>
+[McpServerToolType]
+public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
+{
+    public const string WaitForNpcTurn = "wait_for_npc_turn";
+
+    private const int DefaultWaitMinutes = 30;
+    private const int MaxWaitMinutes = 110; // under the task store's 2 h time to live
+
+    [McpServerTool(Name = WaitForNpcTurn, Title = "Wait for the NPCs' turn",
+        ReadOnly = true, Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Waits until one of your NPCs has something to decide, then returns what it is: combat started " +
+                 "or ended, the GM calling for buy-backs (answer with buy_back_time) or buy-forwards " +
+                 "(act_in_next_phase), a phase in which NPCs act (P for all of them; attack now), or a character " +
+                 "attacking an NPC (defend). Needs lists everything open, IsNew marks what wasn't in the cursor. " +
+                 "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +
+                 "out the first time (then whatever is open now is returned at once). Status is \"Decide\", or " +
+                 "\"TimedOut\" when nothing came up in time: just call again with the cursor. Call it as a task if " +
+                 "you can; as a plain call it holds the request open while it waits.")]
+    public async Task<AgentTurnResult> WaitForNpcTurnAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The cursor from the previous wait_for_npc_turn result; leave out on the first call.")]
+        string? cursor = null,
+        [Description("How long to wait before returning \"TimedOut\", in minutes (default 30, at most 110).")]
+        int waitMinutes = DefaultWaitMinutes,
+        CancellationToken cancellationToken = default)
+    {
+        if (waitMinutes is < 1 or > MaxWaitMinutes)
+            throw new McpException($"waitMinutes must be from 1 to {MaxWaitMinutes}.");
+
+        var tableId = (request.User ?? throw new McpException("The request isn't authenticated.")).GetAgentTableId();
+        try
+        {
+            return await watcher.WaitAsync(tableId, cursor, TimeSpan.FromMinutes(waitMinutes), cancellationToken);
+        }
+        catch (AgentActionException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+}
