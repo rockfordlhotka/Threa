@@ -434,8 +434,8 @@
     private bool CanAttemptShieldBlock()
     {
         if (Character == null) return false;
-        // Shield block costs 1 AP + 1 FAT (or 2 AP)
-        return Character.ActionPoints.Available >= 1 && Character.Fatigue.Value >= 1;
+        // Shield block costs 1 AP + 1 FAT; a character who can't act can't block
+        return Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat);
     }
 
     private void AttemptShieldBlock()

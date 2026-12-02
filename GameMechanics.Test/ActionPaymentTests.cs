@@ -25,6 +25,7 @@ public class ActionPaymentTests : TestBase
         var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
         character.ActionPoints.Available = 6;
         character.Fatigue.Value = 10;
+        character.Vitality.Value = 10;
         return character;
     }
 
@@ -67,7 +68,8 @@ public class ActionPaymentTests : TestBase
     [DataRow(1, 1, ActionCostType.OneAPOneFat, true)]
     [DataRow(1, 0, ActionCostType.OneAPOneFat, false)]
     [DataRow(0, 5, ActionCostType.OneAPOneFat, false)]
-    [DataRow(2, 0, ActionCostType.TwoAP, true)]
+    [DataRow(2, 0, ActionCostType.TwoAP, false)] // FAT 0 can't act
+    [DataRow(2, 1, ActionCostType.TwoAP, true)]
     [DataRow(1, 5, ActionCostType.TwoAP, false)]
     public void CanPay_ApAndFat_MatchesTheCost(int ap, int fat, ActionCostType costType, bool expected)
     {
@@ -172,13 +174,14 @@ public class ActionPaymentTests : TestBase
     {
         var c = Character();
         c.Fatigue.Value = 1;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
 
         c.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
 
         Assert.AreEqual(0, c.Fatigue.Value);
-        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage,
-            "Spending the last FAT is FAT dropping to 0: 2 VIT");
+        Assert.AreEqual(vit - Fatigue.FatigueZeroVitalityDamage, c.Vitality.Value,
+            "Spending the last FAT is FAT dropping to 0: 2 VIT, taken at once");
+        Assert.AreEqual(0, c.Vitality.PendingDamage, "Not through the pending pool");
     }
 
     [TestMethod]
@@ -187,13 +190,13 @@ public class ActionPaymentTests : TestBase
         var c = Character();
         c.Fatigue.Value = 2;
         c.Fatigue.PendingDamage = 3;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
 
         c.ActionPoints.PayAction(ActionCostType.OneAPOneFat, fatBoost: 1);
 
         Assert.AreEqual(0, c.Fatigue.Value);
         Assert.AreEqual(0, c.Fatigue.PendingDamage, "The pending FAT damage went to VIT");
-        Assert.AreEqual(vitPending + 3 + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage);
+        Assert.AreEqual(vit - 3 - Fatigue.FatigueZeroVitalityDamage, c.Vitality.Value);
     }
 
     [TestMethod]
@@ -201,12 +204,12 @@ public class ActionPaymentTests : TestBase
     {
         var c = Character();
         c.Fatigue.Value = 2;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
 
         c.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
 
         Assert.AreEqual(1, c.Fatigue.Value);
-        Assert.AreEqual(vitPending, c.Vitality.PendingDamage);
+        Assert.AreEqual(vit, c.Vitality.Value);
     }
 
     [TestMethod]
@@ -214,12 +217,12 @@ public class ActionPaymentTests : TestBase
     {
         var c = Character();
         c.Fatigue.Value = 0;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
 
         c.ActionPoints.PayAction(ActionCostType.TwoAP);
 
         Assert.AreEqual(0, c.Fatigue.Value);
-        Assert.AreEqual(vitPending, c.Vitality.PendingDamage, "Paying no FAT can't drop FAT to 0");
+        Assert.AreEqual(vit, c.Vitality.Value, "Paying no FAT can't drop FAT to 0");
     }
 
     [TestMethod]
@@ -227,12 +230,12 @@ public class ActionPaymentTests : TestBase
     {
         var c = Character();
         c.Fatigue.Value = 1;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
 
         RoundPhaseCosts.Charge(c, 1, ActionCostType.OneAPOneFat);
 
         Assert.AreEqual(0, c.Fatigue.Value);
-        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage);
+        Assert.AreEqual(vit - Fatigue.FatigueZeroVitalityDamage, c.Vitality.Value);
     }
 
     [TestMethod]
@@ -240,7 +243,7 @@ public class ActionPaymentTests : TestBase
     {
         var c = Character();
         c.Fatigue.Value = 1;
-        int vitPending = c.Vitality.PendingDamage;
+        int vit = c.Vitality.Value;
         var cost = ActionCost.For(ActionCostType.OneAPOneFat);
 
         c.ActionPoints.PayAction(cost);
@@ -248,7 +251,7 @@ public class ActionPaymentTests : TestBase
 
         Assert.AreEqual(1, c.Fatigue.Value, "The FAT paid comes back");
         Assert.AreEqual(6, c.ActionPoints.Available);
-        Assert.AreEqual(vitPending + Fatigue.FatigueZeroVitalityDamage, c.Vitality.PendingDamage,
+        Assert.AreEqual(vit - Fatigue.FatigueZeroVitalityDamage, c.Vitality.Value,
             "The FAT-0 penalty the payment caused stays");
     }
 
@@ -280,6 +283,81 @@ public class ActionPaymentTests : TestBase
         Assert.ThrowsExactly<InvalidOperationException>(() => combat.PayDefenseCost(c, dodge));
         Assert.IsTrue(combat.CanPayDefenseCost(c, passive));
         Assert.IsFalse(combat.PayDefenseCost(c, passive));
+    }
+
+    [TestMethod]
+    public void PayAction_LastFatAtLowVit_VitStopsAtZeroRestPending()
+    {
+        var c = Character();
+        c.Fatigue.Value = 1;
+        c.Vitality.Value = 2;
+        c.Fatigue.PendingDamage = 1;
+
+        c.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
+
+        Assert.AreEqual(0, c.Vitality.Value);
+        Assert.AreEqual(1, c.Vitality.PendingDamage, "Damage past 0 VIT waits in the pool (wounds at end of round)");
+    }
+
+    [TestMethod]
+    [DataRow(0, 10, false, false, DisplayName = "FAT 0")]
+    [DataRow(1, 10, false, true, DisplayName = "FAT 1")]
+    [DataRow(5, 1, false, false, DisplayName = "VIT 1")]
+    [DataRow(5, 2, false, true, DisplayName = "VIT 2")]
+    [DataRow(5, 10, true, false, DisplayName = "Passed out")]
+    public void CanAct_LowPoolsOrPassedOut_MatchesTheRules(int fat, int vit, bool passedOut, bool expected)
+    {
+        var c = Character();
+        c.Fatigue.Value = fat;
+        c.Vitality.Value = vit;
+        c.IsPassedOut = passedOut;
+
+        Assert.AreEqual(expected, c.CanAct);
+        Assert.AreEqual(expected, c.CannotActReason is null);
+    }
+
+    [TestMethod]
+    public void CanPay_AtZeroFat_EvenTwoAPRefused()
+    {
+        var c = Character();
+        c.Fatigue.Value = 0;
+
+        Assert.IsFalse(c.ActionPoints.CanPay(ActionCostType.TwoAP), "FAT 0 blocks every action");
+    }
+
+    [TestMethod]
+    public void CanPay_AtVitOne_Refused()
+    {
+        var c = Character();
+        c.Vitality.Value = 1;
+
+        Assert.IsFalse(c.ActionPoints.CanPay(ActionCostType.OneAPOneFat));
+        Assert.IsFalse(c.ActionPoints.CanPay(ActionCostType.TwoAP));
+    }
+
+    [TestMethod]
+    public void DefenseOptions_AtZeroFat_PassiveOnly()
+    {
+        var c = Character();
+        c.Fatigue.Value = 0;
+
+        var options = DefenseOptions.For(c);
+
+        Assert.IsFalse(options.CanActiveDefense, "2 AP would pay for it, but FAT 0 can't act");
+        Assert.IsFalse(options.CanParry);
+        StringAssert.Contains(options.Validate(new DefenseChoices { DefenseType = DefenseType.Dodge, CostType = ActionCostType.TwoAP },
+            TargetingActionType.MeleeAttack), "can't act");
+        Assert.IsNull(options.Validate(new DefenseChoices { DefenseType = DefenseType.Passive }, TargetingActionType.MeleeAttack));
+    }
+
+    [TestMethod]
+    public void MaxBuyBack_AtZeroFat_None()
+    {
+        var c = Character();
+        c.Fatigue.Value = 0;
+
+        Assert.AreEqual(0, RoundPhaseCosts.MaxBuyBack(c, ActionCostType.TwoAP));
+        Assert.IsFalse(RoundPhaseCosts.CanAfford(c, 0, ActionCostType.TwoAP));
     }
 
     [TestMethod]

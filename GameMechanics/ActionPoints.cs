@@ -139,12 +139,13 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Whether the character has the AP and FAT to pay <paramref name="cost"/>.
+    /// Whether the character can act (<see cref="CharacterEdit.CanAct"/>: not passed out, FAT
+    /// above 0, VIT above 1) and has the AP and FAT to pay <paramref name="cost"/>.
     /// </summary>
     public bool CanPay(Combat.ActionCost cost)
     {
       var character = Character;
-      return Available >= cost.AP && character.Fatigue.Value >= cost.FAT;
+      return character.CanAct && Available >= cost.AP && character.Fatigue.Value >= cost.FAT;
     }
 
     /// <summary>

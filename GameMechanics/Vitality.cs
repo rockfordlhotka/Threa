@@ -81,6 +81,20 @@ namespace GameMechanics
       CheckFocusRolls();
     }
 
+    /// <summary>
+    /// Takes VIT damage at once instead of through the pending pool (FAT driven to 0 by the
+    /// character's own action). VIT stops at 0; damage beyond that goes into the pending pool,
+    /// where the end of the round turns it into wounds as usual.
+    /// </summary>
+    public void TakeDamageNow(int amount)
+    {
+      if (amount <= 0)
+        return;
+      int now = Math.Min(amount, Math.Max(0, Value));
+      Value -= now;
+      PendingDamage += amount - now;
+    }
+
     private void CheckFocusRolls()
     {
       // Low VIT effects per GAME_RULES_SPECIFICATION.md:

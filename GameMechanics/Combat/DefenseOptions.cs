@@ -59,6 +59,10 @@ public sealed class DefenseOptions
     /// <summary>Whether the defender is passed out (passive defense only).</summary>
     public bool IsPassedOut { get; private init; }
 
+    /// <summary>Whether the defender can act at all (<see cref="CharacterEdit.CanAct"/>: not passed out,
+    /// FAT above 0, VIT above 1). If not, passive defense only.</summary>
+    public bool CanAct { get; private init; } = true;
+
     /// <summary>Whether a parry weapon is equipped.</summary>
     public bool HasParryWeapon => ParryWeaponName != null;
 
@@ -69,13 +73,13 @@ public sealed class DefenseOptions
     /// Whether the defender can pay for an active defense: 1 AP + 1 FAT, or 2 AP.
     /// </summary>
     public bool CanActiveDefense =>
-        !IsPassedOut && ((AvailableAP >= 1 && AvailableFAT >= 1) || AvailableAP >= 2);
+        CanAct && ((AvailableAP >= 1 && AvailableFAT >= 1) || AvailableAP >= 2);
 
     /// <summary>
     /// Whether the defender can parry: a parry weapon and either parry mode (free)
     /// or the cost of an active defense.
     /// </summary>
-    public bool CanParry => HasParryWeapon && !IsPassedOut && (IsInParryMode || CanActiveDefense);
+    public bool CanParry => HasParryWeapon && CanAct && (IsInParryMode || CanActiveDefense);
 
     /// <summary>Whether the defender can block with a shield.</summary>
     public bool CanShieldBlock => HasShield && CanActiveDefense;
@@ -126,7 +130,8 @@ public sealed class DefenseOptions
             AvailableAP = character.ActionPoints.Available,
             AvailableFAT = character.Fatigue.Value,
             MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
-            IsPassedOut = character.IsPassedOut
+            IsPassedOut = character.IsPassedOut,
+            CanAct = character.CanAct
         };
     }
 
@@ -175,6 +180,7 @@ public sealed class DefenseOptions
                 DefenseType.Parry when attackType != TargetingActionType.MeleeAttack => "Parry only works against melee attacks.",
                 DefenseType.Parry when !HasParryWeapon => "Parry needs a melee weapon equipped.",
                 DefenseType.ShieldBlock when !HasShield => "Shield block needs a shield equipped.",
+                _ when !CanAct => $"{choices.DefenseType} defense is not available: the defender can't act (passed out, FAT 0 or VIT 1); passive defense only.",
                 _ => $"{choices.DefenseType} defense is not available: not enough AP/FAT."
             };
         }

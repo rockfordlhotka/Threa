@@ -1508,10 +1508,10 @@
         }
     }
 
+    // Not passed out, FAT above 0, VIT above 1 (CharacterEdit.CanAct), and 1 AP + 1 FAT to spend
     private bool CanAct() =>
-        Character?.ActionPoints.Available >= 1 &&
-        Character?.Fatigue.Value >= 1 &&
-        !Character.IsPassedOut;
+        Character != null &&
+        Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat);
 
     private bool CanRest() =>
         Character != null &&
@@ -1531,8 +1531,9 @@
     }
 
     private bool CanActivateImplant() =>
-        Character?.ActionPoints.Available >= 1 &&
-        !Character.IsPassedOut;
+        Character != null &&
+        Character.CanAct &&
+        Character.ActionPoints.Available >= 1;
 
     private int GetVitPercent() => Character?.Vitality.BaseValue > 0
         ? (int)((double)Character.Vitality.Value / Character.Vitality.BaseValue * 100) : 0;
@@ -1688,9 +1689,8 @@
     private bool CanPerformActiveDefenseForStance()
     {
         if (Character == null) return false;
-        return !Character.IsPassedOut &&
-               ((Character.ActionPoints.Available >= 1 && Character.Fatigue.Value >= 1) ||
-                Character.ActionPoints.Available >= 2);
+        return Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) ||
+               Character.ActionPoints.CanPay(ActionCostType.TwoAP);
     }
 
     private string GetParryModeChipTooltip()
