@@ -153,10 +153,9 @@ While all action resolution uses skills rather than raw attributes, attributes s
 - **Fatigue (FAT)**: (END + WIL) - 5
   - Represents stamina, exhaustion, and non-lethal damage capacity
   - **Low fatigue effects** (applies based on current FAT after pending damage):
-    - **FAT = 3**: Must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 to act, or the action fails
-    - **FAT = 2**: Must pass a Focus skill check (AS + 4dF+) against TV 7 to act, or the action fails
-    - **FAT = 1**: Must pass a Focus skill check (AS + 4dF+) against TV 12 to act, or the action fails
-    - **The Focus roll to act** (FAT 3 to 1, VIT 3 and 2): rolled for every action, active defenses included, when it's taken. The TV comes from FAT and VIT **before** the action's cost is paid. With both FAT and VIT low, **one roll against the higher TV**. A failed roll means the action fails, but **its cost (1 AP + 1 FAT, or 2 AP, plus boosts) is still spent** and it counts as the round's action; a failed active defense becomes a passive defense. Low FAT or VIT doesn't knock a character out on its own (no roll at the end of the round)
+    - **FAT = 3**: Must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 or the action fails (no fatigue cost)
+    - **FAT = 2**: Must pass a Focus skill check (AS + 4dF+) against TV 7 or the action fails (no fatigue cost)
+    - **FAT = 1**: Must pass a Focus skill check (AS + 4dF+) against TV 12 or the action fails (no fatigue cost)
     - **FAT = 0**: When FAT drops to 0 or below, any excess FAT damage spills into VIT and the character also suffers 2 Vitality damage; they cannot perform actions until FAT recovers above 0. If FAT is **already 0**, further FAT damage has no effect (no overflow, no extra 2 VIT). The excess includes FAT damage still pending (e.g. FAT 3 taking 5 damage costs 2 + 2 = 4 VIT). Spending the last FAT on an action's cost counts as dropping to 0, and that VIT damage is taken **at once**, not through the pending pool (e.g. FAT 1 paying 1 AP + 1 FAT: FAT 0 and VIT down 2 immediately). At FAT 0 a character can't take any action, even one paid with 2 AP; only passive defense and resting
 - **Vitality (VIT)**: (STR × 2) - 5
   - Represents life force and lethal damage capacity

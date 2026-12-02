@@ -4,7 +4,6 @@
 @using Threa.Dal.Dto
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject Radzen.DialogService DialogService
 
 <div class="attack-mode">
@@ -580,14 +579,7 @@
         // attack takes no multiple-action penalty
         int effectiveAS = GetEffectiveAS();
 
-        var attempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
-        if (!attempt.Succeeded)
-        {
-            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            await OnAttackComplete.InvokeAsync(attempt.Focus!.Describe(Character.Name));
-            return;
-        }
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Roll attack
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();

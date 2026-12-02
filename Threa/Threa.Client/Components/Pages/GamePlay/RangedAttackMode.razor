@@ -1023,14 +1023,7 @@
         // shot takes no multiple-action penalty
         var attackerSkillAS = weapon.SkillAS + GetMultiActionPenalty() + boostValue;
 
-        var attempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
-        if (!attempt.Succeeded)
-        {
-            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            await OnAttackComplete.InvokeAsync(new RangedAttackCompleteData { Message = attempt.Focus!.Describe(Character.Name) });
-            return;
-        }
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Build request
         var request = new FirearmAttackRequest

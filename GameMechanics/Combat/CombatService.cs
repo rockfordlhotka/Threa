@@ -64,22 +64,19 @@ public class CombatService
     private readonly IItemTemplateDal _templateDal;
     private readonly ICharacterItemDal _itemDal;
     private readonly ISkillDal _skillDal;
-    private readonly IDiceRoller _dice;
 
     public CombatService(
         IChildDataPortal<EffectRecord> effectPortal,
         AttackEffectService attackEffects,
         IItemTemplateDal templateDal,
         ICharacterItemDal itemDal,
-        ISkillDal skillDal,
-        IDiceRoller dice)
+        ISkillDal skillDal)
     {
         _effectPortal = effectPortal;
         _attackEffects = attackEffects;
         _templateDal = templateDal;
         _itemDal = itemDal;
         _skillDal = skillDal;
-        _dice = dice;
     }
 
     #region Action costs
@@ -120,12 +117,10 @@ public class CombatService
         GetDefenseCost(data) is not { } cost || defender.ActionPoints.CanPay(cost);
 
     /// <summary>
-    /// Charges the attacker when they lock in their attack and, at low FAT or VIT, rolls Focus
-    /// to act (<see cref="FocusToAct"/>). If the attempt didn't succeed the attack fails: the
-    /// caller cancels the exchange, and the cost stays spent (don't refund it). Throws
+    /// Charges the attacker when they lock in their attack. Throws
     /// <see cref="InvalidOperationException"/> if they can't pay (<see cref="CanPayAttackCost"/>).
     /// </summary>
-    public ActionAttempt PayAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
+    public void PayAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
         Charge(attacker, GetAttackCost(data));
 
     /// <summary>
@@ -135,19 +130,15 @@ public class CombatService
         Refund(attacker, GetAttackCost(data));
 
     /// <summary>
-    /// Charges the defender for an active defense and, at low FAT or VIT, rolls Focus to act
-    /// (<see cref="FocusToAct"/>). On a failed roll the defense falls back to passive
-    /// (<see cref="TargetingDefenderData.FallBackToPassive"/>) and the cost stays spent. Returns
-    /// false (and charges nothing) for a passive defense. Throws
-    /// <see cref="InvalidOperationException"/> if they can't pay (<see cref="CanPayDefenseCost"/>).
+    /// Charges the defender for an active defense. Returns false (and charges nothing)
+    /// for a passive defense. Throws <see cref="InvalidOperationException"/> if they can't pay
+    /// (<see cref="CanPayDefenseCost"/>).
     /// </summary>
     public bool PayDefenseCost(CharacterEdit defender, TargetingDefenderData data)
     {
         var cost = GetDefenseCost(data);
         if (cost is null) return false;
-        var attempt = Charge(defender, cost.Value);
-        if (!attempt.Succeeded)
-            data.FallBackToPassive(attempt.Focus!.Describe(defender.Name));
+        Charge(defender, cost.Value);
         return true;
     }
 
@@ -165,12 +156,12 @@ public class CombatService
     // Refuses what the character can't pay: FAT can't be overdrawn (spending the last of it
     // floors at 0 with the FAT-0 penalty), so a refund of an overdrawn cost would give back
     // FAT that was never taken.
-    private ActionAttempt Charge(CharacterEdit character, ActionCost cost)
+    private static void Charge(CharacterEdit character, ActionCost cost)
     {
         if (!character.ActionPoints.CanPay(cost))
             throw new InvalidOperationException(
                 $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
-        return character.ActionPoints.StartAction(cost, _dice);
+        character.ActionPoints.PayAction(cost);
     }
 
     private static void Refund(CharacterEdit character, ActionCost cost) =>

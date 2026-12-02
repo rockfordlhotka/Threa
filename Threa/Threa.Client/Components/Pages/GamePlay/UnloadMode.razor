@@ -4,7 +4,6 @@
 @using Threa.Dal.Dto
 
 @inject Radzen.DialogService DialogService
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
 <div class="unload-mode">
@@ -417,14 +416,7 @@
             }
         }
 
-        var attempt = Character.ActionPoints.StartAction(costType, 0, 0, DiceRoller);
-        if (!attempt.Succeeded)
-        {
-            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            await OnUnloadComplete.InvokeAsync(new UnloadCompleteData { Message = attempt.Focus!.Describe(Character.Name) });
-            return;
-        }
+        Character.ActionPoints.PayAction(costType);
 
         // Calculate unload amounts
         int rounds = GetRoundsToUnload();

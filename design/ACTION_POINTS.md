@@ -140,7 +140,7 @@ When FAT is critically low, the character may need to pass Focus checks to act (
 | FAT = 1 | Focus check TV 12 required to act |
 | FAT = 0 | Cannot act; on dropping to 0 or below, excess FAT damage + 2 VIT damage (nothing further while already at 0) |
 
-**Note**: The Focus check is rolled for each action (with FAT and VIT both low, one roll against the higher TV). A failed check means the action fails, but **its cost is still spent** (1 AP + 1 FAT, or 2 AP, and any boosts) and it counts as the round's action. A failed active defense becomes a passive defense.
+**Note**: Failed Focus checks do not consume the action cost (no FAT spent on failed attempt).
 
 ### Low Vitality Effects
 
