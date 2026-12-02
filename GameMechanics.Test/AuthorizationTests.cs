@@ -274,7 +274,7 @@ public class AuthorizationTests : TestBase
         await Denied(() => Portal<EffectTemplateCreator>().ExecuteAsync(NewTemplate("Mine")));
         await Denied(() => Portal<EffectTemplateDeleter>().ExecuteAsync(template.Id));
 
-        Assert.IsNotNull(await dal.GetTemplateAsync(template.Id));
+        Assert.IsTrue((await dal.GetTemplateAsync(template.Id))!.IsActive, "Still in the library (the delete is soft)");
         _ = await Portal<EffectTemplateList>().FetchAsync();
     }
 
