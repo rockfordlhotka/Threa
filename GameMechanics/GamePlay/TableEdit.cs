@@ -15,6 +15,16 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class TableEdit : BusinessBase<TableEdit>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TableEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.CreateObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(TableEdit), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.GetObject, GameMechanics.Security.TableAccess.Read));
+        Csla.Rules.BusinessRules.AddRule(typeof(TableEdit), new GameMechanics.Security.TableEditRule(Csla.Rules.AuthorizationActions.EditObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(TableEdit), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.DeleteObject, GameMechanics.Security.TableAccess.GameMaster));
+    }
+
     public static readonly PropertyInfo<Guid> IdProperty = RegisterProperty<Guid>(nameof(Id));
     public Guid Id
     {

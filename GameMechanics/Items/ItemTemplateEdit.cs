@@ -14,6 +14,15 @@ namespace GameMechanics.Items;
 [Serializable]
 public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(ItemTemplateEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.CreateObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(ItemTemplateEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.EditObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(ItemTemplateEdit), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.DeleteObject));
+    }
+
     public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));
     public int Id
     {

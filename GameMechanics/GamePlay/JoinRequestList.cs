@@ -12,6 +12,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class JoinRequestList : ReadOnlyListBase<JoinRequestList, JoinRequestInfo>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(JoinRequestList), new GameMechanics.Security.PlayerOrTableGameMasterRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
     /// <summary>
     /// Fetch all non-denied requests for a player.
     /// Used for "My Join Requests" view showing pending and approved requests.

@@ -13,6 +13,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class JoinRequestCanceller : CommandBase<JoinRequestCanceller>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(JoinRequestCanceller), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.EditObject, 1));
+    }
+
     public static readonly PropertyInfo<bool> SuccessProperty = RegisterProperty<bool>(nameof(Success));
     public bool Success
     {

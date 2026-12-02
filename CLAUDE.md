@@ -177,4 +177,4 @@ Update the corresponding `design/*.md` document first, then implement matching c
 - **Validate all user input** in business objects using CSLA validation rules
 - **Use parameterized queries** in DAL implementations
 - **Nullable reference types** enabled project-wide - handle null cases explicitly
-- **CSLA authorization** rules should be applied to sensitive business operations (not yet done: authorization is page-level today)
+- **Authorization lives in the business objects** (`GameMechanics/Security`): each root type registers CSLA authorization rules in `AddObjectAuthorizationRules`. Players reach only their own characters; GMs and administrators every character; an NPC agent (agent-key principal) reads its table and changes its NPCs; ids passed as criteria (playerId, gameMasterId) must be the caller's. Rules that run on a loaded object (Edit) must be synchronous and in memory (CSLA checks them for `IsSavable`); fetch/delete-by-id rules may be async. Tests run as an administrator (`TestBase.SignIn`, `SignInAsAgent`, `SignOut`)

@@ -11,6 +11,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class TableList : ReadOnlyListBase<TableList, TableInfo>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TableList), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.GetObject, 0, staffMayActForOthers: true));
+    }
+
     /// <summary>
     /// Fetches all active tables (status != Ended).
     /// </summary>

@@ -11,6 +11,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class TableCharacterList : ReadOnlyListBase<TableCharacterList, TableCharacterInfo>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TableCharacterList), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.GetObject, GameMechanics.Security.TableAccess.Read));
+    }
+
     /// <summary>
     /// Fetches all characters at a specific table.
     /// </summary>

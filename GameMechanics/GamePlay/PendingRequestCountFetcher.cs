@@ -12,6 +12,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class PendingRequestCountFetcher : CommandBase<PendingRequestCountFetcher>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(PendingRequestCountFetcher), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster));
+    }
+
     public static readonly PropertyInfo<int> CountProperty = RegisterProperty<int>(nameof(Count));
     public int Count
     {

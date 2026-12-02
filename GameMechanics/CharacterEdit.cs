@@ -21,6 +21,16 @@ namespace GameMechanics
   [Serializable]
   public class CharacterEdit : BusinessBase<CharacterEdit>
   {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterEdit), new GameMechanics.Security.IsCallerRule(Csla.Rules.AuthorizationActions.CreateObject, 0, staffMayActForOthers: true));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterEdit), new GameMechanics.Security.CharacterAccessRule(Csla.Rules.AuthorizationActions.GetObject, write: false));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterEdit), new GameMechanics.Security.CharacterEditRule(Csla.Rules.AuthorizationActions.EditObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterEdit), new GameMechanics.Security.CharacterAccessRule(Csla.Rules.AuthorizationActions.DeleteObject, write: true));
+    }
+
     public bool IsBeingSaved { get; set; }
 
     // Static calculator for item bonuses (stateless, thread-safe)
@@ -444,6 +454,17 @@ namespace GameMechanics
     {
       get => GetProperty(IsPlayableProperty);
       private set => LoadProperty(IsPlayableProperty, value);
+    }
+
+    public static readonly PropertyInfo<Guid?> TableIdProperty = RegisterProperty<Guid?>(nameof(TableId));
+    /// <summary>
+    /// The table the character is at, if any (loaded when fetched). Lets the authorization rules
+    /// check an NPC agent's edits in memory, without a database lookup.
+    /// </summary>
+    public Guid? TableId
+    {
+      get => GetProperty(TableIdProperty);
+      private set => LoadProperty(TableIdProperty, value);
     }
 
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
@@ -1149,6 +1170,7 @@ namespace GameMechanics
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
+        nameof(TableId),
         nameof(TotalBaseValue),
         nameof(Threa.Dal.Dto.Character.ActionPointAvailable),
         nameof(Threa.Dal.Dto.Character.ActionPointMax),
@@ -1181,10 +1203,12 @@ namespace GameMechanics
       [Inject] IChildDataPortal<EffectList> effectPortal,
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
       [Inject] IDataPortal<Reference.SpeciesList> speciesPortal,
-      [Inject] Threa.Dal.ISkillDal skillDal)
+      [Inject] Threa.Dal.ISkillDal skillDal,
+      [Inject] ITableDal tableDal)
     {
       _walletPortal = walletPortal;
       var existing = await dal.GetCharacterAsync(id);
+      LoadProperty(TableIdProperty, (await tableDal.GetTableForCharacterAsync(id))?.Id);
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);

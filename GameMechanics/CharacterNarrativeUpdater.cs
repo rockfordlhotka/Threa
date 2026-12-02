@@ -26,6 +26,13 @@ public enum NarrativeField
 [Serializable]
 public class CharacterNarrativeUpdater : CommandBase<CharacterNarrativeUpdater>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(CharacterNarrativeUpdater), new GameMechanics.Security.CharacterAccessRule(Csla.Rules.AuthorizationActions.EditObject, write: true));
+    }
+
     /// <summary>Sets <paramref name="field"/> of character <paramref name="characterId"/> to <paramref name="value"/>.</summary>
     [Execute]
     private async Task ExecuteAsync(int characterId, NarrativeField field, string? value, [Inject] ICharacterDal dal)

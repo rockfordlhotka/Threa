@@ -12,6 +12,13 @@ namespace GameMechanics;
 [Serializable]
 public class NpcTemplateList : ReadOnlyListBase<NpcTemplateList, NpcTemplateInfo>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcTemplateList), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
     [Fetch]
     private async Task Fetch([Inject] ICharacterDal dal, [Inject] IChildDataPortal<NpcTemplateInfo> childPortal)
     {

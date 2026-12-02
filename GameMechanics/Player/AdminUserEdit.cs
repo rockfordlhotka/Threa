@@ -12,6 +12,14 @@ namespace GameMechanics.Player;
 [Serializable]
 public class AdminUserEdit : BusinessBase<AdminUserEdit>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(AdminUserEdit), new GameMechanics.Security.IsAdministratorRule(Csla.Rules.AuthorizationActions.GetObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(AdminUserEdit), new GameMechanics.Security.IsAdministratorRule(Csla.Rules.AuthorizationActions.EditObject));
+    }
+
     public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));
     public int Id
     {

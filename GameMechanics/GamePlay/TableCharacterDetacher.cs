@@ -12,6 +12,13 @@ namespace GameMechanics.GamePlay;
 [Serializable]
 public class TableCharacterDetacher : CommandBase<TableCharacterDetacher>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TableCharacterDetacher), new GameMechanics.Security.CharacterAccessRule(Csla.Rules.AuthorizationActions.EditObject, write: true));
+    }
+
     public static readonly PropertyInfo<bool> SuccessProperty = RegisterProperty<bool>(nameof(Success));
     public bool Success
     {

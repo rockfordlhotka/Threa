@@ -16,6 +16,14 @@ namespace GameMechanics;
 [Serializable]
 public class NpcSpawner : CommandBase<NpcSpawner>
 {
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcSpawner), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.CreateObject));
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcSpawner), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.EditObject));
+    }
+
     #region Input Parameters
 
     public static readonly PropertyInfo<int> TemplateIdProperty = RegisterProperty<int>(nameof(TemplateId));

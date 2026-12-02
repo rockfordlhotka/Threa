@@ -62,7 +62,14 @@ internal static class NpcAgentCallMode
 
             Task<CallToolResult> detached;
             using (ExecutionContext.SuppressFlow())
-                detached = Task.Run(async () => await next(request, cancellationToken), cancellationToken);
+                detached = Task.Run(async () =>
+                {
+                    // Detached from the request, CSLA has no HttpContext to read the caller from, so
+                    // the agent's principal is set for the business objects' authorization rules
+                    if (request.User is { } agent && request.Services?.GetService(typeof(Csla.ApplicationContext)) is Csla.ApplicationContext context)
+                        context.User = agent;
+                    return await next(request, cancellationToken);
+                }, cancellationToken);
             return new ValueTask<CallToolResult>(detached);
         };
 
