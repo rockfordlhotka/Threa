@@ -262,6 +262,42 @@ public class TimeAdvancementService
     }
 
     /// <summary>
+    /// When combat ends without another round passing: gives back AP locked by resting and starts
+    /// the action count and spent AP over, for each character at the table that has any (no
+    /// recovery: no time passes). One transaction, like the other batches.
+    /// </summary>
+    public async Task<TimeAdvancementResult> ClearRoundStateAsync(Guid tableId)
+    {
+        var result = new TimeAdvancementResult { TableId = tableId, EventType = TimeEventType.EndOfRound, Count = 0 };
+        try
+        {
+            await RunBatchAsync(async () =>
+            {
+                var loadedCharacters = new Dictionary<int, CharacterEdit>();
+                foreach (var tc in await _tableDal.GetTableCharactersAsync(tableId))
+                {
+                    var character = await _characterPortal.FetchAsync(tc.CharacterId);
+                    var ap = character.ActionPoints;
+                    if (ap.ActionsTakenThisRound > 0 || ap.Spent > 0 || ap.Locked > 0)
+                        loadedCharacters[tc.CharacterId] = character;
+                }
+                await ProcessThenSaveAsync(loadedCharacters, result, character =>
+                {
+                    character.ActionPoints.ClearRoundState();
+                    return Task.CompletedTask;
+                });
+            });
+            if (result.UpdatedCharacterIds.Count > 0)
+                await PublishCharactersUpdatedAsync(tableId, result.UpdatedCharacterIds, TimeEventType.EndOfRound);
+        }
+        catch (Exception ex)
+        {
+            result.Errors.Add($"Failed to reset the round's AP: {ex.Message}");
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Processes every loaded character, then saves them all. Saving only after everyone is
     /// processed matters: one character's processing can change another (linked effects ending
     /// with the caster's concentration, medical healing on a patient), and that change has to be

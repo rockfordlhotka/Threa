@@ -147,6 +147,29 @@ public class TableTimeServiceTests : TestBase
         Assert.IsFalse(_published.OfType<CombatStateMessage>().Single().EnteringCombat);
     }
 
+    [TestMethod]
+    public async Task EndCombat_CharacterActedAndRested_RoundAPStateCleared()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: true);
+        var id = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(id);
+        // Mid-round: acted once (2 AP spent) and 3 AP locked by resting
+        character.ActionPoints.ActionsTakenThisRound = 1;
+        character.ActionPoints.Spent = 2;
+        character.ActionPoints.Locked = 3;
+        character.ActionPoints.Available = 0;
+        character = await character.SaveAsync();
+
+        var result = await service.EndCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(id);
+        Assert.AreEqual(0, after.ActionPoints.ActionsTakenThisRound);
+        Assert.AreEqual(0, after.ActionPoints.Spent);
+        Assert.AreEqual(0, after.ActionPoints.Locked);
+        Assert.AreEqual(3, after.ActionPoints.Available, "The rested AP comes back, with no recovery added");
+    }
+
     #endregion
 
     #region Rounds

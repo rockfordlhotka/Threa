@@ -86,6 +86,29 @@ namespace GameMechanics
       Locked = 0;
     }
 
+    /// <summary>
+
+    /// Ends the round's AP bookkeeping without a round passing (combat ended): AP locked by resting
+
+    /// comes back, and the action count and spent AP start over. No recovery: no time passed.
+
+    /// </summary>
+
+    public void ClearRoundState()
+
+    {
+
+      Available += Locked;
+
+      Locked = 0;
+
+      Spent = 0;
+
+      ActionsTakenThisRound = 0;
+
+    }
+
+
     public void Rest(int points)
     {
       if (Available < points)

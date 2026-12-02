@@ -119,6 +119,42 @@ public class ActionsTakenPersistenceTests : TestBase
     }
 
     [TestMethod]
+    public void ResolveRangedAndMedical_AttackerPenalty_LowersAV()
+    {
+        TargetingAttackerData Rifle(int penalty) => new()
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Rifle",
+            WeaponDamageClass = 1, DamageType = DamageType.Projectile, Range = RangeCategory.Short,
+            MultipleActionPenalty = penalty
+        };
+        TargetingAttackerData Medic(int penalty) => new()
+        {
+            ActionType = TargetingActionType.Medical, SkillAS = 10, SkillName = "First Aid", MultipleActionPenalty = penalty
+        };
+        var defender = new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 };
+
+        Assert.AreEqual(
+            TargetingResolver.ResolveRangedAttack(Rifle(0), defender, Dice()).AttackerAV - 1,
+            TargetingResolver.ResolveRangedAttack(Rifle(-1), defender, Dice()).AttackerAV);
+        Assert.AreEqual(
+            TargetingResolver.ResolveMedicalAction(Medic(0), Dice()).AttackerAV - 1,
+            TargetingResolver.ResolveMedicalAction(Medic(-1), Dice()).AttackerAV);
+    }
+
+    [TestMethod]
+    public void ResolveMeleeAttack_ParryingDefenderPenalty_LowersTV()
+    {
+        TargetingDefenderData Parry(int penalty) => new()
+        {
+            DefenseType = DefenseType.Parry, ParryAS = 9, DodgeAS = 9, MultipleActionPenalty = penalty
+        };
+
+        Assert.AreEqual(
+            TargetingResolver.ResolveMeleeAttack(Sword(0), Parry(0), Dice()).DefenderTV - 1,
+            TargetingResolver.ResolveMeleeAttack(Sword(0), Parry(-1), Dice()).DefenderTV);
+    }
+
+    [TestMethod]
     public void ResolveMeleeAttack_DodgingDefenderPenalty_LowersTV()
     {
         TargetingDefenderData Dodge(int penalty) => new()

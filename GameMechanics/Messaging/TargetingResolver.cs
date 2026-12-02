@@ -210,7 +210,7 @@ public static class TargetingResolver
             defenseRoll = diceRoller.Roll4dFPlus();
             int dodgeTV = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
             tv = Math.Max(baseTV, dodgeTV);
-            defenseBreakdown = $"Active Dodge vs Dodgeable: max({baseTV} base, {dodgeTV} dodge) = TV {tv}";
+            defenseBreakdown = $"Active Dodge vs Dodgeable: max({baseTV} base, {dodgeTV} dodge{MultipleActionText(defenderData.MultipleActionPenalty)}) = TV {tv}";
         }
         else
         {
