@@ -61,6 +61,11 @@ Some activities don't cost AP/FAT:
 All actions after the first in a round suffer **-1 AS**.
 - The penalty is NOT cumulative (2nd, 3rd, 4th actions all have -1)
 - Can be offset with boosts
+- Only an action counts: passive defense (and a parry while already in Parry Mode) costs no AP, takes
+  no penalty and doesn't count
+- The action's AS is fixed **before** its costs are paid: paying the action's own FAT (or AP) doesn't
+  change that action's AS (e.g. a low-fatigue penalty the payment would trigger starts with the next
+  action). Confirmed by Rocky 2026-12-02
 
 ---
 

@@ -35,6 +35,10 @@ public class Character
     public int ActionPointMax { get; set; }
     public int ActionPointRecovery { get; set; }
     public int ActionPointAvailable { get; set; }
+    // This round's AP state (reset at end of round): AP locked by resting, AP spent, actions taken
+    public int ActionPointLocked { get; set; }
+    public int ActionPointSpent { get; set; }
+    public int ActionsTakenThisRound { get; set; }
     public int VitValue { get; set; }
     public int VitBaseValue { get; set; }
     public int VitPendingHealing { get; set; }

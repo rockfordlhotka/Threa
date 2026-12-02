@@ -158,6 +158,12 @@ public class TableTimeService
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId);
 
+        // The round's AP state (saved with each character) doesn't outlive combat: rested AP
+        // comes back and the next action isn't a "multiple action"
+        var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
+        if (cleared.Errors.Count > 0)
+            Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
+
         var log = Log(tableId, "Combat ended", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
         await _publisher.PublishCombatStateAsync(new CombatStateMessage

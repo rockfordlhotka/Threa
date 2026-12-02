@@ -43,6 +43,12 @@ public enum TargetingActionType
 public class TargetingAttackerData
 {
     /// <summary>
+    /// -1 when the attacker had already acted this round when the attack was built, else 0
+    /// (ActionAbilityScore.MultipleActionPenalty). Added to the AV.
+    /// </summary>
+    public int MultipleActionPenalty { get; init; }
+
+    /// <summary>
     /// Type of targeting action.
     /// </summary>
     public TargetingActionType ActionType { get; init; }
@@ -305,6 +311,7 @@ public class TargetingAttackerData
             CalledShotLocation = choices.CalledShotLocation,
             UsePhysicality = melee && (choices.UsePhysicality ?? UsePhysicality),
             PhysicalityAS = PhysicalityAS,
+            MultipleActionPenalty = MultipleActionPenalty,
             Range = ranged ? choices.Range ?? Range ?? RangeCategory.Medium : null,
             FireMode = ranged ? choices.FireMode ?? FireMode ?? DefaultFireMode : null,
             BurstSize = BurstSize,
@@ -365,6 +372,12 @@ public sealed class AttackChoices
 /// </summary>
 public class TargetingDefenderData
 {
+    /// <summary>
+    /// -1 when the defender had already acted this round and this defense is an action (costs AP),
+    /// else 0. Added to an active dodge or parry TV and to a shield block roll.
+    /// </summary>
+    public int MultipleActionPenalty { get; set; }
+
     /// <summary>
     /// Type of defense being used.
     /// </summary>
