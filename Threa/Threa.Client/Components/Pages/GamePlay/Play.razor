@@ -385,7 +385,7 @@ else
         }
         else if (activeTab == "Narrative")
         {
-            <TabPlayNarrative Character="character" Table="table" OnCharacterReload="ReloadCharacterAsync" />
+            <TabPlayNarrative Character="character" Table="table" />
         }
     </div>
     </CascadingValue>
@@ -820,8 +820,16 @@ private async Task LoadTableCharactersAsync()
                 // If this is our character, refresh it
                 if (character != null && e.CharacterId == character.Id)
                 {
-                    character = await characterPortal.FetchAsync(character.Id);
-                    await LoadEquippedItemsAsync();
+                    // After any save in flight, so its result can't replace the fresh copy
+                    await _saveGate.WaitAsync();
+                    try
+                    {
+                        await ReloadCharacterCoreAsync();
+                    }
+                    finally
+                    {
+                        _saveGate.Release();
+                    }
                 }
 
                 // Always refresh table characters to catch NPC visibility changes
@@ -984,35 +992,28 @@ private async Task LoadTableCharactersAsync()
             _ => ""
         };
 
-    /// <summary>Replaces the page's character with the stored one (after a command changed it).</summary>
-    private async Task ReloadCharacterAsync()
-    {
-        if (character == null) return;
-        character = await characterPortal.FetchAsync(character.Id);
-        await LoadEquippedItemsAsync();
-        StateHasChanged();
-    }
-
     private readonly SemaphoreSlim _saveGate = new(1, 1);
+    private const string SaveErrorPrefix = "Failed to save character: ";
 
     /// <summary>
-    /// The one place the character is saved. The data portal returns a new instance (it clones on
-    /// save), which replaces character and flows down to the tabs. One save at a time; a failed
-    /// save shows the error and leaves character (with its unsaved changes) as it was.
+    /// The one place the character is saved. Saves the instance that was changed; the data portal
+    /// returns a new instance (it clones on save), which becomes `character` and flows down to the
+    /// tabs. One save at a time; a failed save shows the error and keeps the unsaved copy.
     /// </summary>
-    async Task<GameMechanics.CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync()
+    async Task<GameMechanics.CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync(GameMechanics.CharacterEdit changed)
     {
-        if (character == null) return null;
         await _saveGate.WaitAsync();
         try
         {
-            character = await characterPortal.UpdateAsync(character);
+            character = await characterPortal.UpdateAsync(changed);
+            if (errorMessage?.StartsWith(SaveErrorPrefix) == true)
+                errorMessage = null;
             StateHasChanged();
             return character;
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to save character: {Threa.Services.UserErrors.Describe(ex)}";
+            errorMessage = SaveErrorPrefix + Threa.Services.UserErrors.Describe(ex);
             StateHasChanged();
             return null;
         }
@@ -1022,8 +1023,44 @@ private async Task LoadTableCharactersAsync()
         }
     }
 
+    /// <summary>
+    /// Runs a command that changes the stored character, then reloads the page's copy, inside the
+    /// save gate: a save already in flight finishes first, so it can't write old values back over
+    /// the change. The reload drops unsaved changes left by a failed save (shown at the time).
+    /// </summary>
+    async Task<bool> Threa.Services.ICharacterOwner.ChangeAndReloadAsync(Func<Task> change)
+    {
+        if (character == null) return false;
+        await _saveGate.WaitAsync();
+        try
+        {
+            await change();
+            await ReloadCharacterCoreAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = SaveErrorPrefix + Threa.Services.UserErrors.Describe(ex);
+            return false;
+        }
+        finally
+        {
+            _saveGate.Release();
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Replaces the page's character with the stored one, with its equipment bonuses.</summary>
+    private async Task ReloadCharacterCoreAsync()
+    {
+        if (character == null) return;
+        character = await characterPortal.FetchAsync(character.Id);
+        await LoadEquippedItemsAsync();
+    }
+
     /// <summary>Saves the character (the tabs' OnCharacterChanged and Play's own changes).</summary>
-    private Task SaveCharacterAsync() => ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync();
+    private Task SaveCharacterAsync() =>
+        character == null ? Task.CompletedTask : ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync(character);
 
     // UI Helper methods
     private int GetWoundCount() => character?.Effects.Count(e => e.EffectType == Threa.Dal.Dto.EffectType.Wound) ?? 0;

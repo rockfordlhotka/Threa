@@ -205,6 +205,7 @@
     {
         if (Character == null || !Character.IsNpc) return;
         isProcessing = true;
+        bool archived = false;
 
         try
         {
@@ -213,16 +214,19 @@
             Character.IsArchived = true;
             if (Owner != null)
             {
-                if (await Owner.SaveCharacterAsync() == null)
+                var saved = await Owner.SaveCharacterAsync(Character);
+                if (saved == null)
                 {
                     Character.IsArchived = false;
                     return;
                 }
+                Character = saved;
             }
             else
             {
-                await characterPortal.UpdateAsync(Character);
+                Character = await characterPortal.UpdateAsync(Character);
             }
+            archived = true;
 
             // 2. Detach from table
             await tableDal.RemoveCharacterFromTableAsync(TableId, CharacterId);
@@ -233,14 +237,21 @@
         catch (Exception ex)
         {
             errorMessage = $"Failed to archive: {Threa.Services.UserErrors.Describe(ex)}";
-            Character.IsArchived = false; // Revert on failure
+            // Archived but still at the table: undo the archive so the NPC isn't half-removed
+            if (archived && Character != null)
+            {
+                Character.IsArchived = false;
+                if (Owner != null)
+                    await Owner.SaveCharacterAsync(Character);
+                else
+                    Character = await characterPortal.UpdateAsync(Character);
+            }
         }
         finally
         {
             isProcessing = false;
         }
     }
-
     private void ConfirmDeleteNpc()
     {
         showDeleteNpcConfirm = true;

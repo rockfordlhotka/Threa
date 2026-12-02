@@ -11,6 +11,8 @@ public static class UserErrors
     public static string? Describe(Exception? ex) => ex switch
     {
         null => null,
+        // A save refused because the object breaks its rules: the broken rules are the message
+        Csla.Rules.ValidationException ve => string.IsNullOrWhiteSpace(ve.Message) ? Generic : ve.Message,
         Csla.DataPortalException dpe when IsInfrastructure(dpe.BusinessException)
             || string.IsNullOrWhiteSpace(dpe.BusinessExceptionMessage) => Generic,
         Csla.DataPortalException dpe => dpe.BusinessExceptionMessage,

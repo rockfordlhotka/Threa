@@ -40,7 +40,7 @@ public class CharacterCloneStateTests : TestBase
     }
 
     [TestMethod]
-    public async Task Clone_KeepsEquipmentSkillBaselineAndInitialSum()
+    public async Task Clone_WithEquippedItems_KeepsEquipmentSkillBaselineAndInitialSum()
     {
         var character = await CharacterWithEquipmentAsync();
         var skill = character.Skills.First().Name;
@@ -59,7 +59,7 @@ public class CharacterCloneStateTests : TestBase
     }
 
     [TestMethod]
-    public async Task SaveAsync_ReturnedCopy_KeepsEquipmentAndSkillBaseline()
+    public async Task SaveAsync_WithEquippedItems_ReturnedCopyKeepsEquipmentAndSkillBaseline()
     {
         var character = await CharacterWithEquipmentAsync();
         var skill = character.Skills.First().Name;

@@ -1262,6 +1262,15 @@ else
         catch (Exception ex)
         {
             errorMessage = $"Failed to save: {Threa.Services.UserErrors.Describe(ex)}";
+            // Drop the unsaved change, so a later save can't store it by accident
+            try
+            {
+                table = await tablePortal.FetchAsync(TableId);
+            }
+            catch
+            {
+                // Keep showing the save error; the page reloads the table on its next refresh
+            }
             return false;
         }
     }

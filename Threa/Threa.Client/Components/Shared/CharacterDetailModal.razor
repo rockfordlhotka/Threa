@@ -331,20 +331,24 @@
 
     private void OnCharacterUpdateReceived(object? sender, CharacterUpdateMessage e)
     {
-        // Only refresh if the updated character is the one we're viewing
-        if (e.CharacterId != selectedCharacterId) return;
+        // Only refresh if the updated character is the one we're viewing, and not for this
+        // modal's own saves (it already holds the saved copy)
+        if (e.CharacterId != selectedCharacterId || e.SourceId == _sourceId) return;
 
         InvokeAsync(async () =>
         {
             // Refresh character data silently — do NOT toggle isLoading here, as that
             // destroys and recreates child components, resetting their local state
             // (e.g. healthMode selection in CharacterDetailGmActions).
+            // After any save in flight, so its result can't replace the fresh copy
+            await _saveGate.WaitAsync();
             try
             {
-                character = await characterPortal.FetchAsync(selectedCharacterId);
+                await ReloadCharacterCoreAsync();
             }
             finally
             {
+                _saveGate.Release();
                 StateHasChanged();
             }
         });
@@ -363,6 +367,7 @@
             StateHasChanged();
         }
 
+        saveError = null;
         try
         {
             character = await characterPortal.FetchAsync(selectedCharacterId);
@@ -375,14 +380,7 @@
             }
 
             // Load equipped items and chip data so chip skills are visible on the character sheet
-            if (character != null)
-            {
-                var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-                character.SetEquippedItems(equippedItems);
-                skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
-                var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
-                character.SetChipItems(allItems);
-            }
+            await LoadItemBonusesAsync();
 
             // Load GM notes directly from DAL to ensure we get the latest saved value
             currentGmNotes = await tableDal.GetGmNotesAsync(TableId, selectedCharacterId);
@@ -424,7 +422,7 @@
         character.VisibleToPlayers = !character.VisibleToPlayers;
 
         // The owner save publishes the update; on failure it shows the error, and the flag is reverted
-        if (await SaveCharacterAsync(character.VisibleToPlayers ? "Revealed to players" : "Hidden from players") == null && character != null)
+        if (await SaveCharacterAsync(character, character.VisibleToPlayers ? "Revealed to players" : "Hidden from players") == null && character != null)
             character.VisibleToPlayers = wasVisible;
 
         StateHasChanged();
@@ -687,30 +685,33 @@
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private string? saveError;
 
+    /// <summary>Marks this modal's own update messages, so it doesn't refetch on its own saves.</summary>
+    private readonly string _sourceId = "gm-modal:" + Guid.NewGuid().ToString("N");
+
     /// <summary>
-    /// The one place the GM's open character is saved. The data portal returns a new instance (it
-    /// clones on save), which replaces character and flows down to the tabs. One save at a time;
-    /// a failed save shows the error and leaves character (with its unsaved changes) as it was.
+    /// The one place the GM's open character is saved. Saves the instance that was changed; the
+    /// data portal returns a new instance (it clones on save), which becomes `character` and flows
+    /// down to the tabs. One save at a time; a failed save shows the error and keeps the unsaved copy.
     /// </summary>
-    Task<CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync() => SaveCharacterAsync("Character updated");
+    Task<CharacterEdit?> Threa.Services.ICharacterOwner.SaveCharacterAsync(CharacterEdit changed) =>
+        SaveCharacterAsync(changed, "Character updated");
 
     /// <summary>Saves (as above) and publishes <paramref name="description"/> for real-time sync.</summary>
-    private async Task<CharacterEdit?> SaveCharacterAsync(string description)
+    private async Task<CharacterEdit?> SaveCharacterAsync(CharacterEdit changed, string description)
     {
-        if (character == null) return null;
         await _saveGate.WaitAsync();
         try
         {
-            character = await character.SaveAsync();
+            character = await changed.SaveAsync();
             saveError = null;
 
-            // Publish update for real-time sync
             await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {
                 CharacterId = character.Id,
                 UpdateType = CharacterUpdateType.General,
                 CampaignId = TableId.ToString(),
-                Description = description
+                Description = description,
+                SourceId = _sourceId
             });
 
             StateHasChanged();
@@ -718,7 +719,7 @@
         }
         catch (Exception ex)
         {
-            saveError = $"Couldn't save {character.Name}: {Threa.Services.UserErrors.Describe(ex)}";
+            saveError = $"Couldn't save {changed.Name}: {Threa.Services.UserErrors.Describe(ex)}";
             StateHasChanged();
             return null;
         }
@@ -728,8 +729,54 @@
         }
     }
 
+    /// <summary>
+    /// Runs a command that changes the stored character, then reloads the modal's copy, inside the
+    /// save gate so a save already in flight can't write old values back over the change.
+    /// </summary>
+    async Task<bool> Threa.Services.ICharacterOwner.ChangeAndReloadAsync(Func<Task> change)
+    {
+        if (character == null) return false;
+        await _saveGate.WaitAsync();
+        try
+        {
+            await change();
+            await ReloadCharacterCoreAsync();
+            saveError = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            saveError = $"Couldn't save {character?.Name}: {Threa.Services.UserErrors.Describe(ex)}";
+            return false;
+        }
+        finally
+        {
+            _saveGate.Release();
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Replaces the modal's character with the stored one, with its equipment and chip bonuses.</summary>
+    private async Task ReloadCharacterCoreAsync()
+    {
+        character = await characterPortal.FetchAsync(selectedCharacterId);
+        await LoadItemBonusesAsync();
+    }
+
+    /// <summary>Equipped items and chips, for item bonuses and chip skills (not part of the fetch).</summary>
+    private async Task LoadItemBonusesAsync()
+    {
+        if (character == null) return;
+        var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
+        character.SetEquippedItems(equippedItems);
+        skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
+        var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
+        character.SetChipItems(allItems);
+    }
+
     /// <summary>Saves the character (CombatContent's OnCharacterChanged and the modal's own changes).</summary>
-    private Task SaveCharacterAsync() => ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync();
+    private Task SaveCharacterAsync() =>
+        character == null ? Task.CompletedTask : SaveCharacterAsync(character, "Character updated");
 
     // ================================
     // Targeting Event Handlers

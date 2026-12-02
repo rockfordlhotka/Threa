@@ -542,14 +542,8 @@
         checkResult = resolver.ResolveCheck(request);
         hasRolled = true;
 
-        // Save character state
+        // Save character state (through the owner, which refreshes the display)
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-
-        // Notify parent to refresh character display (AP, FAT changes)
-        if (OnCharacterChanged.HasDelegate)
-        {
-            await OnCharacterChanged.InvokeAsync();
-        }
     }
 
     private async Task StartConcentration()

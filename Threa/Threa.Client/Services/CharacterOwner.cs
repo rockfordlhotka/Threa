@@ -4,19 +4,25 @@ namespace Threa.Services;
 
 /// <summary>
 /// The page that owns a character on screen (Play for the player, the GM's character modal) and
-/// is the only one that saves it. Components below it change the owner's character and ask the
-/// owner to save; the owner replaces its copy with the saved one (the data portal returns a new
-/// instance) and passes it down again. Cascaded as a value, so the combat modes reach it through
-/// any number of layers.
+/// is the only one that saves it. Components below it change the character and ask the owner to
+/// save; the owner keeps the saved copy (the data portal returns a new instance) and passes it
+/// down again. Cascaded as a value, so the combat modes reach it through any number of layers.
 /// </summary>
 public interface ICharacterOwner
 {
     /// <summary>
-    /// Saves the owner's character, one save at a time, and replaces the owner's copy with the
-    /// saved one, which it returns. On failure the owner shows the error and returns null; its
-    /// copy keeps the unsaved changes.
+    /// Saves <paramref name="changed"/>, the instance a component changed, one save at a time, and
+    /// makes the saved copy the owner's character; it's also returned. On failure the owner shows
+    /// the error and returns null.
     /// </summary>
-    Task<CharacterEdit?> SaveCharacterAsync();
+    Task<CharacterEdit?> SaveCharacterAsync(CharacterEdit changed);
+
+    /// <summary>
+    /// Runs <paramref name="change"/> (a command that changes the stored character on its own) and
+    /// reloads the owner's character, inside the owner's save gate so an in-flight save can't
+    /// write the old values back over it. Returns false, with the error shown, on failure.
+    /// </summary>
+    Task<bool> ChangeAndReloadAsync(Func<Task> change);
 }
 
 public static class CharacterSaving
@@ -28,8 +34,9 @@ public static class CharacterSaving
     /// </summary>
     public static async Task<CharacterEdit?> SaveAsync(ICharacterOwner? owner, CharacterEdit? character)
     {
+        if (character == null) return null;
         if (owner != null)
-            return await owner.SaveCharacterAsync() ?? character;
-        return character == null ? null : await character.SaveAsync();
+            return await owner.SaveCharacterAsync(character) ?? character;
+        return await character.SaveAsync();
     }
 }
