@@ -7,7 +7,7 @@ namespace GameMechanics.Combat
   /// </summary>
   public class DefenseResolver
   {
-    private const int ShieldBlockTV = 8;
+    private const int ShieldBlockTV = GameRules.StandardTV;
 
     private readonly IDiceRoller _diceRoller;
 

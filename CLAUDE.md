@@ -56,6 +56,8 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 - **Health Pools**: `Fatigue = END + WIL - 5`, `Vitality = (STR × 2) - 5`
 - **Action Points**: Max AP = total skill levels / 20 (minimum 1). Max limits **recovery** only; a character can hold more AP than Max
 - **Eight Attributes**: STR (Physicality), DEX (Dodge), END (Drive), INT (Reasoning), ITT (Awareness), WIL (Focus), PHY (Influence), SOC (Bearing)
+- **Fixed numbers live in `GameMechanics/GameRules.cs`**: a round is 3 s, a turn 10 minutes (600 s), the standard TV 8, a critical SV 8. Use the constant, not a literal
+- **Armor always absorbs**; the armor skill check's RV only shifts the amount (GAME_RULES "Defense Sequence")
 
 ### Combat Flow (live)
 

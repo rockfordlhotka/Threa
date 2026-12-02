@@ -23,6 +23,11 @@ namespace GameMechanics.Combat
     public int Divisor { get; init; } = 1;
 
     /// <summary>
+    /// Sides of one more die of a different size added to the roll (SV 6: 1d6+1d8), or 0.
+    /// </summary>
+    public int ExtraDieSides { get; init; }
+
+    /// <summary>
     /// Whether this roll escalates to the next damage class.
     /// </summary>
     public bool ClassEscalation { get; init; }
@@ -35,6 +40,8 @@ namespace GameMechanics.Combat
       get
       {
         var dice = $"{Count}d{Sides}";
+        if (ExtraDieSides > 0)
+          dice += $"+1d{ExtraDieSides}";
         if (Divisor > 1)
           dice += $"/{Divisor}";
         if (ClassEscalation)
@@ -112,7 +119,7 @@ namespace GameMechanics.Combat
         3 => new DiceSpec { Count = 1, Sides = 8 },               // 1d8
         4 => new DiceSpec { Count = 1, Sides = 10 },              // 1d10
         5 => new DiceSpec { Count = 1, Sides = 12 },              // 1d12
-        6 => new DiceSpec { Count = 2, Sides = 7 },               // 1d6+1d8 approximated as 2d7 (avg 7)
+        6 => new DiceSpec { Count = 1, Sides = 6, ExtraDieSides = 8 }, // 1d6+1d8
         7 => new DiceSpec { Count = 2, Sides = 8 },               // 2d8
         8 => new DiceSpec { Count = 2, Sides = 10 },              // 2d10
         9 => new DiceSpec { Count = 2, Sides = 12 },              // 2d12
@@ -153,14 +160,11 @@ namespace GameMechanics.Combat
       // Roll the dice
       int rawRoll = 0;
 
-      // Special handling for SV 6 (1d6 + 1d8)
-      if (sv == 6)
-      {
-        rawRoll = diceRoller.Roll(1, 6) + diceRoller.Roll(1, 8);
-      }
-      else if (diceSpec.Count > 0 && diceSpec.Sides > 0)
+      if (diceSpec.Count > 0 && diceSpec.Sides > 0)
       {
         rawRoll = diceRoller.Roll(diceSpec.Count, diceSpec.Sides);
+        if (diceSpec.ExtraDieSides > 0)
+          rawRoll += diceRoller.Roll(1, diceSpec.ExtraDieSides);
       }
 
       // Apply divisor (minimum 1 damage)

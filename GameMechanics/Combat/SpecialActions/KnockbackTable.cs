@@ -47,7 +47,7 @@ namespace GameMechanics.Combat.SpecialActions
     /// Gets the critical threshold for knockback.
     /// Critical knockback may knock target prone.
     /// </summary>
-    public const int CriticalThreshold = 8;
+    public const int CriticalThreshold = GameRules.CriticalSuccessValue;
 
     /// <summary>
     /// Checks if a knockback result is critical.

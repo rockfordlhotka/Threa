@@ -10,7 +10,7 @@ namespace GameMechanics.Combat
   /// </summary>
   public class DamageResolver
   {
-    private const int ArmorSkillTV = 8;
+    private const int ArmorSkillTV = GameRules.StandardTV;
 
     private readonly IDiceRoller _diceRoller;
 

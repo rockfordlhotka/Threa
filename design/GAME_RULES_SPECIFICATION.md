@@ -166,6 +166,16 @@ While all action resolution uses skills rather than raw attributes, attributes s
     - **VIT = 2**: Fatigue recovery slows to 1 point per hour and requires a Focus skill check (AS + 4dF+) against TV 12 to attempt any action
     - **VIT = 1**: Fatigue recovery halts entirely and the character cannot perform actions
     - **VIT = 0**: The character dies immediately
+- **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
+  (applied to the attribute, so to every AS built on it). Two graded scales that add up:
+
+  | Current FAT | Attribute | | Current VIT | Attribute |
+  |---|---|---|---|---|
+  | 0 or less | counts as 0 | | below 4 | -6 |
+  | 1 | -4 | | 4-5 | -4 |
+  | 2-3 | -2 | | 6+ | none |
+  | 4-5 | -1 | | | |
+  | 6+ | none | | | |
 
 #### Death and Resurrection (Future)
 
@@ -511,8 +521,10 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in the following order:
 
 2. **Armor Defense** (if location is armored):
    - Does NOT cost FAT
-   - Armor skill check: **Armor Skill AS + 4dF+** vs **TV 8**
-   - On success, armor absorbs SV based on its absorption rating for the damage type
+   - Armor **always absorbs** SV based on its absorption rating for the damage type
+   - Armor skill check: **Armor Skill AS + 4dF+** vs **TV 8**; its result value (RV) shifts the
+     amount absorbed: RV ≤ -9: -3; -8 to -5: -2; -4 to -3: -1; -2 to 1: 0; 2-3: +1; 4-7: +2;
+     8-11: +3; 12+: +4
    - Armor durability reduced by absorbed SV
    - Multiple armor pieces layer: outer garments absorb before inner
    - Only armor covering the hit location applies

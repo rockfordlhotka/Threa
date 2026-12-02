@@ -233,7 +233,7 @@ namespace GameMechanics.Combat.SpecialActions
         AV = av,
         TV = tv,
         SV = sv,
-        IsCritical = finalSV >= 8,
+        IsCritical = finalSV >= GameRules.CriticalSuccessValue,
         HitLocation = hitLocation,
         HitIntendedLocation = hitIntendedLocation,
         PhysicalityBonus = physBonus,

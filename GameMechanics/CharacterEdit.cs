@@ -947,7 +947,7 @@ namespace GameMechanics
     public void EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null)
     {
       // Advance game time by 1 round (3 seconds)
-      CurrentGameTimeSeconds += 3;
+      CurrentGameTimeSeconds += GameRules.SecondsPerRound;
 
       // Process effects FIRST - this allows wounds/DoTs to add damage to pending pools
       Effects.EndOfRound(CurrentGameTimeSeconds);
@@ -972,7 +972,7 @@ namespace GameMechanics
       long totalSecondsPassed = skipUnit switch
       {
         GameMechanics.Time.TimeEventType.EndOfMinute => count * 60L,           // 1 min = 60 seconds
-        GameMechanics.Time.TimeEventType.EndOfTurn => count * 600L,            // 10 min = 600 seconds
+        GameMechanics.Time.TimeEventType.EndOfTurn => count * (long)GameRules.SecondsPerTurn, // 10 min
         GameMechanics.Time.TimeEventType.EndOfHour => count * 3600L,           // 1 hour = 3600 seconds
         GameMechanics.Time.TimeEventType.EndOfDay => count * 86400L,           // 1 day = 86400 seconds
         GameMechanics.Time.TimeEventType.EndOfWeek => count * 604800L,         // 1 week = 604800 seconds
@@ -1022,7 +1022,7 @@ namespace GameMechanics
 
       // Process pending pools and AP recovery multiple times to simulate gradual healing
       // Cap at 100 iterations to avoid performance issues
-      int totalRoundsPassed = (int)(totalSecondsPassed / 3);  // Each round = 3 seconds
+      int totalRoundsPassed = (int)(totalSecondsPassed / GameRules.SecondsPerRound);
       int iterations = Math.Min(totalRoundsPassed, 100);
       for (int i = 0; i < iterations; i++)
       {
@@ -1047,7 +1047,7 @@ namespace GameMechanics
       return skipUnit switch
       {
         GameMechanics.Time.TimeEventType.EndOfMinute => 1,
-        GameMechanics.Time.TimeEventType.EndOfTurn => 10,
+        GameMechanics.Time.TimeEventType.EndOfTurn => GameRules.SecondsPerTurn / 60.0,
         GameMechanics.Time.TimeEventType.EndOfHour => 60,
         GameMechanics.Time.TimeEventType.EndOfDay => 60 * 24,
         GameMechanics.Time.TimeEventType.EndOfWeek => 60 * 24 * 7,

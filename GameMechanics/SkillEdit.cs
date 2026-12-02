@@ -432,9 +432,11 @@ namespace GameMechanics
         result -= 2;
       else if (character.Fatigue.Value < 6)
         result -= 1;
+      // Low pools lower the attribute (GAME_RULES "Low-pool attribute penalties"): two graded
+      // scales, one for FAT and one for VIT, that add up
       if (character.Vitality.Value < 4)
         result -= 6;
-      else if (character.Fatigue.Value < 6)
+      else if (character.Vitality.Value < 6)
         result -= 4;
       return result;
     }

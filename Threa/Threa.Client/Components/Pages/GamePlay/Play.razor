@@ -1580,7 +1580,7 @@ private async Task LoadTableCharactersAsync()
         var (skipUnit, skipCount) = seconds switch
         {
             60 => (GameMechanics.Time.TimeEventType.EndOfMinute, 1),
-            600 => (GameMechanics.Time.TimeEventType.EndOfTurn, 1),
+            GameMechanics.GameRules.SecondsPerTurn => (GameMechanics.Time.TimeEventType.EndOfTurn, 1),
             3600 => (GameMechanics.Time.TimeEventType.EndOfHour, 1),
             86400 => (GameMechanics.Time.TimeEventType.EndOfDay, 1),
             604800 => (GameMechanics.Time.TimeEventType.EndOfWeek, 1),

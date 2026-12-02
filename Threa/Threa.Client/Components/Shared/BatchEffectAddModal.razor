@@ -75,7 +75,7 @@
             <select class="form-select" @bind="durationType">
                 <option value="Permanent">Permanent</option>
                 <option value="Rounds">Rounds</option>
-                <option value="Turns">Turns (60 rounds)</option>
+                <option value="Turns">Turns (10 minutes)</option>
                 <option value="Minutes">Minutes</option>
                 <option value="Hours">Hours</option>
                 <option value="Days">Days</option>
@@ -309,9 +309,9 @@
 
         return durationType switch
         {
-            "Rounds" => durationValue * 3L,
-            "Turns" => durationValue * 600L, // 10 minutes = 600 seconds
-            "Minutes" => durationValue * 60L,
+            "Rounds" => durationValue * (long)GameMechanics.GameRules.SecondsPerRound,
+            "Turns" => durationValue * (long)GameMechanics.GameRules.SecondsPerTurn, // 10 minutes
+            "Minutes" => durationValue * (long)GameMechanics.GameRules.SecondsPerMinute,
             "Hours" => durationValue * 3600L,
             "Days" => durationValue * 86400L,
             _ => null
@@ -452,7 +452,7 @@
             var durationTypeEnum = durationType switch
             {
                 "Rounds" => DurationType.Rounds,
-                "Turns" => DurationType.Rounds, // Turns are just 60 rounds
+                "Turns" => DurationType.Minutes, // A turn is 10 minutes
                 "Minutes" => DurationType.Minutes,
                 "Hours" => DurationType.Hours,
                 "Days" => DurationType.Days,
@@ -460,7 +460,7 @@
                 _ => DurationType.Rounds
             };
 
-            var durationVal = durationType == "Turns" ? durationValue * 60 : durationValue;
+            var durationVal = durationType == "Turns" ? durationValue * (GameMechanics.GameRules.SecondsPerTurn / GameMechanics.GameRules.SecondsPerMinute) : durationValue;
 
             var templateDto = new EffectTemplateDto
             {

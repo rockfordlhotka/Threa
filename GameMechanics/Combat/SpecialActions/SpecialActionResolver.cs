@@ -9,8 +9,8 @@ namespace GameMechanics.Combat.SpecialActions
   /// </summary>
   public class SpecialActionResolver
   {
-    private const int PhysicalityTV = 8;
-    private const int DisarmCriticalThreshold = 8;
+    private const int PhysicalityTV = GameRules.StandardTV;
+    private const int DisarmCriticalThreshold = GameRules.CriticalSuccessValue;
     private const int StunCriticalThreshold = 10;
 
     private readonly IDiceRoller _diceRoller;
