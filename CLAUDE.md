@@ -8,39 +8,57 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 
 | Layer | Project | Purpose |
 |-------|---------|---------|
-| Domain/Business | `GameMechanics` | Game rules, CSLA business objects, resolvers |
-| Data Access | `Threa.Dal` | Interface-only; defines `I*Dal` contracts |
-| Data Implementation | `Threa.Dal.MockDb`, `Threa.Dal.Sqlite` | Pluggable DAL implementations |
-| Presentation | `Threa.Client` | Blazor UI components, pages (SSR + InteractiveServer) |
-| Server | `Threa` | Blazor Web App host, CSLA data portal |
+| Domain/Business | `GameMechanics` | Game rules, CSLA business objects, resolvers, domain services |
+| Data Access | `Threa.Dal` | Interface-only; defines `I*Dal` contracts and the DTOs |
+| Data Implementation | `Threa.Dal.Sqlite` (folder `Threa.Dal.SqlLite`) | The only DAL implementation: SQLite, mostly JSON documents per row |
+| Presentation | `Threa.Client` | Blazor UI components and pages. Built with the WebAssembly SDK, but every page renders as static SSR or InteractiveServer; there is no remote data portal |
+| Server | `Threa` | Blazor Web App host; the NPC agent MCP endpoint (`Threa/Mcp`) |
 | Messaging | `GameMechanics.Messaging.InMemory` | In-memory pub/sub using Rx.NET |
-| Tests | `GameMechanics.Test` | MSTest unit tests |
+| Admin CLI | `Threa.Admin` | Console admin tool. Its appsettings point at the LIVE database |
+| Tests | `GameMechanics.Test` | MSTest tests, each class on its own SQLite file (no mock DAL) |
+
+`Sql/` holds SQL Server schema sketches for a possible future relational schema; nothing uses them.
 
 ### Key Design Patterns
 
-- **CSLA.NET Business Objects**: All domain entities extend `BusinessBase<T>` or `BusinessListBase<T,C>`. Use CSLA's `[Create]`, `[Fetch]`, `[Insert]`, `[Update]`, `[Delete]` attributes for data operations
+- **CSLA.NET Business Objects**: Domain entities extend `BusinessBase<T>`, `BusinessListBase<T,C>`, `ReadOnlyBase`/`ReadOnlyListBase` or `CommandBase`, with `[Create]`, `[Fetch]`, `[Insert]`, `[Update]`, `[Delete]`, `[Execute]` and the child equivalents
 - **Repository Pattern**: DAL interfaces in `Threa.Dal`, implementations inject via DI
-- **Resolver Pattern**: Combat, actions, spells use dedicated resolver classes (e.g., `AttackResolver`, `DefenseResolver`, `ActionResolver`) that accept `IDiceRoller` for testability
+- **Domain services**: newer rules code lives in services that load and save BOs through `IDataPortal` (e.g. `CombatService`, `TableTimeService`, `RoundPhaseService`, `NpcAgentActions`); pure rule calculations are static, testable resolvers taking an `IDiceRoller`
 - **Deterministic Testing**: Use `DeterministicDiceRoller` for predictable test outcomes
+
+### Saving characters (the save model)
+
+- CSLA's default **clone on save** is in effect: `SaveAsync`/`UpdateAsync` return a NEW instance. Always keep the returned object (`character = await character.SaveAsync()`); the old one is stale.
+- **One owner saves.** The Play page and the GM's character modal own their character and implement `ICharacterOwner` (`Threa.Client/Services/CharacterOwner.cs`), cascaded to their tabs. Components change the character and save through `CharacterSaving.SaveAsync(Owner, Character)` (or the owner's `OnCharacterChanged`), never by saving it themselves.
+- **Small edits are commands** (a unit of work on the stored record), not whole-graph saves: e.g. `CharacterNarrativeUpdater`. Run them through `Owner.ChangeAndReloadAsync(...)` so they don't race the owner's saves.
+- State a BO keeps in plain fields must survive the clone: carry it in `OnGetState`/`OnSetState` (see `CharacterEdit`, `AttributeEditList`).
 
 ## Core Game Mechanics
 
 **Always reference** `design/` for authoritative rules:
 
-- **Dice System**: 4dF+ (exploding Fudge dice) - see `Dice.cs`, `IDiceRoller.cs`
+- **Dice System**: 4dF+ (exploding Fudge dice) - see `IDiceRoller.cs` (`RandomDiceRoller`; the static `Dice` class is older and not thread-safe)
 - **Ability Score**: `AS = Attribute + Skill Level - 5 + Modifiers`
 - **Action Resolution**: `AS + 4dF+` vs Target Value (TV); Success Value (SV) = Roll - TV
-- **Health Pools**: `Fatigue = (END × 2) - 5`, `Vitality = (STR × 2) - 5`
-- **Seven Attributes**: STR (Physicality), DEX (Dodge), END (Drive), INT (Reasoning), ITT (Awareness), WIL (Focus), PHY (Bearing)
+- **Health Pools**: `Fatigue = END + WIL - 5`, `Vitality = (STR × 2) - 5`
+- **Action Points**: Max AP = total skill levels / 20 (minimum 1). Max limits **recovery** only; a character can hold more AP than Max
+- **Eight Attributes**: STR (Physicality), DEX (Dodge), END (Drive), INT (Reasoning), ITT (Awareness), WIL (Focus), PHY (Influence), SOC (Bearing)
 
-### Combat Flow
+### Combat Flow (live)
 
-Attack/defense resolution follows this chain:
-1. `AttackResolver.Resolve(AttackRequest)` → `AttackResult`
-2. `DefenseResolver.Resolve(DefenseRequest)` → `DefenseResult`
-3. `DamageResolver.Resolve(DamageRequest)` → `DamageResolutionResult`
+Targeted exchanges (Play, GM table, NPC agents):
+1. `AttackOptions` / `DefenseOptions` build `TargetingAttackerData` / `TargetingDefenderData`
+2. `TargetingInteractionManager` runs the exchange (one lock per exchange; resolves exactly once)
+3. `TargetingResolver` (melee, ranged, medical) resolves it; `MultiDamageResolver` applies shields/armor and `DamageTables` gives the damage dice
+4. `CombatService` pays and refunds costs and applies the hit to the character
 
-Look up damage using `CombatResultTables.GetDamage(sv)`.
+The non-targeted modes in `Threa.Client/Components/Pages/GamePlay` (`AttackMode`, `RangedAttackMode` via `FirearmAttackResolver`, `MedicalMode` via `MedicalResolver`, `DefendMode`, ...) still carry some of their own rule code; consolidating it is planned.
+
+### What is wired up and what isn't
+
+Not called by the app (only by tests), so check before building on them:
+- **Magic** (`GameMechanics/Magic`: `SpellCastingService`, `ManaManager`, spell resolvers and effects) and the **`EffectManager`** effect model: in progress. `EffectManager` writes the `CharacterEffects` table, which the app doesn't read; live effects are `EffectRecord`s on the character (`CharacterEdit.Effects`). New spell or ammo effects should apply through `EffectRecord`.
+- Older resolvers: `AttackResolver`, `DefenseResolver`, `RangedAttackResolver`, `SpecialActionResolver`, `ActionResolver`/`SprintResolver`, `CooldownTracker`. `DefenseResolver` holds the concentration rules the live combat path still lacks.
 
 ## Design Documentation
 
@@ -50,9 +68,9 @@ Core design documents in `design/`:
 |----------|-------------|
 | `GAME_RULES_SPECIFICATION.md` | **Primary reference** - Complete game mechanics |
 | `ACTIONS.md` | Universal action framework and resolution flow |
-| `COMBAT_SYSTEM.md` | Combat resolution, initiative, defense options, damage classes |
+| `COMBAT_SYSTEM.md` | Combat resolution, defense options, damage classes |
 | `ACTION_POINTS.md` | AP calculation, costs, recovery, Fatigue interaction |
-| `TIME_SYSTEM.md` | Rounds, initiative, cooldowns, long-term events |
+| `TIME_SYSTEM.md` | Rounds, the round timeline, cooldowns, long-term events |
 | `EFFECTS_SYSTEM.md` | Wounds, conditions, buffs, debuffs, spell effects |
 | `EQUIPMENT_SYSTEM.md` | Equipment slots, item bonuses, stacking rules |
 | `ITEM_EFFECTS_SYSTEM.md` | Item-triggered effects, curses, toggleable equipment |
@@ -74,11 +92,14 @@ dotnet test GameMechanics.Test/GameMechanics.Test.csproj
 # Run specific test class
 dotnet test --filter "FullyQualifiedName~CombatTests"
 
-# Run the web application
+# Run the web application (against a COPY of the database, see below)
 cd Threa/Threa
 dotnet run
-# Available at https://localhost:7133 or http://localhost:5181
 ```
+
+### Live data
+
+`Threa/Threa/appsettings.json` and `Threa.Admin/appsettings.json` point at the live database. Never run the web app or `Threa.Admin` against it for testing: copy it (`sqlite3 -readonly <live> ".backup <copy>"`) and run with `ConnectionStrings__Sqlite=<copy>` (a bare path, not `Data Source=...`). The deployed site is public.
 
 ## CSLA Business Object Conventions
 
@@ -105,6 +126,7 @@ private async Task FetchAsync(int id, [Inject] ICharacterDal dal, ...) { ... }
 
 - **Nullable enabled** project-wide
 - **DTOs** in `Threa.Dal.Dto` are simple POCOs; business objects in `GameMechanics` contain rules
+- **Pages show errors through `UserErrors`** (`UserErrors.Describe(ex)`, `UserErrors.For(vm)`), never `ex.ToString()` or raw database messages
 - **Test naming**: `MethodName_Scenario_ExpectedResult`
 - **Use `[DataRow]`** for parameterized tests on result tables
 - **Inject `IDiceRoller`** in any class needing randomness for testability
@@ -114,12 +136,13 @@ private async Task FetchAsync(int id, [Inject] ICharacterDal dal, ...) { ... }
 | Purpose | Location |
 |---------|----------|
 | Game rules specification | `design/GAME_RULES_SPECIFICATION.md` |
-| Action system | `design/ACTIONS.md`, `GameMechanics/Actions/ActionResolver.cs` |
-| Combat system | `design/COMBAT_SYSTEM.md`, `GameMechanics/Combat/` |
+| Combat (live path) | `GameMechanics/Combat/CombatService.cs`, `AttackOptions.cs`, `DefenseOptions.cs`, `GameMechanics/Messaging/TargetingResolver.cs`, `TargetingInteractionManager.cs` |
+| Round timeline and clock | `GameMechanics/Time/RoundPhases.cs`, `RoundPhaseService.cs`, `TableTimeService.cs` |
 | Character business object | `GameMechanics/CharacterEdit.cs` |
+| Character owner / saving | `Threa/Threa.Client/Services/CharacterOwner.cs` |
 | DAL interfaces | `Threa.Dal/ICharacterDal.cs` |
 | DTOs | `Threa.Dal/Dto/` |
-| Test patterns | `GameMechanics.Test/CombatTests.cs` |
+| Test patterns | `GameMechanics.Test/TargetingExchangeTests.cs`, `NpcAgentActionTests.cs` |
 
 ## Key Dependencies
 
@@ -152,4 +175,4 @@ Update the corresponding `design/*.md` document first, then implement matching c
 - **Validate all user input** in business objects using CSLA validation rules
 - **Use parameterized queries** in DAL implementations
 - **Nullable reference types** enabled project-wide - handle null cases explicitly
-- **CSLA authorization** rules should be applied to sensitive business operations
+- **CSLA authorization** rules should be applied to sensitive business operations (not yet done: authorization is page-level today)
