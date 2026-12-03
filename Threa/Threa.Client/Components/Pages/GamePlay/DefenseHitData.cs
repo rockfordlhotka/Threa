@@ -37,4 +37,10 @@ public class DefenseHitData
     /// If null, hit location will be determined randomly.
     /// </summary>
     public HitLocation? CalledShotLocation { get; set; }
+
+    /// <summary>
+    /// The attacker's AV when a concentrating defender used passive defense: damage resolution
+    /// makes the concentration check against it, with the damage dealt as a penalty.
+    /// </summary>
+    public int? ConcentrationCheckAV { get; set; }
 }

@@ -1866,6 +1866,16 @@ else
 
         // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too
         var outcome = await CombatService.ApplyHitAsync(targetedNpc, currentNpcTargetingInteraction);
+        if (outcome.ConcentrationNote != null)
+        {
+            AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
+            // A miss can still have broken (or tested) concentration
+            if (!outcome.Applied)
+            {
+                targetedNpc = await targetedNpc.SaveAsync();
+                StateHasChanged();
+            }
+        }
         if (outcome.Applied)
         {
             targetedNpc = await targetedNpc.SaveAsync();

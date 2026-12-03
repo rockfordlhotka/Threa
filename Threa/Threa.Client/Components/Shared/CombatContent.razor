@@ -408,6 +408,7 @@
                           InitialShieldBlockSuccess="pendingShieldBlockSuccess"
                           InitialShieldBlockRV="pendingShieldBlockRV"
                           InitialCalledShotLocation="pendingCalledShotLocation"
+                          ConcentrationCheckAV="pendingConcentrationCheckAV"
                           EquippedItems="equippedItems"
                           ShieldSkillAS="shieldSkillAS"
                           ArmorSkillAS="armorSkillAS"
@@ -615,6 +616,7 @@
     private bool? pendingShieldBlockSuccess;
     private int? pendingShieldBlockRV;
     private HitLocation? pendingCalledShotLocation;
+    private int? pendingConcentrationCheckAV;
 
     // Targeting state
     private TargetingActionType pendingTargetingActionType;
@@ -1086,6 +1088,7 @@
         pendingShieldBlockSuccess = hitData.ShieldBlockSuccess;
         pendingShieldBlockRV = hitData.ShieldBlockRV;
         pendingCalledShotLocation = hitData.CalledShotLocation;
+        pendingConcentrationCheckAV = hitData.ConcentrationCheckAV;
         combatMode = CombatMode.TakeDamage;
         StateHasChanged();
     }
@@ -1384,6 +1387,7 @@
         pendingShieldBlockSuccess = null;
         pendingShieldBlockRV = null;
         pendingCalledShotLocation = null;
+        pendingConcentrationCheckAV = null;
     }
 
 

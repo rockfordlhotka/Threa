@@ -373,6 +373,8 @@
 [Parameter] public bool? InitialShieldBlockSuccess { get; set; }
 [Parameter] public int? InitialShieldBlockRV { get; set; }
 [Parameter] public HitLocation? InitialCalledShotLocation { get; set; }
+/// <summary>The attacker's AV, when a concentrating defender used passive defense (the check is made here, with the damage as a penalty).</summary>
+[Parameter] public int? ConcentrationCheckAV { get; set; }
 [Parameter] public List<CharacterItem>? EquippedItems { get; set; }
 [Parameter] public int ShieldSkillAS { get; set; }
 [Parameter] public int ArmorSkillAS { get; set; }
@@ -548,11 +550,18 @@
         await CombatService.ApplyDamageAsync(Character, result.FatigueDamage, result.VitalityDamage,
             result.WoundCount, result.HitLocation, result.AbsorptionSteps, EquippedItems);
 
+        // Concentration: a passive defense's check against the attacker's AV, at -1 per 2 damage,
+        // then incapacitation (as a targeted hit applies them)
+        string? concentration = ConcentrationCheckAV is int av
+            ? CombatService.CheckConcentrationUnderAttack(Character, activeDefense: false, av, result.FatigueDamage + result.VitalityDamage)
+            : null;
+        concentration = GameMechanics.Combat.CombatService.BreakConcentrationIfIncapacitated(Character) ?? concentration;
+
         // Save character
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         // Build completion message
-        var message = BuildCompletionMessage();
+        var message = BuildCompletionMessage() + (concentration != null ? $". {concentration}" : "");
         await OnDamageComplete.InvokeAsync(message);
     }
 

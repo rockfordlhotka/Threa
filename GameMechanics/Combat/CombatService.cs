@@ -41,6 +41,12 @@ public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPen
 /// </summary>
 public sealed class HitOutcome
 {
+    /// <summary>
+    /// What the exchange did to the defender's concentration, or null when they weren't
+    /// concentrating (<see cref="CombatService.CheckConcentrationUnderAttack"/>).
+    /// </summary>
+    public string? ConcentrationNote { get; init; }
+
     public bool Applied { get; init; }
     public int FatigueDamage { get; init; }
     public int VitalityDamage { get; init; }
@@ -56,6 +62,9 @@ public sealed class HitOutcome
 /// </summary>
 public sealed class AttackerOutcome
 {
+    /// <summary>The concentration the attack ended, or null.</summary>
+    public string? ConcentrationNote { get; init; }
+
     public string? PhysicalityPenaltyDescription { get; init; }
 }
 
@@ -447,8 +456,16 @@ public class CombatService
     public async Task<HitOutcome> ApplyHitAsync(CharacterEdit defender, TargetingInteraction interaction)
     {
         var resolution = interaction.Resolution;
-        if (resolution is null || !resolution.IsHit)
+        if (resolution is null)
             return new HitOutcome();
+
+        // Concentration (CONCENTRATION_SYSTEM.md "Concentration Checks"): hit or miss, an active
+        // defense breaks it and a passive defense checks it against the attacker's AV
+        bool activeDefense = interaction.DefenderData is { DefenseType: not DefenseType.Passive };
+        string? concentration = CheckConcentrationUnderAttack(defender, activeDefense,
+            resolution.AttackerAV, resolution.IsHit ? resolution.FATDamage + resolution.VITDamage : 0);
+        if (!resolution.IsHit)
+            return new HitOutcome { ConcentrationNote = concentration };
 
         // A ranged attack's rounds each wound at their own location (a burst can hit several)
         var wounds = resolution.Shots.Count > 0
@@ -479,8 +496,11 @@ public class CombatService
             warning = $"Could not apply weapon on-hit effects: {ex.Message}";
         }
 
+        concentration = BreakConcentrationIfIncapacitated(defender) ?? concentration;
+
         return new HitOutcome
         {
+            ConcentrationNote = concentration,
             Applied = true,
             FatigueDamage = resolution.FATDamage,
             VitalityDamage = resolution.VITDamage,
@@ -645,15 +665,67 @@ public class CombatService
     /// </summary>
     public AttackerOutcome ApplyAttackerAftermath(CharacterEdit attacker, TargetingInteraction interaction)
     {
+        // An attack is an action: it ends the attacker's concentration (CONCENTRATION_SYSTEM.md
+        // "Voluntary Breaking"), when it resolves, so a cancelled attack doesn't
+        string? concentration = null;
+        if (interaction.Resolution != null && ConcentrationBehavior.IsConcentrating(attacker))
+        {
+            ConcentrationBehavior.BreakConcentration(attacker, "Took an action - concentration broken");
+            concentration = $"{attacker.Name}'s concentration broke: attacking is an action.";
+        }
+
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)
-            return new AttackerOutcome();
+            return new AttackerOutcome { ConcentrationNote = concentration };
 
         bool applied = ApplyPhysicalityPenalty(
             attacker, res.PhysicalityAVPenalty, res.PhysicalityPenaltyRounds, res.PhysicalityDescription);
         return new AttackerOutcome
         {
+            ConcentrationNote = concentration,
             PhysicalityPenaltyDescription = applied ? res.PhysicalityDescription : null
         };
+    }
+
+    /// <summary>
+    /// What an attack does to a concentrating defender (CONCENTRATION_SYSTEM.md "Concentration
+    /// Checks"): an active defense is an action and breaks concentration; a passive defense makes
+    /// a check, Focus AS + 4dF+ vs the attacker's AV, at -1 per 2 points of damage dealt, and a
+    /// failure breaks it. Hit or miss. Returns what happened, or null when the defender wasn't
+    /// concentrating.
+    /// </summary>
+    public string? CheckConcentrationUnderAttack(CharacterEdit defender, bool activeDefense, int attackerAV, int damageDealt)
+        => CheckConcentrationCore(defender, activeDefense, attackerAV, damageDealt);
+
+    /// <summary>
+    /// Breaks the defender's concentration when the pending damage will deplete FAT or VIT
+    /// (incapacitated, CONCENTRATION_SYSTEM.md "Involuntary Breaking"), even after a passive
+    /// check held it. Call after the damage is in the pending pools. Returns what happened, or null.
+    /// </summary>
+    public static string? BreakConcentrationIfIncapacitated(CharacterEdit defender)
+    {
+        if (!ConcentrationBehavior.IsConcentrating(defender) ||
+            (defender.Fatigue.Value > defender.Fatigue.PendingDamage && defender.Vitality.Value > defender.Vitality.PendingDamage))
+            return null;
+        ConcentrationBehavior.BreakConcentration(defender, "Incapacitated - concentration broken");
+        return $"{defender.Name}'s concentration broke: the damage incapacitates them.";
+    }
+
+    private string? CheckConcentrationCore(CharacterEdit defender, bool activeDefense, int attackerAV, int damageDealt)
+    {
+        if (!ConcentrationBehavior.IsConcentrating(defender))
+            return null;
+
+        if (activeDefense)
+        {
+            ConcentrationBehavior.BreakConcentration(defender, "Chose active defense - concentration broken");
+            return $"{defender.Name}'s concentration broke: an active defense is an action.";
+        }
+
+        var check = defender.CheckConcentration(attackerAV, Math.Max(0, damageDealt), _diceRoller);
+        string penalty = check.DamagePenalty < 0 ? $" ({check.DamagePenalty} for damage)" : "";
+        return check.Success
+            ? $"{defender.Name} keeps concentrating: Focus {check.Result}{penalty} vs AV {attackerAV}."
+            : $"{defender.Name}'s concentration broke: Focus {check.Result}{penalty} vs AV {attackerAV}.";
     }
 
     /// <summary>
