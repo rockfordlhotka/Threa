@@ -134,11 +134,11 @@ public class TargetedArmorTests : TestBase
     [TestMethod]
     public void ResolveRangedAttack_ProjectileAgainstArmor_UsesProjectileRating()
     {
-        // Ranged base TV 8, AV 10 -> SV 2, +6 weapon = SV 8 Projectile; armor rates Projectile 1 -> SV 7
+        // Ranged base TV 8, AV 12 -> RV 4 -> SV 2, +6 weapon = SV 8 Projectile; armor rates Projectile 1 -> SV 7
         var attacker = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack,
-            SkillAS = 10,
+            SkillAS = 12,
             WeaponDamageClass = 1,
             DamageType = DamageType.Projectile,
             WeaponSVModifier = 6,

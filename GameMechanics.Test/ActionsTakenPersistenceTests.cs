@@ -125,7 +125,7 @@ public class ActionsTakenPersistenceTests : TestBase
         {
             ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Rifle",
             WeaponDamageClass = 1, DamageType = DamageType.Projectile, Range = RangeCategory.Short,
-            MultipleActionPenalty = penalty
+            MultipleActionPenalty = penalty, CurrentLoadedAmmo = 1
         };
         TargetingAttackerData Medic(int penalty) => new()
         {

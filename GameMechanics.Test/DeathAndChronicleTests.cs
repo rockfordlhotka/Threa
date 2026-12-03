@@ -170,7 +170,7 @@ public class DeathAndChronicleTests : TestBase
         var attacker = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack, SkillAS = 0, WeaponName = "Rifle",
-            WeaponDamageClass = 1, DamageType = DamageType.Projectile, Range = RangeCategory.Extreme
+            WeaponDamageClass = 1, DamageType = DamageType.Projectile, Range = RangeCategory.Extreme, CurrentLoadedAmmo = 1
         };
         var defender = new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 10, IsDefenseless = true };
 

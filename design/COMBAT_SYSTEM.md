@@ -298,8 +298,23 @@ Each ranged weapon has a **Short Range** value. Range categories are derived fro
 3. Apply range AV modifier to weapon skill
 4. Attacker rolls: **(Weapon Skill AS + Range Modifier) + 4dF+** = AV
 5. Defender determines TV (passive defense or active dodge)
-6. SV = AV - TV
-7. If SV ≥ 0, proceed to damage resolution
+6. RV = AV - TV; the shot hits if RV ≥ 0
+7. A hit deals **SV = RV / 2** (rounded down), plus the weapon's base SV modifier and the ammo's damage modifier, then proceeds to damage resolution
+
+Halving the RV is the ranged rule (melee SV is the full AV - TV). Both the targeted exchange and
+the Play page's ranged attack use it (`RangedFire` in `GameMechanics/Combat`). A called shot hits
+the chosen location when RV ≥ 2.
+
+### Fire Modes
+
+| Fire mode | Ammo | TV | Hits |
+|-----------|------|----|------|
+| Single | 1 round | as above | one hit, SV = RV / 2 |
+| Burst | the weapon's burst size (usually 3) | round 1 at TV +1, each later round at +1 more | each round that hits is its own hit: its own RV, SV = RV / 2, hit location, armor absorption and damage |
+| Suppression | the weapon's suppressive rounds (usually 10) | TV +3 | one hit, SV = RV / 2; on the Play page the GM applies that SV to the targets in the area |
+
+All rounds of a burst use the one attack roll (AV). Because each round is at a higher TV, a burst's
+rounds hit in order: once one misses, the rest do too. The rounds are used whether or not they hit.
 
 **Base TV**: Ranged attacks use **passive defense TV** (Dodge AS - 1) unless the defender spends an action to actively dodge.
 

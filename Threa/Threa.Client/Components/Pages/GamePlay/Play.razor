@@ -1303,6 +1303,13 @@ private async Task LoadTableCharactersAsync()
         if (currentTargetingInteraction == null) return;
         if (confirmed)
         {
+            // A ranged attack fires only with the rounds it needs loaded
+            if (!currentTargetingInteraction.AttackerData.HasEnoughAmmo)
+            {
+                errorMessage = $"Not enough ammo loaded for this attack ({currentTargetingInteraction.AttackerData.RoundsNeeded} rounds needed, {currentTargetingInteraction.AttackerData.CurrentLoadedAmmo} loaded).";
+                await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
+                return;
+            }
             // The character may have changed since the attack was set up: refuse what it can't pay
             if (character != null &&
                 !CombatService.CanPayAttackCost(character, currentTargetingInteraction.AttackerData))
@@ -1403,7 +1410,7 @@ private async Task LoadTableCharactersAsync()
                 await SaveCharacterAsync();
 
                 AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                    (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentTargetingInteraction.Resolution?.HitLocation}" : "") +
+                    (outcome.Wounds > 0 ? $" and {currentTargetingInteraction.Resolution?.DescribeWounds()}" : "") +
                     $" from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
                 if (outcome.DurabilityChanges.Count > 0)
                     AddLogEntry($"Armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);

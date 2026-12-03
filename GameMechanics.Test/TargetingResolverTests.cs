@@ -131,7 +131,7 @@ public class TargetingResolverTests : TestBase
   private static TargetingAttackerData RangedAttacker(int weaponSV, int ammoModifier, int damageClass = 1) => new()
   {
     ActionType = TargetingActionType.RangedAttack,
-    SkillAS = 10,
+    SkillAS = 12,
     WeaponSVModifier = weaponSV,
     AmmoDamageModifier = ammoModifier,
     WeaponDamageClass = damageClass,
@@ -150,7 +150,7 @@ public class TargetingResolverTests : TestBase
   [DataRow(0, -1, 1, DisplayName = "Ammo -1: SV 1")]
   public void ResolveRangedAttack_AmmoDamageModifier_AddsToSV(int weaponSV, int ammoModifier, int expectedEffectiveSV)
   {
-    // Base TV 8 (no range), skill 10 + roll 0 = AV 10 -> SV 2
+    // Base TV 8 (no range), skill 12 + roll 0 = AV 12 -> RV 4 -> SV 4 / 2 = 2
     var dice = new DeterministicDiceRoller().Queue4dFPlusResults(0);
 
     var result = TargetingResolver.ResolveRangedAttack(RangedAttacker(weaponSV, ammoModifier), new TargetingDefenderData(), dice);

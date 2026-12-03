@@ -48,6 +48,11 @@ Range uses the **Short Range** value from [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md). 
 
 Modern weapons can have multiple fire modes, selected before attacking.
 
+The implemented fire-mode rules are in [COMBAT_SYSTEM.md "Fire Modes"](COMBAT_SYSTEM.md#fire-modes):
+a hitting round deals SV = RV / 2 plus the weapon's and ammo's SV modifiers; burst puts round 1 at
+TV +1 and each later round at +1 more, each round its own hit; suppression is at TV +3. The sections
+below describe the modes; where they differ from that, COMBAT_SYSTEM.md is what the game does.
+
 ### Single Fire
 
 **Cost**: 1 AP + 1 FAT (or 2 AP)
@@ -58,14 +63,13 @@ Standard attack as per base ranged combat rules. Most accurate mode.
 ### Burst Fire
 
 **Cost**: 1 AP + 1 FAT (or 2 AP)
-**Ammo**: 3 rounds
-**Modifier**: +1 SV on hit, -1 AS
+**Ammo**: the weapon's burst size (usually 3 rounds)
+**Modifier**: round 1 at TV +1, each later round at +1 more
 
-Fires a short burst of 3 rounds. Higher damage potential but less accurate.
+Fires a short burst. Each round that hits deals its own damage (SV = its RV / 2), so a good roll
+lands several hits; each later round is harder to land.
 
-- If attack succeeds: +1 SV bonus (more rounds hit)
-- If attack fails by 1-2: One round may graze (GM discretion, half damage)
-- Cannot be used at Extreme range
+Not implemented: grazes on a near miss, and the Extreme-range limit.
 
 ### Automatic Fire
 
@@ -73,7 +77,8 @@ Fires a short burst of 3 rounds. Higher damage potential but less accurate.
 **Ammo**: 10 rounds
 **Modifier**: +2 SV on hit, -2 AS
 
-Sustained fire for suppression or volume of fire.
+Sustained fire for suppression or volume of fire. (Not implemented as its own mode: the game has
+single, burst and suppression fire.)
 
 - If attack succeeds: +2 SV bonus
 - Area suppression: Can force targets in a small area to seek cover
@@ -85,6 +90,10 @@ Sustained fire for suppression or volume of fire.
 **Cost**: 2 AP + 2 FAT (or 4 AP)
 **Ammo**: 15 rounds
 **Effect**: Zone control, no direct damage
+
+As implemented: one roll at TV +3 using the weapon's suppressive rounds (usually 10); a hit deals
+SV = RV / 2, which the GM applies to the targets in the area (in a targeted exchange, to the target).
+The zone effects below are not implemented.
 
 Creates a suppressed zone in a 3-meter radius area:
 
@@ -382,11 +391,11 @@ Special: Smart rounds compatible
 
 **Round 1**:
 1. Select fire mode: Burst (3 shots)
-2. Roll: Firearms AS 14 - 1 (burst penalty) + 4dF+ = 15 AV
-3. TV: Base 8 (Medium) + 1 (half cover) = TV 9
-4. SV: 15 - 9 = 6, +1 (burst) = **SV 7**
+2. Roll: Firearms AS 14 + 4dF+ (+1) = 15 AV
+3. TV: Base 8 (Medium) + 1 (half cover) = TV 9; burst rounds at TV 10, 11, 12
+4. RV per round: 5, 4, 3, so all three hit, at SV 2, 2 and 1 (RV / 2), each plus the rifle's base SV and the ammo modifier, each at its own hit location
 5. Ammo: 28 - 3 = 25 shots remaining
-6. Damage resolution per COMBAT_SYSTEM.md
+6. Damage resolution per COMBAT_SYSTEM.md, once per round that hit
 
 **Round 2** (second target, suppressed behind car):
 1. Suppressive Fire: 2 AP + 2 FAT, 15 shots

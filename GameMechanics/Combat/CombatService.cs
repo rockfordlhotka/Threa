@@ -282,14 +282,28 @@ public class CombatService
         if (resolution is null || !resolution.IsHit)
             return new HitOutcome();
 
+        // A ranged attack's rounds each wound at their own location (a burst can hit several)
+        var wounds = resolution.Shots.Count > 0
+            ? resolution.Shots.Where(s => s.IsHit).Select(s => (s.HitLocation, s.WoundCount))
+            : [(resolution.HitLocation, resolution.WoundCount)];
         var durability = await ApplyDamageAsync(defender, resolution.FATDamage, resolution.VITDamage,
-            resolution.WoundCount, resolution.HitLocation, resolution.AbsorptionSteps);
+            wounds, resolution.AbsorptionSteps);
 
+        // On-hit effects: once for a melee hit; once per hitting round of a ranged attack, each
+        // with that round's location and penetration. A ranged critical is judged on the round's
+        // RV (AV - TV, the roll's margin), as before ranged SV was halved
+        var hits = resolution.Shots.Count > 0
+            ? resolution.Shots.Where(s => s.IsHit)
+                .Select(s => new OnHit(s.SuccessValue, s.RV, s.HitLocation, s.FATDamage > 0 || s.VITDamage > 0))
+                .ToList()
+            : [new OnHit(resolution.SuccessValue, resolution.SuccessValue, resolution.HitLocation,
+                resolution.FATDamage > 0 || resolution.VITDamage > 0)];
         List<string> effects = [];
         string? warning = null;
         try
         {
-            effects = await ApplyOnHitEffectsAsync(interaction.AttackerData, resolution, defender);
+            foreach (var hit in hits)
+                effects.AddRange(await ApplyOnHitEffectsAsync(interaction.AttackerData, hit, defender));
         }
         catch (Exception ex)
         {
@@ -317,20 +331,30 @@ public class CombatService
     /// effects from, calls it directly. Returns the durability lines
     /// (<see cref="ApplyDurabilityLossAsync"/>).
     /// </summary>
-    public async Task<IReadOnlyList<string>> ApplyDamageAsync(
+    public Task<IReadOnlyList<string>> ApplyDamageAsync(
         CharacterEdit defender,
         int fatigueDamage,
         int vitalityDamage,
         int wounds,
         HitLocation hitLocation,
         IEnumerable<AbsorptionRecord> absorptionSteps,
+        IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null) =>
+        ApplyDamageAsync(defender, fatigueDamage, vitalityDamage, [(hitLocation, wounds)], absorptionSteps, loadedItems);
+
+    private async Task<IReadOnlyList<string>> ApplyDamageAsync(
+        CharacterEdit defender,
+        int fatigueDamage,
+        int vitalityDamage,
+        IEnumerable<(HitLocation Location, int Count)> wounds,
+        IEnumerable<AbsorptionRecord> absorptionSteps,
         IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null)
     {
         defender.Fatigue.PendingDamage += Math.Max(0, fatigueDamage);
         defender.Vitality.PendingDamage += Math.Max(0, vitalityDamage);
 
-        for (int i = 0; i < wounds; i++)
-            WoundBehavior.TakeWound(defender, hitLocation.ToString(), _effectPortal);
+        foreach (var (location, count) in wounds)
+            for (int i = 0; i < count; i++)
+                WoundBehavior.TakeWound(defender, location.ToString(), _effectPortal);
 
         return await ApplyDurabilityLossAsync(absorptionSteps, loadedItems);
     }
@@ -371,11 +395,14 @@ public class CombatService
         return changes;
     }
 
+    // One hit for on-hit effects: its SV, the margin a critical is judged on, where it landed and
+    // whether any damage got through the armor
+    private readonly record struct OnHit(int SuccessValue, int CriticalMargin, HitLocation Location, bool ArmorPenetrated);
+
     private async Task<List<string>> ApplyOnHitEffectsAsync(
-        TargetingAttackerData attackerData, TargetingResolutionData resolution, CharacterEdit target)
+        TargetingAttackerData attackerData, OnHit hit, CharacterEdit target)
     {
-        // Armor was penetrated if any damage got through
-        bool armorPenetrated = resolution.FATDamage > 0 || resolution.VITDamage > 0;
+        bool armorPenetrated = hit.ArmorPenetrated;
         AttackEffectContext context;
 
         if (!string.IsNullOrEmpty(attackerData.AmmoSpecialEffect))
@@ -395,9 +422,9 @@ public class CombatService
                     SpecialEffect = attackerData.AmmoSpecialEffect,
                     DamageModifier = attackerData.AmmoDamageModifier
                 },
-                AttackSV = resolution.SuccessValue,
-                HitLocation = resolution.HitLocation,
-                IsCriticalHit = AttackEffectContext.IsCritical(resolution.SuccessValue),
+                AttackSV = hit.SuccessValue,
+                HitLocation = hit.Location,
+                IsCriticalHit = AttackEffectContext.IsCritical(hit.CriticalMargin),
                 BaseDamageType = attackerData.DamageType,
                 ArmorWasPenetrated = armorPenetrated,
                 ArmorDamageClass = null,
@@ -420,9 +447,9 @@ public class CombatService
                 Attacker = null,
                 Target = target,
                 WeaponTemplate = weaponTemplate,
-                AttackSV = resolution.SuccessValue,
-                HitLocation = resolution.HitLocation,
-                IsCriticalHit = AttackEffectContext.IsCritical(resolution.SuccessValue),
+                AttackSV = hit.SuccessValue,
+                HitLocation = hit.Location,
+                IsCriticalHit = AttackEffectContext.IsCritical(hit.CriticalMargin),
                 BaseDamageType = attackerData.DamageType,
                 ArmorWasPenetrated = armorPenetrated,
                 ArmorDamageClass = null,
