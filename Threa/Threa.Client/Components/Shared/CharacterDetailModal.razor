@@ -682,6 +682,13 @@
         if (!isTargetingAttacker && character != null)
         {
             var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
+            if (outcome.ConcentrationNote != null)
+            {
+                activityLog.Add(new Play.ActivityLogEntry(DateTime.UtcNow, outcome.ConcentrationNote, character.Name, ActivityCategory.Combat));
+                // A miss can still have broken (or tested) concentration
+                if (!outcome.Applied)
+                    await SaveCharacterAsync();
+            }
             if (outcome.Applied)
             {
                 await SaveCharacterAsync();
@@ -926,7 +933,8 @@
 
                     // AV penalty from a poor Physicality check (melee)
                     if (character != null &&
-                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction).PhysicalityPenaltyDescription != null)
+                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction) is var aftermath &&
+                        (aftermath.PhysicalityPenaltyDescription != null || aftermath.ConcentrationNote != null))
                     {
                         await SaveCharacterAsync();
                     }

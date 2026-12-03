@@ -1218,11 +1218,12 @@ private async Task LoadTableCharactersAsync()
                     if (character != null)
                     {
                         var aftermath = CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction);
-                        if (aftermath.PhysicalityPenaltyDescription != null)
-                        {
+                        if (aftermath.PhysicalityPenaltyDescription != null || aftermath.ConcentrationNote != null)
                             await SaveCharacterAsync();
+                        if (aftermath.PhysicalityPenaltyDescription != null)
                             AddLogEntry($"Physicality check: {aftermath.PhysicalityPenaltyDescription}", ActivityCategory.Combat);
-                        }
+                        if (aftermath.ConcentrationNote != null)
+                            AddLogEntry(aftermath.ConcentrationNote, ActivityCategory.Combat);
                     }
                 }
             }
@@ -1419,9 +1420,17 @@ private async Task LoadTableCharactersAsync()
         if (!isTargetingAttacker && character != null)
         {
             var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
+            // A miss can still have broken (or tested) concentration
+            if (!outcome.Applied && outcome.ConcentrationNote != null)
+            {
+                await SaveCharacterAsync();
+                AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
+            }
             if (outcome.Applied)
             {
                 await SaveCharacterAsync();
+                if (outcome.ConcentrationNote != null)
+                    AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
 
                 AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
                     (outcome.Wounds > 0 ? $" and {currentTargetingInteraction.Resolution?.DescribeWounds()}" : "") +

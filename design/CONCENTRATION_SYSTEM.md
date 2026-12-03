@@ -161,6 +161,21 @@ Example:
 - Attack deals 5 damage → -2 to concentration check
 - Attack deals 8 damage → -4 to concentration check
 
+"Damage dealt" is the FAT + VIT damage after shields and armor. If the damage that's pending
+will empty FAT or VIT, the character is incapacitated and concentration breaks even when the
+check held.
+
+**When it happens** (`CombatService.CheckConcentrationUnderAttack`):
+- In a targeted exchange (Play, GM table, NPC agents): when the defender accepts the result, hit
+  or miss. An attack breaks the attacker's own concentration when it resolves; an attack called off
+  before then doesn't.
+- On the Play page's Defend screen: an active defense (and entering parry mode) asks first, then
+  ends concentration. A passive defense makes the check against the attacker's AV entered there: on
+  a miss at once, on a hit in damage resolution, with the damage penalty. Cancelling damage
+  resolution undoes the hit, so it makes no check (and deals no damage).
+- Being treated (a medical action through targeting) isn't an attack: it makes no check. Treating
+  someone is an action, so it ends the medic's own concentration.
+
 ---
 
 ## Casting Time Concentration

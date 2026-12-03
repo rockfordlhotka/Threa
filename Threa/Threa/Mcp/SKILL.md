@@ -80,6 +80,9 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
   Don't spend an NPC's last AP buying back time if it then can't defend.
 - **Target what the NPC can see and reach.** Use `observe_character` for the gear and wounds
   that are visible; never assume knowledge of a player's sheet.
+- **A concentrating NPC** (its effects show a Concentration) loses its concentration if it
+  attacks or defends actively; a passive defense makes a Focus check against the attacker's AV
+  instead, so defend passively to keep concentrating.
 - **Parry mode pays off for an NPC that expects several melee attacks and won't act itself.**
   Entering it costs an action; then each parry is free (a boost is still paid). Any other action
   (an attack, a dodge, a shield block) ends it. An NPC that will attack this round gains little.

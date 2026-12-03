@@ -244,12 +244,15 @@ public class NpcAgentActions
         }
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
+        string? concentration = null;
         await ChangeNpcAsync(npc.Id, async attacker =>
         {
             await _combat.ConsumeAmmoAsync(done);
-            _combat.ApplyAttackerAftermath(attacker, done);
+            concentration = _combat.ApplyAttackerAftermath(attacker, done).ConcentrationNote;
             return true;
         });
+        if (concentration != null)
+            _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
@@ -414,8 +417,11 @@ public class NpcAgentActions
         await ChangeNpcAsync(npc.Id, async defender =>
         {
             outcome = await _combat.ApplyHitAsync(defender, done);
-            return outcome.Applied;
+            // A miss can still have broken (or tested) concentration
+            return outcome.Applied || outcome.ConcentrationNote != null;
         });
+        if (outcome.ConcentrationNote != null)
+            _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
         if (outcome.Applied)
         {
             _activityLog.Publish(tableId,

@@ -6,6 +6,7 @@
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject Threa.Dal.ICharacterItemDal CharacterItemDal
 @inject GameMechanics.Combat.CombatService CombatService
+@inject Radzen.DialogService DialogService
 
 <div class="defend-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -33,6 +34,14 @@
                                 End Parry Mode
                             </button>
                         </div>
+                    </div>
+                }
+
+                @if (Character != null && ConcentrationBehavior.IsConcentrating(Character))
+                {
+                    <div class="alert alert-info mb-3 small">
+                        <i class="bi bi-hourglass-split"></i> Concentrating. An active defense ends it. A passive
+                        defense makes a Focus check against the attacker's AV: enter the AV below.
                     </div>
                 }
 
@@ -949,6 +958,7 @@
 
     private void UsePassiveDefense()
     {
+        concentrationNote = null;
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Passive",
@@ -963,6 +973,11 @@
     private async Task EnterParryMode()
     {
         if (!CanAct() || Character == null) return;
+        if (!await ConfirmBreakingConcentrationAsync()) return;
+        // The character may have changed while the dialog was open
+        if (!CanAct()) return;
+        if (ConcentrationBehavior.IsConcentrating(Character))
+            ConcentrationBehavior.BreakConcentration(Character, "Took an action - concentration broken");
 
         // An action (no boost: entering the mode has no roll to boost) that puts the character in parry mode
         CombatService.EnterParryMode(Character, WeaponSkillName, ActionCost.For(costType));
@@ -993,6 +1008,9 @@
     private async Task ExecuteDefense()
     {
         if (!CanDefend() || Character == null) return;
+        if (!await ConfirmBreakingConcentrationAsync()) return;
+        // The character may have changed while the dialog was open
+        if (!CanDefend()) return;
 
         // An active defense pays and takes the multiple-action penalty (read before the action
         // is counted); parry in parry mode is free and takes none
@@ -1003,6 +1021,8 @@
         int effectiveAS = roll.AbilityScore;
         int diceRoll = roll.Roll;
         int tv = roll.Total;
+        // An active defense (a dodge or a parry) ends concentration
+        concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
         defenseResult = new DefenseResultData
         {
@@ -1021,10 +1041,15 @@
     private async Task ExecuteShieldBlock()
     {
         if (!CanDefend() || Character == null) return;
+        if (!await ConfirmBreakingConcentrationAsync()) return;
+        // The character may have changed while the dialog was open
+        if (!CanDefend()) return;
 
         // Pays, then rolls Shield AS + boost + multiple-action penalty vs TV 8 (the same roll as
         // a targeted exchange's block)
         var block = CombatService.ShieldBlock(Character, ShieldSkillAS, GetCost(), boostValue);
+        // A shield block is an active defense: it ends concentration
+        concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
         defenseResult = new DefenseResultData
         {
@@ -1055,6 +1080,7 @@
     {
         hasRolled = false;
         defenseResult = null;
+        concentrationNote = null;
     }
 
     private void SetAttackType(bool isRanged)
@@ -1128,6 +1154,15 @@
     {
         if (defenseResult == null) return;
 
+        // Passive defense while concentrating: the check against the attacker's AV (no damage
+        // here; a hit taken to damage resolution makes the check there, with the damage)
+        if (defenseResult.IsPassive && attackerAV.HasValue && Character != null &&
+            ConcentrationBehavior.IsConcentrating(Character))
+        {
+            concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: false, attackerAV.Value, 0);
+            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+        }
+
         string message;
         if (defenseResult.IsShieldBlock)
         {
@@ -1147,6 +1182,8 @@
             var sv = attackerAV.Value - defenseResult.TV;
             message += sv >= 0 ? $" - HIT (SV {sv})" : " - MISSED";
         }
+        if (concentrationNote != null)
+            message += $". {concentrationNote}";
 
         await OnDefenseComplete.InvokeAsync(message);
     }
@@ -1167,6 +1204,8 @@
         {
             message += $" [Called Shot: {calledShotLocation}]";
         }
+        if (concentrationNote != null)
+            message += $". {concentrationNote}";
 
         await OnDefenseComplete.InvokeAsync(message);
 
@@ -1178,10 +1217,27 @@
             DamageClass = null, // Will be set in DamageResolution
             ShieldBlockSuccess = defenseResult.IsShieldBlock ? defenseResult.ShieldBlockSuccess : null,
             ShieldBlockRV = defenseResult.IsShieldBlock ? (defenseResult.EffectiveAS + defenseResult.DiceRoll - CombatChecks.ShieldBlockTV) : null,
-            CalledShotLocation = isCalledShot ? calledShotLocation : null
+            CalledShotLocation = isCalledShot ? calledShotLocation : null,
+            // A concentrating defender's passive defense: damage resolution checks concentration
+            // against the attacker's AV, with the damage dealt as a penalty
+            ConcentrationCheckAV = defenseResult.IsPassive && Character != null &&
+                ConcentrationBehavior.IsConcentrating(Character) ? attackerAV.Value : null
         };
 
         await OnHit.InvokeAsync(hitData);
+    }
+
+    // What the defense did to the character's concentration, for the log
+    private string? concentrationNote;
+
+    // An active defense, or entering parry mode, is an action and ends concentration: ask first,
+    // as the other actions do. True to go ahead.
+    private async Task<bool> ConfirmBreakingConcentrationAsync()
+    {
+        if (Character?.GetConcentrationEffect() is not { } effect)
+            return true;
+        var state = ConcentrationState.FromJson(effect.BehaviorState);
+        return state == null || await ConcentrationBreakDialog.ShowAsync(DialogService, state, effect.Name);
     }
 
     private class DefenseResultData
