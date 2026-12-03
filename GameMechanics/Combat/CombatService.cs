@@ -25,6 +25,18 @@ public readonly record struct ActionCost(int AP, int FAT)
 }
 
 /// <summary>
+/// An action's roll (<see cref="CombatService.RollAction"/>).
+/// </summary>
+/// <param name="AbilityScore">The action's AS: skill AS + boost + multiple-action penalty.</param>
+/// <param name="MultipleActionPenalty">The penalty included in the AS (0 or -1).</param>
+/// <param name="Roll">The 4dF+ roll.</param>
+public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPenalty, int Roll)
+{
+    /// <summary>AS + roll: the AV of an attack, the TV of an active defense, the result of a check.</summary>
+    public int Total => AbilityScore + Roll;
+}
+
+/// <summary>
 /// What applying a hit did to the defender.
 /// </summary>
 public sealed class HitOutcome
@@ -64,19 +76,25 @@ public class CombatService
     private readonly IItemTemplateDal _templateDal;
     private readonly ICharacterItemDal _itemDal;
     private readonly ISkillDal _skillDal;
+    private readonly IDiceRoller _diceRoller;
+    private readonly ApplicationContext _applicationContext;
 
     public CombatService(
         IChildDataPortal<EffectRecord> effectPortal,
         AttackEffectService attackEffects,
         IItemTemplateDal templateDal,
         ICharacterItemDal itemDal,
-        ISkillDal skillDal)
+        ISkillDal skillDal,
+        IDiceRoller diceRoller,
+        ApplicationContext applicationContext)
     {
+        _applicationContext = applicationContext;
         _effectPortal = effectPortal;
         _attackEffects = attackEffects;
         _templateDal = templateDal;
         _itemDal = itemDal;
         _skillDal = skillDal;
+        _diceRoller = diceRoller;
     }
 
     #region Action costs
@@ -169,6 +187,62 @@ public class CombatService
 
     #endregion
 
+    #region Actions outside a targeted exchange (the Play page's action modes)
+
+    /// <summary>
+    /// Pays for an action and returns the multiple-action penalty (0 or -1) read before it was
+    /// counted, for an action whose roll is made elsewhere (e.g. a resolver). Throws
+    /// <see cref="InvalidOperationException"/> if the character can't pay
+    /// (<see cref="ActionPoints.CanPay(ActionCost)"/>).
+    /// </summary>
+    public int PayAction(CharacterEdit character, ActionCost cost)
+    {
+        int penalty = ActionAbilityScore.MultipleActionPenalty(character);
+        Charge(character, cost);
+        return penalty;
+    }
+
+    /// <summary>
+    /// Takes an action that rolls against a TV: the action's AS is <paramref name="skillAS"/> +
+    /// <paramref name="boost"/> + the multiple-action penalty (read before the action is counted,
+    /// design/ACTIONS.md), then the cost is paid and 4dF+ rolled. Throws
+    /// <see cref="InvalidOperationException"/> if the character can't pay.
+    /// </summary>
+    /// <param name="skillAS">The skill AS (<see cref="SkillEdit.AbilityScore"/>) or
+    /// <see cref="ActionAbilityScore.ForAttribute"/>, with any weapon AV modifier.</param>
+    public ActionRoll RollAction(CharacterEdit character, int skillAS, ActionCost cost, int boost = 0)
+    {
+        int penalty = PayAction(character, cost);
+        return new ActionRoll(skillAS + boost + penalty, penalty, _diceRoller.Roll4dFPlus());
+    }
+
+    /// <summary>
+    /// A roll that isn't an action (no cost, no multiple-action penalty), e.g. a parry while in
+    /// parry mode: <paramref name="abilityScore"/> + 4dF+.
+    /// </summary>
+    public ActionRoll RollFree(int abilityScore) =>
+        new(abilityScore, 0, _diceRoller.Roll4dFPlus());
+
+    /// <summary>
+    /// An active shield block: pays for it (an action) and rolls Shield AS + boost + the
+    /// multiple-action penalty + 4dF+ vs TV 8, the same roll as a targeted exchange's block.
+    /// Throws <see cref="InvalidOperationException"/> if the defender can't pay.
+    /// </summary>
+    public ShieldBlockCheck ShieldBlock(CharacterEdit defender, int shieldAS, ActionCost cost, int boost = 0)
+    {
+        int penalty = PayAction(defender, cost);
+        return CombatChecks.ShieldBlock(shieldAS + boost + penalty, _diceRoller);
+    }
+
+    /// <summary>
+    /// The Physicality damage-bonus check of a melee attack (no cost). A poor result gives the
+    /// attacker an AV penalty: apply it with <see cref="ApplyPhysicalityPenalty"/>.
+    /// </summary>
+    public PhysicalityCheck CheckPhysicality(int physicalityAS) =>
+        CombatChecks.Physicality(physicalityAS, _diceRoller);
+
+    #endregion
+
     #region Defender: equipment and applying a hit
 
     /// <summary>
@@ -208,13 +282,8 @@ public class CombatService
         if (resolution is null || !resolution.IsHit)
             return new HitOutcome();
 
-        defender.Fatigue.PendingDamage += resolution.FATDamage;
-        defender.Vitality.PendingDamage += resolution.VITDamage;
-
-        for (int i = 0; i < resolution.WoundCount; i++)
-            WoundBehavior.TakeWound(defender, resolution.HitLocation.ToString(), _effectPortal);
-
-        var durability = await ApplyDurabilityLossAsync(resolution.AbsorptionSteps);
+        var durability = await ApplyDamageAsync(defender, resolution.FATDamage, resolution.VITDamage,
+            resolution.WoundCount, resolution.HitLocation, resolution.AbsorptionSteps);
 
         List<string> effects = [];
         string? warning = null;
@@ -238,6 +307,32 @@ public class CombatService
             EffectsApplied = effects,
             Warning = warning
         };
+    }
+
+    /// <summary>
+    /// Applies resolved damage to the defender: FAT and VIT into the pending pools (applied at
+    /// the end of the round), the wounds at the hit location, and the durability the shield and
+    /// armor lost (saved to the item records). <see cref="ApplyHitAsync"/> uses it for a targeted
+    /// hit; the Play page's damage resolution, which has no attacker or weapon to take on-hit
+    /// effects from, calls it directly. Returns the durability lines
+    /// (<see cref="ApplyDurabilityLossAsync"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ApplyDamageAsync(
+        CharacterEdit defender,
+        int fatigueDamage,
+        int vitalityDamage,
+        int wounds,
+        HitLocation hitLocation,
+        IEnumerable<AbsorptionRecord> absorptionSteps,
+        IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null)
+    {
+        defender.Fatigue.PendingDamage += Math.Max(0, fatigueDamage);
+        defender.Vitality.PendingDamage += Math.Max(0, vitalityDamage);
+
+        for (int i = 0; i < wounds; i++)
+            WoundBehavior.TakeWound(defender, hitLocation.ToString(), _effectPortal);
+
+        return await ApplyDurabilityLossAsync(absorptionSteps, loadedItems);
     }
 
     /// <summary>
@@ -358,40 +453,78 @@ public class CombatService
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)
             return new AttackerOutcome();
 
-        var debuff = DebuffBehavior.ApplyPhysicalityPenalty(
-            attacker, _effectPortal, res.PhysicalityAVPenalty, res.PhysicalityPenaltyRounds, res.PhysicalityDescription);
+        bool applied = ApplyPhysicalityPenalty(
+            attacker, res.PhysicalityAVPenalty, res.PhysicalityPenaltyRounds, res.PhysicalityDescription);
         return new AttackerOutcome
         {
-            PhysicalityPenaltyDescription = debuff != null ? res.PhysicalityDescription : null
+            PhysicalityPenaltyDescription = applied ? res.PhysicalityDescription : null
         };
     }
+
+    /// <summary>
+    /// Gives the attacker the "Overexertion" AV penalty of a poor Physicality check
+    /// (<see cref="PhysicalityBonusResult.AttackerAVPenalty"/> for
+    /// <see cref="PhysicalityBonusResult.PenaltyDurationRounds"/>). Returns false, and changes
+    /// nothing, when there is no penalty.
+    /// </summary>
+    public bool ApplyPhysicalityPenalty(CharacterEdit attacker, int avPenalty, int rounds, string? description) =>
+        DebuffBehavior.ApplyPhysicalityPenalty(attacker, _effectPortal, avPenalty, rounds, description) != null;
 
     /// <summary>
     /// Records the ammo a resolved ranged attack used: sets the weapon's loaded ammo to what
     /// the resolution says is left, and takes the rounds used out of the loaded magazine.
     /// Saves the item records directly. Returns the rounds consumed (0 if nothing changed).
     /// </summary>
-    public async Task<int> ConsumeAmmoAsync(TargetingInteraction interaction)
+    /// <remarks>
+    /// The exchange authorized the attacker when the attack was locked in, and the result may
+    /// arrive on a message callback, so this doesn't check the caller again; it only changes
+    /// the attacker's own weapon and magazine.
+    /// </remarks>
+    public Task<int> ConsumeAmmoAsync(TargetingInteraction interaction)
     {
         var resolution = interaction.Resolution;
-        if (interaction.AttackerData.ActionType != TargetingActionType.RangedAttack ||
-            resolution is null || resolution.WeaponItemId == Guid.Empty)
+        if (interaction.AttackerData.ActionType != TargetingActionType.RangedAttack || resolution is null)
+            return Task.FromResult(0);
+
+        return RecordAmmoAsync(interaction.AttackerId, resolution.WeaponItemId, resolution.AmmoRemaining);
+    }
+
+    /// <summary>
+    /// Records the ammo a ranged attack outside a targeted exchange used (the Play page's
+    /// ranged attack): sets the weapon's loaded ammo to <paramref name="ammoRemaining"/>, and
+    /// takes the rounds used out of the loaded magazine. The caller must be allowed to change
+    /// the attacker (<see cref="Security.AccessChecks"/>, as for any item change), and only the
+    /// attacker's own weapon and magazine change. Returns the rounds consumed (0 if nothing
+    /// changed or the caller isn't allowed).
+    /// </summary>
+    public async Task<int> ConsumeAmmoAsync(int attackerId, Guid weaponItemId, int ammoRemaining)
+    {
+        if (!await Security.AccessChecks.CanAccessCharacterAsync(_applicationContext, attackerId, write: true))
+            return 0;
+        return await RecordAmmoAsync(attackerId, weaponItemId, ammoRemaining);
+    }
+
+    // Sets the weapon's loaded ammo and takes the rounds used out of its loaded magazine; only
+    // items that belong to the attacker change
+    private async Task<int> RecordAmmoAsync(int attackerId, Guid weaponItemId, int ammoRemaining)
+    {
+        if (weaponItemId == Guid.Empty)
             return 0;
 
-        var weapon = await _itemDal.GetItemAsync(resolution.WeaponItemId);
-        if (weapon is null)
+        var weapon = await _itemDal.GetItemAsync(weaponItemId);
+        if (weapon is null || weapon.OwnerCharacterId != attackerId)
             return 0;
 
         var ammoState = WeaponAmmoState.FromJson(weapon.CustomProperties);
-        int consumed = ammoState.LoadedAmmo - resolution.AmmoRemaining;
-        ammoState.LoadedAmmo = resolution.AmmoRemaining;
+        int consumed = ammoState.LoadedAmmo - ammoRemaining;
+        ammoState.LoadedAmmo = ammoRemaining;
         weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weapon.CustomProperties, ammoState);
         await _itemDal.UpdateItemAsync(weapon);
 
         if (ammoState.LoadedMagazineId.HasValue && consumed > 0)
         {
             var magazine = await _itemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
-            if (magazine != null)
+            if (magazine != null && magazine.OwnerCharacterId == attackerId)
             {
                 var magazineState = AmmoContainerState.FromJson(magazine.CustomProperties);
                 magazineState.LoadedAmmo = Math.Max(0, magazineState.LoadedAmmo - consumed);

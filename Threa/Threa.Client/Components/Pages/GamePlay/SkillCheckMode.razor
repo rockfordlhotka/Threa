@@ -1,7 +1,9 @@
 @using GameMechanics.Effects.Behaviors
 @using Threa.Dal.Dto
 @using Threa.Client.Components.Shared
+@using GameMechanics.Combat
 
+@inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
@@ -493,6 +495,8 @@
                     var confirmed = await ConcentrationBreakDialog.ShowAsync(
                         DialogService, existingState, existingConc.Name);
                     if (!confirmed) return;
+                    // The character may have changed while the dialog was open
+                    if (!CanRoll()) return;
                     ConcentrationBehavior.BreakConcentration(Character, "Started new concentration");
                 }
             }
@@ -500,7 +504,7 @@
             if (CombatStanceBehavior.IsInParryMode(Character))
                 CombatStanceBehavior.EndParryMode(Character);
 
-            Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+            CombatService.PayAction(Character, ActionCost.For(costType, boostAPCost, boostFATCost));
 
             var preStateJson = ConcentrationBehavior.CreatePreUseSkillState(
                 skillId: selectedSkill.SkillId,
@@ -538,6 +542,8 @@
                     concentrationEffect.Name);
                 if (!confirmed)
                     return;
+                // The character may have changed while the dialog was open
+                if (!CanRoll()) return;
 
                 ConcentrationBehavior.BreakConcentration(Character, "Took action");
             }
@@ -553,15 +559,14 @@
         // (attribute, level, item and chip bonuses, effects and wounds) + boost, -1 if the
         // character already acted this round
         int baseAS = selectedSkill.AbilityScore;
-        int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
-        int effectiveAS = baseAS + boostValue - multiActionPenalty;
+        var roll = CombatService.RollAction(Character, baseAS,
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
+        int multiActionPenalty = -roll.MultipleActionPenalty;
+        int effectiveAS = roll.AbilityScore;
         int woundPenalty = 0; // wounds are already in the skill AS
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
-
-        // Roll and calculate result
-        int diceRoll = GameMechanics.Dice.Roll4dFPlus();
-        int totalRoll = effectiveAS + diceRoll;
+        int diceRoll = roll.Roll;
+        int totalRoll = roll.Total;
         int sv = totalRoll - targetValue;
 
         // Store results for display

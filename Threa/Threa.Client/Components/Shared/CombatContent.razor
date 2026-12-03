@@ -16,6 +16,7 @@
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject ISkillDal SkillDal
 @inject GameMechanics.Items.ItemManagementService ItemService
+@inject GameMechanics.Combat.CombatService CombatService
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
@@ -372,6 +373,7 @@
         <AttackMode Character="Character"
                     Table="Table"
                     AvailableSkills="attackSkills"
+                    SkillDefinitions="attackOptions?.SkillDefinitions"
                     SelectedSkill="selectedSkill"
                     WeaponAVModifier="@(selectedMeleeWeapon?.WeaponAVModifier ?? 0)"
                     WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
@@ -1144,47 +1146,11 @@
     {
         LogActivity(data.Message, ActivityCategory.Combat);
 
-        // Update the weapon's ammo state
-        if (data.WeaponItemId != Guid.Empty)
+        // The weapon and its loaded magazine lose the rounds used: the same as a targeted shot
+        if (Character != null && data.WeaponItemId != Guid.Empty)
         {
-            var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == data.WeaponItemId);
-            if (weapon != null)
-            {
-                weapon.LoadedAmmo = data.AmmoRemaining;
-
-                // Also update the actual item in the database
-                var item = equippedItems.FirstOrDefault(i => i.Id == data.WeaponItemId);
-                if (item != null)
-                {
-                    var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
-                    var previousAmmo = ammoState.LoadedAmmo;
-                    ammoState.LoadedAmmo = data.AmmoRemaining;
-                    item.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(item.CustomProperties, ammoState);
-                    await SaveItemAsync(item);
-
-                    // If weapon has a loaded magazine, update its state too
-                    if (ammoState.LoadedMagazineId.HasValue)
-                    {
-                        var magazineItem = await CharacterItemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
-                        if (magazineItem != null)
-                        {
-                            var magazineState = AmmoContainerState.FromJson(magazineItem.CustomProperties);
-                            // Deduct the same amount of ammo consumed from the magazine
-                            var ammoConsumed = previousAmmo - data.AmmoRemaining;
-                            magazineState.LoadedAmmo = Math.Max(0, magazineState.LoadedAmmo - ammoConsumed);
-                            magazineItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(magazineItem.CustomProperties, magazineState);
-                            await SaveItemAsync(magazineItem);
-
-                            // Update local cache if present
-                            var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
-                            if (cachedMag != null)
-                            {
-                                cachedMag.CurrentAmmo = magazineState.LoadedAmmo;
-                            }
-                        }
-                    }
-                }
-            }
+            await CombatService.ConsumeAmmoAsync(Character.Id, data.WeaponItemId, data.AmmoRemaining);
+            await HandleTargetedRangedAmmoUpdateAsync(data.WeaponItemId, data.AmmoRemaining);
         }
 
         combatMode = CombatMode.Default;
@@ -1192,7 +1158,7 @@
     }
 
     /// <summary>
-    /// Refreshes the cached weapon and magazine ammo after a targeted ranged attack.
+    /// Refreshes the cached weapon and magazine ammo after a ranged attack.
     /// CombatService.ConsumeAmmoAsync has already saved the new counts; this re-reads them
     /// so the next shot starts from the right number.
     /// </summary>
@@ -1200,11 +1166,12 @@
     {
         if (weaponItemId == Guid.Empty) return;
 
+        // The stored count wins: the ammo may not have been recorded
+        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
         var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
         if (weapon != null)
-            weapon.LoadedAmmo = ammoRemaining;
+            weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
 
-        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
         var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
         if (stored != null && item != null)
         {

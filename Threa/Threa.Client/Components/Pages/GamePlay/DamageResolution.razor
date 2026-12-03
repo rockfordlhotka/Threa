@@ -1,10 +1,8 @@
 @using Threa.Client.Components.Shared
 @using GameMechanics.Combat
-@using GameMechanics.Effects.Behaviors
 @using GameMechanics.Items
 @using Threa.Dal.Dto
 
-@inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject IDiceRoller DiceRoller
 @inject GameMechanics.Combat.CombatService CombatService
 
@@ -121,7 +119,7 @@
                             <strong>Shield Block @(shieldBlockResult.Success ? "Success!" : "Failed")</strong>
                         </div>
                         <div class="card-body">
-                            <p>Rolled @shieldBlockResult.Roll vs TV 8</p>
+                            <p>Rolled @shieldBlockResult.Roll vs TV @CombatChecks.ShieldBlockTV</p>
                             @if (shieldBlockResult.Success)
                             {
                                 <p class="text-success">Shield will absorb damage first!</p>
@@ -414,7 +412,7 @@
             shieldBlockResult = new ShieldBlockResultData
             {
                 Success = InitialShieldBlockSuccess.Value,
-                Roll = (InitialShieldBlockRV ?? 0) + 8,
+                Roll = (InitialShieldBlockRV ?? 0) + CombatChecks.ShieldBlockTV,
                 RV = InitialShieldBlockRV ?? 0
             };
         }
@@ -442,19 +440,16 @@
     {
         if (!CanAttemptShieldBlock() || Character == null) return;
 
-        // An active defense: 1 AP + 1 FAT, counted as an action
-        Character.ActionPoints.PayAction(ActionCostType.OneAPOneFat);
-
-        // Roll shield block vs TV 8
-        int roll = ShieldSkillAS + DiceRoller.Roll4dFPlus();
-        bool success = roll >= 8;
+        // An active defense: 1 AP + 1 FAT, counted as an action, with the multiple-action
+        // penalty (the same roll as a targeted exchange's block)
+        var block = CombatService.ShieldBlock(Character, ShieldSkillAS, ActionCost.For(ActionCostType.OneAPOneFat));
 
         shieldBlockUsed = true;
         shieldBlockResult = new ShieldBlockResultData
         {
-            Success = success,
-            Roll = roll,
-            RV = roll - 8
+            Success = block.Succeeded,
+            Roll = block.Total,
+            RV = block.RV
         };
     }
 
@@ -548,27 +543,10 @@
     {
         if (result == null || Character == null) return;
 
-        // Apply FAT damage to pending damage pool
-        if (result.FatigueDamage > 0)
-        {
-            Character.Fatigue.PendingDamage += result.FatigueDamage;
-        }
-
-        // Apply VIT damage to pending damage pool
-        if (result.VitalityDamage > 0)
-        {
-            Character.Vitality.PendingDamage += result.VitalityDamage;
-        }
-
-        // Create wound effects using the proper WoundBehavior helper
-        // This ensures proper WoundState initialization with SeriousWounds count
-        for (int i = 0; i < result.WoundCount; i++)
-        {
-            WoundBehavior.TakeWound(Character, result.HitLocation.ToString(), EffectPortal);
-        }
-
-        // Shield/armor lose the durability they absorbed
-        await CombatService.ApplyDurabilityLossAsync(result.AbsorptionSteps, EquippedItems);
+        // Pending FAT/VIT, wounds at the hit location, shield/armor durability: the same as a
+        // targeted hit (no on-hit effects: the attacker and weapon aren't known here)
+        await CombatService.ApplyDamageAsync(Character, result.FatigueDamage, result.VitalityDamage,
+            result.WoundCount, result.HitLocation, result.AbsorptionSteps, EquippedItems);
 
         // Save character
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);

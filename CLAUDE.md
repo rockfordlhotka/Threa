@@ -71,7 +71,7 @@ Targeted exchanges (Play, GM table, NPC agents):
 3. `TargetingResolver` (melee, ranged, medical) resolves it; `MultiDamageResolver` applies shields/armor and `DamageTables` gives the damage dice
 4. `CombatService` pays and refunds costs and applies the hit to the character
 
-The non-targeted modes in `Threa.Client/Components/Pages/GamePlay` (`AttackMode`, `RangedAttackMode` via `FirearmAttackResolver`, `MedicalMode` via `MedicalResolver`, `DefendMode`, ...) still carry some of their own rule code; consolidating it is planned.
+The Play page's own action modes in `Threa.Client/Components/Pages/GamePlay` (`AttackMode`, `DefendMode`, `SkillCheckMode`, `AnonymousActionMode`, `MedicalMode`, `RangedAttackMode`, `Reload`/`UnloadMode`, `DamageResolution`) take their actions through `CombatService` too: `RollAction` (AS + boost + multiple-action penalty read before paying, pay, roll with the injected `IDiceRoller`), `PayAction` (pay, return the penalty, for a roll made by a resolver), `RollFree` (parry in parry mode), `ShieldBlock` and `CheckPhysicality` (the same `CombatChecks` rolls as `TargetingResolver`), `ApplyPhysicalityPenalty`, `ApplyDamageAsync` (what `ApplyHitAsync` applies, without on-hit effects: no weapon is known) and `ConsumeAmmoAsync(attackerId, weaponId, remaining)`. A mode doesn't pay, roll or apply damage itself (still paying through `ActionPoints.PayAction` directly: `TabPlayInventory`'s reload/unload and `CombatContent`'s parry-mode chip). Still separate: the local ranged attack uses `FirearmAttackResolver` and medical uses `MedicalResolver`.
 
 ### What is wired up and what isn't
 

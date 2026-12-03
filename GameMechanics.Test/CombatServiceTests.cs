@@ -14,8 +14,13 @@ namespace GameMechanics.Test;
 [TestClass]
 public class CombatServiceTests : TestBase
 {
+    private readonly DeterministicDiceRoller _dice = new();
+
     protected override void ConfigureAdditionalServices(IServiceCollection services)
-        => services.AddGameMechanics();
+    {
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddGameMechanics();
+    }
 
     private (CombatService service, CharacterEdit character) Setup()
     {
@@ -243,6 +248,226 @@ public class CombatServiceTests : TestBase
             new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack }));
 
         Assert.AreEqual(0, consumed);
+    }
+
+    #endregion
+
+    #region Actions outside a targeted exchange
+
+    [TestMethod]
+    public void RollAction_FirstActionOfRound_NoPenaltyPaysThenRolls()
+    {
+        var (service, c) = Setup();
+        _dice.Queue4dFPlusResults(2);
+
+        var roll = service.RollAction(c, skillAS: 10, ActionCost.For(ActionCostType.OneAPOneFat, apBoost: 1), boost: 1);
+
+        Assert.AreEqual(0, roll.MultipleActionPenalty);
+        Assert.AreEqual(11, roll.AbilityScore, "skill AS + boost");
+        Assert.AreEqual(2, roll.Roll);
+        Assert.AreEqual(13, roll.Total);
+        Assert.AreEqual(4, c.ActionPoints.Available, "1 AP + 1 AP boost");
+        Assert.AreEqual(9, c.Fatigue.Value);
+        Assert.AreEqual(1, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public void RollAction_AfterActingThisRound_TakesMinusOne()
+    {
+        var (service, c) = Setup();
+        service.RollAction(c, 10, ActionCost.For(ActionCostType.TwoAP));
+
+        var roll = service.RollAction(c, 10, ActionCost.For(ActionCostType.TwoAP));
+
+        Assert.AreEqual(-1, roll.MultipleActionPenalty);
+        Assert.AreEqual(9, roll.AbilityScore);
+        Assert.AreEqual(2, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public void RollAction_CannotPay_ThrowsAndChargesNothing()
+    {
+        var (service, c) = Setup();
+        c.ActionPoints.Available = 1;
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => service.RollAction(c, 10, ActionCost.For(ActionCostType.TwoAP)));
+
+        Assert.AreEqual(1, c.ActionPoints.Available);
+        Assert.AreEqual(0, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public void PayAction_TwoActions_ReturnsPenaltyReadBeforeCounting()
+    {
+        var (service, c) = Setup();
+        var cost = ActionCost.For(ActionCostType.OneAPOneFat);
+
+        Assert.AreEqual(0, service.PayAction(c, cost));
+        Assert.AreEqual(-1, service.PayAction(c, cost));
+        Assert.AreEqual(2, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public void RollFree_AfterActing_NoCostAndNoPenalty()
+    {
+        var (service, c) = Setup();
+        service.PayAction(c, ActionCost.For(ActionCostType.OneAPOneFat));
+        _dice.Queue4dFPlusResults(-1);
+
+        var roll = service.RollFree(9);
+
+        Assert.AreEqual(9, roll.AbilityScore);
+        Assert.AreEqual(8, roll.Total);
+        Assert.AreEqual(5, c.ActionPoints.Available);
+        Assert.AreEqual(1, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    /// <summary>
+    /// The Play page's shield block (DefendMode, DamageResolution) rolls like a targeted
+    /// exchange's: Shield AS + boost + multiple-action penalty vs TV 8.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, 8, true, DisplayName = "First action: AS 8 + 0 vs 8 blocks")]
+    [DataRow(true, 7, false, DisplayName = "After acting: AS 8 - 1 + 0 vs 8 fails")]
+    public void ShieldBlock_MultipleActionPenalty_AppliesAsInTargetedExchange(bool actedBefore, int expectedAS, bool expectBlocked)
+    {
+        var (service, c) = Setup();
+        if (actedBefore)
+            service.PayAction(c, ActionCost.For(ActionCostType.TwoAP));
+        _dice.Queue4dFPlusResults(0);
+
+        var block = service.ShieldBlock(c, shieldAS: 8, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(expectedAS, block.AbilityScore);
+        Assert.AreEqual(expectedAS - CombatChecks.ShieldBlockTV, block.RV);
+        Assert.AreEqual(expectBlocked, block.Succeeded);
+        Assert.AreEqual(actedBefore ? 2 : 1, c.ActionPoints.ActionsTakenThisRound, "A shield block is an action");
+    }
+
+    [TestMethod]
+    [DataRow(-5)]
+    [DataRow(0)]
+    [DataRow(4)]
+    public void CheckPhysicality_AnyRoll_ReadsTheRvsChart(int roll)
+    {
+        var (service, _) = Setup();
+        _dice.Queue4dFPlusResults(roll);
+
+        var check = service.CheckPhysicality(10);
+
+        Assert.AreEqual(10 + roll - CombatChecks.PhysicalityTV, check.RV);
+        var expected = CombatResultTables.GetPhysicalityBonus(check.RV);
+        Assert.AreEqual(expected.SVModifier, check.Bonus.SVModifier);
+        Assert.AreEqual(expected.AttackerAVPenalty, check.Bonus.AttackerAVPenalty);
+        Assert.AreEqual(expected.PenaltyDurationRounds, check.Bonus.PenaltyDurationRounds);
+    }
+
+    [TestMethod]
+    public void ApplyPhysicalityPenalty_Penalty_AddsOverexertion()
+    {
+        var (service, c) = Setup();
+        int before = c.Effects.Count;
+
+        Assert.IsTrue(service.ApplyPhysicalityPenalty(c, -2, 2, "Strained"));
+
+        Assert.AreEqual(before + 1, c.Effects.Count);
+        Assert.IsTrue(c.Effects.Any(e => e.Name == "Overexertion" && e.Description == "Strained"));
+    }
+
+    [TestMethod]
+    [DataRow(0, 2)]
+    [DataRow(-2, 0)]
+    public void ApplyPhysicalityPenalty_NoPenalty_ReturnsFalseAndAddsNothing(int penalty, int rounds)
+    {
+        var (service, c) = Setup();
+        int before = c.Effects.Count;
+
+        Assert.IsFalse(service.ApplyPhysicalityPenalty(c, penalty, rounds, null));
+
+        Assert.AreEqual(before, c.Effects.Count);
+    }
+
+    /// <summary>
+    /// The Play page's damage resolution applies damage the same way as a targeted hit.
+    /// </summary>
+    [TestMethod]
+    public async Task ApplyDamageAsync_AddsPendingDamageAndWounds()
+    {
+        var (service, c) = Setup();
+        int vit = c.Vitality.Value;
+
+        await service.ApplyDamageAsync(c, fatigueDamage: 3, vitalityDamage: 2, wounds: 2, HitLocation.LeftArm, []);
+
+        Assert.AreEqual(3, c.Fatigue.PendingDamage);
+        Assert.AreEqual(2, c.Vitality.PendingDamage);
+        Assert.AreEqual(10, c.Fatigue.Value, "Damage is applied over time from the pending pools");
+        Assert.AreEqual(vit, c.Vitality.Value);
+        var wound = c.Effects.Single(e => e.EffectType == EffectType.Wound && e.Location == HitLocation.LeftArm.ToString());
+        Assert.AreEqual(2, GameMechanics.Effects.Behaviors.WoundState.Deserialize(wound.BehaviorState).SeriousWounds, "Both wounds at the hit location");
+    }
+
+    [TestMethod]
+    public async Task ConsumeAmmoAsync_WeaponOfAnotherCharacter_DoesNothing()
+    {
+        var provider = InitServices();
+        var service = provider.GetRequiredService<CombatService>();
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var weapon = await itemDal.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10,
+            OwnerCharacterId = 2,
+            CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null, new WeaponAmmoState { LoadedAmmo = 10 })
+        });
+
+        int consumed = await service.ConsumeAmmoAsync(attackerId: 1, weapon.Id, ammoRemaining: 7);
+
+        Assert.AreEqual(0, consumed);
+        var stored = await itemDal.GetItemAsync(weapon.Id);
+        Assert.AreEqual(10, WeaponAmmoState.FromJson(stored!.CustomProperties).LoadedAmmo);
+    }
+
+    /// <summary>
+    /// The Play page's ranged attack records ammo only for a caller who may change the
+    /// character, as any item change through ItemManagementService.
+    /// </summary>
+    [TestMethod]
+    public async Task ConsumeAmmoAsync_ByWeaponId_CallerNotAllowed_DoesNothing()
+    {
+        var provider = InitServices();
+        var service = provider.GetRequiredService<CombatService>();
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var weapon = await itemDal.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10,
+            OwnerCharacterId = 1,
+            CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null, new WeaponAmmoState { LoadedAmmo = 10 })
+        });
+        SignOut();
+
+        int consumed = await service.ConsumeAmmoAsync(attackerId: 1, weapon.Id, ammoRemaining: 7);
+
+        Assert.AreEqual(0, consumed);
+        var stored = await itemDal.GetItemAsync(weapon.Id);
+        Assert.AreEqual(10, WeaponAmmoState.FromJson(stored!.CustomProperties).LoadedAmmo);
+    }
+    [TestMethod]
+    public async Task ConsumeAmmoAsync_ByWeaponId_UpdatesWeapon()
+    {
+        var provider = InitServices();
+        var service = provider.GetRequiredService<CombatService>();
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var weapon = await itemDal.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10,
+            OwnerCharacterId = 1,
+            CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null, new WeaponAmmoState { LoadedAmmo = 10 })
+        });
+
+        int consumed = await service.ConsumeAmmoAsync(attackerId: 1, weapon.Id, ammoRemaining: 9);
+
+        Assert.AreEqual(1, consumed);
+        var stored = await itemDal.GetItemAsync(weapon.Id);
+        Assert.AreEqual(9, WeaponAmmoState.FromJson(stored!.CustomProperties).LoadedAmmo);
     }
 
     #endregion

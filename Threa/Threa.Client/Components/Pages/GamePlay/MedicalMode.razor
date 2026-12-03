@@ -4,6 +4,8 @@
 @using Threa.Client.Components.Shared
 @using GameMechanics
 
+@inject GameMechanics.Combat.CombatService CombatService
+@inject IDiceRoller DiceRoller
 @inject Radzen.DialogService DialogService
 @inject IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 
@@ -506,13 +508,16 @@
                         concentrationEffect.Name);
                     if (!confirmed)
                         return;
+                    // The character may have changed while the dialog was open
+                    if (!CanRoll()) return;
 
                     ConcentrationBehavior.BreakConcentration(Character, "Started medical treatment");
                 }
             }
         }
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+        // Pays; the multiple-action penalty is read before the action is counted
+        int multipleActionPenalty = CombatService.PayAction(Character, GameMechanics.Combat.ActionCost.For(costType, boostAPCost, boostFATCost));
 
         // Create request and resolve using skill definition data
         // AbilityScore is pre-computed and already includes wounds, effects, and attribute bonuses
@@ -522,12 +527,12 @@
             AbilityScore = selectedSkill.AbilityScore,
             AttributeName = selectedSkill.PrimaryAttribute,
             ConcentrationRounds = selectedSkill.PostUseConcentrationRounds,
-            IsMultipleAction = Character.ActionPoints.ActionsTakenThisRound > 1,
+            IsMultipleAction = multipleActionPenalty < 0,
             Boost = boostValue,
             SvBonus = selectedSkill.SvBonus
         };
 
-        var resolver = new MedicalResolver();
+        var resolver = new MedicalResolver(DiceRoller);
         checkResult = resolver.ResolveCheck(request);
         hasRolled = true;
 

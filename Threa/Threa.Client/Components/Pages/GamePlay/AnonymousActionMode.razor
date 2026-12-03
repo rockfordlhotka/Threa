@@ -1,7 +1,9 @@
 @using GameMechanics.Effects.Behaviors
 @using Threa.Dal.Dto
 @using Threa.Client.Components.Shared
+@using GameMechanics.Combat
 
+@inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 
 <div class="anonymous-action-mode">
@@ -370,6 +372,8 @@
                     concentrationEffect.Name);
                 if (!confirmed)
                     return;
+                // The character may have changed while the dialog was open
+                if (!CanRoll()) return;
 
                 ConcentrationBehavior.BreakConcentration(Character, "Took action");
             }
@@ -386,19 +390,19 @@
         // character already acted this round
         int attributeValue = Character.GetEffectiveAttribute(selectedAttribute);
         resultLowPoolPenalty = attributeValue - SkillEdit.GetAttributeBase(Character, selectedAttribute);
-        int multiActionPenalty = -ActionAbilityScore.MultipleActionPenalty(Character);
-        int effectiveValue = ActionAbilityScore.ForAttribute(Character, selectedAttribute) + boostValue - multiActionPenalty;
+        var roll = CombatService.RollAction(Character, ActionAbilityScore.ForAttribute(Character, selectedAttribute),
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
+        int multiActionPenalty = -roll.MultipleActionPenalty;
+        int effectiveValue = roll.AbilityScore;
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
-        
         // Track wound penalty for display separately (wounds are already included in effectASModifier)
         // This is needed for the result breakdown shown to the player
         int woundCount = Character.Effects.Count(e => e.EffectType == EffectType.Wound);
         int woundPenalty = woundCount * 2;
 
         // Roll and calculate result
-        int diceRoll = GameMechanics.Dice.Roll4dFPlus();
-        int totalRoll = effectiveValue + diceRoll;
+        int diceRoll = roll.Roll;
+        int totalRoll = roll.Total;
         int sv = totalRoll - targetValue;
 
         // Store results for display
