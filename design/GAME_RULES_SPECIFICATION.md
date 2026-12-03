@@ -445,13 +445,13 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 - An active defense costs the standard action cost, **1 AP + 1 FAT (or 2 AP)**. A passive defense costs nothing (see [Defense Options](COMBAT_SYSTEM.md#defense-options))
 - If the attack succeeds (AV ≥ TV), armor and shields may still absorb damage
 
-**Parry Mode**: Characters can enter parry mode as an action.
+**Parry**: A character can parry with their melee weapon's skill (its current AS) instead of Dodge, in one of two ways (see [Active Defense: Parry](COMBAT_SYSTEM.md#active-defense-parry)):
 
-- While in parry mode, the character uses their primary weapon skill for defense instead of Dodge
-- Entering parry mode is an action (1 AP + 1 FAT, or 2 AP); after that, each parry costs nothing (unlike Dodge)
+- **As an action**: 1 AP + 1 FAT (or 2 AP) for that parry, like a dodge
+- **In parry mode**: entering it is an action (1 AP + 1 FAT, or 2 AP); after that, each parry costs nothing and isn't an action. A boost on a parry is always paid
 - Parry only works against melee attacks (not ranged)
-- Character must meet minimum skill level to use the equipped weapon
-- Parry mode ends when the character takes another action
+- Character must meet minimum skill level to use the equipped weapon (not enforced yet)
+- Parry mode ends when the character takes another action (pays for it; opening one and cancelling doesn't count)
 
 **Dual Wielding**: Attacking with both weapons costs **2 AP + 2 FAT (or 4 AP)** total.
 

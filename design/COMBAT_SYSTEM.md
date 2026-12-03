@@ -128,30 +128,41 @@ TV = Dodge AS + 4dF+
 
 ### Active Defense: Parry
 
-**Cost**: 1 AP + 1 FAT (or 2 AP) to enter parry mode
-
-While in parry mode:
-- Use the melee weapon's skill for defense instead of Dodge (a shield doesn't parry; it blocks, see Shield Block)
-- **Parry defenses do not cost additional AP/FAT** while in mode
-- Only works against melee attacks (not ranged)
-- Character must meet minimum skill level for the equipped weapon
-- Parry mode ends when the character takes any non-parry action
+A parry uses the melee weapon's skill for defense instead of Dodge (a shield doesn't parry; it
+blocks, see Shield Block). It only works against melee attacks.
 
 ```
-TV = Weapon Skill AS + 4dF+
+TV = Weapon Skill AS + 4dF+ (+ boost)
 ```
 
-A character who doesn't have the weapon's skill parries at level 0 (AS = attribute - 5, see
-"Untrained Skills" in GAME_RULES_SPECIFICATION.md).
+The AS is the weapon skill's **current** AS (wounds and effects taken since entering parry mode
+count). A character who doesn't have the weapon's skill parries at level 0 (AS = attribute - 5,
+see "Untrained Skills" in GAME_RULES_SPECIFICATION.md).
+
+There are two ways to parry, and both are valid:
+
+- **A parry as an action**: 1 AP + 1 FAT (or 2 AP) for that one parry, like a dodge. It takes the
+  multiple-action penalty and doesn't put the character in parry mode.
+- **Parry mode**: entering it is an action, 1 AP + 1 FAT (or 2 AP). While in it, each parry costs
+  nothing, isn't an action and takes no multiple-action penalty.
+
+**A boost is always paid**, even on a free parry in parry mode: its AP and FAT come off as a cost
+that isn't an action.
+
+**Parry mode ends when the character takes any non-parry action**, i.e. when that action is paid
+for: an attack locked in, a dodge or shield block, a skill check rolled, a reload started, and so
+on. Opening an action and cancelling it doesn't end parry mode, and an action paid for and then
+called off (an attack cancelled before it resolves) is refunded and puts the character back in
+parry mode. Changing stance or resting also ends it.
 
 **Parry vs Dodge Trade-off**:
-| Aspect | Dodge | Parry |
-|--------|-------|-------|
-| Cost per defense | 1 AP + 1 FAT | Free (after entering mode) |
-| Works against ranged | Yes | No |
-| Requires action to start | No | Yes (entering mode) |
-| Limits other actions | No | Yes (breaks mode) |
-| Uses weapon skill | No | Yes |
+| Aspect | Dodge | Parry (action) | Parry mode |
+|--------|-------|----------------|------------|
+| Cost per defense | 1 AP + 1 FAT | 1 AP + 1 FAT | Free (a boost is paid) |
+| Works against ranged | Yes | No | No |
+| Requires action to start | No | No | Yes (entering mode) |
+| Limits other actions | No | No | Yes (any other action ends it) |
+| Uses weapon skill | No | Yes | Yes |
 
 ### Active Defense: Shield Block
 

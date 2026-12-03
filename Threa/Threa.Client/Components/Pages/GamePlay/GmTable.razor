@@ -1708,8 +1708,12 @@ else
     {
         if (_disposed || table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(() =>
+        _ = InvokeAsync(async () =>
         {
+            // The attacker called it off: give back what the NPC's defense was charged
+            if (TargetingManager.GetInteraction(e.InteractionId) is { } cancelled)
+                await RefundNpcDefenseAsync(cancelled);
+
             if (currentNpcTargetingInteraction != null && e.InteractionId == currentNpcTargetingInteraction.InteractionId)
             {
                 var interaction = TargetingManager.GetInteraction(e.InteractionId);
@@ -1786,15 +1790,16 @@ else
         {
             // Deduct defense costs from the NPC when the GM locks in their defense
             if (targetedNpc != null &&
-                !CombatService.CanPayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
+                CombatService.DefenseRefusal(targetedNpc, currentNpcTargetingInteraction.DefenderData) is { } refusal)
             {
-                errorMessage = "Not enough AP or FAT left for this defense.";
+                errorMessage = refusal;
                 await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.DefenderData, false);
                 return;
             }
             if (targetedNpc != null &&
                 CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
             {
+                npcPaidHere.Add(currentNpcTargetingInteraction.InteractionId);
                 // The saved copy replaces the kept one: the hit below is applied to it and saved again
                 targetedNpc = await targetedNpc.SaveAsync();
             }
@@ -1805,7 +1810,35 @@ else
         }
         else
         {
+            // Editing a locked-in defense gives back what locking it in charged
+            await RefundNpcDefenseAsync(currentNpcTargetingInteraction);
             await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.DefenderData, false);
+        }
+    }
+
+    // NPC defenses this page paid for, so each is refunded exactly once: when the lock-in is
+    // edited, or the attacker calls the exchange off before it resolves
+    private readonly HashSet<Guid> npcPaidHere = [];
+
+    // Gives back what locking in the NPC's defense charged, and the parry mode it ended, on a
+    // fresh copy of the NPC (the modal may be closed)
+    private async Task RefundNpcDefenseAsync(TargetingInteraction interaction)
+    {
+        if (interaction.DefenderData == null || !npcPaidHere.Remove(interaction.InteractionId)) return;
+        try
+        {
+            var npc = await characterPortal.FetchAsync(interaction.DefenderId);
+            if (CombatService.RefundDefenseCost(npc, interaction.DefenderData))
+            {
+                npc = await npc.SaveAsync();
+                if (targetedNpc?.Id == npc.Id)
+                    targetedNpc = npc;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Couldn't refund the defense of character {CharacterId}", interaction.DefenderId);
+            errorMessage = UserErrors.Describe(ex);
         }
     }
 

@@ -10,6 +10,7 @@
 @inject ICharacterItemDal itemDal
 @inject IItemTemplateDal templateDal
 @inject ItemManagementService itemService
+@inject GameMechanics.Combat.CombatService CombatService
 @inject DialogService DialogService
 @inject IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
@@ -2091,7 +2092,7 @@
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
+            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2198,7 +2199,7 @@
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
+            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2438,7 +2439,7 @@
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
+            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2542,7 +2543,7 @@
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
+            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 

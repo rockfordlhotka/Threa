@@ -231,7 +231,7 @@
                             </button>
                             <button class="btn btn-sm stance-chip @(GetActiveStance() == "parry" ? "active" : "")"
                                     @onclick="ActivateParryModeFromChip"
-                                    disabled="@(!hasWeaponEquipped || !CanPerformActiveDefenseForStance())"
+                                    disabled="@(!hasParryWeapon || !CanPerformActiveDefenseForStance())"
                                     title="@GetParryModeChipTooltip()">
                                 Parry Mode
                             </button>
@@ -387,11 +387,12 @@
     {
         <DefendMode Character="Character"
                     Table="Table"
-                    HasWeaponEquipped="hasWeaponEquipped"
+                    HasWeaponEquipped="hasParryWeapon"
                     HasShieldEquipped="hasShieldEquipped"
                     WeaponSkillAS="weaponSkillAS"
-                    WeaponSkillName="weaponSkillName"
+                    WeaponSkillName="@weaponSkillName"
                     ShieldSkillAS="shieldSkillAS"
+                    SkillDefinitions="attackOptions?.SkillDefinitions"
                     ActiveStance="@GetActiveStance()"
                     OnCancel="ReturnToDefault"
                     OnDefenseComplete="OnDefenseComplete"
@@ -588,7 +589,8 @@
     private List<CharacterItem> equippedItems = new();
 
     // Equipment state
-    private bool hasWeaponEquipped;
+    // A melee weapon in hand to parry with
+    private bool hasParryWeapon;
     private bool hasShieldEquipped;
     private bool hasRangedWeaponEquipped;
     private int weaponSkillAS;
@@ -643,7 +645,6 @@
         selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
         hasRangedWeaponEquipped = rangedWeapons.Any();
-        hasWeaponEquipped = attackOptions.HasWeaponEquipped;
 
         // Detect shields
         var offHand = equippedItems.FirstOrDefault(i => i.EquippedSlot == EquipmentSlot.OffHand);
@@ -704,12 +705,6 @@
                 result.Add(skill);
                 attackSkills.Add(skill);
 
-                // Track weapon skill AS and name for parry
-                if (weaponSkillAS == 0)
-                {
-                    weaponSkillAS = skill.AbilityScore;
-                    weaponSkillName = skill.Name;
-                }
             }
             else if (category == "Weapon")
             {
@@ -753,18 +748,14 @@
             armorSkillAS = SkillLookup.Resolve(Character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
         if (hasShieldEquipped && !Character.Skills.Any(s => GetSkillCategory(s) == "Shield"))
             shieldSkillAS = SkillLookup.Resolve(Character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
-        if (weaponSkillAS == 0)
-        {
-            // No learned skill for an equipped weapon: parry with the weapon's skill at level 0
-            var defense = DefenseOptions.For(Character,
-                equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
-                skillDefinitions);
-            if (defense.HasParryWeapon)
-            {
-                weaponSkillAS = defense.ParryAS;
-                weaponSkillName = defense.ParrySkillName ?? "";
-            }
-        }
+        // Parry with the melee weapon in hand (level 0 when its skill isn't learned), as in
+        // targeted combat: a ranged weapon or a shield doesn't parry
+        var defense = DefenseOptions.For(Character,
+            equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
+            skillDefinitions);
+        hasParryWeapon = defense.HasParryWeapon;
+        weaponSkillAS = defense.ParryAS;
+        weaponSkillName = defense.ParrySkillName ?? "";
 
         filteredSkills = result;
         await InvokeAsync(StateHasChanged);
@@ -824,22 +815,12 @@
 
     private void StartAttack()
     {
-        // Attacking ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         selectedSkill = attackSkills.FirstOrDefault();
         combatMode = CombatMode.Attack;
     }
 
     private void StartAttackWithSkill(GameMechanics.SkillEdit skill)
     {
-        // Attacking ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         selectedSkill = skill;
 
         // Check if this skill matches a ranged weapon
@@ -849,18 +830,15 @@
         combatMode = isRangedSkill ? CombatMode.RangedAttack : CombatMode.Attack;
     }
 
-    private void StartDefend()
+    private async Task StartDefend()
     {
+        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        await LoadEquipmentAndSkills();
         combatMode = CombatMode.Defend;
     }
 
     private void StartRangedAttack()
     {
-        // Ranged attacking ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         combatMode = CombatMode.RangedAttack;
     }
 
@@ -878,11 +856,6 @@
 
     private async Task StartReload()
     {
-        // Reloading ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
 
         // Load available ammo sources from inventory
         await LoadAvailableAmmoSources();
@@ -904,11 +877,6 @@
 
     private void StartAnonymousAction()
     {
-        // Anonymous actions end parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         combatMode = CombatMode.AnonymousAction;
     }
 
@@ -919,32 +887,17 @@
 
     private void StartSkillCheckWithSkill(GameMechanics.SkillCheckContext? skill)
     {
-        // Skill checks end parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         preselectedSkillForCheck = skill;
         combatMode = CombatMode.SkillCheck;
     }
 
     private void StartMedical()
     {
-        // Medical treatment ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         combatMode = CombatMode.Medical;
     }
 
     private void StartUnload()
     {
-        // Unloading ends parry mode
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
         combatMode = CombatMode.Unload;
     }
 
@@ -1518,11 +1471,6 @@
     {
         if (!CanAct()) return;
 
-        // End parry mode if active
-        if (Character != null && CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
 
         pendingTargetingActionType = actionType;
         combatMode = CombatMode.SelectTarget;
@@ -1623,24 +1571,18 @@
 
     private async Task ActivateParryModeFromChip()
     {
-        if (Character == null || !hasWeaponEquipped) return;
+        if (Character == null) return;
+        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        await LoadEquipmentAndSkills();
+        if (!hasParryWeapon) return;
         if (!CanPerformActiveDefenseForStance()) return;
 
-        CombatStanceBehavior.ClearStance(Character);
-
         // Entering parry mode is an action: 1 AP + 1 FAT (or 2 AP if no FAT)
-        Character.ActionPoints.PayAction(Character.Fatigue.Value >= 1
+        var cost = GameMechanics.Combat.ActionCost.For(Character.Fatigue.Value >= 1
             ? ActionCostType.OneAPOneFat
             : ActionCostType.TwoAP);
-
-        var effect = EffectPortal.CreateChild(
-            EffectType.CombatStance,
-            CombatStanceBehavior.ParryModeName,
-            null, null,
-            CombatStanceBehavior.CreateParryModeState(weaponSkillName, weaponSkillAS));
-        effect.Description = CombatStanceBehavior.GetParryModeDescription(weaponSkillName);
-        effect.Source = "Combat";
-        Character.Effects.AddEffect(effect);
+        if (!Character.ActionPoints.CanPay(cost)) return;
+        CombatService.EnterParryMode(Character, weaponSkillName, cost);
 
         LogActivity($"{Character.Name} enters Parry Mode with {weaponSkillName}.", ActivityCategory.Combat);
 
@@ -1662,7 +1604,7 @@
 
     private string GetParryModeChipTooltip()
     {
-        if (!hasWeaponEquipped) return "Requires weapon equipped";
+        if (!hasParryWeapon) return "Requires a melee weapon in hand";
         if (!CanPerformActiveDefenseForStance()) return "Not enough AP/FAT to enter Parry Mode";
         return "Free parry defenses (costs 1 AP + 1 FAT to enter)";
     }
