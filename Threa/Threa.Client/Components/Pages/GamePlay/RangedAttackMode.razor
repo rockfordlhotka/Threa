@@ -3,6 +3,7 @@
 @using GameMechanics.Effects.Behaviors
 @using Threa.Dal.Dto
 
+@inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject IDiceRoller DiceRoller
 
@@ -1021,9 +1022,8 @@
         // Deduct base action costs and boost costs
         // The AS is read before the action is counted and paid for, so the round's first
         // shot takes no multiple-action penalty
-        var attackerSkillAS = weapon.SkillAS + GetMultiActionPenalty() + boostValue;
-
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+        int multipleActionPenalty = CombatService.PayAction(Character, ActionCost.For(costType, boostAPCost, boostFATCost));
+        var attackerSkillAS = weapon.SkillAS + multipleActionPenalty + boostValue;
 
         // Build request
         var request = new FirearmAttackRequest

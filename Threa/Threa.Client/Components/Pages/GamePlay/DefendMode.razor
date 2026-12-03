@@ -5,6 +5,7 @@
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject Threa.Dal.ICharacterItemDal CharacterItemDal
+@inject GameMechanics.Combat.CombatService CombatService
 
 <div class="defend-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -139,7 +140,7 @@
                                     else
                                     {
                                         <small class="text-muted d-block">
-                                            Roll Shield AS + 4dF+ vs TV 8. On success, absorbs damage.
+                                            Roll Shield AS + 4dF+ vs TV @CombatChecks.ShieldBlockTV. On success, absorbs damage.
                                             Can layer with other defenses. Costs 1 AP + 1 FAT (or 2 AP).
                                         </small>
                                     }
@@ -294,7 +295,7 @@
                             <button class="btn btn-info btn-lg w-100"
                                     @onclick="ExecuteShieldBlock"
                                     disabled="@(!CanDefend())">
-                                <i class="bi bi-dice-5"></i> Roll Shield Block vs TV 8
+                                <i class="bi bi-dice-5"></i> Roll Shield Block vs TV @CombatChecks.ShieldBlockTV
                             </button>
                         }
                         else
@@ -965,18 +966,14 @@
     {
         if (!CanDefend() || Character == null) return;
 
-        // The AS is read before the action is counted and paid for
-        int effectiveAS = GetEffectiveAS();
-
-        // Deduct costs if required
-        if (RequiresCost())
-        {
-            DeductCosts();
-        }
-
-        // Roll defense
-        int diceRoll = GameMechanics.Dice.Roll4dFPlus();
-        int tv = effectiveAS + diceRoll;
+        // An active defense pays and takes the multiple-action penalty (read before the action
+        // is counted); parry in parry mode is free and takes none
+        var roll = RequiresCost()
+            ? CombatService.RollAction(Character, GetBaseAS(), GetCost(), boostValue)
+            : CombatService.RollFree(GetBaseAS() + boostValue);
+        int effectiveAS = roll.AbilityScore;
+        int diceRoll = roll.Roll;
+        int tv = roll.Total;
 
         defenseResult = new DefenseResultData
         {
@@ -996,26 +993,19 @@
     {
         if (!CanDefend() || Character == null) return;
 
-        // The AS is read before the action is counted and paid for
-        int effectiveAS = ShieldSkillAS + boostValue + GetMultiActionPenalty();
-
-        // Deduct costs
-        DeductCosts();
-
-        // Roll shield block vs TV 8
-        int diceRoll = GameMechanics.Dice.Roll4dFPlus();
-        int rollTotal = effectiveAS + diceRoll;
-        bool success = rollTotal >= 8;
+        // Pays, then rolls Shield AS + boost + multiple-action penalty vs TV 8 (the same roll as
+        // a targeted exchange's block)
+        var block = CombatService.ShieldBlock(Character, ShieldSkillAS, GetCost(), boostValue);
 
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Shield Block",
             IsPassive = false,
             IsShieldBlock = true,
-            EffectiveAS = effectiveAS,
-            DiceRoll = diceRoll,
-            TV = 8,
-            ShieldBlockSuccess = success
+            EffectiveAS = block.AbilityScore,
+            DiceRoll = block.Roll,
+            TV = CombatChecks.ShieldBlockTV,
+            ShieldBlockSuccess = block.Succeeded
         };
 
         hasRolled = true;
@@ -1023,11 +1013,13 @@
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
+    private ActionCost GetCost() => ActionCost.For(costType, boostAPCost, boostFATCost);
+
     private void DeductCosts()
     {
         if (Character == null) return;
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
+        CombatService.PayAction(Character, GetCost());
     }
 
     private void ResetDefense()
@@ -1110,7 +1102,7 @@
         string message;
         if (defenseResult.IsShieldBlock)
         {
-            message = $"{Character?.Name} attempts Shield Block: {(defenseResult.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {defenseResult.EffectiveAS + defenseResult.DiceRoll} vs TV 8)";
+            message = $"{Character?.Name} attempts Shield Block: {(defenseResult.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {defenseResult.EffectiveAS + defenseResult.DiceRoll} vs TV {CombatChecks.ShieldBlockTV})";
         }
         else if (defenseResult.IsPassive)
         {
@@ -1156,7 +1148,7 @@
             DamageType = null, // Will be set in DamageResolution
             DamageClass = null, // Will be set in DamageResolution
             ShieldBlockSuccess = defenseResult.IsShieldBlock ? defenseResult.ShieldBlockSuccess : null,
-            ShieldBlockRV = defenseResult.IsShieldBlock ? (defenseResult.EffectiveAS + defenseResult.DiceRoll - 8) : null,
+            ShieldBlockRV = defenseResult.IsShieldBlock ? (defenseResult.EffectiveAS + defenseResult.DiceRoll - CombatChecks.ShieldBlockTV) : null,
             CalledShotLocation = isCalledShot ? calledShotLocation : null
         };
 

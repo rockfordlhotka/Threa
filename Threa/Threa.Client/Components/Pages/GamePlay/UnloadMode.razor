@@ -3,6 +3,7 @@
 @using GameMechanics.Effects.Behaviors
 @using Threa.Dal.Dto
 
+@inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
@@ -416,7 +417,7 @@
             }
         }
 
-        Character.ActionPoints.PayAction(costType);
+        CombatService.PayAction(Character, ActionCost.For(costType));
 
         // Calculate unload amounts
         int rounds = GetRoundsToUnload();

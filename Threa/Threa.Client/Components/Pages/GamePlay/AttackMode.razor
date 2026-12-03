@@ -3,8 +3,8 @@
 @using GameMechanics.Effects.Behaviors
 @using Threa.Dal.Dto
 
-@inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject Radzen.DialogService DialogService
+@inject GameMechanics.Combat.CombatService CombatService
 
 <div class="attack-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -377,6 +377,10 @@
     [Parameter]
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
+    /// <summary>The Physicality AS for the damage-bonus check (<c>AttackOptions.Physicality</c>; level 0 when not learned).</summary>
+    [Parameter]
+    public int? PhysicalityAS { get; set; }
+
     [Parameter]
     public List<GameMechanics.SkillEdit>? AvailableSkills { get; set; }
 
@@ -498,6 +502,12 @@
         boostFATCost = cost.FATCost;
     }
 
+    // The Physicality AS from the page's attack options (level 0 when not learned), else the
+    // learned skill; null when neither is known
+    private int? GetPhysicalityAS() =>
+        PhysicalityAS ?? Character?.Skills.FirstOrDefault(s =>
+            s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase))?.AbilityScore;
+
     private int GetMultiActionPenalty()
     {
         return Character?.ActionPoints.MultiActionPenalty ?? 0;
@@ -575,38 +585,30 @@
         var skill = GetSelectedSkill();
         if (skill == null) return;
 
-        // The AS is read before the action is counted and paid for, so the round's first
-        // attack takes no multiple-action penalty
-        int effectiveAS = GetEffectiveAS();
+        // Pays, then rolls with the AS read before the action is counted, so the round's
+        // first attack takes no multiple-action penalty
+        var roll = CombatService.RollAction(Character, skill.AbilityScore + GetActiveAVModifier(),
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
+        int effectiveAS = roll.AbilityScore;
+        int diceRoll = roll.Roll;
+        int av = roll.Total;
 
-        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
-
-        // Roll attack
-        int diceRoll = GameMechanics.Dice.Roll4dFPlus();
-        int av = effectiveAS + diceRoll;
-
-        // Physicality bonus (if included)
+        // Physicality bonus (if included): the same check as a targeted attack, at level 0
+        // (STR - 5) for a character who hasn't learned the skill
         int physicalityAS = 0;
         int physicalityRoll = 0;
         int physicalitySV = 0;
         int physicalityBonus = 0;
         PhysicalityBonusResult? physResult = null;
 
-        if (includePhysicality)
+        if (includePhysicality && GetPhysicalityAS() is int physAS)
         {
-            var physSkill = Character.Skills.FirstOrDefault(s =>
-                s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase));
-            if (physSkill != null)
-            {
-                physicalityAS = physSkill.AbilityScore;
-                physicalityRoll = GameMechanics.Dice.Roll4dFPlus();
-                physicalitySV = physicalityAS + physicalityRoll - 8; // TV 8
-
-                // Use the combat result table for physicality
-                physResult = CombatResultTables.GetPhysicalityBonus(physicalitySV);
-                physicalityBonus = physResult.SVModifier;
-
-            }
+            var physicality = CombatService.CheckPhysicality(physAS);
+            physicalityAS = physAS;
+            physicalityRoll = physicality.Roll;
+            physicalitySV = physicality.RV;
+            physResult = physicality.Bonus;
+            physicalityBonus = physResult.SVModifier;
         }
 
         // Store debuff info to be applied when attack completes (not during current attack)
@@ -667,25 +669,9 @@
         if (attackResult == null || Character == null) return;
 
         // Apply deferred debuff effect now that attack is complete
-        if (attackResult.PendingDebuffAttackPenalty < 0 && attackResult.PendingDebuffDurationRounds > 0)
+        if (CombatService.ApplyPhysicalityPenalty(Character, attackResult.PendingDebuffAttackPenalty,
+                attackResult.PendingDebuffDurationRounds, attackResult.PhysicalityDebuffDescription))
         {
-            var debuffState = new DebuffState
-            {
-                AttackPenalty = attackResult.PendingDebuffAttackPenalty
-            };
-
-            var debuff = EffectPortal.CreateChild(
-                EffectType.Debuff,
-                "Overexertion",
-                null,
-                attackResult.PendingDebuffDurationRounds,
-                debuffState.Serialize());
-
-            debuff.Description = attackResult.PhysicalityDebuffDescription;
-            debuff.Source = "Physicality Check";
-
-            Character.Effects.AddEffect(debuff);
-
             // Save character state with the new effect
             Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         }

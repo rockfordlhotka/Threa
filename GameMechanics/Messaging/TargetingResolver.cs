@@ -20,10 +20,10 @@ namespace GameMechanics.Messaging;
 public static class TargetingResolver
 {
     /// <summary>TV for the automatic Physicality damage-bonus check.</summary>
-    public const int PhysicalityTV = GameRules.StandardTV;
+    public const int PhysicalityTV = CombatChecks.PhysicalityTV;
 
     /// <summary>TV for a shield block roll (Shield AS + 4dF+ vs 8).</summary>
-    public const int ShieldBlockTV = GameRules.StandardTV;
+    public const int ShieldBlockTV = CombatChecks.ShieldBlockTV;
 
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
@@ -119,9 +119,9 @@ public static class TargetingResolver
             // negative RVs give the attacker an AV penalty for some rounds (RVS chart).
             if (attackerData.UsePhysicality)
             {
-                int physRoll = diceRoller.Roll4dFPlus();
-                physRV = attackerData.PhysicalityAS + physRoll - PhysicalityTV;
-                physBonus = CombatResultTables.GetPhysicalityBonus(physRV.Value);
+                var physicality = CombatChecks.Physicality(attackerData.PhysicalityAS, diceRoller);
+                physRV = physicality.RV;
+                physBonus = physicality.Bonus;
                 sv += physBonus.SVModifier;
             }
 
@@ -330,10 +330,11 @@ public static class TargetingResolver
     /// </summary>
     private static ShieldBlockRoll RollShieldBlock(TargetingDefenderData defenderData, IDiceRoller diceRoller)
     {
-        int roll = diceRoller.Roll4dFPlus();
         int boost = defenderData.APBoost + defenderData.FATBoost;
-        int total = defenderData.ShieldAS + roll + boost + defenderData.MultipleActionPenalty;
-        int rv = total - ShieldBlockTV;
+        var check = CombatChecks.ShieldBlock(defenderData.ShieldAS + boost + defenderData.MultipleActionPenalty, diceRoller);
+        int roll = check.Roll;
+        int total = check.Total;
+        int rv = check.RV;
         string boostText = (boost > 0 ? $" + {boost} (boost)" : "") + MultipleActionText(defenderData.MultipleActionPenalty);
         string outcome = defenderData.Shield == null
             ? "no shield equipped"
