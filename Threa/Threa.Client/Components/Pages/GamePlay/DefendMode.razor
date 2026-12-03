@@ -27,7 +27,7 @@
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
                                 <strong><i class="bi bi-shield-check"></i> Parry Mode Active</strong>
-                                <div class="small">Using @parrySkillName (AS @parrySkillAS). Parry defenses are FREE.</div>
+                                <div class="small">Using @parrySkillName (AS @GetParryAS()). Parries are FREE (a boost is still paid).</div>
                             </div>
                             <button class="btn btn-outline-danger btn-sm" @onclick="EndParryModeClicked">
                                 End Parry Mode
@@ -87,7 +87,7 @@
                                         <strong>Enter Parry Mode</strong>
                                         @if (!HasWeaponEquipped)
                                         {
-                                            <small class="text-danger d-block">Requires equipped weapon.</small>
+                                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
                                         }
                                         else if (!CanPerformActiveDefense())
                                         {
@@ -103,7 +103,7 @@
                                 </div>
                             }
 
-                            <!-- Parry (when in parry mode) -->
+                            <!-- Parry: free in parry mode (a boost is still paid), else an action -->
                             @if (isInParryMode)
                             {
                                 <div class="form-check">
@@ -114,8 +114,31 @@
                                     <label class="form-check-label" for="defParry">
                                         <strong>Parry (FREE)</strong>
                                         <small class="text-success d-block">
-                                            TV = @parrySkillName AS + 4dF+. No cost while in Parry Mode!
+                                            TV = @parrySkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
                                         </small>
+                                    </label>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="defenseType"
+                                           id="defParry" value="Parry"
+                                           checked="@(defenseType == DefenseTypeOption.Parry)"
+                                           disabled="@(!HasWeaponEquipped || !CanPerformActiveDefense())"
+                                           @onchange="@(() => SetDefenseType(DefenseTypeOption.Parry))">
+                                    <label class="form-check-label @(!HasWeaponEquipped || !CanPerformActiveDefense() ? "text-muted" : "")" for="defParry">
+                                        <strong>Parry</strong>
+                                        @if (!HasWeaponEquipped)
+                                        {
+                                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
+                                        }
+                                        else
+                                        {
+                                            <small class="text-muted d-block">
+                                                TV = @WeaponSkillName AS + 4dF+. Costs 1 AP + 1 FAT (or 2 AP), without entering Parry Mode.
+                                            </small>
+                                        }
                                     </label>
                                 </div>
                             }
@@ -162,10 +185,13 @@
                                                 OnCostTypeSelected="OnCostTypeChanged" />
                         </div>
                     </div>
+                }
 
+                @if (RequiresCost() || IsFreeParry)
+                {
                     <div class="card mb-3">
                         <div class="card-header">
-                            <strong>3. Boost (Optional)</strong>
+                            <strong>@(IsFreeParry ? "2. Boost (Optional, paid even in Parry Mode)" : "3. Boost (Optional)")</strong>
                         </div>
                         <div class="card-body">
                             <BoostSelector AvailableAP="@GetAvailableAPForBoost()"
@@ -246,7 +272,7 @@
                                         <td>Boost:</td>
                                         <td class="fw-bold text-success">+@boostValue</td>
                                     </tr>
-                                    @if (GetMultiActionPenalty() != 0)
+                                    @if (RequiresCost() && GetMultiActionPenalty() != 0)
                                     {
                                         <tr>
                                             <td>Multi-Action Penalty:</td>
@@ -265,7 +291,7 @@
                                     <td>Cost:</td>
                                     <td>@GetCostDisplayText()</td>
                                 </tr>
-                                @if (boostValue > 0 && RequiresCost())
+                                @if (boostValue > 0 && (RequiresCost() || IsFreeParry))
                                 {
                                     <tr>
                                         <td>Boost Cost:</td>
@@ -635,6 +661,9 @@
     [Parameter] public EventCallback<DefenseHitData> OnHit { get; set; }
     [Parameter] public string? ActiveStance { get; set; }
 
+    /// <summary>The skill definitions (<c>AttackOptions.SkillDefinitions</c>), so the parry uses the weapon skill's current AS.</summary>
+    [Parameter] public IReadOnlyList<Skill>? SkillDefinitions { get; set; }
+
     private enum DefenseTypeOption { Passive, Dodge, EnterParry, Parry, ShieldBlock }
 
     private DefenseTypeOption defenseType = DefenseTypeOption.Passive;
@@ -657,7 +686,6 @@
     // Parry mode state
     private bool isInParryMode;
     private string parrySkillName = "";
-    private int parrySkillAS;
 
     // Equipped armor state
     private List<EquippedArmorInfo> equippedArmor = new();
@@ -671,7 +699,6 @@
             if (isInParryMode)
             {
                 parrySkillName = CombatStanceBehavior.GetParrySkillName(Character);
-                parrySkillAS = CombatStanceBehavior.GetParrySkillAS(Character);
             }
 
             // Pre-select defense type based on active stance (only on initial load, not after rolling)
@@ -805,7 +832,7 @@
     private bool RequiresCost() => defenseType switch
     {
         DefenseTypeOption.Passive => false,
-        DefenseTypeOption.Parry when isInParryMode => false, // Free while in parry mode
+        DefenseTypeOption.Parry when isInParryMode => false, // Free while in parry mode (a boost is still paid)
         _ => true
     };
 
@@ -814,7 +841,7 @@
         DefenseTypeOption.Passive => "Passive",
         DefenseTypeOption.Dodge => "Active Dodge",
         DefenseTypeOption.EnterParry => "Enter Parry Mode",
-        DefenseTypeOption.Parry => "Parry (Free)",
+        DefenseTypeOption.Parry => isInParryMode ? "Parry (Free)" : "Parry",
         DefenseTypeOption.ShieldBlock => "Shield Block",
         _ => "Unknown"
     };
@@ -830,10 +857,24 @@
     {
         DefenseTypeOption.Passive => GetDodgeAS(),
         DefenseTypeOption.Dodge => GetDodgeAS(),
-        DefenseTypeOption.Parry => parrySkillAS,
+        DefenseTypeOption.Parry => GetParryAS(),
         DefenseTypeOption.ShieldBlock => ShieldSkillAS,
         _ => 0
     };
+
+    // The parry weapon skill's current AS (level 0 when not learned): parry mode's skill, or the
+    // equipped weapon's for a parry outside parry mode
+    private int GetParryAS()
+    {
+        if (Character == null) return 0;
+        var skillName = isInParryMode && !string.IsNullOrEmpty(parrySkillName) ? parrySkillName : WeaponSkillName;
+        return SkillLookup.Resolve(Character, skillName, SkillDefinitions)?.AbilityScore ?? WeaponSkillAS;
+    }
+
+    private GameMechanics.Combat.ActionCost GetBoostCost() => new(boostAPCost, boostFATCost);
+
+    // A parry in parry mode: free, but a boost on it is paid
+    private bool IsFreeParry => defenseType == DefenseTypeOption.Parry && isInParryMode;
 
     private int GetMultiActionPenalty() => Character?.ActionPoints.MultiActionPenalty ?? 0;
 
@@ -858,7 +899,7 @@
 
     private string GetCostDisplayText()
     {
-        if (!RequiresCost()) return "None (Free)";
+        if (!RequiresCost()) return defenseType == DefenseTypeOption.Parry ? "None (Free; a boost is paid)" : "None (Free)";
         return costType switch
         {
             ActionCostType.OneAPOneFat => "1 AP + 1 FAT",
@@ -899,6 +940,8 @@
     private bool CanDefend()
     {
         if (Character == null) return false;
+        if (defenseType == DefenseTypeOption.Parry && isInParryMode)
+            return Character.ActionPoints.CanPay(GetBoostCost());
         if (!RequiresCost()) return !Character.IsPassedOut;
         return CanAct();
     }
@@ -920,29 +963,14 @@
     {
         if (!CanAct() || Character == null) return;
 
-        // Deduct costs
-        DeductCosts();
-
-        // Create parry mode effect using CreateChild with parameters:
-        // EffectType, Name, Location (null), DurationRounds (null = indefinite), BehaviorState
-        var effect = EffectPortal.CreateChild(
-            EffectType.CombatStance,
-            CombatStanceBehavior.ParryModeName,
-            null, // no body location
-            null, // indefinite duration (until action breaks it)
-            CombatStanceBehavior.CreateParryModeState(WeaponSkillName, WeaponSkillAS));
-
-        effect.Description = CombatStanceBehavior.GetParryModeDescription(WeaponSkillName);
-        effect.Source = "Combat";
-
-        Character.Effects.AddEffect(effect);
+        // An action: pays (with any boost) and puts the character in parry mode
+        CombatService.EnterParryMode(Character, WeaponSkillName, GetCost());
 
         // Save and update state
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         isInParryMode = true;
         parrySkillName = WeaponSkillName;
-        parrySkillAS = WeaponSkillAS;
         defenseType = DefenseTypeOption.Parry;
 
         var message = $"{Character.Name} enters Parry Mode with {WeaponSkillName}.";
@@ -969,8 +997,9 @@
         // An active defense pays and takes the multiple-action penalty (read before the action
         // is counted); parry in parry mode is free and takes none
         var roll = RequiresCost()
-            ? CombatService.RollAction(Character, GetBaseAS(), GetCost(), boostValue)
-            : CombatService.RollFree(GetBaseAS() + boostValue);
+            ? CombatService.RollAction(Character, GetBaseAS(), GetCost(), boostValue,
+                isParry: defenseType == DefenseTypeOption.Parry)
+            : CombatService.RollFreeParry(Character, GetBaseAS(), GetBoostCost(), boostValue);
         int effectiveAS = roll.AbilityScore;
         int diceRoll = roll.Roll;
         int tv = roll.Total;

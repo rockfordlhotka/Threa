@@ -133,18 +133,21 @@
                 {
                     <hr />
                     
-                    <!-- Defense Cost Selection -->
-                    <div class="mb-3">
-                        <label class="form-label fw-bold">Defense Cost</label>
-                        <ActionCostSelector AP="@Options.MaxAPBoost" 
-                                            Fat="@Options.MaxFATBoost" 
-                                            IsReadOnly="@IsReadOnly"
-                                            OnCostTypeSelected="OnDefenseCostTypeChanged" />
-                        <small class="text-muted">Choose how to pay for active defense</small>
-                    </div>
+                    @if (!IsFreeParry)
+                    {
+                        <!-- Defense Cost Selection -->
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">Defense Cost</label>
+                            <ActionCostSelector AP="@Options.MaxAPBoost" 
+                                                Fat="@Options.MaxFATBoost" 
+                                                IsReadOnly="@IsReadOnly"
+                                                OnCostTypeSelected="OnDefenseCostTypeChanged" />
+                            <small class="text-muted">Choose how to pay for active defense</small>
+                        </div>
+                    }
                     
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Defense Boost (Optional)</label>
+                        <label class="form-label fw-bold">Defense Boost (Optional@(IsFreeParry ? "; paid even in Parry Mode" : ""))</label>
                         <BoostSelector AvailableAP="@GetAvailableAPForBoost()"
                                        AvailableFAT="@GetAvailableFATForBoost()"
                                        CostType="@defenseCostType"
@@ -245,15 +248,18 @@
             defenseType = DefenseType.Parry;
     }
 
+    // A parry in parry mode costs nothing itself; only its boost is paid
+    private bool IsFreeParry => defenseType == DefenseType.Parry && Options.IsInParryMode;
+
     private int GetAvailableAPForBoost()
     {
-        var baseCost = defenseCostType == ActionCostType.TwoAP ? 2 : 1;
+        var baseCost = IsFreeParry ? 0 : defenseCostType == ActionCostType.TwoAP ? 2 : 1;
         return Math.Max(0, Options.MaxAPBoost - baseCost);
     }
 
     private int GetAvailableFATForBoost()
     {
-        var baseCost = defenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
+        var baseCost = IsFreeParry ? 0 : defenseCostType == ActionCostType.OneAPOneFat ? 1 : 0;
         return Math.Max(0, Options.MaxFATBoost - baseCost);
     }
 
@@ -351,7 +357,7 @@
         IsReadOnly ? "TV = Weapon AS + roll (1 AP + 1 FAT)"
         : !Options.HasParryWeapon ? "Needs a melee weapon equipped"
         : !Options.CanAct ? UnavailableReason
-        : Options.IsInParryMode ? $"FREE while in Parry Mode ({Options.ParryWeaponName})"
+        : Options.IsInParryMode ? $"FREE while in Parry Mode ({Options.ParryWeaponName}); a boost is still paid"
         : !Options.CanParry ? UnavailableReason
         : $"TV = {Options.ParrySkillName} AS + roll (1 AP + 1 FAT)";
 }

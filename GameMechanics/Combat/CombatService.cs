@@ -106,16 +106,32 @@ public class CombatService
         GetCost(data.ActionCostType, data.APBoost, data.FATBoost);
 
     /// <summary>
-    /// Cost of a defense, or null for a passive defense (which costs nothing).
-    /// Dodge, shield block and parry are active; parry is free while in parry mode.
+    /// Cost of a defense, or null when it costs nothing. Dodge, shield block and a parry outside
+    /// parry mode are actions: 1 AP + 1 FAT (or 2 AP) plus any boost. A parry in parry mode is
+    /// free, but a boost on it is still paid (<see cref="IsFreeParryWithBoost"/>). A passive
+    /// defense costs nothing.
     /// </summary>
-    public static ActionCost? GetDefenseCost(TargetingDefenderData data) =>
-        IsActiveDefense(data) ? GetCost(data.DefenseCostType, data.APBoost, data.FATBoost) : null;
+    public static ActionCost? GetDefenseCost(TargetingDefenderData data)
+    {
+        if (IsActiveDefense(data))
+            return GetCost(data.DefenseCostType, data.APBoost, data.FATBoost);
+        if (IsFreeParryWithBoost(data))
+            return new ActionCost(data.APBoost, data.FATBoost);
+        return null;
+    }
 
+    /// <summary>A defense that is an action (costs AP and counts as an action).</summary>
     public static bool IsActiveDefense(TargetingDefenderData data) =>
         data.DefenseType == DefenseType.Dodge ||
         data.DefenseType == DefenseType.ShieldBlock ||
         (data.DefenseType == DefenseType.Parry && !data.IsInParryMode);
+
+    /// <summary>
+    /// A parry in parry mode with a boost: the parry is free and not an action, but the boost's
+    /// AP and FAT are paid.
+    /// </summary>
+    public static bool IsFreeParryWithBoost(TargetingDefenderData data) =>
+        data.DefenseType == DefenseType.Parry && data.IsInParryMode && (data.APBoost > 0 || data.FATBoost > 0);
 
     private static ActionCost GetCost(ActionCostType costType, int apBoost, int fatBoost) =>
         ActionCost.For(costType, apBoost, fatBoost);
@@ -135,55 +151,121 @@ public class CombatService
         GetDefenseCost(data) is not { } cost || defender.ActionPoints.CanPay(cost);
 
     /// <summary>
-    /// Charges the attacker when they lock in their attack. Throws
+    /// Charges the attacker when they lock in their attack, which ends parry mode. Throws
     /// <see cref="InvalidOperationException"/> if they can't pay (<see cref="CanPayAttackCost"/>).
     /// </summary>
-    public void PayAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
+    public void PayAttackCost(CharacterEdit attacker, TargetingAttackerData data)
+    {
+        string? parryMode = CurrentParryMode(attacker);
         Charge(attacker, GetAttackCost(data));
+        data.ParryModeSkillName = parryMode;
+    }
 
     /// <summary>
-    /// Gives back what <see cref="PayAttackCost"/> charged, when a confirmed attack is cancelled.
+    /// Gives back what <see cref="PayAttackCost"/> charged, when a confirmed attack is cancelled,
+    /// and puts the attacker back in the parry mode the attack ended.
     /// </summary>
-    public void RefundAttackCost(CharacterEdit attacker, TargetingAttackerData data) =>
+    public void RefundAttackCost(CharacterEdit attacker, TargetingAttackerData data)
+    {
         Refund(attacker, GetAttackCost(data));
+        RestoreParryMode(attacker, data.ParryModeSkillName);
+    }
 
     /// <summary>
-    /// Charges the defender for an active defense. Returns false (and charges nothing)
-    /// for a passive defense. Throws <see cref="InvalidOperationException"/> if they can't pay
-    /// (<see cref="CanPayDefenseCost"/>).
+    /// Charges the defender for the defense: an active defense as an action (which ends parry
+    /// mode, unless it's a parry), a free parry's boost as a cost that isn't an action. Returns
+    /// false, and charges nothing, when the defense costs nothing. Throws
+    /// <see cref="InvalidOperationException"/> if they can't pay (<see cref="CanPayDefenseCost"/>).
     /// </summary>
     public bool PayDefenseCost(CharacterEdit defender, TargetingDefenderData data)
     {
         var cost = GetDefenseCost(data);
         if (cost is null) return false;
-        Charge(defender, cost.Value);
+        if (IsActiveDefense(data))
+        {
+            bool endsParryMode = data.DefenseType != DefenseType.Parry;
+            string? parryMode = endsParryMode ? CurrentParryMode(defender) : null;
+            Charge(defender, cost.Value, endsParryMode);
+            data.ParryModeSkillName = parryMode;
+        }
+        else
+        {
+            ChargeNonAction(defender, cost.Value);
+        }
         return true;
     }
 
     /// <summary>
-    /// Gives back what <see cref="PayDefenseCost"/> charged. Returns false for a passive defense.
+    /// Gives back what <see cref="PayDefenseCost"/> charged, and the parry mode a dodge or block
+    /// ended. Returns false when the defense cost nothing.
     /// </summary>
     public bool RefundDefenseCost(CharacterEdit defender, TargetingDefenderData data)
     {
         var cost = GetDefenseCost(data);
         if (cost is null) return false;
-        Refund(defender, cost.Value);
+        if (IsActiveDefense(data))
+        {
+            Refund(defender, cost.Value);
+            if (data.DefenseType != DefenseType.Parry)
+                RestoreParryMode(defender, data.ParryModeSkillName);
+        }
+        else
+        {
+            defender.ActionPoints.Refund(cost.Value);
+        }
         return true;
+    }
+
+    /// <summary>
+    /// Enters parry mode with <paramref name="weaponSkillName"/>: an action, paid with
+    /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP). Its parries are then free until the
+    /// character takes another action. Throws <see cref="InvalidOperationException"/> if the
+    /// character can't pay.
+    /// </summary>
+    public void EnterParryMode(CharacterEdit character, string weaponSkillName, ActionCost cost)
+    {
+        Charge(character, cost);
+        CombatStanceBehavior.EnterParryMode(character, _effectPortal, weaponSkillName);
     }
 
     // Refuses what the character can't pay: FAT can't be overdrawn (spending the last of it
     // floors at 0 with the FAT-0 penalty), so a refund of an overdrawn cost would give back
-    // FAT that was never taken.
-    private static void Charge(CharacterEdit character, ActionCost cost)
+    // FAT that was never taken. Taking an action other than a parry ends parry mode
+    // (COMBAT_SYSTEM.md "Active Defense: Parry").
+    private static void Charge(CharacterEdit character, ActionCost cost, bool endsParryMode = true)
     {
         if (!character.ActionPoints.CanPay(cost))
             throw new InvalidOperationException(
                 $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
         character.ActionPoints.PayAction(cost);
+        if (endsParryMode)
+            CombatStanceBehavior.EndParryMode(character);
+    }
+
+    // A cost that isn't an action (a free parry's boost): not counted, ends nothing
+    private static void ChargeNonAction(CharacterEdit character, ActionCost cost)
+    {
+        if (!character.ActionPoints.CanPay(cost))
+            throw new InvalidOperationException(
+                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
+        character.ActionPoints.Pay(cost);
     }
 
     private static void Refund(CharacterEdit character, ActionCost cost) =>
         character.ActionPoints.RefundAction(cost);
+
+    // The weapon skill of the parry mode the character is in, or null
+    private static string? CurrentParryMode(CharacterEdit character) =>
+        CombatStanceBehavior.IsInParryMode(character) ? CombatStanceBehavior.GetParrySkillName(character) : null;
+
+    // A cancelled action doesn't end parry mode: put back the parry mode the payment ended,
+    // unless the character has taken up another stance since
+    private void RestoreParryMode(CharacterEdit character, string? parryModeSkillName)
+    {
+        if (string.IsNullOrEmpty(parryModeSkillName) || CombatStanceBehavior.GetActiveStanceName(character) != null)
+            return;
+        CombatStanceBehavior.EnterParryMode(character, _effectPortal, parryModeSkillName);
+    }
 
     #endregion
 
@@ -191,8 +273,8 @@ public class CombatService
 
     /// <summary>
     /// Pays for an action and returns the multiple-action penalty (0 or -1) read before it was
-    /// counted, for an action whose roll is made elsewhere (e.g. a resolver). Throws
-    /// <see cref="InvalidOperationException"/> if the character can't pay
+    /// counted, for an action whose roll is made elsewhere (e.g. a resolver). Taking the action
+    /// ends parry mode. Throws <see cref="InvalidOperationException"/> if the character can't pay
     /// (<see cref="ActionPoints.CanPay(ActionCost)"/>).
     /// </summary>
     public int PayAction(CharacterEdit character, ActionCost cost)
@@ -205,23 +287,34 @@ public class CombatService
     /// <summary>
     /// Takes an action that rolls against a TV: the action's AS is <paramref name="skillAS"/> +
     /// <paramref name="boost"/> + the multiple-action penalty (read before the action is counted,
-    /// design/ACTIONS.md), then the cost is paid and 4dF+ rolled. Throws
+    /// design/ACTIONS.md), then the cost is paid and 4dF+ rolled. Ends parry mode, unless
+    /// <paramref name="isParry"/> (a paid parry outside parry mode). Throws
     /// <see cref="InvalidOperationException"/> if the character can't pay.
     /// </summary>
     /// <param name="skillAS">The skill AS (<see cref="SkillEdit.AbilityScore"/>) or
     /// <see cref="ActionAbilityScore.ForAttribute"/>, with any weapon AV modifier.</param>
-    public ActionRoll RollAction(CharacterEdit character, int skillAS, ActionCost cost, int boost = 0)
+    public ActionRoll RollAction(CharacterEdit character, int skillAS, ActionCost cost, int boost = 0, bool isParry = false)
     {
-        int penalty = PayAction(character, cost);
+        int penalty = ActionAbilityScore.MultipleActionPenalty(character);
+        Charge(character, cost, endsParryMode: !isParry);
         return new ActionRoll(skillAS + boost + penalty, penalty, _diceRoller.Roll4dFPlus());
     }
 
     /// <summary>
-    /// A roll that isn't an action (no cost, no multiple-action penalty), e.g. a parry while in
-    /// parry mode: <paramref name="abilityScore"/> + 4dF+.
+    /// A parry in parry mode: not an action (no multiple-action penalty, nothing counted), but a
+    /// boost is paid (<paramref name="boostCost"/>, as a cost that isn't an action). Rolls
+    /// <paramref name="parryAS"/> + <paramref name="boost"/> + 4dF+. Throws
+    /// <see cref="InvalidOperationException"/> if the character can't pay the boost (or can't
+    /// act).
     /// </summary>
-    public ActionRoll RollFree(int abilityScore) =>
-        new(abilityScore, 0, _diceRoller.Roll4dFPlus());
+    public ActionRoll RollFreeParry(CharacterEdit character, int parryAS, ActionCost boostCost, int boost = 0)
+    {
+        if (boostCost.AP > 0 || boostCost.FAT > 0)
+            ChargeNonAction(character, boostCost);
+        else if (!character.CanAct)
+            throw new InvalidOperationException($"{character.Name} can't parry: {character.CannotActReason}.");
+        return new ActionRoll(parryAS + boost, 0, _diceRoller.Roll4dFPlus());
+    }
 
     /// <summary>
     /// An active shield block: pays for it (an action) and rolls Shield AS + boost + the

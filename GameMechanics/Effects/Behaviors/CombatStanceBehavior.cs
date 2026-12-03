@@ -22,7 +22,8 @@ public class CombatStanceState
     public string SkillName { get; set; } = "";
 
     /// <summary>
-    /// The AS value for the stance skill at time of entering.
+    /// The skill's AS when the stance was entered. Kept for stored data only: a parry uses the
+    /// skill's current AS.
     /// </summary>
     public int SkillAS { get; set; }
 
@@ -51,11 +52,12 @@ public class CombatStanceState
 /// <summary>
 /// Behavior for combat stances like Parry Mode.
 ///
-/// Per COMBAT_SYSTEM.md:
-/// - Parry mode costs 1 AP + 1 FAT (or 2 AP) to enter
-/// - While in parry mode, parry defenses are FREE
+/// Per COMBAT_SYSTEM.md "Active Defense: Parry":
+/// - Entering parry mode is an action, 1 AP + 1 FAT (or 2 AP) (<see cref="Combat.CombatService.EnterParryMode"/>)
+/// - While in parry mode, a parry costs nothing (a boost is still paid)
 /// - Only works against melee attacks (not ranged)
-/// - Parry mode ends when the character takes any non-parry action
+/// - Parry mode ends when the character takes any non-parry action (when it's paid for, not
+///   when it's started and cancelled; <see cref="Combat.CombatService"/> ends it)
 /// </summary>
 public class CombatStanceBehavior : IEffectBehavior
 {
@@ -133,18 +135,35 @@ public class CombatStanceBehavior : IEffectBehavior
     /// Creates the initial BehaviorState for a Parry Mode effect.
     /// </summary>
     /// <param name="weaponSkillName">The weapon skill being used for parry.</param>
-    /// <param name="weaponSkillAS">The weapon skill's AS value.</param>
     /// <returns>Serialized behavior state.</returns>
-    public static string CreateParryModeState(string weaponSkillName, int weaponSkillAS)
+    public static string CreateParryModeState(string weaponSkillName)
     {
         var state = new CombatStanceState
         {
             StanceType = ParryStance,
             SkillName = weaponSkillName,
-            SkillAS = weaponSkillAS,
             DefensesThisRound = 0
         };
         return state.Serialize();
+    }
+
+    /// <summary>
+    /// Puts the character in parry mode with <paramref name="weaponSkillName"/> (replacing any
+    /// other stance). Doesn't charge anything: entering parry mode is an action, paid through
+    /// <see cref="Combat.CombatService.EnterParryMode"/>.
+    /// </summary>
+    public static EffectRecord EnterParryMode(CharacterEdit character, Csla.IChildDataPortal<EffectRecord> effectPortal, string weaponSkillName)
+    {
+        var effect = effectPortal.CreateChild(
+            EffectType.CombatStance,
+            ParryModeName,
+            null, // no body location
+            null, // no duration: lasts until a non-parry action or a stance change ends it
+            CreateParryModeState(weaponSkillName));
+        effect.Description = GetParryModeDescription(weaponSkillName);
+        effect.Source = "Combat";
+        character.Effects.AddEffect(effect);
+        return effect;
     }
 
     /// <summary>
@@ -152,7 +171,7 @@ public class CombatStanceBehavior : IEffectBehavior
     /// </summary>
     public static string GetParryModeDescription(string weaponSkillName)
     {
-        return $"Parrying with {weaponSkillName}. Free parry defenses against melee. Ends on non-parry action.";
+        return $"Parrying with {weaponSkillName}. Free parry defenses against melee (a boost is still paid). Ends on a non-parry action.";
     }
 
     /// <summary>
@@ -186,19 +205,8 @@ public class CombatStanceBehavior : IEffectBehavior
     }
 
     /// <summary>
-    /// Gets the weapon skill AS for parry defense.
-    /// </summary>
-    public static int GetParrySkillAS(CharacterEdit character)
-    {
-        var parryEffect = GetParryModeEffect(character);
-        if (parryEffect == null) return 0;
-
-        var state = CombatStanceState.Deserialize(parryEffect.BehaviorState);
-        return state.SkillAS;
-    }
-
-    /// <summary>
-    /// Gets the weapon skill name for parry defense.
+    /// Gets the weapon skill name for parry defense ("" when not in parry mode). The parry's AS
+    /// is that skill's current AS.
     /// </summary>
     public static string GetParrySkillName(CharacterEdit character)
     {

@@ -177,6 +177,13 @@ public class TargetingAttackerData
     public int CurrentLoadedAmmo { get; init; }
 
     /// <summary>
+    /// The parry mode (its weapon skill) that paying for this attack ended, or null. Set by
+    /// <see cref="CombatService.PayAttackCost"/>, so a refund (the attack cancelled) puts the
+    /// attacker back in parry mode.
+    /// </summary>
+    public string? ParryModeSkillName { get; set; }
+
+    /// <summary>
     /// Rounds a ranged attack uses with its fire mode (<see cref="RangedFire.AmmoUsed"/>); 0 for
     /// other actions.
     /// </summary>
@@ -480,6 +487,13 @@ public class TargetingDefenderData
     /// Whether the defender is currently in parry mode.
     /// </summary>
     public bool IsInParryMode { get; init; }
+
+    /// <summary>
+    /// The parry mode (its weapon skill) that paying for this defense (a dodge or shield block)
+    /// ended, or null. Set by <see cref="CombatService.PayDefenseCost"/>, so a refund puts the
+    /// defender back in parry mode.
+    /// </summary>
+    public string? ParryModeSkillName { get; set; }
 
     /// <summary>
     /// The defender's damage class (1 = human scale). Damage from a weapon of the same

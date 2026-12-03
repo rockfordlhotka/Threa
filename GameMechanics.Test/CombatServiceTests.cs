@@ -308,17 +308,18 @@ public class CombatServiceTests : TestBase
     }
 
     [TestMethod]
-    public void RollFree_AfterActing_NoCostAndNoPenalty()
+    public void RollFreeParry_NoBoost_NoCostAndNoPenalty()
     {
         var (service, c) = Setup();
         service.PayAction(c, ActionCost.For(ActionCostType.OneAPOneFat));
         _dice.Queue4dFPlusResults(-1);
 
-        var roll = service.RollFree(9);
+        var roll = service.RollFreeParry(c, 9, new ActionCost(0, 0));
 
         Assert.AreEqual(9, roll.AbilityScore);
         Assert.AreEqual(8, roll.Total);
         Assert.AreEqual(5, c.ActionPoints.Available);
+        Assert.AreEqual(9, c.Fatigue.Value);
         Assert.AreEqual(1, c.ActionPoints.ActionsTakenThisRound);
     }
 

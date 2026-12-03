@@ -379,12 +379,6 @@
             }
         }
 
-        // End parry mode if active
-        if (CombatStanceBehavior.IsInParryMode(Character))
-        {
-            CombatStanceBehavior.EndParryMode(Character);
-        }
-
         // The action's AS (ActionAbilityScore), read before the action is counted: attribute
         // (with the low-pool penalties) - 5 + effects (wounds included) + boost, -1 if the
         // character already acted this round
