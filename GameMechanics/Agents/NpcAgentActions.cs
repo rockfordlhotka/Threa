@@ -320,6 +320,34 @@ public class NpcAgentActions
     }
 
     /// <summary>
+    /// The defense the NPC's stance picks against the attack (parry mode: Parry, Dodge Focus:
+    /// Dodge, Block with Shield: ShieldBlock), or null when its stance picks none or that defense
+    /// isn't available now: the default when the agent doesn't name a defense, as on a player's
+    /// defense panel.
+    /// </summary>
+    /// <param name="choices">The rest of the agent's choices (cost, boosts, cover): the stance's
+    /// defense is used only if it can be made with them.</param>
+    public async Task<DefenseType?> GetPreferredDefenseAsync(Guid tableId, Guid interactionId, DefenseChoices choices)
+    {
+        var (_, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
+        var attackType = interaction.AttackerData.ActionType;
+        if (options.PreferredDefense(attackType) is not { } preferred)
+            return null;
+        var withPreferred = new DefenseChoices
+        {
+            DefenseType = preferred,
+            CostType = choices.CostType,
+            APBoost = choices.APBoost,
+            FATBoost = choices.FATBoost,
+            IsMoving = choices.IsMoving,
+            IsProne = choices.IsProne,
+            IsCrouching = choices.IsCrouching,
+            Cover = choices.Cover
+        };
+        return options.Validate(withPreferred, attackType) is null ? preferred : null;
+    }
+
+    /// <summary>
     /// Proposes an NPC's defense against an attack on it, waits for the GM, and on approval
     /// defends: pays for an active defense, locks it in, and once the attacker has confirmed,
     /// the exchange resolves and the hit is applied to the NPC. Once approved, the defense goes
@@ -435,6 +463,78 @@ public class NpcAgentActions
         var (npc, _) = await FetchNpcAsync(tableId, interaction.DefenderId);
         var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
         return (npc, interaction, options);
+    }
+
+    #endregion
+
+    #region Stance
+
+    /// <summary>
+    /// Proposes a stance change for an NPC, as a character changes stance on the Play page:
+    /// Normal, Dodge Focus and Block with Shield (needs a shield) are free; parry mode is an action
+    /// (1 AP + 1 FAT, or 2 AP) with the melee weapon in hand, and its parries are free until the
+    /// NPC takes another action. On approval the stance is set (checked again: the NPC may have
+    /// changed meanwhile).
+    /// </summary>
+    /// <exception cref="AgentActionException">The NPC can't take up that stance now.</exception>
+    public async Task<AgentActionResult> SetStanceAsync(Guid tableId, int npcId, CombatStance stance, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType);
+        var (npc, options) = await PlanStanceAsync(tableId, npcId, stance, cost);
+        string summary = stance switch
+        {
+            CombatStance.ParryMode => $"{npc.Name} enters parry mode with {options.ParryWeaponName} ({Describe(cost)})",
+            CombatStance.Normal => $"{npc.Name} returns to Normal stance",
+            _ => $"{npc.Name} takes up {CombatService.Describe(stance)}"
+        };
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Stance,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        // The table may have moved on since the proposal: check again with fresh state
+        string? weaponName = options.ParryWeaponName;
+        try
+        {
+            await RequireActiveTableAsync(tableId);
+            await PlanStanceAsync(tableId, npcId, stance, cost);
+            await ChangeNpcAsync(npcId, async n =>
+            {
+                var current = await DefenseOptions.ForCharacterAsync(n, _itemDal, _skillDal);
+                _combat.SetStance(n, stance, current, cost);
+                weaponName = current.ParryWeaponName;
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the stance can't be taken up now: {ex.Message}", proposal.Id);
+        }
+
+        string done = stance == CombatStance.ParryMode
+            ? $"{npc.Name} enters parry mode with {weaponName}."
+            : $"{npc.Name} is in {CombatService.Describe(stance)}.";
+        _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
+        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
+    }
+
+    private async Task<(CharacterEdit Npc, DefenseOptions Options)> PlanStanceAsync(Guid tableId, int npcId, CombatStance stance, ActionCost cost)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
+        if (CombatService.StanceRefusal(npc, stance, options, cost) is { } refusal)
+            throw new AgentActionException(refusal);
+        return (npc, options);
     }
 
     #endregion

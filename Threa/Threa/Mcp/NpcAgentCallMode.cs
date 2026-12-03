@@ -35,7 +35,7 @@ internal static class NpcAgentCallMode
     public static readonly IReadOnlySet<string> TaskTools = new HashSet<string>(StringComparer.Ordinal)
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
-        NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase,
+        NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

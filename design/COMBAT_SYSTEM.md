@@ -164,6 +164,21 @@ parry mode. Changing stance or resting also ends it.
 | Limits other actions | No | No | Yes (any other action ends it) |
 | Uses weapon skill | No | Yes | Yes |
 
+### Combat Stances
+
+A character has one stance at a time (`CombatStance`), chosen on the Play page's stance chips or
+by an NPC agent's `set_stance`:
+
+| Stance | Cost | Effect |
+|--------|------|--------|
+| Normal | Free | No stance |
+| Parry mode | 1 AP + 1 FAT (or 2 AP), an action | Free parries (see Active Defense: Parry); needs a melee weapon in hand |
+| Dodge Focus | Free | Dodge is the default defense |
+| Block with Shield | Free | Shield block is the default defense; needs a shield |
+
+The stance picks the default defense when one isn't chosen (parry mode: parry), if that defense is
+available against the attack. Changing stance ends the one before.
+
 ### Active Defense: Shield Block
 
 **Cost**: 1 AP + 1 FAT (or 2 AP)

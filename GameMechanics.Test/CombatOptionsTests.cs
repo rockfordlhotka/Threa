@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.Items;
 using GameMechanics.Messaging;
 using Microsoft.Extensions.DependencyInjection;
@@ -410,6 +411,108 @@ public class CombatOptionsTests : TestBase
         Assert.AreEqual(0, data.APBoost);
         Assert.AreEqual(0, data.FATBoost);
         Assert.IsNull(CombatService.GetDefenseCost(data));
+    }
+
+    #endregion
+
+    #region Stances
+
+    private CombatService Combat => Services!.GetRequiredService<CombatService>();
+
+    private static readonly ActionCost OneAPOneFat = ActionCost.For(ActionCostType.OneAPOneFat);
+
+    [TestMethod]
+    public async Task SetStance_ParryModeWithSwordInHand_PaysAndParriesWithItsSkill()
+    {
+        var c = await CreateFighterAsync();
+        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.MainHand)));
+
+        Combat.SetStance(c, CombatStance.ParryMode, options, OneAPOneFat);
+
+        Assert.AreEqual(CombatStance.ParryMode, CombatStanceBehavior.GetStance(c));
+        Assert.AreEqual(options.ParrySkillName, CombatStanceBehavior.GetParrySkillName(c));
+        Assert.AreEqual(5, c.ActionPoints.Available);
+        Assert.AreEqual(1, c.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    [DataRow(CombatStance.DodgeFocus)]
+    [DataRow(CombatStance.BlockWithShield)]
+    public async Task SetStance_FreeStanceFromParryMode_CostsNothingAndEndsParryMode(CombatStance stance)
+    {
+        var c = await CreateFighterAsync();
+        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.MainHand), Shield()));
+        Combat.SetStance(c, CombatStance.ParryMode, options, OneAPOneFat);
+
+        Combat.SetStance(c, stance, options, OneAPOneFat);
+
+        Assert.AreEqual(stance, CombatStanceBehavior.GetStance(c));
+        Assert.IsFalse(CombatStanceBehavior.IsInParryMode(c));
+        Assert.AreEqual(5, c.ActionPoints.Available, "Only parry mode cost anything");
+    }
+
+    [TestMethod]
+    public async Task SetStance_Normal_ClearsTheStance()
+    {
+        var c = await CreateFighterAsync();
+        Combat.SetStance(c, CombatStance.DodgeFocus, DefenseOptions.For(c, Info()), OneAPOneFat);
+
+        Combat.SetStance(c, CombatStance.Normal, DefenseOptions.For(c, Info()), OneAPOneFat);
+
+        Assert.AreEqual(CombatStance.Normal, CombatStanceBehavior.GetStance(c));
+    }
+
+    [TestMethod]
+    public async Task StanceRefusal_ParryModeWithoutMeleeWeaponOrBlockWithoutShield_Refused()
+    {
+        var c = await CreateFighterAsync();
+        var bare = DefenseOptions.For(c, Info()); // empty hands, no shield
+
+        StringAssert.Contains(CombatService.StanceRefusal(c, CombatStance.ParryMode, bare, OneAPOneFat), "melee weapon");
+        StringAssert.Contains(CombatService.StanceRefusal(c, CombatStance.BlockWithShield, bare, OneAPOneFat), "shield");
+        Assert.ThrowsExactly<InvalidOperationException>(() => Combat.SetStance(c, CombatStance.ParryMode, bare, OneAPOneFat));
+        Assert.AreEqual(CombatStance.Normal, CombatStanceBehavior.GetStance(c));
+    }
+
+    [TestMethod]
+    public async Task StanceRefusal_ParryModeWithoutTheAP_Refused()
+    {
+        var c = await CreateFighterAsync();
+        c.ActionPoints.Available = 0;
+        var options = DefenseOptions.For(c, Info(await EquippedAsync(LongswordId, EquipmentSlot.MainHand)));
+
+        StringAssert.Contains(CombatService.StanceRefusal(c, CombatStance.ParryMode, options, OneAPOneFat), "AP and FAT");
+    }
+
+    /// <summary>
+    /// The stance picks the defense (as the Play page's Defend screen and the defense panel do),
+    /// when that defense is available against the attack.
+    /// </summary>
+    [TestMethod]
+    [DataRow(CombatStance.ParryMode, TargetingActionType.MeleeAttack, DefenseType.Parry)]
+    [DataRow(CombatStance.ParryMode, TargetingActionType.RangedAttack, null, DisplayName = "No parry against ranged")]
+    [DataRow(CombatStance.DodgeFocus, TargetingActionType.RangedAttack, DefenseType.Dodge)]
+    [DataRow(CombatStance.BlockWithShield, TargetingActionType.MeleeAttack, DefenseType.ShieldBlock)]
+    [DataRow(CombatStance.Normal, TargetingActionType.MeleeAttack, null)]
+    public async Task PreferredDefense_Stance_PicksItsDefense(CombatStance stance, TargetingActionType attack, DefenseType? expected)
+    {
+        var c = await CreateFighterAsync();
+        var equipped = Info(await EquippedAsync(LongswordId, EquipmentSlot.MainHand), Shield());
+        Combat.SetStance(c, stance == CombatStance.Normal ? CombatStance.DodgeFocus : stance, DefenseOptions.For(c, equipped), OneAPOneFat);
+        if (stance == CombatStance.Normal)
+            Combat.SetStance(c, CombatStance.Normal, DefenseOptions.For(c, equipped), OneAPOneFat);
+
+        Assert.AreEqual(expected, DefenseOptions.For(c, equipped).PreferredDefense(attack));
+    }
+
+    [TestMethod]
+    public async Task PreferredDefense_DodgeFocusButCantPay_None()
+    {
+        var c = await CreateFighterAsync();
+        Combat.SetStance(c, CombatStance.DodgeFocus, DefenseOptions.For(c, Info()), OneAPOneFat);
+        c.ActionPoints.Available = 0;
+
+        Assert.IsNull(DefenseOptions.For(c, Info()).PreferredDefense(TargetingActionType.MeleeAttack));
     }
 
     #endregion

@@ -12,7 +12,8 @@ public enum ProposalKind
     Attack,
     Defend,
     BuyBack,
-    BuyForward
+    BuyForward,
+    Stance
 }
 
 /// <summary>Where a proposal stands.</summary>
@@ -134,6 +135,7 @@ public class NpcProposalQueue
         ProposalKind.Attack => "attack",
         ProposalKind.Defend => "defense",
         ProposalKind.BuyBack => "buy-back declaration",
+        ProposalKind.Stance => "stance change",
         _ => "buy-forward declaration"
     };
 }

@@ -41,6 +41,9 @@ public sealed class DefenseOptions
     /// <summary>In parry mode, parries are free.</summary>
     public bool IsInParryMode { get; private init; }
 
+    /// <summary>The defender's combat stance.</summary>
+    public CombatStance Stance { get; private init; }
+
     /// <summary>The equipped shield, or null.</summary>
     public string? ShieldName { get; private init; }
 
@@ -124,6 +127,7 @@ public sealed class DefenseOptions
             ParrySkillName = parrySkill?.Name ?? parryWeapon?.Template.RelatedSkill,
             ParryAS = parrySkill?.AbilityScore ?? 0,
             IsInParryMode = CombatStanceBehavior.IsInParryMode(character),
+            Stance = CombatStanceBehavior.GetStance(character),
             ShieldName = shield == null ? null : shield.Item.CustomName ?? shield.Template.Name,
             ShieldAS = SkillLookup.Resolve(character, CombatService.ShieldSkillName, skills)?.AbilityScore ?? 0,
             DamageClass = Math.Max(1, character.DamageClass),
@@ -146,6 +150,23 @@ public sealed class DefenseOptions
             character.SetEquippedItems(equipped);
         var skills = await skillDal.GetAllSkillsAsync();
         return For(character, equipped.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)), skills);
+    }
+
+    /// <summary>
+    /// The defense the defender's stance picks against an attack of <paramref name="attackType"/>
+    /// (parry mode: Parry; Dodge Focus: Dodge; Block with Shield: ShieldBlock), or null when the
+    /// stance picks none or that defense isn't available now.
+    /// </summary>
+    public DefenseType? PreferredDefense(TargetingActionType attackType)
+    {
+        DefenseType? preferred = Stance switch
+        {
+            CombatStance.ParryMode => DefenseType.Parry,
+            CombatStance.DodgeFocus => DefenseType.Dodge,
+            CombatStance.BlockWithShield => DefenseType.ShieldBlock,
+            _ => null
+        };
+        return preferred is { } d && GetAvailable(attackType).Contains(d) ? d : null;
     }
 
     /// <summary>

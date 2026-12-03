@@ -292,6 +292,147 @@ public class NpcAgentActionTests : TestBase
 
     #endregion
 
+    #region Stance
+
+    [TestMethod]
+    public async Task SetStance_ParryModeGmApproves_PaysAndEntersParryMode()
+    {
+        var s = await SetupAsync();
+
+        var change = s.Actions.SetStanceAsync(s.TableId, s.Brigand, CombatStance.ParryMode, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "Brigand enters parry mode with Arming sword");
+        Assert.AreEqual(ProposalKind.Stance, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await change;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.IsTrue(CombatStanceBehavior.IsInParryMode(brigand));
+        Assert.AreEqual("Swords", CombatStanceBehavior.GetParrySkillName(brigand));
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "Entering parry mode is an action: 1 AP + 1 FAT");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    /// <summary>
+    /// The table paused while the proposal waited for the GM: approved, but not taken up and not
+    /// charged.
+    /// </summary>
+    [TestMethod]
+    public async Task SetStance_TablePausedBeforeApproval_FailedAndNotCharged()
+    {
+        var s = await SetupAsync();
+        var change = s.Actions.SetStanceAsync(s.TableId, s.Brigand, CombatStance.ParryMode, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(s.TableId);
+        table.Status = TableStatus.Paused;
+        await tableDal.SaveTableAsync(table);
+
+        s.Queue.Approve(proposal.Id);
+        var result = await change;
+
+        Assert.AreEqual("Failed", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(CombatStance.Normal, CombatStanceBehavior.GetStance(brigand));
+        Assert.AreEqual(6, brigand.ActionPoints.Available);
+    }
+    [TestMethod]
+    public async Task SetStance_DodgeFocus_FreeAndSetsTheStance()
+    {
+        var s = await SetupAsync();
+
+        var change = s.Actions.SetStanceAsync(s.TableId, s.Brigand, CombatStance.DodgeFocus, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await change;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(CombatStance.DodgeFocus, CombatStanceBehavior.GetStance(brigand));
+        Assert.AreEqual(6, brigand.ActionPoints.Available);
+    }
+
+    [TestMethod]
+    [DataRow(CombatStance.BlockWithShield, "shield", DisplayName = "No shield to block with")]
+    [DataRow(CombatStance.Normal, "already", DisplayName = "Already in Normal stance")]
+    public async Task SetStance_CantTakeItUp_RefusedBeforeTheGmSeesIt(CombatStance stance, string reason)
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SetStanceAsync(s.TableId, s.Brigand, stance, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task SetStance_ParryModeWithoutAMeleeWeapon_Refused()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var guard = await FetchAsync(s.Guard);
+        guard.IsNpc = true;
+        guard = await guard.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SetStanceAsync(s.TableId, s.Guard, CombatStance.ParryMode, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "melee weapon");
+    }
+
+    /// <summary>
+    /// As on a player's defense panel, the NPC's stance picks the defense when the agent names none:
+    /// in parry mode against a melee attack, a free parry.
+    /// </summary>
+    [TestMethod]
+    public async Task GetPreferredDefense_InParryModeAgainstMelee_Parry()
+    {
+        var s = await SetupAsync();
+        var change = s.Actions.SetStanceAsync(s.TableId, s.Brigand, CombatStance.ParryMode, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        await change;
+
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attack = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand", attack);
+
+        Assert.AreEqual(DefenseType.Parry, await s.Actions.GetPreferredDefenseAsync(s.TableId, interaction.InteractionId, new DefenseChoices()));
+    }
+
+    /// <summary>
+    /// The stance's defense is the default only if it can be made with the agent's other choices:
+    /// Dodge Focus with "2AP" when the NPC has 1 AP left falls back to asking or Passive.
+    /// </summary>
+    [TestMethod]
+    public async Task GetPreferredDefense_StanceDefenseUnaffordableWithChosenCost_None()
+    {
+        var s = await SetupAsync();
+        var change = s.Actions.SetStanceAsync(s.TableId, s.Brigand, CombatStance.DodgeFocus, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        await change;
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.ActionPoints.Available = 1;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attack = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand", attack);
+
+        Assert.AreEqual(DefenseType.Dodge,
+            await s.Actions.GetPreferredDefenseAsync(s.TableId, interaction.InteractionId, new DefenseChoices()));
+        Assert.IsNull(await s.Actions.GetPreferredDefenseAsync(s.TableId, interaction.InteractionId,
+            new DefenseChoices { CostType = ActionCostType.TwoAP }));
+    }
+
+    #endregion
     #region Defend
 
     [TestMethod]

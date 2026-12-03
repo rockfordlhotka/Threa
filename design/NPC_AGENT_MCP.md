@@ -123,7 +123,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
-  `act_in_next_phase`, and the read tool `get_proposals`. Results are `AgentActionResult`:
+  `act_in_next_phase`, `set_stance` (stage 4a), and the read tool `get_proposals`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -137,6 +137,24 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   CSLA's ASP.NET Core context manager would use the disposed context. The call-tool filter
   `NpcAgentCallMode.DetachTasks` runs task-mode action tools without the request's execution
   context. The table id comes from the MCP request's user claims, not `HttpContext`.
+
+### 4a. Stances (done)
+
+NPCs have a character's combat stances (Rocky: "NPCs should have the full range of behaviors
+like a character"):
+
+- **`set_stance`** proposes `Normal`, `ParryMode`, `DodgeFocus` or `BlockWithShield`, like the
+  Play page's stance chips. Both go through `CombatService.SetStance` (checked by
+  `StanceRefusal`): parry mode is an action (1 AP + 1 FAT, or 2 AP) and needs a melee weapon in
+  hand; Block with Shield needs a shield; the others are free. A proposal of kind `Stance`, one
+  pending per NPC.
+- **The stance is the default defense.** `defend` without a defense uses
+  `DefenseOptions.PreferredDefense` (parry mode: Parry, Dodge Focus: Dodge, Block with Shield:
+  ShieldBlock, when available against that attack), as the player's defense panel and the Play
+  page's Defend screen do; otherwise it asks, or defends passively.
+- Parry mode ends when the NPC pays for another action (its attack, a dodge, a block), and a
+  refund of a cancelled one gives it back, as for characters (COMBAT_SYSTEM.md "Active Defense:
+  Parry"). `get_npc` returns the NPC's `Stance`.
 
 ### 5. Waiting for the NPCs' turn (done)
 
