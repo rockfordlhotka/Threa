@@ -11,8 +11,8 @@ using ModelContextProtocol.Server;
 namespace Threa.Mcp;
 
 /// <summary>
-/// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, rest, reload and
-/// unload, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
+/// rest, reload and unload, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// </summary>
@@ -32,6 +32,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Rest = "rest";
     public const string Reload = "reload";
     public const string Unload = "unload";
+    public const string Treat = "treat";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -200,6 +201,30 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(),
             targetValue, ParseCost(payWith), NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)),
             cancellationToken));
+    }
+
+    [McpServerTool(Name = Treat, Title = "Give medical treatment", ReadOnly = false, Destructive = false,
+        Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes medical treatment by one of your NPCs, as a player's Medical: its medical skill (First-Aid, " +
+                 "Nursing, Doctor...) + 4dF+ vs TV 8, an action (1 AP + 1 FAT, or 2 AP, plus boosts, each +1 AS) that ends " +
+                 "any concentration. The healing table turns the SV into FAT/VIT healing. Treating itself, a success starts " +
+                 "the treatment's concentration and the healing is applied when it completes (another action breaks it); " +
+                 "treating another character at the table, the healing is reported for the GM to apply." + WaitsForGm +
+                 " The roll and the healing are in Check, and it's logged at the table.")]
+    public async Task<AgentActionResult> TreatAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The healing NPC's character id.")] int npcId,
+        [Description("The patient's character id, from get_table_state; leave out for the NPC itself.")] int? targetId = null,
+        [Description("A medical skill's name, from get_npc; leave out for the NPC's best one.")] string? skill = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional AP spent for +1 AS each.")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 AS each.")] int fatBoost = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.TreatAsync(tableId, npcId, targetId ?? npcId,
+            string.IsNullOrWhiteSpace(skill) ? null : skill.Trim(), ParseCost(payWith),
+            NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)), cancellationToken));
     }
 
     [McpServerTool(Name = Rest, Title = "Rest", ReadOnly = false, Destructive = false, Idempotent = false,

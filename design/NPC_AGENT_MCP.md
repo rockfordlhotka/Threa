@@ -124,7 +124,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
   `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), and the read tools `get_proposals` and `get_ammo`. Results are `AgentActionResult`:
+  `unload` (stage 4c), `treat` (stage 4d), and the read tools `get_proposals` and `get_ammo`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -183,6 +183,19 @@ like a character"):
   `ItemManagementService`, in the same transaction as the NPC's save); more loose rounds take
   concentration (3 rounds per game round) and the time system moves them when it completes.
   Kinds `Reload` and `Unload`, re-planned on approval with fresh state.
+
+### 4d. Medical treatment (done)
+
+- **`treat`** proposes treatment with a medical skill (`skill`, else the NPC's best; First-Aid,
+  Nursing, Doctor...) on the NPC itself or another character at the table (`targetId`), with cost
+  and boosts, as the Play page's Medical. Both run `CombatService.Treat` (refusals from
+  `TreatmentRefusal`): an action that ends concentration, rolled by `MedicalResolver` (AS + boost +
+  multiple-action penalty + 4dF+ vs TV 8, plus the skill's SV bonus; the healing table gives the
+  amount). Self-treatment that succeeds starts the treatment's concentration (the skill's post-use
+  rounds), and the time system heals when it completes. Treating someone else reports the healing
+  for the GM to apply, as the Play page does.
+- A proposal of kind `Medical`, re-planned on approval. The result's `Check` carries the roll,
+  the SV, `Healing` and the treatment rounds; it's logged at the table.
 
 ### 5. Waiting for the NPCs' turn (done)
 

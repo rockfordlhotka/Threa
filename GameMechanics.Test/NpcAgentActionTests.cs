@@ -372,6 +372,98 @@ public class NpcAgentActionTests : TestBase
 
     #endregion
 
+    #region Medical treatment
+
+    // Teaches the Brigand First-Aid (medical, 2 rounds of treatment)
+    private async Task TeachBrigandFirstAidAsync(Scenario s)
+    {
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "first-aid", Name = "First-Aid", Category = SkillCategory.Medical, PrimaryAttribute = "INT",
+            RequiresPostUseConcentration = true, PostUseConcentrationRounds = 2
+        });
+        var brigand = await FetchAsync(s.Brigand);
+        await brigand.Skills.AddSkillAsync("First-Aid", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        _ = await brigand.SaveAsync();
+    }
+
+    [TestMethod]
+    public async Task Treat_GmApprovesSelfTreatment_RollsChargesAndStartsTreating()
+    {
+        var s = await SetupAsync();
+        await TeachBrigandFirstAidAsync(s);
+        _dice.Queue4dFPlusResults(20);
+
+        var treat = s.Actions.TreatAsync(s.TableId, s.Brigand, s.Brigand, null, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Medical, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand treats itself with First-Aid");
+        s.Queue.Approve(proposal.Id);
+        var result = await treat;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsTrue(result.Check!.Succeeded);
+        Assert.IsTrue(result.Check.StartedConcentration);
+        Assert.AreEqual(2, result.Check.ConcentrationRounds);
+        Assert.IsTrue(result.Check.Healing > 0);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual("Treating: Brigand", brigand.GetConcentrationEffect()?.Name);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "Treatment is an action: 1 AP + 1 FAT");
+    }
+
+    [TestMethod]
+    public async Task Treat_AnotherCharacter_ReportsTheHealingForTheGm()
+    {
+        var s = await SetupAsync();
+        await TeachBrigandFirstAidAsync(s);
+        _dice.Queue4dFPlusResults(20);
+
+        var treat = s.Actions.TreatAsync(s.TableId, s.Brigand, s.Guard, "first-aid", ActionCostType.TwoAP, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "Brigand treats Guard with First-Aid");
+        s.Queue.Approve(proposal.Id);
+        var result = await treat;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsFalse(result.Check!.StartedConcentration);
+        StringAssert.Contains(result.Message, "GM: apply it to Guard");
+        Assert.IsNull((await FetchAsync(s.Brigand)).GetConcentrationEffect());
+    }
+
+    [TestMethod]
+    [DataRow(false, null, "no medical skill", DisplayName = "No medical skill")]
+    [DataRow(true, "Swords", "isn't a medical skill", DisplayName = "Not a medical skill")]
+    [DataRow(true, "Surgery", "no skill \"Surgery\". Its medical skills: First-Aid", DisplayName = "Unknown skill")]
+    public async Task Treat_CannotTreat_RefusedBeforeTheGmSeesIt(bool knowsFirstAid, string? skill, string reason)
+    {
+        var s = await SetupAsync();
+        if (knowsFirstAid)
+            await TeachBrigandFirstAidAsync(s);
+        s.Actions.DecisionTimeout = TimeSpan.FromSeconds(2); // a proposal that got through fails the test, not hangs it
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TreatAsync(s.TableId, s.Brigand, s.Brigand, skill, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Treat_PatientNotAtTheTable_Refused()
+    {
+        var s = await SetupAsync();
+        await TeachBrigandFirstAidAsync(s);
+        s.Actions.DecisionTimeout = TimeSpan.FromSeconds(2);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TreatAsync(s.TableId, s.Brigand, 98765, null, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, "isn't at your table");
+    }
+
+    #endregion
+
     #region Rest, reload and unload
 
     // New characters roll their attributes, so FAT's base value is 7 to 23: at 5 the Brigand has FAT to recover

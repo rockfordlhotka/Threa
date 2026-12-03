@@ -17,7 +17,8 @@ public enum ProposalKind
     SkillCheck,
     Rest,
     Reload,
-    Unload
+    Unload,
+    Medical
 }
 
 /// <summary>Where a proposal stands.</summary>
@@ -144,6 +145,7 @@ public class NpcProposalQueue
         ProposalKind.Rest => "rest",
         ProposalKind.Reload => "reload",
         ProposalKind.Unload => "unload",
+        ProposalKind.Medical => "medical treatment",
         _ => "buy-forward declaration"
     };
 }

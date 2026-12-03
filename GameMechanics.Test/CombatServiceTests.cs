@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -95,6 +96,120 @@ public class CombatServiceTests : TestBase
         Assert.AreEqual(expectCharged, charged);
         Assert.AreEqual(expectCharged ? 5 : 6, c.ActionPoints.Available);
         Assert.AreEqual(expectCharged ? 9 : 10, c.Fatigue.Value);
+    }
+
+    #endregion
+
+    #region Medical treatment
+
+    // A First-Aid definition (medical, 2 rounds of treatment unless given), learned by the character
+    private async Task<SkillEdit> LearnFirstAidAsync(CharacterEdit c, int rounds = 2)
+    {
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "first-aid", Name = "First-Aid", Category = SkillCategory.Medical, PrimaryAttribute = "INT",
+            RequiresPostUseConcentration = rounds > 0, PostUseConcentrationRounds = rounds
+        });
+        return await c.Skills.AddSkillAsync("First-Aid", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+    }
+
+    [TestMethod]
+    public async Task Treat_SelfSuccess_ChargesAndStartsTheHealingConcentration()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, c.Id, c.Name, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsTrue(outcome.Check.Success);
+        Assert.IsTrue(outcome.StartedConcentration);
+        Assert.IsTrue(outcome.Check.HealingAmount > 0);
+        var effect = c.GetConcentrationEffect();
+        Assert.IsNotNull(effect);
+        Assert.AreEqual("MedicalHealing", ConcentrationState.FromJson(effect.BehaviorState)?.ConcentrationType);
+        Assert.AreEqual(5, c.ActionPoints.Available, "Treatment is an action: 1 AP + 1 FAT");
+        Assert.AreEqual(9, c.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Treat_SkillWithNoTreatmentRounds_TreatsForOneRound()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c, rounds: 0); // as the live medical skills are
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, c.Id, c.Name, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(1, outcome.Check.ConcentrationRounds);
+        Assert.AreEqual(1, ConcentrationState.FromJson(c.GetConcentrationEffect()!.BehaviorState)?.TotalRequired,
+            "A 0-round concentration never completes, so the healing would never come");
+    }
+
+    [TestMethod]
+    public async Task Treat_OtherSuccess_ReportsTheHealingForTheGm()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, 999, "Guard", ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsTrue(outcome.Check.Success);
+        Assert.IsFalse(outcome.StartedConcentration);
+        Assert.IsNull(c.GetConcentrationEffect());
+        StringAssert.Contains(outcome.Message, "GM: apply it to Guard after 2 rounds");
+    }
+
+    [TestMethod]
+    public async Task Treat_Failure_StartsNothing()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        _dice.Queue4dFPlusResults(-20);
+
+        var outcome = service.Treat(c, firstAid, c.Id, c.Name, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsFalse(outcome.Check.Success);
+        Assert.AreEqual(0, outcome.Check.HealingAmount);
+        Assert.IsFalse(outcome.StartedConcentration);
+        Assert.IsNull(c.GetConcentrationEffect());
+        Assert.AreEqual(5, c.ActionPoints.Available, "A failed treatment is still paid");
+    }
+
+    [TestMethod]
+    public async Task Treat_WhileConcentrating_EndsTheConcentration()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        c.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Spell", null, (int?)null,
+            GameMechanics.Effects.Behaviors.ConcentrationBehavior.CreatePreUseSkillState("spell", "Spell", 3)));
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, 999, "Guard", ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsNotNull(outcome.ConcentrationNote);
+        Assert.IsNull(c.GetConcentrationEffect());
+    }
+
+    [TestMethod]
+    [DataRow(false, 6, "isn't a medical skill", DisplayName = "Not a medical skill")]
+    [DataRow(true, 0, "AP and FAT", DisplayName = "Can't pay")]
+    public async Task TreatmentRefusal_CannotTreat_SaysWhy(bool medical, int ap, string reason)
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        var skill = medical ? firstAid : c.Skills.First(s => !s.IsMedicalSkill);
+        c.ActionPoints.Available = ap;
+
+        var refusal = CombatService.TreatmentRefusal(c, skill, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsNotNull(refusal);
+        StringAssert.Contains(refusal, reason);
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => service.Treat(c, skill, c.Id, c.Name, ActionCost.For(ActionCostType.OneAPOneFat)));
     }
 
     #endregion

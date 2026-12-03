@@ -5,11 +5,13 @@
 @using GameMechanics
 
 @inject GameMechanics.Combat.CombatService CombatService
-@inject IDiceRoller DiceRoller
 @inject Radzen.DialogService DialogService
-@inject IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 
 <div class="medical-mode">
+    @if (errorMessage != null)
+    {
+        <div class="alert alert-danger">@errorMessage</div>
+    }
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="mb-0"><i class="bi bi-heart-pulse text-success"></i> Medical Treatment</h4>
         <button class="btn btn-outline-secondary btn-sm" @onclick="OnCancel">
@@ -356,22 +358,15 @@
                 </table>
             </div>
             <div class="card-footer d-flex gap-2">
-                @if (checkResult?.Success == true)
+                <button class="btn btn-success" @onclick="CompleteTreatment">
+                    <i class="bi bi-check-lg"></i> Done
+                </button>
+                @if (checkResult?.Success != true)
                 {
-                    <button class="btn btn-success" @onclick="StartConcentration">
-                        @if (targetType == TargetType.Self)
-                        {
-                            <i class="bi bi-play-circle"></i> <text>Begin Treatment</text>
-                        }
-                        else
-                        {
-                            <i class="bi bi-check-lg"></i> <text>Done</text>
-                        }
+                    <button class="btn btn-outline-secondary" @onclick="Reset">
+                        <i class="bi bi-arrow-counterclockwise"></i> Try Again
                     </button>
                 }
-                <button class="btn btn-outline-secondary" @onclick="Reset">
-                    <i class="bi bi-arrow-counterclockwise"></i> @(checkResult?.Success == true ? "Cancel" : "Try Again")
-                </button>
             </div>
         </div>
     }
@@ -478,116 +473,66 @@
         };
     }
 
-    private bool CanRoll()
-    {
-        if (Character == null || selectedSkill == null || targetType == TargetType.None) return false;
-        if (Character.IsPassedOut) return false;
+    private GameMechanics.Combat.ActionCost Cost => GameMechanics.Combat.ActionCost.For(costType, boostAPCost, boostFATCost);
 
-        // Only check concentration for Self target (Other target doesn't start concentration)
-        if (targetType == TargetType.Self && ConcentrationBehavior.IsConcentrating(Character)) return false;
-
-        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
-    }
+    // The same rule an NPC agent's treat uses (CombatService.TreatmentRefusal)
+    private bool CanRoll() =>
+        !busy && !hasRolled && Character != null && selectedSkill != null && targetType != TargetType.None &&
+        GameMechanics.Combat.CombatService.TreatmentRefusal(Character, selectedSkill, Cost) == null;
 
     private async Task RollCheck()
     {
         if (!CanRoll() || Character == null || selectedSkill == null) return;
-
-        // Check if character is concentrating - only need to break for Self target (which starts new concentration)
-        if (targetType == TargetType.Self)
+        busy = true;
+        try
         {
-            var concentrationEffect = Character.GetConcentrationEffect();
-            if (concentrationEffect != null)
+            // Treatment is an action and ends concentration: ask first
+            if (Character.GetConcentrationEffect() is { } concentrationEffect &&
+                ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
             {
-                var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-                if (state != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService,
-                        state,
-                        concentrationEffect.Name);
-                    if (!confirmed)
-                        return;
-                    // The character may have changed while the dialog was open
-                    if (!CanRoll()) return;
-
-                    ConcentrationBehavior.BreakConcentration(Character, "Started medical treatment");
-                }
+                if (!await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentrationEffect.Name))
+                    return;
+                // The character may have changed while the dialog was open
+                if (Character == null || GameMechanics.Combat.CombatService.TreatmentRefusal(Character, selectedSkill, Cost) != null)
+                    return;
             }
+
+            // The whole treatment, as an NPC agent's: pays, rolls, and on a successful
+            // self-treatment starts the concentration that heals when it completes
+            bool self = targetType == TargetType.Self;
+            GameMechanics.Combat.TreatmentOutcome outcome;
+            try
+            {
+                outcome = CombatService.Treat(Character, selectedSkill, self ? Character.Id : 0,
+                    self ? Character.Name : "the patient", Cost, boostValue);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errorMessage = ex.Message;
+                return;
+            }
+
+            checkResult = outcome.Check;
+            treatmentMessage = outcome.Message;
+            hasRolled = true;
+
+            // Save through the owner, which refreshes the display
+            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         }
-
-        // Pays; the multiple-action penalty is read before the action is counted
-        int multipleActionPenalty = CombatService.PayAction(Character, GameMechanics.Combat.ActionCost.For(costType, boostAPCost, boostFATCost));
-
-        // Create request and resolve using skill definition data
-        // AbilityScore is pre-computed and already includes wounds, effects, and attribute bonuses
-        var request = new MedicalRequest
+        finally
         {
-            SkillDisplayName = selectedSkill.Name,
-            AbilityScore = selectedSkill.AbilityScore,
-            AttributeName = selectedSkill.PrimaryAttribute,
-            ConcentrationRounds = selectedSkill.PostUseConcentrationRounds,
-            IsMultipleAction = multipleActionPenalty < 0,
-            Boost = boostValue,
-            SvBonus = selectedSkill.SvBonus
-        };
-
-        var resolver = new MedicalResolver(DiceRoller);
-        checkResult = resolver.ResolveCheck(request);
-        hasRolled = true;
-
-        // Save character state (through the owner, which refreshes the display)
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+            busy = false;
+        }
     }
 
-    private async Task StartConcentration()
+    // The treatment already happened: tell the page, which logs it
+    private async Task CompleteTreatment()
     {
-        if (Character == null || checkResult == null || selectedSkill == null) return;
-
-        var skillName = selectedSkill.Name;
-        string message;
-
-        if (targetType == TargetType.Self)
-        {
-            // Create concentration state for self-treatment
-            var stateJson = ConcentrationBehavior.CreateMedicalHealingState(
-                targetCharacterId: Character.Id,
-                targetName: Character.Name,
-                healerCharacterId: Character.Id,
-                healerName: Character.Name,
-                skillName: skillName,
-                successValue: checkResult.SuccessValue,
-                concentrationRounds: checkResult.ConcentrationRounds);
-
-            // Create the concentration effect
-            // Signature: (EffectType, name, location, durationRounds, behaviorState)
-            // Pass null for durationRounds - concentration tracks its own progress, not epoch-based expiry
-            var effect = effectPortal.CreateChild(
-                EffectType.Concentration,
-                $"Treating: {Character.Name}",
-                null,  // location - not applicable for concentration
-                (int?)null,  // durationRounds - null for progress-based concentration
-                stateJson);
-
-            Character.Effects.AddEffect(effect);
-            message = $"{Character.Name} begins {skillName} treatment " +
-                     $"(SV {checkResult.SuccessValue}, {checkResult.HealingAmount} healing in {checkResult.ConcentrationRounds} rounds)";
-        }
-        else
-        {
-            // Other target - just report the result, no concentration on this character
-            message = $"{Character.Name} performs {skillName} check: " +
-                     $"SV {checkResult.SuccessValue} = {checkResult.HealingAmount} FAT/VIT healing " +
-                     $"(apply to target after {checkResult.ConcentrationRounds} rounds)";
-        }
-
-        // Save and complete
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-
+        if (checkResult == null || treatmentMessage == null) return;
         await OnMedicalComplete.InvokeAsync(new MedicalCompleteData
         {
-            Message = message,
-            Success = true,
+            Message = treatmentMessage,
+            Success = checkResult.Success,
             HealingAmount = checkResult.HealingAmount,
             ConcentrationRounds = checkResult.ConcentrationRounds
         });
@@ -597,5 +542,10 @@
     {
         hasRolled = false;
         checkResult = null;
+        treatmentMessage = null;
     }
+
+    private string? treatmentMessage;
+    private string? errorMessage;
+    private bool busy;
 }
