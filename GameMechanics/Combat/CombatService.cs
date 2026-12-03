@@ -522,6 +522,10 @@ public class CombatService
     {
         if (character.CannotActReason is { } cannotAct)
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't act.");
+        // Refuse before anything changes: an unaffordable check doesn't end concentration
+        if (!character.ActionPoints.CanPay(cost))
+            throw new InvalidOperationException(
+                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
         string? broke = EndConcentrationForAction(character, "Took action");
         var roll = RollAction(character, ActionAbilityScore.ForAttribute(character, attribute), cost, boost);
         return new SkillCheckOutcome(attribute, roll, targetValue, StartedPreUseConcentration: false,

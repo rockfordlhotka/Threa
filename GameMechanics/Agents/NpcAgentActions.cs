@@ -532,8 +532,12 @@ public class NpcAgentActions
             await ChangeNpcAsync(npcId, n =>
             {
                 outcome = skill != null
-                    ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)!, targetValue, cost, apBoost + fatBoost)
-                    : _combat.CheckAttribute(n, NormalizeAttribute(n, attribute!)!, targetValue, cost, apBoost + fatBoost);
+                    ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)
+                        ?? throw new AgentActionException($"{n.Name} no longer has the skill \"{skill}\"."),
+                        targetValue, cost, apBoost + fatBoost)
+                    : _combat.CheckAttribute(n, NormalizeAttribute(n, attribute!)
+                        ?? throw new AgentActionException($"\"{attribute}\" isn't an attribute."),
+                        targetValue, cost, apBoost + fatBoost);
                 return Task.FromResult(true);
             });
         }

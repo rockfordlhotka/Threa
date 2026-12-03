@@ -125,7 +125,7 @@ public class SkillCheckTests : TestBase
     }
 
     [TestMethod]
-    public void CheckAttribute_RollsTheAttributesAs()
+    public void CheckAttribute_WithBoost_RollsTheAttributesAs()
     {
         var (service, c) = Setup();
         _dice.Queue4dFPlusResults(1);
@@ -134,6 +134,18 @@ public class SkillCheckTests : TestBase
 
         Assert.AreEqual(ActionAbilityScore.ForAttribute(c, "DEX") + 1, outcome.Roll!.Value.AbilityScore);
         Assert.AreEqual(outcome.Roll!.Value.AbilityScore + 1 - 8, outcome.SuccessValue);
+    }
+
+    [TestMethod]
+    public void CheckAttribute_CantPay_ThrowsAndKeepsConcentration()
+    {
+        var (service, c) = Setup();
+        Concentrate(c);
+        c.ActionPoints.Available = 0;
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => service.CheckAttribute(c, "DEX", 8, OneAPOneFat));
+
+        Assert.IsTrue(ConcentrationBehavior.IsConcentrating(c));
     }
 
     [TestMethod]
