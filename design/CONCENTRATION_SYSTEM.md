@@ -171,7 +171,10 @@ check held.
   before then doesn't.
 - On the Play page's Defend screen: an active defense (and entering parry mode) asks first, then
   ends concentration. A passive defense makes the check against the attacker's AV entered there: on
-  a miss at once, on a hit in damage resolution, with the damage penalty.
+  a miss at once, on a hit in damage resolution, with the damage penalty. Cancelling damage
+  resolution undoes the hit, so it makes no check (and deals no damage).
+- Being treated (a medical action through targeting) isn't an attack: it makes no check. Treating
+  someone is an action, so it ends the medic's own concentration.
 
 ---
 

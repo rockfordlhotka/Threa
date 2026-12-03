@@ -459,11 +459,15 @@ public class CombatService
         if (resolution is null)
             return new HitOutcome();
 
-        // Concentration (CONCENTRATION_SYSTEM.md "Concentration Checks"): hit or miss, an active
-        // defense breaks it and a passive defense checks it against the attacker's AV
+        // Concentration (CONCENTRATION_SYSTEM.md "Concentration Checks"): against an attack, hit or
+        // miss, an active defense breaks it and a passive defense checks it against the attacker's
+        // AV. Being treated (a medical action) isn't an attack
+        bool isAttack = interaction.AttackerData.ActionType is TargetingActionType.MeleeAttack or TargetingActionType.RangedAttack;
         bool activeDefense = interaction.DefenderData is { DefenseType: not DefenseType.Passive };
-        string? concentration = CheckConcentrationUnderAttack(defender, activeDefense,
-            resolution.AttackerAV, resolution.IsHit ? resolution.FATDamage + resolution.VITDamage : 0);
+        string? concentration = isAttack
+            ? CheckConcentrationUnderAttack(defender, activeDefense,
+                resolution.AttackerAV, resolution.IsHit ? resolution.FATDamage + resolution.VITDamage : 0)
+            : null;
         if (!resolution.IsHit)
             return new HitOutcome { ConcentrationNote = concentration };
 
@@ -665,13 +669,14 @@ public class CombatService
     /// </summary>
     public AttackerOutcome ApplyAttackerAftermath(CharacterEdit attacker, TargetingInteraction interaction)
     {
-        // An attack is an action: it ends the attacker's concentration (CONCENTRATION_SYSTEM.md
-        // "Voluntary Breaking"), when it resolves, so a cancelled attack doesn't
+        // An attack (or treating someone) is an action: it ends the actor's concentration
+        // (CONCENTRATION_SYSTEM.md "Voluntary Breaking"), when it resolves, so a cancelled one doesn't
         string? concentration = null;
         if (interaction.Resolution != null && ConcentrationBehavior.IsConcentrating(attacker))
         {
             ConcentrationBehavior.BreakConcentration(attacker, "Took an action - concentration broken");
-            concentration = $"{attacker.Name}'s concentration broke: attacking is an action.";
+            string acting = interaction.AttackerData.ActionType == TargetingActionType.Medical ? "treating someone" : "attacking";
+            concentration = $"{attacker.Name}'s concentration broke: {acting} is an action.";
         }
 
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)

@@ -958,6 +958,7 @@
 
     private void UsePassiveDefense()
     {
+        concentrationNote = null;
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Passive",
@@ -1079,6 +1080,7 @@
     {
         hasRolled = false;
         defenseResult = null;
+        concentrationNote = null;
     }
 
     private void SetAttackType(bool isRanged)

@@ -137,6 +137,33 @@ public class ConcentrationUnderAttackTests : TestBase
         StringAssert.Contains(outcome.ConcentrationNote, "attacking is an action");
     }
 
+    /// <summary>Being treated isn't an attack: the patient makes no concentration check.</summary>
+    [TestMethod]
+    public async Task ApplyHitAsync_MedicalTreatment_NoCheckOnThePatient()
+    {
+        var (service, c) = Setup();
+        _dice.Queue4dFPlusResults(-10); // would fail any check
+        var treatment = Exchange(DefenseType.Passive, new TargetingResolutionData { IsHit = true, AttackerAV = 30 });
+        treatment.AttackerData = new TargetingAttackerData { ActionType = TargetingActionType.Medical };
+
+        var outcome = await service.ApplyHitAsync(c, treatment);
+
+        Assert.IsTrue(ConcentrationBehavior.IsConcentrating(c));
+        Assert.IsNull(outcome.ConcentrationNote);
+    }
+
+    [TestMethod]
+    public void ApplyAttackerAftermath_MedicConcentrating_BreaksItAsAnAction()
+    {
+        var (service, c) = Setup();
+        var treatment = Exchange(DefenseType.Passive, new TargetingResolutionData { IsHit = true });
+        treatment.AttackerData = new TargetingAttackerData { ActionType = TargetingActionType.Medical };
+
+        var outcome = service.ApplyAttackerAftermath(c, treatment);
+
+        Assert.IsFalse(ConcentrationBehavior.IsConcentrating(c));
+        StringAssert.Contains(outcome.ConcentrationNote, "treating someone");
+    }
     [TestMethod]
     public void BreakConcentrationIfIncapacitated_PoolsHold_KeepsIt()
     {
