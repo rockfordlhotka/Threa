@@ -28,6 +28,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string BuyBackTime = "buy_back_time";
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
+    public const string UseSkill = "use_skill";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -168,6 +169,34 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 ?? throw new McpException("stance must be Normal, ParryMode, DodgeFocus or BlockWithShield.");
             return actions.SetStanceAsync(tableId, npcId, chosen, ParseCost(payWith), cancellationToken);
         });
+    }
+
+    [McpServerTool(Name = UseSkill, Title = "Use a skill or attribute", ReadOnly = false, Destructive = false,
+        Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes a skill check (a skill from get_npc, or one a loaded chip grants) or an attribute check " +
+                 "(STR, DEX, END, INT, ITT, WIL, PHY or SOC) for one of your NPCs against a TV, as a player's Use Skill " +
+                 "or Action: AS + 4dF+ vs TV, success at SV 0+. TV 8 is a standard task; the GM may set another. It's " +
+                 "an action (1 AP + 1 FAT, or 2 AP, plus boosts, each +1 AS) and ends any concentration. A skill " +
+                 "that needs concentration first starts it instead, and is rolled when it completes; one with " +
+                 "concentration after use starts that on a success." + WaitsForGm +
+                 " The result has the roll in Check and is logged at the table.")]
+    public async Task<AgentActionResult> UseSkillAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The skill's name (or id), from get_npc. Leave out for an attribute check.")] string? skill = null,
+        [Description("An attribute for an attribute check: STR, DEX, END, INT, ITT, WIL, PHY or SOC. Leave out for a skill check.")] string? attribute = null,
+        [Description("The target value (default 8, a standard task).")] int targetValue = GameRules.StandardTV,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional AP spent for +1 AS each.")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 AS each.")] int fatBoost = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.UseSkillAsync(tableId, npcId,
+            string.IsNullOrWhiteSpace(skill) ? null : skill.Trim(),
+            string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(),
+            targetValue, ParseCost(payWith), NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)),
+            cancellationToken));
     }
 
     [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,

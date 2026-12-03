@@ -123,7 +123,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
-  `act_in_next_phase`, `set_stance` (stage 4a), and the read tool `get_proposals`. Results are `AgentActionResult`:
+  `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), and the read tool `get_proposals`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -155,6 +155,17 @@ like a character"):
 - Parry mode ends when the NPC pays for another action (its attack, a dodge, a block), and a
   refund of a cancelled one gives it back, as for characters (COMBAT_SYSTEM.md "Active Defense:
   Parry"). `get_npc` returns the NPC's `Stance`.
+
+### 4b. Skill and attribute checks (done)
+
+- **`use_skill`** proposes a skill check (`skill`: one of the NPC's skills by name or id, or one a
+  loaded chip grants, `SkillCheckContext.Find`) or an attribute check (`attribute`), against a
+  `targetValue` (default 8), with cost and boosts, as a player's Use Skill and Action on the Play
+  page. Both run `CombatService.UseSkill` / `CheckAttribute`: an action that ends concentration;
+  a skill with pre-use concentration starts it instead of rolling (`SkillCheckRefusal` refuses a
+  second start while it runs); a success with post-use concentration starts that.
+- A proposal of kind `SkillCheck`, re-planned on approval. The result carries `Check` (AS, roll,
+  total, TV, SV, success, concentration started) and the roll is logged at the table.
 
 ### 5. Waiting for the NPCs' turn (done)
 

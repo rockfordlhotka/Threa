@@ -48,11 +48,30 @@ public sealed record AgentActionResult(
     string Outcome,
     string Message,
     Guid? ProposalId,
-    AgentExchangeResult? Exchange = null)
+    AgentExchangeResult? Exchange = null,
+    AgentCheckResult? Check = null)
 {
-    internal static AgentActionResult From(AgentActionOutcome outcome, string message, Guid? proposalId, AgentExchangeResult? exchange = null) =>
-        new(outcome.ToString(), message, proposalId, exchange);
+    internal static AgentActionResult From(AgentActionOutcome outcome, string message, Guid? proposalId,
+        AgentExchangeResult? exchange = null, AgentCheckResult? check = null) =>
+        new(outcome.ToString(), message, proposalId, exchange, check);
 }
+
+/// <summary>
+/// A skill or attribute check's result: the AS rolled with (boost and multiple-action penalty
+/// included), the 4dF+ roll, total vs TV and the SV. <c>StartedConcentration</c>: the skill needs
+/// concentration first, so nothing was rolled yet (<c>ConcentrationRounds</c> rounds); otherwise
+/// <c>ConcentrationRounds</c> is any post-use concentration a success started.
+/// </summary>
+public sealed record AgentCheckResult(
+    string Name,
+    int? AbilityScore,
+    int? Roll,
+    int? Total,
+    int TargetValue,
+    int? SuccessValue,
+    bool Succeeded,
+    bool StartedConcentration,
+    int ConcentrationRounds);
 
 /// <summary>A proposal waiting for the GM, as an agent sees it.</summary>
 public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
@@ -470,6 +489,103 @@ public class NpcAgentActions
         var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
         return (npc, interaction, options);
     }
+
+    #endregion
+
+    #region Skill and attribute checks
+
+    /// <summary>
+    /// Proposes a skill check (<paramref name="skill"/>, one of the NPC's skills or one a loaded
+    /// chip grants) or an attribute check (<paramref name="attribute"/>: STR, DEX, END, INT, ITT,
+    /// WIL, PHY or SOC) against <paramref name="targetValue"/>, as a character's Use Skill or Action
+    /// on the Play page. An action (1 AP + 1 FAT, or 2 AP, plus boosts) that ends concentration;
+    /// a skill with pre-use concentration starts it instead of rolling. On approval it's checked
+    /// again, rolled and logged.
+    /// </summary>
+    /// <exception cref="AgentActionException">The check can't be made now.</exception>
+    public async Task<AgentActionResult> UseSkillAsync(Guid tableId, int npcId, string? skill, string? attribute,
+        int targetValue, ActionCostType costType, int apBoost, int fatBoost, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType, apBoost, fatBoost);
+        var plan = await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = plan.Npc.Name,
+            Kind = ProposalKind.SkillCheck,
+            Summary = $"{plan.Npc.Name} {plan.Description} vs TV {targetValue} ({Describe(cost)}" +
+                      (apBoost + fatBoost > 0 ? $", +{apBoost + fatBoost} boost" : "") + ")"
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        SkillCheckOutcome? outcome = null;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost);
+            await ChangeNpcAsync(npcId, n =>
+            {
+                outcome = skill != null
+                    ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)!, targetValue, cost, apBoost + fatBoost)
+                    : _combat.CheckAttribute(n, NormalizeAttribute(n, attribute!)!, targetValue, cost, apBoost + fatBoost);
+                return Task.FromResult(true);
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the check can't be made now: {ex.Message}", proposal.Id);
+        }
+
+        var result = outcome!;
+        string done = result.Describe(plan.Npc.Name);
+        _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
+        if (result.ConcentrationNote != null)
+            _activityLog.Publish(tableId, result.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,
+            result.TargetValue, result.Roll != null ? result.SuccessValue : null, result.Succeeded,
+            result.StartedPreUseConcentration, result.ConcentrationRounds);
+        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id, check: check);
+    }
+
+    private sealed record CheckPlan(CharacterEdit Npc, string Description);
+
+    private async Task<CheckPlan> PlanCheckAsync(Guid tableId, int npcId, string? skill, string? attribute, int targetValue, ActionCost cost)
+    {
+        if ((skill == null) == (attribute == null))
+            throw new AgentActionException("Name a skill or an attribute (not both).");
+        if (targetValue < 1)
+            throw new AgentActionException("The TV must be 1 or more.");
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+
+        if (skill != null)
+        {
+            var context = SkillCheckContext.Find(npc, skill)
+                ?? throw new AgentActionException($"{npc.Name} has no skill \"{skill}\". Its skills are in get_npc.");
+            if (CombatService.SkillCheckRefusal(npc, context, cost) is { } refusal)
+                throw new AgentActionException(refusal);
+            return new CheckPlan(npc, context.PreUseConcentrationRounds > 0
+                ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore}, {context.PreUseConcentrationRounds} rounds, rolled when complete)"
+                : $"uses {context.Name} (AS {context.AbilityScore})");
+        }
+
+        var name = NormalizeAttribute(npc, attribute!)
+            ?? throw new AgentActionException($"\"{attribute}\" isn't an attribute: STR, DEX, END, INT, ITT, WIL, PHY or SOC.");
+        if (npc.CannotActReason is { } cannotAct)
+            throw new AgentActionException($"{cannotAct}: {npc.Name} can't act.");
+        if (!npc.ActionPoints.CanPay(cost))
+            throw new AgentActionException($"{npc.Name} can't pay for the check ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
+        return new CheckPlan(npc, $"makes a {name} check (AS {ActionAbilityScore.ForAttribute(npc, name)})");
+    }
+
+    // The character's attribute name for an agent's spelling, or null
+    private static string? NormalizeAttribute(CharacterEdit character, string attribute) =>
+        character.AttributeList.FirstOrDefault(a => a.Name.Equals(attribute.Trim(), StringComparison.OrdinalIgnoreCase))?.Name;
 
     #endregion
 

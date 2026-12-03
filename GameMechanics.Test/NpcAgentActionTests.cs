@@ -292,6 +292,85 @@ public class NpcAgentActionTests : TestBase
 
     #endregion
 
+    #region Skill checks
+
+    [TestMethod]
+    public async Task UseSkill_GmApproves_RollsChargesAndLogs()
+    {
+        var s = await SetupAsync();
+        _dice.Queue4dFPlusResults(0);
+
+        var check = s.Actions.UseSkillAsync(s.TableId, s.Brigand, "Swords", null, 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "Brigand uses Swords");
+        StringAssert.Contains(proposal.Summary, "vs TV 8");
+        Assert.AreEqual(ProposalKind.SkillCheck, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await check;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsNotNull(result.Check);
+        Assert.AreEqual(8, result.Check.TargetValue);
+        Assert.AreEqual(result.Check.Total - 8, result.Check.SuccessValue);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "A skill check is an action: 1 AP + 1 FAT");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task UseSkill_AttributeCheck_RollsTheAttribute()
+    {
+        var s = await SetupAsync();
+        _dice.Queue4dFPlusResults(0);
+
+        var check = s.Actions.UseSkillAsync(s.TableId, s.Brigand, null, "dex", 6, ActionCostType.TwoAP, 1, 0);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "makes a DEX check");
+        s.Queue.Approve(proposal.Id);
+        var result = await check;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual("DEX", result.Check!.Name);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(ActionAbilityScore.ForAttribute(brigand, "DEX") + 1, result.Check.AbilityScore, "AS + the boost");
+        Assert.AreEqual(3, brigand.ActionPoints.Available, "2 AP + 1 AP boost");
+    }
+
+    [TestMethod]
+    [DataRow("Basket weaving", null, "no skill", DisplayName = "Unknown skill")]
+    [DataRow(null, "LUCK", "isn't an attribute", DisplayName = "Unknown attribute")]
+    [DataRow("Swords", "DEX", "not both", DisplayName = "Both a skill and an attribute")]
+    [DataRow(null, null, "not both", DisplayName = "Neither")]
+    public async Task UseSkill_BadRequest_RefusedBeforeTheGmSeesIt(string? skill, string? attribute, string reason)
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.UseSkillAsync(s.TableId, s.Brigand, skill, attribute, 8, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task UseSkill_TablePausedBeforeApproval_FailedAndNotCharged()
+    {
+        var s = await SetupAsync();
+        var check = s.Actions.UseSkillAsync(s.TableId, s.Brigand, "Swords", null, 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(s.TableId);
+        table.Status = TableStatus.Paused;
+        await tableDal.SaveTableAsync(table);
+
+        s.Queue.Approve(proposal.Id);
+        var result = await check;
+
+        Assert.AreEqual("Failed", result.Outcome, result.Message);
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
+    #endregion
     #region Stance
 
     [TestMethod]

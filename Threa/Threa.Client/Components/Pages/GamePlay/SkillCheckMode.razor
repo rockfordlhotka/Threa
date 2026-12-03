@@ -455,154 +455,51 @@
 
     private bool CanRoll()
     {
-        if (Character == null || Character.IsPassedOut) return false;
-        if (selectedSkill == null) return false;
+        if (Character == null || selectedSkill == null) return false;
         if (targetValue <= 0) return false;
 
-        // Block if currently in pre-use concentration for this skill (waiting to complete)
-        if (selectedSkill.PreUseConcentrationRounds > 0 && !string.IsNullOrEmpty(selectedSkill.SkillId))
-        {
-            var concEffect = Character.GetConcentrationEffect();
-            if (concEffect != null)
-            {
-                var cState = ConcentrationState.FromJson(concEffect.BehaviorState);
-                if (cState?.ConcentrationType == "PreUseSkill")
-                {
-                    var payload = SkillUsePayload.FromJson(cState.DeferredActionPayload);
-                    if (payload?.SkillId == selectedSkill.SkillId)
-                        return false;
-                }
-            }
-        }
-
-        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
+        // Can act and pay, and isn't already concentrating before using this skill
+        return GameMechanics.Combat.CombatService.SkillCheckRefusal(Character, selectedSkill,
+            ActionCost.For(costType, boostAPCost, boostFATCost)) == null;
     }
 
     private async Task ExecuteSkillCheck()
     {
         if (!CanRoll() || Character == null || selectedSkill == null) return;
 
-        // Handle pre-use concentration: start concentration instead of rolling immediately
-        if (selectedSkill.PreUseConcentrationRounds > 0)
+        // Using a skill is an action and ends concentration: ask first
+        var concentrationEffect = Character.GetConcentrationEffect();
+        if (concentrationEffect != null && ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
         {
-            // Check and break any existing concentration first
-            var existingConc = Character.GetConcentrationEffect();
-            if (existingConc != null)
-            {
-                var existingState = ConcentrationState.FromJson(existingConc.BehaviorState);
-                if (existingState != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService, existingState, existingConc.Name);
-                    if (!confirmed) return;
-                    // The character may have changed while the dialog was open
-                    if (!CanRoll()) return;
-                    ConcentrationBehavior.BreakConcentration(Character, "Started new concentration");
-                }
-            }
+            var confirmed = await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentrationEffect.Name);
+            if (!confirmed)
+                return;
+            // The character may have changed while the dialog was open
+            if (!CanRoll()) return;
+        }
 
-            CombatService.PayAction(Character, ActionCost.For(costType, boostAPCost, boostFATCost));
+        // The same rules as an NPC agent's use_skill (CombatService.UseSkill): pre-use
+        // concentration starts instead of a roll; a success with post-use concentration starts it
+        var outcome = CombatService.UseSkill(Character, selectedSkill, targetValue,
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
 
-            var preStateJson = ConcentrationBehavior.CreatePreUseSkillState(
-                skillId: selectedSkill.SkillId,
-                skillName: selectedSkill.Name,
-                concentrationRounds: selectedSkill.PreUseConcentrationRounds);
-
-            var preEffect = EffectPortal.CreateChild(
-                EffectType.Concentration,
-                $"Concentrating: {selectedSkill.Name}",
-                null,
-                (int?)null,
-                preStateJson);
-
-            Character.Effects.AddEffect(preEffect);
-
+        if (outcome.Roll is not { } roll)
+        {
             Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-
-            await OnSkillCheckComplete.InvokeAsync(
-                $"{Character.Name}: Begins pre-use concentration for {selectedSkill.Name} " +
-                $"({selectedSkill.PreUseConcentrationRounds} rounds — roll when complete)");
+            await OnSkillCheckComplete.InvokeAsync(outcome.Describe(Character.Name));
             return;
         }
 
-        // Standard roll path
-        // Check concentration - prompt to break if active
-        var concentrationEffect = Character.GetConcentrationEffect();
-        if (concentrationEffect != null)
-        {
-            var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-            if (state != null)
-            {
-                var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                    DialogService,
-                    state,
-                    concentrationEffect.Name);
-                if (!confirmed)
-                    return;
-                // The character may have changed while the dialog was open
-                if (!CanRoll()) return;
-
-                ConcentrationBehavior.BreakConcentration(Character, "Took action");
-            }
-        }
-
-        // The action's AS (ActionAbilityScore), read before the action is counted: the skill AS
-        // (attribute, level, item and chip bonuses, effects and wounds) + boost, -1 if the
-        // character already acted this round
-        int baseAS = selectedSkill.AbilityScore;
-        var roll = CombatService.RollAction(Character, baseAS,
-            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
-        int multiActionPenalty = -roll.MultipleActionPenalty;
-        int effectiveAS = roll.AbilityScore;
-        int woundPenalty = 0; // wounds are already in the skill AS
-
-        int diceRoll = roll.Roll;
-        int totalRoll = roll.Total;
-        int sv = totalRoll - targetValue;
-
         // Store results for display
-        resultBaseAS = baseAS;
-        resultEffectiveAS = effectiveAS;
-        resultDiceRoll = diceRoll;
-        resultTotalRoll = totalRoll;
-        resultSV = sv;
-        resultWoundPenalty = woundPenalty;
-        resultMultiActionPenalty = multiActionPenalty;
-        resultConcentrationRounds = 0;
+        resultBaseAS = selectedSkill.AbilityScore;
+        resultEffectiveAS = roll.AbilityScore;
+        resultDiceRoll = roll.Roll;
+        resultTotalRoll = roll.Total;
+        resultSV = outcome.SuccessValue;
+        resultWoundPenalty = 0; // wounds are already in the skill AS
+        resultMultiActionPenalty = -roll.MultipleActionPenalty;
+        resultConcentrationRounds = outcome.ConcentrationRounds;
         hasRolled = true;
-
-        // Apply post-use concentration if the skill requires it and the check succeeded
-        if (sv >= 0 && selectedSkill.PostUseConcentrationRounds > 0)
-        {
-            // Build interruption debuff using the skill's configured penalty duration
-            InterruptionDebuffConfig? interruptionDebuff = null;
-            if (selectedSkill.PostUseInterruptionPenaltyRounds > 0)
-            {
-                interruptionDebuff = new InterruptionDebuffConfig
-                {
-                    Name = $"{selectedSkill.Name} Concentration Broken",
-                    Description = $"Concentration on {selectedSkill.Name} was interrupted.",
-                    DurationRounds = selectedSkill.PostUseInterruptionPenaltyRounds,
-                    GlobalAsPenalty = -1
-                };
-            }
-
-            var stateJson = ConcentrationBehavior.CreatePostUseSkillState(
-                skillId: selectedSkill.SkillId,
-                skillName: selectedSkill.Name,
-                concentrationRounds: selectedSkill.PostUseConcentrationRounds,
-                interruptionDebuff: interruptionDebuff);
-
-            var effect = EffectPortal.CreateChild(
-                EffectType.Concentration,
-                $"Concentrating: {selectedSkill.Name}",
-                null,
-                (int?)null,
-                stateJson);
-
-            Character.Effects.AddEffect(effect);
-            resultConcentrationRounds = selectedSkill.PostUseConcentrationRounds;
-        }
 
         // Save character state
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
