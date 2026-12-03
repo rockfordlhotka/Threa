@@ -48,7 +48,8 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
         Guid tableId,
         int playerId,
         [Inject] ITableDal tableDal,
-        [Inject] ICharacterDal characterDal)
+        [Inject] ICharacterDal characterDal,
+        [Inject] IUnitOfWork unitOfWork)
     {
         try
         {
@@ -88,27 +89,31 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
                 return;
             }
 
-            // Check if character is already attached to another table
-            var existingTable = await tableDal.GetTableForCharacterAsync(characterId);
-            if (existingTable != null)
+            // Move to the new table and record a first join in the chronicle, all or nothing
+            await unitOfWork.RunAsync(async () =>
             {
-                // Remove from existing table first
-                await tableDal.RemoveCharacterFromTableAsync(existingTable.Id, characterId);
-            }
+                // Check if character is already attached to another table
+                var existingTable = await tableDal.GetTableForCharacterAsync(characterId);
+                if (existingTable != null)
+                {
+                    // Remove from existing table first
+                    await tableDal.RemoveCharacterFromTableAsync(existingTable.Id, characterId);
+                }
 
-            // Attach to the new table
-            var tableCharacter = new TableCharacter
-            {
-                TableId = tableId,
-                CharacterId = characterId,
-                PlayerId = playerId,
-                JoinedAt = DateTime.UtcNow,
-                ConnectionStatus = ConnectionStatus.Disconnected,
-                LastActivity = DateTime.UtcNow
-            };
+                // Attach to the new table
+                var tableCharacter = new TableCharacter
+                {
+                    TableId = tableId,
+                    CharacterId = characterId,
+                    PlayerId = playerId,
+                    JoinedAt = DateTime.UtcNow,
+                    ConnectionStatus = ConnectionStatus.Disconnected,
+                    LastActivity = DateTime.UtcNow
+                };
 
-            await tableDal.AddCharacterToTableAsync(tableCharacter);
-            await CharacterChronicle.RecordFirstPlayedAsync(characterDal, characterId, table);
+                await tableDal.AddCharacterToTableAsync(tableCharacter);
+                await CharacterChronicle.RecordFirstPlayedAsync(characterDal, characterId, table);
+            });
 
             LoadProperty(SuccessProperty, true);
             LoadProperty(TableNameProperty, table.Name);

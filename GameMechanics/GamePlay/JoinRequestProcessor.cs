@@ -51,7 +51,8 @@ public class JoinRequestProcessor : CommandBase<JoinRequestProcessor>
         [Inject] IJoinRequestDal joinRequestDal,
         [Inject] ITableDal tableDal,
         [Inject] ICharacterDal characterDal,
-        [Inject] ITimeEventPublisher timeEventPublisher)
+        [Inject] ITimeEventPublisher timeEventPublisher,
+        [Inject] IUnitOfWork unitOfWork)
     {
         try
         {
@@ -124,13 +125,18 @@ public class JoinRequestProcessor : CommandBase<JoinRequestProcessor>
                     ConnectionStatus = ConnectionStatus.Disconnected,
                     LastActivity = DateTime.UtcNow
                 };
-                await tableDal.AddCharacterToTableAsync(tableCharacter);
-                await CharacterChronicle.RecordFirstPlayedAsync(characterDal, request.CharacterId, table);
+                // Attach, record a first join in the chronicle and approve the request, all or
+                // nothing (the notification goes out after, never inside the unit)
+                await unitOfWork.RunAsync(async () =>
+                {
+                    await tableDal.AddCharacterToTableAsync(tableCharacter);
+                    await CharacterChronicle.RecordFirstPlayedAsync(characterDal, request.CharacterId, table);
 
-                // Update request status
-                request.Status = JoinRequestStatus.Approved;
-                request.ProcessedAt = DateTime.UtcNow;
-                await joinRequestDal.SaveRequestAsync(request);
+                    // Update request status
+                    request.Status = JoinRequestStatus.Approved;
+                    request.ProcessedAt = DateTime.UtcNow;
+                    await joinRequestDal.SaveRequestAsync(request);
+                });
 
                 // Publish approval notification (JOIN-10)
                 await timeEventPublisher.PublishJoinRequestAsync(new JoinRequestMessage

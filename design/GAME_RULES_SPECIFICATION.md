@@ -173,10 +173,10 @@ While all action resolution uses skills rather than raw attributes, attributes s
   - The GM can knock a character out or bring them round at any time. **A GM knock-out lasts until the GM brings them round**: the automatic come-to rules above don't apply to it
   - A time skip (minutes or more) makes one check, on the pools as they are at the end of it
 - **Death and the chronicle**:
-  - A character dies when VIT reaches 0, checked at the end of each round (and of a time skip) once the round's pending damage and healing have been applied. The game time of death is recorded
-  - A dead character can't act and **can't defend: attacks hit**. They don't recover, their effects don't tick, they don't pass out or come to, and they're out of the round timeline (no calls, no phase P)
+  - A character dies when VIT reaches 0, checked at the end of each round (and of a time skip) once the round's pending damage and healing have been applied. The game time of death is recorded (a death during a time skip is dated at the end of the skip)
+  - A dead character can't act and **can't defend: attacks hit** (the TV stands, but the SV is at least 0). They don't recover, their effects don't tick, they don't pass out or come to, and they're out of the round timeline (no calls, no phase P)
   - The GM can **revive** a dead character (a spell, tech, divine favour): they come back at VIT 1 with no VIT damage pending, so they can't act and pass out at the end of the round until healed
-  - Every character keeps a **chronicle** of important events in game time: birth (from the birth date), first played (first joined a table, with their age then), each death and each revival (with how), and more kinds later
+  - Every character keeps a **chronicle** of important events in game time: birth (from the birth date), first played (first joined a table, with their age then), each death and each revival (with how), and more kinds later. Characters who had already played before the chronicle existed get no "first played" (their first game isn't known)
 - **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
   (applied to the attribute, so to every AS built on it). Two graded scales that add up:
 

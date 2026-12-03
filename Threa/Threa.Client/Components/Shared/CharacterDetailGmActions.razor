@@ -253,6 +253,12 @@
                     <span class="fw-bold text-danger">Dead</span>
                     <span>since @TimeFormat.FormatFull(Character.DiedAtGameTime!.Value): can't act or defend, and nothing recovers.</span>
                 </p>
+                @if (Character.Effects.Any())
+                {
+                    <p class="small text-warning mb-2">
+                        <i class="bi bi-exclamation-triangle me-1"></i>Their wounds and effects stay on revival: heal them, or they may die again.
+                    </p>
+                }
                 <input class="form-control form-control-sm mb-2" placeholder="How? (e.g. healing spell, medical pod)"
                        @bind="reviveHow" disabled="@isProcessing" />
                 <button class="btn btn-outline-success btn-sm w-100" @onclick="ReviveAsync" disabled="@(isProcessing || TableId == Guid.Empty)">

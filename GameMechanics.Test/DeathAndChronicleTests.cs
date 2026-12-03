@@ -165,6 +165,50 @@ public class DeathAndChronicleTests : TestBase
     }
 
     [TestMethod]
+    public void ResolveRangedAttack_DefenselessDefender_HitsAndSaysTheSvWasRaised()
+    {
+        var attacker = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 0, WeaponName = "Rifle",
+            WeaponDamageClass = 1, DamageType = DamageType.Projectile, Range = RangeCategory.Extreme
+        };
+        var defender = new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 10, IsDefenseless = true };
+
+        var result = TargetingResolver.ResolveRangedAttack(attacker, defender,
+            new DeterministicDiceRoller().Queue4dFPlusResults(-4, 0).QueueDiceRolls(10, 3));
+
+        Assert.IsTrue(result.IsHit);
+        Assert.AreEqual(0, result.SuccessValue, "The TV stands, so a bad shot only just hits");
+        StringAssert.Contains(result.DefenderDetails, "raised to 0");
+    }
+
+    [TestMethod]
+    public void ResolveMeleeAttack_LivingDefenderMisses_SvTextUnchanged()
+    {
+        var attacker = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack, SkillAS = 0, WeaponName = "Knife",
+            WeaponDamageClass = 1, DamageType = DamageType.Cutting
+        };
+        var defender = new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 20 };
+
+        var result = TargetingResolver.ResolveMeleeAttack(attacker, defender,
+            new DeterministicDiceRoller().Queue4dFPlusResults(0, 0).QueueDiceRolls(10, 3));
+
+        Assert.IsFalse(result.IsHit);
+        Assert.IsFalse(result.DefenderDetails.Contains("raised"));
+    }
+
+    [TestMethod]
+    public void RecordFirstPlayed_AlreadyPlayedBeforeTheChronicle_NothingRecorded()
+    {
+        var veteran = new Character { CurrentGameTimeSeconds = Now };
+
+        Assert.IsFalse(CharacterChronicle.RecordFirstPlayed(veteran, new GameTable { Name = "Keep" }));
+        Assert.AreEqual(0, veteran.Events.Count);
+    }
+
+    [TestMethod]
     public void RecordFirstPlayed_SecondJoin_RecordedOnce()
     {
         var dto = new Character();

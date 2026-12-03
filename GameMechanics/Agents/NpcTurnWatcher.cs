@@ -178,9 +178,11 @@ public class NpcTurnWatcher
     {
         var table = await _tablePortal.FetchAsync(tableId);
         var characters = await _characterListPortal.FetchAsync(tableId);
-        // Dead NPCs are out of the round: no calls or phases wake them
+        // Dead NPCs are out of the round: no calls or phases wake them. An attack on one still
+        // waits for its (passive) defense, so attacks list every NPC
         var npcs = characters.Where(c => c.IsNpc && !c.IsDead).ToList();
         var npcIds = npcs.Select(c => c.CharacterId).ToList();
+        var allNpcIds = characters.Where(c => c.IsNpc).Select(c => c.CharacterId).ToList();
         string Name(int id) => characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName ?? $"#{id}";
         string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(Name));
 
@@ -188,7 +190,7 @@ public class NpcTurnWatcher
         if (!table.IsInCombat)
         {
             items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
-            items.AddRange(AttackItems(npcIds));
+            items.AddRange(AttackItems(allNpcIds));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
 
@@ -231,7 +233,7 @@ public class NpcTurnWatcher
             }
         }
 
-        items.AddRange(AttackItems(npcIds));
+        items.AddRange(AttackItems(allNpcIds));
         return new Situation(true, round, timeline, npcIds, items);
     }
 

@@ -163,7 +163,7 @@ public class TimeAdvancementService
 
                         // Process any concentration result (deferred actions like ammo reload)
                         // Pass loadedCharacters so linked effects can be removed from other characters
-                        if (character.LastConcentrationResult != null)
+                        if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
                         {
                             var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
                             if (!string.IsNullOrEmpty(concentrationMessage))
@@ -246,7 +246,7 @@ public class TimeAdvancementService
 
                     // Process any concentration result (deferred actions like ammo reload)
                     // Pass loadedCharacters so linked effects can be removed from other characters
-                    if (character.LastConcentrationResult != null)
+                    if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
                     {
                         var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
                         if (!string.IsNullOrEmpty(concentrationMessage))

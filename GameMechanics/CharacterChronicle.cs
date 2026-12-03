@@ -17,11 +17,14 @@ public static class CharacterChronicle
 
     /// <summary>
     /// Records that the character was first played (first joined a table), once: later joins
-    /// add nothing. Returns whether it was recorded.
+    /// add nothing. A character whose clock has already run at a table (it played before the
+    /// chronicle existed) gets nothing either: their real first game isn't known. Returns
+    /// whether it was recorded.
     /// </summary>
     public static bool RecordFirstPlayed(Character character, GameTable table)
     {
-        if (character.Events.Any(e => e.Kind == CharacterEventKind.FirstPlayed))
+        if (character.Events.Any(e => e.Kind == CharacterEventKind.FirstPlayed)
+            || character.CurrentGameTimeSeconds > 0)
             return false;
         character.Events.Add(new CharacterEvent
         {
