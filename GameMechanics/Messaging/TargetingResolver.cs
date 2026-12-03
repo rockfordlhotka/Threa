@@ -179,15 +179,24 @@ public static class TargetingResolver
         };
     }
 
+    /// <summary>
+    /// Resolves a ranged attack (COMBAT_SYSTEM.md "Ranged Attack" and "Fire Modes"), with the
+    /// same rule as the Play page's ranged attack (<see cref="FirearmAttackResolver"/>): each
+    /// round that hits deals SV = RV / 2 (<see cref="RangedFire.SuccessValue"/>), and the weapon's
+    /// base SV and the ammo's damage modifier are added in damage resolution. Burst fire puts the
+    /// first round at TV +1 and each later round at +1 more, and resolves each hitting round on
+    /// its own (its own location, armor and damage); suppression fire is one round at TV +3.
+    /// </summary>
     public static TargetingResolutionData ResolveRangedAttack(
         TargetingAttackerData attackerData,
         TargetingDefenderData defenderData,
         IDiceRoller diceRoller)
     {
         var hitLocationCalculator = new HitLocationCalculator(diceRoller);
+        var fireMode = attackerData.FireMode ?? FireMode.Single;
 
         // Calculate base TV from range and conditions
-        int baseTV = attackerData.Range.HasValue ? RangeModifiers.GetBaseTV(attackerData.Range.Value) : 8;
+        int baseTV = attackerData.Range.HasValue ? RangeModifiers.GetBaseTV(attackerData.Range.Value) : GameRules.StandardTV;
 
         // Add defender modifiers to TV
         if (defenderData.IsMoving) baseTV += 2;
@@ -230,6 +239,12 @@ public static class TargetingResolver
             defenseBreakdown += $" = TV {tv}";
         }
 
+        int shots = fireMode == FireMode.Burst ? Math.Max(1, attackerData.BurstSize) : 1;
+        if (fireMode == FireMode.Burst)
+            defenseBreakdown += $"; burst: round 1 at TV +{RangedFire.TVModifier(fireMode)}, +1 more for each round after";
+        else if (fireMode == FireMode.Suppression)
+            defenseBreakdown += $"; suppression: TV +{RangedFire.TVModifier(fireMode)}";
+
         // A shield can block any hit location, ranged attacks included
         if (defenderData.DefenseType == DefenseType.ShieldBlock)
         {
@@ -239,34 +254,60 @@ public static class TargetingResolver
 
         if (defenderData.IsDefenseless)
         {
-            // A dead defender doesn't block; the TV stands, but the attack hits (SV at least 0)
+            // A dead defender doesn't block; the TV stands, but every round hits (RV at least 0)
             shieldBlock = null;
             defenseBreakdown += "; dead: no defense, the attack hits";
         }
 
-        int rawSV = av - tv;
-        int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
-        bool isHit = sv >= 0;
+        // Each round: its TV, RV and, when it hits, its own location and damage
+        var shotResults = new List<RangedShotResult>();
+        var damageByType = new List<DamageResolutionResult>();
+        var shotLines = new List<string>();
+        var damageSummaries = new List<string>();
+        for (int shot = 1; shot <= shots; shot++)
+        {
+            int shotTV = tv + RangedFire.TVModifier(fireMode, shot);
+            int rawRV = av - shotTV;
+            int rv = defenderData.IsDefenseless ? Math.Max(0, rawRV) : rawRV;
+            if (rv < 0)
+            {
+                shotResults.Add(new RangedShotResult { ShotNumber = shot, TV = shotTV, RV = rv, HitLocation = HitLocation.Torso });
+                shotLines.Add($"Round {shot}: TV {shotTV}, RV {rv}: miss");
+                continue;
+            }
 
-        // Determine hit location
-        HitLocation hitLocation;
-        if (isHit && attackerData.IsCalledShot && attackerData.CalledShotLocation.HasValue)
-        {
-            hitLocation = sv >= 2 ? attackerData.CalledShotLocation.Value : hitLocationCalculator.DetermineHitLocation();
-        }
-        else if (isHit)
-        {
-            hitLocation = hitLocationCalculator.DetermineHitLocation();
-        }
-        else
-        {
-            hitLocation = HitLocation.Torso;
+            // Called shot: RV >= 2 hits the intended location, RV 0-1 a random one
+            var location = attackerData.IsCalledShot && attackerData.CalledShotLocation.HasValue && rv >= 2
+                ? attackerData.CalledShotLocation.Value
+                : hitLocationCalculator.DetermineHitLocation();
+            int sv = RangedFire.SuccessValue(rv);
+            var damage = ResolveDamage(attackerData, defenderData, sv, location, shieldBlock, diceRoller);
+
+            shotResults.Add(new RangedShotResult
+            {
+                ShotNumber = shot,
+                TV = shotTV,
+                RV = rv,
+                SuccessValue = sv,
+                HitLocation = location,
+                FATDamage = damage.Fatigue,
+                VITDamage = damage.Vitality,
+                WoundCount = damage.Wounds,
+                FullyAbsorbed = damage.FullyAbsorbed
+            });
+            damageByType.AddRange(damage.ByType);
+            string rvText = rawRV == rv ? $"RV {rv}" : $"RV {rawRV}, raised to {rv} (dead)";
+            shotLines.Add($"Round {shot}: TV {shotTV}, {rvText}, SV {rv} / 2 = {sv} to {location}");
+            damageSummaries.Add(shots > 1 ? $"Round {shot} ({location}): {damage.Summary}" : damage.Summary);
         }
 
-        int damageClass = attackerData.WeaponDamageClass;
-        var damage = isHit
-            ? ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller)
-            : DamageOutcome.None;
+        var hits = shotResults.Where(s => s.IsHit).ToList();
+        bool isHit = hits.Count > 0;
+        var first = shotResults[0];
+        var hitLocation = isHit ? hits[0].HitLocation : HitLocation.Torso;
+        int fatigue = hits.Sum(h => h.FATDamage);
+        int vitality = hits.Sum(h => h.VITDamage);
+        int wounds = hits.Sum(h => h.WoundCount);
 
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";
         if (attackerData.AimBonus > 0) attackBreakdown += $" + {attackerData.AimBonus} (aim)";
@@ -277,39 +318,42 @@ public static class TargetingResolver
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {attackRoll} (roll) = AV {av}";
 
-        string attackerNarrative = isHit
-            ? GenerateHitNarrative(sv, hitLocation, attackerData.WeaponName ?? "weapon")
-            : GenerateMissNarrative();
+        string weaponName = attackerData.WeaponName ?? "weapon";
+        string attackerNarrative = !isHit
+            ? GenerateMissNarrative()
+            : shots > 1
+                ? $"{hits.Count} of {shots} rounds hit with your {weaponName}."
+                : GenerateHitNarrative(first.SuccessValue, hitLocation, weaponName);
 
-        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{SvText(av, tv, rawSV, sv)}";
+        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{string.Join("\n", shotLines)}";
+        string damageSummary = string.Join("\n", damageSummaries);
         if (isHit)
-            defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
+            defenderDetails += $"\n{damageSummary}";
+        if (shots > 1 && isHit)
+            defenderDetails += $"\nTotal: {fatigue} FAT, {vitality} VIT" + (wounds > 0 ? $", {wounds} wound(s)" : "");
 
-        int ammoConsumed = attackerData.FireMode switch
-        {
-            FireMode.Burst => attackerData.BurstSize,
-            FireMode.Suppression => attackerData.SuppressiveRounds,
-            _ => 1
-        };
+        int ammoConsumed = RangedFire.AmmoUsed(fireMode, attackerData.BurstSize, attackerData.SuppressiveRounds);
         int ammoRemaining = Math.Max(0, attackerData.CurrentLoadedAmmo - ammoConsumed);
 
         return new TargetingResolutionData
         {
             AttackerAV = av,
-            DefenderTV = tv,
+            DefenderTV = first.TV,
             DiceRoll = attackRoll,
-            SuccessValue = sv,
+            // A hit's SV is RV / 2; a miss keeps its (negative) RV, the margin it missed by
+            SuccessValue = isHit ? hits[0].SuccessValue : first.RV,
             IsHit = isHit,
             HitLocation = hitLocation,
-            DamageClass = damageClass,
-            FATDamage = damage.Fatigue,
-            VITDamage = damage.Vitality,
-            WoundCount = damage.Wounds,
+            DamageClass = attackerData.WeaponDamageClass,
+            FATDamage = fatigue,
+            VITDamage = vitality,
+            WoundCount = wounds,
+            Shots = shotResults,
             ShieldBlockRV = shieldBlock?.RV,
             ShieldBlockSucceeded = shieldBlock?.Succeeded ?? false,
-            DamageByType = damage.ByType,
-            FullyAbsorbed = isHit && damage.FullyAbsorbed,
-            DamageSummary = isHit ? damage.Summary : null,
+            DamageByType = damageByType,
+            FullyAbsorbed = isHit && hits.All(h => h.FullyAbsorbed),
+            DamageSummary = isHit ? damageSummary : null,
             AttackerNarrative = attackerNarrative,
             DefenderDetails = defenderDetails,
             AttackBreakdown = attackBreakdown,

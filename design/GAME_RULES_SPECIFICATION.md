@@ -426,7 +426,7 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 **Success Value (SV)**: The margin of success or failure:
 
-- **SV = AV - TV (Target Value)**
+- **SV = AV - TV (Target Value)** (a ranged hit deals half of it, see Ranged Combat)
 - SV ≥ 0 indicates a successful attack
 - Higher SV values result in more damage
 - SV < 0 indicates a failed attack
@@ -469,6 +469,7 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 **Ranged Attack Resolution**:
 
 - Attacker rolls: **Ranged Weapon Skill AS + 4dF+** = AV
+- A hit (AV ≥ TV) deals **SV = (AV - TV) / 2**, rounded down, plus the weapon's base SV and the ammo's damage modifier. Burst fire resolves each round as its own hit at a rising TV, and suppression fire is at TV +3 (see [Fire Modes](COMBAT_SYSTEM.md#fire-modes))
 - Target Value starts at **TV = 8** and is modified by circumstances:
   - Target has taken any action within 3 seconds: **+2 TV**
   - Target is hiding/under cover: **+2 TV**

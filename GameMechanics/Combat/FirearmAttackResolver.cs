@@ -73,7 +73,7 @@ public class FirearmAttackResolver
         if (hit)
         {
             // SV = base + (RV / 2) + ammo modifier
-            int sv = request.BaseSVModifier + (rv / 2) + request.AmmoDamageModifier;
+            int sv = request.BaseSVModifier + RangedFire.SuccessValue(rv) + request.AmmoDamageModifier;
             result.Hits.Add(new ProjectileHitResult
             {
                 ShotNumber = 1,
@@ -99,8 +99,8 @@ public class FirearmAttackResolver
         int av = avBase + diceRoll;
 
         int baseTV = request.CalculateBaseTV();
-        // Burst fire adds +1 TV base modifier
-        int baseFinalTV = baseTV + request.TVAdjustment + 1;
+        // Burst fire: the first round at TV +1
+        int baseFinalTV = baseTV + request.TVAdjustment + RangedFire.TVModifier(FireMode.Burst);
 
         // First shot at base TV
         int rv = av - baseFinalTV;
@@ -126,8 +126,8 @@ public class FirearmAttackResolver
 
         for (int shot = 1; shot <= request.BurstSize; shot++)
         {
-            // Each shot after first gets +1 TV cumulative
-            int tvForShot = baseFinalTV + (shot - 1);
+            // Each round after the first gets +1 TV more
+            int tvForShot = baseTV + request.TVAdjustment + RangedFire.TVModifier(FireMode.Burst, shot);
             int rvForShot = av - tvForShot;
             bool hitThisShot = rvForShot >= 0;
 
@@ -142,7 +142,7 @@ public class FirearmAttackResolver
             if (hitThisShot)
             {
                 // SV = base + (RV / 2) + ammo modifier
-                int sv = request.BaseSVModifier + (rvForShot / 2) + request.AmmoDamageModifier;
+                int sv = request.BaseSVModifier + RangedFire.SuccessValue(rvForShot) + request.AmmoDamageModifier;
                 shotResult.SV = sv;
                 hitsCount++;
             }
@@ -169,8 +169,8 @@ public class FirearmAttackResolver
         int av = avBase + diceRoll;
 
         int baseTV = request.CalculateBaseTV();
-        // Suppression fire adds +3 TV base modifier
-        int finalTV = baseTV + request.TVAdjustment + 3;
+        // Suppression fire: TV +3
+        int finalTV = baseTV + request.TVAdjustment + RangedFire.TVModifier(FireMode.Suppression);
 
         int rv = av - finalTV;
         bool hit = rv >= 0;
@@ -193,7 +193,7 @@ public class FirearmAttackResolver
         if (hit)
         {
             // SV = base + (RV / 2) + ammo modifier
-            int sv = request.BaseSVModifier + (rv / 2) + request.AmmoDamageModifier;
+            int sv = request.BaseSVModifier + RangedFire.SuccessValue(rv) + request.AmmoDamageModifier;
             result.OutputSV = sv;
             result.Description = $"Suppression successful! GM determines targets hit. Each target applies SV {sv}";
         }
@@ -237,7 +237,7 @@ public class FirearmAttackResolver
         if (hit)
         {
             // SV = base + (RV / 2) + ammo modifier + direct hit bonus (for primary target)
-            int baseSV = request.BaseSVModifier + (rv / 2) + request.AmmoDamageModifier;
+            int baseSV = request.BaseSVModifier + RangedFire.SuccessValue(rv) + request.AmmoDamageModifier;
             int directHitSV = baseSV + request.DirectHitBonus;
 
             result.OutputSV = baseSV;

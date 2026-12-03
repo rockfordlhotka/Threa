@@ -282,8 +282,12 @@ public class CombatService
         if (resolution is null || !resolution.IsHit)
             return new HitOutcome();
 
+        // A ranged attack's rounds each wound at their own location (a burst can hit several)
+        var wounds = resolution.Shots.Count > 0
+            ? resolution.Shots.Where(s => s.IsHit).Select(s => (s.HitLocation, s.WoundCount))
+            : [(resolution.HitLocation, resolution.WoundCount)];
         var durability = await ApplyDamageAsync(defender, resolution.FATDamage, resolution.VITDamage,
-            resolution.WoundCount, resolution.HitLocation, resolution.AbsorptionSteps);
+            wounds, resolution.AbsorptionSteps);
 
         List<string> effects = [];
         string? warning = null;
@@ -317,20 +321,30 @@ public class CombatService
     /// effects from, calls it directly. Returns the durability lines
     /// (<see cref="ApplyDurabilityLossAsync"/>).
     /// </summary>
-    public async Task<IReadOnlyList<string>> ApplyDamageAsync(
+    public Task<IReadOnlyList<string>> ApplyDamageAsync(
         CharacterEdit defender,
         int fatigueDamage,
         int vitalityDamage,
         int wounds,
         HitLocation hitLocation,
         IEnumerable<AbsorptionRecord> absorptionSteps,
+        IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null) =>
+        ApplyDamageAsync(defender, fatigueDamage, vitalityDamage, [(hitLocation, wounds)], absorptionSteps, loadedItems);
+
+    private async Task<IReadOnlyList<string>> ApplyDamageAsync(
+        CharacterEdit defender,
+        int fatigueDamage,
+        int vitalityDamage,
+        IEnumerable<(HitLocation Location, int Count)> wounds,
+        IEnumerable<AbsorptionRecord> absorptionSteps,
         IEnumerable<Threa.Dal.Dto.CharacterItem>? loadedItems = null)
     {
         defender.Fatigue.PendingDamage += Math.Max(0, fatigueDamage);
         defender.Vitality.PendingDamage += Math.Max(0, vitalityDamage);
 
-        for (int i = 0; i < wounds; i++)
-            WoundBehavior.TakeWound(defender, hitLocation.ToString(), _effectPortal);
+        foreach (var (location, count) in wounds)
+            for (int i = 0; i < count; i++)
+                WoundBehavior.TakeWound(defender, location.ToString(), _effectPortal);
 
         return await ApplyDurabilityLossAsync(absorptionSteps, loadedItems);
     }

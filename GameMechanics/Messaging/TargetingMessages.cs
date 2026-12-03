@@ -475,6 +475,32 @@ public class TargetingDefenderData
 }
 
 /// <summary>
+/// One round of a ranged attack in a targeted exchange.
+/// </summary>
+public sealed class RangedShotResult
+{
+    /// <summary>The round within the attack, from 1.</summary>
+    public int ShotNumber { get; init; }
+
+    /// <summary>The TV for this round (burst: +1 more for each round after the first).</summary>
+    public int TV { get; init; }
+
+    /// <summary>AV - TV for this round (raised to 0 against a defenseless target).</summary>
+    public int RV { get; init; }
+
+    public bool IsHit => RV >= 0;
+
+    /// <summary>Half the RV (<see cref="RangedFire.SuccessValue"/>); 0 for a miss.</summary>
+    public int SuccessValue { get; init; }
+
+    public HitLocation HitLocation { get; init; }
+    public int FATDamage { get; init; }
+    public int VITDamage { get; init; }
+    public int WoundCount { get; init; }
+    public bool FullyAbsorbed { get; init; }
+}
+
+/// <summary>
 /// Result data from attack resolution.
 /// </summary>
 public class TargetingResolutionData
@@ -495,7 +521,9 @@ public class TargetingResolutionData
     public int DiceRoll { get; init; }
 
     /// <summary>
-    /// The success value (AV - TV).
+    /// The success value: AV - TV for melee and medical; for a ranged hit, half the RV
+    /// (<see cref="RangedFire.SuccessValue"/>) of the first round. The weapon's and ammo's SV
+    /// modifiers are added in damage resolution.
     /// </summary>
     public int SuccessValue { get; init; }
 
@@ -525,9 +553,19 @@ public class TargetingResolutionData
     public int VITDamage { get; init; }
 
     /// <summary>
-    /// Wounds dealt at <see cref="HitLocation"/>.
+    /// Wounds dealt: at <see cref="HitLocation"/>, or, for a ranged attack, the total over
+    /// <see cref="Shots"/> (each round's at its own location).
     /// </summary>
     public int WoundCount { get; init; }
+
+    /// <summary>
+    /// A ranged attack's rounds, one per round fired at the defender (several for a burst), each
+    /// with its own TV, RV, SV, location and damage. Empty for melee and medical.
+    /// <see cref="FATDamage"/>, <see cref="VITDamage"/>, <see cref="WoundCount"/> and
+    /// <see cref="DamageByType"/> are the totals over the rounds that hit;
+    /// <see cref="HitLocation"/> is the first hitting round's.
+    /// </summary>
+    public List<RangedShotResult> Shots { get; init; } = [];
 
     /// <summary>
     /// Shield block roll (Shield AS + 4dF+ + boosts - 8), or null when no block was attempted.

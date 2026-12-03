@@ -87,13 +87,7 @@ public class FirearmAttackRequest
         if (IsAOEAttack)
             return 1;
 
-        return FireMode switch
-        {
-            FireMode.Single => 1,
-            FireMode.Burst => BurstSize,
-            FireMode.Suppression => SuppressiveRounds,
-            _ => 1
-        };
+        return RangedFire.AmmoUsed(FireMode, BurstSize, SuppressiveRounds);
     }
 
     /// <summary>

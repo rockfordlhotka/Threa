@@ -1062,9 +1062,7 @@
             request.TargetSize = TargetSize.Normal;
 
             int baseRangeTV = RangeModifiers.GetBaseTV(RangeCategory.Short); // 6
-            int fireModeTV = selectedFireMode == FireMode.Burst ? 1
-                           : selectedFireMode == FireMode.Suppression ? 3
-                           : 0;
+            int fireModeTV = RangedFire.TVModifier(selectedFireMode);
             // For AOE, the resolver uses the single/AOE path (no fire mode TV added)
             if (weapon.IsAOECapable)
                 fireModeTV = 0;

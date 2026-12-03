@@ -29,7 +29,7 @@ public class DamageClassScalingTests
     private static TargetingAttackerData RangedAttacker(int damageClass) => new()
     {
         ActionType = TargetingActionType.RangedAttack,
-        SkillAS = 10,
+        SkillAS = 12,
         WeaponSVModifier = 4,
         WeaponDamageClass = damageClass,
         CurrentLoadedAmmo = 5
@@ -38,7 +38,7 @@ public class DamageClassScalingTests
     /// <summary>
     /// The class difference scales the SV before the damage roll; FAT, VIT and wounds come
     /// from that roll and are never multiplied. Ranged hit at effective SV 6 (base TV 8,
-    /// AV 10, +4 weapon), unarmored, hit location d24 = 10.
+    /// AV 12: RV 4 / 2 = 2, +4 weapon), unarmored, hit location d24 = 10.
     /// </summary>
     [TestMethod]
     // SV 6 = 1d6 + 1d8 = 4 + 4 = 8 -> 8 FAT, 6 VIT, 1 wound
