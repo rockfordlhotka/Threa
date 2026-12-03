@@ -270,7 +270,7 @@
     public EventCallback<string> OnActionComplete { get; set; }
 
     // Attribute data
-    private static readonly string[] AttributeNames = { "STR", "DEX", "END", "INT", "ITT", "WIL", "PHY" };
+    private static readonly string[] AttributeNames = { "STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC" };
     private static readonly Dictionary<string, string> AttributeDisplayNames = new()
     {
         { "STR", "Physicality (STR)" },
@@ -279,7 +279,8 @@
         { "INT", "Reasoning (INT)" },
         { "ITT", "Awareness (ITT)" },
         { "WIL", "Focus (WIL)" },
-        { "PHY", "Influence (PHY)" }
+        { "PHY", "Influence (PHY)" },
+        { "SOC", "Bearing (SOC)" }
     };
 
     // Setup state
@@ -374,8 +375,6 @@
                     return;
                 // The character may have changed while the dialog was open
                 if (!CanRoll()) return;
-
-                ConcentrationBehavior.BreakConcentration(Character, "Took action");
             }
         }
 
@@ -384,8 +383,10 @@
         // character already acted this round
         int attributeValue = Character.GetEffectiveAttribute(selectedAttribute);
         resultLowPoolPenalty = attributeValue - SkillEdit.GetAttributeBase(Character, selectedAttribute);
-        var roll = CombatService.RollAction(Character, ActionAbilityScore.ForAttribute(Character, selectedAttribute),
-            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
+        // The same rules as an NPC agent's attribute check (CombatService.CheckAttribute): an action
+        // that ends concentration
+        var roll = CombatService.CheckAttribute(Character, selectedAttribute, targetValue,
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue).Roll!.Value;
         int multiActionPenalty = -roll.MultipleActionPenalty;
         int effectiveValue = roll.AbilityScore;
 

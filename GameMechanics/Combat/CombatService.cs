@@ -37,6 +37,38 @@ public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPen
 }
 
 /// <summary>
+/// What a skill or attribute check did (<see cref="CombatService.UseSkill"/>,
+/// <see cref="CombatService.CheckAttribute"/>).
+/// </summary>
+/// <param name="Name">The skill or attribute checked.</param>
+/// <param name="Roll">The roll, or null when the skill started pre-use concentration instead.</param>
+/// <param name="TargetValue">The TV rolled against.</param>
+/// <param name="StartedPreUseConcentration">The skill needs concentration first: it started, and
+/// the roll comes when it completes.</param>
+/// <param name="ConcentrationRounds">Rounds of the concentration started (pre-use, or post-use
+/// after a success), or 0.</param>
+/// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
+public sealed record SkillCheckOutcome(
+    string Name,
+    ActionRoll? Roll,
+    int TargetValue,
+    bool StartedPreUseConcentration,
+    int ConcentrationRounds,
+    string? ConcentrationNote)
+{
+    /// <summary>Roll total - TV; 0 when nothing was rolled.</summary>
+    public int SuccessValue => Roll is { } r ? r.Total - TargetValue : 0;
+
+    public bool Succeeded => Roll != null && SuccessValue >= 0;
+
+    /// <summary>The result as the activity log shows it.</summary>
+    public string Describe(string characterName) => Roll is not { } r
+        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete)"
+        : $"{characterName}: {Name} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
+          (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} rounds" : "");
+}
+
+/// <summary>
 /// What applying a hit did to the defender.
 /// </summary>
 public sealed class HitOutcome
@@ -409,6 +441,104 @@ public class CombatService
     {
         int penalty = PayAction(defender, cost);
         return CombatChecks.ShieldBlock(shieldAS + boost + penalty, _diceRoller);
+    }
+
+    /// <summary>
+    /// Why the character can't use <paramref name="skill"/> now, or null: it can't act or pay, or
+    /// it's already concentrating before using this skill (the roll comes when that completes).
+    /// </summary>
+    public static string? SkillCheckRefusal(CharacterEdit character, SkillCheckContext skill, ActionCost cost)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {character.Name} can't use a skill.";
+        if (!character.ActionPoints.CanPay(cost))
+            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+        if (skill.PreUseConcentrationRounds > 0 && !string.IsNullOrEmpty(skill.SkillId) &&
+            character.GetConcentrationEffect() is { } effect &&
+            ConcentrationState.FromJson(effect.BehaviorState) is { ConcentrationType: "PreUseSkill" } state &&
+            SkillUsePayload.FromJson(state.DeferredActionPayload)?.SkillId == skill.SkillId)
+            return $"{character.Name} is already concentrating to use {skill.Name}; it's rolled when that completes.";
+        return null;
+    }
+
+    /// <summary>
+    /// Uses a skill (the Play page's skill check, an NPC agent's <c>use_skill</c>): an action, so it
+    /// ends concentration (the Play page asks first). A skill with pre-use concentration starts it
+    /// instead of rolling: the roll comes when it completes. Otherwise it rolls the skill AS + boost
+    /// + multiple-action penalty + 4dF+ vs <paramref name="targetValue"/>; a success with post-use
+    /// concentration starts that. Throws <see cref="InvalidOperationException"/> when
+    /// <see cref="SkillCheckRefusal"/> refuses it.
+    /// </summary>
+    public SkillCheckOutcome UseSkill(CharacterEdit character, SkillCheckContext skill, int targetValue, ActionCost cost, int boost = 0)
+    {
+        if (SkillCheckRefusal(character, skill, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+
+        if (skill.PreUseConcentrationRounds > 0)
+        {
+            string? brokePre = EndConcentrationForAction(character, "Started new concentration");
+            PayAction(character, cost);
+            var preEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
+                ConcentrationBehavior.CreatePreUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
+                    concentrationRounds: skill.PreUseConcentrationRounds));
+            character.Effects.AddEffect(preEffect);
+            return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: true,
+                ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre);
+        }
+
+        string? broke = EndConcentrationForAction(character, "Took action");
+        var roll = RollAction(character, skill.AbilityScore, cost, boost);
+        int sv = roll.Total - targetValue;
+        int postRounds = 0;
+        if (sv >= 0 && skill.PostUseConcentrationRounds > 0)
+        {
+            InterruptionDebuffConfig? interruption = skill.PostUseInterruptionPenaltyRounds > 0
+                ? new InterruptionDebuffConfig
+                {
+                    Name = $"{skill.Name} Concentration Broken",
+                    Description = $"Concentration on {skill.Name} was interrupted.",
+                    DurationRounds = skill.PostUseInterruptionPenaltyRounds,
+                    GlobalAsPenalty = -1
+                }
+                : null;
+            var postEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
+                ConcentrationBehavior.CreatePostUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
+                    concentrationRounds: skill.PostUseConcentrationRounds, interruptionDebuff: interruption));
+            character.Effects.AddEffect(postEffect);
+            postRounds = skill.PostUseConcentrationRounds;
+        }
+        return new SkillCheckOutcome(skill.Name, roll, targetValue, StartedPreUseConcentration: false,
+            ConcentrationRounds: postRounds, ConcentrationNote: broke);
+    }
+
+    /// <summary>
+    /// An attribute check (the Play page's "Action", an NPC agent's <c>use_skill</c> with an
+    /// attribute): an action that ends concentration, rolling the attribute's AS
+    /// (<see cref="ActionAbilityScore.ForAttribute"/>) + boost + multiple-action penalty + 4dF+ vs
+    /// <paramref name="targetValue"/>. Throws <see cref="InvalidOperationException"/> if the
+    /// character can't act or pay.
+    /// </summary>
+    public SkillCheckOutcome CheckAttribute(CharacterEdit character, string attribute, int targetValue, ActionCost cost, int boost = 0)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            throw new InvalidOperationException($"{cannotAct}: {character.Name} can't act.");
+        // Refuse before anything changes: an unaffordable check doesn't end concentration
+        if (!character.ActionPoints.CanPay(cost))
+            throw new InvalidOperationException(
+                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
+        string? broke = EndConcentrationForAction(character, "Took action");
+        var roll = RollAction(character, ActionAbilityScore.ForAttribute(character, attribute), cost, boost);
+        return new SkillCheckOutcome(attribute, roll, targetValue, StartedPreUseConcentration: false,
+            ConcentrationRounds: 0, ConcentrationNote: broke);
+    }
+
+    // Taking an action ends concentration (CONCENTRATION_SYSTEM.md "Voluntary Breaking")
+    private static string? EndConcentrationForAction(CharacterEdit character, string reason)
+    {
+        if (!ConcentrationBehavior.IsConcentrating(character))
+            return null;
+        ConcentrationBehavior.BreakConcentration(character, reason);
+        return $"{character.Name}'s concentration broke: taking an action.";
     }
 
     /// <summary>
