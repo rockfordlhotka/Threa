@@ -1314,19 +1314,8 @@ private async Task LoadTableCharactersAsync()
             // Deduct attack action costs when attacker locks in
             if (character != null)
             {
-                var attempt = CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
+                CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
                 await SaveCharacterAsync();
-                if (!attempt.Succeeded)
-                {
-                    // Low FAT or VIT and a failed Focus roll: the attack fails, its cost stays spent
-                    var failure = attempt.Focus!.Describe(character.Name);
-                    errorMessage = failure;
-                    AddLogEntry(failure, ActivityCategory.Combat);
-                    await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, failure);
-                    showTargetingModal = false;
-                    currentTargetingInteraction = null;
-                    return;
-                }
             }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }
@@ -1354,9 +1343,6 @@ private async Task LoadTableCharactersAsync()
             {
                 await SaveCharacterAsync();
             }
-            // A failed Focus roll (low FAT or VIT) turned the defense passive; the cost stays spent
-            if (currentTargetingInteraction.DefenderData.FocusFailure is { } focusFailure)
-                AddLogEntry(focusFailure, ActivityCategory.Combat);
             // Current armor, shield and skills for damage resolution
             if (character != null)
                 await CombatService.AttachDefenderEquipmentAsync(character, currentTargetingInteraction.DefenderData);
@@ -1587,7 +1573,9 @@ private async Task LoadTableCharactersAsync()
         // Process game mechanics for each round (AP recovery, pending pools, effects)
         for (int i = 0; i < count; i++)
         {
-            character.EndOfRound(effectPortal);
+            var consciousness = character.EndOfRound(effectPortal);
+            if (consciousness.Describe(character.Name) is { } change)
+                AddLogEntry(change, ActivityCategory.Health);
         }
 
         AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);

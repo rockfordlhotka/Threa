@@ -131,16 +131,16 @@ NPC agents) pays the same way (`ActionPoints.PayAction` in code).
 
 ### Low Fatigue Effects
 
-When FAT is critically low, the character may need to pass Focus checks to act (see [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md)):
+When FAT is critically low, the character may pass out (see [GAME_RULES_SPECIFICATION.md](GAME_RULES_SPECIFICATION.md), "Passing out and coming to"). A passed-out character can't act:
 
 | Current FAT | Effect |
 |-------------|--------|
-| FAT = 3 | Focus check TV 5 required to act |
-| FAT = 2 | Focus check TV 7 required to act |
-| FAT = 1 | Focus check TV 12 required to act |
+| FAT = 3 | Focus check TV 5 at the end of each round, or pass out |
+| FAT = 2 | Focus check TV 7 at the end of each round, or pass out |
+| FAT = 1 | Focus check TV 12 at the end of each round, or pass out |
 | FAT = 0 | Cannot act; on dropping to 0 or below, excess FAT damage + 2 VIT damage (nothing further while already at 0) |
 
-**Note**: The Focus check is rolled for each action (with FAT and VIT both low, one roll against the higher TV). A failed check means the action fails, but **its cost is still spent** (1 AP + 1 FAT, or 2 AP, and any boosts) and it counts as the round's action. A failed active defense becomes a passive defense.
+**Note**: The Focus check is made at the end of the round, not per action: a conscious character acts normally (with the low-pool AS penalties). With FAT and VIT both low, one roll against the higher TV. A passed-out character comes to once FAT and VIT are both 4+, or on a successful Focus check at the end of a round; the GM can also knock a character out or bring them round.
 
 ### Low Vitality Effects
 
@@ -148,9 +148,9 @@ Severe injury affects both FAT recovery and action capability:
 
 | Current VIT | Effect on Actions |
 |-------------|-------------------|
-| VIT = 3 | Focus check TV 7 required to attempt any action |
-| VIT = 2 | Focus check TV 12 required to attempt any action |
-| VIT = 1 | Cannot perform actions |
+| VIT = 3 | Focus check TV 7 at the end of each round, or pass out |
+| VIT = 2 | Focus check TV 12 at the end of each round, or pass out |
+| VIT = 1 | Passes out; cannot perform actions |
 | VIT = 0 | Death |
 
 ---

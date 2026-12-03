@@ -153,20 +153,25 @@ While all action resolution uses skills rather than raw attributes, attributes s
 - **Fatigue (FAT)**: (END + WIL) - 5
   - Represents stamina, exhaustion, and non-lethal damage capacity
   - **Low fatigue effects** (applies based on current FAT after pending damage):
-    - **FAT = 3**: Must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 to act, or the action fails
-    - **FAT = 2**: Must pass a Focus skill check (AS + 4dF+) against TV 7 to act, or the action fails
-    - **FAT = 1**: Must pass a Focus skill check (AS + 4dF+) against TV 12 to act, or the action fails
-    - **The Focus roll to act** (FAT 3 to 1, VIT 3 and 2): rolled for every action, active defenses included, when it's taken. The TV comes from FAT and VIT **before** the action's cost is paid. With both FAT and VIT low, **one roll against the higher TV**. A failed roll means the action fails, but **its cost (1 AP + 1 FAT, or 2 AP, plus boosts) is still spent** and it counts as the round's action; a failed active defense becomes a passive defense. Low FAT or VIT doesn't knock a character out on its own (no roll at the end of the round)
+    - **FAT = 3**: At the end of each round, must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 or pass out
+    - **FAT = 2**: At the end of each round, must pass a Focus skill check against TV 7 or pass out
+    - **FAT = 1**: At the end of each round, must pass a Focus skill check against TV 12 or pass out
     - **FAT = 0**: When FAT drops to 0 or below, any excess FAT damage spills into VIT and the character also suffers 2 Vitality damage; they cannot perform actions until FAT recovers above 0. If FAT is **already 0**, further FAT damage has no effect (no overflow, no extra 2 VIT). The excess includes FAT damage still pending (e.g. FAT 3 taking 5 damage costs 2 + 2 = 4 VIT). Spending the last FAT on an action's cost counts as dropping to 0, and that VIT damage is taken **at once**, not through the pending pool (e.g. FAT 1 paying 1 AP + 1 FAT: FAT 0 and VIT down 2 immediately). At FAT 0 a character can't take any action, even one paid with 2 AP; only passive defense and resting
 - **Vitality (VIT)**: (STR × 2) - 5
   - Represents life force and lethal damage capacity
   - Baseline recovery restores 1 VIT every hour when the character is alive (VIT > 0)
   - **Low vitality effects** (applies based on current VIT after pending damage):
     - **VIT = 4**: Fatigue recovery slows to 1 point per minute
-    - **VIT = 3**: Fatigue recovery slows to 1 point every 30 minutes and requires a Focus skill check (AS + 4dF+) against TV 7 to attempt any action
-    - **VIT = 2**: Fatigue recovery slows to 1 point per hour and requires a Focus skill check (AS + 4dF+) against TV 12 to attempt any action
-    - **VIT = 1**: Fatigue recovery halts entirely and the character cannot perform actions
+    - **VIT = 3**: Fatigue recovery slows to 1 point every 30 minutes; at the end of each round, a Focus skill check (AS + 4dF+) against TV 7 or pass out
+    - **VIT = 2**: Fatigue recovery slows to 1 point per hour; at the end of each round, a Focus skill check against TV 12 or pass out
+    - **VIT = 1**: Fatigue recovery halts entirely and the character passes out (cannot perform actions)
     - **VIT = 0**: The character dies immediately
+- **Passing out and coming to** (checked at the end of each round, after the round's pending damage and healing are applied):
+  - A conscious character at FAT 0 or VIT 1 passes out. At FAT 3 to 1 or VIT 3 or 2 they roll Focus to stay conscious; with both FAT and VIT low, **one roll against the higher TV**. A failed roll: they pass out
+  - A passed-out character **can't take actions** (passive defense only) until they come to. Between rounds they keep their AS penalties from low FAT and VIT, as everyone does
+  - A passed-out character **comes to** at the end of a round once FAT and VIT are both 4 or more. Until then, each round they roll Focus at the same TV, and a success brings them round; at FAT 0 or VIT 1 they can't
+  - The GM can knock a character out or bring them round at any time. **A GM knock-out lasts until the GM brings them round**: the automatic come-to rules above don't apply to it
+  - A time skip (minutes or more) makes one check, on the pools as they are at the end of it
 - **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
   (applied to the attribute, so to every AS built on it). Two graded scales that add up:
 

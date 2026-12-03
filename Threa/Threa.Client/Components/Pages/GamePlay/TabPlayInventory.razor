@@ -8,7 +8,6 @@
 @using Radzen
 
 @inject ICharacterItemDal itemDal
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject IItemTemplateDal templateDal
 @inject ItemManagementService itemService
 @inject DialogService DialogService
@@ -2092,14 +2091,7 @@
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            var attempt = Character.ActionPoints.StartAction(new GameMechanics.Combat.ActionCost(apCost, fatCost), DiceRoller);
-            if (!attempt.Succeeded)
-            {
-                // Low FAT or VIT and a failed Focus roll: it doesn't start, the cost stays spent
-                await NotifyCharacterChanged();
-                errorMessage = attempt.Focus!.Describe(Character.Name);
-                return;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2206,14 +2198,7 @@
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            var attempt = Character.ActionPoints.StartAction(new GameMechanics.Combat.ActionCost(apCost, fatCost), DiceRoller);
-            if (!attempt.Succeeded)
-            {
-                // Low FAT or VIT and a failed Focus roll: it doesn't start, the cost stays spent
-                await NotifyCharacterChanged();
-                errorMessage = attempt.Focus!.Describe(Character.Name);
-                return;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2453,14 +2438,7 @@
             effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            var attempt = Character.ActionPoints.StartAction(new GameMechanics.Combat.ActionCost(apCost, fatCost), DiceRoller);
-            if (!attempt.Succeeded)
-            {
-                // Low FAT or VIT and a failed Focus roll: it doesn't start, the cost stays spent
-                await NotifyCharacterChanged();
-                errorMessage = attempt.Focus!.Describe(Character.Name);
-                return;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 
@@ -2564,14 +2542,7 @@
             effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
 
             // Paid once the effect exists, so a failure above costs nothing
-            var attempt = Character.ActionPoints.StartAction(new GameMechanics.Combat.ActionCost(apCost, fatCost), DiceRoller);
-            if (!attempt.Succeeded)
-            {
-                // Low FAT or VIT and a failed Focus roll: it doesn't start, the cost stays spent
-                await NotifyCharacterChanged();
-                errorMessage = attempt.Focus!.Describe(Character.Name);
-                return;
-            }
+            Character.ActionPoints.PayAction(new GameMechanics.Combat.ActionCost(apCost, fatCost));
             Character.Effects.AddEffect(effect);
             await NotifyCharacterChanged();
 

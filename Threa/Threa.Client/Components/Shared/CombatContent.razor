@@ -12,7 +12,6 @@
 @using GameMechanics.Effects
 
 @inject Radzen.DialogService DialogService
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject ItemEffectService ImplantEffectService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject ISkillDal SkillDal
@@ -1663,19 +1662,9 @@
         CombatStanceBehavior.ClearStance(Character);
 
         // Entering parry mode is an action: 1 AP + 1 FAT (or 2 AP if no FAT)
-        var attempt = Character.ActionPoints.StartAction(Character.Fatigue.Value >= 1
+        Character.ActionPoints.PayAction(Character.Fatigue.Value >= 1
             ? ActionCostType.OneAPOneFat
-            : ActionCostType.TwoAP, 0, 0, DiceRoller);
-        if (!attempt.Succeeded)
-        {
-            // Low FAT or VIT and a failed Focus roll: no parry mode, the cost stays spent
-            LogActivity(attempt.Focus!.Describe(Character.Name), ActivityCategory.Combat);
-            if (OnCharacterChanged.HasDelegate)
-                await OnCharacterChanged.InvokeAsync();
-            else Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            StateHasChanged();
-            return;
-        }
+            : ActionCostType.TwoAP);
 
         var effect = EffectPortal.CreateChild(
             EffectType.CombatStance,

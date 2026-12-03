@@ -407,5 +407,39 @@ public class AuthorizationTests : TestBase
         Assert.AreEqual("This character is no longer at the table.", ex.BusinessExceptionMessage);
     }
 
+    [TestMethod]
+    public async Task TableGameMaster_PassedOut_SetSavedAndCleared()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, true);
+        var knockedOut = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        Assert.IsTrue(knockedOut.IsPassedOut, "Saved with the character");
+        Assert.IsTrue(knockedOut.PassedOutByGm, "A GM knock-out, saved");
+        Assert.IsFalse(knockedOut.CanAct);
+
+        await Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, false);
+        var broughtRound = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        Assert.IsFalse(broughtRound.IsPassedOut);
+        Assert.IsFalse(broughtRound.PassedOutByGm);
+    }
+
+    [TestMethod]
+    public async Task PassedOut_PlayerOrOtherGameMasterOrNotAtTheTable_Refused()
+    {
+        var w = await SetupAsync();
+
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, true));
+        SignIn(Gm + 1, Roles.GameMaster);
+        await Denied(() => Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, true));
+
+        SignIn(Gm, Roles.GameMaster);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.BobCharacter, true));
+        StringAssert.Contains(ex.BusinessExceptionMessage, "isn't at this table");
+        Assert.IsFalse((await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).IsPassedOut);
+    }
+
     #endregion
 }

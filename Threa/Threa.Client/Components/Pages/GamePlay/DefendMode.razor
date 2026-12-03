@@ -4,7 +4,6 @@
 @using Threa.Dal.Dto
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject Threa.Dal.ICharacterItemDal CharacterItemDal
 
 <div class="defend-mode">
@@ -486,12 +485,6 @@
                                     <td>Defense Type:</td>
                                     <td class="fw-bold">@defenseResult!.DefenseTypeName</td>
                                 </tr>
-                                @if (defenseResult.FocusFailure != null)
-                                {
-                                    <tr>
-                                        <td colspan="2" class="text-danger">@defenseResult.FocusFailure</td>
-                                    </tr>
-                                }
                                 @if (defenseResult.IsShieldBlock)
                                 {
                                     <tr>
@@ -926,14 +919,8 @@
     {
         if (!CanAct() || Character == null) return;
 
-        var attempt = DeductCosts();
-        if (attempt is { Succeeded: false })
-        {
-            // Low FAT or VIT and a failed Focus roll: no parry mode, the cost stays spent
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            await OnDefenseComplete.InvokeAsync(attempt.Focus!.Describe(Character.Name));
-            return;
-        }
+        // Deduct costs
+        DeductCosts();
 
         // Create parry mode effect using CreateChild with parameters:
         // EffectType, Name, Location (null), DurationRounds (null = indefinite), BehaviorState
@@ -958,7 +945,7 @@
         defenseType = DefenseTypeOption.Parry;
 
         var message = $"{Character.Name} enters Parry Mode with {WeaponSkillName}.";
-        await OnDefenseComplete.InvokeAsync(WithFocusFailure(message));
+        await OnDefenseComplete.InvokeAsync(message);
     }
 
     private async Task EndParryModeClicked()
@@ -984,12 +971,7 @@
         // Deduct costs if required
         if (RequiresCost())
         {
-            var attempt = DeductCosts();
-            if (attempt is { Succeeded: false })
-            {
-                await FallBackToPassiveAsync(attempt);
-                return;
-            }
+            DeductCosts();
         }
 
         // Roll defense
@@ -1017,12 +999,8 @@
         // The AS is read before the action is counted and paid for
         int effectiveAS = ShieldSkillAS + boostValue + GetMultiActionPenalty();
 
-        var attempt = DeductCosts();
-        if (attempt is { Succeeded: false })
-        {
-            await FallBackToPassiveAsync(attempt);
-            return;
-        }
+        // Deduct costs
+        DeductCosts();
 
         // Roll shield block vs TV 8
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();
@@ -1045,24 +1023,12 @@
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
-    private ActionAttempt? DeductCosts()
+    private void DeductCosts()
     {
-        if (Character == null) return null;
+        if (Character == null) return;
 
-        return Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
     }
-
-    // Low FAT or VIT and a failed Focus roll: the active defense fails, so the character
-    // defends passively; the cost stays spent
-    private async Task FallBackToPassiveAsync(ActionAttempt attempt)
-    {
-        UsePassiveDefense();
-        defenseResult!.FocusFailure = attempt.Focus!.Describe(Character!.Name);
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-    }
-
-    private string WithFocusFailure(string message) =>
-        defenseResult?.FocusFailure is { } failure ? $"{failure}. {message}" : message;
 
     private void ResetDefense()
     {
@@ -1091,7 +1057,7 @@
             message += $" [Called Shot: {calledShotLocation}]";
         }
 
-        await OnDefenseComplete.InvokeAsync(WithFocusFailure(message));
+        await OnDefenseComplete.InvokeAsync(message);
 
         // Transition to damage resolution with the ranged SV
         var hitData = new DefenseHitData
@@ -1161,7 +1127,7 @@
             message += sv >= 0 ? $" - HIT (SV {sv})" : " - MISSED";
         }
 
-        await OnDefenseComplete.InvokeAsync(WithFocusFailure(message));
+        await OnDefenseComplete.InvokeAsync(message);
     }
 
     private async Task ProceedToDamageResolution()
@@ -1181,7 +1147,7 @@
             message += $" [Called Shot: {calledShotLocation}]";
         }
 
-        await OnDefenseComplete.InvokeAsync(WithFocusFailure(message));
+        await OnDefenseComplete.InvokeAsync(message);
 
         // Transition to damage resolution
         var hitData = new DefenseHitData
@@ -1206,7 +1172,6 @@
         public int EffectiveAS { get; set; }
         public int DiceRoll { get; set; }
         public int TV { get; set; }
-        public string? FocusFailure { get; set; }
     }
 
     private class EquippedArmorInfo

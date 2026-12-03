@@ -87,8 +87,8 @@ namespace GameMechanics
         }
       }
 
-      // Low FAT doesn't knock a character out at the end of a round: acting at FAT 3 or less
-      // takes a Focus roll (FocusToAct), and FAT 0 can't act at all (CharacterEdit.CanAct)
+      // Passing out at low FAT is checked for the whole character after both pools
+      // (Consciousness.EndOfRound, from CharacterEdit.EndOfRound)
     }
 
     /// <summary>

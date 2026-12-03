@@ -459,6 +459,17 @@ namespace GameMechanics
       set => SetProperty(IsPassedOutProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> PassedOutByGmProperty = RegisterProperty<bool>(nameof(PassedOutByGm));
+    /// <summary>
+    /// Knocked out by the GM (<see cref="GamePlay.PassedOutSetter"/>): the automatic come-to rules
+    /// don't apply; the character stays out until the GM brings them round.
+    /// </summary>
+    public bool PassedOutByGm
+    {
+      get => GetProperty(PassedOutByGmProperty);
+      set => SetProperty(PassedOutByGmProperty, value);
+    }
+
     /// <summary>
     /// Whether the character can take actions at all (GAME_RULES_SPECIFICATION.md, low FAT and
     /// VIT): not passed out, FAT above 0 and VIT above 1. Passive defense and resting don't need it.
@@ -957,9 +968,10 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Processes end-of-round effects. Advances game time by 3 seconds (1 round).
+    /// Processes end-of-round effects. Advances game time by 3 seconds (1 round). Returns what
+    /// the end-of-round consciousness check did (<see cref="Consciousness"/>).
     /// </summary>
-    public void EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null)
+    public ConsciousnessResult EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       // Advance game time by 1 round (3 seconds)
       CurrentGameTimeSeconds += GameRules.SecondsPerRound;
@@ -971,9 +983,13 @@ namespace GameMechanics
       // This ensures natural FAT recovery offsets damage from effects in the same round
       Fatigue.EndOfRound();
       Vitality.EndOfRound(effectPortal);
-      
+
+      // With the pools applied: pass out at low FAT/VIT, or come to
+      var consciousness = Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller());
+
       // Finally recover AP
       ActionPoints.EndOfRound();
+      return consciousness;
     }
 
     /// <summary>
@@ -981,7 +997,7 @@ namespace GameMechanics
     /// Applies hourly VIT recovery, VIT-level-dependent FAT recovery, effect expiration, and pending pool flow.
     /// Uses epoch-based time tracking for O(1) effect expiration performance.
     /// </summary>
-    public void ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null)
+    public ConsciousnessResult ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       // Calculate total seconds passed
       long totalSecondsPassed = skipUnit switch
@@ -1055,6 +1071,9 @@ namespace GameMechanics
         Vitality.EndOfRound(effectPortal);
         ActionPoints.EndOfRound();
       }
+
+      // One consciousness check for the whole skip, on the pools as they ended up
+      return Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller());
     }
 
     private double GetMinutesForTimeSkip(GameMechanics.Time.TimeEventType skipUnit)
@@ -1176,7 +1195,6 @@ namespace GameMechanics
         nameof(Vitality),
         nameof(Effects),
         nameof(Wallet),
-        nameof(IsPassedOut),
         nameof(CanAct),
         nameof(CannotActReason),
         nameof(IsBeingSaved),

@@ -379,29 +379,9 @@ public class TargetingDefenderData
     public int MultipleActionPenalty { get; set; }
 
     /// <summary>
-    /// Type of defense being used. Settable only so a failed Focus roll can turn an active
-    /// defense passive (<see cref="FallBackToPassive"/>).
+    /// Type of defense being used.
     /// </summary>
-    public DefenseType DefenseType { get; set; }
-
-    /// <summary>
-    /// Set when the defender failed the Focus roll to act (low FAT or VIT) for an active
-    /// defense: the result line for the exchange. The defense is then passive.
-    /// </summary>
-    public string? FocusFailure { get; set; }
-
-    /// <summary>
-    /// The defender failed the Focus roll for an active defense: they defend passively instead
-    /// (no boosts, no multiple-action penalty). The cost they paid stays spent.
-    /// </summary>
-    public void FallBackToPassive(string focusFailure)
-    {
-        DefenseType = DefenseType.Passive;
-        APBoost = 0;
-        FATBoost = 0;
-        MultipleActionPenalty = 0;
-        FocusFailure = focusFailure;
-    }
+    public DefenseType DefenseType { get; init; }
 
     /// <summary>
     /// Whether the defender is currently moving (+2 TV for ranged).
@@ -436,12 +416,12 @@ public class TargetingDefenderData
     /// <summary>
     /// AP boost for active defense.
     /// </summary>
-    public int APBoost { get; set; }
+    public int APBoost { get; init; }
 
     /// <summary>
     /// FAT boost for active defense.
     /// </summary>
-    public int FATBoost { get; set; }
+    public int FATBoost { get; init; }
 
     /// <summary>
     /// Defender's Dodge AS (for passive/active dodge).

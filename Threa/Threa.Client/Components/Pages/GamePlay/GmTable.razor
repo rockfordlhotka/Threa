@@ -1798,9 +1798,6 @@ else
                 // The saved copy replaces the kept one: the hit below is applied to it and saved again
                 targetedNpc = await targetedNpc.SaveAsync();
             }
-            // A failed Focus roll (low FAT or VIT) turned the defense passive; the cost stays spent
-            if (currentNpcTargetingInteraction.DefenderData.FocusFailure is { } focusFailure)
-                AddLogEntry(focusFailure, ActivityCategory.Combat);
             // The NPC's current armor, shield and skills for damage resolution
             if (targetedNpc != null)
                 await CombatService.AttachDefenderEquipmentAsync(targetedNpc, currentNpcTargetingInteraction.DefenderData);

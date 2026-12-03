@@ -3,7 +3,6 @@
 @using Threa.Client.Components.Shared
 
 @inject Radzen.DialogService DialogService
-@inject GameMechanics.IDiceRoller DiceRoller
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
 <div class="skill-check-mode">
@@ -501,14 +500,7 @@
             if (CombatStanceBehavior.IsInParryMode(Character))
                 CombatStanceBehavior.EndParryMode(Character);
 
-            var preAttempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
-            if (!preAttempt.Succeeded)
-            {
-                // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
-                Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-                await OnSkillCheckComplete.InvokeAsync(preAttempt.Focus!.Describe(Character.Name));
-                return;
-            }
+            Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
             var preStateJson = ConcentrationBehavior.CreatePreUseSkillState(
                 skillId: selectedSkill.SkillId,
@@ -565,14 +557,7 @@
         int effectiveAS = baseAS + boostValue - multiActionPenalty;
         int woundPenalty = 0; // wounds are already in the skill AS
 
-        var attempt = Character.ActionPoints.StartAction(costType, boostAPCost, boostFATCost, DiceRoller);
-        if (!attempt.Succeeded)
-        {
-            // Low FAT or VIT and a failed Focus roll: the action fails, its cost stays spent
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-            await OnSkillCheckComplete.InvokeAsync(attempt.Focus!.Describe(Character.Name));
-            return;
-        }
+        Character.ActionPoints.PayAction(costType, boostAPCost, boostFATCost);
 
         // Roll and calculate result
         int diceRoll = GameMechanics.Dice.Roll4dFPlus();

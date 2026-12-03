@@ -78,8 +78,8 @@ namespace GameMechanics
         }
       }
 
-      // Low VIT doesn't knock a character out at the end of a round: acting at VIT 3 or 2
-      // takes a Focus roll (FocusToAct), and VIT 1 can't act at all (CharacterEdit.CanAct)
+      // Passing out at low VIT is checked for the whole character after both pools
+      // (Consciousness.EndOfRound, from CharacterEdit.EndOfRound)
     }
 
     /// <summary>
