@@ -109,8 +109,16 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         return await RunAsync(async () =>
         {
             var defenseType = ParseEnum<DefenseType>(defense, nameof(defense));
-            // As on a player's defense panel: the NPC's stance picks the defense when it can
-            defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId);
+            var costType = ParseCost(payWith);
+            int ap = NotNegative(apBoost, nameof(apBoost)), fat = NotNegative(fatBoost, nameof(fatBoost));
+            var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? CoverType.None;
+            // As on a player's defense panel: the NPC's stance picks the defense when it can be made
+            // with these choices
+            defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
+            {
+                CostType = costType, APBoost = ap, FATBoost = fat,
+                IsMoving = moving, IsProne = prone, IsCrouching = crouching, Cover = coverType
+            });
             if (defenseType is null)
             {
                 var available = await actions.GetDefensesAsync(tableId, interactionId);
@@ -126,13 +134,13 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var choices = new DefenseChoices
             {
                 DefenseType = defenseType ?? DefenseType.Passive,
-                CostType = ParseCost(payWith),
-                APBoost = NotNegative(apBoost, nameof(apBoost)),
-                FATBoost = NotNegative(fatBoost, nameof(fatBoost)),
+                CostType = costType,
+                APBoost = ap,
+                FATBoost = fat,
                 IsMoving = moving,
                 IsProne = prone,
                 IsCrouching = crouching,
-                Cover = ParseEnum<CoverType>(cover, nameof(cover)) ?? CoverType.None
+                Cover = coverType
             };
             return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
         });

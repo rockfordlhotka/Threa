@@ -153,10 +153,6 @@ public sealed class DefenseOptions
     }
 
     /// <summary>
-    /// The defenses the character can use now against an attack. Parry only works
-    /// against melee attacks.
-    /// </summary>
-    /// <summary>
     /// The defense the defender's stance picks against an attack of <paramref name="attackType"/>
     /// (parry mode: Parry; Dodge Focus: Dodge; Block with Shield: ShieldBlock), or null when the
     /// stance picks none or that defense isn't available now.
@@ -173,6 +169,10 @@ public sealed class DefenseOptions
         return preferred is { } d && GetAvailable(attackType).Contains(d) ? d : null;
     }
 
+    /// <summary>
+    /// The defenses the character can use now against an attack. Parry only works
+    /// against melee attacks.
+    /// </summary>
     public IReadOnlyList<DefenseType> GetAvailable(TargetingActionType attackType)
     {
         var result = new List<DefenseType> { DefenseType.Passive };

@@ -325,10 +325,26 @@ public class NpcAgentActions
     /// isn't available now: the default when the agent doesn't name a defense, as on a player's
     /// defense panel.
     /// </summary>
-    public async Task<DefenseType?> GetPreferredDefenseAsync(Guid tableId, Guid interactionId)
+    /// <param name="choices">The rest of the agent's choices (cost, boosts, cover): the stance's
+    /// defense is used only if it can be made with them.</param>
+    public async Task<DefenseType?> GetPreferredDefenseAsync(Guid tableId, Guid interactionId, DefenseChoices choices)
     {
         var (_, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
-        return options.PreferredDefense(interaction.AttackerData.ActionType);
+        var attackType = interaction.AttackerData.ActionType;
+        if (options.PreferredDefense(attackType) is not { } preferred)
+            return null;
+        var withPreferred = new DefenseChoices
+        {
+            DefenseType = preferred,
+            CostType = choices.CostType,
+            APBoost = choices.APBoost,
+            FATBoost = choices.FATBoost,
+            IsMoving = choices.IsMoving,
+            IsProne = choices.IsProne,
+            IsCrouching = choices.IsCrouching,
+            Cover = choices.Cover
+        };
+        return options.Validate(withPreferred, attackType) is null ? preferred : null;
     }
 
     /// <summary>
@@ -486,22 +502,27 @@ public class NpcAgentActions
         if (decision != ProposalStatus.Approved)
             return NotApproved(decision, proposal, cancellationToken);
 
+        // The table may have moved on since the proposal: check again with fresh state
+        string? weaponName = options.ParryWeaponName;
         try
         {
+            await RequireActiveTableAsync(tableId);
+            await PlanStanceAsync(tableId, npcId, stance, cost);
             await ChangeNpcAsync(npcId, async n =>
             {
                 var current = await DefenseOptions.ForCharacterAsync(n, _itemDal, _skillDal);
                 _combat.SetStance(n, stance, current, cost);
+                weaponName = current.ParryWeaponName;
                 return true;
             });
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
         {
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the stance can't be taken up now: {ex.Message}", proposal.Id);
         }
 
         string done = stance == CombatStance.ParryMode
-            ? $"{npc.Name} enters parry mode with {options.ParryWeaponName}."
+            ? $"{npc.Name} enters parry mode with {weaponName}."
             : $"{npc.Name} is in {CombatService.Describe(stance)}.";
         _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);

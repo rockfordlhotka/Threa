@@ -243,10 +243,14 @@
         }
 
         // The stance picks the defense (parry mode: Parry, Dodge Focus: Dodge, Block with Shield:
-        // ShieldBlock) when it's available and no other choice has been made
-        if (defenseType == DefenseType.Passive && Options.PreferredDefense(ActionType) is { } preferred)
+        // ShieldBlock) when it's available, until the defender picks one: then their choice, Passive
+        // included, stays
+        if (!defenseChosen && defenseType == DefenseType.Passive && Options.PreferredDefense(ActionType) is { } preferred)
             defenseType = preferred;
     }
+
+    // Whether the defender has picked a defense themselves
+    private bool defenseChosen;
 
     // A parry in parry mode costs nothing itself; only its boost is paid
     private bool IsFreeParry => defenseType == DefenseType.Parry && Options.IsInParryMode;
@@ -289,6 +293,7 @@
 
     private async Task SetDefenseType(DefenseType type)
     {
+        defenseChosen = true;
         defenseType = type;
         // Reset boost when switching defense types
         if (type == DefenseType.Passive)
