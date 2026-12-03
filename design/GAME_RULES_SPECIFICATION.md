@@ -152,7 +152,7 @@ While all action resolution uses skills rather than raw attributes, attributes s
 
 - **Fatigue (FAT)**: (END + WIL) - 5
   - Represents stamina, exhaustion, and non-lethal damage capacity
-  - **Low fatigue effects** (applies based on current FAT after pending damage):
+  - **Low fatigue effects** (judged on FAT as it stands: pending damage and healing count once the end of a round has applied them, not before):
     - **FAT = 3**: At the end of each round, must pass a Focus skill check (AS + 4dF+) against target value (TV) 5 or pass out
     - **FAT = 2**: At the end of each round, must pass a Focus skill check against TV 7 or pass out
     - **FAT = 1**: At the end of each round, must pass a Focus skill check against TV 12 or pass out
@@ -160,18 +160,23 @@ While all action resolution uses skills rather than raw attributes, attributes s
 - **Vitality (VIT)**: (STR × 2) - 5
   - Represents life force and lethal damage capacity
   - Baseline recovery restores 1 VIT every hour when the character is alive (VIT > 0)
-  - **Low vitality effects** (applies based on current VIT after pending damage):
+  - **Low vitality effects** (judged on VIT as it stands: pending damage and healing count once the end of a round has applied them, not before):
     - **VIT = 4**: Fatigue recovery slows to 1 point per minute
     - **VIT = 3**: Fatigue recovery slows to 1 point every 30 minutes; at the end of each round, a Focus skill check (AS + 4dF+) against TV 7 or pass out
     - **VIT = 2**: Fatigue recovery slows to 1 point per hour; at the end of each round, a Focus skill check against TV 12 or pass out
     - **VIT = 1**: Fatigue recovery halts entirely and the character passes out (cannot perform actions)
-    - **VIT = 0**: The character dies immediately
+    - **VIT = 0**: The character dies (see "Death and the chronicle")
 - **Passing out and coming to** (checked at the end of each round, after the round's pending damage and healing are applied):
   - A conscious character at FAT 0 or VIT 1 passes out. At FAT 3 to 1 or VIT 3 or 2 they roll Focus to stay conscious; with both FAT and VIT low, **one roll against the higher TV**. A failed roll: they pass out
   - A passed-out character **can't take actions** (passive defense only) until they come to. Between rounds they keep their AS penalties from low FAT and VIT, as everyone does
   - A passed-out character **comes to** at the end of a round once FAT and VIT are both 4 or more. Until then, each round they roll Focus at the same TV, and a success brings them round; at FAT 0 or VIT 1 they can't
   - The GM can knock a character out or bring them round at any time. **A GM knock-out lasts until the GM brings them round**: the automatic come-to rules above don't apply to it
   - A time skip (minutes or more) makes one check, on the pools as they are at the end of it
+- **Death and the chronicle**:
+  - A character dies when VIT reaches 0, checked at the end of each round (and of a time skip) once the round's pending damage and healing have been applied. The game time of death is recorded
+  - A dead character can't act and **can't defend: attacks hit**. They don't recover, their effects don't tick, they don't pass out or come to, and they're out of the round timeline (no calls, no phase P)
+  - The GM can **revive** a dead character (a spell, tech, divine favour): they come back at VIT 1 with no VIT damage pending, so they can't act and pass out at the end of the round until healed
+  - Every character keeps a **chronicle** of important events in game time: birth (from the birth date), first played (first joined a table, with their age then), each death and each revival (with how), and more kinds later
 - **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
   (applied to the attribute, so to every AS built on it). Two graded scales that add up:
 

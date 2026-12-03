@@ -108,6 +108,7 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
             };
 
             await tableDal.AddCharacterToTableAsync(tableCharacter);
+            await CharacterChronicle.RecordFirstPlayedAsync(characterDal, characterId, table);
 
             LoadProperty(SuccessProperty, true);
             LoadProperty(TableNameProperty, table.Name);

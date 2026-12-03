@@ -39,7 +39,13 @@
                 }
             </div>
             <div class="card-body">
-                @if (Character?.IsPassedOut == true)
+                @if (Character?.IsDead == true)
+                {
+                    <div class="alert alert-dark mb-2 py-1">
+                        <i class="bi bi-x-octagon"></i> <strong>Dead</strong>
+                    </div>
+                }
+                else if (Character?.IsPassedOut == true)
                 {
                     <div class="alert alert-danger mb-2 py-1">
                         <i class="bi bi-moon-stars"></i> <strong>Unconscious</strong>

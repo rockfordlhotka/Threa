@@ -459,6 +459,69 @@ namespace GameMechanics
       set => SetProperty(IsPassedOutProperty, value);
     }
 
+    public static readonly PropertyInfo<long?> DiedAtGameTimeProperty = RegisterProperty<long?>(nameof(DiedAtGameTime));
+    /// <summary>
+    /// Game time (epoch seconds) the character died, or null while alive. Set when VIT reaches 0
+    /// (<see cref="CheckDeath"/>); cleared by a revival (<see cref="GamePlay.CharacterReviver"/>).
+    /// </summary>
+    public long? DiedAtGameTime
+    {
+      get => GetProperty(DiedAtGameTimeProperty);
+      set => SetProperty(DiedAtGameTimeProperty, value);
+    }
+
+    /// <summary>Whether the character is dead.</summary>
+    public bool IsDead => DiedAtGameTime.HasValue;
+
+    // The chronicle, carried as JSON so it survives CSLA's clone (a managed string property)
+    public static readonly PropertyInfo<string> EventsJsonProperty = RegisterProperty<string>(nameof(EventsJson));
+    private string EventsJson
+    {
+      get => GetProperty(EventsJsonProperty) is { Length: > 0 } json ? json : "[]";
+      set => SetProperty(EventsJsonProperty, value);
+    }
+
+    /// <summary>
+    /// The character's stored chronicle events (first played, deaths, revivals...), oldest first.
+    /// Birth isn't stored; <see cref="GetChronicle"/> adds it from the Birthdate.
+    /// </summary>
+    public IReadOnlyList<CharacterEvent> Events =>
+      (JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [])
+        .OrderBy(e => e.GameTimeSeconds).ToList();
+
+    /// <summary>The chronicle for display: birth (from the Birthdate) and the stored events, oldest first.</summary>
+    public IReadOnlyList<CharacterEvent> GetChronicle()
+    {
+      var all = Events.ToList();
+      if (Birthdate is { } born)
+        all.Add(new CharacterEvent { GameTimeSeconds = born, Kind = CharacterEventKind.Birth, Description = "Born" });
+      return all.OrderBy(e => e.GameTimeSeconds).ToList();
+    }
+
+    /// <summary>Adds an event to the chronicle.</summary>
+    public void RecordEvent(CharacterEventKind kind, long gameTimeSeconds, string description)
+    {
+      var events = JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [];
+      events.Add(new CharacterEvent { GameTimeSeconds = gameTimeSeconds, Kind = kind, Description = description });
+      EventsJson = JsonSerializer.Serialize(events);
+    }
+
+    /// <summary>
+    /// If VIT has reached 0, the character dies now (at <see cref="CurrentGameTimeSeconds"/>): the
+    /// death is recorded in the chronicle. Death is judged on VIT as it stands, after pending
+    /// damage has been applied. Returns whether the character died just now.
+    /// </summary>
+    public bool CheckDeath()
+    {
+      if (IsDead || Vitality.Value > 0)
+        return false;
+      DiedAtGameTime = CurrentGameTimeSeconds;
+      IsPassedOut = false;
+      PassedOutByGm = false;
+      RecordEvent(CharacterEventKind.Death, CurrentGameTimeSeconds, "Died");
+      return true;
+    }
+
     public static readonly PropertyInfo<bool> PassedOutByGmProperty = RegisterProperty<bool>(nameof(PassedOutByGm));
     /// <summary>
     /// Knocked out by the GM (<see cref="GamePlay.PassedOutSetter"/>): the automatic come-to rules
@@ -480,6 +543,7 @@ namespace GameMechanics
     /// Why the character can't take actions (for messages), or null if they can.
     /// </summary>
     public string? CannotActReason =>
+      IsDead ? $"{Name} is dead" :
       IsPassedOut ? $"{Name} is passed out" :
       Fatigue.Value <= 0 ? $"{Name} has no FAT left" :
       Vitality.Value <= 1 ? $"{Name} is too badly hurt to act (VIT {Vitality.Value})" :
@@ -971,10 +1035,14 @@ namespace GameMechanics
     /// Processes end-of-round effects. Advances game time by 3 seconds (1 round). Returns what
     /// the end-of-round consciousness check did (<see cref="Consciousness"/>).
     /// </summary>
-    public ConsciousnessResult EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    public RoundOutcome EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       // Advance game time by 1 round (3 seconds)
       CurrentGameTimeSeconds += GameRules.SecondsPerRound;
+
+      // The dead don't recover, tick effects or come to: only their clock moves
+      if (IsDead)
+        return RoundOutcome.Unchanged;
 
       // Process effects FIRST - this allows wounds/DoTs to add damage to pending pools
       Effects.EndOfRound(CurrentGameTimeSeconds);
@@ -985,11 +1053,15 @@ namespace GameMechanics
       Vitality.EndOfRound(effectPortal);
 
       // With the pools applied: pass out at low FAT/VIT, or come to
+      // VIT at 0 once the round's damage is applied: the character dies
+      if (CheckDeath())
+        return new RoundOutcome(ConsciousnessResult.Unchanged, Died: true);
+
       var consciousness = Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller());
 
       // Finally recover AP
       ActionPoints.EndOfRound();
-      return consciousness;
+      return new RoundOutcome(consciousness, Died: false);
     }
 
     /// <summary>
@@ -997,7 +1069,7 @@ namespace GameMechanics
     /// Applies hourly VIT recovery, VIT-level-dependent FAT recovery, effect expiration, and pending pool flow.
     /// Uses epoch-based time tracking for O(1) effect expiration performance.
     /// </summary>
-    public ConsciousnessResult ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    public RoundOutcome ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       // Calculate total seconds passed
       long totalSecondsPassed = skipUnit switch
@@ -1012,6 +1084,10 @@ namespace GameMechanics
 
       // Advance game time by the full time skip
       CurrentGameTimeSeconds += totalSecondsPassed;
+
+      // The dead don't recover or tick effects: only their clock moves
+      if (IsDead)
+        return RoundOutcome.Unchanged;
 
       // Calculate total hours passed
       double hoursPassedDecimal = totalSecondsPassed / 3600.0;
@@ -1073,7 +1149,9 @@ namespace GameMechanics
       }
 
       // One consciousness check for the whole skip, on the pools as they ended up
-      return Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller());
+      if (CheckDeath())
+        return new RoundOutcome(ConsciousnessResult.Unchanged, Died: true);
+      return new RoundOutcome(Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller()), Died: false);
     }
 
     private double GetMinutesForTimeSkip(GameMechanics.Time.TimeEventType skipUnit)
@@ -1197,6 +1275,9 @@ namespace GameMechanics
         nameof(Wallet),
         nameof(CanAct),
         nameof(CannotActReason),
+        nameof(IsDead),
+        nameof(Events),
+        nameof(EventsJson),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
@@ -1247,6 +1328,7 @@ namespace GameMechanics
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);
         Version = existing.Version;
+        EventsJson = JsonSerializer.Serialize(existing.Events ?? []);
         Fatigue = fatPortal.FetchChild(existing);
         Vitality = vitPortal.FetchChild(existing);
         ActionPoints = actionPointsPortal.FetchChild(existing);
@@ -1303,6 +1385,7 @@ namespace GameMechanics
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(this, toSave, mapIgnore);
+        toSave.Events = JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [];
         fatPortal.UpdateChild(Fatigue, toSave);
         vitPortal.UpdateChild(Vitality, toSave);
         actionPointsPortal.UpdateChild(ActionPoints, toSave);
@@ -1335,6 +1418,7 @@ namespace GameMechanics
         existing.Version = Version;
 
         Csla.Data.DataMapper.Map(this, existing, mapIgnore);
+        existing.Events = JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [];
 
         fatPortal.UpdateChild(Fatigue, existing);
         vitPortal.UpdateChild(Vitality, existing);

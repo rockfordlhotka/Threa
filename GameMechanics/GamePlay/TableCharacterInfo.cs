@@ -252,6 +252,14 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         private set => LoadProperty(VisibleToPlayersProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsDeadProperty = RegisterProperty<bool>(nameof(IsDead));
+    /// <summary>Whether the character is dead (left out of the round timeline).</summary>
+    public bool IsDead
+    {
+        get => GetProperty(IsDeadProperty);
+        private set => LoadProperty(IsDeadProperty, value);
+    }
+
     public string ConnectionStatusDisplay => ConnectionStatus switch
     {
         ConnectionStatus.Connected => "Connected",
@@ -274,6 +282,7 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         {
             CharacterName = character.Name;
             Species = character.Species;
+            IsDead = character.DiedAtGameTime.HasValue;
             FatValue = character.FatValue;
             FatMax = character.FatBaseValue;
             VitValue = character.VitValue;

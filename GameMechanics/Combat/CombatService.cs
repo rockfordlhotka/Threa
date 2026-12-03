@@ -179,6 +179,8 @@ public class CombatService
     /// </summary>
     public async Task AttachDefenderEquipmentAsync(CharacterEdit defender, TargetingDefenderData data)
     {
+        // The dead don't defend: the attack hits
+        data.IsDefenseless = defender.IsDead;
         var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(defender.Id);
         data.Armor = DefenderEquipment.GetArmor(equipped);
         data.Shield = DefenderEquipment.GetShield(equipped);

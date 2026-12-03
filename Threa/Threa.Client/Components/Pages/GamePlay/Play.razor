@@ -1573,8 +1573,8 @@ private async Task LoadTableCharactersAsync()
         // Process game mechanics for each round (AP recovery, pending pools, effects)
         for (int i = 0; i < count; i++)
         {
-            var consciousness = character.EndOfRound(effectPortal);
-            if (consciousness.Describe(character.Name) is { } change)
+            var outcome = character.EndOfRound(effectPortal);
+            foreach (var change in outcome.Describe(character.Name))
                 AddLogEntry(change, ActivityCategory.Health);
         }
 

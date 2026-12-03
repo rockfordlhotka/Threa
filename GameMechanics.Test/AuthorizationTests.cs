@@ -441,5 +441,61 @@ public class AuthorizationTests : TestBase
         Assert.IsFalse((await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).IsPassedOut);
     }
 
+    [TestMethod]
+    public async Task TableGameMaster_ReviveDeadCharacter_AliveAtVitOneAndRecorded()
+    {
+        var w = await SetupAsync();
+        var dead = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        dead.Vitality.Value = 0;
+        dead.Vitality.PendingDamage = 5;
+        dead.CheckDeath();
+        _ = await dead.SaveAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "healing potion");
+
+        var revived = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        Assert.IsFalse(revived.IsDead);
+        Assert.AreEqual(CharacterReviver.RevivedVitality, revived.Vitality.Value);
+        Assert.AreEqual(0, revived.Vitality.PendingDamage, "Or they'd die again at the end of the round");
+        CollectionAssert.AreEqual(new[] { CharacterEventKind.Death, CharacterEventKind.Revival },
+            revived.Events.Select(e => e.Kind).ToList(), "The death stays on record");
+        StringAssert.Contains(revived.Events.Last().Description, "healing potion");
+    }
+
+    [TestMethod]
+    public async Task Revive_NotDeadOrNotTheTablesGameMaster_Refused()
+    {
+        var w = await SetupAsync();
+
+        SignIn(Gm, Roles.GameMaster);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+        StringAssert.Contains(ex.BusinessExceptionMessage, "isn't dead");
+
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+        SignIn(Gm + 1, Roles.GameMaster);
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+    }
+
+    [TestMethod]
+    public async Task AttachToTable_FirstTime_FirstPlayedRecordedOnce()
+    {
+        var w = await SetupAsync();
+        var mine = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        mine.Activate();
+        mine.Notes = "ready to play"; // Activate loads the flag; a change makes the save write it
+        _ = await mine.SaveAsync();
+        SignIn(Alice, Roles.Player);
+
+        var first = await Portal<TableCharacterAttacher>().ExecuteAsync(w.AliceCharacter, w.OtherTableId, Alice);
+        Assert.IsTrue(first.Success, first.ErrorMessage);
+        _ = await Portal<TableCharacterAttacher>().ExecuteAsync(w.AliceCharacter, w.TableId, Alice);
+
+        var events = (await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).Events;
+        var firstPlayed = events.Single(e => e.Kind == CharacterEventKind.FirstPlayed);
+        StringAssert.Contains(firstPlayed.Description, "Elsewhere", "The first table, not the second");
+    }
+
     #endregion
 }

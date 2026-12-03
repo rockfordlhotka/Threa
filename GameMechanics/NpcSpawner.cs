@@ -272,6 +272,7 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 GmNotes = SessionNotes
             };
             await tableDal.AddCharacterToTableAsync(tableChar);
+            await CharacterChronicle.RecordFirstPlayedAsync(characterDal, saved.Id, gameTable);
 
             SpawnedCharacterId = saved.Id;
             Success = true;

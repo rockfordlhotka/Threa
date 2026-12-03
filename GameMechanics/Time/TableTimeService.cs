@@ -376,10 +376,10 @@ public class TableTimeService
         return message;
     }
 
-    // Who passed out or came to, then any errors
+    // Who died, passed out or came to, then any errors
     private IEnumerable<string> LogErrors(Guid tableId, TimeAdvancementResult? advancement, string source) =>
         advancement == null ? [] :
-        advancement.ConsciousnessChanges.Select(c => Log(tableId, c, source, ActivityCategory.Health))
+        advancement.HealthChanges.Select(c => Log(tableId, c, source, ActivityCategory.Health))
             .Concat(advancement.Errors.Select(e => Log(tableId, $"Error: {e}", source, ActivityCategory.General)))
             .ToList();
 }

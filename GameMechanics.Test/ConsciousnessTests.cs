@@ -191,7 +191,7 @@ public class ConsciousnessTests : TestBase
         c.Vitality.Value = 4; // FAT recovery needs VIT 5+, so FAT stays 3
         var effectPortal = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
 
-        var result = c.EndOfRound(effectPortal, Roll(Fails));
+        var result = c.EndOfRound(effectPortal, Roll(Fails)).Consciousness;
 
         Assert.AreEqual(ConsciousnessChange.PassedOut, result.Change);
         Assert.AreEqual(5, result.TV);
@@ -203,7 +203,7 @@ public class ConsciousnessTests : TestBase
         var c = Character(10, 10, passedOut: true);
         var effectPortal = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
 
-        var result = c.ProcessTimeSkip(Time.TimeEventType.EndOfMinute, 1, effectPortal, NoRoll());
+        var result = c.ProcessTimeSkip(Time.TimeEventType.EndOfMinute, 1, effectPortal, NoRoll()).Consciousness;
 
         Assert.AreEqual(ConsciousnessChange.CameTo, result.Change);
         Assert.IsFalse(c.IsPassedOut);

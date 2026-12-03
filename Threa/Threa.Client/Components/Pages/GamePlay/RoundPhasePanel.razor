@@ -126,7 +126,7 @@
             .Distinct().Order();
 
     private IEnumerable<TableCharacterInfo> Shown =>
-        (Characters ?? []).Where(c => IsGm || !c.IsNpc || c.VisibleToPlayers);
+        (Characters ?? []).Where(c => !c.IsDead && (IsGm || !c.IsNpc || c.VisibleToPlayers));
 
     private bool IsShown(int characterId) => Shown.Any(c => c.CharacterId == characterId);
 

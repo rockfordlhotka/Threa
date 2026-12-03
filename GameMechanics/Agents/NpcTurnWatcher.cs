@@ -178,7 +178,8 @@ public class NpcTurnWatcher
     {
         var table = await _tablePortal.FetchAsync(tableId);
         var characters = await _characterListPortal.FetchAsync(tableId);
-        var npcs = characters.Where(c => c.IsNpc).ToList();
+        // Dead NPCs are out of the round: no calls or phases wake them
+        var npcs = characters.Where(c => c.IsNpc && !c.IsDead).ToList();
         var npcIds = npcs.Select(c => c.CharacterId).ToList();
         string Name(int id) => characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName ?? $"#{id}";
         string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(Name));

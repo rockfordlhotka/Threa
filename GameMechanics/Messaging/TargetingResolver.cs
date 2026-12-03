@@ -79,7 +79,16 @@ public static class TargetingResolver
                 break;
         }
 
-        int sv = av - tv;
+        if (defenderData.IsDefenseless)
+        {
+            // A dead defender: no defense, the attack hits
+            tv = 0;
+            shieldBlock = null;
+            defenseBreakdown = "No defense (dead): the attack hits";
+        }
+
+        // A defenseless defender is always hit (SV at least 0)
+        int sv = defenderData.IsDefenseless ? Math.Max(0, av - tv) : av - tv;
         bool isHit = sv >= 0;
 
         // Determine hit location
@@ -229,7 +238,16 @@ public static class TargetingResolver
             defenseBreakdown += $"; {shieldBlock.Breakdown}";
         }
 
-        int sv = av - tv;
+        if (defenderData.IsDefenseless)
+        {
+            // A dead defender: no defense, the attack hits
+            tv = 0;
+            shieldBlock = null;
+            defenseBreakdown = "No defense (dead): the attack hits";
+        }
+
+        // A defenseless defender is always hit (SV at least 0)
+        int sv = defenderData.IsDefenseless ? Math.Max(0, av - tv) : av - tv;
         bool isHit = sv >= 0;
 
         // Determine hit location
