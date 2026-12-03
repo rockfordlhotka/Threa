@@ -77,6 +77,23 @@ public sealed record AgentCheckResult(
 public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
 
 /// <summary>
+/// An NPC's ranged weapon and the ammo it carries that fits it (<c>get_ammo</c>). Each source says
+/// how many rounds a reload from it loads and how many game rounds of concentration that takes
+/// (0: immediate, a magazine or a single loose round).
+/// </summary>
+public sealed record AgentWeaponAmmo(
+    string Weapon,
+    string? AmmoType,
+    int Loaded,
+    int Capacity,
+    string ReloadType,
+    bool AcceptsLooseAmmo,
+    IReadOnlyList<AgentAmmoSource> Fits);
+
+/// <summary>Ammo that fits a weapon: a magazine (with its rounds) or a stack of loose rounds.</summary>
+public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, int ReloadLoads, int ConcentrationRounds);
+
+/// <summary>
 /// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
 /// allow it. The message says why, for the agent.
 /// </summary>
@@ -98,6 +115,7 @@ public class NpcAgentActions
     private readonly NpcProposalQueue _queue;
     private readonly ITargetingInteractionManager _targeting;
     private readonly CombatService _combat;
+    private readonly WeaponReloadService _reload;
     private readonly RoundPhaseService _roundPhases;
     private readonly IDataPortal<TableEdit> _tablePortal;
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
@@ -112,6 +130,7 @@ public class NpcAgentActions
         NpcProposalQueue queue,
         ITargetingInteractionManager targeting,
         CombatService combat,
+        WeaponReloadService reload,
         RoundPhaseService roundPhases,
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
@@ -126,6 +145,7 @@ public class NpcAgentActions
         _queue = queue;
         _targeting = targeting;
         _combat = combat;
+        _reload = reload;
         _roundPhases = roundPhases;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -661,6 +681,263 @@ public class NpcAgentActions
         if (CombatService.StanceRefusal(npc, stance, options, cost) is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, options);
+    }
+
+    #endregion
+
+    #region Rest, reload and unload
+
+    /// <summary>
+    /// Proposes that an NPC rests instead of acting this round, as a character's Rest on the Play
+    /// page: <paramref name="ap"/> AP (1 up to what it has), each recovering 1 FAT at the end of the
+    /// round; the round's other AP is held. Only before it has acted or spent AP this round, and
+    /// only with FAT to recover. Resting ends parry mode.
+    /// </summary>
+    /// <exception cref="AgentActionException">The NPC can't rest now.</exception>
+    public async Task<AgentActionResult> RestAsync(Guid tableId, int npcId, int ap, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var npc = await PlanRestAsync(tableId, npcId, ap);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Rest,
+            Summary = $"{npc.Name} rests with {ap} AP instead of acting (FAT {npc.Fatigue.Value}/{npc.Fatigue.BaseValue})"
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            await PlanRestAsync(tableId, npcId, ap);
+            await ChangeNpcAsync(npcId, n =>
+            {
+                _combat.Rest(n, ap);
+                return Task.FromResult(true);
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't rest now: {ex.Message}", proposal.Id);
+        }
+
+        string done = $"{npc.Name} rests with {ap} AP, recovering some fatigue.";
+        _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Health);
+        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
+    }
+
+    private async Task<CharacterEdit> PlanRestAsync(Guid tableId, int npcId, int ap)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        if (CombatService.RestRefusal(npc, ap) is { } refusal)
+            throw new AgentActionException(refusal);
+        return npc;
+    }
+
+    /// <summary>The NPC's ranged weapons, their loaded rounds, and the ammo it carries that fits each.</summary>
+    public async Task<IReadOnlyList<AgentWeaponAmmo>> GetAmmoAsync(Guid tableId, int npcId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (weapons, sources) = await LoadAmmoAsync(npc);
+        return weapons.Select(w => new AgentWeaponAmmo(w.Name, w.AcceptedAmmoType, w.LoadedAmmo, w.Capacity, w.ReloadType,
+            w.AcceptsLooseAmmo,
+            WeaponReloadService.CompatibleSources(w, sources)
+                .Select(s =>
+                {
+                    var plan = WeaponReloadService.PlanReload(w, s);
+                    return new AgentAmmoSource(s.Name, !s.IsLooseAmmo, s.CurrentAmmo, plan.Rounds, plan.ConcentrationRounds);
+                })
+                .ToList())).ToList();
+    }
+
+    /// <summary>
+    /// Proposes that an NPC reloads a ranged weapon, as a character's Reload on the Play page: an
+    /// action (1 AP + 1 FAT, or 2 AP) that ends concentration. A magazine, or a single loose round,
+    /// loads at once (in the same transaction as the NPC's payment); more loose rounds take
+    /// concentration (3 rounds per game round) and load when it completes.
+    /// </summary>
+    /// <param name="weapon">The weapon's name; null when the NPC has one ranged weapon.</param>
+    /// <param name="ammo">The magazine or loose ammo's name; null for the fullest magazine that
+    /// fits, else the largest stack of loose rounds.</param>
+    /// <exception cref="AgentActionException">The NPC can't reload now.</exception>
+    public async Task<AgentActionResult> ReloadAsync(Guid tableId, int npcId, string? weapon, string? ammo, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var plan = await PlanReloadAsync(npc, weapon, ammo, cost);
+        var load = WeaponReloadService.PlanReload(plan.Weapon, plan.Source);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Reload,
+            Summary = $"{npc.Name} reloads {plan.Weapon.Name} with {load.Rounds} round(s) from {plan.Source.Name} ({Describe(cost)}" +
+                      (load.NeedsConcentration ? $", {load.ConcentrationRounds} round(s) of concentration)" : ")")
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        ReloadOutcome? outcome = null;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state. The
+            // ammo moves (immediate reloads) in the same transaction as the NPC's save
+            await RequireActiveTableAsync(tableId);
+            await FetchNpcAsync(tableId, npcId);
+            await ChangeNpcAsync(npcId, async n =>
+            {
+                var current = await PlanReloadAsync(n, plan.Weapon.ItemId.ToString(), plan.Source.ItemId.ToString(), cost);
+                outcome = await _reload.ReloadAsync(n, current.Weapon, current.Source, cost);
+                await _reload.MoveAmmoAsync(n, outcome);
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't reload now: {ex.Message}", proposal.Id);
+        }
+
+        return Logged(tableId, outcome!, proposal.Id);
+    }
+
+    private sealed record ReloadChoice(RangedWeaponInfo Weapon, AmmoSourceInfo Source);
+
+    private async Task<ReloadChoice> PlanReloadAsync(CharacterEdit npc, string? weapon, string? ammo, ActionCost cost)
+    {
+        var (weapons, sources) = await LoadAmmoAsync(npc);
+        var chosen = ChooseRangedWeapon(npc, weapons, weapon);
+        var fits = WeaponReloadService.CompatibleSources(chosen, sources).ToList();
+
+        AmmoSourceInfo? source;
+        if (ammo != null)
+        {
+            source = FindSource(fits, ammo);
+            if (source == null)
+                throw new AgentActionException(FindSource(sources, ammo) is { } other
+                    ? $"{other.Name} doesn't fit {chosen.Name} (or is empty). get_ammo lists what fits."
+                    : $"{npc.Name} has no ammo \"{ammo}\". get_ammo lists what fits {chosen.Name}.");
+        }
+        else
+        {
+            // A full magazine is quickest; loose rounds take concentration beyond one
+            source = fits.Where(s => !s.IsLooseAmmo).OrderByDescending(s => s.CurrentAmmo).FirstOrDefault()
+                ?? fits.OrderByDescending(s => s.CurrentAmmo).FirstOrDefault()
+                ?? throw new AgentActionException($"{npc.Name} carries no ammo that fits {chosen.Name}" +
+                    (string.IsNullOrEmpty(chosen.AcceptedAmmoType) ? "." : $" ({chosen.AcceptedAmmoType})."));
+        }
+
+        if (WeaponReloadService.ReloadRefusal(npc, chosen, source, cost) is { } refusal)
+            throw new AgentActionException(refusal);
+        return new ReloadChoice(chosen, source);
+    }
+
+    /// <summary>
+    /// Proposes that an NPC unloads a ranged weapon, as a character's Unload on the Play page: an
+    /// action (1 AP + 1 FAT, or 2 AP) that ends concentration. One round comes out at once, into the
+    /// NPC's loose ammo; more take concentration (3 rounds per game round).
+    /// </summary>
+    /// <param name="weapon">The weapon's name; null when the NPC has one ranged weapon.</param>
+    /// <param name="rounds">Rounds to take out; null for all of them.</param>
+    /// <exception cref="AgentActionException">The NPC can't unload now.</exception>
+    public async Task<AgentActionResult> UnloadAsync(Guid tableId, int npcId, string? weapon, int? rounds, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var chosen = await PlanUnloadAsync(npc, weapon, rounds, cost);
+        var unload = WeaponReloadService.PlanUnload(chosen, rounds);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Unload,
+            Summary = $"{npc.Name} unloads {unload.Rounds} round(s) from {chosen.Name} ({Describe(cost)}" +
+                      (unload.NeedsConcentration ? $", {unload.ConcentrationRounds} round(s) of concentration)" : ")")
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        ReloadOutcome? outcome = null;
+        try
+        {
+            await RequireActiveTableAsync(tableId);
+            await FetchNpcAsync(tableId, npcId);
+            await ChangeNpcAsync(npcId, async n =>
+            {
+                var current = await PlanUnloadAsync(n, chosen.ItemId.ToString(), rounds, cost);
+                outcome = await _reload.UnloadAsync(n, current, rounds, cost);
+                await _reload.MoveAmmoAsync(n, outcome);
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't unload now: {ex.Message}", proposal.Id);
+        }
+
+        return Logged(tableId, outcome!, proposal.Id);
+    }
+
+    private async Task<RangedWeaponInfo> PlanUnloadAsync(CharacterEdit npc, string? weapon, int? rounds, ActionCost cost)
+    {
+        var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
+        var chosen = ChooseRangedWeapon(npc, options.RangedWeapons, weapon);
+        if (await _reload.UnloadRefusalAsync(npc, chosen, rounds, cost) is { } refusal)
+            throw new AgentActionException(refusal);
+        return chosen;
+    }
+
+    private async Task<(IReadOnlyList<RangedWeaponInfo> Weapons, List<AmmoSourceInfo> Sources)> LoadAmmoAsync(CharacterEdit npc)
+    {
+        var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
+        var sources = await _reload.GetAmmoSourcesAsync(npc.Id, options.RangedWeapons.Select(w => w.ItemId));
+        return (options.RangedWeapons, sources);
+    }
+
+    // The named ranged weapon (by item id or name), or the only one
+    private static RangedWeaponInfo ChooseRangedWeapon(CharacterEdit npc, IReadOnlyList<RangedWeaponInfo> weapons, string? weapon)
+    {
+        if (weapons.Count == 0)
+            throw new AgentActionException($"{npc.Name} has no ranged weapon equipped.");
+        if (weapon == null)
+            return weapons.Count == 1
+                ? weapons[0]
+                : throw new AgentActionException($"Name the weapon: {string.Join(", ", weapons.Select(w => w.Name))}.");
+        return weapons.FirstOrDefault(w => Guid.TryParse(weapon, out var id) && w.ItemId == id)
+            ?? weapons.FirstOrDefault(w => w.Name.Equals(weapon.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new AgentActionException($"{npc.Name} has no ranged weapon \"{weapon}\": {string.Join(", ", weapons.Select(w => w.Name))}.");
+    }
+
+    // A source by item id, then by name (case-insensitive)
+    private static AmmoSourceInfo? FindSource(IEnumerable<AmmoSourceInfo> sources, string ammo)
+    {
+        var list = sources.ToList();
+        return list.FirstOrDefault(s => Guid.TryParse(ammo, out var id) && s.ItemId == id)
+            ?? list.FirstOrDefault(s => s.Name.Equals(ammo.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private AgentActionResult Logged(Guid tableId, ReloadOutcome outcome, Guid proposalId)
+    {
+        _activityLog.Publish(tableId, outcome.Message, TableTimeService.GmSource, ActivityCategory.Combat);
+        if (outcome.ConcentrationNote != null)
+            _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        return AgentActionResult.From(AgentActionOutcome.Done, outcome.Message, proposalId);
     }
 
     #endregion

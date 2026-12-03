@@ -17,7 +17,7 @@ they can't edit a proposal, only approve or reject it.
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
 - **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`,
-  `use_skill`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+  `use_skill`, `rest`, `reload`, `unload`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
 - **Costs:** an attack or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
@@ -44,6 +44,10 @@ they can't edit a proposal, only approve or reject it.
 | `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. |
 | `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. Leave the defense out and the NPC's stance picks it. |
 | `use_skill` | Propose a skill check (a skill from `get_npc`) or an attribute check (`STR`, `DEX`, `END`, `INT`, `ITT`, `WIL`, `PHY`, `SOC`) against a TV (8 = standard): sneaking, climbing, noticing, persuading. An action; the roll comes back in `Check` and is logged. |
+| `rest` | Propose that an NPC rests instead of acting this round: `ap` AP (1 up to what it has), each recovering 1 FAT at the end of the round. Only before it has acted or spent AP this round. |
+| `get_ammo` | An NPC's ranged weapons (loaded / capacity) and the magazines and loose rounds it carries that fit each, with what a reload from each loads and how long it takes. |
+| `reload` | Propose reloading a ranged weapon (an action): a magazine loads at once; more than one loose round takes concentration (3 rounds per game round). Leave `ammo` out for the fullest magazine that fits. |
+| `unload` | Propose taking rounds out of a ranged weapon (an action; all of them unless `rounds`): one round at once, more take concentration. |
 | `set_stance` | Propose an NPC's combat stance: `ParryMode` (an action, 1 AP + 1 FAT or 2 AP; then its parries against melee are free until it takes any other action), `DodgeFocus` or `BlockWithShield` (free; that defense becomes the default), or `Normal`. |
 | `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
@@ -87,6 +91,11 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
 - **Parry mode pays off for an NPC that expects several melee attacks and won't act itself.**
   Entering it costs an action; then each parry is free (a boost is still paid). Any other action
   (an attack, a dodge, a shield block) ends it. An NPC that will attack this round gains little.
+- **Reload before the magazine runs dry.** An attack that needs more rounds than are loaded is
+  refused. A magazine swap is quick; loading loose rounds is concentration, and any other action
+  (an attack, an active defense) breaks it.
+- **Rest a tired NPC that won't act this round.** Resting is instead of acting: decide it before
+  the NPC spends anything this round.
 - **One exchange at a time per NPC.** An NPC that's already attacking can't start another attack
   until that one resolves.
 - **A rejection is information.** Don't re-propose the same thing; adjust, or let the NPC hold.
@@ -115,6 +124,13 @@ use_skill({ "npcId": 13, "attribute": "DEX", "targetValue": 6 })
 ```json
 set_stance({ "npcId": 12, "stance": "ParryMode" })
 defend({ "interactionId": "<InteractionId from the need>" })
+```
+
+**A gunman reloads, and a tired NPC rests instead of acting**
+```json
+get_ammo({ "npcId": 12 })
+reload({ "npcId": 12, "weapon": "Pistol" })
+rest({ "npcId": 13, "ap": 2 })
 ```
 
 **Buy-back call: one NPC acts early, the other doesn't**

@@ -36,7 +36,7 @@ internal static class NpcAgentCallMode
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
         NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
-        NpcAgentActionTools.UseSkill,
+        NpcAgentActionTools.UseSkill, NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

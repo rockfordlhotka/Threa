@@ -14,7 +14,10 @@ public enum ProposalKind
     BuyBack,
     BuyForward,
     Stance,
-    SkillCheck
+    SkillCheck,
+    Rest,
+    Reload,
+    Unload
 }
 
 /// <summary>Where a proposal stands.</summary>
@@ -138,6 +141,9 @@ public class NpcProposalQueue
         ProposalKind.BuyBack => "buy-back declaration",
         ProposalKind.Stance => "stance change",
         ProposalKind.SkillCheck => "skill check",
+        ProposalKind.Rest => "rest",
+        ProposalKind.Reload => "reload",
+        ProposalKind.Unload => "unload",
         _ => "buy-forward declaration"
     };
 }
