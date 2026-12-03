@@ -216,9 +216,10 @@ namespace GameMechanics
     public bool IsManaSkill => Category == SkillCategory.Mana;
 
     /// <summary>
-    /// Whether this is a medical/healing skill.
+    /// Whether this is a medical/healing skill (<see cref="MedicalSkills.IsMedical"/>: the Medical
+    /// category, or a known medical skill by id or name).
     /// </summary>
-    public bool IsMedicalSkill => Category == SkillCategory.Medical;
+    public bool IsMedicalSkill => MedicalSkills.IsMedical(Id, Name, Category);
 
     public static readonly PropertyInfo<int> PreUseConcentrationRoundsProperty = RegisterProperty<int>(nameof(PreUseConcentrationRounds));
     /// <summary>

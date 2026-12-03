@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
+using MedicalResolver = GameMechanics.Actions.MedicalResolver;
 using GameMechanics.Combat;
 using GameMechanics.GamePlay;
 using GameMechanics.Messaging;
@@ -60,7 +61,8 @@ public sealed record AgentActionResult(
 /// A skill or attribute check's result: the AS rolled with (boost and multiple-action penalty
 /// included), the 4dF+ roll, total vs TV and the SV. <c>StartedConcentration</c>: the skill needs
 /// concentration first, so nothing was rolled yet (<c>ConcentrationRounds</c> rounds); otherwise
-/// <c>ConcentrationRounds</c> is any post-use concentration a success started.
+/// <c>ConcentrationRounds</c> is any post-use concentration a success started. A medical
+/// treatment's <c>Healing</c> is the FAT/VIT it heals, after <c>ConcentrationRounds</c> rounds.
 /// </summary>
 public sealed record AgentCheckResult(
     string Name,
@@ -71,7 +73,8 @@ public sealed record AgentCheckResult(
     int? SuccessValue,
     bool Succeeded,
     bool StartedConcentration,
-    int ConcentrationRounds);
+    int ConcentrationRounds,
+    int? Healing = null);
 
 /// <summary>A proposal waiting for the GM, as an agent sees it.</summary>
 public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
@@ -681,6 +684,96 @@ public class NpcAgentActions
         if (CombatService.StanceRefusal(npc, stance, options, cost) is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, options);
+    }
+
+    #endregion
+
+    #region Medical treatment
+
+    /// <summary>
+    /// Proposes medical treatment by an NPC, as a character's Medical on the Play page: an action
+    /// (1 AP + 1 FAT, or 2 AP, plus boosts) that ends concentration, rolling the NPC's medical skill
+    /// vs TV 8. Treating itself, a success starts the treatment's concentration and the healing is
+    /// applied when it completes; treating another character at the table, the healing is reported
+    /// for the GM to apply.
+    /// </summary>
+    /// <param name="targetId">The patient: the NPC itself, or another character at the table.</param>
+    /// <param name="skill">A medical skill's name; null for the NPC's best one.</param>
+    /// <exception cref="AgentActionException">The NPC can't give that treatment now.</exception>
+    public async Task<AgentActionResult> TreatAsync(Guid tableId, int npcId, int targetId, string? skill,
+        ActionCostType costType, int apBoost, int fatBoost, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType, apBoost, fatBoost);
+        var plan = await PlanTreatmentAsync(tableId, npcId, targetId, skill, cost);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = plan.Npc.Name,
+            Kind = ProposalKind.Medical,
+            TargetId = targetId,
+            Summary = $"{plan.Npc.Name} treats {(targetId == npcId ? "itself" : plan.TargetName)} with {plan.Skill.Name} " +
+                      $"(AS {plan.Skill.AbilityScore}, {Describe(cost)}" + (apBoost + fatBoost > 0 ? $", +{apBoost + fatBoost} boost" : "") + ")"
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        TreatmentOutcome? outcome = null;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            await PlanTreatmentAsync(tableId, npcId, targetId, skill, cost);
+            await ChangeNpcAsync(npcId, n =>
+            {
+                var current = ChooseMedicalSkill(n, plan.Skill.Name);
+                outcome = _combat.Treat(n, current, targetId, plan.TargetName, cost, apBoost + fatBoost);
+                return Task.FromResult(true);
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the treatment can't be given now: {ex.Message}", proposal.Id);
+        }
+
+        var result = outcome!;
+        _activityLog.Publish(tableId, result.Message, TableTimeService.GmSource, ActivityCategory.Health);
+        if (result.ConcentrationNote != null)
+            _activityLog.Publish(tableId, result.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        var c = result.Check;
+        var check = new AgentCheckResult(plan.Skill.Name, c.AbilityScore, c.DiceRoll, c.TotalRoll, MedicalResolver.MedicalTV,
+            c.SuccessValue, c.Success, result.StartedConcentration, c.Success ? c.ConcentrationRounds : 0, c.HealingAmount);
+        return AgentActionResult.From(AgentActionOutcome.Done, result.Message, proposal.Id, check: check);
+    }
+
+    private sealed record TreatmentPlan(CharacterEdit Npc, SkillEdit Skill, string TargetName);
+
+    private async Task<TreatmentPlan> PlanTreatmentAsync(Guid tableId, int npcId, int targetId, string? skill, ActionCost cost)
+    {
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var target = characters.FirstOrDefault(c => c.CharacterId == targetId)
+            ?? throw new AgentActionException($"Character {targetId} isn't at your table.");
+        var chosen = ChooseMedicalSkill(npc, skill);
+        if (CombatService.TreatmentRefusal(npc, chosen, cost) is { } refusal)
+            throw new AgentActionException(refusal);
+        return new TreatmentPlan(npc, chosen, target.CharacterName);
+    }
+
+    // The named medical skill, or the NPC's best one
+    private static SkillEdit ChooseMedicalSkill(CharacterEdit npc, string? skill)
+    {
+        var medical = npc.Skills.Where(s => s.IsMedicalSkill).ToList();
+        if (skill == null)
+            return medical.OrderByDescending(s => s.AbilityScore).FirstOrDefault()
+                ?? throw new AgentActionException($"{npc.Name} has no medical skill (First-Aid, Nursing, Doctor...).");
+        return medical.FirstOrDefault(s => s.Name.Equals(skill.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new AgentActionException(npc.Skills.Any(s => s.Name.Equals(skill.Trim(), StringComparison.OrdinalIgnoreCase))
+                ? $"{skill} isn't a medical skill."
+                : $"{npc.Name} has no skill \"{skill}\"." +
+                  (medical.Count > 0 ? $" Its medical skills: {string.Join(", ", medical.Select(s => s.Name))}." : ""));
     }
 
     #endregion

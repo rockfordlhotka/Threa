@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Actions;
 using GameMechanics.Combat.Effects;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
@@ -530,6 +531,74 @@ public class CombatService
         var roll = RollAction(character, ActionAbilityScore.ForAttribute(character, attribute), cost, boost);
         return new SkillCheckOutcome(attribute, roll, targetValue, StartedPreUseConcentration: false,
             ConcentrationRounds: 0, ConcentrationNote: broke);
+    }
+
+    /// <summary>
+    /// Why <paramref name="healer"/> can't give medical treatment with <paramref name="skill"/> now,
+    /// or null: it isn't a medical skill (First-Aid, Nursing, Doctor...), or the healer can't act or pay.
+    /// </summary>
+    public static string? TreatmentRefusal(CharacterEdit healer, SkillEdit skill, ActionCost cost)
+    {
+        if (!skill.IsMedicalSkill)
+            return $"{skill.Name} isn't a medical skill.";
+        if (healer.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {healer.Name} can't treat anyone.";
+        if (!healer.ActionPoints.CanPay(cost))
+            return $"{healer.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+        return null;
+    }
+
+    /// <summary>
+    /// Medical treatment, as the Play page's Medical and an NPC agent's <c>treat</c> give it: an
+    /// action that ends concentration, rolled with <see cref="MedicalResolver"/> (the skill AS +
+    /// boost + multiple-action penalty + 4dF+ vs TV 8, plus the skill's SV bonus; the healing
+    /// table gives the amount). A success on the healer itself starts the treatment's
+    /// concentration (the skill's post-use rounds), and the healing is applied when it completes.
+    /// A success on someone else is reported for the GM to apply after those rounds. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="TreatmentRefusal"/> refuses it.
+    /// </summary>
+    /// <param name="targetId">The patient's character id (the healer's own for self-treatment).</param>
+    /// <param name="targetName">The patient's name, for the messages.</param>
+    public TreatmentOutcome Treat(CharacterEdit healer, SkillEdit skill, int targetId, string targetName, ActionCost cost, int boost = 0)
+    {
+        if (TreatmentRefusal(healer, skill, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+
+        string? broke = EndConcentrationForAction(healer, "Started medical treatment");
+        int penalty = PayAction(healer, cost);
+        var check = new MedicalResolver(_diceRoller).ResolveCheck(new MedicalRequest
+        {
+            SkillDisplayName = skill.Name,
+            AbilityScore = skill.AbilityScore,
+            AttributeName = skill.PrimaryAttribute,
+            ConcentrationRounds = skill.PostUseConcentrationRounds,
+            IsMultipleAction = penalty < 0,
+            Boost = boost,
+            SvBonus = skill.SvBonus
+        });
+
+        bool self = targetId == healer.Id;
+        string message;
+        if (!check.Success)
+        {
+            message = $"{healer.Name}'s {skill.Name} treatment of {(self ? "themself" : targetName)} fails (SV {check.SuccessValue}).";
+        }
+        else if (self)
+        {
+            var effect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Treating: {healer.Name}", null, (int?)null,
+                ConcentrationBehavior.CreateMedicalHealingState(targetCharacterId: healer.Id, targetName: healer.Name,
+                    healerCharacterId: healer.Id, healerName: healer.Name, skillName: skill.Name,
+                    successValue: check.SuccessValue, concentrationRounds: check.ConcentrationRounds));
+            healer.Effects.AddEffect(effect);
+            message = $"{healer.Name} begins {skill.Name} treatment (SV {check.SuccessValue}, " +
+                      $"{check.HealingAmount} healing in {check.ConcentrationRounds} rounds)";
+        }
+        else
+        {
+            message = $"{healer.Name} treats {targetName} with {skill.Name}: SV {check.SuccessValue} = " +
+                      $"{check.HealingAmount} FAT/VIT healing (GM: apply it to {targetName} after {check.ConcentrationRounds} rounds)";
+        }
+        return new TreatmentOutcome(check, StartedConcentration: check.Success && self, message, broke);
     }
 
     /// <summary>

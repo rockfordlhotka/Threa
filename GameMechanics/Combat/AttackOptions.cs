@@ -17,8 +17,6 @@ namespace GameMechanics.Combat;
 /// </summary>
 public sealed class AttackOptions
 {
-    private static readonly string[] MedicalSkillNames = ["First-Aid", "First Aid", "Nursing", "Doctor", "Medicine"];
-
     private readonly CharacterEdit _character;
     private readonly IReadOnlyList<Skill> _skillDefinitions;
 
@@ -30,8 +28,8 @@ public sealed class AttackOptions
         MeleeWeapons = melee;
         RangedWeapons = ranged;
         Physicality = SkillLookup.Resolve(character, "Physicality", skillDefinitions);
-        MedicalSkill = character.Skills.FirstOrDefault(s =>
-            MedicalSkillNames.Any(n => s.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
+        // The best medical skill, as an NPC agent's treat picks it
+        MedicalSkill = character.Skills.Where(s => s.IsMedicalSkill).OrderByDescending(s => s.AbilityScore).FirstOrDefault();
     }
 
     /// <summary>
