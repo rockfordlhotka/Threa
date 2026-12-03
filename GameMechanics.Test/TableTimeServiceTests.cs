@@ -268,6 +268,24 @@ public class TableTimeServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task AdvanceRounds_PendingDamageTakesVitToZero_DiesSavedLoggedAndOutOfTheTimeline()
+    {
+        var (service, tableId) = await SetupAsync(inCombat: true);
+        int characterId = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(characterId);
+        character.Vitality.Value = 1;
+        character.Vitality.PendingDamage = 2;
+        _ = await character.SaveAsync();
+
+        await service.AdvanceRoundsAsync(tableId);
+
+        Assert.IsTrue((await FetchCharacterAsync(characterId)).IsDead);
+        CollectionAssert.Contains(_log, "Clockwatcher dies");
+        var atTable = await Services!.GetRequiredService<IDataPortal<GamePlay.TableCharacterList>>().FetchAsync(tableId);
+        Assert.IsTrue(atTable.Single(c => c.CharacterId == characterId).IsDead);
+    }
+
+    [TestMethod]
     public async Task AdvanceRounds_SpentAP_RecoversAP()
     {
         var (service, tableId) = await SetupAsync(inCombat: true);

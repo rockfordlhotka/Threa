@@ -373,6 +373,12 @@ public sealed class AttackChoices
 public class TargetingDefenderData
 {
     /// <summary>
+    /// The defender is dead: no defense at all, the attack hits (set from the defender when
+    /// they confirm, by <c>CombatService.AttachDefenderEquipmentAsync</c>).
+    /// </summary>
+    public bool IsDefenseless { get; set; }
+
+    /// <summary>
     /// -1 when the defender had already acted this round and this defense is an action (costs AP),
     /// else 0. Added to an active dodge or parry TV and to a shield block roll.
     /// </summary>

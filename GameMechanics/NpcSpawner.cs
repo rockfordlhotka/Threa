@@ -122,7 +122,8 @@ public class NpcSpawner : CommandBase<NpcSpawner>
         [Inject] ICharacterItemDal itemDal,
         [Inject] IItemTemplateDal itemTemplateDal,
         [Inject] IDataPortal<CharacterEdit> characterPortal,
-        [Inject] ItemEffectService itemEffectService)
+        [Inject] ItemEffectService itemEffectService,
+        [Inject] IUnitOfWork unitOfWork)
     {
         try
         {
@@ -271,7 +272,11 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 ConnectionStatus = ConnectionStatus.Disconnected,
                 GmNotes = SessionNotes
             };
-            await tableDal.AddCharacterToTableAsync(tableChar);
+            await unitOfWork.RunAsync(async () =>
+            {
+                await tableDal.AddCharacterToTableAsync(tableChar);
+                await CharacterChronicle.RecordFirstPlayedAsync(characterDal, saved.Id, gameTable);
+            });
 
             SpawnedCharacterId = saved.Id;
             Success = true;

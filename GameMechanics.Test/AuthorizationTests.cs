@@ -441,5 +441,128 @@ public class AuthorizationTests : TestBase
         Assert.IsFalse((await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).IsPassedOut);
     }
 
+    [TestMethod]
+    public async Task TableGameMaster_ReviveDeadCharacter_AliveAtVitOneAndRecorded()
+    {
+        var w = await SetupAsync();
+        var dead = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        dead.Vitality.Value = 0;
+        dead.Vitality.PendingDamage = 5;
+        dead.CheckDeath();
+        _ = await dead.SaveAsync();
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "healing potion", false);
+
+        var revived = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        Assert.IsFalse(revived.IsDead);
+        Assert.AreEqual(CharacterReviver.RevivedVitality, revived.Vitality.Value);
+        Assert.AreEqual(0, revived.Vitality.PendingDamage, "Or they'd die again at the end of the round");
+        CollectionAssert.AreEqual(new[] { CharacterEventKind.Death, CharacterEventKind.Revival },
+            revived.Events.Select(e => e.Kind).ToList(), "The death stays on record");
+        StringAssert.Contains(revived.Events.Last().Description, "healing potion");
+    }
+
+    private async Task KillWithEffectsAsync(int characterId)
+    {
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await dal.GetCharacterAsync(characterId);
+        dto.VitValue = 0;
+        dto.DiedAtGameTime = 1000;
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Wound, Name = "Serious wound" });
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Poison, Name = "Venom" });
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Buff, Name = "Blessed" });
+        await dal.SaveCharacterAsync(dto);
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_ReviveClearingEffects_WoundsAndPoisonGoBuffsStay()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "resurrection", true);
+
+        var revived = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.AliceCharacter);
+        CollectionAssert.AreEqual(new[] { "Blessed" }, revived.Effects.Select(e => e.Name).ToList());
+        StringAssert.Contains(revived.Events.Last().Description, "healed");
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_ReviveKeepingEffects_EffectsStay()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false);
+
+        var revived = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.AliceCharacter);
+        Assert.AreEqual(3, revived.Effects.Count);
+    }
+
+    [TestMethod]
+    public async Task LocalRevive_OwnerAwayFromTables_RevivedAndRecorded()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.BobCharacter);
+        SignIn(Bob, Roles.Player);
+
+        await Portal<LocalCharacterReviver>().ExecuteAsync(w.BobCharacter, true);
+
+        var revived = await Portal<CharacterEdit>().FetchAsync(w.BobCharacter);
+        Assert.IsFalse(revived.IsDead);
+        Assert.AreEqual(CharacterReviver.RevivedVitality, revived.Vitality.Value);
+        StringAssert.Contains(revived.Events.Last().Description, "local play");
+    }
+
+    [TestMethod]
+    public async Task LocalRevive_AtATableOrSomeoneElses_Refused()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        await KillWithEffectsAsync(w.BobCharacter);
+
+        SignIn(Alice, Roles.Player);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<LocalCharacterReviver>().ExecuteAsync(w.AliceCharacter, false));
+        StringAssert.Contains(ex.BusinessExceptionMessage, "the GM revives them");
+        await Denied(() => Portal<LocalCharacterReviver>().ExecuteAsync(w.BobCharacter, false));
+    }
+
+    [TestMethod]
+    public async Task Revive_NotDeadOrNotTheTablesGameMaster_Refused()
+    {
+        var w = await SetupAsync();
+
+        SignIn(Gm, Roles.GameMaster);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
+        StringAssert.Contains(ex.BusinessExceptionMessage, "isn't dead");
+
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
+        SignIn(Gm + 1, Roles.GameMaster);
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
+    }
+
+    [TestMethod]
+    public async Task AttachToTable_FirstTime_FirstPlayedRecordedOnce()
+    {
+        var w = await SetupAsync();
+        var mine = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        mine.Activate();
+        mine.Notes = "ready to play"; // Activate loads the flag; a change makes the save write it
+        _ = await mine.SaveAsync();
+        SignIn(Alice, Roles.Player);
+
+        var first = await Portal<TableCharacterAttacher>().ExecuteAsync(w.AliceCharacter, w.OtherTableId, Alice);
+        Assert.IsTrue(first.Success, first.ErrorMessage);
+        _ = await Portal<TableCharacterAttacher>().ExecuteAsync(w.AliceCharacter, w.TableId, Alice);
+
+        var events = (await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).Events;
+        var firstPlayed = events.Single(e => e.Kind == CharacterEventKind.FirstPlayed);
+        StringAssert.Contains(firstPlayed.Description, "Elsewhere", "The first table, not the second");
+    }
+
     #endregion
 }

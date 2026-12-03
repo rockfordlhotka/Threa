@@ -43,6 +43,10 @@ public class Character
     public bool IsPassedOut { get; set; }
     // Knocked out by the GM: stays out until the GM brings them round (no automatic come-to)
     public bool PassedOutByGm { get; set; }
+    // Game time (epoch seconds) the character died; null while alive
+    public long? DiedAtGameTime { get; set; }
+    // The character's chronicle: important events in game time (first played, deaths, revivals...)
+    public List<CharacterEvent> Events { get; set; } = new();
     public int VitValue { get; set; }
     public int VitBaseValue { get; set; }
     public int VitPendingHealing { get; set; }

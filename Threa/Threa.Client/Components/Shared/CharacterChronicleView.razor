@@ -1,0 +1,75 @@
+@* A character's chronicle: birth and the important events of their life, in game time *@
+@using GameMechanics
+@using GameMechanics.Time
+@using GameMechanics.Time.Calendars
+@using Threa.Dal.Dto
+
+@inject IGameTimeFormatService TimeFormat
+@inject IGameCalendarProvider CalendarProvider
+
+<div class="card">
+    <div class="card-header">
+        <strong><i class="bi bi-journal-text me-1"></i>Chronicle</strong>
+    </div>
+    <div class="card-body p-2">
+        @if (Character == null || chronicle.Count == 0)
+        {
+            <p class="text-muted small mb-0">Nothing recorded yet.</p>
+        }
+        else
+        {
+            <ul class="list-unstyled small mb-0">
+                @foreach (var e in chronicle)
+                {
+                    <li class="d-flex gap-2 py-1 border-bottom">
+                        <i class="bi @Icon(e.Kind) @Color(e.Kind)"></i>
+                        <div>
+                            <div><strong>@e.Description</strong>@AgeAt(e)</div>
+                            <div class="text-muted">@TimeFormat.FormatFull(e.GameTimeSeconds)</div>
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+
+    /// <summary>The table's theme, for the calendar used to work out ages.</summary>
+    [Parameter]
+    public string? TableTheme { get; set; }
+
+    private IReadOnlyList<CharacterEvent> chronicle = [];
+
+    protected override void OnParametersSet() =>
+        chronicle = Character?.GetChronicle() ?? [];
+
+    // Age at the event, when the birthdate is known (not for birth itself)
+    private string AgeAt(CharacterEvent e)
+    {
+        if (e.Kind == CharacterEventKind.Birth || Character?.Birthdate is not { } born || e.GameTimeSeconds < born)
+            return "";
+        var calendar = CalendarProvider.GetDefaultCalendar(TableTheme ?? "fantasy");
+        long years = (e.GameTimeSeconds - born) / calendar.SecondsPerYear;
+        return $", aged {years}";
+    }
+
+    private static string Icon(CharacterEventKind kind) => kind switch
+    {
+        CharacterEventKind.Birth => "bi-stars",
+        CharacterEventKind.FirstPlayed => "bi-flag",
+        CharacterEventKind.Death => "bi-x-octagon",
+        CharacterEventKind.Revival => "bi-heart-pulse",
+        _ => "bi-dot"
+    };
+
+    private static string Color(CharacterEventKind kind) => kind switch
+    {
+        CharacterEventKind.Death => "text-danger",
+        CharacterEventKind.Revival => "text-success",
+        _ => "text-muted"
+    };
+}

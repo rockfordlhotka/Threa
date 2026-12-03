@@ -52,9 +52,9 @@ public class TimeAdvancementResult
     public List<string> Messages { get; init; } = new();
 
     /// <summary>
-    /// Characters who passed out or came to (one line each, for the activity log).
+    /// Characters who died, passed out or came to (one line each, for the activity log).
     /// </summary>
-    public List<string> ConsciousnessChanges { get; init; } = new();
+    public List<string> HealthChanges { get; init; } = new();
 
     /// <summary>
     /// Whether all characters were successfully updated.
@@ -158,13 +158,12 @@ public class TimeAdvancementService
                     // Process end-of-round for each round
                     for (int i = 0; i < roundCount; i++)
                     {
-                        var consciousness = character.EndOfRound(_effectPortal, _dice);
-                        if (consciousness.Describe(character.Name) is { } change)
-                            result.ConsciousnessChanges.Add(change);
+                        var outcome = character.EndOfRound(_effectPortal, _dice);
+                        result.HealthChanges.AddRange(outcome.Describe(character.Name));
 
                         // Process any concentration result (deferred actions like ammo reload)
                         // Pass loadedCharacters so linked effects can be removed from other characters
-                        if (character.LastConcentrationResult != null)
+                        if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
                         {
                             var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
                             if (!string.IsNullOrEmpty(concentrationMessage))
@@ -242,13 +241,12 @@ public class TimeAdvancementService
                     SyncGameTime(character, currentTableTimeSeconds);
 
                     // Process the time skip
-                    var consciousness = character.ProcessTimeSkip(skipUnit, count, _effectPortal, _dice);
-                    if (consciousness.Describe(character.Name) is { } change)
-                        result.ConsciousnessChanges.Add(change);
+                    var outcome = character.ProcessTimeSkip(skipUnit, count, _effectPortal, _dice);
+                    result.HealthChanges.AddRange(outcome.Describe(character.Name));
 
                     // Process any concentration result (deferred actions like ammo reload)
                     // Pass loadedCharacters so linked effects can be removed from other characters
-                    if (character.LastConcentrationResult != null)
+                    if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
                     {
                         var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
                         if (!string.IsNullOrEmpty(concentrationMessage))

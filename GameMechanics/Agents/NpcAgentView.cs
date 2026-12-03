@@ -27,7 +27,8 @@ public sealed record AgentNpcSummary(
     int WoundCount,
     string? Wounds,
     string? Effects,
-    string? Concentrating);
+    string? Concentrating,
+    bool IsDead = false);
 
 /// <summary>
 /// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
@@ -313,7 +314,8 @@ public class NpcAgentView
         c.WoundCount,
         NullIfBlank(c.WoundSummary),
         NullIfBlank(c.EffectSummary),
-        c.IsConcentrating ? c.ConcentrationName : null);
+        c.IsConcentrating ? c.ConcentrationName : null,
+        c.IsDead);
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 }

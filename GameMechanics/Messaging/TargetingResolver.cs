@@ -79,7 +79,15 @@ public static class TargetingResolver
                 break;
         }
 
-        int sv = av - tv;
+        if (defenderData.IsDefenseless)
+        {
+            // A dead defender doesn't block; the TV stands, but the attack hits (SV at least 0)
+            shieldBlock = null;
+            defenseBreakdown += "; dead: no defense, the attack hits";
+        }
+
+        int rawSV = av - tv;
+        int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
         bool isHit = sv >= 0;
 
         // Determine hit location
@@ -132,7 +140,7 @@ public static class TargetingResolver
             ? GenerateHitNarrative(sv, hitLocation, attackerData.WeaponName ?? "weapon")
             : GenerateMissNarrative();
 
-        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\nSV = {av} - {tv} = {baseSV}";
+        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{SvText(av, tv, rawSV, baseSV)}";
         if (isHit && physBonus != null)
         {
             if (physBonus.SVModifier != 0)
@@ -229,7 +237,15 @@ public static class TargetingResolver
             defenseBreakdown += $"; {shieldBlock.Breakdown}";
         }
 
-        int sv = av - tv;
+        if (defenderData.IsDefenseless)
+        {
+            // A dead defender doesn't block; the TV stands, but the attack hits (SV at least 0)
+            shieldBlock = null;
+            defenseBreakdown += "; dead: no defense, the attack hits";
+        }
+
+        int rawSV = av - tv;
+        int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
         bool isHit = sv >= 0;
 
         // Determine hit location
@@ -265,7 +281,7 @@ public static class TargetingResolver
             ? GenerateHitNarrative(sv, hitLocation, attackerData.WeaponName ?? "weapon")
             : GenerateMissNarrative();
 
-        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\nSV = {av} - {tv} = {sv}";
+        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{SvText(av, tv, rawSV, sv)}";
         if (isHit)
             defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
 
@@ -327,6 +343,10 @@ public static class TargetingResolver
     }
 
     /// <summary>The breakdown text for a multiple-action penalty, or "" when there is none.</summary>
+    // "SV = AV - TV = n", with the clamp spelled out when a dead defender's SV was raised to 0
+    private static string SvText(int av, int tv, int rawSV, int sv) =>
+        rawSV == sv ? $"SV = {av} - {tv} = {sv}" : $"SV = {av} - {tv} = {rawSV}, raised to {sv} (dead: the attack hits)";
+
     private static string MultipleActionText(int penalty) =>
         penalty == 0 ? "" : $" - {-penalty} (multiple action)";
 
