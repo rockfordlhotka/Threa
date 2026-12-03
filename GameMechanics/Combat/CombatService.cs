@@ -532,13 +532,51 @@ public class CombatService
             ConcentrationRounds: 0, ConcentrationNote: broke);
     }
 
-    // Taking an action ends concentration (CONCENTRATION_SYSTEM.md "Voluntary Breaking")
-    private static string? EndConcentrationForAction(CharacterEdit character, string reason)
+    /// <summary>
+    /// Ends the character's concentration because it's taking an action (CONCENTRATION_SYSTEM.md
+    /// "Voluntary Breaking"). Returns what happened, or null when it wasn't concentrating.
+    /// </summary>
+    public static string? EndConcentrationForAction(CharacterEdit character, string reason)
     {
         if (!ConcentrationBehavior.IsConcentrating(character))
             return null;
         ConcentrationBehavior.BreakConcentration(character, reason);
         return $"{character.Name}'s concentration broke: taking an action.";
+    }
+
+    /// <summary>
+    /// Why the character can't rest now, or null (ACTION_POINTS.md "Rest Action"): it must be
+    /// conscious (0 FAT is fine: resting recovers it), not have acted or spent AP this round (<see cref="ActionPoints.CanRest"/>), have FAT
+    /// to recover, and rest with 1 AP up to what it has.
+    /// </summary>
+    public static string? RestRefusal(CharacterEdit character, int ap)
+    {
+        // Resting recovers FAT, so a character at 0 FAT may rest; passed out or dead, it can't
+        if (character.IsDead)
+            return $"{character.Name} is dead.";
+        if (character.IsPassedOut)
+            return $"{character.Name} is passed out.";
+        if (character.Fatigue.Value >= character.Fatigue.BaseValue)
+            return $"{character.Name}'s fatigue is already at maximum.";
+        if (!character.ActionPoints.CanRest)
+            return $"{character.Name} has already acted or spent AP this round: resting is instead of acting.";
+        if (ap < 1 || ap > character.ActionPoints.Available)
+            return $"Rest with 1 to {character.ActionPoints.Available} AP.";
+        return null;
+    }
+
+    /// <summary>
+    /// Rests instead of acting, as the Play page's Rest and an NPC agent's rest do: each AP rested
+    /// recovers 1 FAT at the end of the round, and the round's other AP is held
+    /// (<see cref="ActionPoints.Rest"/>). Resting ends parry mode. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="RestRefusal"/> refuses it.
+    /// </summary>
+    public void Rest(CharacterEdit character, int ap)
+    {
+        if (RestRefusal(character, ap) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        CombatStanceBehavior.EndParryMode(character);
+        character.ActionPoints.Rest(ap);
     }
 
     /// <summary>

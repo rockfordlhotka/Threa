@@ -4,10 +4,15 @@
 @using Threa.Dal.Dto
 
 @inject GameMechanics.Combat.CombatService CombatService
+@inject GameMechanics.Combat.WeaponReloadService ReloadService
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
 <div class="reload-mode">
+    @if (errorMessage != null)
+    {
+        <div class="alert alert-danger">@errorMessage</div>
+    }
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="mb-0"><i class="bi bi-box-arrow-in-down text-success"></i> Reload Weapon</h4>
         <button class="btn btn-outline-secondary btn-sm" @onclick="OnCancel">
@@ -369,45 +374,11 @@
         costType = type;
     }
 
-    /// <summary>
-    /// Gets ammo sources that are compatible with the selected weapon's ammo type and reload type.
-    /// Uses the weapon's AcceptedAmmoType (what it can use) rather than LoadedAmmoType (what's currently loaded).
-    /// Filters out loose ammo if the weapon doesn't accept it, and filters out magazines if incompatible with reload type.
-    /// </summary>
-    private IEnumerable<AmmoSourceInfo> GetCompatibleAmmoSources()
-    {
-        if (AvailableMagazines == null || selectedWeapon == null)
-            return Enumerable.Empty<AmmoSourceInfo>();
-
-        var weaponAmmoType = selectedWeapon.AcceptedAmmoType;
-        if (string.IsNullOrEmpty(weaponAmmoType))
-            return Enumerable.Empty<AmmoSourceInfo>();
-
-        return AvailableMagazines.Where(m =>
-        {
-            // Check ammo type compatibility
-            if (!string.Equals(m.AmmoType, weaponAmmoType, StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            // Must have ammo available
-            if (m.CurrentAmmo <= 0)
-                return false;
-
-            // Check if this ammo source is compatible with the weapon's reload type
-            if (m.IsLooseAmmo)
-            {
-                // Loose ammo is only valid if the weapon accepts loose ammo
-                return selectedWeapon.AcceptsLooseAmmo;
-            }
-            else
-            {
-                // Magazines are valid for Magazine reload type weapons that don't require loose ammo
-                // (or when AcceptsLooseAmmo is false, meaning it requires a container)
-                return !selectedWeapon.AcceptsLooseAmmo ||
-                       selectedWeapon.ReloadType.Equals("Magazine", StringComparison.OrdinalIgnoreCase);
-            }
-        });
-    }
+    // Ammo that fits the selected weapon (WeaponReloadService.CompatibleSources)
+    private IEnumerable<AmmoSourceInfo> GetCompatibleAmmoSources() =>
+        AvailableMagazines == null || selectedWeapon == null
+            ? Enumerable.Empty<AmmoSourceInfo>()
+            : WeaponReloadService.CompatibleSources(selectedWeapon, AvailableMagazines);
 
     private string GetAmmoBadgeClass(RangedWeaponInfo weapon)
     {
@@ -416,13 +387,11 @@
         return "bg-danger";
     }
 
-    private int GetRoundsToLoad()
-    {
-        if (selectedWeapon == null || selectedMagazine == null) return 0;
+    // The same plan an NPC agent's reload uses (WeaponReloadService.PlanReload)
+    private ReloadPlan? GetPlan() =>
+        selectedWeapon == null || selectedMagazine == null ? null : WeaponReloadService.PlanReload(selectedWeapon, selectedMagazine);
 
-        int spaceInWeapon = selectedWeapon.Capacity - selectedWeapon.LoadedAmmo;
-        return Math.Min(spaceInWeapon, selectedMagazine.CurrentAmmo);
-    }
+    private int GetRoundsToLoad() => GetPlan()?.Rounds ?? 0;
 
     private int GetAmmoAfterReload()
     {
@@ -440,125 +409,59 @@
         };
     }
 
-    private bool CanReload()
-    {
-        if (Character == null || selectedWeapon == null || selectedMagazine == null) return false;
-        if (GetRoundsToLoad() <= 0) return false;
+    private bool CanReload() =>
+        Character != null && selectedWeapon != null && selectedMagazine != null &&
+        WeaponReloadService.ReloadRefusal(Character, selectedWeapon, selectedMagazine, ActionCost.For(costType)) == null;
 
-        return Character.ActionPoints.CanPay(costType) &&
-               !Character.IsPassedOut;
-    }
+    /// <summary>Loose rounds, more than one, take concentration over several rounds.</summary>
+    private bool RequiresConcentration() => GetPlan()?.NeedsConcentration ?? false;
 
-    /// <summary>
-    /// Checks if this reload requires concentration (takes multiple rounds).
-    /// Loose ammo reloads with more than 1 round require concentration.
-    /// </summary>
-    private bool RequiresConcentration()
-    {
-        if (selectedMagazine == null) return false;
-
-        // Magazine swaps are instant
-        if (!selectedMagazine.IsLooseAmmo) return false;
-
-        // Loose ammo: 1 round is instant, more requires concentration
-        int roundsToLoad = GetRoundsToLoad();
-        return roundsToLoad > 1;
-    }
-
-    /// <summary>
-    /// Gets the number of concentration rounds required.
-    /// Rate: 3 rounds per game round (1 round per second).
-    /// </summary>
-    private int GetConcentrationDuration()
-    {
-        int roundsToLoad = GetRoundsToLoad();
-        return (int)Math.Ceiling(roundsToLoad / 3.0);
-    }
+    /// <summary>Game rounds of concentration: 3 rounds loaded per game round.</summary>
+    private int GetConcentrationDuration() => GetPlan()?.ConcentrationRounds ?? 0;
 
     private async Task ExecuteReload()
     {
         if (!CanReload() || Character == null || selectedWeapon == null || selectedMagazine == null) return;
+        errorMessage = null;
 
-        // Check if character is concentrating - prompt before breaking
+        // Reloading is an action and ends concentration: ask first
         var concentrationEffect = Character.GetConcentrationEffect();
-        if (concentrationEffect != null)
+        if (concentrationEffect != null && ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
         {
-            var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-            if (state != null)
-            {
-                var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                    DialogService,
-                    state,
-                    concentrationEffect.Name);
-                if (!confirmed)
-                    return; // User cancelled - don't execute action
-                // The character may have changed while the dialog was open
-                if (!CanReload()) return;
-
-                // User confirmed - break concentration before proceeding
-                ConcentrationBehavior.BreakConcentration(Character, "Took reload action");
-            }
+            var confirmed = await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentrationEffect.Name);
+            if (!confirmed)
+                return; // User cancelled - don't execute action
+            // The character may have changed while the dialog was open
+            if (!CanReload()) return;
         }
 
-        CombatService.PayAction(Character, ActionCost.For(costType));
-
-        // Calculate reload amounts
-        int roundsToLoad = GetRoundsToLoad();
-
-        // Check if this reload requires concentration
-        if (RequiresConcentration())
+        // The whole reload, as an NPC agent's: pays, and either moves the ammo now (a magazine, or
+        // one loose round; the items are saved) or starts concentration (the ammo moves when it completes)
+        ReloadOutcome outcome;
+        try
         {
-            // Create concentration effect for multi-round reload from loose ammo
-            var behaviorState = ConcentrationBehavior.CreateWeaponReloadState(
-                selectedWeapon.ItemId,
-                selectedMagazine.ItemId,
-                roundsToLoad,
-                isLooseAmmo: true,
-                ammoType: selectedMagazine.AmmoType,
-                weaponName: selectedWeapon.Name);
-
-            // Create concentration effect using the portal
-            var effect = EffectPortal.CreateChild(
-                EffectType.Concentration,
-                $"Reloading {selectedWeapon.Name}",
-                null,  // location - not applicable for concentration
-                (int?)null,  // durationRounds - concentration tracks its own progress
-                behaviorState);
-            effect.Description = $"Loading {roundsToLoad} rounds ({GetConcentrationDuration()} round(s) remaining)";
-            effect.Source = "Combat";
-
-            Character.Effects.AddEffect(effect);
-
-            // Store result for concentration display
-            concentrationReloadPending = true;
-            reloadResult = new ReloadResultData
-            {
-                WeaponName = selectedWeapon.Name,
-                RoundsLoaded = roundsToLoad,
-                NewAmmoCount = selectedWeapon.LoadedAmmo + roundsToLoad,
-                Capacity = selectedWeapon.Capacity,
-                AmmoSourceName = selectedMagazine.Name,
-                AmmoSourceRemaining = selectedMagazine.CurrentAmmo - roundsToLoad
-            };
+            outcome = await ReloadService.ReloadAsync(Character, selectedWeapon, selectedMagazine, ActionCost.For(costType));
         }
-        else
+        catch (InvalidOperationException ex)
         {
-            // Immediate reload (magazine swap or single round from loose ammo)
-            concentrationReloadPending = false;
-            reloadResult = new ReloadResultData
-            {
-                WeaponName = selectedWeapon.Name,
-                RoundsLoaded = roundsToLoad,
-                NewAmmoCount = selectedWeapon.LoadedAmmo + roundsToLoad,
-                Capacity = selectedWeapon.Capacity,
-                AmmoSourceName = selectedMagazine.Name,
-                AmmoSourceRemaining = selectedMagazine.CurrentAmmo - roundsToLoad
-            };
+            errorMessage = ex.Message;
+            return;
         }
 
+        concentrationReloadPending = outcome.Concentrating;
+        reloadMessage = outcome.Message;
+        reloadResult = new ReloadResultData
+        {
+            WeaponName = selectedWeapon.Name,
+            RoundsLoaded = outcome.Rounds,
+            NewAmmoCount = outcome.WeaponAmmo,
+            Capacity = selectedWeapon.Capacity,
+            AmmoSourceName = selectedMagazine.Name,
+            AmmoSourceRemaining = selectedMagazine.CurrentAmmo - outcome.Rounds
+        };
         hasReloaded = true;
 
-        // Save character state
+        // Save character state (the action's cost, and any concentration)
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
@@ -567,55 +470,22 @@
         hasReloaded = false;
         concentrationReloadPending = false;
         reloadResult = null;
+        reloadMessage = null;
         selectedWeapon = null;
         selectedMagazine = null;
     }
 
+    // The reload is already done (or under way): tell the page, which logs it and reloads its items
     private async Task CompleteReload()
     {
-        if (reloadResult == null || selectedWeapon == null || selectedMagazine == null) return;
-
-        var message = $"{Character?.Name} reloads {reloadResult.WeaponName} with {reloadResult.RoundsLoaded} rounds from {reloadResult.AmmoSourceName} ({reloadResult.NewAmmoCount}/{reloadResult.Capacity})";
-
-        var completeData = new ReloadCompleteData
-        {
-            Message = message,
-            WeaponItemId = selectedWeapon.ItemId,
-            AmmoSourceItemId = selectedMagazine.ItemId,
-            RoundsLoaded = reloadResult.RoundsLoaded,
-            NewWeaponAmmoCount = reloadResult.NewAmmoCount,
-            AmmoSourceRemaining = reloadResult.AmmoSourceRemaining,
-            IsLooseAmmo = selectedMagazine.IsLooseAmmo
-        };
-
-        await OnReloadComplete.InvokeAsync(completeData);
+        if (reloadMessage == null) return;
+        await OnReloadComplete.InvokeAsync(new ReloadCompleteData { Message = reloadMessage });
     }
 
-    /// <summary>
-    /// Completes a concentration-based reload. Item updates will happen when
-    /// the concentration effect completes (GM advances time).
-    /// </summary>
-    private async Task CompleteConcentrationReload()
-    {
-        if (reloadResult == null || selectedWeapon == null || selectedMagazine == null) return;
+    private Task CompleteConcentrationReload() => CompleteReload();
 
-        var message = $"{Character?.Name} begins reloading {reloadResult.WeaponName} with {reloadResult.RoundsLoaded} rounds from {reloadResult.AmmoSourceName}";
-
-        // For concentration reloads, we don't update items immediately.
-        // Just log the action start and return to default mode.
-        var completeData = new ReloadCompleteData
-        {
-            Message = message,
-            WeaponItemId = Guid.Empty, // Don't update weapon yet
-            AmmoSourceItemId = Guid.Empty, // Don't update ammo source yet
-            RoundsLoaded = 0, // No immediate change
-            NewWeaponAmmoCount = selectedWeapon.LoadedAmmo, // Current (unchanged)
-            AmmoSourceRemaining = selectedMagazine.CurrentAmmo, // Current (unchanged)
-            IsLooseAmmo = selectedMagazine.IsLooseAmmo
-        };
-
-        await OnReloadComplete.InvokeAsync(completeData);
-    }
+    private string? reloadMessage;
+    private string? errorMessage;
 
     private class ReloadResultData
     {

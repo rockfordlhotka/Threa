@@ -73,7 +73,8 @@ builder.Services
             "has something to decide; read what you need, decide, propose, and wait again. Everything an " +
             "NPC does is a proposal the GM approves or rejects: attack, defend (attacks on NPCs are in " +
             "get_pending_attacks; the NPC's stance picks the defense when you name none), set_stance " +
-            "(parry mode, dodge focus, block with shield), use_skill (skill and attribute checks), and during " +
+            "(parry mode, dodge focus, block with shield), use_skill (skill and attribute checks), rest, " +
+            "reload and unload (get_ammo lists what fits), and during " +
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +

@@ -17,6 +17,7 @@
 @inject ISkillDal SkillDal
 @inject GameMechanics.Items.ItemManagementService ItemService
 @inject GameMechanics.Combat.CombatService CombatService
+@inject GameMechanics.Combat.WeaponReloadService ReloadService
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
@@ -911,116 +912,12 @@
         return rangedWeapons.Any(w => w.LoadedAmmo > 0);
     }
 
+    // Magazines and loose ammo in inventory (the same list an NPC agent's reload picks from)
     private async Task LoadAvailableAmmoSources()
     {
-        availableAmmoSources = new List<AmmoSourceInfo>();
-        if (Character == null) return;
-
-        // Get all items in character's inventory
-        var allItems = await CharacterItemDal.GetCharacterItemsAsync(Character.Id);
-
-        foreach (var item in allItems)
-        {
-            // Skip equipped ranged weapons (they're the targets, not sources)
-            if (item.IsEquipped && rangedWeapons.Any(w => w.ItemId == item.Id))
-                continue;
-
-            // Check for AmmoContainer items (magazines, quivers, etc.) first
-            if (item.Template?.ItemType == ItemType.AmmoContainer)
-            {
-                var containerProps = AmmoContainerProperties.FromJson(item.Template.CustomProperties);
-                if (containerProps != null)
-                {
-                    var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-                    availableAmmoSources.Add(new AmmoSourceInfo
-                    {
-                        ItemId = item.Id,
-                        Name = item.CustomName ?? item.Template.Name ?? "Magazine",
-                        AmmoType = containerState.AmmoType ?? containerProps.AmmoType,
-                        CurrentAmmo = containerState.LoadedAmmo,
-                        Capacity = containerProps.Capacity,
-                        IsLooseAmmo = false,
-                        DamageModifier = 0,
-                        SpecialEffect = null
-                    });
-                }
-                continue;
-            }
-
-            // Check if this is ammunition - try CustomProperties first, then fall back to ItemType
-            var ammoProps = AmmunitionProperties.FromJson(item.Template?.CustomProperties);
-
-            // If no ammo props from CustomProperties but ItemType is Ammunition, 
-            // try to extract basic info for display
-            if (ammoProps == null && item.Template?.ItemType == ItemType.Ammunition)
-            {
-                // Item is marked as ammunition but doesn't have structured AmmunitionProperties
-                // This can happen with older data or imports that didn't set isAmmunition
-                // Try to parse just the ammoType from the JSON
-                ammoProps = TryParseBasicAmmoProperties(item.Template.CustomProperties);
-            }
-
-            if (ammoProps != null)
-            {
-                if (ammoProps.IsContainer)
-                {
-                    // This is a magazine - get its current ammo state
-                    var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-                    availableAmmoSources.Add(new AmmoSourceInfo
-                    {
-                        ItemId = item.Id,
-                        Name = item.CustomName ?? item.Template?.Name ?? "Magazine",
-                        AmmoType = ammoProps.AmmoType ?? "",
-                        CurrentAmmo = containerState.LoadedAmmo,
-                        Capacity = ammoProps.ContainerCapacity,
-                        IsLooseAmmo = false,
-                        DamageModifier = ammoProps.DamageModifier,
-                        SpecialEffect = ammoProps.SpecialEffect
-                    });
-                }
-                else
-                {
-                    // This is loose ammo - use stack size
-                    availableAmmoSources.Add(new AmmoSourceInfo
-                    {
-                        ItemId = item.Id,
-                        Name = item.CustomName ?? item.Template?.Name ?? "Ammo",
-                        AmmoType = ammoProps.AmmoType ?? "",
-                        CurrentAmmo = item.StackSize,
-                        Capacity = 0,
-                        IsLooseAmmo = true,
-                        DamageModifier = ammoProps.DamageModifier,
-                        SpecialEffect = ammoProps.SpecialEffect
-                    });
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Attempts to parse basic ammo properties from JSON even if isAmmunition flag is not set.
-    /// Used as fallback for older data or imports.
-    /// </summary>
-    private AmmunitionProperties? TryParseBasicAmmoProperties(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
-
-        try
-        {
-            // Force parse without the IsAmmunition check
-            var props = System.Text.Json.JsonSerializer.Deserialize<AmmunitionProperties>(json);
-            if (props != null && !string.IsNullOrEmpty(props.AmmoType))
-            {
-                props.IsAmmunition = true; // Mark it as ammunition since we know ItemType says it is
-                return props;
-            }
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
+        availableAmmoSources = Character == null
+            ? new List<AmmoSourceInfo>()
+            : await ReloadService.GetAmmoSourcesAsync(Character.Id, rangedWeapons.Select(w => w.ItemId));
     }
 
     /// <summary>
@@ -1149,173 +1046,27 @@
         await InvokeAsync(StateHasChanged);
     }
 
+    // The reload mode already saved the weapon and the ammo source (WeaponReloadService): log it
+    // and show the new ammo counts
     private async Task OnReloadComplete(ReloadCompleteData data)
     {
         LogActivity(data.Message, ActivityCategory.Combat);
-
-        // Update the weapon's ammo state
-        if (data.WeaponItemId != Guid.Empty)
-        {
-            var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == data.WeaponItemId);
-            if (weapon != null)
-            {
-                weapon.LoadedAmmo = data.NewWeaponAmmoCount;
-                // Track if a magazine is loaded (not loose ammo)
-                weapon.LoadedMagazineId = data.IsLooseAmmo ? null : data.AmmoSourceItemId;
-
-                // Update the weapon item in the database
-                var weaponItem = equippedItems.FirstOrDefault(i => i.Id == data.WeaponItemId);
-                if (weaponItem != null)
-                {
-                    var ammoState = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
-                    ammoState.LoadedAmmo = data.NewWeaponAmmoCount;
-                    // Set LoadedMagazineId when loading from a magazine, clear it when loading loose ammo
-                    ammoState.LoadedMagazineId = data.IsLooseAmmo ? null : data.AmmoSourceItemId;
-                    weaponItem.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weaponItem.CustomProperties, ammoState);
-                    await SaveItemAsync(weaponItem);
-                }
-            }
-        }
-
-        // Update the ammo source
-        if (data.AmmoSourceItemId != Guid.Empty)
-        {
-            var ammoSource = availableAmmoSources.FirstOrDefault(a => a.ItemId == data.AmmoSourceItemId);
-            if (ammoSource != null)
-            {
-                var sourceItem = await CharacterItemDal.GetItemAsync(data.AmmoSourceItemId);
-                if (sourceItem != null)
-                {
-                    if (ammoSource.IsLooseAmmo)
-                    {
-                        // Update stack size for loose ammo
-                        // An empty stack is used up (the item service deletes it)
-                        sourceItem.StackSize = data.AmmoSourceRemaining;
-                        await SaveItemAsync(sourceItem);
-                    }
-                    else
-                    {
-                        // Update container state for magazines
-                        var containerState = AmmoContainerState.FromJson(sourceItem.CustomProperties);
-                        containerState.LoadedAmmo = data.AmmoSourceRemaining;
-                        sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, containerState);
-                        await SaveItemAsync(sourceItem);
-                    }
-                }
-            }
-        }
-
-        combatMode = CombatMode.Default;
-        await InvokeAsync(StateHasChanged);
+        await RefreshAmmoAsync();
     }
 
+    // The unload mode already saved the weapon and the loose rounds (WeaponReloadService)
     private async Task OnUnloadComplete(UnloadCompleteData data)
     {
         LogActivity(data.Message, ActivityCategory.Combat);
+        await RefreshAmmoAsync();
+    }
 
-        // Update the weapon's ammo state (for immediate unloads, not concentration)
-        if (data.WeaponItemId != Guid.Empty && data.RoundsUnloaded > 0)
-        {
-            var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == data.WeaponItemId);
-            if (weapon != null)
-            {
-                weapon.LoadedAmmo = data.RemainingAmmo;
-
-                // Update the weapon item in the database
-                var weaponItem = equippedItems.FirstOrDefault(i => i.Id == data.WeaponItemId);
-                if (weaponItem != null)
-                {
-                    var ammoState = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
-                    ammoState.LoadedAmmo = data.RemainingAmmo;
-                    weaponItem.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weaponItem.CustomProperties, ammoState);
-                    await SaveItemAsync(weaponItem);
-                }
-
-                // For immediate unloads, create loose ammo in inventory
-                // (For concentration unloads, this is handled by TimeAdvancementService)
-                await CreateLooseAmmoFromUnload(data);
-            }
-        }
-
+    private async Task RefreshAmmoAsync()
+    {
+        await LoadEquipmentAndSkills();
+        await LoadAvailableAmmoSources();
         combatMode = CombatMode.Default;
         await InvokeAsync(StateHasChanged);
-    }
-
-    /// <summary>
-    /// Saves an item's new ammo or stack values through the item service, which checks that the
-    /// caller may change this character's items.
-    /// </summary>
-    private async Task SaveItemAsync(CharacterItem item)
-    {
-        if (Character == null) return;
-        var result = await ItemService.UpdateItemAsync(Character.Id, item);
-        if (!result.Success)
-            LogActivity($"Couldn't update {item.Template?.Name ?? "an item"}: {result.ErrorMessage}", ActivityCategory.Combat);
-    }
-
-    private async Task CreateLooseAmmoFromUnload(UnloadCompleteData data)
-    {
-        if (Character == null || data.RoundsUnloaded <= 0 || string.IsNullOrEmpty(data.AmmoType)) return;
-
-        // Get all character's items to find a matching loose ammo stack
-        var allItems = await CharacterItemDal.GetCharacterItemsAsync(Character.Id);
-
-        // Find existing loose ammo of the same type
-        CharacterItem? existingLooseAmmo = null;
-        foreach (var item in allItems)
-        {
-            if (item.ContainerItemId != null) continue;
-            if (item.Template?.ItemType != ItemType.Ammunition) continue;
-
-            var ammoProps = AmmunitionProperties.FromJson(item.Template.CustomProperties);
-            if (ammoProps == null || ammoProps.IsContainer) continue;
-
-            if (string.Equals(ammoProps.AmmoType, data.AmmoType, StringComparison.OrdinalIgnoreCase))
-            {
-                existingLooseAmmo = item;
-                break;
-            }
-        }
-
-        if (existingLooseAmmo != null)
-        {
-            // Add to existing stack
-            existingLooseAmmo.StackSize += data.RoundsUnloaded;
-            await SaveItemAsync(existingLooseAmmo);
-        }
-        else
-        {
-            // Need to create a new loose ammo item - find the template
-            var ammoTemplates = await ItemTemplateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
-            ItemTemplate? matchingTemplate = null;
-
-            foreach (var template in ammoTemplates)
-            {
-                var ammoProps = AmmunitionProperties.FromJson(template.CustomProperties);
-                if (ammoProps == null || ammoProps.IsContainer) continue;
-
-                if (string.Equals(ammoProps.AmmoType, data.AmmoType, StringComparison.OrdinalIgnoreCase))
-                {
-                    matchingTemplate = template;
-                    break;
-                }
-            }
-
-            if (matchingTemplate != null)
-            {
-                var newAmmo = new CharacterItem
-                {
-                    Id = Guid.NewGuid(),
-                    ItemTemplateId = matchingTemplate.Id,
-                    OwnerCharacterId = Character.Id,
-                    StackSize = data.RoundsUnloaded,
-                    CreatedAt = DateTime.UtcNow
-                };
-                var added = await ItemService.AddItemToInventoryAsync(Character, newAmmo);
-                if (!added.Success)
-                    LogActivity($"Couldn't put the unloaded rounds in inventory: {added.ErrorMessage}", ActivityCategory.Combat);
-            }
-        }
     }
 
     private async Task OnMedicalComplete(MedicalCompleteData data)
@@ -1410,14 +1161,18 @@
         if (!CanRest() || Character == null) return;
         var points = Math.Clamp(restPoints, 1, Character.ActionPoints.Available);
 
-        // Resting ends parry mode
-        if (CombatStanceBehavior.IsInParryMode(Character))
+        // Queues the FAT healing, holds the rest of the round's AP and ends parry mode
+        // (ACTION_POINTS.md "Rest Action"), as an NPC agent's rest does
+        try
         {
-            CombatStanceBehavior.EndParryMode(Character);
+            CombatService.Rest(Character, points);
         }
-
-        // Queues the FAT healing and holds the rest of the round's AP (ACTION_POINTS.md "Rest Action")
-        Character.ActionPoints.Rest(points);
+        catch (InvalidOperationException ex)
+        {
+            LogActivity(ex.Message, ActivityCategory.Health);
+            combatMode = CombatMode.Default;
+            return;
+        }
 
         LogActivity($"{Character.Name} rests with {points} AP, recovering some fatigue.", ActivityCategory.Health);
 
@@ -1441,10 +1196,7 @@
         Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat);
 
     private bool CanRest() =>
-        Character != null &&
-        Character.ActionPoints.CanRest &&
-        Character.Fatigue.Value < Character.Fatigue.BaseValue &&
-        !Character.IsPassedOut;
+        Character != null && CombatService.RestRefusal(Character, 1) == null;
 
     private string RestTitle()
     {

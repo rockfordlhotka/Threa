@@ -11,8 +11,8 @@ using ModelContextProtocol.Server;
 namespace Threa.Mcp;
 
 /// <summary>
-/// MCP tools for an NPC agent's actions: attack, defend, and the round's buy-back and
-/// buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, rest, reload and
+/// unload, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// </summary>
@@ -29,6 +29,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
     public const string UseSkill = "use_skill";
+    public const string Rest = "rest";
+    public const string Reload = "reload";
+    public const string Unload = "unload";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -197,6 +200,84 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(),
             targetValue, ParseCost(payWith), NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)),
             cancellationToken));
+    }
+
+    [McpServerTool(Name = Rest, Title = "Rest", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs rests instead of acting this round, as a player's Rest: it rests with " +
+                 "1 AP or more (up to the AP it has), each recovering 1 FAT at the end of the round, and the round's " +
+                 "other AP is held. Only before the NPC has acted or spent AP this round, and only with FAT to recover " +
+                 "(a passed-out or dead NPC can't). Resting ends parry mode." + WaitsForGm)]
+    public async Task<AgentActionResult> RestAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("AP to rest with (1 FAT recovered each).")] int ap = 1,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.RestAsync(tableId, npcId, ap, cancellationToken));
+    }
+
+    [McpServerTool(Name = "get_ammo", Title = "Get an NPC's ammo",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Lists one of your NPCs' ranged weapons with their loaded rounds and capacity, and the ammo the NPC " +
+                 "carries that fits each: magazines and loose rounds, with how many rounds a reload from it loads and " +
+                 "the game rounds of concentration that takes (0: immediate).")]
+    public async Task<WeaponAmmo> GetAmmoAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId)
+    {
+        try
+        {
+            return new(await actions.GetAmmoAsync(TableIdOf(request), npcId));
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    /// <summary>Structured output must be an object, so the list is wrapped.</summary>
+    public sealed record WeaponAmmo(IReadOnlyList<AgentWeaponAmmo> Weapons);
+
+    [McpServerTool(Name = Reload, Title = "Reload", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs reloads a ranged weapon, as a player's Reload: an action (1 AP + 1 FAT, " +
+                 "or 2 AP) that ends any concentration. A magazine (or a single loose round) loads at once; more loose " +
+                 "rounds take concentration, 3 rounds per game round, and load when it completes (another action " +
+                 "breaks it). get_ammo lists the ammo that fits." + WaitsForGm)]
+    public async Task<AgentActionResult> ReloadAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The ranged weapon's name; leave out when the NPC has only one.")] string? weapon = null,
+        [Description("The magazine or loose ammo's name, from get_ammo; leave out for the fullest magazine that fits, " +
+                     "else the largest stack of loose rounds.")] string? ammo = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.ReloadAsync(tableId, npcId,
+            string.IsNullOrWhiteSpace(weapon) ? null : weapon.Trim(),
+            string.IsNullOrWhiteSpace(ammo) ? null : ammo.Trim(),
+            ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = Unload, Title = "Unload", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs unloads rounds from a ranged weapon, as a player's Unload: an action " +
+                 "(1 AP + 1 FAT, or 2 AP) that ends any concentration. One round comes out at once, into the NPC's " +
+                 "loose ammo; more take concentration, 3 rounds per game round." + WaitsForGm)]
+    public async Task<AgentActionResult> UnloadAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The ranged weapon's name; leave out when the NPC has only one.")] string? weapon = null,
+        [Description("Rounds to take out; leave out for all of them.")] int? rounds = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.UnloadAsync(tableId, npcId,
+            string.IsNullOrWhiteSpace(weapon) ? null : weapon.Trim(), rounds, ParseCost(payWith), cancellationToken));
     }
 
     [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,

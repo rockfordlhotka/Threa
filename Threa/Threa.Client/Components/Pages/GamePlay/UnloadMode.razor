@@ -4,10 +4,15 @@
 @using Threa.Dal.Dto
 
 @inject GameMechanics.Combat.CombatService CombatService
+@inject GameMechanics.Combat.WeaponReloadService ReloadService
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
 <div class="unload-mode">
+    @if (errorMessage != null)
+    {
+        <div class="alert alert-danger">@errorMessage</div>
+    }
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="mb-0"><i class="bi bi-box-arrow-up text-warning"></i> Unload Weapon</h4>
         <button class="btn btn-outline-secondary btn-sm" @onclick="OnCancel">
@@ -41,7 +46,7 @@
                                             <div>
                                                 <strong>@weapon.Name</strong>
                                                 <div class="small @(selectedWeapon?.ItemId == weapon.ItemId ? "" : "text-muted")">
-                                                    @weapon.LoadedAmmoType ammo
+                                                    @WeaponReloadService.UnloadedAmmoType(weapon) ammo
                                                 </div>
                                             </div>
                                             <div class="text-end">
@@ -121,7 +126,7 @@
                                     </tr>
                                     <tr>
                                         <td>Ammo Type:</td>
-                                        <td class="fw-bold">@selectedWeapon.LoadedAmmoType</td>
+                                        <td class="fw-bold">@WeaponReloadService.UnloadedAmmoType(selectedWeapon)</td>
                                     </tr>
                                     <tr>
                                         <td colspan="2"><hr class="my-1" /></td>
@@ -366,111 +371,58 @@
         };
     }
 
-    private bool CanUnload()
-    {
-        if (Character == null || selectedWeapon == null) return false;
-        if (GetRoundsToUnload() <= 0) return false;
+    private bool CanUnload() =>
+        Character != null && selectedWeapon != null &&
+        WeaponReloadService.UnloadRefusal(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType)) == null;
 
-        return Character.ActionPoints.CanPay(costType) &&
-               !Character.IsPassedOut;
-    }
+    // The same plan an NPC agent's unload uses (WeaponReloadService.PlanUnload): more than one
+    // round takes concentration, 3 rounds per game round
+    private bool RequiresConcentration() =>
+        selectedWeapon != null && WeaponReloadService.PlanUnload(selectedWeapon, GetRoundsToUnload()).NeedsConcentration;
 
-    /// <summary>
-    /// Checks if this unload requires concentration (takes multiple rounds).
-    /// Unloads with more than 1 round require concentration.
-    /// </summary>
-    private bool RequiresConcentration()
-    {
-        return GetRoundsToUnload() > 1;
-    }
-
-    /// <summary>
-    /// Gets the number of concentration rounds required.
-    /// Rate: 3 rounds per game round (1 round per second).
-    /// </summary>
-    private int GetConcentrationDuration()
-    {
-        int rounds = GetRoundsToUnload();
-        return (int)Math.Ceiling(rounds / 3.0);
-    }
+    private int GetConcentrationDuration() =>
+        selectedWeapon == null ? 0 : WeaponReloadService.PlanUnload(selectedWeapon, GetRoundsToUnload()).ConcentrationRounds;
 
     private async Task ExecuteUnload()
     {
         if (!CanUnload() || Character == null || selectedWeapon == null) return;
+        errorMessage = null;
 
-        // Check if character is concentrating - prompt before breaking
+        // Unloading is an action and ends concentration: ask first
         var concentrationEffect = Character.GetConcentrationEffect();
-        if (concentrationEffect != null)
+        if (concentrationEffect != null && ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
         {
-            var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-            if (state != null)
-            {
-                var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                    DialogService,
-                    state,
-                    concentrationEffect.Name);
-                if (!confirmed)
-                    return; // User cancelled - don't execute action
-                // The character may have changed while the dialog was open
-                if (!CanUnload()) return;
-
-                // User confirmed - break concentration before proceeding
-                ConcentrationBehavior.BreakConcentration(Character, "Took unload action");
-            }
+            var confirmed = await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentrationEffect.Name);
+            if (!confirmed)
+                return; // User cancelled - don't execute action
+            // The character may have changed while the dialog was open
+            if (!CanUnload()) return;
         }
 
-        CombatService.PayAction(Character, ActionCost.For(costType));
-
-        // Calculate unload amounts
-        int rounds = GetRoundsToUnload();
-
-        // Check if this unload requires concentration
-        if (RequiresConcentration())
+        // The whole unload, as an NPC agent's: pays, and either takes the round out now (saved, and
+        // back into loose ammo) or starts concentration (the rounds move when it completes)
+        ReloadOutcome outcome;
+        try
         {
-            // Create concentration effect for multi-round unload
-            var behaviorState = ConcentrationBehavior.CreateWeaponUnloadState(
-                selectedWeapon.ItemId,
-                Character.Id,
-                rounds,
-                selectedWeapon.Name,
-                ammoType: selectedWeapon.LoadedAmmoType);
-
-            // Create concentration effect using the portal
-            var effect = EffectPortal.CreateChild(
-                EffectType.Concentration,
-                $"Unloading {selectedWeapon.Name}",
-                null,  // location - not applicable for concentration
-                (int?)null,  // durationRounds - concentration tracks its own progress
-                behaviorState);
-            effect.Description = $"Unloading {rounds} rounds ({GetConcentrationDuration()} round(s) remaining)";
-            effect.Source = "Combat";
-
-            Character.Effects.AddEffect(effect);
-
-            // Store result for concentration display
-            concentrationUnloadPending = true;
-            unloadResult = new UnloadResultData
-            {
-                WeaponName = selectedWeapon.Name,
-                RoundsUnloaded = rounds,
-                RemainingAmmo = selectedWeapon.LoadedAmmo - rounds
-            };
+            outcome = await ReloadService.UnloadAsync(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType));
         }
-        else
+        catch (InvalidOperationException ex)
         {
-            // Immediate unload (single round)
-            concentrationUnloadPending = false;
-            unloadResult = new UnloadResultData
-            {
-                WeaponName = selectedWeapon.Name,
-                RoundsUnloaded = rounds,
-                RemainingAmmo = selectedWeapon.LoadedAmmo - rounds
-            };
+            errorMessage = ex.Message;
+            return;
         }
 
+        concentrationUnloadPending = outcome.Concentrating;
+        unloadMessage = outcome.Message;
+        unloadResult = new UnloadResultData
+        {
+            WeaponName = selectedWeapon.Name,
+            RoundsUnloaded = outcome.Rounds,
+            RemainingAmmo = outcome.WeaponAmmo
+        };
         hasUnloaded = true;
 
-        // Save character state
+        // Save character state (the action's cost, and any concentration)
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
@@ -479,52 +431,23 @@
         hasUnloaded = false;
         concentrationUnloadPending = false;
         unloadResult = null;
+        unloadMessage = null;
         selectedWeapon = null;
         unloadAll = true;
         roundsToUnload = 1;
     }
 
+    // The unload is already done (or under way): tell the page, which logs it and reloads its items
     private async Task CompleteUnload()
     {
-        if (unloadResult == null || selectedWeapon == null) return;
-
-        var message = $"{Character?.Name} unloads {unloadResult.RoundsUnloaded} rounds from {unloadResult.WeaponName}";
-
-        var completeData = new UnloadCompleteData
-        {
-            Message = message,
-            WeaponItemId = selectedWeapon.ItemId,
-            RoundsUnloaded = unloadResult.RoundsUnloaded,
-            RemainingAmmo = unloadResult.RemainingAmmo,
-            AmmoType = selectedWeapon.LoadedAmmoType
-        };
-
-        await OnUnloadComplete.InvokeAsync(completeData);
+        if (unloadMessage == null) return;
+        await OnUnloadComplete.InvokeAsync(new UnloadCompleteData { Message = unloadMessage });
     }
 
-    /// <summary>
-    /// Completes a concentration-based unload. Item updates will happen when
-    /// the concentration effect completes (GM advances time).
-    /// </summary>
-    private async Task CompleteConcentrationUnload()
-    {
-        if (unloadResult == null || selectedWeapon == null) return;
+    private Task CompleteConcentrationUnload() => CompleteUnload();
 
-        var message = $"{Character?.Name} begins unloading {unloadResult.RoundsUnloaded} rounds from {unloadResult.WeaponName}";
-
-        // For concentration unloads, we don't update items immediately.
-        // Just log the action start and return to default mode.
-        var completeData = new UnloadCompleteData
-        {
-            Message = message,
-            WeaponItemId = Guid.Empty, // Don't update weapon yet
-            RoundsUnloaded = 0, // No immediate change
-            RemainingAmmo = selectedWeapon.LoadedAmmo, // Current (unchanged)
-            AmmoType = selectedWeapon.LoadedAmmoType
-        };
-
-        await OnUnloadComplete.InvokeAsync(completeData);
-    }
+    private string? unloadMessage;
+    private string? errorMessage;
 
     private class UnloadResultData
     {

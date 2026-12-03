@@ -123,7 +123,8 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
-  `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), and the read tool `get_proposals`. Results are `AgentActionResult`:
+  `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
+  `unload` (stage 4c), and the read tools `get_proposals` and `get_ammo`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -166,6 +167,22 @@ like a character"):
   second start while it runs); a success with post-use concentration starts that.
 - A proposal of kind `SkillCheck`, re-planned on approval. The result carries `Check` (AS, roll,
   total, TV, SV, success, concentration started) and the roll is logged at the table.
+
+### 4c. Rest, reload and unload (done)
+
+- **`rest`** proposes resting with `ap` AP instead of acting, as the Play page's Rest. Both go
+  through `CombatService.Rest` (checked by `RestRefusal`): not dead or passed out (0 FAT may
+  rest), FAT to recover, nothing spent and no action this round (`ActionPoints.CanRest`). Each AP
+  rested recovers 1 FAT at the end of the round; resting ends parry mode. Kind `Rest`.
+- **`get_ammo`** lists the NPC's ranged weapons (loaded, capacity, ammo type) and the ammo it
+  carries that fits each, with the rounds a reload from it loads and its concentration rounds.
+- **`reload`** (weapon, optional `ammo`: else the fullest magazine that fits, else the largest
+  loose stack) and **`unload`** (weapon, optional `rounds`: else all) run `WeaponReloadService`,
+  as the Play page's Reload and Unload modes do: an action that ends concentration. A magazine
+  swap or a single loose round is immediate (the weapon and the source are saved through
+  `ItemManagementService`, in the same transaction as the NPC's save); more loose rounds take
+  concentration (3 rounds per game round) and the time system moves them when it completes.
+  Kinds `Reload` and `Unload`, re-planned on approval with fresh state.
 
 ### 5. Waiting for the NPCs' turn (done)
 

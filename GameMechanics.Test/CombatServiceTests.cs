@@ -99,6 +99,64 @@ public class CombatServiceTests : TestBase
 
     #endregion
 
+    #region Rest
+
+    // New characters roll their attributes, so FAT's base value is 7 to 23: 5 always has FAT to recover
+    private const int TiredFat = 5;
+
+    [TestMethod]
+    public void Rest_InParryMode_QueuesFatRecoveryHoldsTheRoundAndEndsParryMode()
+    {
+        var (service, c) = Setup();
+        c.Fatigue.Value = TiredFat;
+        GameMechanics.Effects.Behaviors.CombatStanceBehavior.EnterParryMode(c,
+            Services!.GetRequiredService<IChildDataPortal<EffectRecord>>(), "Swords");
+
+        service.Rest(c, 2);
+
+        Assert.AreEqual(2, c.Fatigue.PendingHealing);
+        Assert.AreEqual(0, c.ActionPoints.Available);
+        Assert.AreEqual(4, c.ActionPoints.Locked);
+        Assert.IsFalse(GameMechanics.Effects.Behaviors.CombatStanceBehavior.IsInParryMode(c));
+    }
+
+    [TestMethod]
+    [DataRow("passedOut", 1, "passed out", DisplayName = "Passed out")]
+    [DataRow("dead", 1, "dead", DisplayName = "Dead")]
+    [DataRow("fullFat", 1, "already at maximum", DisplayName = "FAT already full")]
+    [DataRow("acted", 1, "already acted", DisplayName = "Already acted this round")]
+    [DataRow("", 0, "Rest with 1 to 6 AP", DisplayName = "No AP")]
+    [DataRow("", 7, "Rest with 1 to 6 AP", DisplayName = "More AP than it has")]
+    public void RestRefusal_CannotRest_SaysWhy(string condition, int ap, string reason)
+    {
+        var (service, c) = Setup();
+        c.Fatigue.Value = TiredFat;
+        switch (condition)
+        {
+            case "passedOut": c.IsPassedOut = true; break;
+            case "dead": c.DiedAtGameTime = 1; break;
+            case "fullFat": c.Fatigue.Value = c.Fatigue.BaseValue; break;
+            case "acted": c.ActionPoints.PayAction(ActionCost.For(ActionCostType.OneAPOneFat)); break;
+        }
+
+        var refusal = CombatService.RestRefusal(c, ap);
+
+        Assert.IsNotNull(refusal);
+        StringAssert.Contains(refusal, reason);
+        Assert.ThrowsExactly<InvalidOperationException>(() => service.Rest(c, ap));
+    }
+
+    [TestMethod]
+    public void RestRefusal_ZeroFat_MayRest()
+    {
+        var (_, c) = Setup();
+        c.Fatigue.Value = 0;
+
+        Assert.IsNull(CombatService.RestRefusal(c, 1), "Resting recovers FAT, so a character at 0 FAT may rest");
+    }
+
+    #endregion
+
     #region Defender equipment
 
     [TestMethod]

@@ -371,6 +371,293 @@ public class NpcAgentActionTests : TestBase
     }
 
     #endregion
+
+    #region Rest, reload and unload
+
+    // New characters roll their attributes, so FAT's base value is 7 to 23: at 5 the Brigand has FAT to recover
+    private async Task TireBrigandAsync(Scenario s)
+    {
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.Fatigue.Value = 5;
+        _ = await brigand.SaveAsync();
+    }
+
+    [TestMethod]
+    public async Task Rest_GmApproves_QueuesFatRecoveryAndHoldsTheRound()
+    {
+        var s = await SetupAsync();
+        await TireBrigandAsync(s);
+
+        var rest = s.Actions.RestAsync(s.TableId, s.Brigand, 2);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Rest, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand rests with 2 AP");
+        s.Queue.Approve(proposal.Id);
+        var result = await rest;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(2, brigand.Fatigue.PendingHealing, "1 FAT per AP rested, at the end of the round");
+        Assert.AreEqual(0, brigand.ActionPoints.Available, "The round's other AP is held");
+        Assert.AreEqual(4, brigand.ActionPoints.Locked);
+        Assert.AreEqual(5, brigand.Fatigue.Value, "Nothing is paid");
+    }
+
+    [TestMethod]
+    public async Task Rest_AlreadyActed_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        await TireBrigandAsync(s);
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.ActionPoints.PayAction(ActionCost.For(ActionCostType.OneAPOneFat));
+        brigand = await brigand.SaveAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.RestAsync(s.TableId, s.Brigand, 1));
+
+        StringAssert.Contains(ex.Message, "already acted");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    /// <summary>
+    /// Gives the Brigand an equipped 9mm pistol (magazine-fed, 15 rounds, <paramref name="loaded"/>
+    /// loaded) or revolver (loose rounds, 6), a 15-round magazine with <paramref name="magazineRounds"/>
+    /// and a stack of <paramref name="looseRounds"/> loose 9mm rounds (none when 0).
+    /// <paramref name="pistolTakesLoose"/>: the pistol takes loose rounds as well as magazines.
+    /// </summary>
+    private async Task<(Guid Weapon, Guid Magazine, Guid? Loose)> ArmBrigandAsync(Scenario s, bool revolver, int loaded,
+        int magazineRounds, int looseRounds, bool pistolTakesLoose = false)
+    {
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var gun = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = revolver ? "Revolver" : "Pistol", ItemType = ItemType.Weapon, WeaponType = WeaponType.Pistol,
+            EquipmentSlot = EquipmentSlot.OffHand, RelatedSkill = "Pistols", DamageClass = 2, DamageType = "Piercing",
+            IsActive = true,
+            CustomProperties = revolver
+                ? "{\"isRangedWeapon\":true,\"ammoType\":\"9mm\",\"capacity\":6,\"reloadType\":\"SingleRound\",\"acceptsLooseAmmo\":true}"
+                : "{\"isRangedWeapon\":true,\"ammoType\":\"9mm\",\"capacity\":15,\"reloadType\":\"Magazine\"" +
+                  (pistolTakesLoose ? ",\"acceptsLooseAmmo\":true}" : "}")
+        });
+        var magTemplate = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "9mm magazine", ItemType = ItemType.AmmoContainer, IsActive = true,
+            CustomProperties = "{\"ammoType\":\"9mm\",\"capacity\":15}"
+        });
+        var roundsTemplate = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "9mm rounds", ItemType = ItemType.Ammunition, IsStackable = true, MaxStackSize = 100, IsActive = true,
+            CustomProperties = "{\"isAmmunition\":true,\"ammoType\":\"9mm\"}"
+        });
+
+        var weapon = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = gun.Id, OwnerCharacterId = s.Brigand, StackSize = 1,
+            CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null,
+                new WeaponAmmoState { LoadedAmmo = loaded, LoadedAmmoType = "9mm" })
+        });
+        await itemDal.EquipItemAsync(weapon.Id, [EquipmentSlot.OffHand]);
+        var magazine = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = magTemplate.Id, OwnerCharacterId = s.Brigand, StackSize = 1,
+            CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null,
+                new AmmoContainerState { LoadedAmmo = magazineRounds, AmmoType = "9mm" })
+        });
+        Guid? loose = null;
+        if (looseRounds > 0)
+            loose = (await itemDal.AddItemAsync(new CharacterItem
+            {
+                Id = Guid.NewGuid(), ItemTemplateId = roundsTemplate.Id, OwnerCharacterId = s.Brigand, StackSize = looseRounds
+            })).Id;
+        return (weapon.Id, magazine.Id, loose);
+    }
+
+    [TestMethod]
+    public async Task GetAmmo_PistolAndMagazine_ListsWhatFits()
+    {
+        var s = await SetupAsync();
+        await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 20);
+
+        var ammo = await s.Actions.GetAmmoAsync(s.TableId, s.Brigand);
+
+        var pistol = ammo.Single();
+        Assert.AreEqual("Pistol", pistol.Weapon);
+        Assert.AreEqual(3, pistol.Loaded);
+        Assert.AreEqual(15, pistol.Capacity);
+        var fit = pistol.Fits.Single(); // loose rounds don't fit a magazine-fed pistol
+        Assert.IsTrue(fit.IsMagazine);
+        Assert.AreEqual(12, fit.ReloadLoads);
+        Assert.AreEqual(0, fit.ConcentrationRounds);
+    }
+
+    [TestMethod]
+    public async Task Reload_Magazine_LoadsAtOnceAndCharges()
+    {
+        var s = await SetupAsync();
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Reload, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "reloads Pistol with 12 round(s) from 9mm magazine");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var weaponState = WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties);
+        Assert.AreEqual(15, weaponState.LoadedAmmo);
+        Assert.AreEqual(magazine, weaponState.LoadedMagazineId);
+        Assert.AreEqual(3, AmmoContainerState.FromJson((await itemDal.GetItemAsync(magazine))!.CustomProperties).LoadedAmmo);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "A reload is an action: 1 AP + 1 FAT");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Reload_NoAmmoNamed_PrefersAMagazineOverMoreLooseRounds()
+    {
+        var s = await SetupAsync();
+        await ArmBrigandAsync(s, revolver: false, loaded: 0, magazineRounds: 10, looseRounds: 30, pistolTakesLoose: true);
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Reject(proposal.Id);
+        await reload;
+
+        StringAssert.Contains(proposal.Summary, "with 10 round(s) from 9mm magazine", "A magazine swap is immediate");
+    }
+
+    [TestMethod]
+    public async Task Reload_LooseRounds_StartsConcentrationWithoutMovingAmmo()
+    {
+        var s = await SetupAsync();
+        var (weapon, _, loose) = await ArmBrigandAsync(s, revolver: true, loaded: 1, magazineRounds: 0, looseRounds: 20);
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, "revolver", "9mm rounds", ActionCostType.TwoAP);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "5 round(s)");
+        StringAssert.Contains(proposal.Summary, "2 round(s) of concentration");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        var concentration = brigand.GetConcentrationEffect();
+        Assert.IsNotNull(concentration);
+        Assert.AreEqual("Reloading Revolver", concentration.Name);
+        Assert.AreEqual(4, brigand.ActionPoints.Available, "2 AP");
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(1, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
+            "The rounds move when the concentration completes");
+        Assert.AreEqual(20, (await itemDal.GetItemAsync(loose!.Value))!.StackSize);
+    }
+
+    [TestMethod]
+    [DataRow(15, 15, "already full", DisplayName = "Weapon full")]
+    [DataRow(3, 0, "no ammo that fits", DisplayName = "Empty magazine")]
+    public async Task Reload_CannotReload_RefusedBeforeTheGmSeesIt(int loaded, int magazineRounds, string reason)
+    {
+        var s = await SetupAsync();
+        await ArmBrigandAsync(s, revolver: false, loaded, magazineRounds, looseRounds: 0);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Reload_UnknownWeapon_ListsTheRangedWeapons()
+    {
+        var s = await SetupAsync();
+        await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.ReloadAsync(s.TableId, s.Brigand, "Arming sword", null, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "no ranged weapon \"Arming sword\": Pistol");
+    }
+
+    [TestMethod]
+    public async Task Reload_MagazineEmptiedBeforeApproval_FailedAndNotCharged()
+    {
+        var s = await SetupAsync();
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+
+        // Meanwhile the magazine is emptied
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var mag = (await itemDal.GetItemAsync(magazine))!;
+        mag.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(mag.CustomProperties,
+            new AmmoContainerState { LoadedAmmo = 0, AmmoType = "9mm" });
+        await itemDal.UpdateItemAsync(mag);
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Failed", result.Outcome, result.Message);
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+        Assert.AreEqual(3, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+    }
+
+    [TestMethod]
+    public async Task Unload_OneRound_TakesItOutIntoLooseAmmo()
+    {
+        var s = await SetupAsync();
+        var (weapon, _, loose) = await ArmBrigandAsync(s, revolver: true, loaded: 4, magazineRounds: 0, looseRounds: 10);
+
+        var unload = s.Actions.UnloadAsync(s.TableId, s.Brigand, null, 1, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Unload, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await unload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(3, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+        Assert.AreEqual(11, (await itemDal.GetItemAsync(loose!.Value))!.StackSize);
+        Assert.AreEqual(5, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task Unload_WeaponWithoutLoadedAmmoType_ReturnsTheRoundAsTheTypeItTakes()
+    {
+        var s = await SetupAsync();
+        var (weapon, _, loose) = await ArmBrigandAsync(s, revolver: true, loaded: 4, magazineRounds: 0, looseRounds: 10);
+        // Older data: the weapon's loaded rounds have no recorded type
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stored = await itemDal.GetItemAsync(weapon);
+        stored.CustomProperties = "{\"loadedAmmo\":4}";
+        await itemDal.UpdateItemAsync(stored);
+
+        var unload = s.Actions.UnloadAsync(s.TableId, s.Brigand, null, 1, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await unload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(11, (await itemDal.GetItemAsync(loose!.Value)).StackSize, "The round goes back into the 9mm stack");
+    }
+
+    [TestMethod]
+    public async Task Unload_AllRounds_StartsConcentration()
+    {
+        var s = await SetupAsync();
+        await ArmBrigandAsync(s, revolver: true, loaded: 4, magazineRounds: 0, looseRounds: 0);
+
+        var unload = s.Actions.UnloadAsync(s.TableId, s.Brigand, "Revolver", null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "unloads 4 round(s) from Revolver");
+        s.Queue.Approve(proposal.Id);
+        var result = await unload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual("Unloading Revolver", (await FetchAsync(s.Brigand)).GetConcentrationEffect()?.Name);
+    }
+
+    #endregion
+
     #region Stance
 
     [TestMethod]
