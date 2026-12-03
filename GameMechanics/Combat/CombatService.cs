@@ -244,6 +244,64 @@ public class CombatService
         CombatStanceBehavior.EnterParryMode(character, _effectPortal, weaponSkillName);
     }
 
+    /// <summary>
+    /// Why the character can't take up <paramref name="stance"/> now, or null if they can:
+    /// already in it; parry mode needs a melee weapon in hand and its cost
+    /// (<paramref name="parryModeCost"/>, an action); Block with Shield needs a shield.
+    /// </summary>
+    public static string? StanceRefusal(CharacterEdit character, CombatStance stance, DefenseOptions options, ActionCost parryModeCost)
+    {
+        if (CombatStanceBehavior.GetStance(character) == stance)
+            return $"{character.Name} is already in {Describe(stance)}.";
+        switch (stance)
+        {
+            case CombatStance.ParryMode when !options.HasParryWeapon:
+                return $"{character.Name} needs a melee weapon in hand to enter parry mode.";
+            case CombatStance.ParryMode when character.CannotActReason is { } cannotAct:
+                return $"{cannotAct}: {character.Name} can't enter parry mode.";
+            case CombatStance.ParryMode when !character.ActionPoints.CanPay(parryModeCost):
+                return $"{character.Name} doesn't have the AP and FAT to enter parry mode ({parryModeCost.AP} AP + {parryModeCost.FAT} FAT).";
+            case CombatStance.BlockWithShield when !options.HasShield:
+                return $"{character.Name} needs a shield to block with.";
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Changes the character's stance: Normal, Dodge Focus and Block with Shield are free; parry
+    /// mode is an action paid with <paramref name="parryModeCost"/>, parrying with the melee
+    /// weapon in hand (<paramref name="options"/>). Any change ends the stance before. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="StanceRefusal"/> refuses it.
+    /// </summary>
+    public void SetStance(CharacterEdit character, CombatStance stance, DefenseOptions options, ActionCost parryModeCost)
+    {
+        if (StanceRefusal(character, stance, options, parryModeCost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        switch (stance)
+        {
+            case CombatStance.Normal:
+                CombatStanceBehavior.ClearStance(character);
+                break;
+            case CombatStance.ParryMode:
+                CombatStanceBehavior.ClearStance(character);
+                EnterParryMode(character, options.ParrySkillName ?? "", parryModeCost);
+                break;
+            default:
+                CombatStanceBehavior.EnterFreeStance(character, _effectPortal, stance);
+                break;
+        }
+    }
+
+    /// <summary>A stance as players read it: "Normal stance", "parry mode", "Dodge Focus", "Block with Shield".</summary>
+    public static string Describe(CombatStance stance) => stance switch
+    {
+        CombatStance.ParryMode => "parry mode",
+        CombatStance.DodgeFocus => CombatStanceBehavior.DodgeFocusName,
+        CombatStance.BlockWithShield => CombatStanceBehavior.BlockWithShieldName,
+        _ => "Normal stance"
+    };
+
     // Refuses what the character can't pay: FAT can't be overdrawn (spending the last of it
     // floors at 0 with the FAT-0 penalty), so a refund of an overdrawn cost would give back
     // FAT that was never taken. Taking an action other than a parry ends parry mode

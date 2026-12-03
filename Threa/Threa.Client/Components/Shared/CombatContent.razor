@@ -591,6 +591,8 @@
     // Equipment state
     // A melee weapon in hand to parry with
     private bool hasParryWeapon;
+    // How the character can defend now (parry weapon, shield, stance)
+    private DefenseOptions defenseOptions = DefenseOptions.None;
     private bool hasShieldEquipped;
     private bool hasRangedWeaponEquipped;
     private int weaponSkillAS;
@@ -753,6 +755,7 @@
         var defense = DefenseOptions.For(Character,
             equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
             skillDefinitions);
+        defenseOptions = defense;
         hasParryWeapon = defense.HasParryWeapon;
         weaponSkillAS = defense.ParryAS;
         weaponSkillName = defense.ParrySkillName ?? "";
@@ -1525,73 +1528,36 @@
         };
     }
 
-    private async Task SetStanceNormal()
+    private Task SetStanceNormal() => SetStanceAsync(GameMechanics.Combat.CombatStance.Normal);
+
+    private Task SetStanceDodgeFocus() => SetStanceAsync(GameMechanics.Combat.CombatStance.DodgeFocus);
+
+    private Task SetStanceBlockWithShield() => SetStanceAsync(GameMechanics.Combat.CombatStance.BlockWithShield);
+
+    private Task ActivateParryModeFromChip() => SetStanceAsync(GameMechanics.Combat.CombatStance.ParryMode);
+
+    // Changes stance through CombatService (as an NPC agent's set_stance does): the free stances
+    // cost nothing; parry mode is an action (1 AP + 1 FAT, or 2 AP if no FAT) with the melee
+    // weapon in hand
+    private async Task SetStanceAsync(GameMechanics.Combat.CombatStance stance)
     {
-        if (Character == null) return;
-        CombatStanceBehavior.ClearStance(Character);
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-        StateHasChanged();
-    }
-
-    private async Task SetStanceDodgeFocus()
-    {
-        if (Character == null) return;
-        CombatStanceBehavior.ClearStance(Character);
-
-        var effect = EffectPortal.CreateChild(
-            EffectType.CombatStance,
-            CombatStanceBehavior.DodgeFocusName,
-            null, null,
-            CombatStanceBehavior.CreateDodgeFocusState());
-        effect.Description = CombatStanceBehavior.GetDodgeFocusDescription();
-        effect.Source = "Combat";
-        Character.Effects.AddEffect(effect);
-
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-        StateHasChanged();
-    }
-
-    private async Task SetStanceBlockWithShield()
-    {
-        if (Character == null || !hasShieldEquipped) return;
-        CombatStanceBehavior.ClearStance(Character);
-
-        var effect = EffectPortal.CreateChild(
-            EffectType.CombatStance,
-            CombatStanceBehavior.BlockWithShieldName,
-            null, null,
-            CombatStanceBehavior.CreateBlockWithShieldState());
-        effect.Description = CombatStanceBehavior.GetBlockWithShieldDescription();
-        effect.Source = "Combat";
-        Character.Effects.AddEffect(effect);
-
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-        StateHasChanged();
-    }
-
-    private async Task ActivateParryModeFromChip()
-    {
-        if (Character == null) return;
-        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        if (Character == null || CombatStanceBehavior.GetStance(Character) == stance) return;
+        // Equipment may have changed since the tab loaded: use what's in hand now
         await LoadEquipmentAndSkills();
-        if (!hasParryWeapon) return;
-        if (!CanPerformActiveDefenseForStance()) return;
 
-        // Entering parry mode is an action: 1 AP + 1 FAT (or 2 AP if no FAT)
-        var cost = GameMechanics.Combat.ActionCost.For(Character.Fatigue.Value >= 1
+        var parryModeCost = GameMechanics.Combat.ActionCost.For(Character.Fatigue.Value >= 1
             ? ActionCostType.OneAPOneFat
             : ActionCostType.TwoAP);
-        if (!Character.ActionPoints.CanPay(cost)) return;
-        CombatService.EnterParryMode(Character, weaponSkillName, cost);
+        if (GameMechanics.Combat.CombatService.StanceRefusal(Character, stance, defenseOptions, parryModeCost) is { } refusal)
+        {
+            LogActivity(refusal, ActivityCategory.Combat);
+            return;
+        }
+        CombatService.SetStance(Character, stance, defenseOptions, parryModeCost);
+        if (stance == GameMechanics.Combat.CombatStance.ParryMode)
+            LogActivity($"{Character.Name} enters Parry Mode with {weaponSkillName}.", ActivityCategory.Combat);
 
-        LogActivity($"{Character.Name} enters Parry Mode with {weaponSkillName}.", ActivityCategory.Combat);
-
-        // Prefer saving via OnCharacterChanged so the parent can update its reference.
-        // The fallback direct save is for standalone usage without a parent save callback.
-        if (OnCharacterChanged.HasDelegate)
-            await OnCharacterChanged.InvokeAsync();
-        else Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         StateHasChanged();
     }
 

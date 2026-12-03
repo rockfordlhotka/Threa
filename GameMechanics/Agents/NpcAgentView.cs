@@ -96,7 +96,7 @@ public sealed record AgentItem(string Name, string Slot, string ItemType, string
 
 public sealed record AgentEffect(string Name, string Type, string? Description, string? Location);
 
-/// <summary>An NPC's full sheet.</summary>
+/// <summary>An NPC's full sheet. <c>Stance</c>: Normal, ParryMode, DodgeFocus or BlockWithShield (set_stance).</summary>
 public sealed record AgentNpcDetail(
     AgentNpcSummary Summary,
     int DamageClass,
@@ -104,7 +104,8 @@ public sealed record AgentNpcDetail(
     IReadOnlyList<AgentAttribute> Attributes,
     IReadOnlyList<AgentSkill> Skills,
     IReadOnlyList<AgentItem> Equipped,
-    IReadOnlyList<AgentEffect> ActiveEffects);
+    IReadOnlyList<AgentEffect> ActiveEffects,
+    string Stance);
 
 /// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense.</summary>
 public sealed record AgentPendingAttack(
@@ -221,7 +222,8 @@ public class NpcAgentView
             npc.Effects
                 .Where(e => e.IsActive)
                 .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location)))
-                .ToList());
+                .ToList(),
+            Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString());
     }
 
     /// <summary>

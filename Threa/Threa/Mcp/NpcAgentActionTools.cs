@@ -27,6 +27,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Defend = "defend";
     public const string BuyBackTime = "buy_back_time";
     public const string ActInNextPhase = "act_in_next_phase";
+    public const string SetStance = "set_stance";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -88,7 +89,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  WaitsForGm + " Once approved the defense is locked in (an active defense costs 1 AP + 1 FAT, or 2 AP, " +
                  "plus boosts); when the attacker has confirmed, the exchange resolves, the hit is applied to the NPC " +
                  "and the result comes back. An approved defense goes ahead even if you stop waiting. If you leave out " +
-                 "the defense you may be asked; otherwise it's Passive (free).")]
+                 "the defense, the NPC's stance picks it when it can (parry mode: Parry, DodgeFocus: Dodge, " +
+                 "BlockWithShield: ShieldBlock); otherwise you may be asked, or it's Passive (free).")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
@@ -107,6 +109,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         return await RunAsync(async () =>
         {
             var defenseType = ParseEnum<DefenseType>(defense, nameof(defense));
+            // As on a player's defense panel: the NPC's stance picks the defense when it can
+            defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId);
             if (defenseType is null)
             {
                 var available = await actions.GetDefensesAsync(tableId, interactionId);
@@ -131,6 +135,30 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 Cover = ParseEnum<CoverType>(cover, nameof(cover)) ?? CoverType.None
             };
             return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = SetStance, Title = "Set stance", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes a combat stance for one of your NPCs, as a player picks one on the Play page. ParryMode is " +
+                 "an action (1 AP + 1 FAT, or 2 AP) and needs a melee weapon in hand: after it, the NPC's parries " +
+                 "against melee attacks are free (a boost is still paid) until it takes any other action (an " +
+                 "attack, a dodge, a shield block...). DodgeFocus and BlockWithShield (needs a shield) are free and " +
+                 "make that defense the default; Normal drops the stance. The stance sets the defense `defend` " +
+                 "uses when you don't name one." + WaitsForGm)]
+    public async Task<AgentActionResult> SetStanceAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Normal, ParryMode, DodgeFocus or BlockWithShield.")] string stance,
+        [Description(PayWithDescription + " (ParryMode only)")] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            var chosen = ParseEnum<CombatStance>(stance, nameof(stance))
+                ?? throw new McpException("stance must be Normal, ParryMode, DodgeFocus or BlockWithShield.");
+            return actions.SetStanceAsync(tableId, npcId, chosen, ParseCost(payWith), cancellationToken);
         });
     }
 

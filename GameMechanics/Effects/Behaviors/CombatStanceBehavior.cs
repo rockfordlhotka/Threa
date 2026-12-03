@@ -246,6 +246,37 @@ public class CombatStanceBehavior : IEffectBehavior
     }
 
     /// <summary>
+    /// The character's stance (Normal when there's no stance effect).
+    /// </summary>
+    public static Combat.CombatStance GetStance(CharacterEdit character) => GetActiveStanceName(character) switch
+    {
+        ParryModeName => Combat.CombatStance.ParryMode,
+        DodgeFocusName => Combat.CombatStance.DodgeFocus,
+        BlockWithShieldName => Combat.CombatStance.BlockWithShield,
+        _ => Combat.CombatStance.Normal
+    };
+
+    /// <summary>
+    /// Takes up Dodge Focus or Block with Shield (replacing any other stance). Both are free;
+    /// parry mode is entered through <see cref="Combat.CombatService.EnterParryMode"/>.
+    /// </summary>
+    public static EffectRecord EnterFreeStance(CharacterEdit character, Csla.IChildDataPortal<EffectRecord> effectPortal, Combat.CombatStance stance)
+    {
+        var (name, state, description) = stance switch
+        {
+            Combat.CombatStance.DodgeFocus => (DodgeFocusName, CreateDodgeFocusState(), GetDodgeFocusDescription()),
+            Combat.CombatStance.BlockWithShield => (BlockWithShieldName, CreateBlockWithShieldState(), GetBlockWithShieldDescription()),
+            _ => throw new ArgumentException($"{stance} isn't a free stance.", nameof(stance))
+        };
+        ClearStance(character);
+        var effect = effectPortal.CreateChild(EffectType.CombatStance, name, null, null, state);
+        effect.Description = description;
+        effect.Source = "Combat";
+        character.Effects.AddEffect(effect);
+        return effect;
+    }
+
+    /// <summary>
     /// Removes any active CombatStance effect (switches to Normal stance).
     /// </summary>
     public static void ClearStance(CharacterEdit character)

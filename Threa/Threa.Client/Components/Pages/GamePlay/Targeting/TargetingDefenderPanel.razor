@@ -242,10 +242,10 @@
             defenseCostType = InitialData.DefenseCostType;
         }
 
-        // Default to Parry when in parry mode (overrides InitialData default of Passive).
-        // Only applies when no explicit non-passive choice has been made.
-        if (Options.IsInParryMode && Options.CanParry && defenseType == DefenseType.Passive && !IsRangedAttack)
-            defenseType = DefenseType.Parry;
+        // The stance picks the defense (parry mode: Parry, Dodge Focus: Dodge, Block with Shield:
+        // ShieldBlock) when it's available and no other choice has been made
+        if (defenseType == DefenseType.Passive && Options.PreferredDefense(ActionType) is { } preferred)
+            defenseType = preferred;
     }
 
     // A parry in parry mode costs nothing itself; only its boost is paid

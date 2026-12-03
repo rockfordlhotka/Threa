@@ -16,8 +16,8 @@ they can't edit a proposal, only approve or reject it.
 
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
-- **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `buy_back_time`
-  and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+- **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`,
+  `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
 - **Costs:** an attack or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
@@ -36,13 +36,14 @@ they can't edit a proposal, only approve or reject it.
 | Tool | Use it to |
 |------|-----------|
 | `get_table_state` | The table: combat, round, game time, every NPC (FAT/VIT, AP, wounds, effects, disposition), the player characters in brief, attacks waiting on NPCs, and in combat the round timeline (stage, current/next phase, who acts when). |
-| `get_npc` | One NPC's full sheet: attributes, skills with AS, equipped items, active effects. |
+| `get_npc` | One NPC's full sheet: attributes, skills with AS, equipped items, active effects, combat stance. |
 | `observe_character` | What your NPCs can see of a player character: appearance, visible wounds, worn and held gear. Never their sheet. |
 | `get_pending_attacks` | Attacks on your NPCs that haven't resolved, with interaction ids for `defend`. |
 | `get_proposals` | Your proposals still waiting for the GM. |
 | `wait_for_npc_turn` | **Waits until an NPC has something to decide**, and says what. The heart of the loop below. |
 | `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. |
-| `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. |
+| `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. Leave the defense out and the NPC's stance picks it. |
+| `set_stance` | Propose an NPC's combat stance: `ParryMode` (an action, 1 AP + 1 FAT or 2 AP; then its parries against melee are free until it takes any other action), `DodgeFocus` or `BlockWithShield` (free; that defense becomes the default), or `Normal`. |
 | `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
 
@@ -79,6 +80,9 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
   Don't spend an NPC's last AP buying back time if it then can't defend.
 - **Target what the NPC can see and reach.** Use `observe_character` for the gear and wounds
   that are visible; never assume knowledge of a player's sheet.
+- **Parry mode pays off for an NPC that expects several melee attacks and won't act itself.**
+  Entering it costs an action; then each parry is free (a boost is still paid). Any other action
+  (an attack, a dodge, a shield block) ends it. An NPC that will attack this round gains little.
 - **One exchange at a time per NPC.** An NPC that's already attacking can't start another attack
   until that one resolves.
 - **A rejection is information.** Don't re-propose the same thing; adjust, or let the NPC hold.
@@ -95,6 +99,12 @@ wait_for_npc_turn({ "cursor": "<from the last result>" })
 **A player attacks an NPC**
 ```json
 defend({ "interactionId": "<InteractionId from the need>", "defense": "Dodge" })
+```
+
+**An NPC with a sword holds the line** (then its parries are free and `defend` picks Parry)
+```json
+set_stance({ "npcId": 12, "stance": "ParryMode" })
+defend({ "interactionId": "<InteractionId from the need>" })
 ```
 
 **Buy-back call: one NPC acts early, the other doesn't**
