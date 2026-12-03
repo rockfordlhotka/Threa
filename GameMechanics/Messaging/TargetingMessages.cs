@@ -177,7 +177,8 @@ public class TargetingAttackerData
     public int CurrentLoadedAmmo { get; init; }
 
     /// <summary>
-    /// The parry mode (its weapon skill) that paying for this attack ended, or null. Set by
+    /// The parry mode (its weapon skill, possibly "") that paying for this attack ended, or null
+    /// when the attacker wasn't in parry mode. Set by
     /// <see cref="CombatService.PayAttackCost"/>, so a refund (the attack cancelled) puts the
     /// attacker back in parry mode.
     /// </summary>
@@ -489,8 +490,8 @@ public class TargetingDefenderData
     public bool IsInParryMode { get; init; }
 
     /// <summary>
-    /// The parry mode (its weapon skill) that paying for this defense (a dodge or shield block)
-    /// ended, or null. Set by <see cref="CombatService.PayDefenseCost"/>, so a refund puts the
+    /// The parry mode (its weapon skill, possibly "") that paying for this defense (a dodge or
+    /// shield block) ended, or null when the defender wasn't in parry mode. Set by <see cref="CombatService.PayDefenseCost"/>, so a refund puts the
     /// defender back in parry mode.
     /// </summary>
     public string? ParryModeSkillName { get; set; }

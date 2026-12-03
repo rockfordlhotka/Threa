@@ -232,8 +232,16 @@ public class NpcAgentActions
         }
 
         if (done?.State != TargetingState.Resolved || done.Resolution is null)
+        {
+            // Called off by the target or the GM: give the cost back (and the parry mode it ended)
+            await ChangeNpcAsync(npc.Id, n =>
+            {
+                _combat.RefundAttackCost(n, plan.Attack);
+                return Task.FromResult(true);
+            });
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"The attack on {plan.Target.CharacterName} was cancelled before it resolved.", proposal.Id);
+                $"The attack on {plan.Target.CharacterName} was cancelled before it resolved; its cost was refunded.", proposal.Id);
+        }
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
         await ChangeNpcAsync(npc.Id, async attacker =>

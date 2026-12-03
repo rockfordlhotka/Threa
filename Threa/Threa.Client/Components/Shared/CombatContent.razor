@@ -830,8 +830,10 @@
         combatMode = isRangedSkill ? CombatMode.RangedAttack : CombatMode.Attack;
     }
 
-    private void StartDefend()
+    private async Task StartDefend()
     {
+        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        await LoadEquipmentAndSkills();
         combatMode = CombatMode.Defend;
     }
 
@@ -1569,7 +1571,10 @@
 
     private async Task ActivateParryModeFromChip()
     {
-        if (Character == null || !hasParryWeapon) return;
+        if (Character == null) return;
+        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        await LoadEquipmentAndSkills();
+        if (!hasParryWeapon) return;
         if (!CanPerformActiveDefenseForStance()) return;
 
         // Entering parry mode is an action: 1 AP + 1 FAT (or 2 AP if no FAT)

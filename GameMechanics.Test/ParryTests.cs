@@ -48,7 +48,7 @@ public class ParryTests : TestBase
     #region Entering parry mode
 
     [TestMethod]
-    public void EnterParryMode_PaysAsAnActionAndEntersTheMode()
+    public void EnterParryMode_CanPay_PaysAsAnActionAndEntersTheMode()
     {
         var (service, c) = Setup();
 
@@ -167,6 +167,50 @@ public class ParryTests : TestBase
     #endregion
 
     #region Paid parry and free parry
+
+    /// <summary>
+    /// A weapon that names no skill enters parry mode with "" for its skill: a refund still
+    /// restores it.
+    /// </summary>
+    [TestMethod]
+    public void RefundAttackCost_ParryModeWithNoSkillName_GivesItBack()
+    {
+        var (service, c) = Setup();
+        service.EnterParryMode(c, "", OneAPOneFat);
+        var attack = new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack };
+
+        service.PayAttackCost(c, attack);
+        Assert.AreEqual("", attack.ParryModeSkillName);
+        service.RefundAttackCost(c, attack);
+
+        Assert.IsTrue(CombatStanceBehavior.IsInParryMode(c));
+    }
+
+    /// <summary>
+    /// A free parry chosen while in parry mode, from a copy older than the defender's (parry mode
+    /// has ended since): refused, not given away free.
+    /// </summary>
+    [TestMethod]
+    public void PayDefenseCost_FreeParryButNoLongerInParryMode_Refused()
+    {
+        var (service, c) = Setup();
+        var defense = Defense(DefenseType.Parry, inParryMode: true);
+
+        StringAssert.Contains(CombatService.DefenseRefusal(c, defense), "no longer in parry mode");
+        Assert.IsFalse(service.CanPayDefenseCost(c, defense));
+        Assert.ThrowsExactly<InvalidOperationException>(() => service.PayDefenseCost(c, defense));
+        Assert.AreEqual(6, c.ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public void DefenseRefusal_CanPay_Null()
+    {
+        var (_, c) = Setup();
+
+        Assert.IsNull(CombatService.DefenseRefusal(c, Defense(DefenseType.Dodge, inParryMode: false)));
+        Assert.IsNull(CombatService.DefenseRefusal(c, Defense(DefenseType.Passive, inParryMode: false)));
+    }
+
 
     [TestMethod]
     public void PayDefenseCost_ParryOutsideParryMode_IsAnAction()

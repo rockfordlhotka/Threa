@@ -1239,8 +1239,12 @@ private async Task LoadTableCharactersAsync()
         // Ignore if not our table or disposed
         if (_disposed || table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(() =>
+        _ = InvokeAsync(async () =>
         {
+            // Called off before it resolved: give back what we paid for our side
+            if (TargetingManager.GetInteraction(e.InteractionId) is { } cancelled)
+                await RefundLockedInAsync(cancelled);
+
             // Close modal if we have this interaction open
             if (currentTargetingInteraction != null && e.InteractionId == currentTargetingInteraction.InteractionId)
             {
@@ -1322,12 +1326,15 @@ private async Task LoadTableCharactersAsync()
             if (character != null)
             {
                 CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
+                paidHere.Add(currentTargetingInteraction.InteractionId);
                 await SaveCharacterAsync();
             }
             await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
         }
         else
         {
+            // Editing a locked-in attack gives back what locking it in charged
+            await RefundLockedInAsync(currentTargetingInteraction);
             await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
         }
     }
@@ -1339,15 +1346,16 @@ private async Task LoadTableCharactersAsync()
         {
             // Deduct defense costs for active defense when defender locks in
             if (character != null &&
-                !CombatService.CanPayDefenseCost(character, currentTargetingInteraction.DefenderData))
+                CombatService.DefenseRefusal(character, currentTargetingInteraction.DefenderData) is { } refusal)
             {
-                errorMessage = "Not enough AP or FAT left for this defense.";
+                errorMessage = refusal;
                 await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
                 return;
             }
             if (character != null &&
                 CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
             {
+                paidHere.Add(currentTargetingInteraction.InteractionId);
                 await SaveCharacterAsync();
             }
             // Current armor, shield and skills for damage resolution
@@ -1357,28 +1365,34 @@ private async Task LoadTableCharactersAsync()
         }
         else
         {
+            // Editing a locked-in defense gives back what locking it in charged
+            await RefundLockedInAsync(currentTargetingInteraction);
             await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
         }
     }
+
+    // Exchanges this page paid its side of, so it refunds each exactly once: when the lock-in
+    // is edited, or the exchange is called off (here or by the other side) before it resolves
+    private readonly HashSet<Guid> paidHere = [];
+
+    // Gives back what locking in our side of an exchange charged, and the parry mode it ended
+    private async Task RefundLockedInAsync(TargetingInteraction interaction)
+    {
+        if (character == null || !paidHere.Remove(interaction.InteractionId)) return;
+        if (interaction.AttackerId == character.Id)
+            CombatService.RefundAttackCost(character, interaction.AttackerData);
+        else if (interaction.DefenderData != null)
+            CombatService.RefundDefenseCost(character, interaction.DefenderData);
+        await SaveCharacterAsync();
+    }
+
 
     private async Task CancelTargeting()
     {
         if (currentTargetingInteraction == null) return;
 
-        // Refund AP/FAT if attacker already confirmed (costs were charged on confirm)
-        if (isTargetingAttacker && currentTargetingInteraction.AttackerConfirmed && character != null)
-        {
-            CombatService.RefundAttackCost(character, currentTargetingInteraction.AttackerData);
-            await SaveCharacterAsync();
-        }
-
-        // Refund AP/FAT if defender already confirmed an active defense (costs were charged on confirm)
-        if (!isTargetingAttacker && currentTargetingInteraction.DefenderConfirmed &&
-            currentTargetingInteraction.DefenderData != null && character != null &&
-            CombatService.RefundDefenseCost(character, currentTargetingInteraction.DefenderData))
-        {
-            await SaveCharacterAsync();
-        }
+        // Refund what locking in our side charged (and the parry mode it ended)
+        await RefundLockedInAsync(currentTargetingInteraction);
 
         await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
         showTargetingModal = false;

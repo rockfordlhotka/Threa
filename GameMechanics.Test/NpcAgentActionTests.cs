@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Agents;
 using GameMechanics.Combat;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
 using GameMechanics.Time;
@@ -216,6 +217,34 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual(10, brigand.Fatigue.Value);
     }
 
+    /// <summary>
+    /// The target (or the GM) calls the NPC's attack off after it was paid: the cost comes back,
+    /// and so does the parry mode paying for it ended.
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_CancelledByTheTarget_RefundedAndParryModeKept()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.ActionPoints.Available = 7;
+        brigand.Fatigue.Value = 11;
+        s.Combat.EnterParryMode(brigand, "Swords", ActionCost.For(ActionCostType.OneAPOneFat));
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+        await s.Targeting.CancelAsync(interaction.InteractionId, "The Guard ran off");
+
+        var result = await attack;
+        Assert.AreEqual("Cancelled", result.Outcome, result.Message);
+        brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Refunded: only the parry mode's own cost stays paid");
+        Assert.AreEqual(10, brigand.Fatigue.Value);
+        Assert.IsTrue(CombatStanceBehavior.IsInParryMode(brigand), "A cancelled attack doesn't end parry mode");
+    }
     [TestMethod]
     public async Task Attack_UnknownWeapon_RefusedWithTheWeaponList()
     {

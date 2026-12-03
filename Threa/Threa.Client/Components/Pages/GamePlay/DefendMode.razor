@@ -27,7 +27,7 @@
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
                                 <strong><i class="bi bi-shield-check"></i> Parry Mode Active</strong>
-                                <div class="small">Using @parrySkillName (AS @GetParryAS()). Parries are FREE (a boost is still paid).</div>
+                                <div class="small">Using @WeaponSkillName (AS @GetParryAS()). Parries are FREE (a boost is still paid).</div>
                             </div>
                             <button class="btn btn-outline-danger btn-sm" @onclick="EndParryModeClicked">
                                 End Parry Mode
@@ -114,7 +114,7 @@
                                     <label class="form-check-label" for="defParry">
                                         <strong>Parry (FREE)</strong>
                                         <small class="text-success d-block">
-                                            TV = @parrySkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
+                                            TV = @WeaponSkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
                                         </small>
                                     </label>
                                 </div>
@@ -187,7 +187,7 @@
                     </div>
                 }
 
-                @if (RequiresCost() || IsFreeParry)
+                @if ((RequiresCost() || IsFreeParry) && defenseType != DefenseTypeOption.EnterParry)
                 {
                     <div class="card mb-3">
                         <div class="card-header">
@@ -685,7 +685,6 @@
 
     // Parry mode state
     private bool isInParryMode;
-    private string parrySkillName = "";
 
     // Equipped armor state
     private List<EquippedArmorInfo> equippedArmor = new();
@@ -696,10 +695,6 @@
         if (Character != null)
         {
             isInParryMode = CombatStanceBehavior.IsInParryMode(Character);
-            if (isInParryMode)
-            {
-                parrySkillName = CombatStanceBehavior.GetParrySkillName(Character);
-            }
 
             // Pre-select defense type based on active stance (only on initial load, not after rolling)
             if (!hasRolled)
@@ -809,7 +804,14 @@
         return "bg-danger";
     }
 
-    private void SetDefenseType(DefenseTypeOption type) => defenseType = type;
+    private void SetDefenseType(DefenseTypeOption type)
+    {
+        defenseType = type;
+        // A boost belongs to the defense it was chosen for
+        boostValue = 0;
+        boostAPCost = 0;
+        boostFATCost = 0;
+    }
 
     private void OnCostTypeChanged(ActionCostType type)
     {
@@ -862,13 +864,12 @@
         _ => 0
     };
 
-    // The parry weapon skill's current AS (level 0 when not learned): parry mode's skill, or the
-    // equipped weapon's for a parry outside parry mode
+    // The current AS (level 0 when not learned) of the melee weapon in hand's skill, as a
+    // targeted parry uses (DefenseOptions); WeaponSkillAS is that skill's AS from the page
     private int GetParryAS()
     {
         if (Character == null) return 0;
-        var skillName = isInParryMode && !string.IsNullOrEmpty(parrySkillName) ? parrySkillName : WeaponSkillName;
-        return SkillLookup.Resolve(Character, skillName, SkillDefinitions)?.AbilityScore ?? WeaponSkillAS;
+        return SkillLookup.Resolve(Character, WeaponSkillName, SkillDefinitions)?.AbilityScore ?? WeaponSkillAS;
     }
 
     private GameMechanics.Combat.ActionCost GetBoostCost() => new(boostAPCost, boostFATCost);
@@ -963,14 +964,13 @@
     {
         if (!CanAct() || Character == null) return;
 
-        // An action: pays (with any boost) and puts the character in parry mode
-        CombatService.EnterParryMode(Character, WeaponSkillName, GetCost());
+        // An action (no boost: entering the mode has no roll to boost) that puts the character in parry mode
+        CombatService.EnterParryMode(Character, WeaponSkillName, ActionCost.For(costType));
 
         // Save and update state
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 
         isInParryMode = true;
-        parrySkillName = WeaponSkillName;
         defenseType = DefenseTypeOption.Parry;
 
         var message = $"{Character.Name} enters Parry Mode with {WeaponSkillName}.";

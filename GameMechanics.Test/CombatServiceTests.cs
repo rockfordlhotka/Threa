@@ -81,6 +81,9 @@ public class CombatServiceTests : TestBase
     public void PayDefenseCost_DefenseType_ChargesOnlyActiveDefense(DefenseType type, bool inParryMode, bool expectCharged)
     {
         var (service, c) = Setup();
+        if (inParryMode)
+            GameMechanics.Effects.Behaviors.CombatStanceBehavior.EnterParryMode(c,
+                Services!.GetRequiredService<IChildDataPortal<EffectRecord>>(), "Swords");
 
         bool charged = service.PayDefenseCost(c, new TargetingDefenderData
         {

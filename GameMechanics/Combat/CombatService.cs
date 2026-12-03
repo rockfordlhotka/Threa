@@ -144,11 +144,25 @@ public class CombatService
         attacker.ActionPoints.CanPay(GetAttackCost(data));
 
     /// <summary>
-    /// Whether the defender has the AP and FAT for the defense (a passive defense is free).
-    /// Check before <see cref="PayDefenseCost"/>.
+    /// Whether the defender can make the defense as it stands (<see cref="DefenseRefusal"/> is
+    /// null). Check before <see cref="PayDefenseCost"/>.
     /// </summary>
     public bool CanPayDefenseCost(CharacterEdit defender, TargetingDefenderData data) =>
-        GetDefenseCost(data) is not { } cost || defender.ActionPoints.CanPay(cost);
+        DefenseRefusal(defender, data) is null;
+
+    /// <summary>
+    /// Why the defender can't make the defense now, or null if they can: a free parry chosen
+    /// while in parry mode when they no longer are (the defense was built from an older copy;
+    /// choose again), or not enough AP or FAT for its cost (a passive defense is free).
+    /// </summary>
+    public static string? DefenseRefusal(CharacterEdit defender, TargetingDefenderData data)
+    {
+        if (data.DefenseType == DefenseType.Parry && data.IsInParryMode && !CombatStanceBehavior.IsInParryMode(defender))
+            return $"{defender.Name} is no longer in parry mode: choose the defense again.";
+        if (GetDefenseCost(data) is { } cost && !defender.ActionPoints.CanPay(cost))
+            return "Not enough AP or FAT left for this defense.";
+        return null;
+    }
 
     /// <summary>
     /// Charges the attacker when they lock in their attack, which ends parry mode. Throws
@@ -179,6 +193,8 @@ public class CombatService
     /// </summary>
     public bool PayDefenseCost(CharacterEdit defender, TargetingDefenderData data)
     {
+        if (DefenseRefusal(defender, data) is { } refusal)
+            throw new InvalidOperationException(refusal);
         var cost = GetDefenseCost(data);
         if (cost is null) return false;
         if (IsActiveDefense(data))
@@ -262,7 +278,8 @@ public class CombatService
     // unless the character has taken up another stance since
     private void RestoreParryMode(CharacterEdit character, string? parryModeSkillName)
     {
-        if (string.IsNullOrEmpty(parryModeSkillName) || CombatStanceBehavior.GetActiveStanceName(character) != null)
+        // null: not in parry mode when paid ("" is parry mode with a weapon that names no skill)
+        if (parryModeSkillName is null || CombatStanceBehavior.GetActiveStanceName(character) != null)
             return;
         CombatStanceBehavior.EnterParryMode(character, _effectPortal, parryModeSkillName);
     }
