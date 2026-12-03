@@ -253,14 +253,18 @@
                     <span class="fw-bold text-danger">Dead</span>
                     <span>since @TimeFormat.FormatFull(Character.DiedAtGameTime!.Value): can't act or defend, and nothing recovers.</span>
                 </p>
-                @if (Character.Effects.Any())
-                {
-                    <p class="small text-warning mb-2">
-                        <i class="bi bi-exclamation-triangle me-1"></i>Their wounds and effects stay on revival: heal them, or they may die again.
-                    </p>
-                }
                 <input class="form-control form-control-sm mb-2" placeholder="How? (e.g. healing spell, medical pod)"
                        @bind="reviveHow" disabled="@isProcessing" />
+                <div class="form-check small mb-2">
+                    <input class="form-check-input" type="checkbox" id="reviveClear" @bind="reviveClearEffects" disabled="@isProcessing" />
+                    <label class="form-check-label" for="reviveClear">Also heal wounds and damaging effects (poison, disease, damage over time)</label>
+                </div>
+                @if (!reviveClearEffects && Character.Effects.Any())
+                {
+                    <p class="small text-warning mb-2">
+                        <i class="bi bi-exclamation-triangle me-1"></i>Otherwise their wounds and effects stay: they may die again.
+                    </p>
+                }
                 <button class="btn btn-outline-success btn-sm w-100" @onclick="ReviveAsync" disabled="@(isProcessing || TableId == Guid.Empty)">
                     <i class="bi bi-heart-pulse me-1"></i>Revive (VIT 1)
                 </button>
@@ -675,6 +679,7 @@
     public Threa.Services.ICharacterOwner? Owner { get; set; }
 
     private string? reviveHow;
+    private bool reviveClearEffects;
 
     private Task TogglePassedOut()
     {
@@ -689,8 +694,10 @@
         if (Character == null || TableId == Guid.Empty) return;
         var how = string.IsNullOrWhiteSpace(reviveHow) ? null : reviveHow.Trim();
         var message = how == null ? $"{Character.Name} is revived" : $"{Character.Name} is revived ({how})";
-        await RunCharacterCommandAsync(() => reviverPortal.ExecuteAsync(TableId, CharacterId, how), message);
+        bool clear = reviveClearEffects;
+        await RunCharacterCommandAsync(() => reviverPortal.ExecuteAsync(TableId, CharacterId, how, clear), message);
         reviveHow = null;
+        reviveClearEffects = false;
     }
 
     // Runs a command on the stored character through the owner (which reloads its copy), then

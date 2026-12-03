@@ -452,7 +452,7 @@ public class AuthorizationTests : TestBase
         _ = await dead.SaveAsync();
         SignIn(Gm, Roles.GameMaster);
 
-        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "healing potion");
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "healing potion", false);
 
         var revived = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
         Assert.IsFalse(revived.IsDead);
@@ -463,19 +463,86 @@ public class AuthorizationTests : TestBase
         StringAssert.Contains(revived.Events.Last().Description, "healing potion");
     }
 
+    private async Task KillWithEffectsAsync(int characterId)
+    {
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await dal.GetCharacterAsync(characterId);
+        dto.VitValue = 0;
+        dto.DiedAtGameTime = 1000;
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Wound, Name = "Serious wound" });
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Poison, Name = "Venom" });
+        dto.Effects.Add(new CharacterEffect { Id = Guid.NewGuid(), CharacterId = characterId, EffectType = EffectType.Buff, Name = "Blessed" });
+        await dal.SaveCharacterAsync(dto);
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_ReviveClearingEffects_WoundsAndPoisonGoBuffsStay()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, "resurrection", true);
+
+        var revived = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.AliceCharacter);
+        CollectionAssert.AreEqual(new[] { "Blessed" }, revived.Effects.Select(e => e.Name).ToList());
+        StringAssert.Contains(revived.Events.Last().Description, "healed");
+    }
+
+    [TestMethod]
+    public async Task TableGameMaster_ReviveKeepingEffects_EffectsStay()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        SignIn(Gm, Roles.GameMaster);
+
+        await Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false);
+
+        var revived = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(w.AliceCharacter);
+        Assert.AreEqual(3, revived.Effects.Count);
+    }
+
+    [TestMethod]
+    public async Task LocalRevive_OwnerAwayFromTables_RevivedAndRecorded()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.BobCharacter);
+        SignIn(Bob, Roles.Player);
+
+        await Portal<LocalCharacterReviver>().ExecuteAsync(w.BobCharacter, true);
+
+        var revived = await Portal<CharacterEdit>().FetchAsync(w.BobCharacter);
+        Assert.IsFalse(revived.IsDead);
+        Assert.AreEqual(CharacterReviver.RevivedVitality, revived.Vitality.Value);
+        StringAssert.Contains(revived.Events.Last().Description, "local play");
+    }
+
+    [TestMethod]
+    public async Task LocalRevive_AtATableOrSomeoneElses_Refused()
+    {
+        var w = await SetupAsync();
+        await KillWithEffectsAsync(w.AliceCharacter);
+        await KillWithEffectsAsync(w.BobCharacter);
+
+        SignIn(Alice, Roles.Player);
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<LocalCharacterReviver>().ExecuteAsync(w.AliceCharacter, false));
+        StringAssert.Contains(ex.BusinessExceptionMessage, "the GM revives them");
+        await Denied(() => Portal<LocalCharacterReviver>().ExecuteAsync(w.BobCharacter, false));
+    }
+
     [TestMethod]
     public async Task Revive_NotDeadOrNotTheTablesGameMaster_Refused()
     {
         var w = await SetupAsync();
 
         SignIn(Gm, Roles.GameMaster);
-        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
         StringAssert.Contains(ex.BusinessExceptionMessage, "isn't dead");
 
         SignIn(Alice, Roles.Player);
-        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
         SignIn(Gm + 1, Roles.GameMaster);
-        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null));
+        await Denied(() => Portal<CharacterReviver>().ExecuteAsync(w.TableId, w.AliceCharacter, null, false));
     }
 
     [TestMethod]

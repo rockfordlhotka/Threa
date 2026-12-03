@@ -7,6 +7,7 @@
 @using Threa.Client.Components.Shared
 
 @inject IGameTimeFormatService TimeFormat
+@inject Csla.IDataPortal<GameMechanics.GamePlay.LocalCharacterReviver> LocalReviverPortal
 
 <div class="row">
     <!-- Left Column: Portrait and Quick Status -->
@@ -43,6 +44,23 @@
                 {
                     <div class="alert alert-dark mb-2 py-1">
                         <i class="bi bi-x-octagon"></i> <strong>Dead</strong>
+                        @if (Table == null)
+                        {
+                            @* Local play: no GM, so the owner revives *@
+                            <div class="mt-2">
+                                <div class="form-check small mb-1">
+                                    <input class="form-check-input" type="checkbox" id="localReviveClear" @bind="localReviveClearEffects" disabled="@isReviving" />
+                                    <label class="form-check-label" for="localReviveClear">Also heal wounds and damaging effects</label>
+                                </div>
+                                <button class="btn btn-sm btn-outline-success" @onclick="ReviveLocallyAsync" disabled="@isReviving">
+                                    <i class="bi bi-heart-pulse me-1"></i>Revive (VIT 1)
+                                </button>
+                                @if (reviveError != null)
+                                {
+                                    <div class="small text-danger mt-1">@reviveError</div>
+                                }
+                            </div>
+                        }
                     </div>
                 }
                 else if (Character?.IsPassedOut == true)
@@ -554,6 +572,44 @@
     /// </summary>
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }
+
+    /// <summary>The page that owns the character (Play).</summary>
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private bool localReviveClearEffects;
+    private bool isReviving;
+    private string? reviveError;
+
+    // Local play (no table): the owner brings the character back; recorded in the chronicle
+    private async Task ReviveLocallyAsync()
+    {
+        if (Character == null) return;
+        int id = Character.Id;
+        bool clear = localReviveClearEffects;
+        isReviving = true;
+        reviveError = null;
+        try
+        {
+            Func<Task> change = () => LocalReviverPortal.ExecuteAsync(id, clear);
+            if (Owner != null)
+                await Owner.ChangeAndReloadAsync(change);
+            else
+            {
+                await change();
+                await OnCharacterChanged.InvokeAsync();
+            }
+            localReviveClearEffects = false;
+        }
+        catch (Exception ex)
+        {
+            reviveError = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            isReviving = false;
+        }
+    }
 
     private HashSet<Guid> expandedEffects = new();
 

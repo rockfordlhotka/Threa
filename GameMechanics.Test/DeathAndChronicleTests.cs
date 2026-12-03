@@ -209,6 +209,21 @@ public class DeathAndChronicleTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(EffectType.Wound, null, true, DisplayName = "Wound")]
+    [DataRow(EffectType.Poison, null, true, DisplayName = "Poison")]
+    [DataRow(EffectType.Disease, null, true, DisplayName = "Disease")]
+    [DataRow(EffectType.Debuff, "{\"VitDamagePerTick\":2}", true, DisplayName = "Damage over time")]
+    [DataRow(EffectType.Debuff, "{\"fatDamagePerTick\":0}", false, DisplayName = "No damage per tick")]
+    [DataRow(EffectType.Buff, null, false, DisplayName = "Buff")]
+    [DataRow(EffectType.Debuff, "not json", false, DisplayName = "Unreadable state")]
+    public void IsDamaging_EffectKinds_MatchesTheRule(EffectType type, string? state, bool expected)
+    {
+        var effect = new CharacterEffect { EffectType = type, CustomProperties = state };
+
+        Assert.AreEqual(expected, GamePlay.Revival.IsDamaging(effect));
+    }
+
+    [TestMethod]
     public void RecordFirstPlayed_SecondJoin_RecordedOnce()
     {
         var dto = new Character();
