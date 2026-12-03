@@ -23,17 +23,30 @@ public readonly record struct ReloadPlan(int Rounds, bool NeedsConcentration, in
 /// <param name="Message">The activity-log line.</param>
 /// <param name="Concentrating">It takes concentration: the ammo moves when that completes.</param>
 /// <param name="Rounds">Rounds loaded or unloaded (or being loaded or unloaded).</param>
-/// <param name="WeaponAmmo">The weapon's loaded rounds now (or once the concentration completes).</param>
+/// <param name="WeaponAmmo">The weapon's loaded rounds once the ammo has moved.</param>
 /// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
-public sealed record ReloadOutcome(string Message, bool Concentrating, int Rounds, int WeaponAmmo, string? ConcentrationNote);
+/// <param name="SourceAmmo">A reload: the rounds left in the source once the ammo has moved.</param>
+/// <param name="Move">An immediate reload's or unload's rounds, for
+/// <see cref="WeaponReloadService.MoveAmmoAsync"/> once the action is saved; null when it takes
+/// concentration.</param>
+public sealed record ReloadOutcome(string Message, bool Concentrating, int Rounds, int WeaponAmmo, string? ConcentrationNote,
+    int SourceAmmo = 0, AmmoMove? Move = null);
+
+/// <summary>
+/// Rounds to move once an immediate reload or unload is paid for: from <paramref name="Source"/>
+/// into <paramref name="Weapon"/> (a reload), or out of the weapon into loose ammo of
+/// <paramref name="UnloadedAmmoType"/> (an unload, no source).
+/// </summary>
+public sealed record AmmoMove(RangedWeaponInfo Weapon, int Rounds, AmmoSourceInfo? Source, string? UnloadedAmmoType);
 
 /// <summary>
 /// Reloading and unloading ranged weapons, for the Play page's Reload and Unload and an NPC
 /// agent's reload and unload: the ammo a character carries, which of it fits a weapon, and the
 /// action itself (it ends concentration and is paid like any action). A magazine swap or a single
-/// round is immediate and the items change at once (through <see cref="ItemManagementService"/>,
-/// which checks the caller may change the character); more loose rounds take concentration, and
-/// the time system moves the ammo when it completes (<c>TimeAdvancementService</c>).
+/// round is immediate: once the payment is saved, <see cref="MoveAmmoAsync"/> moves the rounds
+/// (through <see cref="ItemManagementService"/>, which checks the caller may change the
+/// character). More loose rounds take concentration, and the time system moves the ammo when it
+/// completes (<c>TimeAdvancementService</c>).
 /// </summary>
 public class WeaponReloadService
 {
@@ -200,25 +213,23 @@ public class WeaponReloadService
 
     /// <summary>
     /// Reloads <paramref name="weapon"/> from <paramref name="source"/>: an action that ends
-    /// concentration. Immediate (a magazine, or one loose round): the weapon and the source are
-    /// saved at once. More loose rounds: a concentration effect that moves them when it completes.
-    /// Changes <paramref name="character"/> in memory (the caller saves it). Throws
-    /// <see cref="InvalidOperationException"/> when <see cref="ReloadRefusal"/> refuses it, or the
-    /// items can't be changed.
+    /// concentration. The weapon's and the source's counts are read from storage first (the infos
+    /// are updated), so a stale screen can't plan from old numbers. Changes
+    /// <paramref name="character"/> in memory only: the caller saves it, then calls
+    /// <see cref="MoveAmmoAsync"/> with the outcome, so an immediate reload's ammo (a magazine, or
+    /// one loose round) moves only once the action is paid for. More loose rounds: a concentration
+    /// effect that moves them when it completes. Throws <see cref="InvalidOperationException"/>
+    /// when <see cref="ReloadRefusal"/> refuses it, or an item is gone.
     /// </summary>
     public async Task<ReloadOutcome> ReloadAsync(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost)
     {
+        await RefreshAsync(weapon);
+        await RefreshAsync(source);
         if (ReloadRefusal(character, weapon, source, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
         var plan = PlanReload(weapon, source);
         int newAmmo = weapon.LoadedAmmo + plan.Rounds;
-
-        if (!plan.NeedsConcentration)
-        {
-            // The items first: if they can't change, nothing is paid
-            await SaveWeaponAmmoAsync(character.Id, weapon.ItemId, newAmmo, loadedMagazineId: source.IsLooseAmmo ? null : source.ItemId);
-            await SaveSourceRemainingAsync(character.Id, source, source.CurrentAmmo - plan.Rounds);
-        }
+        int sourceLeft = source.CurrentAmmo - plan.Rounds;
 
         string? broke = CombatService.EndConcentrationForAction(character, "Took reload action");
         _combat.PayAction(character, cost);
@@ -233,12 +244,12 @@ public class WeaponReloadService
             character.Effects.AddEffect(effect);
             return new ReloadOutcome(
                 $"{character.Name} begins reloading {weapon.Name} with {plan.Rounds} rounds from {source.Name} ({plan.ConcentrationRounds} round(s))",
-                true, plan.Rounds, newAmmo, broke);
+                true, plan.Rounds, newAmmo, broke, sourceLeft);
         }
 
         return new ReloadOutcome(
             $"{character.Name} reloads {weapon.Name} with {plan.Rounds} rounds from {source.Name} ({newAmmo}/{weapon.Capacity})",
-            false, plan.Rounds, newAmmo, broke);
+            false, plan.Rounds, newAmmo, broke, sourceLeft, new AmmoMove(weapon, plan.Rounds, source, null));
     }
 
     #endregion
@@ -278,24 +289,34 @@ public class WeaponReloadService
     }
 
     /// <summary>
+    /// <see cref="UnloadRefusal"/> with the weapon's stored count (the info is updated), and for an
+    /// immediate unload, whether there's a loose-ammo item to put the round in (an existing stack of
+    /// that type, or a loose-ammo template to make one): otherwise the round would vanish.
+    /// </summary>
+    public async Task<string?> UnloadRefusalAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost)
+    {
+        await RefreshAsync(weapon);
+        if (UnloadRefusal(character, weapon, rounds, cost) is { } refusal)
+            return refusal;
+        if (!PlanUnload(weapon, rounds).NeedsConcentration && await FindLooseHomeAsync(character.Id, UnloadedAmmoType(weapon)) == null)
+            return $"There's no loose {UnloadedAmmoType(weapon) ?? "ammo"} item to put the round in.";
+        return null;
+    }
+
+    /// <summary>
     /// Unloads <paramref name="rounds"/> (null: all) from <paramref name="weapon"/>: an action that
-    /// ends concentration. One round is immediate: the weapon is saved and the round goes back into
-    /// the character's loose ammo of that type. More take concentration, and the time system moves
-    /// them when it completes. Changes <paramref name="character"/> in memory (the caller saves it).
-    /// Throws <see cref="InvalidOperationException"/> when <see cref="UnloadRefusal"/> refuses it.
+    /// ends concentration. Changes <paramref name="character"/> in memory only: the caller saves it,
+    /// then calls <see cref="MoveAmmoAsync"/>, which takes one round out at once into the character's
+    /// loose ammo of that type. More rounds take concentration, and the time system moves them when
+    /// it completes. Throws <see cref="InvalidOperationException"/> when
+    /// <see cref="UnloadRefusalAsync"/> refuses it.
     /// </summary>
     public async Task<ReloadOutcome> UnloadAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost)
     {
-        if (UnloadRefusal(character, weapon, rounds, cost) is { } refusal)
+        if (await UnloadRefusalAsync(character, weapon, rounds, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
         var plan = PlanUnload(weapon, rounds);
         int remaining = weapon.LoadedAmmo - plan.Rounds;
-
-        if (!plan.NeedsConcentration)
-        {
-            await SaveWeaponAmmoAsync(character.Id, weapon.ItemId, remaining, loadedMagazineId: null, keepMagazine: true);
-            await AddLooseAmmoAsync(character, UnloadedAmmoType(weapon), plan.Rounds);
-        }
 
         string? broke = CombatService.EndConcentrationForAction(character, "Took unload action");
         _combat.PayAction(character, cost);
@@ -315,72 +336,126 @@ public class WeaponReloadService
 
         return new ReloadOutcome(
             $"{character.Name} unloads {plan.Rounds} round(s) from {weapon.Name} ({remaining} left)",
-            false, plan.Rounds, remaining, broke);
+            false, plan.Rounds, remaining, broke, Move: new AmmoMove(weapon, plan.Rounds, null, UnloadedAmmoType(weapon)));
     }
 
     #endregion
 
     #region Items
 
-    private async Task SaveWeaponAmmoAsync(int characterId, Guid weaponItemId, int loadedAmmo, Guid? loadedMagazineId, bool keepMagazine = false)
+    /// <summary>
+    /// Moves an immediate reload's or unload's rounds (<see cref="ReloadOutcome.Move"/>; nothing
+    /// for one that takes concentration): call it once the character's payment is saved, or in the
+    /// same unit of work. The rounds move against the stored counts (never more than the source
+    /// holds or the weapon takes), and the infos are updated to match.
+    /// </summary>
+    public async Task MoveAmmoAsync(CharacterEdit character, ReloadOutcome outcome)
     {
-        var weapon = await GetItemAsync(weaponItemId, "The weapon");
-        var state = WeaponAmmoState.FromJson(weapon.CustomProperties);
-        state.LoadedAmmo = loadedAmmo;
-        if (!keepMagazine)
-            state.LoadedMagazineId = loadedMagazineId;
+        if (outcome.Move is not { } move)
+            return;
+        var weaponItem = await GetItemAsync(move.Weapon.ItemId, move.Weapon.Name);
+        var state = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
+
+        if (move.Source is { } source)
+        {
+            var sourceItem = await GetItemAsync(source.ItemId, source.Name);
+            int rounds = Math.Min(move.Rounds, Math.Min(StoredRounds(source, sourceItem), move.Weapon.Capacity - state.LoadedAmmo));
+            if (rounds <= 0)
+                throw new InvalidOperationException($"{move.Weapon.Name} or {source.Name} changed: nothing to load.");
+            state.LoadedAmmo += rounds;
+            state.LoadedMagazineId = source.IsLooseAmmo ? null : source.ItemId;
+            await SaveWeaponStateAsync(character.Id, weaponItem, state);
+            int left = StoredRounds(source, sourceItem) - rounds;
+            if (source.IsLooseAmmo)
+            {
+                // An empty stack is used up (the item service deletes it)
+                sourceItem.StackSize = left;
+            }
+            else
+            {
+                var container = AmmoContainerState.FromJson(sourceItem.CustomProperties);
+                container.LoadedAmmo = left;
+                sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, container);
+            }
+            Require(await _items.UpdateItemAsync(character.Id, sourceItem));
+            source.CurrentAmmo = left;
+        }
+        else
+        {
+            int rounds = Math.Min(move.Rounds, state.LoadedAmmo);
+            if (rounds <= 0)
+                throw new InvalidOperationException($"{move.Weapon.Name} is empty.");
+            var home = await FindLooseHomeAsync(character.Id, move.UnloadedAmmoType)
+                ?? throw new InvalidOperationException($"There's no loose {move.UnloadedAmmoType ?? "ammo"} item to put the round in.");
+            state.LoadedAmmo -= rounds;
+            await SaveWeaponStateAsync(character.Id, weaponItem, state);
+            if (home.Stack is { } stack)
+            {
+                stack.StackSize += rounds;
+                Require(await _items.UpdateItemAsync(character.Id, stack));
+            }
+            else
+            {
+                Require(await _items.AddItemToInventoryAsync(character, new CharacterItem
+                {
+                    Id = Guid.NewGuid(),
+                    ItemTemplateId = home.Template!.Id,
+                    OwnerCharacterId = character.Id,
+                    StackSize = rounds,
+                    CreatedAt = DateTime.UtcNow
+                }));
+            }
+        }
+
+        move.Weapon.LoadedAmmo = state.LoadedAmmo;
+        move.Weapon.LoadedMagazineId = state.LoadedMagazineId;
+    }
+
+    // Reads the weapon's stored loaded rounds (and magazine) into the info
+    private async Task RefreshAsync(RangedWeaponInfo weapon)
+    {
+        var state = WeaponAmmoState.FromJson((await GetItemAsync(weapon.ItemId, weapon.Name)).CustomProperties);
+        weapon.LoadedAmmo = state.LoadedAmmo;
+        weapon.LoadedMagazineId = state.LoadedMagazineId;
+    }
+
+    // Reads the source's stored rounds into the info
+    private async Task RefreshAsync(AmmoSourceInfo source) =>
+        source.CurrentAmmo = StoredRounds(source, await GetItemAsync(source.ItemId, source.Name));
+
+    // A loose stack's size, or a magazine's loaded rounds (as GetAmmoSourcesAsync reads them)
+    private static int StoredRounds(AmmoSourceInfo source, CharacterItem item) =>
+        source.IsLooseAmmo ? item.StackSize : AmmoContainerState.FromJson(item.CustomProperties).LoadedAmmo;
+
+    private async Task SaveWeaponStateAsync(int characterId, CharacterItem weapon, WeaponAmmoState state)
+    {
         weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weapon.CustomProperties, state);
         Require(await _items.UpdateItemAsync(characterId, weapon));
     }
 
-    private async Task SaveSourceRemainingAsync(int characterId, AmmoSourceInfo source, int remaining)
-    {
-        var item = await GetItemAsync(source.ItemId, source.Name);
-        if (source.IsLooseAmmo)
-        {
-            // An empty stack is used up (the item service deletes it)
-            item.StackSize = Math.Max(0, remaining);
-        }
-        else
-        {
-            var state = AmmoContainerState.FromJson(item.CustomProperties);
-            state.LoadedAmmo = Math.Max(0, remaining);
-            item.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(item.CustomProperties, state);
-        }
-        Require(await _items.UpdateItemAsync(characterId, item));
-    }
+    private sealed record LooseHome(CharacterItem? Stack, ItemTemplate? Template);
 
-    // Puts unloaded rounds into a loose stack of that ammo type (an existing one, else a new one)
-    private async Task AddLooseAmmoAsync(CharacterEdit character, string? ammoType, int rounds)
+    // Where unloaded rounds of a type go: an existing loose stack, else a new one from a loose-ammo
+    // template of that type; null when there's neither
+    private async Task<LooseHome?> FindLooseHomeAsync(int characterId, string? ammoType)
     {
-        if (rounds <= 0 || string.IsNullOrEmpty(ammoType))
-            return;
+        if (string.IsNullOrEmpty(ammoType))
+            return null;
 
-        foreach (var item in await _itemDal.GetCharacterItemsAsync(character.Id))
+        foreach (var item in await _itemDal.GetCharacterItemsAsync(characterId))
         {
             if (item.ContainerItemId != null || item.Template?.ItemType != ItemType.Ammunition)
                 continue;
             var props = AmmunitionProperties.FromJson(item.Template.CustomProperties);
             if (props == null || props.IsContainer || !string.Equals(props.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase))
                 continue;
-            item.StackSize += rounds;
-            Require(await _items.UpdateItemAsync(character.Id, item));
-            return;
+            return new LooseHome(item, null);
         }
 
         var template = (await _templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition)).FirstOrDefault(t =>
             AmmunitionProperties.FromJson(t.CustomProperties) is { IsContainer: false } p &&
             string.Equals(p.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase));
-        if (template == null)
-            return; // No loose-ammo item of that type exists to put the rounds in
-        Require(await _items.AddItemToInventoryAsync(character, new CharacterItem
-        {
-            Id = Guid.NewGuid(),
-            ItemTemplateId = template.Id,
-            OwnerCharacterId = character.Id,
-            StackSize = rounds,
-            CreatedAt = DateTime.UtcNow
-        }));
+        return template == null ? null : new LooseHome(null, template);
     }
 
     // An item that's gone since the plan was made (used up, dropped) refuses the action

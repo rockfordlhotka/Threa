@@ -641,6 +641,65 @@ public class NpcAgentActionTests : TestBase
     }
 
     [TestMethod]
+    public async Task Unload_NoLooseAmmoItemForItsType_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        var (weapon, _, _) = await ArmBrigandAsync(s, revolver: true, loaded: 4, magazineRounds: 0, looseRounds: 0);
+        // Rounds of a type with no loose-ammo item anywhere: one taken out would vanish
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stored = await itemDal.GetItemAsync(weapon);
+        stored.CustomProperties = "{\"loadedAmmo\":4,\"loadedAmmoType\":\"Plasma\"}";
+        await itemDal.UpdateItemAsync(stored);
+        s.Actions.DecisionTimeout = TimeSpan.FromSeconds(2); // a proposal that got through fails the test, not hangs it
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.UnloadAsync(s.TableId, s.Brigand, null, 1, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "no loose Plasma");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    // The Play page's weapon and ammo lists, as it loaded them
+    private async Task<(CharacterEdit Npc, RangedWeaponInfo Weapon, AmmoSourceInfo Magazine, WeaponReloadService Service)>
+        LoadPlayPageAmmoAsync(Scenario s, Guid magazine)
+    {
+        var npc = await FetchAsync(s.Brigand);
+        var options = await AttackOptions.ForCharacterAsync(npc, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var service = Services!.GetRequiredService<WeaponReloadService>();
+        var sources = await service.GetAmmoSourcesAsync(npc.Id, options.RangedWeapons.Select(w => w.ItemId));
+        return (npc, options.RangedWeapons.Single(), sources.Single(x => x.ItemId == magazine), service);
+    }
+
+    [TestMethod]
+    public async Task WeaponReloadService_Reload_PlansFromStoredCountsAndMovesOnlyWhenAsked()
+    {
+        var s = await SetupAsync();
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        var (npc, gun, mag, service) = await LoadPlayPageAmmoAsync(s, magazine);
+        // Meanwhile the weapon was loaded to 14 elsewhere: the screen still says 3
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stored = await itemDal.GetItemAsync(weapon);
+        stored.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(stored.CustomProperties,
+            new WeaponAmmoState { LoadedAmmo = 14, LoadedAmmoType = "9mm" });
+        await itemDal.UpdateItemAsync(stored);
+
+        var outcome = await service.ReloadAsync(npc, gun, mag, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(1, outcome.Rounds, "Planned from the stored 14, not the screen's 3");
+        Assert.AreEqual(14, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon)).CustomProperties).LoadedAmmo,
+            "Nothing moves until the payment is saved");
+        Assert.AreEqual(15, AmmoContainerState.FromJson((await itemDal.GetItemAsync(magazine)).CustomProperties).LoadedAmmo);
+
+        await service.MoveAmmoAsync(npc, outcome);
+
+        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(14, AmmoContainerState.FromJson((await itemDal.GetItemAsync(magazine)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(15, gun.LoadedAmmo, "The screen's lists show what was saved");
+        Assert.AreEqual(14, mag.CurrentAmmo);
+    }
+
+    [TestMethod]
     public async Task Unload_AllRounds_StartsConcentration()
     {
         var s = await SetupAsync();

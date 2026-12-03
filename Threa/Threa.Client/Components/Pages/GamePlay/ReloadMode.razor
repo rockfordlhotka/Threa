@@ -410,7 +410,7 @@
     }
 
     private bool CanReload() =>
-        Character != null && selectedWeapon != null && selectedMagazine != null &&
+        !busy && !hasReloaded && Character != null && selectedWeapon != null && selectedMagazine != null &&
         WeaponReloadService.ReloadRefusal(Character, selectedWeapon, selectedMagazine, ActionCost.For(costType)) == null;
 
     /// <summary>Loose rounds, more than one, take concentration over several rounds.</summary>
@@ -423,6 +423,19 @@
     {
         if (!CanReload() || Character == null || selectedWeapon == null || selectedMagazine == null) return;
         errorMessage = null;
+        busy = true;
+        try
+        {
+            await RunReloadAsync(selectedWeapon, selectedMagazine);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RunReloadAsync(RangedWeaponInfo weapon, AmmoSourceInfo source)
+    {
 
         // Reloading is an action and ends concentration: ask first
         var concentrationEffect = Character.GetConcentrationEffect();
@@ -432,15 +445,16 @@
             if (!confirmed)
                 return; // User cancelled - don't execute action
             // The character may have changed while the dialog was open
-            if (!CanReload()) return;
+            if (Character == null || WeaponReloadService.ReloadRefusal(Character, weapon, source, ActionCost.For(costType)) != null) return;
         }
 
-        // The whole reload, as an NPC agent's: pays, and either moves the ammo now (a magazine, or
-        // one loose round; the items are saved) or starts concentration (the ammo moves when it completes)
+        // The whole reload, as an NPC agent's: pays (from the stored ammo counts), and either moves
+        // the ammo once the payment is saved (a magazine, or one loose round) or starts concentration
+        // (the ammo moves when it completes)
         ReloadOutcome outcome;
         try
         {
-            outcome = await ReloadService.ReloadAsync(Character, selectedWeapon, selectedMagazine, ActionCost.For(costType));
+            outcome = await ReloadService.ReloadAsync(Character!, weapon, source, ActionCost.For(costType));
         }
         catch (InvalidOperationException ex)
         {
@@ -448,21 +462,42 @@
             return;
         }
 
+        // Save the action's cost (and any concentration) first: a refused save moves nothing
+        if (await SavePaymentAsync() is not { } saved)
+            return;
+        try
+        {
+            await ReloadService.MoveAmmoAsync(saved, outcome);
+        }
+        catch (InvalidOperationException ex)
+        {
+            errorMessage = $"The reload was paid for, but the ammo couldn't move: {ex.Message}";
+            return;
+        }
+
         concentrationReloadPending = outcome.Concentrating;
         reloadMessage = outcome.Message;
         reloadResult = new ReloadResultData
         {
-            WeaponName = selectedWeapon.Name,
+            WeaponName = weapon.Name,
             RoundsLoaded = outcome.Rounds,
             NewAmmoCount = outcome.WeaponAmmo,
-            Capacity = selectedWeapon.Capacity,
-            AmmoSourceName = selectedMagazine.Name,
-            AmmoSourceRemaining = selectedMagazine.CurrentAmmo - outcome.Rounds
+            Capacity = weapon.Capacity,
+            AmmoSourceName = source.Name,
+            AmmoSourceRemaining = outcome.SourceAmmo
         };
         hasReloaded = true;
+    }
 
-        // Save character state (the action's cost, and any concentration)
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+    // Saves the character through its owner; null when the save was refused (the owner says why
+    // and has the current copy)
+    private async Task<CharacterEdit?> SavePaymentAsync()
+    {
+        if (Owner == null)
+            return Character = await Character!.SaveAsync();
+        var saved = await Owner.SaveCharacterAsync(Character!);
+        Character = saved ?? Owner.CurrentCharacter ?? Character;
+        return saved;
     }
 
     private void ResetReload()
@@ -486,6 +521,7 @@
 
     private string? reloadMessage;
     private string? errorMessage;
+    private bool busy;
 
     private class ReloadResultData
     {

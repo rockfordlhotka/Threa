@@ -1063,7 +1063,11 @@
 
     private async Task RefreshAmmoAsync()
     {
+        // Keep the melee weapon the player picked (loading the equipment picks the default)
+        var melee = selectedMeleeWeapon?.Name;
         await LoadEquipmentAndSkills();
+        if (melee != null && meleeWeaponOptions.FirstOrDefault(w => w.Name == melee) is { } kept)
+            selectedMeleeWeapon = kept;
         await LoadAvailableAmmoSources();
         combatMode = CombatMode.Default;
         await InvokeAsync(StateHasChanged);

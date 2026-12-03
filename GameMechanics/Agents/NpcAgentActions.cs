@@ -760,8 +760,8 @@ public class NpcAgentActions
     /// <summary>
     /// Proposes that an NPC reloads a ranged weapon, as a character's Reload on the Play page: an
     /// action (1 AP + 1 FAT, or 2 AP) that ends concentration. A magazine, or a single loose round,
-    /// loads at once; more loose rounds take concentration (3 rounds per game round) and load when
-    /// it completes.
+    /// loads at once (in the same transaction as the NPC's payment); more loose rounds take
+    /// concentration (3 rounds per game round) and load when it completes.
     /// </summary>
     /// <param name="weapon">The weapon's name; null when the NPC has one ranged weapon.</param>
     /// <param name="ammo">The magazine or loose ammo's name; null for the fullest magazine that
@@ -800,6 +800,7 @@ public class NpcAgentActions
             {
                 var current = await PlanReloadAsync(n, plan.Weapon.ItemId.ToString(), plan.Source.ItemId.ToString(), cost);
                 outcome = await _reload.ReloadAsync(n, current.Weapon, current.Source, cost);
+                await _reload.MoveAmmoAsync(n, outcome);
                 return true;
             });
         }
@@ -881,6 +882,7 @@ public class NpcAgentActions
             {
                 var current = await PlanUnloadAsync(n, chosen.ItemId.ToString(), rounds, cost);
                 outcome = await _reload.UnloadAsync(n, current, rounds, cost);
+                await _reload.MoveAmmoAsync(n, outcome);
                 return true;
             });
         }
@@ -896,7 +898,7 @@ public class NpcAgentActions
     {
         var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
         var chosen = ChooseRangedWeapon(npc, options.RangedWeapons, weapon);
-        if (WeaponReloadService.UnloadRefusal(npc, chosen, rounds, cost) is { } refusal)
+        if (await _reload.UnloadRefusalAsync(npc, chosen, rounds, cost) is { } refusal)
             throw new AgentActionException(refusal);
         return chosen;
     }

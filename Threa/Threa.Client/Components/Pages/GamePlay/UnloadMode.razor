@@ -372,7 +372,7 @@
     }
 
     private bool CanUnload() =>
-        Character != null && selectedWeapon != null &&
+        !busy && !hasUnloaded && Character != null && selectedWeapon != null &&
         WeaponReloadService.UnloadRefusal(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType)) == null;
 
     // The same plan an NPC agent's unload uses (WeaponReloadService.PlanUnload): more than one
@@ -387,6 +387,19 @@
     {
         if (!CanUnload() || Character == null || selectedWeapon == null) return;
         errorMessage = null;
+        busy = true;
+        try
+        {
+            await RunUnloadAsync(selectedWeapon, GetRoundsToUnload());
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RunUnloadAsync(RangedWeaponInfo weapon, int rounds)
+    {
 
         // Unloading is an action and ends concentration: ask first
         var concentrationEffect = Character.GetConcentrationEffect();
@@ -396,15 +409,16 @@
             if (!confirmed)
                 return; // User cancelled - don't execute action
             // The character may have changed while the dialog was open
-            if (!CanUnload()) return;
+            if (Character == null || WeaponReloadService.UnloadRefusal(Character, weapon, rounds, ActionCost.For(costType)) != null) return;
         }
 
-        // The whole unload, as an NPC agent's: pays, and either takes the round out now (saved, and
-        // back into loose ammo) or starts concentration (the rounds move when it completes)
+        // The whole unload, as an NPC agent's: pays (from the stored count), and either takes the
+        // round out once the payment is saved (back into loose ammo) or starts concentration (the
+        // rounds move when it completes)
         ReloadOutcome outcome;
         try
         {
-            outcome = await ReloadService.UnloadAsync(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType));
+            outcome = await ReloadService.UnloadAsync(Character!, weapon, rounds, ActionCost.For(costType));
         }
         catch (InvalidOperationException ex)
         {
@@ -412,18 +426,39 @@
             return;
         }
 
+        // Save the action's cost (and any concentration) first: a refused save moves nothing
+        if (await SavePaymentAsync() is not { } saved)
+            return;
+        try
+        {
+            await ReloadService.MoveAmmoAsync(saved, outcome);
+        }
+        catch (InvalidOperationException ex)
+        {
+            errorMessage = $"The unload was paid for, but the round couldn't move: {ex.Message}";
+            return;
+        }
+
         concentrationUnloadPending = outcome.Concentrating;
         unloadMessage = outcome.Message;
         unloadResult = new UnloadResultData
         {
-            WeaponName = selectedWeapon.Name,
+            WeaponName = weapon.Name,
             RoundsUnloaded = outcome.Rounds,
             RemainingAmmo = outcome.WeaponAmmo
         };
         hasUnloaded = true;
+    }
 
-        // Save character state (the action's cost, and any concentration)
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+    // Saves the character through its owner; null when the save was refused (the owner says why
+    // and has the current copy)
+    private async Task<CharacterEdit?> SavePaymentAsync()
+    {
+        if (Owner == null)
+            return Character = await Character!.SaveAsync();
+        var saved = await Owner.SaveCharacterAsync(Character!);
+        Character = saved ?? Owner.CurrentCharacter ?? Character;
+        return saved;
     }
 
     private void ResetUnload()
@@ -448,6 +483,7 @@
 
     private string? unloadMessage;
     private string? errorMessage;
+    private bool busy;
 
     private class UnloadResultData
     {
