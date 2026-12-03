@@ -416,10 +416,13 @@ public class AuthorizationTests : TestBase
         await Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, true);
         var knockedOut = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
         Assert.IsTrue(knockedOut.IsPassedOut, "Saved with the character");
+        Assert.IsTrue(knockedOut.PassedOutByGm, "A GM knock-out, saved");
         Assert.IsFalse(knockedOut.CanAct);
 
         await Portal<PassedOutSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, false);
-        Assert.IsFalse((await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter)).IsPassedOut);
+        var broughtRound = await Portal<CharacterEdit>().FetchAsync(w.AliceCharacter);
+        Assert.IsFalse(broughtRound.IsPassedOut);
+        Assert.IsFalse(broughtRound.PassedOutByGm);
     }
 
     [TestMethod]

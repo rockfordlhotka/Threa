@@ -459,6 +459,17 @@ namespace GameMechanics
       set => SetProperty(IsPassedOutProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> PassedOutByGmProperty = RegisterProperty<bool>(nameof(PassedOutByGm));
+    /// <summary>
+    /// Knocked out by the GM (<see cref="GamePlay.PassedOutSetter"/>): the automatic come-to rules
+    /// don't apply; the character stays out until the GM brings them round.
+    /// </summary>
+    public bool PassedOutByGm
+    {
+      get => GetProperty(PassedOutByGmProperty);
+      set => SetProperty(PassedOutByGmProperty, value);
+    }
+
     /// <summary>
     /// Whether the character can take actions at all (GAME_RULES_SPECIFICATION.md, low FAT and
     /// VIT): not passed out, FAT above 0 and VIT above 1. Passive defense and resting don't need it.

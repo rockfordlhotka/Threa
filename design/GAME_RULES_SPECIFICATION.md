@@ -170,7 +170,7 @@ While all action resolution uses skills rather than raw attributes, attributes s
   - A conscious character at FAT 0 or VIT 1 passes out. At FAT 3 to 1 or VIT 3 or 2 they roll Focus to stay conscious; with both FAT and VIT low, **one roll against the higher TV**. A failed roll: they pass out
   - A passed-out character **can't take actions** (passive defense only) until they come to. Between rounds they keep their AS penalties from low FAT and VIT, as everyone does
   - A passed-out character **comes to** at the end of a round once FAT and VIT are both 4 or more. Until then, each round they roll Focus at the same TV, and a success brings them round; at FAT 0 or VIT 1 they can't
-  - The GM can knock a character out or bring them round at any time
+  - The GM can knock a character out or bring them round at any time. **A GM knock-out lasts until the GM brings them round**: the automatic come-to rules above don't apply to it
   - A time skip (minutes or more) makes one check, on the pools as they are at the end of it
 - **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
   (applied to the attribute, so to every AS built on it). Two graded scales that add up:

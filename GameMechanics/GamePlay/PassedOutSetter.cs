@@ -7,9 +7,10 @@ namespace GameMechanics.GamePlay;
 
 /// <summary>
 /// The game master knocks a character at their table out, or brings them round (a blow to the
-/// head, smelling salts), as its own unit of work on the stored character. The automatic rules
-/// (<see cref="Consciousness"/>) still apply at the end of each round. The table's game master
-/// (or an administrator) only. The caller reloads its copy afterwards.
+/// head, smelling salts), as its own unit of work on the stored character. A GM knock-out lasts
+/// until the GM brings them round (<see cref="CharacterEdit.PassedOutByGm"/>: the automatic
+/// come-to rules in <see cref="Consciousness"/> don't apply to it). The table's game master (or an
+/// administrator) only. The caller reloads its copy afterwards.
 /// </summary>
 [Serializable]
 public class PassedOutSetter : CommandBase<PassedOutSetter>
@@ -31,6 +32,7 @@ public class PassedOutSetter : CommandBase<PassedOutSetter>
             if (!atTable)
                 throw new InvalidOperationException($"{character.Name} isn't at this table.");
             character.IsPassedOut = passedOut;
+            character.PassedOutByGm = passedOut;
             await characterDal.SaveCharacterAsync(character);
         });
 }

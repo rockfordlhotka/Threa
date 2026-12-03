@@ -49,9 +49,11 @@ public sealed record ConsciousnessResult(ConsciousnessChange Change, int? TV = n
 /// with both low, one roll against the higher TV. A failed roll: the character passes out.</item>
 /// <item>A passed-out character comes to once FAT and VIT are both 4 or more; until then, a
 /// successful Focus roll at the same TV brings them round (none possible at FAT 0 or VIT 1).</item>
+/// <item>A character the GM knocked out (<see cref="CharacterEdit.PassedOutByGm"/>) stays out until
+/// the GM brings them round: none of the above wakes them.</item>
 /// </list>
 /// A passed-out character can't act (<see cref="CharacterEdit.CanAct"/>). The GM can also set or
-/// clear it at any time (<see cref="PassedOutSetter"/>).
+/// clear it at any time (<see cref="GamePlay.PassedOutSetter"/>).
 /// </summary>
 public static class Consciousness
 {
@@ -112,7 +114,7 @@ public static class Consciousness
                 : PassOut(character, new ConsciousnessResult(ConsciousnessChange.PassedOut, tv, focusAS, roll));
         }
 
-        if (IsKnockedOut(character))
+        if (character.PassedOutByGm || IsKnockedOut(character))
             return ConsciousnessResult.Unchanged;
         if (RequiredTV(character) is not { } comeToTV)
             return ComeTo(character, new ConsciousnessResult(ConsciousnessChange.CameTo));
@@ -125,12 +127,14 @@ public static class Consciousness
     private static ConsciousnessResult PassOut(CharacterEdit character, ConsciousnessResult result)
     {
         character.IsPassedOut = true;
+        character.PassedOutByGm = false;
         return result;
     }
 
     private static ConsciousnessResult ComeTo(CharacterEdit character, ConsciousnessResult result)
     {
         character.IsPassedOut = false;
+        character.PassedOutByGm = false;
         return result;
     }
 

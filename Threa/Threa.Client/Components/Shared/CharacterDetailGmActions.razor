@@ -249,7 +249,14 @@
                 <p class="small mb-2">
                     @if (Character?.IsPassedOut == true)
                     {
-                        <span class="fw-bold">Passed out</span><span>: can't act until they come to (FAT and VIT 4+, or a Focus roll at the end of a round).</span>
+                        @if (Character.PassedOutByGm)
+                        {
+                            <span class="fw-bold">Knocked out by the GM</span><span>: can't act until you bring them round.</span>
+                        }
+                        else
+                        {
+                            <span class="fw-bold">Passed out</span><span>: can't act until they come to (FAT and VIT 4+, or a Focus roll at the end of a round).</span>
+                        }
                     }
                     else
                     {

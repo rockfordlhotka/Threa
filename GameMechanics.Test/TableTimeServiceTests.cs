@@ -253,6 +253,21 @@ public class TableTimeServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task AdvanceRounds_KnockedOutByGm_StaysOut()
+    {
+        var (service, tableId) = await SetupAsync(inCombat: true);
+        int characterId = await AddCharacterAsync(tableId);
+        var character = await FetchCharacterAsync(characterId);
+        character.IsPassedOut = true;
+        character.PassedOutByGm = true;
+        _ = await character.SaveAsync();
+
+        await service.AdvanceRoundsAsync(tableId, count: 3);
+
+        Assert.IsTrue((await FetchCharacterAsync(characterId)).IsPassedOut, "Healthy, but only the GM brings them round");
+    }
+
+    [TestMethod]
     public async Task AdvanceRounds_SpentAP_RecoversAP()
     {
         var (service, tableId) = await SetupAsync(inCombat: true);

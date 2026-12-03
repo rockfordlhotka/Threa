@@ -149,6 +149,30 @@ public class ConsciousnessTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(10, 10, DisplayName = "Healthy")]
+    [DataRow(3, 10, DisplayName = "Low FAT")]
+    public void EndOfRound_KnockedOutByGm_StaysOutWithoutARoll(int fat, int vit)
+    {
+        var c = Character(fat, vit, passedOut: true);
+        c.PassedOutByGm = true;
+
+        Assert.AreEqual(ConsciousnessChange.None, Consciousness.EndOfRound(c, NoRoll()).Change);
+        Assert.IsTrue(c.IsPassedOut, "Only the GM brings them round");
+    }
+
+    [TestMethod]
+    public void EndOfRound_LowPoolPassOut_NotMarkedAsGm()
+    {
+        var c = Character(0, 10);
+        c.PassedOutByGm = true; // left over from an earlier GM knock-out
+
+        Consciousness.EndOfRound(c, NoRoll());
+
+        Assert.IsTrue(c.IsPassedOut);
+        Assert.IsFalse(c.PassedOutByGm, "A pass-out from low pools follows the automatic rules");
+    }
+
+    [TestMethod]
     public void CanPay_PassedOutWithApAndFat_Refused()
     {
         var c = Character(10, 10, passedOut: true);
