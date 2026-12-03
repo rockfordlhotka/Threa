@@ -377,9 +377,9 @@
     [Parameter]
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
-    /// <summary>The Physicality AS for the damage-bonus check (<c>AttackOptions.Physicality</c>; level 0 when not learned).</summary>
+    /// <summary>The skill definitions (<c>AttackOptions.SkillDefinitions</c>), so an unlearned Physicality checks at level 0.</summary>
     [Parameter]
-    public int? PhysicalityAS { get; set; }
+    public IReadOnlyList<Skill>? SkillDefinitions { get; set; }
 
     [Parameter]
     public List<GameMechanics.SkillEdit>? AvailableSkills { get; set; }
@@ -502,11 +502,10 @@
         boostFATCost = cost.FATCost;
     }
 
-    // The Physicality AS from the page's attack options (level 0 when not learned), else the
-    // learned skill; null when neither is known
+    // The character's Physicality AS as it is now (level 0 when not learned, as in a targeted
+    // attack); null when the skill isn't known at all
     private int? GetPhysicalityAS() =>
-        PhysicalityAS ?? Character?.Skills.FirstOrDefault(s =>
-            s.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase))?.AbilityScore;
+        Character == null ? null : SkillLookup.Resolve(Character, "Physicality", SkillDefinitions)?.AbilityScore;
 
     private int GetMultiActionPenalty()
     {
@@ -576,6 +575,8 @@
                     concentrationEffect.Name);
                 if (!confirmed)
                     return; // User cancelled - don't execute action
+                // The character may have changed while the dialog was open
+                if (!CanAttack()) return;
 
                 // User confirmed - break concentration before proceeding
                 ConcentrationBehavior.BreakConcentration(Character, "Took attack action");

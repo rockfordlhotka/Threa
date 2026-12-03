@@ -297,7 +297,7 @@ public class CombatServiceTests : TestBase
     }
 
     [TestMethod]
-    public void PayAction_ReturnsPenaltyReadBeforeCounting()
+    public void PayAction_TwoActions_ReturnsPenaltyReadBeforeCounting()
     {
         var (service, c) = Setup();
         var cost = ActionCost.For(ActionCostType.OneAPOneFat);
@@ -308,7 +308,7 @@ public class CombatServiceTests : TestBase
     }
 
     [TestMethod]
-    public void RollFree_NoCostAndNoPenalty()
+    public void RollFree_AfterActing_NoCostAndNoPenalty()
     {
         var (service, c) = Setup();
         service.PayAction(c, ActionCost.For(ActionCostType.OneAPOneFat));
@@ -348,7 +348,7 @@ public class CombatServiceTests : TestBase
     [DataRow(-5)]
     [DataRow(0)]
     [DataRow(4)]
-    public void CheckPhysicality_ReadsTheRvsChart(int roll)
+    public void CheckPhysicality_AnyRoll_ReadsTheRvsChart(int roll)
     {
         var (service, _) = Setup();
         _dice.Queue4dFPlusResults(roll);
@@ -426,6 +426,30 @@ public class CombatServiceTests : TestBase
         Assert.AreEqual(10, WeaponAmmoState.FromJson(stored!.CustomProperties).LoadedAmmo);
     }
 
+    /// <summary>
+    /// The Play page's ranged attack records ammo only for a caller who may change the
+    /// character, as any item change through ItemManagementService.
+    /// </summary>
+    [TestMethod]
+    public async Task ConsumeAmmoAsync_ByWeaponId_CallerNotAllowed_DoesNothing()
+    {
+        var provider = InitServices();
+        var service = provider.GetRequiredService<CombatService>();
+        var itemDal = provider.GetRequiredService<ICharacterItemDal>();
+        var weapon = await itemDal.AddItemAsync(new CharacterItem
+        {
+            ItemTemplateId = 10,
+            OwnerCharacterId = 1,
+            CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null, new WeaponAmmoState { LoadedAmmo = 10 })
+        });
+        SignOut();
+
+        int consumed = await service.ConsumeAmmoAsync(attackerId: 1, weapon.Id, ammoRemaining: 7);
+
+        Assert.AreEqual(0, consumed);
+        var stored = await itemDal.GetItemAsync(weapon.Id);
+        Assert.AreEqual(10, WeaponAmmoState.FromJson(stored!.CustomProperties).LoadedAmmo);
+    }
     [TestMethod]
     public async Task ConsumeAmmoAsync_ByWeaponId_UpdatesWeapon()
     {

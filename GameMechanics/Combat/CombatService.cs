@@ -77,6 +77,7 @@ public class CombatService
     private readonly ICharacterItemDal _itemDal;
     private readonly ISkillDal _skillDal;
     private readonly IDiceRoller _diceRoller;
+    private readonly ApplicationContext _applicationContext;
 
     public CombatService(
         IChildDataPortal<EffectRecord> effectPortal,
@@ -84,8 +85,10 @@ public class CombatService
         IItemTemplateDal templateDal,
         ICharacterItemDal itemDal,
         ISkillDal skillDal,
-        IDiceRoller diceRoller)
+        IDiceRoller diceRoller,
+        ApplicationContext applicationContext)
     {
+        _applicationContext = applicationContext;
         _effectPortal = effectPortal;
         _attackEffects = attackEffects;
         _templateDal = templateDal;
@@ -472,22 +475,38 @@ public class CombatService
     /// the resolution says is left, and takes the rounds used out of the loaded magazine.
     /// Saves the item records directly. Returns the rounds consumed (0 if nothing changed).
     /// </summary>
+    /// <remarks>
+    /// The exchange authorized the attacker when the attack was locked in, and the result may
+    /// arrive on a message callback, so this doesn't check the caller again; it only changes
+    /// the attacker's own weapon and magazine.
+    /// </remarks>
     public Task<int> ConsumeAmmoAsync(TargetingInteraction interaction)
     {
         var resolution = interaction.Resolution;
         if (interaction.AttackerData.ActionType != TargetingActionType.RangedAttack || resolution is null)
             return Task.FromResult(0);
 
-        return ConsumeAmmoAsync(interaction.AttackerId, resolution.WeaponItemId, resolution.AmmoRemaining);
+        return RecordAmmoAsync(interaction.AttackerId, resolution.WeaponItemId, resolution.AmmoRemaining);
     }
 
     /// <summary>
-    /// Records the ammo a ranged attack used: sets the weapon's loaded ammo to
-    /// <paramref name="ammoRemaining"/>, and takes the rounds used out of the loaded magazine.
-    /// Saves the item records directly. Does nothing for a weapon (or magazine) that isn't
-    /// <paramref name="attackerId"/>'s. Returns the rounds consumed (0 if nothing changed).
+    /// Records the ammo a ranged attack outside a targeted exchange used (the Play page's
+    /// ranged attack): sets the weapon's loaded ammo to <paramref name="ammoRemaining"/>, and
+    /// takes the rounds used out of the loaded magazine. The caller must be allowed to change
+    /// the attacker (<see cref="Security.AccessChecks"/>, as for any item change), and only the
+    /// attacker's own weapon and magazine change. Returns the rounds consumed (0 if nothing
+    /// changed or the caller isn't allowed).
     /// </summary>
     public async Task<int> ConsumeAmmoAsync(int attackerId, Guid weaponItemId, int ammoRemaining)
+    {
+        if (!await Security.AccessChecks.CanAccessCharacterAsync(_applicationContext, attackerId, write: true))
+            return 0;
+        return await RecordAmmoAsync(attackerId, weaponItemId, ammoRemaining);
+    }
+
+    // Sets the weapon's loaded ammo and takes the rounds used out of its loaded magazine; only
+    // items that belong to the attacker change
+    private async Task<int> RecordAmmoAsync(int attackerId, Guid weaponItemId, int ammoRemaining)
     {
         if (weaponItemId == Guid.Empty)
             return 0;

@@ -508,6 +508,8 @@
                         concentrationEffect.Name);
                     if (!confirmed)
                         return;
+                    // The character may have changed while the dialog was open
+                    if (!CanRoll()) return;
 
                     ConcentrationBehavior.BreakConcentration(Character, "Started medical treatment");
                 }

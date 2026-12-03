@@ -1010,6 +1010,8 @@
                     concentrationEffect.Name);
                 if (!confirmed)
                     return; // User cancelled - don't execute action
+                // The character may have changed while the dialog was open
+                if (!CanAttack()) return;
 
                 // User confirmed - break concentration before proceeding
                 ConcentrationBehavior.BreakConcentration(Character, "Took ranged attack action");

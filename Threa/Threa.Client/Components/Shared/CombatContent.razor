@@ -373,7 +373,7 @@
         <AttackMode Character="Character"
                     Table="Table"
                     AvailableSkills="attackSkills"
-                    PhysicalityAS="@(attackOptions?.Physicality?.AbilityScore)"
+                    SkillDefinitions="attackOptions?.SkillDefinitions"
                     SelectedSkill="selectedSkill"
                     WeaponAVModifier="@(selectedMeleeWeapon?.WeaponAVModifier ?? 0)"
                     WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
@@ -1166,11 +1166,12 @@
     {
         if (weaponItemId == Guid.Empty) return;
 
+        // The stored count wins: the ammo may not have been recorded
+        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
         var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
         if (weapon != null)
-            weapon.LoadedAmmo = ammoRemaining;
+            weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
 
-        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
         var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
         if (stored != null && item != null)
         {
