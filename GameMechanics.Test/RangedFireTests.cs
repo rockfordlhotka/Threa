@@ -157,7 +157,7 @@ public class RangedFireTests : TestBase
     [DataRow(FireMode.Single, 9)]
     [DataRow(FireMode.Burst, 12)]
     [DataRow(FireMode.Suppression, 15)]
-    public void BothRangedPaths_SameAttack_SameSvPerRound(FireMode mode, int skillAS)
+    public void ResolveRangedAttack_SameAttackAsFirearmResolver_SameSvPerRound(FireMode mode, int skillAS)
     {
         var targeted = TargetingResolver.ResolveRangedAttack(Shooter(skillAS, mode, weaponSV: 1, ammo: 2),
             new TargetingDefenderData(), new DeterministicDiceRoller().Queue4dFPlusResults(0));
@@ -223,6 +223,149 @@ public class RangedFireTests : TestBase
         }
     }
 
+    [TestMethod]
+    [DataRow(FireMode.Single, 1, true)]
+    [DataRow(FireMode.Single, 0, false)]
+    [DataRow(FireMode.Burst, 3, true)]
+    [DataRow(FireMode.Burst, 2, false)]
+    [DataRow(FireMode.Suppression, 9, false)]
+    public void HasEnoughAmmo_LoadedVsRoundsNeeded(FireMode mode, int loaded, bool expected)
+    {
+        var data = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack,
+            FireMode = mode,
+            BurstSize = 3,
+            SuppressiveRounds = 10,
+            CurrentLoadedAmmo = loaded
+        };
+
+        Assert.AreEqual(expected, data.HasEnoughAmmo);
+    }
+
+    [TestMethod]
+    public void HasEnoughAmmo_MeleeAttack_AlwaysTrue()
+    {
+        Assert.IsTrue(new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack }.HasEnoughAmmo);
+    }
+
+    [TestMethod]
+    [DataRow(FireMode.Burst, 0, 1)]
+    [DataRow(FireMode.Suppression, 0, 1)]
+    public void AmmoUsed_SizeZero_UsesOneRound(FireMode mode, int size, int expected)
+    {
+        Assert.AreEqual(expected, RangedFire.AmmoUsed(mode, size, size));
+        if (mode == FireMode.Burst)
+            Assert.AreEqual(expected, RangedFire.RoundsAtTarget(mode, size));
+    }
+
+    /// <summary>
+    /// A burst with fewer rounds loaded than it fires isn't fired: no hit, no ammo used (the
+    /// Play page's ranged attack refuses the same shot).
+    /// </summary>
+    [TestMethod]
+    public void ResolveRangedAttack_BurstWithTooFewRoundsLoaded_NotFired()
+    {
+        var shooter = Shooter(20, FireMode.Burst);
+        shooter = new TargetingAttackerData
+        {
+            ActionType = shooter.ActionType, SkillAS = shooter.SkillAS, WeaponDamageClass = 1,
+            FireMode = FireMode.Burst, BurstSize = 3, CurrentLoadedAmmo = 1
+        };
+
+        var result = TargetingResolver.ResolveRangedAttack(shooter, new TargetingDefenderData(), new DeterministicDiceRoller());
+
+        Assert.IsFalse(result.IsHit);
+        Assert.AreEqual(0, result.FATDamage);
+        Assert.AreEqual(0, result.AmmoConsumed);
+        Assert.AreEqual(1, result.AmmoRemaining);
+        StringAssert.Contains(result.AttackerNarrative, "Not fired");
+    }
+
+    [TestMethod]
+    public void DescribeWounds_BurstAtTwoLocations_ListsEach()
+    {
+        var resolution = new TargetingResolutionData
+        {
+            IsHit = true,
+            HitLocation = HitLocation.LeftArm,
+            WoundCount = 3,
+            Shots =
+            [
+                new RangedShotResult { ShotNumber = 1, RV = 3, HitLocation = HitLocation.LeftArm, WoundCount = 2 },
+                new RangedShotResult { ShotNumber = 2, RV = 2, HitLocation = HitLocation.RightLeg, WoundCount = 1 },
+                new RangedShotResult { ShotNumber = 3, RV = -1 }
+            ]
+        };
+
+        Assert.AreEqual("2 wound(s) to LeftArm, 1 wound(s) to RightLeg", resolution.DescribeWounds());
+        Assert.AreEqual("LeftArm, RightLeg", resolution.HitLocationsText);
+    }
+
+    [TestMethod]
+    public void DescribeWounds_MeleeHit_OneLocation()
+    {
+        var resolution = new TargetingResolutionData { IsHit = true, HitLocation = HitLocation.Head, WoundCount = 1 };
+
+        Assert.AreEqual("1 wound(s) to Head", resolution.DescribeWounds());
+        Assert.AreEqual("Head", resolution.HitLocationsText);
+    }
+
+    /// <summary>
+    /// Weapon effects apply for each round of a burst that hits, and a ranged critical is
+    /// judged on the round's RV (the roll's margin), not the halved SV.
+    /// </summary>
+    [TestMethod]
+    [DataRow(ItemEffectTrigger.OnAttackWith, 2, DisplayName = "On-hit effect: once per hitting round")]
+    [DataRow(ItemEffectTrigger.OnCritical, 1, DisplayName = "On-critical effect: only the round with RV 8+")]
+    public async Task ApplyHitAsync_BurstWithWeaponEffect_AppliesPerHittingRound(ItemEffectTrigger trigger, int expectedApplications)
+    {
+        var provider = InitServices();
+        var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var combat = provider.GetRequiredService<CombatService>();
+        var template = await provider.GetRequiredService<Threa.Dal.IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Shock rifle",
+            ItemType = ItemType.Weapon,
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Shocked",
+                    EffectType = EffectType.Debuff,
+                    Trigger = trigger,
+                    DurationRounds = 2,
+                    IsActive = true
+                }
+            ]
+        });
+        var resolution = new TargetingResolutionData
+        {
+            IsHit = true,
+            SuccessValue = 4,
+            HitLocation = HitLocation.LeftArm,
+            FATDamage = 4,
+            Shots =
+            [
+                // RV 9: SV 4, a critical by its RV (the halved SV 4 isn't)
+                new RangedShotResult { ShotNumber = 1, RV = 9, SuccessValue = 4, HitLocation = HitLocation.LeftArm, FATDamage = 2 },
+                new RangedShotResult { ShotNumber = 2, RV = 2, SuccessValue = 1, HitLocation = HitLocation.RightLeg, FATDamage = 2 },
+                new RangedShotResult { ShotNumber = 3, RV = -1 }
+            ]
+        };
+
+        var outcome = await combat.ApplyHitAsync(character, new TargetingInteraction
+        {
+            AttackerId = 1,
+            DefenderId = 2,
+            AttackerData = new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack, WeaponTemplateId = template.Id },
+            State = TargetingState.Resolved,
+            Resolution = resolution
+        });
+
+        Assert.IsNull(outcome.Warning, outcome.Warning);
+        Assert.AreEqual(expectedApplications, outcome.EffectsApplied.Count(e => e == "Shocked"));
+    }
     protected override void ConfigureAdditionalServices(IServiceCollection services)
         => services.AddGameMechanics();
 }

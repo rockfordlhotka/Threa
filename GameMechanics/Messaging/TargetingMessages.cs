@@ -177,6 +177,20 @@ public class TargetingAttackerData
     public int CurrentLoadedAmmo { get; init; }
 
     /// <summary>
+    /// Rounds a ranged attack uses with its fire mode (<see cref="RangedFire.AmmoUsed"/>); 0 for
+    /// other actions.
+    /// </summary>
+    public int RoundsNeeded => ActionType == TargetingActionType.RangedAttack
+        ? RangedFire.AmmoUsed(FireMode ?? Combat.FireMode.Single, BurstSize, SuppressiveRounds)
+        : 0;
+
+    /// <summary>
+    /// Whether the weapon has the rounds loaded for this attack (always true for a non-ranged
+    /// action). An attack without them isn't fired: refuse it before it's paid for.
+    /// </summary>
+    public bool HasEnoughAmmo => CurrentLoadedAmmo >= RoundsNeeded;
+
+    /// <summary>
     /// Ammo damage modifier from special ammo types.
     /// </summary>
     public int AmmoDamageModifier { get; init; }
@@ -589,6 +603,31 @@ public class TargetingResolutionData
     /// </summary>
     public IReadOnlyList<AbsorptionRecord> AbsorptionSteps =>
         DamageByType.SelectMany(r => r.AbsorptionSteps).ToList();
+
+    /// <summary>
+    /// The locations hit: <see cref="HitLocation"/>, or each location a burst's rounds hit
+    /// (e.g. "LeftArm, RightLeg").
+    /// </summary>
+    public string HitLocationsText => Shots.Count(s => s.IsHit) > 1
+        ? string.Join(", ", Shots.Where(s => s.IsHit).Select(s => s.HitLocation).Distinct())
+        : HitLocation.ToString();
+
+    /// <summary>
+    /// The wounds dealt and where, e.g. "2 wound(s) to LeftArm" or, for a burst,
+    /// "1 wound(s) to LeftArm, 1 wound(s) to RightLeg". Empty when there are none.
+    /// </summary>
+    public string DescribeWounds()
+    {
+        if (WoundCount <= 0)
+            return string.Empty;
+        var byLocation = Shots.Count > 0
+            ? Shots.Where(s => s.IsHit && s.WoundCount > 0)
+                .GroupBy(s => s.HitLocation)
+                .Select(g => (Location: g.Key, Count: g.Sum(s => s.WoundCount)))
+                .ToList()
+            : [(HitLocation, WoundCount)];
+        return string.Join(", ", byLocation.Select(w => $"{w.Count} wound(s) to {w.Location}"));
+    }
 
     /// <summary>
     /// Whether shield/armor stopped all damage.

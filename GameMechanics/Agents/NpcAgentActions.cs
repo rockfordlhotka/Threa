@@ -278,6 +278,9 @@ public class NpcAgentActions
                 string.Join(", ", options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name))) + ".");
 
         var cost = CombatService.GetAttackCost(attack);
+        if (!attack.HasEnoughAmmo)
+            throw new AgentActionException(
+                $"{attack.WeaponName} has {attack.CurrentLoadedAmmo} round(s) loaded; this attack needs {attack.RoundsNeeded}. Reload first.");
         if (npc.CannotActReason is { } cannotAct)
             throw new AgentActionException($"{cannotAct}: it can't attack.");
         if (npc.ActionPoints.Available < cost.AP || npc.Fatigue.Value < cost.FAT)
@@ -381,7 +384,7 @@ public class NpcAgentActions
         {
             _activityLog.Publish(tableId,
                 $"{done.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {done.Resolution.HitLocation}" : "") +
+                (outcome.Wounds > 0 ? $" and {done.Resolution.DescribeWounds()}" : "") +
                 $" from {done.AttackerName}", TableTimeService.GmSource, ActivityCategory.Combat);
         }
 

@@ -195,6 +195,11 @@ public static class TargetingResolver
         var hitLocationCalculator = new HitLocationCalculator(diceRoller);
         var fireMode = attackerData.FireMode ?? FireMode.Single;
 
+        // Without the rounds loaded the weapon doesn't fire (the Play page's ranged attack refuses
+        // the same shot); callers refuse it before it's paid for (HasEnoughAmmo)
+        if (!attackerData.HasEnoughAmmo)
+            return NotEnoughAmmo(attackerData);
+
         // Calculate base TV from range and conditions
         int baseTV = attackerData.Range.HasValue ? RangeModifiers.GetBaseTV(attackerData.Range.Value) : GameRules.StandardTV;
 
@@ -239,7 +244,7 @@ public static class TargetingResolver
             defenseBreakdown += $" = TV {tv}";
         }
 
-        int shots = fireMode == FireMode.Burst ? Math.Max(1, attackerData.BurstSize) : 1;
+        int shots = RangedFire.RoundsAtTarget(fireMode, attackerData.BurstSize);
         if (fireMode == FireMode.Burst)
             defenseBreakdown += $"; burst: round 1 at TV +{RangedFire.TVModifier(fireMode)}, +1 more for each round after";
         else if (fireMode == FireMode.Suppression)
@@ -361,6 +366,27 @@ public static class TargetingResolver
             WeaponItemId = attackerData.WeaponItemId,
             AmmoConsumed = ammoConsumed,
             AmmoRemaining = ammoRemaining
+        };
+    }
+
+    // A ranged attack that wasn't fired: a miss that uses no ammo
+    private static TargetingResolutionData NotEnoughAmmo(TargetingAttackerData attackerData)
+    {
+        string text = $"{attackerData.WeaponName ?? "The weapon"} has {attackerData.CurrentLoadedAmmo} round(s) loaded; " +
+                      $"this attack needs {attackerData.RoundsNeeded}. Not fired.";
+        return new TargetingResolutionData
+        {
+            IsHit = false,
+            SuccessValue = -1,
+            HitLocation = HitLocation.Torso,
+            DamageClass = attackerData.WeaponDamageClass,
+            AttackerNarrative = text,
+            DefenderDetails = text,
+            AttackBreakdown = text,
+            DefenseBreakdown = string.Empty,
+            WeaponItemId = attackerData.WeaponItemId,
+            AmmoConsumed = 0,
+            AmmoRemaining = attackerData.CurrentLoadedAmmo
         };
     }
 

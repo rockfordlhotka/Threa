@@ -32,11 +32,20 @@ public static class RangedFire
         _ => 0
     };
 
-    /// <summary>Rounds a shot uses: the burst size, the suppressive rounds, or 1.</summary>
+    /// <summary>
+    /// Rounds a shot uses: the burst size, the suppressive rounds, or 1 (never fewer than 1, so a
+    /// weapon saved with a size of 0 still uses what it fires).
+    /// </summary>
     public static int AmmoUsed(FireMode fireMode, int burstSize, int suppressiveRounds) => fireMode switch
     {
-        FireMode.Burst => burstSize,
-        FireMode.Suppression => suppressiveRounds,
+        FireMode.Burst => System.Math.Max(1, burstSize),
+        FireMode.Suppression => System.Math.Max(1, suppressiveRounds),
         _ => 1
     };
+
+    /// <summary>
+    /// Rounds fired at the target, each resolved as its own hit: the burst size for a burst, else 1.
+    /// </summary>
+    public static int RoundsAtTarget(FireMode fireMode, int burstSize) =>
+        fireMode == FireMode.Burst ? AmmoUsed(fireMode, burstSize, 0) : 1;
 }

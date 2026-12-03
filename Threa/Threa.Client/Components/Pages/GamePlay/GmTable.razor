@@ -1839,7 +1839,7 @@ else
 
             AddLogEntry(
                 $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                (outcome.Wounds > 0 ? $" and {outcome.Wounds} wound(s) to {currentNpcTargetingInteraction.Resolution?.HitLocation}" : "") +
+                (outcome.Wounds > 0 ? $" and {currentNpcTargetingInteraction.Resolution?.DescribeWounds()}" : "") +
                 $" from {currentNpcTargetingInteraction.AttackerName}",
                 ActivityCategory.Combat);
             if (outcome.DurabilityChanges.Count > 0)
