@@ -102,13 +102,13 @@ public class CombatServiceTests : TestBase
 
     #region Medical treatment
 
-    // A First-Aid definition (medical, 2 rounds of treatment), learned by the character
-    private async Task<SkillEdit> LearnFirstAidAsync(CharacterEdit c)
+    // A First-Aid definition (medical, 2 rounds of treatment unless given), learned by the character
+    private async Task<SkillEdit> LearnFirstAidAsync(CharacterEdit c, int rounds = 2)
     {
         await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
         {
             Id = "first-aid", Name = "First-Aid", Category = SkillCategory.Medical, PrimaryAttribute = "INT",
-            RequiresPostUseConcentration = true, PostUseConcentrationRounds = 2
+            RequiresPostUseConcentration = rounds > 0, PostUseConcentrationRounds = rounds
         });
         return await c.Skills.AddSkillAsync("First-Aid", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
             Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
@@ -131,6 +131,20 @@ public class CombatServiceTests : TestBase
         Assert.AreEqual("MedicalHealing", ConcentrationState.FromJson(effect.BehaviorState)?.ConcentrationType);
         Assert.AreEqual(5, c.ActionPoints.Available, "Treatment is an action: 1 AP + 1 FAT");
         Assert.AreEqual(9, c.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Treat_SkillWithNoTreatmentRounds_TreatsForOneRound()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c, rounds: 0); // as the live medical skills are
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, c.Id, c.Name, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(1, outcome.Check.ConcentrationRounds);
+        Assert.AreEqual(1, ConcentrationState.FromJson(c.GetConcentrationEffect()!.BehaviorState)?.TotalRequired,
+            "A 0-round concentration never completes, so the healing would never come");
     }
 
     [TestMethod]

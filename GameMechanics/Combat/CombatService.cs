@@ -571,7 +571,7 @@ public class CombatService
             SkillDisplayName = skill.Name,
             AbilityScore = skill.AbilityScore,
             AttributeName = skill.PrimaryAttribute,
-            ConcentrationRounds = skill.PostUseConcentrationRounds,
+            ConcentrationRounds = Math.Max(1, skill.PostUseConcentrationRounds),
             IsMultipleAction = penalty < 0,
             Boost = boost,
             SvBonus = skill.SvBonus

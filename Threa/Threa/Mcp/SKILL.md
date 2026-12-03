@@ -95,6 +95,8 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
 - **Reload before the magazine runs dry.** An attack that needs more rounds than are loaded is
   refused. A magazine swap is quick; loading loose rounds is concentration, and any other action
   (an attack, an active defense) breaks it.
+- **Heal with `treat`, not `use_skill`.** `use_skill` with a medical skill is a plain check
+  (diagnosing, say): it heals nothing.
 - **Treat a wounded NPC when it's out of the fight.** Self-treatment is concentration: another
   action, or an active defense, breaks it and the healing is lost.
 - **Rest a tired NPC that won't act this round.** Resting is instead of acting: decide it before
