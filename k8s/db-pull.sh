@@ -61,14 +61,29 @@ fi
 for attempt in 1 2 3; do
     rm -rf "$WORK_DIR"/*
     echo "Copying database files from pod (attempt $attempt)..."
-    # One tar stream: the database and whichever of its WAL files exist, read back to back
+    # One tar stream: the database and whichever of its WAL files exist, read back to back. The
+    # database and WAL sizes and times are compared before and after: a checkpoint in between can
+    # leave a copy that passes the integrity check but misses the latest writes, so that's retried.
     MSYS_NO_PATHCONV=1 kubectl exec -n "$NAMESPACE" "$POD" -- sh -c \
-        "cd $REMOTE_DIR && tar cf - threa.db \$(ls threa.db-wal threa.db-shm 2>/dev/null)" \
-        | tar xf - -C "$WORK_DIR"
+        "cd $REMOTE_DIR && before=\$(stat -c '%n %s %y' threa.db threa.db-wal 2>/dev/null); \
+         tar cf - threa.db \$(ls threa.db-wal threa.db-shm 2>/dev/null); \
+         after=\$(stat -c '%n %s %y' threa.db threa.db-wal 2>/dev/null); \
+         [ \"\$before\" = \"\$after\" ] || echo COPY-CHANGED >&2" \
+        2>"$WORK_DIR/.stderr" | tar xf - -C "$WORK_DIR"
 
     if [[ ! -f "$WORK_DIR/threa.db" ]]; then
         echo "Error: the copy has no threa.db"
+        cat "$WORK_DIR/.stderr"
         exit 1
+    fi
+    if grep -q COPY-CHANGED "$WORK_DIR/.stderr"; then
+        echo "The database changed while it was copied."
+        if [[ $attempt == 3 ]]; then
+            echo "Error: no copy without a write in between after 3 attempts. Try again when the table is idle."
+            exit 1
+        fi
+        sleep 2
+        continue
     fi
 
     if [[ "$HAVE_SQLITE" != true ]]; then

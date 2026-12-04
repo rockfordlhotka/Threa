@@ -6,9 +6,10 @@ set -e
 #   local-db-path: Path to local database (default: ../threa.db)
 #
 # The live database runs in WAL mode and the app holds it open. Replacing threa.db under a running
-# app, or leaving its old -wal/-shm files beside the new one, can lose or corrupt data. So: upload
-# under a temporary name first, swap it in and delete the old WAL files in one step, then restart
-# the app at once so nothing keeps writing to the old database. Do it when nobody is playing.
+# app, or leaving its old -wal/-shm files beside the new one, can lose or corrupt data. So: stop the
+# app (scale to 0), upload and swap through a short-lived helper pod on the data volume (deleting
+# the old WAL files), then start the app again; a failure part way still starts it again. The app is
+# down for a minute or so: do it when nobody is playing.
 
 # Use pwd -W for Windows-compatible paths in Git Bash, fall back to pwd
 get_path() {
@@ -56,16 +57,53 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     exit 1
 fi
 
-echo "Uploading database to the pod..."
-MSYS_NO_PATHCONV=1 kubectl cp "$LOCAL_DB" "$NAMESPACE/$POD:$UPLOAD_PATH"
+# The app must not have the database open during the swap (an open connection can write to, or on
+# closing delete, the new file's WAL), so: stop it, swap through a short-lived helper pod that mounts
+# the data volume as the app's user, then start it again. Whatever happens, the app is started again.
+HELPER="threa-db-push"
+restore() {
+    MSYS_NO_PATHCONV=1 kubectl delete pod "$HELPER" -n "$NAMESPACE" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+    kubectl scale deployment/threa -n "$NAMESPACE" --replicas=1 >/dev/null
+}
+trap restore EXIT
+
+echo "Stopping the app..."
+kubectl scale deployment/threa -n "$NAMESPACE" --replicas=0
+for i in $(seq 1 60); do
+    if [[ -z "$(kubectl get pods -n "$NAMESPACE" -l "$POD_LABEL" -o name)" ]]; then
+        break
+    fi
+    if [[ $i == 60 ]]; then
+        echo "Error: the app's pod didn't stop within 2 minutes."
+        exit 1
+    fi
+    sleep 2
+done
+
+echo "Starting a helper pod on the data volume..."
+MSYS_NO_PATHCONV=1 kubectl run "$HELPER" -n "$NAMESPACE" --image=busybox:1.36 --restart=Never --overrides='{
+  "spec": {
+    "securityContext": { "runAsUser": 1654, "runAsGroup": 1654, "fsGroup": 1654 },
+    "containers": [{
+      "name": "helper", "image": "busybox:1.36", "command": ["sleep", "600"],
+      "volumeMounts": [{ "name": "data", "mountPath": "/app/data" }]
+    }],
+    "volumes": [{ "name": "data", "persistentVolumeClaim": { "claimName": "threa-data" } }]
+  }
+}'
+kubectl wait --for=condition=Ready "pod/$HELPER" -n "$NAMESPACE" --timeout=180s
+
+echo "Uploading the database..."
+MSYS_NO_PATHCONV=1 kubectl cp "$LOCAL_DB" "$NAMESPACE/$HELPER:$UPLOAD_PATH"
 
 echo "Swapping it in (removing the old WAL files)..."
-MSYS_NO_PATHCONV=1 kubectl exec -n "$NAMESPACE" "$POD" -- sh -c \
+MSYS_NO_PATHCONV=1 kubectl exec -n "$NAMESPACE" "$HELPER" -- sh -c \
     "rm -f $REMOTE_PATH-journal $REMOTE_PATH-wal $REMOTE_PATH-shm && mv $UPLOAD_PATH $REMOTE_PATH"
 
-echo "Restarting the app so nothing keeps the old database open..."
-kubectl rollout restart deployment/threa -n "$NAMESPACE"
+echo "Starting the app again..."
+trap - EXIT
+restore
 kubectl rollout status deployment/threa -n "$NAMESPACE"
 
 echo ""
-echo "Done! Database pushed to $POD and the app restarted."
+echo "Done! Database pushed and the app restarted."
