@@ -485,6 +485,7 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 A hit can deal more than one damage type. Each type is its own SV, with its own damage roll, and is resolved against shield and armor **separately**, because armor absorbs different types at different rates. Each type's SV is the hit's SV plus that type's modifier.
 
 - **A weapon with several types** (e.g. Cutting +4, Piercing +2) resolves one pass per type.
+- **An equipped weapon's on-hit effects go only with its own attacks** (Rocky 2026-12-04): a weapon in the other hand adds neither its effects (for the target or the attacker) nor its bonus damage to an attack made with something else. A ring's, or any non-weapon item's, go with any attack.
 - **Bonus damage** comes from effects: a buff, an equipped item's on-attack effect (a weapon's only when the attack is made with it, not one in the other hand), an unarmed attack's effect, the loaded round's "When fired" effect (only on a shot from that weapon), or special ammo (Shock, Hollow-point, Explosive). A bonus of a type the weapon doesn't deal is its own pass at the hit's SV + the bonus. A bonus of a type the weapon already deals adds to that type's modifier. Example: a sword with Cutting +4 and a flame effect of Energy +2, on a hit at SV 3, deals Cutting at SV 7 and Energy at SV 5. Each SV is reduced by the armor's Cutting and Energy ratings and rolled on its own.
 - **When it's dealt** (each effect says; Rocky 2026-12-04):
 

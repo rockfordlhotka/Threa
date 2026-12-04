@@ -123,9 +123,10 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
-    [DataRow(false, true, DisplayName = "The other dagger of the same kind: applied")]
-    [DataRow(true, false, DisplayName = "The dagger in hand: from its template, not again")]
-    public async Task ApplyHitAsync_TwoWeaponsOfOneTemplate_OnlyTheOneInHandSkipped(bool fromWeaponInHand, bool applied)
+    [DataRow("other dagger", false, DisplayName = "The dagger in the other hand: not this attack's (Rocky 2026-12-04)")]
+    [DataRow("dagger in hand", false, DisplayName = "The dagger in hand: from its template, not again")]
+    [DataRow("ring", true, DisplayName = "A ring: with any attack")]
+    public async Task ApplyHitAsync_CarriedFromAnEquippedItem_OnlyAWeaponTheAttackIsMadeWith(string source, bool applied)
     {
         var (service, defender) = Setup();
         var dagger = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
@@ -133,17 +134,43 @@ public class CarriedOnHitEffectTests : TestBase
             Name = "Dagger", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true
         });
         Guid inHand = Guid.NewGuid(), offHand = Guid.NewGuid();
+        var carried = source switch
+        {
+            "other dagger" => new CarriedOnHitGrant(Grant("Venom"), offHand, dagger.Id, FromWeaponItem: true),
+            "dagger in hand" => new CarriedOnHitGrant(Grant("Venom"), inHand, dagger.Id, FromWeaponItem: true),
+            _ => new CarriedOnHitGrant(Grant("Venom"), Guid.NewGuid(), 500)
+        };
         var attack = new TargetingAttackerData
         {
             ActionType = TargetingActionType.MeleeAttack,
             WeaponTemplateId = dagger.Id,
             MeleeWeaponItemId = inHand,
-            CarriedOnHitGrants = [new CarriedOnHitGrant(Grant("Venom"), fromWeaponInHand ? inHand : offHand, dagger.Id)]
+            CarriedOnHitGrants = [carried]
         };
 
         var outcome = await service.ApplyHitAsync(defender, Hit(2, attack));
 
         Assert.AreEqual(applied, outcome.EffectsApplied.Contains("Venom"));
+    }
+
+    [TestMethod]
+    [DataRow(true, true, DisplayName = "Attacking with the sword: its self-buff")]
+    [DataRow(false, false, DisplayName = "Attacking with the dagger in the other hand: not the sword's")]
+    public void ApplyAttackerAftermath_EquippedWeaponsOwnEffect_OnlyWhenAttackingWithIt(bool withSword, bool applied)
+    {
+        var (service, attacker) = Setup();
+        Guid sword = Guid.NewGuid(), dagger = Guid.NewGuid();
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack,
+            WeaponTemplateId = withSword ? 10 : 20,
+            MeleeWeaponItemId = withSword ? sword : dagger,
+            CarriedOnHitGrants = [new CarriedOnHitGrant(Grant("Battle Fury", toAttacker: true), sword, 10, FromWeaponItem: true)]
+        };
+
+        service.ApplyAttackerAftermath(attacker, Hit(2, attack));
+
+        Assert.AreEqual(applied, attacker.Effects.Any(e => e.Name == "Battle Fury"));
     }
 
     [TestMethod]
