@@ -115,12 +115,14 @@ public class ReferenceDataPersistenceTests : TestBase
     }
 
     [TestMethod]
-    public async Task DeleteSpeciesAsync_Human_ThrowsInvalidOperationException()
+    public async Task DeleteSpecies_Human_Refused()
     {
         var provider = InitServices();
         var dal = provider.GetRequiredService<ISpeciesDal>();
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => dal.DeleteSpeciesAsync("Human"));
+        var ex = await Assert.ThrowsAsync<Csla.DataPortalException>(
+            () => provider.GetRequiredService<Csla.IDataPortal<GameMechanics.Reference.SpeciesEdit>>().DeleteAsync("Human"));
+        Assert.IsInstanceOfType<InvalidOperationException>(ex.BusinessException);
         Assert.AreEqual("Human", (await dal.GetSpeciesAsync("Human")).Id);
     }
 
@@ -237,12 +239,14 @@ public class ReferenceDataPersistenceTests : TestBase
     }
 
     [TestMethod]
-    public async Task DeleteSchoolAsync_CoreSchool_ThrowsInvalidOperationException()
+    public async Task DeleteSchool_CoreSchool_Refused()
     {
         var provider = InitServices();
         var dal = provider.GetRequiredService<IMagicSchoolDal>();
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => dal.DeleteSchoolAsync("fire"));
+        var ex = await Assert.ThrowsAsync<Csla.DataPortalException>(
+            () => provider.GetRequiredService<Csla.IDataPortal<GameMechanics.Magic.MagicSchoolDefinitionEdit>>().DeleteAsync("fire"));
+        Assert.IsInstanceOfType<InvalidOperationException>(ex.BusinessException);
         Assert.IsNotNull(await dal.GetSchoolAsync("fire"));
     }
 

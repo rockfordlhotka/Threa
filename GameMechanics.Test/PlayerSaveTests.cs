@@ -192,7 +192,7 @@ public class PlayerSaveTests : TestBase
         stored.RecoveryLockoutUntil = null;
         stored.FailedRecoveryAttempts = 0;
         await dal.SavePlayerAsync(stored);
-        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("bob", "Mister Whiskers"));
+        Assert.IsTrue(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(dal, Services!.GetRequiredService<IUnitOfWork>(), "bob", "Mister Whiskers"));
     }
 
     [TestMethod]

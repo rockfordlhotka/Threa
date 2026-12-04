@@ -359,12 +359,10 @@ public class EffectTemplateDal : IEffectTemplateDal
 
         try
         {
-            // Check if it's a system template
+            // Which templates may be deleted is EffectTemplateDeleter's rule (system ones can't)
             var template = await GetTemplateAsync(id);
             if (template == null)
                 throw new NotFoundException($"EffectTemplate {id}");
-            if (template.IsSystem)
-                throw new InvalidOperationException("Cannot delete system templates");
 
             var sql = "UPDATE EffectTemplates SET IsActive = 0, UpdatedAt = @UpdatedAt WHERE Id = @Id";
             using var command = connection.CreateCommand();
@@ -375,10 +373,6 @@ public class EffectTemplateDal : IEffectTemplateDal
             await command.ExecuteNonQueryAsync();
         }
         catch (NotFoundException)
-        {
-            throw;
-        }
-        catch (InvalidOperationException)
         {
             throw;
         }

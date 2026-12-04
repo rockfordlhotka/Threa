@@ -103,12 +103,8 @@ public class SpeciesDal : ISpeciesDal
 
     public async Task DeleteSpeciesAsync(string id)
     {
+        // Which species may be deleted is SpeciesEdit's rule (Human can't)
         using var connection = _db.Open();
-        if (id.Equals("Human", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("Cannot delete the Human species.");
-        }
-
         try
         {
             var sql = "DELETE FROM Species WHERE Id = @Id";
