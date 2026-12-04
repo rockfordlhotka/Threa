@@ -125,7 +125,8 @@ public static class TargetingResolver
                 sv += physBonus.SVModifier;
             }
 
-            damage = ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller);
+            damage = ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller,
+                critical: Combat.Effects.AttackEffectContext.IsCritical(sv));
         }
 
         string attackBreakdown = $"Attack: {attackerData.SkillAS} (skill) + {attackerData.WeaponAVModifier} (weapon)";
@@ -286,7 +287,9 @@ public static class TargetingResolver
                 ? attackerData.CalledShotLocation.Value
                 : hitLocationCalculator.DetermineHitLocation();
             int sv = RangedFire.SuccessValue(rv);
-            var damage = ResolveDamage(attackerData, defenderData, sv, location, shieldBlock, diceRoller);
+            // A ranged critical is judged on the round's RV
+            var damage = ResolveDamage(attackerData, defenderData, sv, location, shieldBlock, diceRoller,
+                critical: Combat.Effects.AttackEffectContext.IsCritical(rv));
 
             shotResults.Add(new RangedShotResult
             {
@@ -444,7 +447,8 @@ public static class TargetingResolver
         int sv,
         HitLocation hitLocation,
         ShieldBlockRoll? shieldBlock,
-        IDiceRoller diceRoller)
+        IDiceRoller diceRoller,
+        bool critical)
     {
         int attackClass = attackerData.WeaponDamageClass;
         bool shieldAbsorbs = shieldBlock is { Succeeded: true } && defenderData.Shield != null;
@@ -453,6 +457,7 @@ public static class TargetingResolver
         {
             BaseSV = sv,
             WeaponDamage = attackerData.GetDamageProfile(),
+            BonusDamage = Combat.Effects.AttackEffectService.BonusDamageFor(attackerData, critical),
             DamageClass = Math.Max(1, attackClass),
             TargetDamageClass = Math.Max(1, defenderData.DamageClass),
             HitLocation = hitLocation,

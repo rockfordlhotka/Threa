@@ -102,6 +102,15 @@ public class AttackEffectGrant
     /// <summary>
     /// Creates an AttackEffectGrant for a simple bonus damage effect.
     /// </summary>
+    /// <summary>
+    /// Nothing to put on a character: no name, or no duration and only bonus damage (or nothing) to
+    /// give. Bonus damage is resolved with the hit (AttackEffectService.BonusDamageFor); an effect
+    /// record without a duration would stay on the target for good.
+    /// </summary>
+    public bool IsDamageOnly =>
+        string.IsNullOrEmpty(EffectName) ||
+        (DurationRounds == null && (BonusDamage > 0 || string.IsNullOrEmpty(BehaviorState)));
+
     public static AttackEffectGrant CreateBonusDamage(int damage, DamageType damageType, string source)
     {
         return new AttackEffectGrant

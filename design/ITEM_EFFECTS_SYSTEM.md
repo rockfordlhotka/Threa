@@ -20,6 +20,8 @@ Effects can be triggered by different item states:
 | `OnHitWhileWearing` | Applied when hit | Thorns armor (reflect damage) | After defense resolves |
 | `OnCritical` | Applied on critical hit | Vorpal blade (instant kill chance) | After attack resolves |
 
+**Bonus damage** from an `OnAttackWith` or `OnCritical` effect (a flaming sword's +2 Energy) is resolved with the hit, not put on the target. A type the weapon doesn't deal is its own pass at the hit's SV + the bonus, against armor separately. The weapon's own type adds to its modifier. See COMBAT_SYSTEM.md, "Multiple Damage Types and Bonus Damage".
+
 ### Item Possession vs Equipment
 
 There are two distinct states for items:

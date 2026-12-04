@@ -912,7 +912,7 @@ public class CombatService
         foreach (var carried in attackerData.CarriedOnHitGrants)
         {
             var grant = carried.Grant;
-            if (grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
+            if (grant.IsDamageOnly || grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
                 || carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId)
                 || !AttackEffectService.ShouldTargetEffectApply(grant, context))
                 continue;
@@ -923,7 +923,8 @@ public class CombatService
 
         // Effects for the attacker are applied by its own side (ApplyAttackerAftermath)
         await _attackEffects.ApplyEffectsAsync(collected, target, attacker: null!);
-        return collected.TargetEffects.Select(e => e.Grant.EffectName).ToList();
+        // Bonus damage was already resolved with the hit; only real effects are reported
+        return collected.TargetEffects.Where(e => !e.Grant.IsDamageOnly).Select(e => e.Grant.EffectName).ToList();
     }
 
     /// <summary>
