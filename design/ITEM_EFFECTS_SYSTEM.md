@@ -16,7 +16,7 @@ Effects can be triggered by different item states:
 | `WhilePossessed` | Active while item is in inventory | Cursed idol (causes nightmares) | Dropped/transferred |
 | `OnPickup` | Applied when first acquired | Cursed item activates on touch | Dropped/transferred |
 | `OnUse` | One-time effect when used | Healing potion | Duration expires |
-| `OnAttackWith` | Applied when attacking ("When fired" on a round of ammunition: only on a shot from the weapon it's loaded in) | Flaming sword (fire damage) | After attack resolves |
+| `OnAttackWith` | Applied when attacking (a weapon's only when the attack is made with it, not one in the other hand; "When fired" on a round of ammunition: only on a shot from the weapon it's loaded in; anything else, such as a ring, with any attack) | Flaming sword (fire damage) | After attack resolves |
 | `OnHitWhileWearing` | Applied when hit (**not in play yet**; the editor doesn't offer it) | Thorns armor (reflect damage) | After defense resolves |
 | `OnCritical` | Applied on critical hit | Vorpal blade (instant kill chance) | After attack resolves |
 

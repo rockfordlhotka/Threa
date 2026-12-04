@@ -217,7 +217,7 @@ public class AttackEffectService
 
         foreach (var carried in attack.CarriedOnHitGrants)
         {
-            // Another weapon's bonus damage (one in the other hand, or its round) isn't this attack's
+            // Another weapon's (one in the other hand, or its round) isn't this attack's
             if (!carried.GoesWith(attack.WeaponInHandItemId, attack.WeaponTemplateId))
                 continue;
             Add(carried.Grant);
