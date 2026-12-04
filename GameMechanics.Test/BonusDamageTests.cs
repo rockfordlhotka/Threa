@@ -88,6 +88,31 @@ public class BonusDamageTests
     }
 
     [TestMethod]
+    [DataRow(true, 2, DisplayName = "The flaming sword in hand: its bonus counts")]
+    [DataRow(false, 0, DisplayName = "The flaming sword in the other hand: not this attack's damage")]
+    public void BonusDamageFor_EquippedWeapon_OnlyWhenTheAttackIsMadeWithIt(bool attackWithSword, int energy)
+    {
+        Guid sword = Guid.NewGuid(), dagger = Guid.NewGuid();
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack,
+            WeaponTemplateId = attackWithSword ? 10 : 20,
+            MeleeWeaponItemId = attackWithSword ? sword : dagger,
+            CarriedOnHitGrants =
+            [
+                new CarriedOnHitGrant(Bonus(2, DamageType.Energy), sword, 10, FromWeaponItem: true),
+                // A ring's bonus counts with any attack
+                new CarriedOnHitGrant(Bonus(1, DamageType.Bashing), Guid.NewGuid(), 30)
+            ]
+        };
+
+        var bonus = AttackEffectService.BonusDamageFor(attack, critical: false);
+
+        Assert.AreEqual(energy, bonus.GetValueOrDefault(DamageType.Energy));
+        Assert.AreEqual(1, bonus.GetValueOrDefault(DamageType.Bashing));
+    }
+
+    [TestMethod]
     public void BonusDamageFor_SpecialAmmo_CountsItsBonusButNotTheAmmoModifier()
     {
         var attack = new TargetingAttackerData
@@ -131,5 +156,9 @@ public class BonusDamageTests
         Assert.IsTrue(AttackEffectGrant.CreateBonusDamage(2, DamageType.Energy, "Flame").IsDamageOnly);
         Assert.IsFalse(new AttackEffectGrant { EffectName = "Burning", BonusDamage = 2, DurationRounds = 3 }.IsDamageOnly,
             "With a duration it's an effect too");
+        Assert.IsTrue(new AttackEffectGrant { EffectName = "Flame", BonusDamage = 2, BehaviorState = """{"bonusDamage":2,"bonusDamageType":"Energy"}""" }.IsDamageOnly,
+            "An item effect's state holding only its bonus damage");
+        Assert.IsFalse(new AttackEffectGrant { EffectName = "Hex", BonusDamage = 2, BehaviorState = """{"bonusDamage":2,"modifiers":[]}""" }.IsDamageOnly,
+            "A state with more than the bonus damage is an effect too");
     }
 }

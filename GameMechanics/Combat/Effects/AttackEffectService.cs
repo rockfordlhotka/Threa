@@ -101,8 +101,8 @@ public class AttackEffectService
     /// skips the weapon in hand, whose template it reads itself). Taken when the attack is built
     /// (<see cref="AttackOptions"/>), by the attacker's side, and carried in
     /// <see cref="Messaging.TargetingAttackerData.CarriedOnHitGrants"/>: the defender's side can't
-    /// load the attacker (a player may not read an NPC). Bonus damage isn't carried (not applied
-    /// anywhere yet).
+    /// load the attacker (a player may not read an NPC). Their bonus damage, and the buffs' own, is
+    /// resolved with the hit (<see cref="BonusDamageFor"/>).
     /// </summary>
     public static List<CarriedOnHitGrant> CarriedGrants(CharacterEdit attacker, IEnumerable<CharacterItem> equippedItems)
     {
@@ -134,7 +134,8 @@ public class AttackEffectService
                 if (grant == null)
                     continue;
                 grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
-                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId));
+                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId,
+                    FromWeaponItem: item.Template.ItemType == ItemType.Weapon));
             }
         }
 
@@ -175,7 +176,8 @@ public class AttackEffectService
 
     /// <summary>
     /// An attack's bonus damage per type (Rocky 2026-12-04): what its carried grants add (buffs,
-    /// equipped items, the weapon in hand, the unarmed attack it's made with), plus the loaded
+    /// equipped items other than weapons, the weapon the attack is made with, the unarmed attack
+    /// it's made with), plus the loaded
     /// special ammo's (Shock, Hollow-point, Explosive). Critical-only bonuses count on a
     /// <paramref name="critical"/> hit. Each is an SV modifier for its damage type, resolved
     /// against armor separately (MultiDamageRequest.BonusDamage). Not the ammo's damage modifier,
@@ -195,6 +197,9 @@ public class AttackEffectService
         foreach (var carried in attack.CarriedOnHitGrants)
         {
             if (carried.OnlyWithThisWeapon && carried.SourceTemplateId != attack.WeaponTemplateId)
+                continue;
+            // Another weapon's bonus damage (one in the other hand) isn't this attack's damage
+            if (carried.FromWeaponItem && !carried.IsFromWeapon(attack.WeaponInHandItemId, attack.WeaponTemplateId))
                 continue;
             Add(carried.Grant);
         }
