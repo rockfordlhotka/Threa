@@ -1,4 +1,4 @@
-using Csla;
+﻿using Csla;
 using GameMechanics.Reference;
 using System;
 using System.Collections.Generic;
