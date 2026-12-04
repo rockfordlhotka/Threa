@@ -35,7 +35,25 @@ Characters can equip items in the following slots:
 
 ### Auto-Unequip Logic
 - When equipping an item to an occupied slot, the existing item is automatically unequipped
-- Items cannot be equipped from inside containers (must be in direct inventory)
+- What an item replaces comes off with it (and its "while equipped" effects end); a cursed item can't be swapped out
+- A one-handed item goes in either hand, a ring on any finger (`EquipmentRules.TargetSlots`)
+- An item inside a container is taken out first when it's equipped
+
+### Changing Equipment in Combat
+
+Rocky 2026-12-03. Out of combat every change is free. While the table (or local play) is in combat:
+
+| Change | In combat |
+|--------|-----------|
+| Draw, stow or swap what's in hand (MainHand / OffHand: weapons, shields) | An action: 1 AP + 1 FAT, or 2 AP |
+| Put on or take off jewelry | An action |
+| Slot a skill chip into a Skillwire, or pull it out | An action |
+| Armor, clothing, implants and other worn gear | Not allowed |
+
+An equipment action is paid like any action (`ActionPoints.PayAction`: counted for the
+multiple-action penalty), ends concentration and parry mode. A swap is one action, but it can't
+take off worn gear mid-combat. The rules are `EquipmentRules` (`InCombat`), applied by
+`EquipmentService` for the Play page's inventory and an NPC agent's `equip` / `unequip`.
 
 ## Item Bonuses
 

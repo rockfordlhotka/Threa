@@ -206,29 +206,9 @@ public class ItemManagementService
       // Get template for effects (DAL already normalizes EquipmentSlots)
       var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
 
-      // Determine target slots
-      List<EquipmentSlot> targetSlots;
-      if (template.OccupiesAllSlots || template.EquipmentSlots.Count <= 1)
-      {
-        // Use all template slots (or the single defined slot)
-        targetSlots = template.EquipmentSlots.Count > 0
-          ? template.EquipmentSlots
-          : (chosenSlot.HasValue
-              ? [chosenSlot.Value]
-              : []);
-      }
-      else
-      {
-        // Player must choose one slot from the available list
-        if (!chosenSlot.HasValue)
-          return ItemOperationResult.Failed("A specific slot must be chosen for this item.");
-        if (!template.EquipmentSlots.Contains(chosenSlot.Value))
-          return ItemOperationResult.Failed($"This item cannot be equipped in the {chosenSlot.Value.GetDisplayName()} slot.");
-        targetSlots = [chosenSlot.Value];
-      }
-
-      if (targetSlots.Count == 0)
-        return ItemOperationResult.Failed("This item has no valid equipment slots.");
+      var targetSlots = EquipmentRules.TargetSlots(template, chosenSlot, out var slotRefusal);
+      if (targetSlots == null)
+        return ItemOperationResult.Failed(slotRefusal!);
 
       // Check for implant requirements
       if (targetSlots.Any(s => s.IsImplant()))
@@ -237,11 +217,25 @@ public class ItemManagementService
         // For now, just allow implant equipping
       }
 
+      // Whatever holds those slots comes off: not a cursed item, and its equip effects end
+      var displaced = (await _itemDal.GetEquippedItemsAsync(character.Id))
+        .Where(i => i.Id != itemId && (targetSlots.Contains(i.EquippedSlot) || i.EquippedSlots.Any(targetSlots.Contains)))
+        .ToList();
+      foreach (var other in displaced)
+      {
+        var curse = _effectService.CanUnequipItem(character, other.Id);
+        if (!curse.IsAllowed)
+          return ItemOperationResult.Failed(
+            $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {curse.BlockReason}");
+      }
+
       // Equip in DAL (handles unequipping existing items in those slots)
       await _itemDal.EquipItemAsync(itemId, targetSlots);
+      foreach (var other in displaced)
+        _effectService.OnItemUnequipped(character, other.Id);
 
-      // Apply equip effects (WhileEquipped)
-      if (template.Effects.Count > 0)
+      // Apply equip effects (WhileEquipped); an item moving to another slot already has them
+      if (template.Effects.Count > 0 && !item.IsEquipped)
       {
         await _effectService.OnItemEquippedAsync(character, item, template);
       }

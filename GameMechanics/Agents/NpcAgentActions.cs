@@ -7,6 +7,7 @@ using Csla;
 using MedicalResolver = GameMechanics.Actions.MedicalResolver;
 using GameMechanics.Combat;
 using GameMechanics.GamePlay;
+using GameMechanics.Items;
 using GameMechanics.Messaging;
 using GameMechanics.Time;
 using Threa.Dal;
@@ -97,6 +98,26 @@ public sealed record AgentWeaponAmmo(
 public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, int ReloadLoads, int ConcentrationRounds);
 
 /// <summary>
+/// An item an NPC carries (<c>get_inventory</c>). <c>EquippedIn</c>: the slots it's in (empty when
+/// it isn't equipped). <c>Fits</c>: the slots it goes in (a one-handed item goes in either hand, a
+/// ring on any finger); <c>OccupiesAllSlots</c>: it fills all of them at once. <c>InContainer</c>:
+/// the container (or Skillwire, for a slotted chip) it's in. <c>InCombat</c>: what equipping or
+/// unequipping it takes in combat, "Action" or "NotInCombat" (null: it isn't equipment).
+/// <c>Cursed</c>: a curse keeps it equipped.
+/// </summary>
+public sealed record AgentInventoryItem(
+    Guid Id,
+    string Name,
+    string ItemType,
+    int Quantity,
+    IReadOnlyList<string> EquippedIn,
+    IReadOnlyList<string> Fits,
+    bool OccupiesAllSlots,
+    string? InContainer,
+    string? InCombat,
+    bool Cursed);
+
+/// <summary>
 /// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
 /// allow it. The message says why, for the agent.
 /// </summary>
@@ -119,6 +140,7 @@ public class NpcAgentActions
     private readonly ITargetingInteractionManager _targeting;
     private readonly CombatService _combat;
     private readonly WeaponReloadService _reload;
+    private readonly EquipmentService _equipment;
     private readonly RoundPhaseService _roundPhases;
     private readonly IDataPortal<TableEdit> _tablePortal;
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
@@ -134,6 +156,7 @@ public class NpcAgentActions
         ITargetingInteractionManager targeting,
         CombatService combat,
         WeaponReloadService reload,
+        EquipmentService equipment,
         RoundPhaseService roundPhases,
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
@@ -149,6 +172,7 @@ public class NpcAgentActions
         _targeting = targeting;
         _combat = combat;
         _reload = reload;
+        _equipment = equipment;
         _roundPhases = roundPhases;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -1033,6 +1057,155 @@ public class NpcAgentActions
             _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
         return AgentActionResult.From(AgentActionOutcome.Done, outcome.Message, proposalId);
     }
+
+    #endregion
+
+    #region Equipment
+
+    /// <summary>
+    /// Everything the NPC carries: what's equipped and where, the slots each equippable item goes
+    /// in, what it's inside (a container, or a Skillwire for a slotted chip), whether a curse holds
+    /// it, and what changing it takes in combat.
+    /// </summary>
+    public async Task<IReadOnlyList<AgentInventoryItem>> GetInventoryAsync(Guid tableId, int npcId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var items = await _itemDal.GetCharacterItemsAsync(npc.Id);
+        var names = items.ToDictionary(i => i.Id, i => ItemName(i));
+        return items
+            .OrderByDescending(i => i.IsEquipped)
+            .ThenBy(i => ItemName(i))
+            .Select(i =>
+            {
+                var template = i.Template;
+                bool equippable = template != null && EquipmentRules.IsEquippableType(template.ItemType);
+                bool chip = template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip;
+                var slots = i.IsEquipped ? EquipmentService.SlotsOf(i) : equippable ? EquipmentRules.TemplateSlots(template!) : [];
+                return new AgentInventoryItem(
+                    i.Id,
+                    ItemName(i),
+                    template?.ItemType.ToString() ?? "",
+                    i.StackSize,
+                    EquipmentService.SlotsOf(i).Select(s => s.ToString()).ToList(),
+                    equippable ? EquipmentRules.TemplateSlots(template!).Select(s => s.ToString()).ToList() : [],
+                    template?.OccupiesAllSlots == true,
+                    i.ContainerItemId is { } c ? names.GetValueOrDefault(c) : null,
+                    (equippable || chip) ? EquipmentRules.InCombat(template!, slots).ToString() : null,
+                    npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip));
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Proposes that an NPC equips an item it carries, as a character does on the Play page's
+    /// inventory: into <paramref name="slot"/> (null: the item's own; needed when it may go in
+    /// several), replacing what's there; taken out of a container first. A skill chip is slotted
+    /// into the NPC's Skillwire instead. Out of combat it's free; in combat drawing or swapping what's
+    /// in hand, jewelry and chips is an action (1 AP + 1 FAT, or 2 AP) that ends concentration, and
+    /// other worn gear can't be changed.
+    /// </summary>
+    /// <param name="item">The item's id or name, from <see cref="GetInventoryAsync"/>.</param>
+    /// <exception cref="AgentActionException">The NPC can't equip it now.</exception>
+    public async Task<AgentActionResult> EquipAsync(Guid tableId, int npcId, string item, Threa.Dal.Dto.EquipmentSlot? slot,
+        ActionCostType costType, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var chosen = await FindItemAsync(npc, item, preferEquipped: false);
+        var request = chosen.Template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip
+            ? new EquipmentRequest(EquipmentChangeKind.LoadChip, chosen.Id)
+            : new EquipmentRequest(EquipmentChangeKind.Equip, chosen.Id, slot);
+        string summary = request.Kind == EquipmentChangeKind.LoadChip
+            ? $"{npc.Name} slots {ItemName(chosen)} into its Skillwire"
+            : $"{npc.Name} equips {ItemName(chosen)}" + (slot is { } s ? $" ({s})" : "");
+        return await ProposeEquipmentChangeAsync(tableId, npc, request, ProposalKind.Equip, summary, costType, cancellationToken);
+    }
+
+    /// <summary>
+    /// Proposes that an NPC unequips an item into its inventory (a skill chip comes out of its
+    /// Skillwire), as on the Play page: free out of combat; in combat stowing what's in hand,
+    /// jewelry and chips is an action, and other worn gear can't be taken off. A cursed item can't be.
+    /// </summary>
+    /// <param name="item">The item's id or name, from <see cref="GetInventoryAsync"/>.</param>
+    /// <exception cref="AgentActionException">The NPC can't unequip it now.</exception>
+    public async Task<AgentActionResult> UnequipAsync(Guid tableId, int npcId, string item, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var chosen = await FindItemAsync(npc, item, preferEquipped: true);
+        var request = chosen.Template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip && chosen.ContainerItemId.HasValue
+            ? new EquipmentRequest(EquipmentChangeKind.UnloadChip, chosen.Id)
+            : new EquipmentRequest(EquipmentChangeKind.Unequip, chosen.Id);
+        string summary = request.Kind == EquipmentChangeKind.UnloadChip
+            ? $"{npc.Name} pulls {ItemName(chosen)} from its Skillwire"
+            : $"{npc.Name} unequips {ItemName(chosen)}";
+        return await ProposeEquipmentChangeAsync(tableId, npc, request, ProposalKind.Unequip, summary, costType, cancellationToken);
+    }
+
+    private async Task<AgentActionResult> ProposeEquipmentChangeAsync(Guid tableId, CharacterEdit npc, EquipmentRequest request,
+        ProposalKind kind, string summary, ActionCostType costType, CancellationToken cancellationToken)
+    {
+        bool inCombat = await InCombatAsync(tableId);
+        if (await _equipment.RefusalAsync(npc, request, inCombat, costType) is { } refusal)
+            throw new AgentActionException(refusal);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npc.Id,
+            NpcName = npc.Name,
+            Kind = kind,
+            Summary = summary + (inCombat ? $" ({Describe(ActionCost.For(costType))})" : " (free, out of combat)")
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        EquipmentOutcome outcome;
+        try
+        {
+            // The table may have moved on (combat started or ended): the change is checked and made
+            // with fresh state, in one transaction
+            await RequireActiveTableAsync(tableId);
+            await FetchNpcAsync(tableId, npc.Id);
+            outcome = await _equipment.ChangeAsync(npc.Id, request, await InCombatAsync(tableId), costType);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but it can't be done now: {ex.Message}", proposal.Id);
+        }
+
+        var category = outcome.WasAction ? ActivityCategory.Combat : ActivityCategory.Action;
+        _activityLog.Publish(tableId, outcome.Message, TableTimeService.GmSource, category);
+        if (outcome.ConcentrationNote != null)
+            _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        return AgentActionResult.From(AgentActionOutcome.Done, outcome.Message, proposal.Id);
+    }
+
+    // The NPC's item by id, then by name (case-insensitive); of several with that name, one that is
+    // (preferEquipped) or isn't equipped
+    private async Task<Threa.Dal.Dto.CharacterItem> FindItemAsync(CharacterEdit npc, string item, bool preferEquipped)
+    {
+        var items = await _itemDal.GetCharacterItemsAsync(npc.Id);
+        if (Guid.TryParse(item, out var id))
+            return items.FirstOrDefault(i => i.Id == id)
+                ?? throw new AgentActionException($"{npc.Name} has no item {id}. get_inventory lists what it carries.");
+        var named = items.Where(i => ItemName(i).Equals(item.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (named.Count == 0)
+            throw new AgentActionException($"{npc.Name} carries no \"{item}\". get_inventory lists what it carries.");
+        var preferred = named.Where(i => i.IsEquipped == preferEquipped).ToList();
+        var pick = preferred.Count > 0 ? preferred : named;
+        return pick.Count == 1
+            ? pick[0]
+            : throw new AgentActionException($"{npc.Name} carries {pick.Count} \"{item}\": name one by its id from get_inventory.");
+    }
+
+    private static string ItemName(Threa.Dal.Dto.CharacterItem item) =>
+        item.CustomName ?? item.Template?.Name ?? "(unknown item)";
+
+    private async Task<bool> InCombatAsync(Guid tableId) => (await _tablePortal.FetchAsync(tableId)).IsInCombat;
 
     #endregion
 

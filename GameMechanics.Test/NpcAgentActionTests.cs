@@ -1061,4 +1061,163 @@ public class NpcAgentActionTests : TestBase
     }
 
     #endregion
+
+    #region Equipment
+
+    /// <summary>Gives the Brigand a dagger and a breastplate, neither equipped.</summary>
+    private async Task<(Guid Dagger, Guid Breastplate)> GiveBrigandGearAsync(Scenario s)
+    {
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var dagger = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Dagger", ItemType = ItemType.Weapon, WeaponType = WeaponType.Dagger,
+            EquipmentSlot = EquipmentSlot.MainHand, RelatedSkill = "Swords", DamageClass = 1, IsActive = true
+        });
+        var breastplate = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Breastplate", ItemType = ItemType.Armor, EquipmentSlot = EquipmentSlot.Chest, IsActive = true
+        });
+        var daggerItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = dagger.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        var breastplateItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = breastplate.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        return (daggerItem.Id, breastplateItem.Id);
+    }
+
+    private async Task EndCombatAsync(Scenario s)
+    {
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(s.TableId);
+        table.IsInCombat = false;
+        await tableDal.SaveTableAsync(table);
+    }
+
+    [TestMethod]
+    public async Task GetInventory_ListsEquippedAndCarried_WithTheCombatRule()
+    {
+        var s = await SetupAsync();
+        var (dagger, breastplate) = await GiveBrigandGearAsync(s);
+
+        var items = await s.Actions.GetInventoryAsync(s.TableId, s.Brigand);
+
+        var sword = items.Single(i => i.Name == "Arming sword");
+        CollectionAssert.AreEqual(new[] { "MainHand" }, sword.EquippedIn.ToArray());
+        Assert.AreEqual("Action", sword.InCombat);
+        var armor = items.Single(i => i.Id == breastplate);
+        Assert.AreEqual(0, armor.EquippedIn.Count);
+        CollectionAssert.AreEqual(new[] { "Chest" }, armor.Fits.ToArray());
+        Assert.AreEqual("NotInCombat", armor.InCombat);
+        Assert.IsTrue(items.Any(i => i.Id == dagger));
+    }
+
+    [TestMethod]
+    public async Task Equip_GmApprovesInCombat_DrawsIntoTheOffHandAndPays()
+    {
+        var s = await SetupAsync();
+        var (dagger, _) = await GiveBrigandGearAsync(s);
+
+        var equip = s.Actions.EquipAsync(s.TableId, s.Brigand, "dagger", EquipmentSlot.OffHand, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Equip, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand equips Dagger (OffHand) (1 AP + 1 FAT)");
+        Assert.IsFalse((await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(dagger)).IsEquipped,
+            "Nothing happens before the GM approves");
+        s.Queue.Approve(proposal.Id);
+        var result = await equip;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var stored = await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(dagger);
+        Assert.AreEqual(EquipmentSlot.OffHand, stored.EquippedSlot);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available);
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+        Assert.AreEqual(1, brigand.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public async Task Equip_ArmorInCombat_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        await GiveBrigandGearAsync(s);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.EquipAsync(s.TableId, s.Brigand, "Breastplate", null, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "during combat");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Equip_ArmorOutOfCombat_FreeOnApproval()
+    {
+        var s = await SetupAsync();
+        var (_, breastplate) = await GiveBrigandGearAsync(s);
+        await EndCombatAsync(s);
+
+        var equip = s.Actions.EquipAsync(s.TableId, s.Brigand, breastplate.ToString(), null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "(free, out of combat)");
+        s.Queue.Approve(proposal.Id);
+        var result = await equip;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsTrue((await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(breastplate)).IsEquipped);
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task Unequip_GmApprovesInCombat_StowsTheSword()
+    {
+        var s = await SetupAsync();
+
+        var unequip = s.Actions.UnequipAsync(s.TableId, s.Brigand, "Arming sword", ActionCostType.TwoAP);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Unequip, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await unequip;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var items = await Services!.GetRequiredService<ICharacterItemDal>().GetCharacterItemsAsync(s.Brigand);
+        Assert.IsFalse(items.Single(i => i.Template?.Name == "Arming sword").IsEquipped);
+        Assert.AreEqual(4, (await FetchAsync(s.Brigand)).ActionPoints.Available, "2 AP");
+    }
+
+    [TestMethod]
+    public async Task Equip_CombatStartsBeforeApproval_CheckedAgainWithFreshState()
+    {
+        var s = await SetupAsync();
+        var (_, breastplate) = await GiveBrigandGearAsync(s);
+        await EndCombatAsync(s);
+
+        var equip = s.Actions.EquipAsync(s.TableId, s.Brigand, "Breastplate", null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(s.TableId);
+        table.IsInCombat = true;
+        await tableDal.SaveTableAsync(table);
+        s.Queue.Approve(proposal.Id);
+        var result = await equip;
+
+        Assert.AreEqual("Failed", result.Outcome);
+        StringAssert.Contains(result.Message, "during combat");
+        Assert.IsFalse((await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(breastplate)).IsEquipped);
+    }
+
+    [TestMethod]
+    public async Task Equip_UnknownItem_RefusedWithAPointer()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.EquipAsync(s.TableId, s.Brigand, "Halberd", null, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "get_inventory");
+    }
+
+    #endregion
 }

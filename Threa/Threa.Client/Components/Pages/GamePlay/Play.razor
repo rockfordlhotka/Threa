@@ -382,7 +382,7 @@ else
         }
         else if (activeTab == "Inventory")
         {
-            <TabPlayInventory Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
+            <TabPlayInventory Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" OnCharacterChanged="SaveCharacterAsync" />
         }
         else if (activeTab == "Narrative")
         {

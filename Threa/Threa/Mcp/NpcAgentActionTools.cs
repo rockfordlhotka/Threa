@@ -12,7 +12,7 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
-/// rest, reload and unload, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// rest, reload and unload, equip and unequip, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// </summary>
@@ -33,6 +33,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Reload = "reload";
     public const string Unload = "unload";
     public const string Treat = "treat";
+    public const string Equip = "equip";
+    public const string Unequip = "unequip";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -305,7 +307,71 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(weapon) ? null : weapon.Trim(), rounds, ParseCost(payWith), cancellationToken));
     }
 
-    [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
+    [McpServerTool(Name = "get_inventory", Title = "Get an NPC's inventory",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Lists everything one of your NPCs carries: each item's id, what's equipped and in which slots, the " +
+                 "slots an item goes in (Fits; a one-handed item goes in either hand, a ring on any finger), the " +
+                 "container (or Skillwire, for a slotted chip) it's in, whether a curse keeps it on, and what changing " +
+                 "it takes in combat (InCombat: Action, or NotInCombat).")]
+    public async Task<Inventory> GetInventoryAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId)
+    {
+        try
+        {
+            return new(await actions.GetInventoryAsync(TableIdOf(request), npcId));
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    /// <summary>Structured output must be an object, so the list is wrapped.</summary>
+    public sealed record Inventory(IReadOnlyList<AgentInventoryItem> Items);
+
+    private const string EquipCosts =
+        " Out of combat it's free. In combat, drawing, stowing or swapping what's in hand (weapons, shields), jewelry " +
+        "and skill chips is an action (1 AP + 1 FAT, or 2 AP) that ends any concentration and parry mode; armor, " +
+        "clothing, implants and other worn gear can't be changed during combat.";
+
+    [McpServerTool(Name = Equip, Title = "Equip an item", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs equips an item it carries (from get_inventory), as a player does on the " +
+                 "Play page: it goes in the slot you name (or its own), replacing what's there (not a cursed item), and " +
+                 "comes out of a container first. A skill chip is slotted into the NPC's Skillwire instead." + EquipCosts +
+                 WaitsForGm)]
+    public async Task<AgentActionResult> EquipAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The item's id or name, from get_inventory.")] string item,
+        [Description("Optional slot, from the item's Fits (e.g. MainHand, OffHand, FingerLeft2); needed when it may go in " +
+                     "several. A one-handed weapon goes in either hand.")] string? slot = null,
+        [Description(PayWithDescription + " (in combat)")] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.EquipAsync(tableId, npcId, Required(item, nameof(item)),
+            ParseEnum<Threa.Dal.Dto.EquipmentSlot>(slot, nameof(slot)), ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = Unequip, Title = "Unequip an item", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs takes off or stows an equipped item into its inventory (a slotted skill " +
+                 "chip comes out of its Skillwire), as on the Play page. A cursed item can't be." + EquipCosts + WaitsForGm)]
+    public async Task<AgentActionResult> UnequipAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The item's id or name, from get_inventory.")] string item,
+        [Description(PayWithDescription + " (in combat)")] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.UnequipAsync(tableId, npcId, Required(item, nameof(item)),
+            ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = BuyBackTime,Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
     [Description("While the GM calls for buy-backs (round timeline stage BuyBackCall), proposes how many phases one of " +
                  "your NPCs buys back: n phases gives an extra action at P-n for n × (1 AP + 1 FAT), or 2 AP each, " +
@@ -380,6 +446,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             "2AP" => ActionCostType.TwoAP,
             _ => throw new McpException("payWith must be \"AP+FAT\" or \"2AP\".")
         };
+
+    private static string Required(string? value, string name) =>
+        string.IsNullOrWhiteSpace(value) ? throw new McpException($"{name} is required.") : value.Trim();
 
     private static int NotNegative(int value, string name) =>
         value >= 0 ? value : throw new McpException($"{name} can't be negative.");
