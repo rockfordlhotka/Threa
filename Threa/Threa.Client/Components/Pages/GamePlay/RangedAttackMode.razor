@@ -725,6 +725,11 @@
                                         </div>
                                     }
                                 }
+                                @if (attackResult.Hit || attackResult.Hits.Any(h => h.Hit))
+                                {
+                                    <ExtraDamageNote Extra="@extraDamage" CriticalExtra="@criticalExtraDamage"
+                                                     CriticalText="@($"a round's RV {GameMechanics.GameRules.CriticalSuccessValue}+")" />
+                                }
                                 @* AOE results are shown based on IsAOE property, not FireMode *@
                                 @if (attackResult.IsAOE)
                                 {
@@ -802,6 +807,14 @@
 
     [Parameter]
     public EventCallback<RangedAttackCompleteData> OnAttackComplete { get; set; }
+
+    /// <summary>The attacker's options (<c>AttackOptions</c>): a shot's extra damage, from its effects and loaded round.</summary>
+    [Parameter]
+    public AttackOptions? Options { get; set; }
+
+    // The shot's extra damage, for the defender's damage resolution
+    private IReadOnlyList<GameMechanics.Combat.BonusDamagePart> extraDamage = [];
+    private IReadOnlyList<GameMechanics.Combat.BonusDamagePart> criticalExtraDamage = [];
 
     // Target selection state
     private bool targetSelected;
@@ -1081,6 +1094,13 @@
             request.TVAdjustment = tvAdjustment;
         }
 
+        // The shot's extra damage (its effects and the loaded round's), before the round is spent
+        var firedWeapon = GetSelectedWeapon();
+        extraDamage = Options != null && firedWeapon != null ? Options.BonusDamage(firedWeapon, critical: false) : [];
+        criticalExtraDamage = Options != null && firedWeapon != null
+            ? GameMechanics.Combat.BonusDamagePart.CriticalExtra(extraDamage, Options.BonusDamage(firedWeapon, critical: true))
+            : [];
+
         // Resolve attack
         var resolver = new FirearmAttackResolver(DiceRoller);
         attackResult = resolver.Resolve(request);
@@ -1165,6 +1185,13 @@
             }
 
             message += $" ({attackResult.AmmoConsumed} ammo used, {attackResult.AmmoRemaining} remaining)";
+        }
+        if (attackResult.Hit || attackResult.Hits.Any(h => h.Hit))
+        {
+            if (extraDamage.Count > 0)
+                message += $", extra damage {GameMechanics.Combat.BonusDamagePart.Describe(extraDamage)}";
+            if (criticalExtraDamage.Count > 0)
+                message += $", on a critical also {GameMechanics.Combat.BonusDamagePart.Describe(criticalExtraDamage)}";
         }
 
         var completeData = new RangedAttackCompleteData

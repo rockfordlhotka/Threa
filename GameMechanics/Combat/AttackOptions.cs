@@ -171,6 +171,21 @@ public sealed class AttackOptions
     }
 
     /// <summary>
+    /// The extra damage a melee attack with <paramref name="weapon"/> deals (effects of the
+    /// attacker's buffs, equipped items and the weapon; critical-only ones on a
+    /// <paramref name="critical"/> hit), for the Play page's local attack to report to the defender.
+    /// </summary>
+    public IReadOnlyList<BonusDamagePart> BonusDamage(MeleeWeaponInfo? weapon, bool critical) =>
+        Effects.AttackEffectService.BonusDamageFor(BuildMelee(weapon), critical);
+
+    /// <summary>
+    /// The extra damage a shot from <paramref name="weapon"/> deals (as for a melee attack, plus its
+    /// loaded round's), for the Play page's local ranged attack to report to the defender.
+    /// </summary>
+    public IReadOnlyList<BonusDamagePart> BonusDamage(RangedWeaponInfo weapon, bool critical) =>
+        Effects.AttackEffectService.BonusDamageFor(BuildRanged(weapon), critical);
+
+    /// <summary>
     /// A ranged attack with <paramref name="weapon"/>: its skill, modifiers, damage,
     /// loaded ammo and fire modes.
     /// </summary>

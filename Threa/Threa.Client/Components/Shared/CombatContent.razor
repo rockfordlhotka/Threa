@@ -379,6 +379,7 @@
                     WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
                     WeaponDamageClass="@(selectedMeleeWeapon?.WeaponDamageClass ?? 1)"
                     AvailableWeapons="meleeWeaponOptions"
+                    Options="attackOptions"
                     OnWeaponChanged="OnMeleeWeaponChanged"
                     OnCancel="ReturnToDefault"
                     OnAttackComplete="OnAttackComplete" />
@@ -427,6 +428,7 @@
         <RangedAttackMode Character="Character"
                           Table="Table"
                           AvailableWeapons="rangedWeapons"
+                          Options="attackOptions"
                           OnCancel="ReturnToDefault"
                           OnAttackComplete="OnRangedAttackComplete" />
     }

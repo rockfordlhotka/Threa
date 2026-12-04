@@ -55,6 +55,39 @@
                             </select>
                         </div>
 
+                        <div class="mb-3">
+                            <label class="form-label">Extra damage</label>
+                            @foreach (var extra in extraDamage)
+                            {
+                                <div class="d-flex gap-2 mb-2 align-items-center">
+                                    <span>+</span>
+                                    <input type="number" class="form-control" style="width: 80px" min="1" @bind="extra.Amount" />
+                                    <select class="form-select" style="width: 130px" @bind="extra.Type">
+                                        @foreach (var type in Enum.GetValues<DamageType>())
+                                        {
+                                            <option value="@type">@type</option>
+                                        }
+                                    </select>
+                                    <select class="form-select" @bind="extra.Condition">
+                                        @foreach (var condition in Enum.GetValues<BonusDamageCondition>())
+                                        {
+                                            <option value="@condition">@GameMechanics.Items.ItemEffectSummary.Dealt(condition)</option>
+                                        }
+                                    </select>
+                                    <button class="btn btn-outline-danger btn-sm" title="Remove" @onclick="() => extraDamage.Remove(extra)">
+                                        <i class="bi bi-x"></i>
+                                    </button>
+                                </div>
+                            }
+                            <button class="btn btn-outline-secondary btn-sm" @onclick="() => extraDamage.Add(new ExtraDamage())">
+                                <i class="bi bi-plus"></i> Extra damage
+                            </button>
+                            <small class="text-muted d-block mt-1">
+                                From the attacker's effects (the attacker's screen lists them, e.g. +2 Energy (always)):
+                                each is its own damage roll at the SV + the amount, against your armor for its type.
+                            </small>
+                        </div>
+
                         @if (!InitialCalledShotLocation.HasValue)
                         {
                             <!-- Called Shot -->
@@ -154,6 +187,13 @@
                                     <td>Dice Roll:</td>
                                     <td class="fw-bold">@GetDicePreview()</td>
                                 </tr>
+                                @if (ExtraParts.Count > 0)
+                                {
+                                    <tr>
+                                        <td>Extra damage:</td>
+                                        <td class="fw-bold">@BonusDamagePart.Describe(ExtraParts)</td>
+                                    </tr>
+                                }
                                 @if (InitialCalledShotLocation.HasValue || (isCalledShot && selectedCalledShotLocation.HasValue))
                                 {
                                     var displayLocation = InitialCalledShotLocation ?? selectedCalledShotLocation ?? HitLocation.Torso;
@@ -304,7 +344,37 @@
                             </tbody>
                         </table>
 
-                        @if (result.FullyAbsorbed)
+                        @if (ExtraParts.Count > 0)
+                        {
+                            <h6>Extra damage</h6>
+                            <table class="table table-sm">
+                                <tbody>
+                                    @foreach (var extra in extraResults)
+                                    {
+                                        <tr>
+                                            <td>@extra.DamageType SV @extra.IncomingSV</td>
+                                            <td class="text-success">-@extra.TotalAbsorbed</td>
+                                            <td>
+                                                @if (extra.FullyAbsorbed)
+                                                {
+                                                    <text>absorbed</text>
+                                                }
+                                                else
+                                                {
+                                                    <text>@extra.FatigueDamage FAT, @extra.VitalityDamage VIT</text>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            <p class="small text-muted">
+                                Extra damage of the weapon's own type is in its roll above; extra damage with a
+                                condition (e.g. only through armor) is dealt only when it holds.
+                            </p>
+                        }
+
+                        @if (AllAbsorbed)
                         {
                             <div class="alert alert-success">
                                 <i class="bi bi-shield-check"></i>
@@ -313,9 +383,9 @@
                         }
                         else
                         {
-                            <div class="alert @(result.CausedWound ? "alert-danger" : "alert-warning")">
+                            <div class="alert @(AnyWound ? "alert-danger" : "alert-warning")">
                                 <h5>
-                                    @if (result.CausedWound)
+                                    @if (AnyWound)
                                     {
                                         <i class="bi bi-bandaid"></i>
                                         <text>Wounded!</text>
@@ -328,18 +398,18 @@
                                 </h5>
                                 <div class="d-flex gap-4">
                                     <div>
-                                        <span class="text-danger fw-bold fs-4">@result.FatigueDamage</span>
+                                        <span class="text-danger fw-bold fs-4">@TotalFatigue</span>
                                         <small class="text-muted">FAT</small>
                                     </div>
                                     <div>
-                                        <span class="text-danger fw-bold fs-4">@result.VitalityDamage</span>
+                                        <span class="text-danger fw-bold fs-4">@TotalVitality</span>
                                         <small class="text-muted">VIT</small>
                                     </div>
-                                    @if (result.WoundCount > 0)
+                                    @if (TotalWounds > 0)
                                     {
                                         <div>
-                                            <span class="text-danger fw-bold fs-4">@result.WoundCount</span>
-                                            <small class="text-muted">Wound@(result.WoundCount > 1 ? "s" : "")</small>
+                                            <span class="text-danger fw-bold fs-4">@TotalWounds</span>
+                                            <small class="text-muted">Wound@(TotalWounds > 1 ? "s" : "")</small>
                                         </div>
                                     }
                                 </div>
@@ -397,8 +467,30 @@
     private bool shieldBlockUsed;
     private ShieldBlockResultData? shieldBlockResult;
 
-    // Result state
+    // Result state: the weapon's pass, then the extra damage's own passes
     private DamageResolutionResult? result;
+    private List<DamageResolutionResult> extraResults = [];
+
+    // Extra damage from the attacker's effects, entered by the defender
+    private List<ExtraDamage> extraDamage = [];
+
+    private sealed class ExtraDamage
+    {
+        public int Amount { get; set; } = 1;
+        public DamageType Type { get; set; } = DamageType.Energy;
+        public BonusDamageCondition Condition { get; set; }
+    }
+
+    private List<BonusDamagePart> ExtraParts =>
+        extraDamage.Where(e => e.Amount > 0).Select(e => new BonusDamagePart(e.Type, e.Amount, e.Condition)).ToList();
+
+    private IEnumerable<DamageResolutionResult> AllPasses =>
+        result == null ? [] : [result, .. extraResults];
+    private bool AllAbsorbed => AllPasses.All(r => r.FullyAbsorbed);
+    private bool AnyWound => AllPasses.Any(r => r.CausedWound);
+    private int TotalFatigue => AllPasses.Sum(r => r.FatigueDamage);
+    private int TotalVitality => AllPasses.Sum(r => r.VitalityDamage);
+    private int TotalWounds => AllPasses.Sum(r => r.WoundCount);
 
     protected override void OnParametersSet()
     {
@@ -496,23 +588,44 @@
             ? DefenderEquipment.GetShield(EquippedItems ?? [])
             : null;
 
-        // Build damage request
-        var request = new DamageRequest
+        extraResults = [];
+        var extra = ExtraParts;
+        if (extra.Count == 0)
         {
-            IncomingSV = inputSV,
-            HitLocation = hitLocation,
-            DamageType = selectedDamageType,
-            DamageClass = selectedDamageClass,
-            DefenderArmorAS = ArmorSkillAS,
-            ArmorPieces = armorAtLocation,
-            Shield = shieldInfo,
-            ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
-            ShieldBlockRV = shieldBlockResult?.RV
-        };
-
-        // Resolve damage
-        var resolver = new DamageResolver(DiceRoller);
-        result = resolver.Resolve(request);
+            var request = new DamageRequest
+            {
+                IncomingSV = inputSV,
+                HitLocation = hitLocation,
+                DamageType = selectedDamageType,
+                DamageClass = selectedDamageClass,
+                DefenderArmorAS = ArmorSkillAS,
+                ArmorPieces = armorAtLocation,
+                Shield = shieldInfo,
+                ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
+                ShieldBlockRV = shieldBlockResult?.RV
+            };
+            result = new DamageResolver(DiceRoller).Resolve(request);
+        }
+        else
+        {
+            // With extra damage: one pass per type, as a targeted hit is resolved (an extra of the
+            // weapon's type adds to it, another type is its own roll; one armor check for all)
+            var multi = new MultiDamageResolver(DiceRoller).Resolve(new MultiDamageRequest
+            {
+                BaseSV = inputSV,
+                WeaponDamage = WeaponDamageProfile.FromSingle(selectedDamageType, 0),
+                BonusDamage = extra,
+                DamageClass = selectedDamageClass,
+                HitLocation = hitLocation,
+                DefenderArmorAS = ArmorSkillAS,
+                ArmorPieces = armorAtLocation,
+                Shield = shieldInfo,
+                ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
+                ShieldBlockRV = shieldBlockResult?.RV
+            });
+            result = multi.PerTypeResults[0];
+            extraResults = multi.PerTypeResults.Skip(1).ToList();
+        }
 
         resolutionPhase = ResolutionPhase.Result;
     }
@@ -520,24 +633,24 @@
     private string GetResultHeaderClass()
     {
         if (result == null) return "bg-secondary";
-        if (result.FullyAbsorbed) return "bg-success";
-        if (result.CausedWound) return "bg-danger";
+        if (AllAbsorbed) return "bg-success";
+        if (AnyWound) return "bg-danger";
         return "bg-warning";
     }
 
     private string GetResultIcon()
     {
         if (result == null) return "bi-question-circle";
-        if (result.FullyAbsorbed) return "bi-shield-check";
-        if (result.CausedWound) return "bi-bandaid";
+        if (AllAbsorbed) return "bi-shield-check";
+        if (AnyWound) return "bi-bandaid";
         return "bi-exclamation-triangle";
     }
 
     private string GetResultTitle()
     {
         if (result == null) return "Damage Resolution";
-        if (result.FullyAbsorbed) return "Damage Absorbed!";
-        if (result.CausedWound) return $"Wounded at {result.HitLocation}!";
+        if (AllAbsorbed) return "Damage Absorbed!";
+        if (AnyWound) return $"Wounded at {result.HitLocation}!";
         return $"Damage to {result.HitLocation}";
     }
 
@@ -547,13 +660,13 @@
 
         // Pending FAT/VIT, wounds at the hit location, shield/armor durability: the same as a
         // targeted hit (no on-hit effects: the attacker and weapon aren't known here)
-        await CombatService.ApplyDamageAsync(Character, result.FatigueDamage, result.VitalityDamage,
-            result.WoundCount, result.HitLocation, result.AbsorptionSteps, EquippedItems);
+        await CombatService.ApplyDamageAsync(Character, TotalFatigue, TotalVitality,
+            TotalWounds, result.HitLocation, AllPasses.SelectMany(r => r.AbsorptionSteps).ToList(), EquippedItems);
 
         // Concentration: a passive defense's check against the attacker's AV, at -1 per 2 damage,
         // then incapacitation (as a targeted hit applies them)
         string? concentration = ConcentrationCheckAV is int av
-            ? CombatService.CheckConcentrationUnderAttack(Character, activeDefense: false, av, result.FatigueDamage + result.VitalityDamage)
+            ? CombatService.CheckConcentrationUnderAttack(Character, activeDefense: false, av, TotalFatigue + TotalVitality)
             : null;
         concentration = GameMechanics.Combat.CombatService.BreakConcentrationIfIncapacitated(Character) ?? concentration;
 
@@ -569,24 +682,25 @@
     {
         if (result == null) return "";
 
-        if (result.FullyAbsorbed)
+        string extra = ExtraParts.Count > 0 ? $" with extra damage {BonusDamagePart.Describe(ExtraParts)}" : "";
+        if (AllAbsorbed)
         {
-            return $"{Character?.Name} absorbs all damage (SV {result.IncomingSV} to {result.HitLocation})";
+            return $"{Character?.Name} absorbs all damage (SV {result.IncomingSV}{extra} to {result.HitLocation})";
         }
 
         var parts = new List<string>();
         parts.Add($"{Character?.Name} takes");
 
-        if (result.FatigueDamage > 0)
-            parts.Add($"{result.FatigueDamage} FAT");
+        if (TotalFatigue > 0)
+            parts.Add($"{TotalFatigue} FAT");
 
-        if (result.VitalityDamage > 0)
-            parts.Add($"{result.VitalityDamage} VIT");
+        if (TotalVitality > 0)
+            parts.Add($"{TotalVitality} VIT");
 
-        parts.Add($"to {result.HitLocation}");
+        parts.Add($"to {result.HitLocation}{extra}");
 
-        if (result.WoundCount > 0)
-            parts.Add($"({result.WoundCount} wound{(result.WoundCount > 1 ? "s" : "")})");
+        if (TotalWounds > 0)
+            parts.Add($"({TotalWounds} wound{(TotalWounds > 1 ? "s" : "")})");
 
         return string.Join(" ", parts);
     }
@@ -595,6 +709,7 @@
     {
         resolutionPhase = ResolutionPhase.Input;
         result = null;
+        extraResults = [];
         shieldBlockUsed = false;
         shieldBlockResult = null;
     }

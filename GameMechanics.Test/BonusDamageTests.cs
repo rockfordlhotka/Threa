@@ -123,6 +123,28 @@ public class BonusDamageTests
     }
 
     [TestMethod]
+    public void Describe_Parts_InPlainWords()
+    {
+        Assert.AreEqual("+2 Energy (always), +1 Piercing (if the weapon gets through)",
+            BonusDamagePart.Describe([new(DamageType.Energy, 2), new(DamageType.Piercing, 1, BonusDamageCondition.Penetrates)]));
+        Assert.AreEqual("", BonusDamagePart.Describe([]));
+    }
+
+    [TestMethod]
+    public void CriticalExtra_OnlyWhatACriticalAdds()
+    {
+        IReadOnlyList<BonusDamagePart> normal = [new(DamageType.Energy, 2)];
+        IReadOnlyList<BonusDamagePart> onCritical = [new(DamageType.Energy, 5), new(DamageType.Cutting, 1, BonusDamageCondition.Penetrates)];
+
+        var extra = BonusDamagePart.CriticalExtra(normal, onCritical);
+
+        CollectionAssert.AreEqual(
+            new[] { new BonusDamagePart(DamageType.Energy, 3), new BonusDamagePart(DamageType.Cutting, 1, BonusDamageCondition.Penetrates) },
+            extra.ToArray());
+        Assert.AreEqual(0, BonusDamagePart.CriticalExtra(normal, normal).Count, "No critical-only bonus: nothing extra");
+    }
+
+    [TestMethod]
     public void Resolve_BonusOfAnotherType_ItsOwnPassAtTheHitsSvPlusTheBonus()
     {
         var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4), [new(DamageType.Energy, 2)]);

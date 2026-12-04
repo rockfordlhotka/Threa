@@ -1,0 +1,31 @@
+@using GameMechanics.Combat
+
+@* A local attack's extra damage from the attacker's effects, for the attacker to tell the defender
+   (who enters it in Damage Resolution). Nothing when there's none. *@
+@if (Extra.Count > 0 || CriticalExtra.Count > 0)
+{
+    <div class="alert alert-warning">
+        <strong>Extra damage: tell the defender too</strong>
+        @if (Extra.Count > 0)
+        {
+            <div>@BonusDamagePart.Describe(Extra)</div>
+        }
+        @if (CriticalExtra.Count > 0)
+        {
+            <div><small>On a critical (@CriticalText): also @BonusDamagePart.Describe(CriticalExtra)</small></div>
+        }
+        <small class="text-muted">Each is its own damage roll at the hit's SV + the amount.</small>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> Extra { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> CriticalExtra { get; set; } = [];
+
+    /// <summary>What a critical is for this attack, e.g. "SV 8+" (melee) or "RV 8+" (a round).</summary>
+    [Parameter]
+    public string CriticalText { get; set; } = "";
+}
