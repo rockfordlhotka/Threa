@@ -51,6 +51,18 @@ public class ItemEffectSummaryTests
     }
 
     [TestMethod]
+    public void WhatItDoes_AttackersEffect_SaysAttacker()
+    {
+        var state = new ItemEffectState { AppliesToAttacker = true, BonusDamage = 2, BonusDamageType = DamageType.Energy, BonusDamageCondition = BonusDamageCondition.Always };
+        state.Modifiers.Add(new BuffModifier { Type = BuffModifierType.Attribute, Target = "STR", Value = 1 });
+
+        var text = ItemEffectSummary.WhatItDoes(ItemEffectTrigger.OnAttackWith, "Blood Rush", EffectType.ItemEffect, 2,
+            state.Serialize(), false, false, 0);
+
+        Assert.AreEqual("+2 Energy damage (always); attacker: Blood Rush (STR +1) for 2 rounds", text);
+    }
+
+    [TestMethod]
     public void WhatItDoes_AttackWithExtraDamageOnly()
     {
         var text = ItemEffectSummary.WhatItDoes(ItemEffectTrigger.OnAttackWith, "Flame", EffectType.ItemEffect, null,

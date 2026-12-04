@@ -87,7 +87,10 @@ public static class ItemEffectSummary
             if (state is { BonusDamage: > 0 })
                 parts.Add($"+{state.BonusDamage} {state.BonusDamageType ?? DamageType.Energy} damage ({Dealt(state.BonusDamageCondition ?? BonusDamageCondition.Always)})");
             if (state == null || state.Modifiers.Count > 0 || durationRounds.HasValue)
-                parts.Add($"target: {name}{(modifiers.Length > 0 && state != null ? $" ({modifiers})" : "")}{(durationRounds.HasValue ? lasts : " until removed")}");
+            {
+                string who = state is { AppliesToAttacker: true } ? "attacker" : "target";
+                parts.Add($"{who}: {name}{(modifiers.Length > 0 && state != null ? $" ({modifiers})" : "")}{(durationRounds.HasValue ? lasts : " until removed")}");
+            }
         }
         else if (modifiers.Length > 0)
         {

@@ -45,7 +45,7 @@
 
     @if (ItemEffectSummary.IsAttack(Effect.Trigger))
     {
-        @* ---- An attack's: extra damage, an effect on the target ---- *@
+        @* ---- An attack's: extra damage (always to the target), an effect on the target or the attacker ---- *@
         <RadzenFieldset Text="Extra damage" class="mb-3">
             <div class="d-flex align-items-center gap-2 mb-2">
                 <span>+</span>
@@ -72,33 +72,48 @@
             }
         </RadzenFieldset>
 
-        <RadzenFieldset class="mb-3">
-            <HeaderTemplate>
-                <RadzenCheckBox TValue="bool" Value="@_targetEffect" ValueChanged="@TargetEffectChanged" Name="targetEffect" />
-                <RadzenLabel Text="Also puts an effect on the target" Component="targetEffect" Style="margin-left: 6px" />
-            </HeaderTemplate>
-            <ChildContent>
-                @if (_targetEffect)
+        <RadzenFieldset Text="Also puts an effect on" class="mb-3">
+            @* A template-kind effect keeps its template's own effect: only target or attacker apply to it *@
+            <RadzenRadioButtonList TValue="string" Value="@EffectOn" ValueChanged="@EffectOnChanged"
+                                   Orientation="Orientation.Horizontal" Name="effectOn" class="mb-2">
+                <Items>
+                    <RadzenRadioButtonListItem Text="Nobody (extra damage only)" Value="@("nobody")" Disabled="@(!_isItemEffect)" />
+                    <RadzenRadioButtonListItem Text="The target" Value="@("target")" />
+                    <RadzenRadioButtonListItem Text="The attacker (a self-buff, life-steal)" Value="@("attacker")" Disabled="@(!_isItemEffect)" />
+                </Items>
+            </RadzenRadioButtonList>
+            @if (_targetEffect)
+            {
+                @if (_isItemEffect && _state.Modifiers.Count == 0 && !Effect.DurationRounds.HasValue)
                 {
-                    @if (_isItemEffect && _state.Modifiers.Count == 0 && !Effect.DurationRounds.HasValue)
-                    {
-                        <div class="small text-muted mb-2">
-                            Set how long it lasts or add a modifier; with neither, nothing is put on the target.
-                        </div>
-                    }
-                    <div class="row mb-2">
-                        <div class="col-6">
-                            <RadzenLabel Text="Lasts (rounds)" Component="duration" />
-                            <RadzenNumeric @bind-Value="Effect.DurationRounds" Name="duration" Min="1" Style="width: 100%"
-                                           Placeholder="Until removed" />
-                        </div>
+                    <div class="small text-muted mb-2">
+                        Set how long it lasts or add a modifier; with neither, nothing is put on the @EffectWho.
                     </div>
-                    @if (_isItemEffect)
-                    {
-                        <RadzenLabel Text="Gives the target" />
-                        <ItemEffectModifiersEditor Modifiers="@_state.Modifiers" Changed="@StateChanged"
-                                                   EmptyText="No modifiers: just the named effect on the target." />
-                    }
+                }
+                @if (_state.AppliesToAttacker)
+                {
+                    <div class="small text-muted mb-2">
+                        Put on the attacker when the attack hits, in targeted combat (the Play page's solo attack
+                        can't tell whether it hit). Its extra damage, if any, still goes to the target; to put
+                        effects on both, add a second effect. For life-steal, give a heal over time.
+                    </div>
+                }
+                <div class="row mb-2">
+                    <div class="col-6">
+                        <RadzenLabel Text="Lasts (rounds)" Component="duration" />
+                        <RadzenNumeric @bind-Value="Effect.DurationRounds" Name="duration" Min="1" Style="width: 100%"
+                                       Placeholder="Until removed" />
+                    </div>
+                </div>
+                @if (_isItemEffect)
+                {
+                    <RadzenLabel Text="@($"Gives the {EffectWho}")" />
+                    <ItemEffectModifiersEditor Modifiers="@_state.Modifiers" Changed="@StateChanged"
+                                               EmptyText="@($"No modifiers: just the named effect on the {EffectWho}.")" />
+                }
+                @if (!_state.AppliesToAttacker)
+                {
+                    @* Only for an effect on the target *@
                     <div class="mt-3">
                         <RadzenLabel Text="Applies" />
                         <RadzenRadioButtonList TValue="ArmorInteractionRule" @bind-Value="Effect.ArmorRule" Orientation="Orientation.Vertical" Name="armorRule">
@@ -123,7 +138,7 @@
                         </div>
                     </details>
                 }
-            </ChildContent>
+            }
         </RadzenFieldset>
     }
     else if (Effect.Trigger == ItemEffectTrigger.OnHitWhileWearing)
@@ -271,7 +286,8 @@
     {
         if (!_isItemEffect)
             return;
-        bool keep = _state.Modifiers.Count > 0 || _state.BonusDamage > 0 || Effect.IsCursed || _state.Extra is { Count: > 0 };
+        bool keep = _state.Modifiers.Count > 0 || _state.BonusDamage > 0 || Effect.IsCursed || _state.AppliesToAttacker
+            || _state.Extra is { Count: > 0 };
         Effect.BehaviorState = keep ? _state.Serialize() : null;
     }
 
@@ -280,7 +296,11 @@
         bool wasAttack = ItemEffectSummary.IsAttack(Effect.Trigger);
         Effect.Trigger = trigger;
         if (wasAttack && !ItemEffectSummary.IsAttack(trigger))
+        {
+            // Not an attack any more: no extra damage, and its modifiers are the wearer's
+            _state.AppliesToAttacker = false;
             BonusChanged(0);
+        }
         if (ItemEffectSummary.IsAttack(trigger))
         {
             Effect.IsCursed = false;
@@ -301,6 +321,21 @@
         _state.BonusDamage = bonus;
         _state.BonusDamageType = bonus > 0 ? _state.BonusDamageType ?? DamageType.Energy : null;
         _state.BonusDamageCondition = bonus > 0 ? _state.BonusDamageCondition ?? BonusDamageCondition.Always : null;
+        StateChanged();
+    }
+
+    /// <summary>Who the attack effect goes to: "nobody" (extra damage only), "target" or "attacker".</summary>
+    private string EffectOn => !_targetEffect ? "nobody" : _state.AppliesToAttacker ? "attacker" : "target";
+
+    private string EffectWho => _state.AppliesToAttacker ? "attacker" : "target";
+
+    private void EffectOnChanged(string who)
+    {
+        _state.AppliesToAttacker = who == "attacker";
+        if (who == "nobody")
+            TargetEffectChanged(false);
+        else
+            _targetEffect = true;
         StateChanged();
     }
 

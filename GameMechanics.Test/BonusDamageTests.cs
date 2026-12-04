@@ -205,8 +205,8 @@ public class BonusDamageTests
     }
 
     [TestMethod]
-    [DataRow(false, 2, DisplayName = "Not a critical: the critical-only bonus doesn't count")]
-    [DataRow(true, 5, DisplayName = "Critical: it does")]
+    [DataRow(false, 6, DisplayName = "Not a critical: the critical-only bonus doesn't count")]
+    [DataRow(true, 9, DisplayName = "Critical: it does")]
     public void BonusDamageFor_CarriedGrants_CountedByTheirRules(bool critical, int energy)
     {
         var attack = new TargetingAttackerData
@@ -217,6 +217,7 @@ public class BonusDamageTests
             [
                 new CarriedOnHitGrant(Bonus(2, DamageType.Energy), Guid.NewGuid(), 10),
                 new CarriedOnHitGrant(Bonus(3, DamageType.Energy, criticalOnly: true), null, 0),
+                // An effect for the attacker: its extra damage still hits the target
                 new CarriedOnHitGrant(Bonus(4, DamageType.Energy, toAttacker: true), null, 0),
                 // An unarmed attack's bonus counts only when the attack is made with it
                 new CarriedOnHitGrant(Bonus(6, DamageType.Bashing), null, 99, OnlyWithThisWeapon: true)

@@ -70,6 +70,14 @@ public class ItemEffectState
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
   public int BonusDamage { get; set; }
 
+  /// <summary>
+  /// An attack effect that goes to the attacker (a self-buff, life-steal) instead of the target.
+  /// Its extra damage still hits the target. Named as the attack code reads it.
+  /// </summary>
+  [JsonPropertyName("appliesToAttacker")]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+  public bool AppliesToAttacker { get; set; }
+
   /// <summary>The bonus damage's type; written only with a bonus.</summary>
   [JsonPropertyName("bonusDamageType")]
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

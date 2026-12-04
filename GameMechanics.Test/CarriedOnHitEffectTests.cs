@@ -232,6 +232,34 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
+    public void EditorsAttackerEffect_OnAHit_PutOnTheAttackerAndItsExtraDamageHitsTheTarget()
+    {
+        var (service, attacker) = Setup();
+        var state = new GameMechanics.Effects.Behaviors.ItemEffectState
+        {
+            AppliesToAttacker = true, BonusDamage = 2, BonusDamageType = DamageType.Energy,
+            BonusDamageCondition = BonusDamageCondition.Always,
+            Modifiers = [new GameMechanics.Effects.Behaviors.BuffModifier { Type = GameMechanics.Effects.Behaviors.BuffModifierType.Attribute, Target = "STR", Value = 1 }]
+        };
+        var bite = new ItemTemplate
+        {
+            Id = 77, Name = "Vampiric Bite", ItemType = ItemType.Weapon, IsActive = true,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Blood Rush", Trigger = ItemEffectTrigger.OnAttackWith, IsActive = true, DurationRounds = 2,
+                EffectType = EffectType.ItemEffect, BehaviorState = state.Serialize()
+            }]
+        };
+        var attack = Melee(77, [.. AttackEffectService.UnarmedAttackerGrants([bite])]);
+
+        service.ApplyAttackerAftermath(attacker, Hit(2, attack));
+
+        Assert.IsTrue(attacker.Effects.Any(e => e.Name == "Blood Rush"), "The attacker's effect");
+        Assert.AreEqual(2, AttackEffectService.BonusDamageFor(attack, critical: false).Single(b => b.Type == DamageType.Energy).Amount,
+            "Its extra damage still goes to the target");
+    }
+
+    [TestMethod]
     [DataRow(2, false, DisplayName = "Not a critical")]
     [DataRow(GameRules.CriticalSuccessValue, true, DisplayName = "Critical")]
     public async Task ApplyHitAsync_CriticalOnlyCarriedEffect_OnlyOnACritical(int sv, bool applied)
