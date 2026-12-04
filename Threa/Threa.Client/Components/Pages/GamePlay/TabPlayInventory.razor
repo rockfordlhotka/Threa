@@ -10,6 +10,8 @@
 @inject ICharacterItemDal itemDal
 @inject IItemTemplateDal templateDal
 @inject ItemManagementService itemService
+@inject EquipmentService equipmentService
+@inject GameMechanics.Messaging.IActivityLogService ActivityLog
 @inject GameMechanics.Combat.CombatService CombatService
 @inject DialogService DialogService
 @inject IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
@@ -404,7 +406,7 @@
             @{
                 var _selTpl = selectedItem != null ? GetTemplate(selectedItem.ItemTemplateId) : null;
                 var _showEquip = selectedItem != null && !selectedItem.IsEquipped &&
-                                 _selTpl != null && IsEquippableType(_selTpl.ItemType);
+                                 _selTpl != null && EquipmentRules.IsEquippableType(_selTpl.ItemType);
                 var _equipDirect = _showEquip &&
                                    (_selTpl!.OccupiesAllSlots || _selTpl.EquipmentSlots.Count <= 1);
             }
@@ -465,6 +467,17 @@
 
     <!-- Equipment Slots / Container Panel / Skillwire Panel -->
     <div class="col-md-5">
+        @if (InCombat)
+        {
+            @* In combat, changing what's in hand, jewelry and chips is an action (equipment slots, Skillwire and container panels) *@
+            <div class="d-flex align-items-center justify-content-end small mb-2" title="In combat, drawing, stowing or swapping what's in hand, jewelry and skill chips is an action; other worn gear can't be changed">
+                Equipment actions: pay with
+                <select class="form-select form-select-sm d-inline-block w-auto ms-1" @bind="equipCostType">
+                    <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT</option>
+                    <option value="@ActionCostType.TwoAP">2 AP</option>
+                </select>
+            </div>
+        }
         @if (skillwirePanel != null)
         {
             var swTemplate = GetTemplate(skillwirePanel.ItemTemplateId);
@@ -676,6 +689,18 @@
 
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }
+
+    /// <summary>
+    /// The table (or local play) is in combat: changing what's in hand, jewelry and skill chips is
+    /// then an action, and other worn gear can't be changed (<see cref="EquipmentRules.InCombat"/>).
+    /// </summary>
+    [Parameter]
+    public bool InCombat { get; set; }
+
+    [CascadingParameter]
+    public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private ActionCostType equipCostType = ActionCostType.OneAPOneFat;
 
     private List<CharacterItem>? inventoryItems;
     private HashSet<Guid> loadedMagazineIds = new();
@@ -1123,87 +1148,91 @@
                 return;
             }
 
-            // Check if item type can be equipped at all
-            if (!IsEquippableType(template.ItemType))
+            // The slot rules, curses and the combat cost are checked by the equipment service
+            if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Equip, selectedItem.Id, slot)))
             {
-                errorMessage = $"{template.Name} cannot be equipped (type: {template.ItemType}).";
-                return;
+                selectedItem = null;
+                selectedItemId = null;
             }
-
-            // Determine target slots: for OccupiesAllSlots items, use all template slots;
-            // otherwise use the single clicked slot (e.g., ring on specific finger).
-            List<EquipmentSlot> targetSlots;
-            if (template.OccupiesAllSlots && template.EquipmentSlots.Count > 0)
-            {
-                // Verify the clicked slot is one of this item's valid slots
-                if (!template.EquipmentSlots.Contains(slot))
-                {
-                    errorMessage = $"This item cannot be equipped in the {slot.GetDisplayName()} slot.";
-                    return;
-                }
-                targetSlots = template.EquipmentSlots;
-            }
-            else
-            {
-                // Single-slot or chooseable multi-slot: use the clicked slot
-                var primarySlot = template.EquipmentSlots.Count > 0 ? template.EquipmentSlots[0] : template.EquipmentSlot;
-                if (!IsSlotCompatible(primarySlot, slot))
-                {
-                    errorMessage = $"This item cannot be equipped in the {slot.GetDisplayName()} slot.";
-                    return;
-                }
-                targetSlots = [slot];
-            }
-
-            // Check if any target slot has a cursed item (auto-swap would fail)
-            foreach (var targetSlot in targetSlots)
-            {
-                var existingItem = GetEquippedItem(targetSlot);
-                if (existingItem != null && !itemService.CanUnequipItem(Character!, existingItem.Id))
-                {
-                    errorMessage = $"Cannot swap: {GetItemName(existingItem)} in {targetSlot.GetDisplayName()} is cursed and cannot be unequipped.";
-                    return;
-                }
-            }
-
-            // Equip the item: pass null chosenSlot for OccupiesAllSlots (service uses all template slots),
-            // or the specific clicked slot for single/chooseable-slot items.
-            var result = await itemService.EquipItemAsync(Character!, selectedItem.Id,
-                template.OccupiesAllSlots ? null : slot);
-            if (!result.Success)
-            {
-                errorMessage = result.ErrorMessage;
-                return;
-            }
-
-            var slotLabel = template.OccupiesAllSlots && template.EquipmentSlots.Count > 1
-                ? string.Join("+", targetSlots.Select(s => s.GetDisplayName()))
-                : slot.GetDisplayName();
-            successMessage = $"Equipped {GetItemName(selectedItem)} to {slotLabel}.";
-            selectedItem = null;
-            selectedItemId = null;
-            await LoadItemsAsync();
-            await NotifyCharacterChanged();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error equipping item: {ex.Message}";
+            errorMessage = $"Error equipping item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
-    private async Task UnequipItem(Guid itemId)
+    private Task UnequipItem(Guid itemId) =>
+        ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Unequip, itemId));
+
+    /// <summary>
+    /// Makes an equipment change through <see cref="EquipmentService"/> (free out of combat; in
+    /// combat an action, or refused), as a command on the stored character run by the page's owner,
+    /// which reloads the character. Asks first when the action would end concentration.
+    /// </summary>
+    private async Task<bool> ChangeEquipmentAsync(EquipmentRequest request)
     {
-        var result = await itemService.UnequipItemAsync(Character!, itemId);
-        if (!result.Success)
+        if (Character == null) return false;
+        ClearMessages();
+
+        if (await equipmentService.RefusalAsync(Character, request, InCombat, equipCostType) is { } refusal)
         {
-            errorMessage = result.ErrorMessage;  // Will show curse blocking message
-            return;
+            errorMessage = refusal;
+            return false;
+        }
+        if (InCombat && Character.GetConcentrationEffect() is { } concentration
+            && ConcentrationState.FromJson(concentration.BehaviorState) is { } state
+            && !await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+            return false;
+
+        EquipmentOutcome? outcome = null;
+        string? refused = null;
+        var characterId = Character.Id;
+        Func<Task> change = async () =>
+        {
+            try
+            {
+                outcome = await equipmentService.ChangeAsync(characterId, request, InCombat, equipCostType);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Refused with fresh state (nothing changed): the message is for the player
+                refused = ex.Message;
+            }
+        };
+        if (Owner != null)
+        {
+            // Other failures the owner shows itself
+            if (!await Owner.ChangeAndReloadAsync(change))
+                return false;
+        }
+        else
+        {
+            try
+            {
+                await change();
+            }
+            catch (Exception ex)
+            {
+                errorMessage = Threa.Services.UserErrors.Describe(ex);
+                return false;
+            }
+        }
+        if (outcome == null)
+        {
+            errorMessage = refused ?? "The equipment change didn't happen.";
+            return false;
         }
 
-        var itemName = GetItemName(inventoryItems?.FirstOrDefault(i => i.Id == itemId));
-        successMessage = $"Unequipped {itemName}.";
+        successMessage = outcome!.ConcentrationNote is { } note ? $"{outcome.Message}. {note}" : $"{outcome.Message}.";
+        if (outcome.WasAction && Table != null)
+        {
+            // An action at the table: the GM sees it, as an NPC's equipment change
+            ActivityLog.Publish(Table.Id, outcome.Message, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
+            if (outcome.ConcentrationNote != null)
+                ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
+        }
         await LoadItemsAsync();
-        await NotifyCharacterChanged();
+        return true;
     }
 
     // Helper methods
@@ -1363,27 +1392,10 @@
     {
         try
         {
-            ClearMessages();
-            var chip = inventoryItems?.FirstOrDefault(i => i.Id == chipId);
-            var skillwire = inventoryItems?.FirstOrDefault(i => i.Id == skillwireId);
-            if (chip == null || skillwire == null)
-            {
-                errorMessage = "Item not found.";
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.LoadChip, chipId, SkillwireId: skillwireId)))
                 return;
-            }
-
-            var result = await itemService.MoveToContainerAsync(Character!, chipId, skillwireId);
-            if (!result.Success)
-            {
-                errorMessage = result.ErrorMessage;
-                return;
-            }
-
-            successMessage = $"Loaded {GetItemName(chip)} into {GetItemName(skillwire)}.";
             selectedItem = null;
             selectedItemId = null;
-            await LoadItemsAsync();
-            await NotifyCharacterChanged();
 
             // Refresh the skillwire panel to show the new chip
             var updatedSkillwire = inventoryItems?.FirstOrDefault(i => i.Id == skillwireId);
@@ -1392,7 +1404,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading chip: {ex.Message}";
+            errorMessage = $"Error loading chip: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1402,23 +1414,11 @@
 
         try
         {
-            ClearMessages();
-            var chipName = GetItemName(selectedSkillwireChip);
             var skillwireId = skillwirePanel.Id;
-
-            var result = await itemService.MoveToContainerAsync(Character!, selectedSkillwireChip.Id, null);
-            if (!result.Success)
-            {
-                errorMessage = result.ErrorMessage;
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedSkillwireChip.Id)))
                 return;
-            }
-
-            successMessage = $"Unloaded {chipName} from Skillwire.";
             selectedSkillwireChipId = null;
             selectedSkillwireChip = null;
-
-            await LoadItemsAsync();
-            await NotifyCharacterChanged();
 
             // Refresh the skillwire panel
             var updatedSkillwire = inventoryItems?.FirstOrDefault(i => i.Id == skillwireId);
@@ -1429,7 +1429,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error unloading chip: {ex.Message}";
+            errorMessage = $"Error unloading chip: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1535,6 +1535,19 @@
                 return;
             }
 
+            // A chip into a Skillwire is slotting it (an action in combat); stowing an equipped item
+            // in combat is unequipping it first, which has its own cost
+            if (GetTemplate(container.ItemTemplateId)?.MaxChipSlots.HasValue == true)
+            {
+                await LoadChipIntoSkillwire(itemId, containerId);
+                return;
+            }
+            if (InCombat && item.IsEquipped)
+            {
+                errorMessage = $"Unequip {GetItemName(item)} first: in combat that's its own action.";
+                return;
+            }
+
             // Check nesting (BLOCKING - returns error, does not proceed)
             var nestingError = ValidateNesting(item, container);
             if (nestingError != null)
@@ -1595,6 +1608,14 @@
         {
             ClearMessages();
 
+            // A chip out of a Skillwire is pulling it (an action in combat)
+            if (GetTemplate(selectedContainer.ItemTemplateId)?.MaxChipSlots.HasValue == true)
+            {
+                if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedContainerItem.Id)))
+                    CloseContainerPanel();
+                return;
+            }
+
             // Move item out of container (containerItemId = null)
             var result = await itemService.MoveToContainerAsync(Character!, selectedContainerItem.Id, null);
             if (!result.Success)
@@ -1630,49 +1651,6 @@
         }
     }
 
-    private static bool IsEquippableType(ItemType itemType)
-    {
-        // Only certain types can be equipped
-        return itemType == ItemType.Weapon ||
-               itemType == ItemType.Armor ||
-               itemType == ItemType.Shield ||
-               itemType == ItemType.Jewelry ||
-               itemType == ItemType.Clothing ||
-               itemType == ItemType.Implant;
-    }
-
-    private static bool IsSlotCompatible(EquipmentSlot itemSlot, EquipmentSlot targetSlot)
-    {
-        // TwoHand weapons can ONLY go in TwoHand slot
-        if (itemSlot == EquipmentSlot.TwoHand)
-        {
-            return targetSlot == EquipmentSlot.TwoHand;
-        }
-
-        // OneHand weapons (MainHand or OffHand) can go in MainHand, OffHand, or TwoHand
-        if (itemSlot == EquipmentSlot.MainHand || itemSlot == EquipmentSlot.OffHand)
-        {
-            return targetSlot == EquipmentSlot.MainHand ||
-                   targetSlot == EquipmentSlot.OffHand ||
-                   targetSlot == EquipmentSlot.TwoHand;
-        }
-
-        // Rings can go in any finger slot
-        if (itemSlot.IsFingerSlot())
-        {
-            return targetSlot.IsFingerSlot();
-        }
-
-        // EquipmentSlot.None should not be equippable (safety check)
-        if (itemSlot == EquipmentSlot.None)
-        {
-            return false;
-        }
-
-        // Otherwise must match exactly
-        return itemSlot == targetSlot;
-    }
-
     private bool IsValidTarget(EquipmentSlot slot)
     {
         if (selectedItem == null) return false;
@@ -1687,19 +1665,9 @@
             return equippedTemplate?.MaxChipSlots.HasValue == true;
         }
 
-        if (!IsEquippableType(template.ItemType)) return false;
-
-        // For multi-slot items (OccupiesAllSlots), highlight any slot in the template's list
-        if (template.OccupiesAllSlots && template.EquipmentSlots.Count > 0)
-            return template.EquipmentSlots.Contains(slot);
-
-        // For chooseable multi-slot items, highlight any slot in the list
-        if (template.EquipmentSlots.Count > 1)
-            return template.EquipmentSlots.Contains(slot);
-
-        // Single-slot: use compatibility check against the primary slot
-        var primarySlot = template.EquipmentSlots.Count > 0 ? template.EquipmentSlots[0] : template.EquipmentSlot;
-        return IsSlotCompatible(primarySlot, slot);
+        // A slot the item can be equipped in (the rule the equip itself uses)
+        return EquipmentRules.IsEquippableType(template.ItemType)
+            && EquipmentRules.TargetSlots(template, slot, out _) != null;
     }
 
     private async Task NotifyCharacterChanged()
@@ -1727,6 +1695,14 @@
             {
                 errorMessage = itemService.GetDropBlockReason(Character!, selectedItem.Id)
                     ?? "This item cannot be dropped.";
+                return;
+            }
+
+            // Dropping worn gear (armor, clothing, implants) takes it off, which can't happen in combat
+            if (InCombat && selectedItem.IsEquipped && template != null
+                && EquipmentRules.InCombat(template, EquipmentService.SlotsOf(selectedItem)) == CombatEquipChange.NotInCombat)
+            {
+                errorMessage = $"{itemName} can't be taken off during combat, so it can't be dropped.";
                 return;
             }
 

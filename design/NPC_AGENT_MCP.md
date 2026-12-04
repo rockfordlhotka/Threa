@@ -124,7 +124,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
   `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), `treat` (stage 4d), and the read tools `get_proposals` and `get_ammo`. Results are `AgentActionResult`:
+  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), and the read tools `get_proposals`, `get_ammo` and `get_inventory`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -197,6 +197,19 @@ like a character"):
 - A proposal of kind `Medical`, re-planned on approval. The result's `Check` carries the roll,
   the SV, `Healing` and the treatment rounds; it's logged at the table.
 
+### 4e. Equipment (done)
+
+- **`get_inventory`** lists everything the NPC carries, with item ids: equipped slots, the slots an
+  item goes in, its container (or Skillwire), curses, and what changing it takes in combat.
+- **`equip`** (`item` by id or name, optional `slot`) and **`unequip`** (`item`) run
+  `EquipmentService`, as the Play page's inventory does (EQUIPMENT_SYSTEM.md "Changing Equipment in
+  Combat", Rocky 2026-12-03): free out of combat; in combat drawing, stowing or swapping what's in
+  hand, jewelry and skill chips is an action (1 AP + 1 FAT, or 2 AP) that ends concentration, and
+  armor, clothing, implants and other worn gear can't be changed. A skill chip `equip`s into the
+  NPC's Skillwire and `unequip`s out of it. An item in a container comes out first; what the item
+  replaces comes off (not a cursed item). The check, payment, item changes and the NPC's save are
+  one unit of work.
+- Kinds `Equip` and `Unequip`, checked again on approval with fresh state (combat may have started).
 ### 5. Waiting for the NPCs' turn (done)
 
 - `wait_for_npc_turn` (`Threa/Threa/Mcp/NpcAgentTurnTools.cs`, a task when the client opts in,
