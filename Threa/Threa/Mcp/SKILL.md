@@ -17,7 +17,7 @@ they can't edit a proposal, only approve or reject it.
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
 - **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`,
-  `use_skill`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+  `use_skill`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
 - **Costs:** an attack or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
@@ -49,9 +49,11 @@ they can't edit a proposal, only approve or reject it.
 | `get_ammo` | An NPC's ranged weapons (loaded / capacity) and the magazines and loose rounds it carries that fit each, with what a reload from each loads and how long it takes. |
 | `reload` | Propose reloading a ranged weapon (an action): a magazine loads at once; more than one loose round takes concentration (3 rounds per game round). Leave `ammo` out for the fullest magazine that fits. |
 | `unload` | Propose taking rounds out of a ranged weapon (an action; all of them unless `rounds`): one round at once, more take concentration. |
-| `get_inventory` | Everything an NPC carries, with item ids: what's equipped where, the slots each item goes in (`Fits`), what it's inside, curses, and what changing it takes in combat (`InCombat`: `Action` or `NotInCombat`). |
+| `get_inventory` | Everything an NPC carries, with item ids: what's equipped where, the slots each item goes in (`Fits`), what it's inside, curses, what changing it takes in combat (`InCombat`: `Action` or `NotInCombat`), its `Toggles` and whether it's `Usable`. |
 | `equip` | Propose equipping an item (`item`: id or name from `get_inventory`; `slot` when it may go in several, e.g. `OffHand`), replacing what's there; a skill chip goes into the NPC's Skillwire. Free out of combat; in combat drawing or swapping what's in hand, jewelry and chips is an action, and armor, clothing, implants and other worn gear can't be changed. |
 | `unequip` | Propose stowing or taking off an equipped item (a chip comes out of its Skillwire). Same costs as `equip`; a cursed item stays on. |
+| `toggle_effect` | Propose turning a toggleable effect of an equipped item on or off (`on: true/false`; `effect` when the item has several): wired reflexes, a ring's power, a visor's thermal mode. It costs the effect's AP (often free) and isn't an action. `get_inventory` lists each item's `Toggles`. |
+| `use_item` | Propose using an item (a potion, a stim; `Usable` in `get_inventory`): an action that ends concentration; its On Use effects apply for their duration, and a consumable is used up. |
 | `set_stance` | Propose an NPC's combat stance: `ParryMode` (an action, 1 AP + 1 FAT or 2 AP; then its parries against melee are free until it takes any other action), `DodgeFocus` or `BlockWithShield` (free; that defense becomes the default), or `Normal`. |
 | `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
@@ -105,6 +107,8 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
 - **Draw before the fight when you can.** Out of combat equipping is free; in combat each draw,
   stow or swap of a weapon or shield is an action (and armor can't be changed at all), so an NPC
   that expects trouble should have its weapon in hand before combat starts.
+- **Switch on what helps before it's needed.** A toggle such as wired reflexes isn't an action, but a
+  paid one still spends AP the NPC may want for a defense; a stim is an action of its own.
 - **Rest a tired NPC that won't act this round.** Resting is instead of acting: decide it before
   the NPC spends anything this round.
 - **One exchange at a time per NPC.** An NPC that's already attacking can't start another attack

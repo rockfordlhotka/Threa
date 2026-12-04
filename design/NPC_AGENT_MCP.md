@@ -124,7 +124,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
   `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), and the read tools `get_proposals`, `get_ammo` and `get_inventory`. Results are `AgentActionResult`:
+  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), and the read tools `get_proposals`, `get_ammo` and `get_inventory`. Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -210,6 +210,15 @@ like a character"):
   replaces comes off (not a cursed item). The check, payment, item changes and the NPC's save are
   one unit of work.
 - Kinds `Equip` and `Unequip`, checked again on approval with fresh state (combat may have started).
+### 4f. Item activation (done)
+
+- **`toggle_effect`** (`item`, optional `effect`, `on`) turns a toggleable effect of an equipped item
+  on or off, and **`use_item`** (`item`, cost) uses an item, as the Play page's Activate screen and
+  inventory Use do, both through `ItemActivationService` (ITEM_EFFECTS_SYSTEM.md "Activating Items",
+  Rocky 2026-12-03): a toggle costs its AP and isn't an action; using an item is an action that
+  applies its On Use effects, and a consumable is used up. `get_inventory` lists each item's
+  `Toggles` (AP cost, on or off) and whether it's `Usable`.
+- Kinds `Toggle` and `UseItem`, checked again on approval with fresh state.
 ### 5. Waiting for the NPCs' turn (done)
 
 - `wait_for_npc_turn` (`Threa/Threa/Mcp/NpcAgentTurnTools.cs`, a task when the client opts in,

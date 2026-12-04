@@ -492,8 +492,8 @@ public class ItemEffectService
   {
     try
     {
-      // Create the effect from the item definition
-      var effect = await _effectPortal.CreateChildAsync(effectDef, itemId);
+      // Create the effect from the item definition, timed from the character's clock
+      var effect = await _effectPortal.CreateChildAsync(effectDef, (Guid?)itemId, character.CurrentGameTimeSeconds);
 
       // Add to character's effects
       if (character.Effects.AddEffect(effect))

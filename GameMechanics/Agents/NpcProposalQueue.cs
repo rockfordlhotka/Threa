@@ -20,7 +20,9 @@ public enum ProposalKind
     Unload,
     Medical,
     Equip,
-    Unequip
+    Unequip,
+    Toggle,
+    UseItem
 }
 
 /// <summary>Where a proposal stands.</summary>
@@ -150,6 +152,8 @@ public class NpcProposalQueue
         ProposalKind.Medical => "medical treatment",
         ProposalKind.Equip => "equipment change",
         ProposalKind.Unequip => "equipment change",
+        ProposalKind.Toggle => "item effect toggle",
+        ProposalKind.UseItem => "item use",
         _ => "buy-forward declaration"
     };
 }

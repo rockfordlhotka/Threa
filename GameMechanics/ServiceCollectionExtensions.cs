@@ -57,6 +57,7 @@ public static class ServiceCollectionExtensions
         // Register item management service
         services.AddScoped<ItemManagementService>();
         services.AddScoped<EquipmentService>();
+        services.AddScoped<ItemActivationService>();
         services.AddScoped<Combat.WeaponReloadService>();
 
         // Register time advancement service for server-side time processing

@@ -76,7 +76,7 @@ builder.Services
             "(parry mode, dodge focus, block with shield), use_skill (skill and attribute checks), treat " +
             "(medical treatment), rest, " +
             "reload and unload (get_ammo lists what fits), equip and unequip (get_inventory lists what " +
-            "it carries), and during " +
+            "it carries), toggle_effect and use_item, and during " +
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +

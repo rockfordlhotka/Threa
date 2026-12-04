@@ -12,7 +12,7 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
-/// rest, reload and unload, equip and unequip, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// rest, reload and unload, equip and unequip, item effects and use, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// </summary>
@@ -35,6 +35,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Treat = "treat";
     public const string Equip = "equip";
     public const string Unequip = "unequip";
+    public const string ToggleEffect = "toggle_effect";
+    public const string UseItem = "use_item";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -371,7 +373,44 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             ParseCost(payWith), cancellationToken));
     }
 
-    [McpServerTool(Name = BuyBackTime,Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
+    [McpServerTool(Name = ToggleEffect, Title = "Turn an item effect on or off", ReadOnly = false, Destructive = false,
+        Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes turning a toggleable effect of one of your NPCs' equipped items on or off (an implant such as " +
+                 "wired reflexes, a ring, a visor), as a player does on the Play page. get_inventory lists each item's " +
+                 "Toggles with their AP cost and whether they're on. The cost (often free, sometimes 1 AP) isn't an action: " +
+                 "no multiple-action penalty, and concentration goes on." + WaitsForGm)]
+    public async Task<AgentActionResult> ToggleEffectAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The equipped item's id or name, from get_inventory.")] string item,
+        [Description("true to turn it on, false to turn it off.")] bool on,
+        [Description("The effect's name, from the item's Toggles; leave out when it has only one.")] string? effect = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.ToggleEffectAsync(tableId, npcId, Required(item, nameof(item)),
+            string.IsNullOrWhiteSpace(effect) ? null : effect.Trim(), on, cancellationToken));
+    }
+
+    [McpServerTool(Name = UseItem, Title = "Use an item", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs uses an item it carries (a potion, a stim, food; get_inventory marks " +
+                 "Usable ones), as a player does on the Play page: an action (1 AP + 1 FAT, or 2 AP) that ends any " +
+                 "concentration. Its On Use effects apply for their duration, and a consumable is used up (one from its " +
+                 "stack). An item with no recorded effects is still used; the GM applies what it does." + WaitsForGm)]
+    public async Task<AgentActionResult> UseItemAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The item's id or name, from get_inventory.")] string item,
+        [Description(PayWithDescription)] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.UseItemAsync(tableId, npcId, Required(item, nameof(item)),
+            ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
     [Description("While the GM calls for buy-backs (round timeline stage BuyBackCall), proposes how many phases one of " +
                  "your NPCs buys back: n phases gives an extra action at P-n for n × (1 AP + 1 FAT), or 2 AP each, " +

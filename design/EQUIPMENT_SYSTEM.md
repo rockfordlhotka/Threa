@@ -52,7 +52,8 @@ Rocky 2026-12-03. Out of combat every change is free. While the table (or local 
 
 An equipment action is paid like any action (`ActionPoints.PayAction`: counted for the
 multiple-action penalty), ends concentration and parry mode. A swap is one action, but it can't
-take off worn gear mid-combat. The rules are `EquipmentRules` (`InCombat`), applied by
+take off worn gear mid-combat. Dropping an item is free (Rocky 2026-12-03); worn gear can't be dropped
+mid-combat, since that takes it off. The rules are `EquipmentRules` (`InCombat`), applied by
 `EquipmentService` for the Play page's inventory and an NPC agent's `equip` / `unequip`.
 
 ## Item Bonuses

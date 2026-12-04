@@ -137,6 +137,21 @@ Character can now unequip/drop the item
 If re-equipped/re-picked-up, curse reactivates (unless item is unenchanted)
 ```
 
+### Activating Items
+
+Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
+
+- **Toggles.** A toggleable effect (`IsToggleable`) of **any equipped item** (an implant, a ring, a
+  visor) can be turned on and off. Equipping an item doesn't turn its toggleable effects on. The
+  toggle costs the effect's `ToggleApCost` (0 = free), paid as a cost that **isn't an action**: no
+  multiple-action penalty, concentration and parry mode go on. A paid toggle needs a character who
+  can act. Unequipping ends the effect.
+- **Using an item** (consumables, food, drink, or any item with `OnUse` effects) is an **action**
+  (1 AP + 1 FAT, or 2 AP; ends concentration and parry mode). Its active `OnUse` effects apply, each
+  timed from the character's clock for its `DurationRounds`. A consumable, food or drink is used up
+  (one from its stack) and its effects no longer point at it (`SourceItemId` null), so using a
+  second one of the same name replaces the first rather than stacking. An item with no recorded
+  effects is still used; the GM applies what it does.
 ### Implants
 
 Cybernetic/biotech implants use the same system with special equipment slots:
@@ -705,7 +720,7 @@ Use `ItemManagementService` for all item operations - it handles both DAL update
 | Item dropped / sold | `RemoveItemFromInventoryAsync()` |
 | Item given to another character | `TransferItemAsync()` |
 | Item moved to container | `MoveToContainerAsync()` |
-| Consumable used | `UseItemAsync()` |
+| Item used / effect toggled | `ItemActivationService.ChangeAsync()` |
 
 ### Direct ItemEffectService (Lower Level)
 
