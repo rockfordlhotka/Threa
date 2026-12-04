@@ -85,6 +85,23 @@ public class ItemRulesOutOfDalTests : TestBase
     }
 
     [TestMethod]
+    public async Task MoveToContainerAsync_ContainerIntoSomethingItHolds_Refused()
+    {
+        var (service, items, c) = await SetupAsync();
+        var backpack = await GiveAsync(items, c.Id, new ItemTemplate { Name = "Backpack", ItemType = ItemType.Container, IsContainer = true });
+        var pouch = await GiveAsync(items, c.Id, new ItemTemplate { Name = "Pouch", ItemType = ItemType.Container, IsContainer = true });
+        Assert.IsTrue((await service.MoveToContainerAsync(c, pouch.Id, backpack.Id)).Success);
+
+        var intoItself = await service.MoveToContainerAsync(c, backpack.Id, backpack.Id);
+        var intoItsPouch = await service.MoveToContainerAsync(c, backpack.Id, pouch.Id);
+
+        Assert.IsFalse(intoItself.Success);
+        Assert.IsFalse(intoItsPouch.Success);
+        StringAssert.Contains(intoItsPouch.ErrorMessage, "inside itself or something it holds");
+        Assert.IsNull((await items.GetItemAsync(backpack.Id)).ContainerItemId);
+    }
+
+    [TestMethod]
     public async Task DalEquipItemAsync_StoresOnlyThatItem()
     {
         var (_, items, c) = await SetupAsync();
