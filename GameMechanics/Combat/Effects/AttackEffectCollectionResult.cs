@@ -19,7 +19,9 @@ public class AttackEffectCollectionResult
     public List<CollectedAttackEffect> AttackerEffects { get; init; } = [];
 
     /// <summary>
-    /// Bonus damage to add to the attack's SV before damage calculation.
+    /// The collected bonus damage, for description only: never add it to a hit. A hit's bonus
+    /// damage is <see cref="AttackEffectService.BonusDamageFor"/>; this list also holds the ammo's
+    /// damage modifier, which is already in the ranged SV.
     /// </summary>
     public List<BonusDamageEntry> BonusDamage { get; init; } = [];
 

@@ -40,6 +40,18 @@ public class MultiDamageResolver
     if (damageTypes.Count == 0)
       damageTypes.Add(new KeyValuePair<DamageType, int>(DamageType.Bashing, 0));
 
+    // Bonus damage: onto the weapon's modifier for that type, else a pass of its own
+    foreach (var (bonusType, bonus) in request.BonusDamage)
+    {
+      if (bonus == 0)
+        continue;
+      int at = damageTypes.FindIndex(t => t.Key == bonusType);
+      if (at >= 0)
+        damageTypes[at] = new KeyValuePair<DamageType, int>(bonusType, damageTypes[at].Value + bonus);
+      else
+        damageTypes.Add(new KeyValuePair<DamageType, int>(bonusType, bonus));
+    }
+
     // Roll armor skill check ONCE for all damage types
     int armorRoll = _diceRoller.Roll4dFPlus();
     int armorTotal = request.DefenderArmorAS + armorRoll;

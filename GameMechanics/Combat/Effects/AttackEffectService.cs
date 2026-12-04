@@ -101,8 +101,8 @@ public class AttackEffectService
     /// skips the weapon in hand, whose template it reads itself). Taken when the attack is built
     /// (<see cref="AttackOptions"/>), by the attacker's side, and carried in
     /// <see cref="Messaging.TargetingAttackerData.CarriedOnHitGrants"/>: the defender's side can't
-    /// load the attacker (a player may not read an NPC). Bonus damage isn't carried (not applied
-    /// anywhere yet).
+    /// load the attacker (a player may not read an NPC). Their bonus damage, and the buffs' own, is
+    /// resolved with the hit (<see cref="BonusDamageFor"/>).
     /// </summary>
     public static List<CarriedOnHitGrant> CarriedGrants(CharacterEdit attacker, IEnumerable<CharacterItem> equippedItems)
     {
@@ -117,6 +117,9 @@ public class AttackEffectService
                     grant.Source = state.BuffName;
                 carried.Add(new CarriedOnHitGrant(grant, null, 0));
             }
+            // A buff's bonus damage: damage only, no effect of its own
+            foreach (var (damage, damageType) in state.GetBonusDamage())
+                carried.Add(new CarriedOnHitGrant(AttackEffectGrant.CreateBonusDamage(damage, damageType, state.BuffName), null, 0));
         }
 
         foreach (var item in equippedItems)
@@ -131,7 +134,8 @@ public class AttackEffectService
                 if (grant == null)
                     continue;
                 grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
-                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId));
+                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId,
+                    FromWeaponItem: item.Template.ItemType == ItemType.Weapon));
             }
         }
 
@@ -152,13 +156,58 @@ public class AttackEffectService
                          && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
             {
                 var grant = ConvertEffectDefinitionToGrant(definition, template.Name);
-                if (grant is not { AppliesToAttacker: true })
+                if (grant == null)
                     continue;
                 grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
-                carried.Add(new CarriedOnHitGrant(grant, null, template.Id, OnlyWithThisWeapon: true));
+                if (grant.AppliesToAttacker)
+                    carried.Add(new CarriedOnHitGrant(grant, null, template.Id, OnlyWithThisWeapon: true));
+                else if (grant.BonusDamage > 0)
+                {
+                    // Its effect on the target is read from the template at the defender's side; its
+                    // bonus damage has to be known when the hit is resolved
+                    var bonus = AttackEffectGrant.CreateBonusDamage(grant.BonusDamage, grant.BonusDamageType ?? DamageType.Energy, template.Name);
+                    bonus.CriticalOnly = grant.CriticalOnly;
+                    carried.Add(new CarriedOnHitGrant(bonus, null, template.Id, OnlyWithThisWeapon: true));
+                }
             }
         }
         return carried;
+    }
+
+    /// <summary>
+    /// An attack's bonus damage per type (Rocky 2026-12-04): what its carried grants add (buffs,
+    /// equipped items other than weapons, the weapon the attack is made with, the unarmed attack
+    /// it's made with), plus the loaded
+    /// special ammo's (Shock, Hollow-point, Explosive). Critical-only bonuses count on a
+    /// <paramref name="critical"/> hit. Each is an SV modifier for its damage type, resolved
+    /// against armor separately (MultiDamageRequest.BonusDamage). Not the ammo's damage modifier,
+    /// which is already in the ranged SV.
+    /// </summary>
+    public static IReadOnlyDictionary<DamageType, int> BonusDamageFor(Messaging.TargetingAttackerData attack, bool critical)
+    {
+        var bonus = new Dictionary<DamageType, int>();
+        void Add(AttackEffectGrant grant)
+        {
+            if (grant.BonusDamage <= 0 || grant.AppliesToAttacker || (grant.CriticalOnly && !critical))
+                return;
+            var type = grant.BonusDamageType ?? DamageType.Energy;
+            bonus[type] = bonus.GetValueOrDefault(type) + grant.BonusDamage;
+        }
+
+        foreach (var carried in attack.CarriedOnHitGrants)
+        {
+            if (carried.OnlyWithThisWeapon && carried.SourceTemplateId != attack.WeaponTemplateId)
+                continue;
+            // Another weapon's bonus damage (one in the other hand) isn't this attack's damage
+            if (carried.FromWeaponItem && !carried.IsFromWeapon(attack.WeaponInHandItemId, attack.WeaponTemplateId))
+                continue;
+            Add(carried.Grant);
+        }
+        if (attack.ActionType == Messaging.TargetingActionType.RangedAttack
+            && !string.IsNullOrEmpty(attack.AmmoSpecialEffect)
+            && ParseLegacySpecialEffect(attack.AmmoSpecialEffect, "Ammo") is { } ammo)
+            Add(ammo);
+        return bonus;
     }
 
     #region Private Collection Methods
@@ -418,7 +467,7 @@ public class AttackEffectService
         };
     }
 
-    private AttackEffectGrant? ParseLegacySpecialEffect(string specialEffect, string sourceName)
+    private static AttackEffectGrant? ParseLegacySpecialEffect(string specialEffect, string sourceName)
     {
         return specialEffect.ToUpperInvariant() switch
         {
@@ -487,11 +536,9 @@ public class AttackEffectService
     {
         // Only create an effect record if there's an actual effect to apply
         // (not just bonus damage)
-        if (string.IsNullOrEmpty(grant.EffectName) ||
-            (grant.DurationRounds == null && grant.BonusDamage == 0 && string.IsNullOrEmpty(grant.BehaviorState)))
-        {
+        // Bonus damage is damage (resolved with the hit), not an effect record
+        if (grant.IsDamageOnly)
             return true;
-        }
 
         // Check trigger chance: a d1000 at or under the chance (in thousandths) triggers it
         if (grant.TriggerChance < 1.0 && _dice.Roll(1, 1000) > (int)Math.Round(grant.TriggerChance * 1000))

@@ -21,6 +21,13 @@ public class MultiDamageRequest
   public WeaponDamageProfile WeaponDamage { get; init; } = new();
 
   /// <summary>
+  /// Bonus damage per type from effects (a buff, a weapon or item effect, special ammo; Rocky
+  /// 2026-12-04): added to the weapon's modifier for that type, or its own pass at BaseSV + the
+  /// bonus for a type the weapon doesn't deal. Each type is resolved against armor separately.
+  /// </summary>
+  public IReadOnlyDictionary<DamageType, int> BonusDamage { get; init; } = new Dictionary<DamageType, int>();
+
+  /// <summary>
   /// The damage class of the attack (1-4). Applies to all damage types from this weapon.
   /// </summary>
   public int DamageClass { get; init; } = 1;

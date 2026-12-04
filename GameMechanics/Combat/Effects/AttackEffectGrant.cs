@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Threa.Dal.Dto;
 
@@ -98,6 +102,34 @@ public class AttackEffectGrant
     /// </summary>
     [JsonPropertyName("effectDamageClass")]
     public int EffectDamageClass { get; set; } = 0;
+
+    /// <summary>
+    /// Nothing to put on a character: no name, or no duration and nothing to give but bonus damage
+    /// (no behavior state, or one holding only the bonus damage). Bonus damage is resolved with the
+    /// hit (AttackEffectService.BonusDamageFor); such an effect record would stay on the target for good.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsDamageOnly =>
+        string.IsNullOrEmpty(EffectName) ||
+        (DurationRounds == null && (string.IsNullOrEmpty(BehaviorState)
+            || (BonusDamage > 0 && StateHoldsOnlyBonusDamage(BehaviorState))));
+
+    private static readonly HashSet<string> BonusDamageStateKeys =
+        new(StringComparer.OrdinalIgnoreCase) { "bonusDamage", "bonusDamageType", "appliesToAttacker" };
+
+    private static bool StateHoldsOnlyBonusDamage(string state)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(state);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.EnumerateObject().All(p => BonusDamageStateKeys.Contains(p.Name));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Creates an AttackEffectGrant for a simple bonus damage effect.

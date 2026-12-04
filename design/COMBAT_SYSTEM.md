@@ -480,6 +480,16 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
    - Absorption to exactly 0 still deals the SV 0 minimum (1d6÷3); only absorption that would take SV below 0 stops the hit
    - A triggered SV Max sets the remaining SV to 0, which also deals the minimum (see below)
 
+### Multiple Damage Types and Bonus Damage
+
+A hit can deal more than one damage type. Each type is its own SV, with its own damage roll, and is resolved against shield and armor **separately**, because armor absorbs different types at different rates. Each type's SV is the hit's SV plus that type's modifier.
+
+- **A weapon with several types** (e.g. Cutting +4, Piercing +2) resolves one pass per type.
+- **Bonus damage** comes from effects: a buff, an equipped item's on-attack effect (a weapon's only when the attack is made with it, not one in the other hand), an unarmed attack's effect, or special ammo (Shock, Hollow-point, Explosive). A bonus of a type the weapon doesn't deal is its own pass at the hit's SV + the bonus. A bonus of a type the weapon already deals adds to that type's modifier. Example: a sword with Cutting +4 and a flame effect of Energy +2, on a hit at SV 3, deals Cutting at SV 7 and Energy at SV 5. Each SV is reduced by the armor's Cutting and Energy ratings and rolled on its own.
+- Critical-only bonuses (an `OnCritical` effect) count only on a critical: melee is judged on the SV, ranged on the round's RV.
+- The ammo's damage modifier is not bonus damage: it is already in the ranged SV.
+- Bonus damage is damage, not an effect: a grant that only adds damage, with no duration, leaves nothing on the target.
+
 ### Hit Locations
 
 Determined by **1d12** roll:
