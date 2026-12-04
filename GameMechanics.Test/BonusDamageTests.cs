@@ -113,7 +113,7 @@ public class BonusDamageTests
     [TestMethod]
     [DataRow(false, true, DisplayName = "The editor's state with only bonus damage: damage, no effect record")]
     [DataRow(true, false, DisplayName = "With a modifier: an effect too")]
-    public void IsDamageOnly_EditorsState(bool withModifier, bool damageOnly)
+    public void IsDamageOnly_EditorsState_OnlyWithoutModifiers(bool withModifier, bool damageOnly)
     {
         var state = new ItemEffectState { BonusDamage = 2, BonusDamageType = DamageType.Energy, BonusDamageCondition = BonusDamageCondition.Always };
         if (withModifier)

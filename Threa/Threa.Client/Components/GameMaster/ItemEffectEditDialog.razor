@@ -80,6 +80,12 @@
             <ChildContent>
                 @if (_targetEffect)
                 {
+                    @if (_isItemEffect && _state.Modifiers.Count == 0 && !Effect.DurationRounds.HasValue)
+                    {
+                        <div class="small text-muted mb-2">
+                            Set how long it lasts or add a modifier; with neither, nothing is put on the target.
+                        </div>
+                    }
                     <div class="row mb-2">
                         <div class="col-6">
                             <RadzenLabel Text="Lasts (rounds)" Component="duration" />
@@ -279,6 +285,9 @@
         {
             Effect.IsCursed = false;
             Effect.IsToggleable = false;
+            // Modifiers already set now go to the target: show them there, never hidden
+            if (!wasAttack)
+                _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue;
         }
         if (trigger is ItemEffectTrigger.WhileEquipped or ItemEffectTrigger.WhilePossessed)
             Effect.DurationRounds = null;   // lasts while equipped or carried

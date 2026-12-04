@@ -19,7 +19,7 @@ public class ItemEffectSummaryTests
     [DataRow(ItemEffectTrigger.OnAttackWith, ItemType.Jewelry, "When the wearer attacks")]
     [DataRow(ItemEffectTrigger.OnCritical, ItemType.Weapon, "On a critical hit with it")]
     [DataRow(ItemEffectTrigger.WhilePossessed, ItemType.Weapon, "While carried")]
-    public void When_WordedForTheItem(ItemEffectTrigger trigger, ItemType itemType, string expected) =>
+    public void When_ItemKind_WordedForIt(ItemEffectTrigger trigger, ItemType itemType, string expected) =>
         Assert.AreEqual(expected, ItemEffectSummary.When(trigger, itemType));
 
     [TestMethod]

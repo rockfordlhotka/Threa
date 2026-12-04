@@ -68,6 +68,20 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
+    public async Task ApplyHitAsync_EffectWithADuration_TimedFromTheTargetsClock()
+    {
+        var (service, defender) = Setup();
+        defender.CurrentGameTimeSeconds = 10_000;
+
+        await service.ApplyHitAsync(defender, Hit(2, Melee(0, new CarriedOnHitGrant(Grant("Venom"), Guid.NewGuid(), 500))));
+
+        // 2 rounds from now, not from game time 0 (which would have it gone at once)
+        var venom = defender.Effects.Single(e => e.Name == "Venom");
+        Assert.AreEqual(10_006L, venom.ExpiresAtEpochSeconds);
+        Assert.IsFalse(venom.IsExpired(10_003));
+    }
+
+    [TestMethod]
     [DataRow(true, true, DisplayName = "A shot from the rifle: its round's effect applied")]
     [DataRow(false, false, DisplayName = "A shot from another gun: not")]
     public async Task ApplyHitAsync_LoadedRoundsEffect_OnlyWithAShotFromItsWeapon(bool fromRifle, bool applied)

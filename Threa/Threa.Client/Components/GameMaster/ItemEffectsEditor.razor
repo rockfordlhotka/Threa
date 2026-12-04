@@ -75,7 +75,7 @@
     {
         var newEffect = Item.Effects.AddNewEffect(Item.Id, effectPortal);
         newEffect.Trigger = ItemEffectSummary.Triggers(Item.ItemType)[0];
-        await EditEffect(newEffect);
+        await EditEffect(newEffect, justAdded: true);
     }
 
     private async Task AddFromTemplate()
@@ -96,7 +96,7 @@
         {
             var newEffect = Item.Effects.AddNewEffect(Item.Id, effectPortal);
             ApplyTemplateToEffect(newEffect, selectedTemplate);
-            await EditEffect(newEffect);
+            await EditEffect(newEffect, justAdded: true);
         }
     }
 
@@ -113,7 +113,7 @@
         effect.EffectDefinitionId = template.Id;
     }
 
-    private async Task EditEffect(ItemEffectEdit effect)
+    private async Task EditEffect(ItemEffectEdit effect, bool justAdded = false)
     {
         // The dialog edits the effect itself; Cancel (or closing it) puts the settings back
         var before = (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,
@@ -133,7 +133,8 @@
 
         if (result is not true)
         {
-            if (effect.IsNew)
+            // An effect just added goes again; one added earlier (still unsaved) is put back
+            if (justAdded)
                 Item.Effects.Remove(effect);
             else
                 (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,

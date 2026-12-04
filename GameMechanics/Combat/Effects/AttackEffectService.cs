@@ -577,12 +577,16 @@ public class AttackEffectService
 
         try
         {
+            // Timed from the target's clock: the effect isn't on the character yet, so the
+            // plain create would time it from game time 0 and it would expire at once
+            long? durationSeconds = grant.DurationRounds * (long)GameRules.SecondsPerRound;
             var effect = _effectPortal.CreateChild(
                 grant.EffectType,
                 grant.EffectName,
-                null, // location
-                grant.DurationRounds,
-                grant.BehaviorState);
+                (string?)null, // location
+                durationSeconds,
+                grant.BehaviorState,
+                target.CurrentGameTimeSeconds);
 
             effect.Description = grant.Description;
             effect.Source = sourceName;
