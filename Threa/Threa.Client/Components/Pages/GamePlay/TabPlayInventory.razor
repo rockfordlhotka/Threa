@@ -1198,12 +1198,13 @@
             string? refused = null;
             var characterId = Character.Id;
             var characterName = Character.Name;
+            var tableTime = Table?.CurrentTimeSeconds;
             // Other failures the owner shows itself
             if (!await Owner.ChangeAndReloadAsync(async () =>
                 {
                     try
                     {
-                        outcome = await activationService.ChangeAsync(characterId, request, equipCostType);
+                        outcome = await activationService.ChangeAsync(characterId, request, equipCostType, tableTime);
                     }
                     catch (InvalidOperationException ex)
                     {

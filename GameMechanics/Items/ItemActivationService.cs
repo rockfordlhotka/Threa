@@ -100,11 +100,16 @@ public class ItemActivationService
     /// <see cref="InvalidOperationException"/> when it's refused.
     /// </summary>
     /// <param name="costType">How a use (an action) is paid; toggles cost their own AP.</param>
+    /// <param name="tableTimeSeconds">The character's table's game time, when it's at one: the
+    /// character's clock is brought up to it first (as the time system does), so a timed effect runs
+    /// from now, not from a clock that hasn't caught up (a newly spawned NPC's starts at 0).</param>
     public Task<ActivationOutcome> ChangeAsync(int characterId, ActivationRequest request,
-        ActionCostType costType = ActionCostType.OneAPOneFat) =>
+        ActionCostType costType = ActionCostType.OneAPOneFat, long? tableTimeSeconds = null) =>
         _unitOfWork.RunAsync(async () =>
         {
             var character = await _characterPortal.FetchAsync(characterId);
+            if (tableTimeSeconds is > 0 and var now && character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
             var apply = await PlanAsync(character, request, ActionCost.For(costType));
             var outcome = await apply();
             character = await character.SaveAsync();

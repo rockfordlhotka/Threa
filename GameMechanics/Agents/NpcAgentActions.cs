@@ -1289,7 +1289,8 @@ public class NpcAgentActions
             // Checked and made with fresh state, in one transaction
             await RequireActiveTableAsync(tableId);
             await FetchNpcAsync(tableId, npc.Id);
-            outcome = await _activation.ChangeAsync(npc.Id, request, costType);
+            outcome = await _activation.ChangeAsync(npc.Id, request, costType,
+                (await _tablePortal.FetchAsync(tableId)).CurrentTimeSeconds);
         }
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
         {

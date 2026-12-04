@@ -204,6 +204,23 @@ public class ItemActivationServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task Use_CharacterClockBehindTheTable_TimedFromTheTable()
+    {
+        var k = await SetupAsync();
+        var c = await FetchAsync(k);
+        c.CurrentGameTimeSeconds = 0; // a newly spawned NPC's clock
+        c = await c.SaveAsync();
+        var stim = await GiveAsync(k, Stim(OnUse("Adrenaline", 5)));
+
+        await k.Service.ChangeAsync(k.CharacterId, new ActivationRequest(ActivationKind.Use, stim.Id),
+            tableTimeSeconds: GameTime + 300);
+
+        c = await FetchAsync(k);
+        Assert.AreEqual(GameTime + 300, c.CurrentGameTimeSeconds, "Clock brought up to the table's");
+        Assert.AreEqual(GameTime + 300 + 5 * GameRules.SecondsPerRound, c.Effects.Single(e => e.Name == "Adrenaline").ExpiresAtEpochSeconds);
+    }
+
+    [TestMethod]
     public async Task Use_LastOne_ItemIsGone()
     {
         var k = await SetupAsync();

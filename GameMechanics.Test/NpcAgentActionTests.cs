@@ -1308,7 +1308,8 @@ public class NpcAgentActionTests : TestBase
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var brigand = await FetchAsync(s.Brigand);
-        Assert.IsTrue(brigand.Effects.Any(e => e.Name == "Adrenaline"));
+        // The NPC's clock hadn't caught up with the table's (1,000,000 + round 1): the effect runs from the table's time
+        Assert.AreEqual(1_000_003 + 5 * GameRules.SecondsPerRound, brigand.Effects.Single(e => e.Name == "Adrenaline").ExpiresAtEpochSeconds);
         Assert.AreEqual(5, brigand.ActionPoints.Available);
         Assert.AreEqual(9, brigand.Fatigue.Value);
         Assert.AreEqual(1, (await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(stim)).StackSize);

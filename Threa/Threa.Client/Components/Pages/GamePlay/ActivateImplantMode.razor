@@ -1,5 +1,6 @@
 @using GameMechanics.Items
 @inject ItemActivationService ActivationService
+@inject GameMechanics.Messaging.IActivityLogService ActivityLog
 @using Threa.Dal.Dto
 
 <div class="activate-implant-mode">
@@ -108,6 +109,10 @@
     [Parameter]
     public EventCallback OnComplete { get; set; }
 
+    /// <summary>The table, when the character is at one: its clock times effects, and toggles are logged there.</summary>
+    [Parameter]
+    public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
     [CascadingParameter]
     public Threa.Services.ICharacterOwner? Owner { get; set; }
 
@@ -143,7 +148,14 @@
     /// </summary>
     private async Task ToggleAsync(ActivationRequest request)
     {
-        if (Character == null || Owner == null) return;
+        if (Character == null) return;
+        if (Owner == null)
+        {
+            // The page that owns the character saves it; without one nothing can change
+            statusMessage = "This character can't be changed here.";
+            isError = true;
+            return;
+        }
 
         isToggling = true;
         statusMessage = null;
@@ -159,12 +171,14 @@
             ActivationOutcome? outcome = null;
             string? refused = null;
             var characterId = Character.Id;
+            var characterName = Character.Name;
+            var tableTime = Table?.CurrentTimeSeconds;
             // Other failures the owner shows itself
             if (!await Owner.ChangeAndReloadAsync(async () =>
                 {
                     try
                     {
-                        outcome = await ActivationService.ChangeAsync(characterId, request);
+                        outcome = await ActivationService.ChangeAsync(characterId, request, tableTimeSeconds: tableTime);
                     }
                     catch (InvalidOperationException ex)
                     {
@@ -175,6 +189,8 @@
 
             statusMessage = outcome != null ? $"{outcome.Message}." : refused ?? "Nothing changed.";
             isError = outcome == null;
+            if (outcome != null && Table != null)
+                ActivityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
         }
         catch (Exception ex)
         {
