@@ -128,6 +128,8 @@ dotnet run
 
 `Threa/Threa/appsettings.json` and `Threa.Admin/appsettings.json` point at the live database. Never run the web app or `Threa.Admin` against it for testing: copy it (`sqlite3 -readonly <live> ".backup <copy>"`) and run with `ConnectionStrings__Sqlite=<copy>` (a bare path, not `Data Source=...`). The deployed site is public.
 
+The deployed database (the pod's `/app/data/threa.db`) runs in WAL mode: back it up with `bash k8s/db-pull.sh -y <path>`, which copies the database with its `-wal`/`-shm` files and checkpoints the copy into one checked file (never copy `threa.db` alone); `k8s/db-push.sh` swaps a database in and restarts the app.
+
 ## CSLA Business Object Conventions
 
 ```csharp
