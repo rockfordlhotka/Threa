@@ -56,6 +56,12 @@ public class EffectTemplateDeleter : CommandBase<EffectTemplateDeleter>
     }
 
     [Execute]
-    private Task ExecuteAsync(int templateId, [Inject] IEffectTemplateDal dal) =>
-        dal.DeleteTemplateAsync(templateId);
+    private async Task ExecuteAsync(int templateId, [Inject] IEffectTemplateDal dal)
+    {
+        var template = await dal.GetTemplateAsync(templateId)
+            ?? throw new NotFoundException($"EffectTemplate {templateId}");
+        if (template.IsSystem)
+            throw new InvalidOperationException("System templates can't be deleted.");
+        await dal.DeleteTemplateAsync(templateId);
+    }
 }

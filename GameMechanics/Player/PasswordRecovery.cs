@@ -179,10 +179,10 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
     private async Task ExecuteGetSecretQuestionAsync(IPlayerDal dal)
     {
         // Check lockout first
-        IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+        IsLockedOut = RecoveryAttempts.IsLockedOut(await dal.GetPlayerByEmailAsync(Username));
         if (IsLockedOut)
         {
-            ErrorMessage = "Too many failed attempts. Please try again later.";
+            ErrorMessage = RecoveryAttempts.LockedOutMessage;
             return;
         }
 
@@ -192,32 +192,32 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         // Return generic message even if user not found (prevent enumeration)
         // The UI will show "If that username exists..." message
         SecretQuestion = question ?? string.Empty;
-        RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
+        RemainingAttempts = RecoveryAttempts.Remaining(await dal.GetPlayerByEmailAsync(Username));
     }
 
     private async Task ExecuteValidateAnswerAsync(IPlayerDal dal, IUnitOfWork unitOfWork)
     {
         // Check lockout first
-        IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+        IsLockedOut = RecoveryAttempts.IsLockedOut(await dal.GetPlayerByEmailAsync(Username));
         if (IsLockedOut)
         {
-            ErrorMessage = "Too many failed attempts. Please try again later.";
+            ErrorMessage = RecoveryAttempts.LockedOutMessage;
             return;
         }
 
         // Validate answer
-        IsAnswerValid = await dal.ValidateSecretAnswerAsync(Username, SecretAnswer);
-        RemainingAttempts = await dal.GetRemainingRecoveryAttemptsAsync(Username);
+        IsAnswerValid = await RecoveryAttempts.CheckAnswerAsync(dal, unitOfWork, Username, SecretAnswer);
+        RemainingAttempts = RecoveryAttempts.Remaining(await dal.GetPlayerByEmailAsync(Username));
         if (IsAnswerValid)
             ResetToken = await IssueResetTokenAsync(dal, unitOfWork) ?? string.Empty;
 
         if (!IsAnswerValid)
         {
             // Check if now locked out
-            IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+            IsLockedOut = RecoveryAttempts.IsLockedOut(await dal.GetPlayerByEmailAsync(Username));
             if (IsLockedOut)
             {
-                ErrorMessage = "Too many failed attempts. Please try again later.";
+                ErrorMessage = RecoveryAttempts.LockedOutMessage;
             }
             else
             {
@@ -231,10 +231,10 @@ public class PasswordRecovery : CommandBase<PasswordRecovery>
         // The reset stands on its own (the command can be executed directly): it needs the token a
         // right answer issued, and the lockout still applies.
         PasswordResetSuccess = false;
-        IsLockedOut = await dal.IsRecoveryLockedOutAsync(Username);
+        IsLockedOut = RecoveryAttempts.IsLockedOut(await dal.GetPlayerByEmailAsync(Username));
         if (IsLockedOut)
         {
-            ErrorMessage = "Too many failed attempts. Please try again later.";
+            ErrorMessage = RecoveryAttempts.LockedOutMessage;
             return;
         }
 

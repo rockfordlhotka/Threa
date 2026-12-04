@@ -19,25 +19,17 @@ public interface IPlayerDal
     Task<string?> GetSecretQuestionAsync(string username);
 
     /// <summary>
-    /// Validates the secret answer. Returns true if correct and not locked out.
-    /// Increments failed attempts on wrong answer. Clears attempts on success.
+    /// Whether <paramref name="answer"/> is <paramref name="player"/>'s secret answer (the stored
+    /// form is the DAL's). An empty answer never matches. The attempt policy is GameMechanics'
+    /// (RecoveryAttempts).
     /// </summary>
-    Task<bool> ValidateSecretAnswerAsync(string username, string answer);
+    bool SecretAnswerMatches(Player player, string answer);
 
     /// <summary>
     /// Resets password for username. Should only be called after successful answer validation.
     /// </summary>
     Task ResetPasswordAsync(string username, string newPassword);
 
-    /// <summary>
-    /// Checks if user is currently locked out from recovery attempts.
-    /// </summary>
-    Task<bool> IsRecoveryLockedOutAsync(string username);
-
-    /// <summary>
-    /// Gets the number of remaining recovery attempts before lockout.
-    /// </summary>
-    Task<int> GetRemainingRecoveryAttemptsAsync(string username);
 
     /// <summary>
     /// Counts enabled users with Administrator role.

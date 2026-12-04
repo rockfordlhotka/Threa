@@ -41,7 +41,7 @@ public class SecretAnswerHashTests : TestBase
         var stored = (await dal.GetPlayerAsync(saved.Id))!.SecretAnswer;
         Assert.AreNotEqual("fluffy", stored);
         Assert.IsTrue(BCrypt.Net.BCrypt.Verify("fluffy", stored));
-        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("bob", "  Fluffy "));
+        Assert.IsTrue(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(dal, Services!.GetRequiredService<IUnitOfWork>(), "bob", "  Fluffy "));
     }
 
     [TestMethod]
@@ -54,7 +54,7 @@ public class SecretAnswerHashTests : TestBase
         var saved = await dal.SavePlayerAsync(new Threa.Dal.Dto.Player { Email = "odd", Name = "Odd", SecretAnswer = answer });
 
         Assert.AreNotEqual(answer, (await dal.GetPlayerAsync(saved.Id))!.SecretAnswer);
-        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("odd", answer));
+        Assert.IsTrue(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(dal, Services!.GetRequiredService<IUnitOfWork>(), "odd", answer));
     }
 
     [TestMethod]
@@ -64,11 +64,11 @@ public class SecretAnswerHashTests : TestBase
         var dal = Services!.GetRequiredService<IPlayerDal>();
         var id = await AddPlaintextPlayerAsync("carol", "rex");
 
-        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("carol", "Rex"));
+        Assert.IsTrue(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(dal, Services!.GetRequiredService<IUnitOfWork>(), "carol", "Rex"));
 
         var stored = (await dal.GetPlayerAsync(id))!.SecretAnswer;
         Assert.IsTrue(BCrypt.Net.BCrypt.Verify("rex", stored), "hashed on first check");
-        Assert.IsTrue(await dal.ValidateSecretAnswerAsync("carol", "rex"));
+        Assert.IsTrue(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(dal, Services!.GetRequiredService<IUnitOfWork>(), "carol", "rex"));
     }
 
     [TestMethod]
@@ -79,7 +79,7 @@ public class SecretAnswerHashTests : TestBase
         InitServices(seedData: false);
         await AddPlaintextPlayerAsync("dave", "");
 
-        Assert.IsFalse(await Services!.GetRequiredService<IPlayerDal>().ValidateSecretAnswerAsync("dave", answer));
+        Assert.IsFalse(await GameMechanics.Player.RecoveryAttempts.CheckAnswerAsync(Services!.GetRequiredService<IPlayerDal>(), Services!.GetRequiredService<IUnitOfWork>(), "dave", answer));
     }
 
     [TestMethod]

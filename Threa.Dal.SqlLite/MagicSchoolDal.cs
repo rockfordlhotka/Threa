@@ -95,13 +95,9 @@ public class MagicSchoolDal : IMagicSchoolDal
     public async Task DeleteSchoolAsync(string id)
     {
         var existing = await GetSchoolAsync(id);
+        // Which schools may be deleted is MagicSchoolDefinitionEdit's rule (core ones can't)
         if (existing == null)
             return;
-
-        if (existing.IsCore)
-        {
-            throw new InvalidOperationException("Cannot delete core magic schools.");
-        }
 
         using var connection = _db.Open();
         try

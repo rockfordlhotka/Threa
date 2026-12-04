@@ -301,7 +301,7 @@ public class PasswordRecoveryTests : TestBase
             await portal.ExecuteAsync(guess);
         })));
 
-        Assert.IsTrue(await provider.GetRequiredService<IPlayerDal>().IsRecoveryLockedOutAsync("testuser"));
+        Assert.IsTrue(RecoveryAttempts.IsLockedOut(await provider.GetRequiredService<IPlayerDal>().GetPlayerByEmailAsync("testuser")));
     }
 
     [TestMethod]
