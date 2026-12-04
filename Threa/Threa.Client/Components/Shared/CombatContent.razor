@@ -1237,6 +1237,14 @@
     {
         if (Character == null) return;
 
+        // From the character and equipment as they are now: AS, buffs and the on-hit effects they
+        // carry may have changed since the tab loaded. The melee weapon chosen stays chosen
+        var chosenMelee = selectedMeleeWeapon?.Name;
+        equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
+        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
+        meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
+        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
+
         // Build attacker data based on action type
         var attackerData = BuildAttackerData(pendingTargetingActionType);
 

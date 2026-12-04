@@ -13,6 +13,9 @@ public class MeleeWeaponInfo
     /// </summary>
     public int TemplateId { get; set; }
 
+    /// <summary>The equipped item (null for an unarmed attack, which is a template only).</summary>
+    public System.Guid? ItemId { get; set; }
+
     /// <summary>
     /// Weapon display name (e.g., "Longsword", "Punch", "Kick").
     /// </summary>
