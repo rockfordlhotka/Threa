@@ -485,7 +485,17 @@ When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 A hit can deal more than one damage type. Each type is its own SV, with its own damage roll, and is resolved against shield and armor **separately**, because armor absorbs different types at different rates. Each type's SV is the hit's SV plus that type's modifier.
 
 - **A weapon with several types** (e.g. Cutting +4, Piercing +2) resolves one pass per type.
-- **Bonus damage** comes from effects: a buff, an equipped item's on-attack effect (a weapon's only when the attack is made with it, not one in the other hand), an unarmed attack's effect, or special ammo (Shock, Hollow-point, Explosive). A bonus of a type the weapon doesn't deal is its own pass at the hit's SV + the bonus. A bonus of a type the weapon already deals adds to that type's modifier. Example: a sword with Cutting +4 and a flame effect of Energy +2, on a hit at SV 3, deals Cutting at SV 7 and Energy at SV 5. Each SV is reduced by the armor's Cutting and Energy ratings and rolled on its own.
+- **Bonus damage** comes from effects: a buff, an equipped item's on-attack effect (a weapon's only when the attack is made with it, not one in the other hand), an unarmed attack's effect, the loaded round's "When fired" effect (only on a shot from that weapon), or special ammo (Shock, Hollow-point, Explosive). A bonus of a type the weapon doesn't deal is its own pass at the hit's SV + the bonus. A bonus of a type the weapon already deals adds to that type's modifier. Example: a sword with Cutting +4 and a flame effect of Energy +2, on a hit at SV 3, deals Cutting at SV 7 and Energy at SV 5. Each SV is reduced by the armor's Cutting and Energy ratings and rolled on its own.
+- **When it's dealt** (each effect says; Rocky 2026-12-04):
+
+  | Setting | Dealt | Example |
+  |---|---|---|
+  | Always (default) | Always; the armor's rating for its type decides how much gets through | A blaster bolt soaked by armor still does Bashing from its blast; a flaming sword |
+  | If the weapon gets through | Only if the weapon's own damage got past shield and armor (any of its types did damage), armored target or not | Venom on a blade |
+  | Only through armor | Only if there was armor at the hit location **and** the weapon's damage got through it | An anti-tank round's behind-armor effect; nothing special on a soft target |
+  | Only against no armor | Only if there's no intact armor at the hit location | Hollow-point (Projectile +2) |
+
+  "Always" and "only against no armor" are known before the hit is resolved, so they add to the weapon's modifier for their type (or are their own pass). The other two are their own pass after the weapon's, even for the weapon's own type. A bonus type of its own doesn't count as the weapon getting through.
 - Critical-only bonuses (an `OnCritical` effect) count only on a critical: melee is judged on the SV, ranged on the round's RV.
 - The ammo's damage modifier is not bonus damage: it is already in the ranged SV.
 - Bonus damage is damage, not an effect: a grant that only adds damage, with no duration, leaves nothing on the target.

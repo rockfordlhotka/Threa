@@ -16,11 +16,21 @@ Effects can be triggered by different item states:
 | `WhilePossessed` | Active while item is in inventory | Cursed idol (causes nightmares) | Dropped/transferred |
 | `OnPickup` | Applied when first acquired | Cursed item activates on touch | Dropped/transferred |
 | `OnUse` | One-time effect when used | Healing potion | Duration expires |
-| `OnAttackWith` | Applied when attacking | Flaming sword (fire damage) | After attack resolves |
-| `OnHitWhileWearing` | Applied when hit | Thorns armor (reflect damage) | After defense resolves |
+| `OnAttackWith` | Applied when attacking ("When fired" on a round of ammunition: only on a shot from the weapon it's loaded in) | Flaming sword (fire damage) | After attack resolves |
+| `OnHitWhileWearing` | Applied when hit (**not in play yet**; the editor doesn't offer it) | Thorns armor (reflect damage) | After defense resolves |
 | `OnCritical` | Applied on critical hit | Vorpal blade (instant kill chance) | After attack resolves |
 
-**Bonus damage** from an `OnAttackWith` or `OnCritical` effect (a flaming sword's +2 Energy) is resolved with the hit, not put on the target. A type the weapon doesn't deal is its own pass at the hit's SV + the bonus, against armor separately. The weapon's own type adds to its modifier. See COMBAT_SYSTEM.md, "Multiple Damage Types and Bonus Damage".
+**Bonus damage** from an `OnAttackWith` or `OnCritical` effect (a flaming sword's +2 Energy) is resolved with the hit, not put on the target. A type the weapon doesn't deal is its own pass at the hit's SV + the bonus, against armor separately. The weapon's own type adds to its modifier. Each effect says when it's dealt: always, if the weapon gets through, only through armor, or only against no armor. See COMBAT_SYSTEM.md, "Multiple Damage Types and Bonus Damage".
+
+### The GM's effect editor
+
+The item page's Effects tab lists each effect with **When** and **What it does** in plain words (`ItemEffectSummary`). The effect dialog asks **When** first and shows only what that trigger uses:
+
+- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
+- **When used**: "Gives the user" modifiers and how long they last.
+- **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit).
+
+An effect made here is the **Item Effect** kind: its modifiers, extra damage and curse removal difficulty are its `ItemEffectState` (BehaviorState), which only that kind's behavior reads. An effect from a template of another kind keeps that template's own settings. Cancel puts an edited effect back as it was.
 
 ### Item Possession vs Equipment
 

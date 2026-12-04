@@ -913,7 +913,9 @@ public class CombatService
         {
             var grant = carried.Grant;
             if (grant.IsDamageOnly || grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
-                || carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId)
+                // The weapon in hand's own come from its template above; a loaded round's only with
+                // a shot from its weapon
+                || (carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId) != carried.FromLoadedAmmo)
                 || !AttackEffectService.ShouldTargetEffectApply(grant, context))
                 continue;
             collected.AddTargetEffect(grant, grant.Source ?? "Attacker");
@@ -946,7 +948,8 @@ public class CombatService
         {
             var grant = carried.Grant;
             if (!grant.AppliesToAttacker || (grant.CriticalOnly && !critical)
-                || (carried.OnlyWithThisWeapon && carried.SourceTemplateId != interaction.AttackerData.WeaponTemplateId))
+                || (carried.OnlyWithThisWeapon && carried.SourceTemplateId != interaction.AttackerData.WeaponTemplateId)
+                || (carried.FromLoadedAmmo && !carried.IsFromWeapon(interaction.AttackerData.WeaponInHandItemId, interaction.AttackerData.WeaponTemplateId)))
                 continue;
             if (_attackEffects.ApplyGrant(grant, attacker, grant.Source ?? "On hit"))
                 applied.Add(grant.EffectName);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.Combat;
 using GameMechanics.Combat.Effects;
 using GameMechanics.Messaging;
@@ -17,19 +18,114 @@ namespace GameMechanics.Test;
 [TestClass]
 public class BonusDamageTests
 {
-    private static MultiDamageResolutionResult Resolve(int baseSV, WeaponDamageProfile weapon, Dictionary<DamageType, int> bonus) =>
+    private static MultiDamageResolutionResult Resolve(int baseSV, WeaponDamageProfile weapon, IReadOnlyList<BonusDamagePart> bonus, List<ArmorInfo>? armor = null) =>
         new MultiDamageResolver(new DeterministicDiceRoller()).Resolve(new MultiDamageRequest
         {
             BaseSV = baseSV,
             WeaponDamage = weapon,
             BonusDamage = bonus,
-            HitLocation = HitLocation.Torso
+            HitLocation = HitLocation.Torso,
+            ArmorPieces = armor ?? []
         });
+
+    private static int Sum(IReadOnlyList<BonusDamagePart> bonus, DamageType type) =>
+        bonus.Where(b => b.Type == type).Sum(b => b.Amount);
+
+    // Torso armor that stops a Cutting SV 7 outright, or lets it through; no Energy rating
+    private static List<ArmorInfo>? Armor(string armor) => armor switch
+    {
+        "none" => null,
+        _ => [new ArmorInfo
+        {
+            Name = "Plate", CoveredLocations = [HitLocation.Torso], HasDurability = false,
+            Absorption = new() { [DamageType.Cutting] = armor == "stops" ? 30 : 1 }
+        }]
+    };
+
+    [TestMethod]
+    [DataRow(BonusDamageCondition.Always, "none", true)]
+    [DataRow(BonusDamageCondition.Always, "stops", true, DisplayName = "Always: the blaster's blast lands even when the bolt is soaked")]
+    [DataRow(BonusDamageCondition.Penetrates, "none", true)]
+    [DataRow(BonusDamageCondition.Penetrates, "through", true)]
+    [DataRow(BonusDamageCondition.Penetrates, "stops", false, DisplayName = "Penetrates: venom needs the blade through")]
+    [DataRow(BonusDamageCondition.ArmorPenetrated, "none", false, DisplayName = "Armor penetrated: nothing special on a soft target")]
+    [DataRow(BonusDamageCondition.ArmorPenetrated, "through", true)]
+    [DataRow(BonusDamageCondition.ArmorPenetrated, "stops", false)]
+    [DataRow(BonusDamageCondition.NoArmor, "none", true)]
+    [DataRow(BonusDamageCondition.NoArmor, "through", false, DisplayName = "No armor: hollow-point against armor")]
+    public void Resolve_BonusCondition_DecidesWhetherItsPassHappens(BonusDamageCondition condition, string armor, bool energyPass)
+    {
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4),
+            [new(DamageType.Energy, 2, condition)], Armor(armor));
+
+        Assert.AreEqual(energyPass, result.PerTypeResults.Any(r => r.DamageType == DamageType.Energy));
+        Assert.AreEqual(armor == "stops", result.PerTypeResults.Single(r => r.DamageType == DamageType.Cutting).FullyAbsorbed);
+        if (energyPass)
+            Assert.AreEqual(5, result.PerTypeResults.Single(r => r.DamageType == DamageType.Energy).IncomingSV);
+    }
+
+    [TestMethod]
+    public void Resolve_PenetratingBonusOfTheWeaponsType_IsAPassAfterTheWeapons()
+    {
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4),
+            [new(DamageType.Cutting, 2, BonusDamageCondition.Penetrates)]);
+
+        CollectionAssert.AreEqual(new[] { 7, 5 }, result.PerTypeResults.Select(r => r.IncomingSV).ToArray(),
+            "Whether it applies isn't known until the weapon's damage is resolved");
+    }
+
+    [TestMethod]
+    public void Resolve_BonusTypeOfItsOwn_DoesNotCountAsTheWeaponGettingThrough()
+    {
+        // An always-on Energy pass gets through the armor's 0 Energy; the Cutting is stopped, so
+        // the venom (penetrating only) isn't dealt
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4),
+            [new(DamageType.Energy, 2), new(DamageType.Piercing, 1, BonusDamageCondition.Penetrates)], Armor("stops"));
+
+        Assert.IsFalse(result.PerTypeResults.Single(r => r.DamageType == DamageType.Energy).FullyAbsorbed);
+        Assert.IsFalse(result.PerTypeResults.Any(r => r.DamageType == DamageType.Piercing));
+    }
+
+    [TestMethod]
+    public void UnarmedAttackerGrants_EditorsBonusDamage_ReadWithItsTypeAndCondition()
+    {
+        var state = new ItemEffectState { BonusDamage = 3, BonusDamageType = DamageType.Bashing, BonusDamageCondition = BonusDamageCondition.ArmorPenetrated };
+        var punch = new ItemTemplate
+        {
+            Id = 77, Name = "Power Punch",
+            Effects = [new ItemEffectDefinition { Name = "Shock", Trigger = ItemEffectTrigger.OnAttackWith, IsActive = true, BehaviorState = state.Serialize() }]
+        };
+
+        var grant = AttackEffectService.UnarmedAttackerGrants([punch]).Single().Grant;
+
+        Assert.AreEqual(3, grant.BonusDamage);
+        Assert.AreEqual(DamageType.Bashing, grant.BonusDamageType);
+        Assert.AreEqual(BonusDamageCondition.ArmorPenetrated, grant.BonusDamageCondition);
+    }
+
+    [TestMethod]
+    public void ItemEffectState_WithoutBonus_WritesNoBonusFields()
+    {
+        StringAssert.DoesNotMatch(new ItemEffectState().Serialize(),
+            new System.Text.RegularExpressions.Regex("bonus", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+    }
+
+    [TestMethod]
+    [DataRow(false, true, DisplayName = "The editor's state with only bonus damage: damage, no effect record")]
+    [DataRow(true, false, DisplayName = "With a modifier: an effect too")]
+    public void IsDamageOnly_EditorsState_OnlyWithoutModifiers(bool withModifier, bool damageOnly)
+    {
+        var state = new ItemEffectState { BonusDamage = 2, BonusDamageType = DamageType.Energy, BonusDamageCondition = BonusDamageCondition.Always };
+        if (withModifier)
+            state.Modifiers.Add(new BuffModifier { Type = BuffModifierType.Attribute, Target = "STR", Value = -1 });
+
+        Assert.AreEqual(damageOnly, new AttackEffectGrant { EffectName = "Flame", BonusDamage = 2, BehaviorState = state.Serialize() }.IsDamageOnly);
+    }
 
     [TestMethod]
     public void Resolve_BonusOfAnotherType_ItsOwnPassAtTheHitsSvPlusTheBonus()
     {
-        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4), new() { [DamageType.Energy] = 2 });
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4), [new(DamageType.Energy, 2)]);
 
         Assert.AreEqual(2, result.PerTypeResults.Count);
         Assert.AreEqual(7, result.PerTypeResults.Single(r => r.DamageType == DamageType.Cutting).IncomingSV);
@@ -39,7 +135,7 @@ public class BonusDamageTests
     [TestMethod]
     public void Resolve_BonusOfTheWeaponsType_AddsToItsModifier()
     {
-        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4), new() { [DamageType.Cutting] = 2 });
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 4), [new(DamageType.Cutting, 2)]);
 
         Assert.AreEqual(9, result.PerTypeResults.Single().IncomingSV, "One Cutting pass at 3 + 4 + 2");
     }
@@ -48,7 +144,7 @@ public class BonusDamageTests
     public void Resolve_PlusZeroWeaponWithABonus_KeepsTheWeaponsType()
     {
         // A Cutting +0 sword deals Cutting at the base SV; a bonus type mustn't make it "the only non-zero type"
-        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 0), new() { [DamageType.Energy] = 2 });
+        var result = Resolve(3, WeaponDamageProfile.FromSingle(DamageType.Cutting, 0), [new(DamageType.Energy, 2)]);
 
         Assert.AreEqual(3, result.PerTypeResults.Single(r => r.DamageType == DamageType.Cutting).IncomingSV);
         Assert.AreEqual(5, result.PerTypeResults.Single(r => r.DamageType == DamageType.Energy).IncomingSV);
@@ -83,8 +179,8 @@ public class BonusDamageTests
 
         var bonus = AttackEffectService.BonusDamageFor(attack, critical);
 
-        Assert.AreEqual(energy, bonus.GetValueOrDefault(DamageType.Energy));
-        Assert.IsFalse(bonus.ContainsKey(DamageType.Bashing));
+        Assert.AreEqual(energy, Sum(bonus, DamageType.Energy));
+        Assert.IsFalse(bonus.Any(b => b.Type == DamageType.Bashing));
     }
 
     [TestMethod]
@@ -108,8 +204,35 @@ public class BonusDamageTests
 
         var bonus = AttackEffectService.BonusDamageFor(attack, critical: false);
 
-        Assert.AreEqual(energy, bonus.GetValueOrDefault(DamageType.Energy));
-        Assert.AreEqual(1, bonus.GetValueOrDefault(DamageType.Bashing));
+        Assert.AreEqual(energy, Sum(bonus, DamageType.Energy));
+        Assert.AreEqual(1, Sum(bonus, DamageType.Bashing));
+    }
+
+    [TestMethod]
+    [DataRow(true, 4, DisplayName = "Fired from the gun it's loaded in")]
+    [DataRow(false, 0, DisplayName = "Another gun's shot")]
+    public void BonusDamageFor_LoadedRound_OnlyWithAShotFromItsWeapon(bool fromThatGun, int bashing)
+    {
+        Guid launcher = Guid.NewGuid();
+        var state = new ItemEffectState { BonusDamage = 4, BonusDamageType = DamageType.Bashing, BonusDamageCondition = BonusDamageCondition.ArmorPenetrated };
+        var heat = new ItemTemplate
+        {
+            Name = "HEAT round", ItemType = ItemType.Ammunition,
+            Effects = [new ItemEffectDefinition { Name = "Behind-armor blast", Trigger = ItemEffectTrigger.OnAttackWith, IsActive = true, BehaviorState = state.Serialize() }]
+        };
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack,
+            WeaponTemplateId = 50,
+            WeaponItemId = fromThatGun ? launcher : Guid.NewGuid(),
+            CarriedOnHitGrants = AttackEffectService.LoadedAmmoGrants(heat, launcher, 50)
+        };
+
+        var bonus = AttackEffectService.BonusDamageFor(attack, critical: false);
+
+        Assert.AreEqual(bashing, Sum(bonus, DamageType.Bashing));
+        if (fromThatGun)
+            Assert.AreEqual(BonusDamageCondition.ArmorPenetrated, bonus.Single().Condition);
     }
 
     [TestMethod]
@@ -124,8 +247,8 @@ public class BonusDamageTests
 
         var bonus = AttackEffectService.BonusDamageFor(attack, critical: false);
 
-        Assert.AreEqual(1, bonus.Count);
-        Assert.AreEqual(2, bonus[DamageType.Projectile]);
+        Assert.AreEqual(new BonusDamagePart(DamageType.Projectile, 2, BonusDamageCondition.NoArmor), bonus.Single(),
+            "Hollow-point: increased damage to unarmored targets");
     }
 
     [TestMethod]

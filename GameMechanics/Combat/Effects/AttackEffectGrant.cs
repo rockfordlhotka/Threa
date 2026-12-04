@@ -57,6 +57,13 @@ public class AttackEffectGrant
     public DamageType? BonusDamageType { get; set; }
 
     /// <summary>
+    /// When the bonus damage is dealt: always, or only when the weapon's damage gets through
+    /// (armored target or not, or only an armored one), or only at an unarmored location.
+    /// </summary>
+    [JsonPropertyName("bonusDamageCondition")]
+    public BonusDamageCondition BonusDamageCondition { get; set; }
+
+    /// <summary>
     /// The source of this effect grant (weapon name, spell name, ammo type, etc.).
     /// Used for narrative descriptions.
     /// </summary>
@@ -114,8 +121,15 @@ public class AttackEffectGrant
         (DurationRounds == null && (string.IsNullOrEmpty(BehaviorState)
             || (BonusDamage > 0 && StateHoldsOnlyBonusDamage(BehaviorState))));
 
+    // The bonus damage itself, and the item effect editor's bookkeeping (ItemEffectState) that
+    // gives the target nothing
     private static readonly HashSet<string> BonusDamageStateKeys =
-        new(StringComparer.OrdinalIgnoreCase) { "bonusDamage", "bonusDamageType", "appliesToAttacker" };
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "bonusDamage", "bonusDamageType", "bonusDamageCondition", "appliesToAttacker",
+            "EffectName", "Description", "ItemName", "TickIntervalRounds", "RoundsUntilTick",
+            "IsRevealed", "IdentifyDifficulty", "RemovalDifficulty"
+        };
 
     private static bool StateHoldsOnlyBonusDamage(string state)
     {
@@ -123,7 +137,8 @@ public class AttackEffectGrant
         {
             using var doc = JsonDocument.Parse(state);
             return doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.EnumerateObject().All(p => BonusDamageStateKeys.Contains(p.Name));
+                && doc.RootElement.EnumerateObject().All(p => BonusDamageStateKeys.Contains(p.Name)
+                    || (p.NameEquals("Modifiers") && p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 0));
         }
         catch (JsonException)
         {
@@ -134,7 +149,8 @@ public class AttackEffectGrant
     /// <summary>
     /// Creates an AttackEffectGrant for a simple bonus damage effect.
     /// </summary>
-    public static AttackEffectGrant CreateBonusDamage(int damage, DamageType damageType, string source)
+    public static AttackEffectGrant CreateBonusDamage(int damage, DamageType damageType, string source,
+        BonusDamageCondition condition = BonusDamageCondition.Always)
     {
         return new AttackEffectGrant
         {
@@ -142,6 +158,7 @@ public class AttackEffectGrant
             Description = $"+{damage} {damageType} damage",
             BonusDamage = damage,
             BonusDamageType = damageType,
+            BonusDamageCondition = condition,
             Source = source
         };
     }
