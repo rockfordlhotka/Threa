@@ -1226,6 +1226,8 @@ private async Task LoadTableCharactersAsync()
                             AddLogEntry(aftermath.ConcentrationNote, ActivityCategory.Combat);
                         if (aftermath.TreatmentNote != null)
                             AddLogEntry(aftermath.TreatmentNote, ActivityCategory.Health);
+                        if (aftermath.EffectsApplied.Count > 0)
+                            AddLogEntry($"{character.Name} gains {string.Join(", ", aftermath.EffectsApplied)} from the hit.", ActivityCategory.Effect);
                     }
                 }
             }

@@ -92,6 +92,49 @@ public class AttackEffectService
         return allSuccess;
     }
 
+    /// <summary>
+    /// The on-hit effects an attacker carries into an attack: from its active buffs and from its
+    /// equipped items' On Attack With / On Critical effects (the weapon's too: the defender's side
+    /// skips the weapon in hand, whose template it reads itself). Taken when the attack is built
+    /// (<see cref="AttackOptions"/>), by the attacker's side, and carried in
+    /// <see cref="Messaging.TargetingAttackerData.CarriedOnHitGrants"/>: the defender's side can't
+    /// load the attacker (a player may not read an NPC). Bonus damage isn't carried (not applied
+    /// anywhere yet).
+    /// </summary>
+    public static List<CarriedOnHitGrant> CarriedGrants(CharacterEdit attacker, IEnumerable<CharacterItem> equippedItems)
+    {
+        var carried = new List<CarriedOnHitGrant>();
+
+        foreach (var buff in attacker.Effects.Where(e => e.EffectType == EffectType.Buff && e.IsActive))
+        {
+            var state = SpellBuffState.Deserialize(buff.BehaviorState);
+            foreach (var grant in state.GetOnHitEffects())
+            {
+                if (string.IsNullOrEmpty(grant.Source))
+                    grant.Source = state.BuffName;
+                carried.Add(new CarriedOnHitGrant(grant, null, 0));
+            }
+        }
+
+        foreach (var item in equippedItems)
+        {
+            if (item.Template == null)
+                continue;
+            var itemName = item.CustomName ?? item.Template.Name;
+            foreach (var definition in item.Template.Effects.Where(e => e.IsActive
+                         && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
+            {
+                var grant = ConvertEffectDefinitionToGrant(definition, itemName);
+                if (grant == null)
+                    continue;
+                grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
+                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId));
+            }
+        }
+
+        return carried;
+    }
+
     #region Private Collection Methods
 
     private async Task CollectWeaponEffectsAsync(AttackEffectContext context, AttackEffectCollectionResult result)
@@ -269,7 +312,7 @@ public class AttackEffectService
     /// rule and damage class restrictions into account.
     /// Only called for effects that target the defender (AppliesToAttacker == false).
     /// </summary>
-    private static bool ShouldTargetEffectApply(AttackEffectGrant grant, AttackEffectContext context)
+    internal static bool ShouldTargetEffectApply(AttackEffectGrant grant, AttackEffectContext context)
     {
         // Damage class check: skip if any DC (armor, shield, or target) meets or exceeds the effect's DC.
         if (grant.EffectDamageClass > 0)
@@ -300,7 +343,7 @@ public class AttackEffectService
 
     #region Helper Methods
 
-    private AttackEffectGrant? ConvertEffectDefinitionToGrant(ItemEffectDefinition effectDef, string sourceName)
+    private static AttackEffectGrant? ConvertEffectDefinitionToGrant(ItemEffectDefinition effectDef, string sourceName)
     {
         // Try to extract bonus damage info from behavior state
         int bonusDamage = 0;
@@ -410,7 +453,11 @@ public class AttackEffectService
         };
     }
 
-    private async Task<bool> ApplyEffectGrantAsync(AttackEffectGrant grant, CharacterEdit target, string sourceName)
+    private Task<bool> ApplyEffectGrantAsync(AttackEffectGrant grant, CharacterEdit target, string sourceName) =>
+        Task.FromResult(ApplyGrant(grant, target, sourceName));
+
+    /// <summary>Applies one granted effect to <paramref name="target"/> (in memory). False when it couldn't be added.</summary>
+    public bool ApplyGrant(AttackEffectGrant grant, CharacterEdit target, string sourceName)
     {
         // Only create an effect record if there's an actual effect to apply
         // (not just bonus damage)

@@ -331,6 +331,9 @@ public class NpcAgentActions
             _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
         if (aftermath?.TreatmentNote is { } treatment)
             _activityLog.Publish(tableId, treatment, TableTimeService.GmSource, ActivityCategory.Health);
+        if (aftermath is { EffectsApplied.Count: > 0 })
+            _activityLog.Publish(tableId, $"{npc.Name} gains {string.Join(", ", aftermath.EffectsApplied)} from the hit.",
+                TableTimeService.GmSource, ActivityCategory.Effect);
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,

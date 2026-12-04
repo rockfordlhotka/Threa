@@ -101,8 +101,12 @@ public sealed class AttackerOutcome
     /// <summary>A successful medical action's treatment that started, or null.</summary>
     public string? TreatmentNote { get; init; }
 
+    /// <summary>On-hit effects the attack put on the attacker itself (a self-buff, life-steal).</summary>
+    public IReadOnlyList<string> EffectsApplied { get; init; } = [];
+
     /// <summary>Whether the attacker changed (save it).</summary>
-    public bool Changed => ConcentrationNote != null || TreatmentNote != null || PhysicalityPenaltyDescription != null;
+    public bool Changed => ConcentrationNote != null || TreatmentNote != null || PhysicalityPenaltyDescription != null
+        || EffectsApplied.Count > 0;
 
     public string? PhysicalityPenaltyDescription { get; init; }
 }
@@ -879,13 +883,10 @@ public class CombatService
         }
         else
         {
-            // Melee, or ranged without special ammo: weapon template effects only
-            if (attackerData.WeaponTemplateId <= 0)
-                return [];
-
-            var weaponTemplate = await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId);
-            if (weaponTemplate?.Effects == null || !weaponTemplate.Effects.Any(e => e.IsActive))
-                return [];
+            // Melee, or ranged without special ammo: the weapon template's effects (if any)
+            var weaponTemplate = attackerData.WeaponTemplateId > 0
+                ? await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
+                : null;
 
             context = new AttackEffectContext
             {
@@ -903,12 +904,52 @@ public class CombatService
             };
         }
 
+        // Weapon and ammo effects (the attacker isn't loaded here: its own effects come carried)
         var collected = await _attackEffects.CollectAttackEffectsAsync(context);
-        if (!collected.HasEffects)
+
+        // The attacker's buffs' and equipped items' effects for the target, carried in the attack
+        // (the weapon in hand's came from its template above)
+        foreach (var carried in attackerData.CarriedOnHitGrants)
+        {
+            var grant = carried.Grant;
+            if (grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
+                || carried.IsFromWeapon(attackerData.WeaponItemId, attackerData.WeaponTemplateId)
+                || !AttackEffectService.ShouldTargetEffectApply(grant, context))
+                continue;
+            collected.AddTargetEffect(grant, grant.Source ?? "Attacker");
+        }
+        if (collected.TargetEffects.Count == 0)
             return [];
 
+        // Effects for the attacker are applied by its own side (ApplyAttackerAftermath)
         await _attackEffects.ApplyEffectsAsync(collected, target, attacker: null!);
         return collected.TargetEffects.Select(e => e.Grant.EffectName).ToList();
+    }
+
+    /// <summary>
+    /// The on-hit effects for the attacker itself (a self-buff, life-steal) from a resolved attack
+    /// that hit: the ones it carried from its buffs and equipped items (the weapon's included);
+    /// critical-only ones when a hit was critical. Applied to <paramref name="attacker"/> in memory.
+    /// </summary>
+    private List<string> ApplyAttackerOnHitEffects(CharacterEdit attacker, TargetingInteraction interaction)
+    {
+        if (interaction.Resolution is not { IsHit: true } resolution
+            || interaction.AttackerData.ActionType is not (TargetingActionType.MeleeAttack or TargetingActionType.RangedAttack))
+            return [];
+        bool critical = resolution.Shots.Count > 0
+            ? resolution.Shots.Any(s => s.IsHit && AttackEffectContext.IsCritical(s.RV))
+            : AttackEffectContext.IsCritical(resolution.SuccessValue);
+
+        var applied = new List<string>();
+        foreach (var carried in interaction.AttackerData.CarriedOnHitGrants)
+        {
+            var grant = carried.Grant;
+            if (!grant.AppliesToAttacker || (grant.CriticalOnly && !critical))
+                continue;
+            if (_attackEffects.ApplyGrant(grant, attacker, grant.Source ?? "On hit"))
+                applied.Add(grant.EffectName);
+        }
+        return applied;
     }
 
     #endregion
@@ -916,8 +957,9 @@ public class CombatService
     #region Attacker: aftermath of a resolved attack
 
     /// <summary>
-    /// Applies the attacker's side of a resolved attack: the AV penalty debuff from a poor
-    /// Physicality check (melee). Call once per resolution (not again when the result is
+    /// Applies the attacker's side of a resolved attack: the end of its concentration, a medical
+    /// action's treatment, the on-hit effects for the attacker itself, and the AV penalty debuff
+    /// from a poor Physicality check (melee). Call once per resolution (not again when the result is
     /// re-published with DamageAccepted). Ammo is handled by <see cref="ConsumeAmmoAsync"/>.
     /// </summary>
     public AttackerOutcome ApplyAttackerAftermath(CharacterEdit attacker, TargetingInteraction interaction)
@@ -944,8 +986,11 @@ public class CombatService
                         $"(SV {healed.SuccessValue}, {(amount.IsSuccess ? amount.EffectValue : 0)} healing in {Math.Max(1, data.TreatmentRounds)} rounds)";
         }
 
+        // The attacker's own on-hit effects (a self-buff, life-steal) from a hit
+        var effects = ApplyAttackerOnHitEffects(attacker, interaction);
+
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)
-            return new AttackerOutcome { ConcentrationNote = concentration, TreatmentNote = treatment };
+            return new AttackerOutcome { ConcentrationNote = concentration, TreatmentNote = treatment, EffectsApplied = effects };
 
         bool applied = ApplyPhysicalityPenalty(
             attacker, res.PhysicalityAVPenalty, res.PhysicalityPenaltyRounds, res.PhysicalityDescription);
@@ -953,6 +998,7 @@ public class CombatService
         {
             ConcentrationNote = concentration,
             TreatmentNote = treatment,
+            EffectsApplied = effects,
             PhysicalityPenaltyDescription = applied ? res.PhysicalityDescription : null
         };
     }

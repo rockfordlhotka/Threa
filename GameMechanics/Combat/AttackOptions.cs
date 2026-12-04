@@ -19,11 +19,13 @@ public sealed class AttackOptions
 {
     private readonly CharacterEdit _character;
     private readonly IReadOnlyList<Skill> _skillDefinitions;
+    private readonly List<Effects.CarriedOnHitGrant> _carriedOnHit;
 
     private AttackOptions(CharacterEdit character, IReadOnlyList<Skill> skillDefinitions,
-        List<MeleeWeaponInfo> melee, List<RangedWeaponInfo> ranged)
+        List<MeleeWeaponInfo> melee, List<RangedWeaponInfo> ranged, List<Effects.CarriedOnHitGrant> carriedOnHit)
     {
         _character = character;
+        _carriedOnHit = carriedOnHit;
         _skillDefinitions = skillDefinitions;
         MeleeWeapons = melee;
         RangedWeapons = ranged;
@@ -101,7 +103,8 @@ public sealed class AttackOptions
 
         var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills);
         var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills);
-        return new AttackOptions(character, skills, melee, ranged);
+        return new AttackOptions(character, skills, melee, ranged,
+            Effects.AttackEffectService.CarriedGrants(character, equippedItemList));
     }
 
     /// <summary>
@@ -156,7 +159,8 @@ public sealed class AttackOptions
             PhysicalityAS = Physicality?.AbilityScore ?? 0,
             AttackerCharacterId = _character.Id,
             MultipleActionPenalty = MultipleActionPenalty,
-            AvailableWeapons = MeleeWeapons.ToList()
+            AvailableWeapons = MeleeWeapons.ToList(),
+            CarriedOnHitGrants = _carriedOnHit
         };
         return data.With(choices ?? new AttackChoices(), weapon ?? DefaultMeleeWeapon);
     }
@@ -193,7 +197,8 @@ public sealed class AttackOptions
             SuppressiveRounds = weapon.SuppressiveRounds,
             PhysicalityAS = Physicality?.AbilityScore ?? 0,
             AttackerCharacterId = _character.Id,
-            MultipleActionPenalty = MultipleActionPenalty
+            MultipleActionPenalty = MultipleActionPenalty,
+            CarriedOnHitGrants = _carriedOnHit
         };
         return data.With(choices ?? new AttackChoices());
     }

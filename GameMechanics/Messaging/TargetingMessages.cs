@@ -246,6 +246,14 @@ public class TargetingAttackerData
     public string? AmmoSpecialEffect { get; init; }
 
     /// <summary>
+    /// On-hit effects the attacker brings from its buffs and equipped items
+    /// (<see cref="Combat.Effects.AttackEffectService.CarriedGrants"/>), taken when the attack was
+    /// built: the defender's side applies the ones for the target (not the weapon in hand's, which it
+    /// reads from the weapon's template), the attacker's aftermath the ones for the attacker.
+    /// </summary>
+    public List<Combat.Effects.CarriedOnHitGrant> CarriedOnHitGrants { get; init; } = [];
+
+    /// <summary>
     /// Available melee weapons for the attacker to choose from (melee attacks only).
     /// Populated by CombatContent so the targeting panel can present a weapon selector
     /// identical to the anonymous-attack AttackMode panel.
@@ -359,6 +367,7 @@ public class TargetingAttackerData
             AmmoSpecialEffect = AmmoSpecialEffect,
             AttackerCharacterId = AttackerCharacterId,
             AvailableWeapons = AvailableWeapons,
+            CarriedOnHitGrants = CarriedOnHitGrants,
             WeaponItemId = WeaponItemId,
             SupportsSingle = SupportsSingle,
             SupportsBurst = SupportsBurst,
