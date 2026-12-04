@@ -28,7 +28,7 @@ The item page's Effects tab lists each effect with **When** and **What it does**
 
 - **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
 - **When used**: "Gives the user" modifiers and how long they last.
-- **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit).
+- **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit) **or on the attacker** (a self-buff or life-steal: how long, its modifiers; `appliesToAttacker` in its state). An effect goes to one of them; for both, add two effects.
 
 An effect made here is the **Item Effect** kind: its modifiers, extra damage and curse removal difficulty are its `ItemEffectState` (BehaviorState), which only that kind's behavior reads. An effect from a template of another kind keeps that template's own settings. Cancel puts an edited effect back as it was.
 

@@ -209,7 +209,9 @@ public class AttackEffectService
         var bonus = new Dictionary<(DamageType, BonusDamageCondition), int>();
         void Add(AttackEffectGrant grant)
         {
-            if (grant.BonusDamage <= 0 || grant.AppliesToAttacker || (grant.CriticalOnly && !critical))
+            // Extra damage goes to the target, wherever the effect itself goes (a vampiric blade's
+            // +2 Energy hits the target; its self-buff goes to the attacker)
+            if (grant.BonusDamage <= 0 || (grant.CriticalOnly && !critical))
                 return;
             var key = (grant.BonusDamageType ?? DamageType.Energy, grant.BonusDamageCondition);
             bonus[key] = bonus.GetValueOrDefault(key) + grant.BonusDamage;
