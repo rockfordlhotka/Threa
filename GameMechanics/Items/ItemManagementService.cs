@@ -229,8 +229,13 @@ public class ItemManagementService
             $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {curse.BlockReason}");
       }
 
-      // Equip in DAL (handles unequipping existing items in those slots)
-      await _itemDal.EquipItemAsync(itemId, targetSlots);
+      // What it replaces comes off and the item goes on, all or nothing (the DAL only stores)
+      await _unitOfWork.RunAsync(async () =>
+      {
+        foreach (var other in displaced)
+          await _itemDal.UnequipItemAsync(other.Id);
+        await _itemDal.EquipItemAsync(itemId, targetSlots);
+      });
       foreach (var other in displaced)
         _effectService.OnItemUnequipped(character, other.Id);
 
@@ -433,27 +438,21 @@ public class ItemManagementService
 
       if (await RefusalAsync(character.Id, item) is { } refusal)
         return ItemOperationResult.Failed(refusal);
-      // Checked before anything changes (the unequip below)
-      if (containerItemId.HasValue
-          && (await _itemDal.GetItemAsync(containerItemId.Value)).OwnerCharacterId != character.Id)
-        return ItemOperationResult.Failed("That container doesn't belong to this character.");
-
-      // If item is equipped, need to unequip first
-      if (item.IsEquipped && containerItemId.HasValue)
-      {
-        var unequipResult = await UnequipItemAsync(character, itemId);
-        if (!unequipResult.Success)
-          return unequipResult;
-      }
-
-      // Validate ammo compatibility if moving into an AmmoContainer
+      // The target is checked before anything changes (the unequip below): one of this
+      // character's containers that takes this item
       if (containerItemId.HasValue)
       {
         var containerItem = await _itemDal.GetItemAsync(containerItemId.Value);
+        if (containerItem.OwnerCharacterId != character.Id)
+          return ItemOperationResult.Failed("That container doesn't belong to this character.");
 
         if (containerItem != null)
         {
           var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
+          if (!(containerTemplate.IsContainer || containerTemplate.ItemType is ItemType.Container or ItemType.AmmoContainer))
+            return ItemOperationResult.Failed($"{containerItem.CustomName ?? containerTemplate.Name} isn't a container.");
+          if (containerItemId.Value == itemId)
+            return ItemOperationResult.Failed("An item can't go inside itself.");
 
           // AmmoContainers (magazines, quivers, etc.) cannot receive items via drag-and-drop.
           // They must be loaded using the Reload button which properly tracks rounds and time.
@@ -482,10 +481,26 @@ public class ItemManagementService
         }
       }
 
-      await _itemDal.MoveToContainerAsync(itemId, containerItemId);
-      item.ContainerItemId = containerItemId;
+      // An equipped item comes off first (curses and its equip effects), then moves: all or nothing
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        if (item.IsEquipped && containerItemId.HasValue)
+        {
+          var unequipResult = await UnequipItemAsync(character, itemId);
+          if (!unequipResult.Success)
+            return unequipResult;
+        }
 
-      return ItemOperationResult.Succeeded(item);
+        await _itemDal.MoveToContainerAsync(itemId, containerItemId);
+        item.ContainerItemId = containerItemId;
+        if (containerItemId.HasValue)
+        {
+          item.IsEquipped = false;
+          item.EquippedSlot = EquipmentSlot.None;
+          item.EquippedSlots = [];
+        }
+        return ItemOperationResult.Succeeded(item);
+      });
     }
     catch (Exception ex)
     {

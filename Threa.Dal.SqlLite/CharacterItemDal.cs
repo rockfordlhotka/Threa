@@ -226,24 +226,16 @@ public class CharacterItemDal : ICharacterItemDal
         }
     }
 
-    /// <summary>Equips the item, unequipping whatever holds its slots, all or nothing.</summary>
+    /// <summary>
+    /// Stores the item as equipped in <paramref name="slots"/>. Only this item changes: what may be
+    /// equipped and what comes off a taken slot are ItemManagementService's rules.
+    /// </summary>
     public Task EquipItemAsync(Guid itemId, List<EquipmentSlot> slots) =>
         _db.RunAsync(() => EquipItemCoreAsync(itemId, slots));
 
     private async Task EquipItemCoreAsync(Guid itemId, List<EquipmentSlot> slots)
     {
         var item = await GetItemAsync(itemId);
-
-        // Check if item is in a container
-        if (item.ContainerItemId.HasValue)
-            throw new OperationFailedException("Cannot equip items directly from inside containers. Move to inventory first.");
-
-        // For each incoming slot, unequip any items currently occupying it (except the item being equipped)
-        foreach (var slot in slots)
-        {
-            await UnequipSlotAsync(item.OwnerCharacterId, slot, excludeItemId: itemId);
-        }
-
         item.IsEquipped = true;
         item.EquippedSlots = slots;
         item.EquippedSlot = slots.Count > 0 ? slots[0] : EquipmentSlot.None;
@@ -259,52 +251,26 @@ public class CharacterItemDal : ICharacterItemDal
         await UpdateItemAsync(item);
     }
 
-    /// <summary>Moves the item into (or out of) a container, in one transaction.</summary>
+    /// <summary>
+    /// Stores the item as inside <paramref name="containerItemId"/> (null: loose in the inventory).
+    /// An item put in a container is stored as no longer equipped. Which containers take which items
+    /// is ItemManagementService's rule.
+    /// </summary>
     public Task MoveToContainerAsync(Guid itemId, Guid? containerItemId) =>
         _db.RunAsync(() => MoveToContainerCoreAsync(itemId, containerItemId));
 
     private async Task MoveToContainerCoreAsync(Guid itemId, Guid? containerItemId)
     {
         var item = await GetItemAsync(itemId);
-
-        // If equipping, must unequip first
-        if (item.IsEquipped && containerItemId.HasValue)
+        if (containerItemId.HasValue)
         {
+            // Inside a container isn't equipped (the caller has taken it off, with its effects)
             item.IsEquipped = false;
             item.EquippedSlot = EquipmentSlot.None;
             item.EquippedSlots = [];
         }
-
-        // Validate container exists and is a container
-        if (containerItemId.HasValue)
-        {
-            var container = await GetItemAsync(containerItemId.Value);
-            var isValidContainer = container.Template != null &&
-                (container.Template.IsContainer ||
-                 container.Template.ItemType == ItemType.Container ||
-                 container.Template.ItemType == ItemType.AmmoContainer);
-            if (!isValidContainer)
-                throw new OperationFailedException("Target item is not a container");
-        }
-
         item.ContainerItemId = containerItemId;
         await UpdateItemAsync(item);
-    }
-
-    private async Task UnequipSlotAsync(int characterId, EquipmentSlot slot, Guid? excludeItemId = null)
-    {
-        var items = await GetEquippedItemsAsync(characterId);
-        // Find items that occupy this slot — check both the legacy single-slot field and the multi-slot list
-        var conflicts = items.FindAll(i =>
-            (excludeItemId == null || i.Id != excludeItemId) &&
-            (i.EquippedSlot == slot || i.EquippedSlots.Contains(slot)));
-        foreach (var conflict in conflicts)
-        {
-            conflict.IsEquipped = false;
-            conflict.EquippedSlot = EquipmentSlot.None;
-            conflict.EquippedSlots = [];
-            await UpdateItemAsync(conflict);
-        }
     }
 
     public async Task<List<CharacterItem>> GetEquippedItemsWithTemplatesAsync(int characterId)
