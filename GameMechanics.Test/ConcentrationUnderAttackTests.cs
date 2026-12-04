@@ -161,8 +161,9 @@ public class ConcentrationUnderAttackTests : TestBase
 
         var outcome = service.ApplyAttackerAftermath(c, treatment);
 
-        Assert.IsFalse(ConcentrationBehavior.IsConcentrating(c));
+        // The old concentration broke; the successful treatment is the medic's concentration now
         StringAssert.Contains(outcome.ConcentrationNote, "treating someone");
+        Assert.AreEqual("MedicalHealing", c.GetConcentrationType());
     }
     [TestMethod]
     public void BreakConcentrationIfIncapacitated_PoolsHold_KeepsIt()

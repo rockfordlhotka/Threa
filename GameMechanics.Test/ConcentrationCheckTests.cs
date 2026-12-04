@@ -158,13 +158,15 @@ public class ConcentrationCheckTests : TestBase
 
     #region CheckConcentration - No Focus Skill
 
+    // Rocky 2026-12-03: a character who hasn't learned Focus rolls it at level 0 (WIL - 5)
     [TestMethod]
-    public void CheckConcentration_NoFocusSkill_AutomaticFailure()
+    [DataRow(9, true, DisplayName = "Level 0 + roll 4 = 9 vs AV 9 holds")]
+    [DataRow(10, false, DisplayName = "Level 0 + roll 4 = 9 vs AV 10 breaks")]
+    public void CheckConcentration_NoFocusSkill_RollsAtLevelZero(int attackerAV, bool expectHeld)
     {
         // Arrange
         var provider = InitServices();
-        var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
-        var c = dp.Create(42);
+        var c = CreateCharacterWithFocusSkill(provider); // WIL 10
 
         // Remove the Focus skill (it's a standard skill added during creation)
         var focusSkill = c.Skills.FirstOrDefault(s =>
@@ -178,12 +180,12 @@ public class ConcentrationCheckTests : TestBase
         var diceRoller = DeterministicDiceRoller.WithFixed4dFPlus(4);
 
         // Act
-        var result = c.CheckConcentration(5, 0, diceRoller);
+        var result = c.CheckConcentration(attackerAV, 0, diceRoller);
 
         // Assert
-        Assert.IsFalse(result.Success, "Should fail when no Focus skill");
-        Assert.AreEqual("No Focus skill", result.Reason);
-        Assert.IsNull(c.GetConcentrationEffect(), "Concentration should be broken");
+        Assert.AreEqual(5, result.AS, "WIL 10 + level 0 - 5");
+        Assert.AreEqual(expectHeld, result.Success);
+        Assert.AreEqual(expectHeld, c.GetConcentrationEffect() != null);
     }
 
     #endregion

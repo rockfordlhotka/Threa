@@ -147,8 +147,9 @@ public class CombatServiceTests : TestBase
             "A 0-round concentration never completes, so the healing would never come");
     }
 
+    // Rocky 2026-12-03: treating another character at the table heals them when the treatment completes
     [TestMethod]
-    public async Task Treat_OtherSuccess_ReportsTheHealingForTheGm()
+    public async Task Treat_PatientAtTheTable_StartsTheTreatmentOfThatPatient()
     {
         var (service, c) = Setup();
         var firstAid = await LearnFirstAidAsync(c);
@@ -156,10 +157,94 @@ public class CombatServiceTests : TestBase
 
         var outcome = service.Treat(c, firstAid, 999, "Guard", ActionCost.For(ActionCostType.OneAPOneFat));
 
+        Assert.IsTrue(outcome.StartedConcentration);
+        var effect = c.GetConcentrationEffect();
+        Assert.AreEqual("Treating: Guard", effect?.Name);
+        var payload = MedicalHealingPayload.FromJson(ConcentrationState.FromJson(effect!.BehaviorState)!.DeferredActionPayload);
+        Assert.AreEqual(999, payload?.TargetCharacterId, "The patient is healed, not the healer");
+        Assert.AreEqual(c.Id, payload?.HealerCharacterId);
+        StringAssert.Contains(outcome.Message, "treatment of Guard");
+    }
+
+    [TestMethod]
+    public async Task Treat_PatientNotAtTheTable_ReportsTheHealingForTheGm()
+    {
+        var (service, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+        _dice.Queue4dFPlusResults(20);
+
+        var outcome = service.Treat(c, firstAid, null, "a traveller", ActionCost.For(ActionCostType.OneAPOneFat));
+
         Assert.IsTrue(outcome.Check.Success);
         Assert.IsFalse(outcome.StartedConcentration);
         Assert.IsNull(c.GetConcentrationEffect());
-        StringAssert.Contains(outcome.Message, "GM: apply it to Guard after 2 rounds");
+        StringAssert.Contains(outcome.Message, "GM: apply it to a traveller after 2 rounds");
+    }
+
+    // Rocky 2026-12-03: the targeted Medical Action treats the patient as Medical does
+    [TestMethod]
+    public void ApplyAttackerAftermath_SuccessfulMedicalAction_StartsTheTreatment()
+    {
+        var (service, c) = Setup();
+
+        var outcome = service.ApplyAttackerAftermath(c, new TargetingInteraction
+        {
+            AttackerId = c.Id,
+            DefenderId = 7,
+            DefenderName = "Guard",
+            AttackerData = new TargetingAttackerData { ActionType = TargetingActionType.Medical, SkillName = "First aid", TreatmentRounds = 10 },
+            State = TargetingState.Resolved,
+            Resolution = new TargetingResolutionData { IsHit = true, SuccessValue = 2 }
+        });
+
+        StringAssert.Contains(outcome.TreatmentNote, "begins First aid treatment of Guard");
+        Assert.IsTrue(outcome.Changed);
+        var state = ConcentrationState.FromJson(c.GetConcentrationEffect()!.BehaviorState)!;
+        Assert.AreEqual(10, state.TotalRequired);
+        Assert.AreEqual(7, MedicalHealingPayload.FromJson(state.DeferredActionPayload)?.TargetCharacterId);
+    }
+
+    [TestMethod]
+    public void ApplyAttackerAftermath_FailedMedicalAction_StartsNothing()
+    {
+        var (service, c) = Setup();
+
+        var outcome = service.ApplyAttackerAftermath(c, new TargetingInteraction
+        {
+            AttackerId = c.Id,
+            DefenderId = 7,
+            DefenderName = "Guard",
+            AttackerData = new TargetingAttackerData { ActionType = TargetingActionType.Medical, SkillName = "First aid", TreatmentRounds = 10 },
+            State = TargetingState.Resolved,
+            Resolution = new TargetingResolutionData { IsHit = false, SuccessValue = -1 }
+        });
+
+        Assert.IsNull(outcome.TreatmentNote);
+        Assert.IsNull(c.GetConcentrationEffect());
+    }
+
+    [TestMethod]
+    public void ResolveMedicalAction_SkillSvBonus_AddsToTheSv()
+    {
+        var dice = DeterministicDiceRoller.WithFixed4dFPlus(0);
+
+        var resolution = TargetingResolver.ResolveMedicalAction(
+            new TargetingAttackerData { ActionType = TargetingActionType.Medical, SkillName = "Medical (doctor)", SkillAS = 7, MedicalSvBonus = 2 },
+            dice);
+
+        Assert.AreEqual(1, resolution.SuccessValue, "AS 7 + 0 vs TV 8 = -1, +2 SV bonus");
+        Assert.IsTrue(resolution.IsHit);
+    }
+
+    [TestMethod]
+    public async Task For_MedicalSkill_StartsNoPostUseConcentrationOnAPlainCheck()
+    {
+        var (_, c) = Setup();
+        var firstAid = await LearnFirstAidAsync(c);
+
+        var context = SkillCheckContext.For(firstAid);
+
+        Assert.AreEqual(0, context.PostUseConcentrationRounds, "A medical skill's post-use rounds are its treatment time");
     }
 
     [TestMethod]
@@ -190,8 +275,9 @@ public class CombatServiceTests : TestBase
 
         var outcome = service.Treat(c, firstAid, 999, "Guard", ActionCost.For(ActionCostType.OneAPOneFat));
 
+        // The old concentration broke; the treatment is the healer's concentration now
         Assert.IsNotNull(outcome.ConcentrationNote);
-        Assert.IsNull(c.GetConcentrationEffect());
+        Assert.AreEqual("MedicalHealing", c.GetConcentrationType());
     }
 
     [TestMethod]

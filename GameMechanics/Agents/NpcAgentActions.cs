@@ -286,15 +286,17 @@ public class NpcAgentActions
         }
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
-        string? concentration = null;
+        AttackerOutcome? aftermath = null;
         await ChangeNpcAsync(npc.Id, async attacker =>
         {
             await _combat.ConsumeAmmoAsync(done);
-            concentration = _combat.ApplyAttackerAftermath(attacker, done).ConcentrationNote;
+            aftermath = _combat.ApplyAttackerAftermath(attacker, done);
             return true;
         });
-        if (concentration != null)
+        if (aftermath?.ConcentrationNote is { } concentration)
             _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
+        if (aftermath?.TreatmentNote is { } treatment)
+            _activityLog.Publish(tableId, treatment, TableTimeService.GmSource, ActivityCategory.Health);
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
@@ -693,9 +695,8 @@ public class NpcAgentActions
     /// <summary>
     /// Proposes medical treatment by an NPC, as a character's Medical on the Play page: an action
     /// (1 AP + 1 FAT, or 2 AP, plus boosts) that ends concentration, rolling the NPC's medical skill
-    /// vs TV 8. Treating itself, a success starts the treatment's concentration and the healing is
-    /// applied when it completes; treating another character at the table, the healing is reported
-    /// for the GM to apply.
+    /// vs TV 8. A success starts the NPC's treatment concentration, and the patient (itself or
+    /// another character at the table) is healed when it completes.
     /// </summary>
     /// <param name="targetId">The patient: the NPC itself, or another character at the table.</param>
     /// <param name="skill">A medical skill's name; null for the NPC's best one.</param>

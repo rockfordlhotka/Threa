@@ -144,7 +144,7 @@ Concentration Check = Focus Skill AS + 4dF+ vs Attacker's AV
 
 | Check Components | Value |
 |------------------|-------|
-| **AS** | WIL + Focus Skill Level - 5 + modifiers |
+| **AS** | WIL + Focus Skill Level - 5 + modifiers (a character who hasn't learned Focus rolls it at level 0) |
 | **TV** | The attacker's Attack Value (AV) roll |
 | **Success** | Concentration maintained |
 | **Failure** | Concentration broken, effect ends |
@@ -174,7 +174,8 @@ check held.
   a miss at once, on a hit in damage resolution, with the damage penalty. Cancelling damage
   resolution undoes the hit, so it makes no check (and deals no damage).
 - Being treated (a medical action through targeting) isn't an attack: it makes no check. Treating
-  someone is an action, so it ends the medic's own concentration.
+  someone is an action, so it ends the medic's own concentration; a successful treatment then
+  starts the medic's treatment concentration, and the patient is healed when it completes.
 
 ---
 

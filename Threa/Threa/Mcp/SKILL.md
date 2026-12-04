@@ -44,7 +44,7 @@ they can't edit a proposal, only approve or reject it.
 | `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. |
 | `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. Leave the defense out and the NPC's stance picks it. |
 | `use_skill` | Propose a skill check (a skill from `get_npc`) or an attribute check (`STR`, `DEX`, `END`, `INT`, `ITT`, `WIL`, `PHY`, `SOC`) against a TV (8 = standard): sneaking, climbing, noticing, persuading. An action; the roll comes back in `Check` and is logged. |
-| `treat` | Propose medical treatment by an NPC with its medical skill (First-Aid, Nursing, Doctor...): on itself (the default), or on another character at the table (`targetId`). An action, vs TV 8; the SV gives the healing. Treating itself, a success starts the treatment's concentration and heals when it completes; treating someone else, the healing is reported for the GM to apply. |
+| `treat` | Propose medical treatment by an NPC with its medical skill (First-Aid, Nursing, Doctor...): on itself (the default), or on another character at the table (`targetId`). An action, vs TV 8; the SV gives the healing. A success starts the NPC's treatment concentration, and the patient is healed when it completes. Treatment takes many rounds (First aid 10, a doctor 40): it's mostly for after a fight. |
 | `rest` | Propose that an NPC rests instead of acting this round: `ap` AP (1 up to what it has), each recovering 1 FAT at the end of the round. Only before it has acted or spent AP this round. |
 | `get_ammo` | An NPC's ranged weapons (loaded / capacity) and the magazines and loose rounds it carries that fit each, with what a reload from each loads and how long it takes. |
 | `reload` | Propose reloading a ranged weapon (an action): a magazine loads at once; more than one loose round takes concentration (3 rounds per game round). Leave `ammo` out for the fullest magazine that fits. |
@@ -97,7 +97,7 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
   (an attack, an active defense) breaks it.
 - **Heal with `treat`, not `use_skill`.** `use_skill` with a medical skill is a plain check
   (diagnosing, say): it heals nothing.
-- **Treat a wounded NPC when it's out of the fight.** Self-treatment is concentration: another
+- **Treat the wounded after the fight.** Treatment is concentration over many rounds: another
   action, or an active defense, breaks it and the healing is lost.
 - **Rest a tired NPC that won't act this round.** Resting is instead of acting: decide it before
   the NPC spends anything this round.

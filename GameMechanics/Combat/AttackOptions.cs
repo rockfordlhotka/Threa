@@ -207,6 +207,8 @@ public sealed class AttackOptions
         SkillId = MedicalSkill?.Id ?? "",
         SkillName = MedicalSkill?.Name ?? "",
         SkillAS = MedicalSkill?.AbilityScore ?? 0,
+        MedicalSvBonus = MedicalSkill?.SvBonus ?? 0,
+        TreatmentRounds = Math.Max(1, MedicalSkill?.PostUseConcentrationRounds ?? 0),
         PhysicalityAS = Physicality?.AbilityScore ?? 0,
         AttackerCharacterId = _character.Id,
         MultipleActionPenalty = MultipleActionPenalty

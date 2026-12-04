@@ -16,13 +16,17 @@ public record SkillCheckContext(
     int PostUseConcentrationRounds = 0,
     int PostUseInterruptionPenaltyRounds = 0)
 {
-    /// <summary>A character's own skill, with its concentration settings.</summary>
+    /// <summary>
+    /// A character's own skill, with its concentration settings. A medical skill's post-use
+    /// rounds are its treatment time (<see cref="Combat.CombatService.Treat"/>), so a plain check
+    /// with it (diagnosing, say) starts no post-use concentration.
+    /// </summary>
     public static SkillCheckContext For(SkillEdit skill) =>
         new(skill.Name, skill.PrimaryAttribute, skill.AbilityScore,
             SkillId: skill.Id,
             PreUseConcentrationRounds: skill.PreUseConcentrationRounds,
-            PostUseConcentrationRounds: skill.PostUseConcentrationRounds,
-            PostUseInterruptionPenaltyRounds: skill.PostUseInterruptionPenaltyRounds);
+            PostUseConcentrationRounds: skill.IsMedicalSkill ? 0 : skill.PostUseConcentrationRounds,
+            PostUseInterruptionPenaltyRounds: skill.IsMedicalSkill ? 0 : skill.PostUseInterruptionPenaltyRounds);
 
     /// <summary>
     /// The skill named <paramref name="nameOrId"/> the character can check: one of its own (by id

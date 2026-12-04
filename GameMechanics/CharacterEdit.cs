@@ -392,27 +392,12 @@ namespace GameMechanics
         };
       }
 
-      // Find Focus skill
-      var focusSkill = Skills.FirstOrDefault(s =>
-          s.Name.Equals("Focus", StringComparison.OrdinalIgnoreCase));
-
-      if (focusSkill == null)
-      {
-        // No Focus skill - automatic failure
-        ConcentrationBehavior.BreakConcentration(this, "No Focus skill - concentration broken");
-        return new ConcentrationCheckResult
-        {
-          Success = false,
-          Reason = "No Focus skill",
-          TV = attackerAV
-        };
-      }
-
       // Calculate damage penalty: -1 per 2 damage dealt (round down)
       int damagePenalty = -(damageDealt / 2);
 
-      // Calculate Focus AS (uses skill's AbilityScore property which includes attribute + bonus)
-      int focusAS = focusSkill.AbilityScore + damagePenalty;
+      // Focus AS (attribute, level, bonuses); a character who hasn't learned Focus rolls it at
+      // level 0 (CONCENTRATION_SYSTEM.md "Concentration Checks")
+      int focusAS = Consciousness.FocusAbilityScore(this) + damagePenalty;
 
       // Roll 4dF+
       int roll = diceRoller.Roll4dFPlus();

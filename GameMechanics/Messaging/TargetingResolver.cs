@@ -495,13 +495,16 @@ public static class TargetingResolver
 
         int roll = diceRoller.Roll4dFPlus();
         int av = avBase + roll;
-        int sv = av - medicalTV;
+        // As MedicalResolver: the skill's SV bonus (greater expertise) adds to the SV
+        int sv = av - medicalTV + attackerData.MedicalSvBonus;
         bool isSuccess = sv >= 0;
 
         string attackBreakdown = $"Medical: {attackerData.SkillAS} (skill){MultipleActionText(attackerData.MultipleActionPenalty)}";
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {roll} (roll) = {av} vs TV {medicalTV}";
+        if (attackerData.MedicalSvBonus != 0)
+            attackBreakdown += $", SV bonus {attackerData.MedicalSvBonus:+#;-#}";
 
         string narrative = isSuccess
             ? $"Successfully treated with {attackerData.SkillName}."
