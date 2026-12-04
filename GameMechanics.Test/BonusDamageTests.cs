@@ -123,6 +123,30 @@ public class BonusDamageTests
     }
 
     [TestMethod]
+    public void LocalDamageResolution_NoExtraDamage_OnePass()
+    {
+        var hit = new DamageRequest { IncomingSV = 3, DamageType = DamageType.Cutting, HitLocation = HitLocation.Torso };
+
+        var passes = LocalDamageResolution.Resolve(new DeterministicDiceRoller(), hit, []);
+
+        Assert.AreEqual(1, passes.Count);
+        Assert.AreEqual(DamageType.Cutting, passes[0].DamageType);
+    }
+
+    [TestMethod]
+    public void LocalDamageResolution_ExtraDamage_TheWeaponsPassFirstThenItsOwn()
+    {
+        var hit = new DamageRequest { IncomingSV = 3, DamageType = DamageType.Cutting, HitLocation = HitLocation.Torso };
+
+        var passes = LocalDamageResolution.Resolve(new DeterministicDiceRoller(), hit,
+            [new(DamageType.Energy, 2), new(DamageType.Cutting, 1)]);
+
+        Assert.AreEqual(2, passes.Count);
+        Assert.AreEqual((DamageType.Cutting, 4), (passes[0].DamageType, passes[0].IncomingSV), "The weapon's, with its own type's extra");
+        Assert.AreEqual((DamageType.Energy, 5), (passes[1].DamageType, passes[1].IncomingSV));
+    }
+
+    [TestMethod]
     public void Describe_Parts_InPlainWords()
     {
         Assert.AreEqual("+2 Energy (always), +1 Piercing (if the weapon gets through)",
@@ -131,7 +155,7 @@ public class BonusDamageTests
     }
 
     [TestMethod]
-    public void CriticalExtra_OnlyWhatACriticalAdds()
+    public void CriticalExtra_CriticalOnlyBonuses_OnlyWhatACriticalAdds()
     {
         IReadOnlyList<BonusDamagePart> normal = [new(DamageType.Energy, 2)];
         IReadOnlyList<BonusDamagePart> onCritical = [new(DamageType.Energy, 5), new(DamageType.Cutting, 1, BonusDamageCondition.Penetrates)];

@@ -281,10 +281,10 @@
                         </div>
 
                         <h5>Absorption Steps</h5>
-                        @if (result.AbsorptionSteps.Any())
+                        @if (AllPasses.Any(p => p.AbsorptionSteps.Any()))
                         {
                             <ul class="list-group mb-3">
-                                @foreach (var step in result.AbsorptionSteps)
+                                @foreach (var step in AllPasses.SelectMany(p => p.AbsorptionSteps))
                                 {
                                     <li class="list-group-item d-flex justify-content-between align-items-center">
                                         <div>
@@ -588,44 +588,21 @@
             ? DefenderEquipment.GetShield(EquippedItems ?? [])
             : null;
 
-        extraResults = [];
-        var extra = ExtraParts;
-        if (extra.Count == 0)
+        // The weapon's pass, then the extra damage's own (LocalDamageResolution)
+        var passes = LocalDamageResolution.Resolve(DiceRoller, new DamageRequest
         {
-            var request = new DamageRequest
-            {
-                IncomingSV = inputSV,
-                HitLocation = hitLocation,
-                DamageType = selectedDamageType,
-                DamageClass = selectedDamageClass,
-                DefenderArmorAS = ArmorSkillAS,
-                ArmorPieces = armorAtLocation,
-                Shield = shieldInfo,
-                ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
-                ShieldBlockRV = shieldBlockResult?.RV
-            };
-            result = new DamageResolver(DiceRoller).Resolve(request);
-        }
-        else
-        {
-            // With extra damage: one pass per type, as a targeted hit is resolved (an extra of the
-            // weapon's type adds to it, another type is its own roll; one armor check for all)
-            var multi = new MultiDamageResolver(DiceRoller).Resolve(new MultiDamageRequest
-            {
-                BaseSV = inputSV,
-                WeaponDamage = WeaponDamageProfile.FromSingle(selectedDamageType, 0),
-                BonusDamage = extra,
-                DamageClass = selectedDamageClass,
-                HitLocation = hitLocation,
-                DefenderArmorAS = ArmorSkillAS,
-                ArmorPieces = armorAtLocation,
-                Shield = shieldInfo,
-                ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
-                ShieldBlockRV = shieldBlockResult?.RV
-            });
-            result = multi.PerTypeResults[0];
-            extraResults = multi.PerTypeResults.Skip(1).ToList();
-        }
+            IncomingSV = inputSV,
+            HitLocation = hitLocation,
+            DamageType = selectedDamageType,
+            DamageClass = selectedDamageClass,
+            DefenderArmorAS = ArmorSkillAS,
+            ArmorPieces = armorAtLocation,
+            Shield = shieldInfo,
+            ShieldBlockSucceeded = shieldBlockResult?.Success ?? false,
+            ShieldBlockRV = shieldBlockResult?.RV
+        }, ExtraParts);
+        result = passes[0];
+        extraResults = passes.Skip(1).ToList();
 
         resolutionPhase = ResolutionPhase.Result;
     }
