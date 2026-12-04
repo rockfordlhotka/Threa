@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Csla;
@@ -54,12 +54,12 @@ namespace GameMechanics
     /// <summary>
     /// Rerolls the base value for this attribute. Should only be called during character creation.
     /// </summary>
-    internal void RerollBaseValue()
+    internal void RerollBaseValue(IDiceRoller dice)
     {
       using (BypassPropertyChecks)
       {
         // Roll base value: 4dF + 10
-        LoadProperty(BaseValueProperty, 10 + Dice.Roll(4, "F"));
+        LoadProperty(BaseValueProperty, 10 + dice.Roll4dF());
       }
       // Trigger recalculation of Value
       BusinessRules.CheckRules();
@@ -90,20 +90,20 @@ namespace GameMechanics
     }
 
     [CreateChild]
-    private void Create(string name)
+    private void Create(string name, [Inject] IDiceRoller dice)
     {
-      Create(name, 0);
+      Create(name, 0, dice);
     }
 
     [CreateChild]
-    private void Create(string name, int speciesModifier)
+    private void Create(string name, int speciesModifier, [Inject] IDiceRoller dice)
     {
       using (BypassPropertyChecks)
       {
         Name = name;
         LoadProperty(SpeciesModifierProperty, speciesModifier);
         // Roll base value: 4dF + 10 (no modifier)
-        LoadProperty(BaseValueProperty, 10 + Dice.Roll(4, "F"));
+        LoadProperty(BaseValueProperty, 10 + dice.Roll4dF());
         // Apply species modifier to get actual value
         LoadProperty(ValueProperty, BaseValue + SpeciesModifier);
       }

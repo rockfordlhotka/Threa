@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -17,7 +17,7 @@ namespace GameMechanics
     /// </summary>
     public int TotalSkillLevels => this.Sum(s => s.Level);
 
-    public Reference.ResultValue SkillCheck(string skillName, int targetValue)
+    public Reference.ResultValue SkillCheck(string skillName, int targetValue, IDiceRoller dice)
     {
       var skill = this.Where(r => r.Name.Equals(skillName, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
       if (skill == null)
@@ -27,7 +27,7 @@ namespace GameMechanics
       else
       {
         // Calculate SV = (AS + roll) - TV to properly compare against target value
-        var baseResult = skill.SkillCheck();
+        var baseResult = skill.SkillCheck(dice);
         var sv = baseResult.RV - targetValue;
         return ResultValues.GetResult(sv);
       }

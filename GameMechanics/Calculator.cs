@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 
 namespace GameMechanics
 {
@@ -7,6 +7,14 @@ namespace GameMechanics
   /// </summary>
   public class Calculator : INotifyPropertyChanged
   {
+    private readonly IDiceRoller _dice;
+
+    /// <summary>A calculator rolling with <paramref name="dice"/> (default: random dice).</summary>
+    public Calculator(IDiceRoller? dice = null)
+    {
+      _dice = dice ?? new RandomDiceRoller();
+    }
+
     private int _tv = 5;
     /// <summary>
     /// Gets or sets the Target Value (TV)
@@ -68,7 +76,7 @@ namespace GameMechanics
     /// </summary>
     public void CalcRv()
     {
-      RollValue = Dice.Roll(4, 3);
+      RollValue = _dice.Roll(4, 3);
       RvValue = (AsValue + RollValue) - TvValue;
     }
 
@@ -285,57 +293,57 @@ namespace GameMechanics
         switch (SvValue)
         {
           case 0:
-            roll = Dice.Roll(1, 2);
+            roll = _dice.Roll(1, 2);
             break;
           case 1:
-            roll = (Dice.Roll(1, 6) + 1) / 2;
+            roll = (_dice.Roll(1, 6) + 1) / 2;
             if (roll > 3) roll = 3;
             break;
           case 2:
-            roll = Dice.Roll(1, 6);
+            roll = _dice.Roll(1, 6);
             break;
           case 3:
-            roll = Dice.Roll(1, 8);
+            roll = _dice.Roll(1, 8);
             break;
           case 4:
-            roll = Dice.Roll(1, 10);
+            roll = _dice.Roll(1, 10);
             break;
           case 5:
-            roll = Dice.Roll(1, 12);
+            roll = _dice.Roll(1, 12);
             break;
           case 6:
-            roll = Dice.Roll(1, 6) + Dice.Roll(1, 8);
+            roll = _dice.Roll(1, 6) + _dice.Roll(1, 8);
             break;
           case 7:
-            roll = Dice.Roll(2, 8);
+            roll = _dice.Roll(2, 8);
             break;
           case 8:
-            roll = Dice.Roll(2, 10);
+            roll = _dice.Roll(2, 10);
             break;
           case 9:
-            roll = Dice.Roll(2, 12);
+            roll = _dice.Roll(2, 12);
             break;
           case 10:
-            roll = Dice.Roll(3, 10);
+            roll = _dice.Roll(3, 10);
             break;
           case 11:
-            roll = Dice.Roll(3, 12);
+            roll = _dice.Roll(3, 12);
             break;
           case 12:
           case 13:
           case 14:
-            roll = Dice.Roll(4, 10);
+            roll = _dice.Roll(4, 10);
             break;
           case 15:
           case 16:
-            roll = Dice.Roll(1, 6) * 10;
+            roll = _dice.Roll(1, 6) * 10;
             break;
           case 17:
           case 18:
-            roll = Dice.Roll(1, 8) * 10;
+            roll = _dice.Roll(1, 8) * 10;
             break;
           default:
-            roll = Dice.Roll(1, 10) * 10;
+            roll = _dice.Roll(1, 10) * 10;
             break;
         }
       }

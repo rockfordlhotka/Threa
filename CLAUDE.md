@@ -50,7 +50,7 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 
 **Always reference** `design/` for authoritative rules:
 
-- **Dice System**: 4dF+ (exploding Fudge dice) - see `IDiceRoller.cs` (`RandomDiceRoller`; the static `Dice` class is older and not thread-safe)
+- **Dice System**: 4dF+ (exploding Fudge dice) - see `IDiceRoller.cs` (`RandomDiceRoller`, a thread-safe singleton). Everything that rolls takes the injected roller: services by constructor, business objects as `[Inject] IDiceRoller` in their data portal methods (a new character's attributes), methods by parameter (`RerollAttributes(dice)`); `Roll4dF()` is the non-exploding attribute roll. There is no static dice class
 - **Ability Score**: `AS = Attribute + Skill Level - 5 + Modifiers`
 - **Action Resolution**: `AS + 4dF+` vs Target Value (TV); Success Value (SV) = Roll - TV
 - **Health Pools**: `Fatigue = END + WIL - 5`, `Vitality = (STR × 2) - 5`

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Csla;
@@ -383,9 +383,9 @@ namespace GameMechanics
 
     // === Existing Skill Check Logic ===
 
-    public ResultValue SkillCheck()
+    public ResultValue SkillCheck(IDiceRoller dice)
     {
-      return ResultValues.GetResult(Dice.Roll4dFPlus() + AbilityScore);
+      return ResultValues.GetResult(dice.Roll4dFPlus() + AbilityScore);
     }
 
     public int Bonus

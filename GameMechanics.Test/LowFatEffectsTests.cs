@@ -18,6 +18,8 @@ namespace GameMechanics.Test;
 [TestClass]
 public class LowFatEffectsTests : TestBase
 {
+    private static readonly IDiceRoller Dice = new RandomDiceRoller();
+
     [TestMethod]
     public void SkillCheck_WithTargetValue_ComparesAgainstTV()
     {
@@ -42,8 +44,8 @@ public class LowFatEffectsTests : TestBase
 
         for (int i = 0; i < trials; i++)
         {
-            var highTVResult = character.Skills.SkillCheck("Focus", 20);
-            var lowTVResult = character.Skills.SkillCheck("Focus", 0);
+            var highTVResult = character.Skills.SkillCheck("Focus", 20, Dice);
+            var lowTVResult = character.Skills.SkillCheck("Focus", 0, Dice);
 
             if (highTVResult.Success) highTVSuccesses++;
             if (lowTVResult.Success) lowTVSuccesses++;
@@ -250,9 +252,9 @@ public class LowFatEffectsTests : TestBase
 
         for (int i = 0; i < trials; i++)
         {
-            if (character.Skills.SkillCheck("Focus", 5).Success) tv5Successes++;
-            if (character.Skills.SkillCheck("Focus", 7).Success) tv7Successes++;
-            if (character.Skills.SkillCheck("Focus", 12).Success) tv12Successes++;
+            if (character.Skills.SkillCheck("Focus", 5, Dice).Success) tv5Successes++;
+            if (character.Skills.SkillCheck("Focus", 7, Dice).Success) tv7Successes++;
+            if (character.Skills.SkillCheck("Focus", 12, Dice).Success) tv12Successes++;
         }
 
         // Assert - success rate should decrease with higher TV

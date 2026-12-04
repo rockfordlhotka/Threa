@@ -20,12 +20,15 @@ public class AttackEffectService
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly IItemTemplateDal _templateDal;
     private readonly ICharacterItemDal _itemDal;
+    private readonly IDiceRoller _dice;
 
     public AttackEffectService(
         IChildDataPortal<EffectRecord> effectPortal,
         IItemTemplateDal templateDal,
-        ICharacterItemDal itemDal)
+        ICharacterItemDal itemDal,
+        IDiceRoller dice)
     {
+        _dice = dice;
         _effectPortal = effectPortal;
         _templateDal = templateDal;
         _itemDal = itemDal;
@@ -490,13 +493,9 @@ public class AttackEffectService
             return true;
         }
 
-        // Check trigger chance
-        if (grant.TriggerChance < 1.0)
-        {
-            var random = new Random();
-            if (random.NextDouble() > grant.TriggerChance)
-                return true; // Didn't trigger, but that's not a failure
-        }
+        // Check trigger chance: a d1000 at or under the chance (in thousandths) triggers it
+        if (grant.TriggerChance < 1.0 && _dice.Roll(1, 1000) > (int)Math.Round(grant.TriggerChance * 1000))
+            return true; // Didn't trigger, but that's not a failure
 
         try
         {

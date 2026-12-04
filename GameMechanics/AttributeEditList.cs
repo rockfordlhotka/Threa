@@ -1,4 +1,4 @@
-﻿using Csla;
+using Csla;
 using GameMechanics.Reference;
 using System;
 using System.Collections.Generic;
@@ -37,11 +37,11 @@ namespace GameMechanics
     /// <summary>
     /// Rerolls all attribute base values. Should only be called during character creation.
     /// </summary>
-    public void RerollAttributes()
+    public void RerollAttributes(IDiceRoller dice)
     {
       foreach (var attribute in this)
       {
-        attribute.RerollBaseValue();
+        attribute.RerollBaseValue(dice);
       }
 
       _initialSum = this.Sum(a => a.BaseValue);
