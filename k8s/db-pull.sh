@@ -1,19 +1,31 @@
 #!/bin/bash
 set -e
 
-# Copy SQLite database from the Kubernetes pod to local
-# Usage: ./db-pull.sh [local-db-path]
-#   local-db-path: Path to save database (default: ../threa.db)
+# Copy the SQLite database from the Kubernetes pod to a local file (a backup, or a copy to test on)
+# Usage: ./db-pull.sh [-y] [local-db-path]
+#   -y:            overwrite an existing local file without asking
+#   local-db-path: where to save it (default: ../threa.db)
+#
+# The live database runs in WAL mode: recent writes can sit in threa.db-wal until SQLite
+# checkpoints them into threa.db. Copying threa.db alone can miss them, so this copies the
+# database and its -wal/-shm files in one tar stream, then (with sqlite3 installed locally)
+# checkpoints the copy into a single file and checks its integrity, retrying a torn copy.
 
 # Use pwd -W for Windows-compatible paths in Git Bash, fall back to pwd
 get_path() {
     pwd -W 2>/dev/null || pwd
 }
 
+ASSUME_YES=false
+if [[ "$1" == "-y" ]]; then
+    ASSUME_YES=true
+    shift
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && get_path)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && get_path)"
 LOCAL_DB="${1:-$REPO_ROOT/threa.db}"
-REMOTE_PATH="/app/data/threa.db"
+REMOTE_DIR="/app/data"
 NAMESPACE="threa"
 POD_LABEL="app.kubernetes.io/name=threa"
 
@@ -25,26 +37,72 @@ if [[ -z "$POD" ]]; then
     exit 1
 fi
 
-echo "Source: $POD:$REMOTE_PATH"
+echo "Source: $POD:$REMOTE_DIR/threa.db (+ -wal, -shm)"
 echo "Target: $LOCAL_DB"
 echo ""
 
-if [[ -f "$LOCAL_DB" ]]; then
+if [[ -f "$LOCAL_DB" && "$ASSUME_YES" != true ]]; then
     read -p "Local database exists. Overwrite? [y/N] " -n 1 -r
     echo ""
     if [[ ! $REPLY =~ ^[Yy]$ ]]; then
         echo "Aborted."
         exit 1
     fi
-    # Remove SQLite auxiliary files (journal, WAL, shared memory)
-    rm -f "$LOCAL_DB-journal" "$LOCAL_DB-wal" "$LOCAL_DB-shm"
 fi
 
-echo "Copying database from pod..."
-# Use relative path and MSYS_NO_PATHCONV to avoid Windows/Git Bash path mangling
-TEMP_DB="threa-temp-$$.db"
-MSYS_NO_PATHCONV=1 kubectl cp -n "$NAMESPACE" "$POD:$REMOTE_PATH" "$TEMP_DB"
-mv "$TEMP_DB" "$LOCAL_DB"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+HAVE_SQLITE=false
+if command -v sqlite3 >/dev/null 2>&1; then
+    HAVE_SQLITE=true
+fi
+
+for attempt in 1 2 3; do
+    rm -rf "$WORK_DIR"/*
+    echo "Copying database files from pod (attempt $attempt)..."
+    # One tar stream: the database and whichever of its WAL files exist, read back to back
+    MSYS_NO_PATHCONV=1 kubectl exec -n "$NAMESPACE" "$POD" -- sh -c \
+        "cd $REMOTE_DIR && tar cf - threa.db \$(ls threa.db-wal threa.db-shm 2>/dev/null)" \
+        | tar xf - -C "$WORK_DIR"
+
+    if [[ ! -f "$WORK_DIR/threa.db" ]]; then
+        echo "Error: the copy has no threa.db"
+        exit 1
+    fi
+
+    if [[ "$HAVE_SQLITE" != true ]]; then
+        break
+    fi
+
+    # Fold the WAL into the main file, then check it
+    RESULT="$(cd "$WORK_DIR" && sqlite3 threa.db "PRAGMA wal_checkpoint(TRUNCATE);" "PRAGMA integrity_check;" 2>&1 | tail -n 1)"
+    if [[ "$RESULT" == "ok" ]]; then
+        rm -f "$WORK_DIR/threa.db-wal" "$WORK_DIR/threa.db-shm"
+        break
+    fi
+    echo "Integrity check failed ($RESULT); the copy may have been taken mid-write."
+    if [[ $attempt == 3 ]]; then
+        echo "Error: no consistent copy after 3 attempts. Try again when the table is idle."
+        exit 1
+    fi
+    sleep 2
+done
+
+# Replace the local file and any stale WAL files beside it
+rm -f "$LOCAL_DB-journal" "$LOCAL_DB-wal" "$LOCAL_DB-shm"
+mv "$WORK_DIR/threa.db" "$LOCAL_DB"
+if [[ "$HAVE_SQLITE" != true ]]; then
+    # Without sqlite3 the WAL can't be folded in: keep it beside the copy (SQLite reads it on open)
+    for f in threa.db-wal threa.db-shm; do
+        if [[ -f "$WORK_DIR/$f" ]]; then
+            mv "$WORK_DIR/$f" "$LOCAL_DB${f#threa.db}"
+        fi
+    done
+    echo ""
+    echo "Warning: sqlite3 isn't installed, so the copy wasn't checkpointed or checked."
+    echo "Keep $LOCAL_DB together with any -wal/-shm files beside it."
+fi
 
 echo ""
 echo "Done! Database saved to $LOCAL_DB"
