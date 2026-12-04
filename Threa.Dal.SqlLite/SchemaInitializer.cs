@@ -25,6 +25,7 @@ internal static class SchemaInitializer
         new(3, "Remove rows left behind by deleted characters, items and tables", RemoveOrphans),
         new(4, "Row versions on Characters and GameTables (optimistic concurrency)", AddRowVersions),
         new(5, "Hash stored secret answers", HashSecretAnswers),
+        new(6, "Medical skills in the Medical category, with their treatment times", MedicalSkillTreatmentTimes),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -298,6 +299,37 @@ internal static class SchemaInitializer
             if (!ColumnExists(connection, transaction, table, "Version"))
                 Execute(connection, transaction, $"ALTER TABLE {table} ADD COLUMN Version INTEGER NOT NULL DEFAULT 1");
         }
+    }
+
+    // Rocky 2026-12-03: the medical skills were defined before the Medical category existed (First
+    // aid as Knowledge, the rest as Other) with no treatment time. Treatment times in rounds (3 s
+    // each): mostly an after-the-fight thing. Characters keep a copy of each skill, so theirs change
+    // too, and their row version moves on so a copy loaded before this can't save the old one back.
+    private const string MedicalSkillIds = "'first-aid', 'medical-tech', 'medical-nurse', 'medical-doctor', 'medical-surgeon'";
+
+    private const string MedicalTreatmentRounds = @"CASE {0}
+                WHEN 'first-aid' THEN 10 WHEN 'medical-tech' THEN 10 WHEN 'medical-nurse' THEN 20
+                WHEN 'medical-doctor' THEN 40 WHEN 'medical-surgeon' THEN 100 END";
+
+    private static void MedicalSkillTreatmentTimes(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        const int medical = 6; // SkillCategory.Medical
+        Execute(connection, transaction, $@"
+            UPDATE Skills SET Json = json_set(Json,
+                    '$.Category', {medical},
+                    '$.RequiresPostUseConcentration', json('true'),
+                    '$.PostUseConcentrationRounds', {string.Format(MedicalTreatmentRounds, "Id")})
+                WHERE Id IN ({MedicalSkillIds});
+            UPDATE Characters SET Version = Version + 1, Json = json_set(Json, '$.Skills', (
+                    SELECT json_group_array(CASE WHEN json_extract(s.value, '$.Id') IN ({MedicalSkillIds})
+                        THEN json_set(s.value,
+                            '$.Category', {medical},
+                            '$.RequiresPostUseConcentration', json('true'),
+                            '$.PostUseConcentrationRounds', {string.Format(MedicalTreatmentRounds, "json_extract(s.value, '$.Id')")})
+                        ELSE json(s.value) END)
+                    FROM json_each(Characters.Json, '$.Skills') s))
+                WHERE EXISTS (SELECT 1 FROM json_each(Characters.Json, '$.Skills') s
+                              WHERE json_extract(s.value, '$.Id') IN ({MedicalSkillIds}));");
     }
 
     private static void HashSecretAnswers(SqliteConnection connection, SqliteTransaction transaction)

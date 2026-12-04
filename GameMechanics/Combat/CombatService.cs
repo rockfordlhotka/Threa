@@ -98,6 +98,12 @@ public sealed class AttackerOutcome
     /// <summary>The concentration the attack ended, or null.</summary>
     public string? ConcentrationNote { get; init; }
 
+    /// <summary>A successful medical action's treatment that started, or null.</summary>
+    public string? TreatmentNote { get; init; }
+
+    /// <summary>Whether the attacker changed (save it).</summary>
+    public bool Changed => ConcentrationNote != null || TreatmentNote != null || PhysicalityPenaltyDescription != null;
+
     public string? PhysicalityPenaltyDescription { get; init; }
 }
 
@@ -552,14 +558,16 @@ public class CombatService
     /// Medical treatment, as the Play page's Medical and an NPC agent's <c>treat</c> give it: an
     /// action that ends concentration, rolled with <see cref="MedicalResolver"/> (the skill AS +
     /// boost + multiple-action penalty + 4dF+ vs TV 8, plus the skill's SV bonus; the healing
-    /// table gives the amount). A success on the healer itself starts the treatment's
-    /// concentration (the skill's post-use rounds), and the healing is applied when it completes.
-    /// A success on someone else is reported for the GM to apply after those rounds. Throws
+    /// table gives the amount). A success on a patient at the table (the healer itself or another
+    /// character) starts the healer's treatment concentration (the skill's post-use rounds, at least 1), and the patient
+    /// is healed when it completes. A patient who isn't at the table
+    /// (<paramref name="targetId"/> null) is reported for the GM to apply after those rounds. Throws
     /// <see cref="InvalidOperationException"/> when <see cref="TreatmentRefusal"/> refuses it.
     /// </summary>
-    /// <param name="targetId">The patient's character id (the healer's own for self-treatment).</param>
+    /// <param name="targetId">The patient's character id (the healer's own for self-treatment), or
+    /// null for a patient who isn't at the table.</param>
     /// <param name="targetName">The patient's name, for the messages.</param>
-    public TreatmentOutcome Treat(CharacterEdit healer, SkillEdit skill, int targetId, string targetName, ActionCost cost, int boost = 0)
+    public TreatmentOutcome Treat(CharacterEdit healer, SkillEdit skill, int? targetId, string targetName, ActionCost cost, int boost = 0)
     {
         if (TreatmentRefusal(healer, skill, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
@@ -578,19 +586,16 @@ public class CombatService
         });
 
         bool self = targetId == healer.Id;
+        bool atTable = targetId != null;
         string message;
         if (!check.Success)
         {
             message = $"{healer.Name}'s {skill.Name} treatment of {(self ? "themself" : targetName)} fails (SV {check.SuccessValue}).";
         }
-        else if (self)
+        else if (atTable)
         {
-            var effect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Treating: {healer.Name}", null, (int?)null,
-                ConcentrationBehavior.CreateMedicalHealingState(targetCharacterId: healer.Id, targetName: healer.Name,
-                    healerCharacterId: healer.Id, healerName: healer.Name, skillName: skill.Name,
-                    successValue: check.SuccessValue, concentrationRounds: check.ConcentrationRounds));
-            healer.Effects.AddEffect(effect);
-            message = $"{healer.Name} begins {skill.Name} treatment (SV {check.SuccessValue}, " +
+            StartTreatment(healer, targetId!.Value, targetName, skill.Name, check.SuccessValue, check.ConcentrationRounds);
+            message = $"{healer.Name} begins {skill.Name} treatment{(self ? "" : $" of {targetName}")} (SV {check.SuccessValue}, " +
                       $"{check.HealingAmount} healing in {check.ConcentrationRounds} rounds)";
         }
         else
@@ -598,7 +603,18 @@ public class CombatService
             message = $"{healer.Name} treats {targetName} with {skill.Name}: SV {check.SuccessValue} = " +
                       $"{check.HealingAmount} FAT/VIT healing (GM: apply it to {targetName} after {check.ConcentrationRounds} rounds)";
         }
-        return new TreatmentOutcome(check, StartedConcentration: check.Success && self, message, broke);
+        return new TreatmentOutcome(check, StartedConcentration: check.Success && atTable, message, broke);
+    }
+
+    // The healer's treatment concentration: when it completes, the time system heals the patient
+    // (the healing table at this SV) and improves their worst wound
+    private void StartTreatment(CharacterEdit healer, int patientId, string patientName, string skillName, int sv, int rounds)
+    {
+        var effect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Treating: {patientName}", null, (int?)null,
+            ConcentrationBehavior.CreateMedicalHealingState(targetCharacterId: patientId, targetName: patientName,
+                healerCharacterId: healer.Id, healerName: healer.Name, skillName: skillName,
+                successValue: sv, concentrationRounds: Math.Max(1, rounds)));
+        healer.Effects.AddEffect(effect);
     }
 
     /// <summary>
@@ -916,14 +932,27 @@ public class CombatService
             concentration = $"{attacker.Name}'s concentration broke: {acting} is an action.";
         }
 
+        // A successful medical action: the medic treats the patient, as the Play page's Medical
+        // does (the healing comes when the treatment's concentration completes)
+        string? treatment = null;
+        if (interaction.AttackerData.ActionType == TargetingActionType.Medical && interaction.Resolution is { IsHit: true } healed)
+        {
+            var data = interaction.AttackerData;
+            StartTreatment(attacker, interaction.DefenderId, interaction.DefenderName, data.SkillName, healed.SuccessValue, data.TreatmentRounds);
+            var amount = ResultTables.GetResult(healed.SuccessValue, Threa.Dal.Dto.ResultTableType.Healing);
+            treatment = $"{attacker.Name} begins {data.SkillName} treatment of {interaction.DefenderName} " +
+                        $"(SV {healed.SuccessValue}, {(amount.IsSuccess ? amount.EffectValue : 0)} healing in {Math.Max(1, data.TreatmentRounds)} rounds)";
+        }
+
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)
-            return new AttackerOutcome { ConcentrationNote = concentration };
+            return new AttackerOutcome { ConcentrationNote = concentration, TreatmentNote = treatment };
 
         bool applied = ApplyPhysicalityPenalty(
             attacker, res.PhysicalityAVPenalty, res.PhysicalityPenaltyRounds, res.PhysicalityDescription);
         return new AttackerOutcome
         {
             ConcentrationNote = concentration,
+            TreatmentNote = treatment,
             PhysicalityPenaltyDescription = applied ? res.PhysicalityDescription : null
         };
     }

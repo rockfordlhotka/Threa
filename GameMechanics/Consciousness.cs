@@ -138,12 +138,15 @@ public static class Consciousness
         return result;
     }
 
-    // Focus AS with its low-pool penalties; level 0 if the character hasn't learned it
-    private static (int AbilityScore, int Roll) RollFocus(CharacterEdit character, IDiceRoller dice,
-        IEnumerable<Skill>? skillDefinitions)
-    {
-        int focusAS = SkillLookup.Resolve(character, SkillName, skillDefinitions)?.AbilityScore
+    /// <summary>
+    /// The character's Focus AS with its low-pool penalties; level 0 (WIL - 5) if it hasn't
+    /// learned Focus. Used for staying conscious and for concentration checks.
+    /// </summary>
+    public static int FocusAbilityScore(CharacterEdit character, IEnumerable<Skill>? skillDefinitions = null) =>
+        SkillLookup.Resolve(character, SkillName, skillDefinitions)?.AbilityScore
             ?? SkillLookup.GetUntrainedAbilityScore(character, SkillName, FocusAttribute);
-        return (focusAS, dice.Roll4dFPlus());
-    }
+
+    private static (int AbilityScore, int Roll) RollFocus(CharacterEdit character, IDiceRoller dice,
+        IEnumerable<Skill>? skillDefinitions) =>
+        (FocusAbilityScore(character, skillDefinitions), dice.Roll4dFPlus());
 }

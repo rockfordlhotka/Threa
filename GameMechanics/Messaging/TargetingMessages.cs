@@ -69,6 +69,18 @@ public class TargetingAttackerData
     public int SkillAS { get; init; }
 
     /// <summary>
+    /// A medical action: the skill's SV bonus (greater expertise), added to the SV as
+    /// <see cref="Actions.MedicalResolver"/> adds it.
+    /// </summary>
+    public int MedicalSvBonus { get; init; }
+
+    /// <summary>
+    /// A medical action: the treatment's rounds of concentration (the skill's post-use rounds, at
+    /// least 1). A success starts it on the medic; the patient is healed when it completes.
+    /// </summary>
+    public int TreatmentRounds { get; init; }
+
+    /// <summary>
     /// Weapon AV modifier (quality, enchantment, etc.).
     /// </summary>
     public int WeaponAVModifier { get; init; }

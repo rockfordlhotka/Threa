@@ -413,7 +413,7 @@ public class NpcAgentActionTests : TestBase
     }
 
     [TestMethod]
-    public async Task Treat_AnotherCharacter_ReportsTheHealingForTheGm()
+    public async Task Treat_AnotherCharacter_StartsTreatingThem()
     {
         var s = await SetupAsync();
         await TeachBrigandFirstAidAsync(s);
@@ -426,9 +426,9 @@ public class NpcAgentActionTests : TestBase
         var result = await treat;
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
-        Assert.IsFalse(result.Check!.StartedConcentration);
-        StringAssert.Contains(result.Message, "GM: apply it to Guard");
-        Assert.IsNull((await FetchAsync(s.Brigand)).GetConcentrationEffect());
+        Assert.IsTrue(result.Check!.StartedConcentration);
+        StringAssert.Contains(result.Message, "treatment of Guard");
+        Assert.AreEqual("Treating: Guard", (await FetchAsync(s.Brigand)).GetConcentrationEffect()?.Name);
     }
 
     [TestMethod]

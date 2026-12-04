@@ -70,6 +70,41 @@ public class DalHardeningTests : TestBase
         Assert.IsGreaterThan(0, await CountAsync("SELECT COUNT(*) FROM EffectTemplates"));
     }
 
+    // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
+    // treatment times, on the definitions and on the characters' copies
+    [TestMethod]
+    public async Task EnsureSchema_VersionFiveDatabase_PutsMedicalSkillsInTheMedicalCategory()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 6;
+            INSERT OR REPLACE INTO Skills (Id, Name, Json) VALUES
+                ('first-aid', 'First aid', '{""Id"":""first-aid"",""Name"":""First aid"",""Category"":5,""PostUseConcentrationRounds"":0}'),
+                ('medical-doctor', 'Medical (doctor)', '{""Id"":""medical-doctor"",""Name"":""Medical (doctor)"",""Category"":99}'),
+                ('awareness', 'Awareness', '{""Id"":""awareness"",""Name"":""Awareness"",""Category"":0}');
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES (500, 1,
+                '{""Name"":""Medic"",""Skills"":[{""Id"":""awareness"",""Level"":3,""Category"":99},{""Id"":""medical-doctor"",""Level"":7,""Category"":99,""PostUseConcentrationRounds"":0}]}');");
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
+        Assert.AreEqual(6, await CountAsync("SELECT json_extract(Json, '$.Category') FROM Skills WHERE Id = 'first-aid'"));
+        Assert.AreEqual(10, await CountAsync("SELECT json_extract(Json, '$.PostUseConcentrationRounds') FROM Skills WHERE Id = 'first-aid'"));
+        Assert.AreEqual(40, await CountAsync("SELECT json_extract(Json, '$.PostUseConcentrationRounds') FROM Skills WHERE Id = 'medical-doctor'"));
+        Assert.AreEqual(0, await CountAsync("SELECT json_extract(Json, '$.Category') FROM Skills WHERE Id = 'awareness'"), "other skills don't change");
+        Assert.AreEqual(6, await CountAsync("SELECT json_extract(Json, '$.Skills[1].Category') FROM Characters WHERE Id = 500"));
+        Assert.AreEqual(40, await CountAsync("SELECT json_extract(Json, '$.Skills[1].PostUseConcentrationRounds') FROM Characters WHERE Id = 500"));
+        Assert.AreEqual(7, await CountAsync("SELECT json_extract(Json, '$.Skills[1].Level') FROM Characters WHERE Id = 500"), "the level stays");
+        Assert.AreEqual(99, await CountAsync("SELECT json_extract(Json, '$.Skills[0].Category') FROM Characters WHERE Id = 500"), "other skills stay, in order");
+        Assert.AreEqual(2, await CountAsync("SELECT Version FROM Characters WHERE Id = 500"), "a copy loaded before can't save the old skills back");
+    }
+
     [TestMethod]
     public async Task EnsureSchema_VersionOneDatabase_AddsMissingTablesKeepsReferenceEditsAndRemovesOrphans()
     {

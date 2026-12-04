@@ -6,6 +6,7 @@
 
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
+@inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> TableCharacterPortal
 
 <div class="medical-mode">
     @if (errorMessage != null)
@@ -90,12 +91,33 @@
                                         }
                                     </div>
                                 </button>
-                                @* No target (NPC/Other) - just rolls and reports SV *@
+                                @* Another character at the table: healed when the treatment completes *@
+                                @foreach (var patient in patients)
+                                {
+                                    var chosen = targetType == TargetType.Patient && patientId == patient.CharacterId;
+                                    <button class="list-group-item list-group-item-action @(chosen ? "active" : "")"
+                                            @onclick="() => SelectPatient(patient)">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <div>
+                                                <strong>@patient.CharacterName</strong>
+                                                <div class="small @(chosen ? "" : "text-muted")">
+                                                    FAT: @patient.FatValue/@patient.FatMax |
+                                                    VIT: @patient.VitValue/@patient.VitMax
+                                                </div>
+                                            </div>
+                                            @if (chosen)
+                                            {
+                                                <i class="bi bi-check-circle-fill"></i>
+                                            }
+                                        </div>
+                                    </button>
+                                }
+                                @* Someone not at the table - just rolls and reports SV *@
                                 <button class="list-group-item list-group-item-action @(targetType == TargetType.Other ? "active" : "")"
                                         @onclick="() => SelectTarget(TargetType.Other)">
                                     <div class="d-flex justify-content-between align-items-center">
                                         <div>
-                                            <strong>Other (NPC/External)</strong>
+                                            <strong>Someone not at the table</strong>
                                             <div class="small @(targetType == TargetType.Other ? "" : "text-muted")">
                                                 Roll only - GM applies healing result
                                             </div>
@@ -180,13 +202,13 @@
                                     </tr>
                                     <tr>
                                         <td>Patient:</td>
-                                        <td class="fw-bold">@(targetType == TargetType.Self ? Character?.Name : "Other (NPC/External)")</td>
+                                        <td class="fw-bold">@PatientName</td>
                                     </tr>
-                                    @if (targetType == TargetType.Self)
+                                    @if (targetType != TargetType.Other)
                                     {
                                         <tr>
                                             <td>Concentration:</td>
-                                            <td class="fw-bold">@selectedSkill.PostUseConcentrationRounds round@(selectedSkill.PostUseConcentrationRounds != 1 ? "s" : "")</td>
+                                            <td class="fw-bold">@TreatmentRounds round@(TreatmentRounds != 1 ? "s" : "")</td>
                                         </tr>
                                     }
                                     <tr>
@@ -206,7 +228,7 @@
                                 </tbody>
                             </table>
 
-                            @if (targetType == TargetType.Self)
+                            @if (targetType != TargetType.Other)
                             {
                                 <div class="alert alert-info mt-3 mb-0 py-2">
                                     <small>
@@ -279,7 +301,7 @@
                 <strong><i class="bi @(checkResult?.Success == true ? "bi-check-circle" : "bi-x-circle")"></i>
                     @if (checkResult?.Success == true)
                     {
-                        @(targetType == TargetType.Self ? "Treatment Started!" : "Roll Complete!")
+                        @(targetType != TargetType.Other ? "Treatment Started!" : "Roll Complete!")
                     }
                     else
                     {
@@ -392,8 +414,43 @@
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }
 
-    // Target type enum
-    private enum TargetType { None, Self, Other }
+    // Who is treated: the character, another character at the table, or someone who isn't at it
+    private enum TargetType { None, Self, Patient, Other }
+
+    private List<GameMechanics.GamePlay.TableCharacterInfo> patients = [];
+    private int patientId;
+    private string patientName = "";
+    private Guid? patientsTableId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The other characters at the table can be treated (healed when the treatment completes)
+        if (Table != null && Character != null && patientsTableId != Table.Id)
+        {
+            patientsTableId = Table.Id;
+            var list = await TableCharacterPortal.FetchAsync(Table.Id);
+            // Not the dead, and not NPCs the GM is hiding from the players
+            patients = list.Where(c => c.CharacterId != Character.Id && !c.IsDead && (!c.IsNpc || c.VisibleToPlayers))
+                .OrderBy(c => c.CharacterName).ToList();
+        }
+    }
+
+    private void SelectPatient(GameMechanics.GamePlay.TableCharacterInfo patient)
+    {
+        targetType = TargetType.Patient;
+        patientId = patient.CharacterId;
+        patientName = patient.CharacterName;
+    }
+
+    private string PatientName => targetType switch
+    {
+        TargetType.Self => Character?.Name ?? "",
+        TargetType.Patient => patientName,
+        _ => "Someone not at the table"
+    };
+
+    // The treatment's concentration (at least 1 round, as CombatService.Treat starts it)
+    private int TreatmentRounds => Math.Max(1, selectedSkill?.PostUseConcentrationRounds ?? 0);
 
     // Selection state
     private SkillEdit? selectedSkill;
@@ -499,12 +556,16 @@
 
             // The whole treatment, as an NPC agent's: pays, rolls, and on a successful
             // self-treatment starts the concentration that heals when it completes
-            bool self = targetType == TargetType.Self;
+            var (targetId, targetName) = targetType switch
+            {
+                TargetType.Self => ((int?)Character.Id, Character.Name),
+                TargetType.Patient => (patientId, patientName),
+                _ => (null, "the patient") // not at the table: reported for the GM
+            };
             GameMechanics.Combat.TreatmentOutcome outcome;
             try
             {
-                outcome = CombatService.Treat(Character, selectedSkill, self ? Character.Id : 0,
-                    self ? Character.Name : "the patient", Cost, boostValue);
+                outcome = CombatService.Treat(Character, selectedSkill, targetId, targetName, Cost, boostValue);
             }
             catch (InvalidOperationException ex)
             {

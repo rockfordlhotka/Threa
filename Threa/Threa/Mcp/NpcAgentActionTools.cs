@@ -207,9 +207,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Proposes medical treatment by one of your NPCs, as a player's Medical: its medical skill (First-Aid, " +
                  "Nursing, Doctor...) + 4dF+ vs TV 8, an action (1 AP + 1 FAT, or 2 AP, plus boosts, each +1 AS) that ends " +
-                 "any concentration. The healing table turns the SV into FAT/VIT healing. Treating itself, a success starts " +
-                 "the treatment's concentration and the healing is applied when it completes (another action breaks it); " +
-                 "treating another character at the table, the healing is reported for the GM to apply." + WaitsForGm +
+                 "any concentration. The healing table turns the SV into FAT/VIT healing. A success starts the NPC's " +
+                 "treatment concentration (often many rounds; another action or an active defense breaks it), and the " +
+                 "patient, the NPC itself or another character at the table, is healed when it completes." + WaitsForGm +
                  " The roll and the healing are in Check, and it's logged at the table.")]
     public async Task<AgentActionResult> TreatAsync(
         RequestContext<CallToolRequestParams> request,

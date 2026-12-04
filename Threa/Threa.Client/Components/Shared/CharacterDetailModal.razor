@@ -933,8 +933,7 @@
 
                     // AV penalty from a poor Physicality check (melee)
                     if (character != null &&
-                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction) is var aftermath &&
-                        (aftermath.PhysicalityPenaltyDescription != null || aftermath.ConcentrationNote != null))
+                        CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction) is { Changed: true })
                     {
                         await SaveCharacterAsync();
                     }

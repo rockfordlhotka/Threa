@@ -191,9 +191,9 @@ like a character"):
   and boosts, as the Play page's Medical. Both run `CombatService.Treat` (refusals from
   `TreatmentRefusal`): an action that ends concentration, rolled by `MedicalResolver` (AS + boost +
   multiple-action penalty + 4dF+ vs TV 8, plus the skill's SV bonus; the healing table gives the
-  amount). Self-treatment that succeeds starts the treatment's concentration (the skill's post-use
-  rounds), and the time system heals when it completes. Treating someone else reports the healing
-  for the GM to apply, as the Play page does.
+  amount). A success starts the NPC's treatment concentration (the skill's post-use rounds, at
+  least 1), and the time system heals the patient, itself or another character, when it completes
+  (Rocky 2026-12-03).
 - A proposal of kind `Medical`, re-planned on approval. The result's `Check` carries the roll,
   the SV, `Healing` and the treatment rounds; it's logged at the table.
 
