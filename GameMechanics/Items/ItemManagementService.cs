@@ -494,61 +494,6 @@ public class ItemManagementService
   }
 
   /// <summary>
-  /// Uses a consumable item, applying its effects.
-  /// </summary>
-  /// <param name="character">The character using the item.</param>
-  /// <param name="itemId">The item to use.</param>
-  /// <returns>Result of the operation.</returns>
-  public async Task<ItemOperationResult> UseItemAsync(
-    CharacterEdit character,
-    Guid itemId)
-  {
-    try
-    {
-      var item = await _itemDal.GetItemAsync(itemId);
-      if (item == null)
-        return ItemOperationResult.Failed("Item not found.");
-
-      if (await RefusalAsync(character.Id, item) is { } refusal)
-        return ItemOperationResult.Failed(refusal);
-
-      var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-
-      // Check if item is usable
-      if (template.ItemType != ItemType.Consumable)
-        return ItemOperationResult.Failed("This item cannot be used.");
-
-      // Apply OnUse effects
-      foreach (var effectDef in template.Effects)
-      {
-        if (effectDef.IsActive && effectDef.Trigger == ItemEffectTrigger.OnUse)
-        {
-          // Create the effect - OnUse effects typically have a duration
-          // and don't need to track the source item since the item is consumed
-          // TODO: Create and apply the effect
-        }
-      }
-
-      // Reduce stack or remove item
-      if (item.StackSize > 1)
-      {
-        item.StackSize--;
-        await _itemDal.UpdateItemAsync(item);
-      }
-      else
-      {
-        await _itemDal.DeleteItemAsync(itemId);
-      }
-
-      return ItemOperationResult.Succeeded(item);
-    }
-    catch (Exception ex)
-    {
-      return ItemOperationResult.Failed("Failed to use item.");
-    }
-  }
-
-  /// <summary>
   /// Checks if an item can be equipped (not blocked by curses).
   /// </summary>
   public bool CanEquipItem(CharacterEdit character, Guid itemId)

@@ -103,7 +103,9 @@ public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, i
 /// ring on any finger); <c>OccupiesAllSlots</c>: it fills all of them at once. <c>InContainer</c>:
 /// the container (or Skillwire, for a slotted chip) it's in. <c>InCombat</c>: what equipping or
 /// unequipping it takes in combat, "Action" or "NotInCombat" (null: it isn't equipment).
-/// <c>Cursed</c>: a curse keeps it equipped.
+/// <c>Cursed</c>: a curse keeps it equipped. <c>Usable</c>: <c>use_item</c> works on it (a
+/// consumable is used up). <c>Toggles</c>: effects that can be turned on and off (<c>toggle_effect</c>,
+/// while it's equipped).
 /// </summary>
 public sealed record AgentInventoryItem(
     Guid Id,
@@ -115,7 +117,12 @@ public sealed record AgentInventoryItem(
     bool OccupiesAllSlots,
     string? InContainer,
     string? InCombat,
-    bool Cursed);
+    bool Cursed,
+    bool Usable,
+    IReadOnlyList<AgentToggle> Toggles);
+
+/// <summary>An item effect that can be turned on and off: its AP cost (0 = free; not an action) and whether it's on.</summary>
+public sealed record AgentToggle(string Effect, string? Description, int ApCost, bool IsOn);
 
 /// <summary>
 /// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
@@ -141,6 +148,7 @@ public class NpcAgentActions
     private readonly CombatService _combat;
     private readonly WeaponReloadService _reload;
     private readonly EquipmentService _equipment;
+    private readonly ItemActivationService _activation;
     private readonly RoundPhaseService _roundPhases;
     private readonly IDataPortal<TableEdit> _tablePortal;
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
@@ -157,6 +165,7 @@ public class NpcAgentActions
         CombatService combat,
         WeaponReloadService reload,
         EquipmentService equipment,
+        ItemActivationService activation,
         RoundPhaseService roundPhases,
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
@@ -173,6 +182,7 @@ public class NpcAgentActions
         _combat = combat;
         _reload = reload;
         _equipment = equipment;
+        _activation = activation;
         _roundPhases = roundPhases;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -1092,7 +1102,11 @@ public class NpcAgentActions
                     template?.OccupiesAllSlots == true,
                     i.ContainerItemId is { } c ? names.GetValueOrDefault(c) : null,
                     (equippable || chip) ? EquipmentRules.InCombat(template!, slots).ToString() : null,
-                    npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip));
+                    npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip),
+                    template != null && ItemActivationService.IsUsable(template),
+                    template == null ? [] : ItemActivationService.ToggleableEffects(template)
+                        .Select(e => new AgentToggle(e.Name, e.Description, e.ToggleApCost, ItemActivationService.IsOn(npc, i.Id, e)))
+                        .ToList());
             })
             .ToList();
     }
@@ -1206,6 +1220,89 @@ public class NpcAgentActions
         item.CustomName ?? item.Template?.Name ?? "(unknown item)";
 
     private async Task<bool> InCombatAsync(Guid tableId) => (await _tablePortal.FetchAsync(tableId)).IsInCombat;
+
+    #endregion
+
+    #region Item activation
+
+    /// <summary>
+    /// Proposes turning a toggleable effect of an equipped item on or off (an implant, a ring...),
+    /// as on the Play page: it costs the effect's AP (0 = free), which isn't an action.
+    /// </summary>
+    /// <param name="item">The item's id or name, from <see cref="GetInventoryAsync"/>.</param>
+    /// <param name="effect">The effect's name; null when the item has only one.</param>
+    /// <exception cref="AgentActionException">It can't be toggled now.</exception>
+    public async Task<AgentActionResult> ToggleEffectAsync(Guid tableId, int npcId, string item, string? effect, bool on,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var chosen = await FindItemAsync(npc, item, preferEquipped: true);
+        var request = new ActivationRequest(on ? ActivationKind.Activate : ActivationKind.Deactivate, chosen.Id, effect);
+        // Named for the GM (the check refuses an unnamed effect on an item with several)
+        var toggles = chosen.Template == null ? [] : ItemActivationService.ToggleableEffects(chosen.Template);
+        var named = toggles.FirstOrDefault(e => effect == null || e.Name.Equals(effect.Trim(), StringComparison.OrdinalIgnoreCase));
+        string cost = named is { ToggleApCost: > 0 } ? $" ({named.ToggleApCost} AP)" : " (free)";
+        return await ProposeActivationAsync(tableId, npc, request, ProposalKind.Toggle,
+            $"{npc.Name} turns {named?.Name ?? effect ?? "an effect"} of {ItemName(chosen)} {(on ? "on" : "off")}{cost}",
+            ActionCostType.OneAPOneFat, cancellationToken);
+    }
+
+    /// <summary>
+    /// Proposes that an NPC uses an item (a potion, a stim...), as on the Play page: an action
+    /// (1 AP + 1 FAT, or 2 AP) that ends concentration, applying the item's On Use effects; a
+    /// consumable is used up.
+    /// </summary>
+    /// <param name="item">The item's id or name, from <see cref="GetInventoryAsync"/>.</param>
+    /// <exception cref="AgentActionException">It can't be used now.</exception>
+    public async Task<AgentActionResult> UseItemAsync(Guid tableId, int npcId, string item, ActionCostType costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var chosen = await FindItemAsync(npc, item, preferEquipped: false);
+        return await ProposeActivationAsync(tableId, npc, new ActivationRequest(ActivationKind.Use, chosen.Id), ProposalKind.UseItem,
+            $"{npc.Name} uses {ItemName(chosen)} ({Describe(ActionCost.For(costType))})", costType, cancellationToken);
+    }
+
+    private async Task<AgentActionResult> ProposeActivationAsync(Guid tableId, CharacterEdit npc, ActivationRequest request,
+        ProposalKind kind, string summary, ActionCostType costType, CancellationToken cancellationToken)
+    {
+        if (await _activation.RefusalAsync(npc, request, costType) is { } refusal)
+            throw new AgentActionException(refusal);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npc.Id,
+            NpcName = npc.Name,
+            Kind = kind,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        ActivationOutcome outcome;
+        try
+        {
+            // Checked and made with fresh state, in one transaction
+            await RequireActiveTableAsync(tableId);
+            await FetchNpcAsync(tableId, npc.Id);
+            outcome = await _activation.ChangeAsync(npc.Id, request, costType,
+                (await _tablePortal.FetchAsync(tableId)).CurrentTimeSeconds);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but it can't be done now: {ex.Message}", proposal.Id);
+        }
+
+        _activityLog.Publish(tableId, outcome.Message, TableTimeService.GmSource,
+            outcome.WasAction ? ActivityCategory.Combat : ActivityCategory.Effect);
+        if (outcome.ConcentrationNote != null)
+            _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        return AgentActionResult.From(AgentActionOutcome.Done, outcome.Message, proposal.Id);
+    }
 
     #endregion
 

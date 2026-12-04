@@ -1220,4 +1220,112 @@ public class NpcAgentActionTests : TestBase
     }
 
     #endregion
+
+    #region Item activation
+
+    /// <summary>Gives the Brigand an equipped ring with a free toggle and 2 stims with a 5-round On Use effect.</summary>
+    private async Task<(Guid Ring, Guid Stim)> GiveBrigandActivatablesAsync(Scenario s)
+    {
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var ring = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Ring of Shadows", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1, IsActive = true,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Shadowstep", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                IsToggleable = true, ToggleApCost = 1, IsActive = true
+            }]
+        });
+        var stim = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Combat stim", ItemType = ItemType.Consumable, IsStackable = true, MaxStackSize = 10, IsActive = true,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Adrenaline", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.OnUse, DurationRounds = 5, IsActive = true
+            }]
+        });
+        var ringItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = ring.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        await itemDal.EquipItemAsync(ringItem.Id, [EquipmentSlot.FingerLeft1]);
+        var stimItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = stim.Id, OwnerCharacterId = s.Brigand, StackSize = 2
+        });
+        return (ringItem.Id, stimItem.Id);
+    }
+
+    [TestMethod]
+    public async Task GetInventory_ShowsTogglesAndUsableItems()
+    {
+        var s = await SetupAsync();
+        var (ring, stim) = await GiveBrigandActivatablesAsync(s);
+
+        var items = await s.Actions.GetInventoryAsync(s.TableId, s.Brigand);
+
+        var toggle = items.Single(i => i.Id == ring).Toggles.Single();
+        Assert.AreEqual("Shadowstep", toggle.Effect);
+        Assert.AreEqual(1, toggle.ApCost);
+        Assert.IsFalse(toggle.IsOn);
+        Assert.IsTrue(items.Single(i => i.Id == stim).Usable);
+        Assert.IsFalse(items.Single(i => i.Name == "Arming sword").Usable);
+    }
+
+    [TestMethod]
+    public async Task ToggleEffect_GmApproves_TurnsItOnAndPaysTheAp()
+    {
+        var s = await SetupAsync();
+        var (ring, _) = await GiveBrigandActivatablesAsync(s);
+
+        var toggle = s.Actions.ToggleEffectAsync(s.TableId, s.Brigand, "Ring of Shadows", null, on: true);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Toggle, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand turns Shadowstep of Ring of Shadows on (1 AP)");
+        s.Queue.Approve(proposal.Id);
+        var result = await toggle;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.IsTrue(brigand.Effects.Any(e => e.SourceItemId == ring && e.Name == "Shadowstep"));
+        Assert.AreEqual(5, brigand.ActionPoints.Available);
+        Assert.AreEqual(0, brigand.ActionPoints.ActionsTakenThisRound, "A toggle isn't an action");
+    }
+
+    [TestMethod]
+    public async Task UseItem_GmApproves_AppliesTheEffectAndUsesOneUp()
+    {
+        var s = await SetupAsync();
+        var (_, stim) = await GiveBrigandActivatablesAsync(s);
+
+        var use = s.Actions.UseItemAsync(s.TableId, s.Brigand, "combat stim", ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.UseItem, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand uses Combat stim (1 AP + 1 FAT)");
+        s.Queue.Approve(proposal.Id);
+        var result = await use;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        // The NPC's clock hadn't caught up with the table's (1,000,000 + round 1): the effect runs from the table's time
+        Assert.AreEqual(1_000_003 + 5 * GameRules.SecondsPerRound, brigand.Effects.Single(e => e.Name == "Adrenaline").ExpiresAtEpochSeconds);
+        Assert.AreEqual(5, brigand.ActionPoints.Available);
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+        Assert.AreEqual(1, (await Services!.GetRequiredService<ICharacterItemDal>().GetItemAsync(stim)).StackSize);
+    }
+
+    [TestMethod]
+    public async Task UseItem_NotUsable_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.UseItemAsync(s.TableId, s.Brigand, "Arming sword", ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "can't be used");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    #endregion
 }

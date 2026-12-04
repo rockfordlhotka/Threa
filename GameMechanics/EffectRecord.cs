@@ -411,6 +411,36 @@ public class EffectRecord : BusinessBase<EffectRecord>
     }
   }
 
+  /// <summary>
+  /// Creates an effect from an item effect definition at game time
+  /// <paramref name="currentGameTimeSeconds"/>: a duration runs from then. (The parentless
+  /// <see cref="CreateFromItem"/> can't see the character's clock, so a timed effect it makes
+  /// counts from time 0.) <paramref name="sourceItemId"/> is null for an effect that outlives its
+  /// item (a consumable used up).
+  /// </summary>
+  [CreateChild]
+  private void CreateFromItemAt(ItemEffectDefinition definition, Guid? sourceItemId, long currentGameTimeSeconds)
+  {
+    using (BypassPropertyChecks)
+    {
+      Id = Guid.NewGuid();
+      EffectType = definition.EffectType;
+      Name = definition.Name;
+      Description = definition.Description;
+      IconName = definition.IconName;
+      BehaviorState = definition.BehaviorState;
+      CurrentStacks = 1;
+      IsActive = true;
+      SourceItemId = sourceItemId;
+      ItemEffectTrigger = definition.Trigger;
+      IsCursed = definition.IsCursed;
+      Source = definition.Name;
+      CreatedAtEpochSeconds = currentGameTimeSeconds;
+      if (definition.DurationRounds is { } rounds)
+        ExpiresAtEpochSeconds = currentGameTimeSeconds + (long)rounds * GameRules.SecondsPerRound;
+    }
+  }
+
   [FetchChild]
   private void Fetch(CharacterEffect dto)
   {

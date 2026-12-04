@@ -1,0 +1,237 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Effects;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Items;
+
+/// <summary>An item activation.</summary>
+public enum ActivationKind
+{
+    /// <summary>Turn a toggleable effect of an equipped item on.</summary>
+    Activate,
+    /// <summary>Turn a toggleable effect of an equipped item off.</summary>
+    Deactivate,
+    /// <summary>Use an item: apply its On Use effects (a consumable is used up).</summary>
+    Use
+}
+
+/// <summary>
+/// An activation of one of a character's items. <paramref name="EffectName"/>: for
+/// <see cref="ActivationKind.Activate"/>/<see cref="ActivationKind.Deactivate"/>, the toggleable
+/// effect (null when the item has only one).
+/// </summary>
+public sealed record ActivationRequest(ActivationKind Kind, Guid ItemId, string? EffectName = null);
+
+/// <summary>What an activation did.</summary>
+/// <param name="Message">The activity-log line.</param>
+/// <param name="WasAction">It was an action (using an item): paid, counted, ended concentration.</param>
+/// <param name="ConcentrationNote">The concentration the action ended, or null.</param>
+public sealed record ActivationOutcome(string Message, bool WasAction, string? ConcentrationNote);
+
+/// <summary>
+/// Activating items, for the Play page and an NPC agent (ITEM_EFFECTS_SYSTEM.md "Activating Items",
+/// Rocky 2026-12-03): turning a toggleable effect of any equipped item (an implant, a ring, a visor)
+/// on or off, and using an item.
+/// </summary>
+/// <remarks>
+/// <para>A toggle costs the effect's AP (<see cref="ItemEffectDefinition.ToggleApCost"/>, 0 =
+/// free), paid as a cost that isn't an action (<see cref="ActionPoints.Pay"/>: no multiple-action
+/// penalty, concentration and parry mode go on). A paid toggle needs a character who can act.</para>
+/// <para>Using an item is an action (1 AP + 1 FAT, or 2 AP; ends concentration and parry mode). It
+/// applies the item's active On Use effects, each timed from the character's clock for its
+/// <see cref="ItemEffectDefinition.DurationRounds"/>; a consumable (consumable, food, drink) is used
+/// up, one from its stack. An item with no On Use effects is still used; the GM applies what it
+/// does.</para>
+/// <para><see cref="ChangeAsync"/> is one unit of work on the stored character (load, check, pay,
+/// change the effects and the item, save). Refusals throw <see cref="InvalidOperationException"/>
+/// with a message for the user; <see cref="RefusalAsync"/> checks without changing anything.</para>
+/// </remarks>
+public class ItemActivationService
+{
+    private readonly ItemManagementService _items;
+    private readonly ItemEffectService _itemEffects;
+    private readonly ICharacterItemDal _itemDal;
+    private readonly CombatService _combat;
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
+    private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly IUnitOfWork _unitOfWork;
+
+    public ItemActivationService(ItemManagementService items, ItemEffectService itemEffects, ICharacterItemDal itemDal,
+        CombatService combat, IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
+        IUnitOfWork unitOfWork)
+    {
+        _items = items;
+        _itemEffects = itemEffects;
+        _itemDal = itemDal;
+        _combat = combat;
+        _characterPortal = characterPortal;
+        _effectPortal = effectPortal;
+        _unitOfWork = unitOfWork;
+    }
+
+    /// <summary>The item's effects that can be turned on and off.</summary>
+    public static IReadOnlyList<ItemEffectDefinition> ToggleableEffects(ItemTemplate template) =>
+        template.Effects.Where(e => e.IsActive && e.IsToggleable).ToList();
+
+    /// <summary>The item's effects that apply when it's used.</summary>
+    public static IReadOnlyList<ItemEffectDefinition> OnUseEffects(ItemTemplate template) =>
+        template.Effects.Where(e => e.IsActive && e.Trigger == ItemEffectTrigger.OnUse).ToList();
+
+    /// <summary>Used up when used (one from the stack): consumables, food and drink.</summary>
+    public static bool IsUsedUp(ItemTemplate template) =>
+        template.ItemType is ItemType.Consumable or ItemType.Food or ItemType.Drink;
+
+    /// <summary>An item that can be used: one that's used up, or one with On Use effects.</summary>
+    public static bool IsUsable(ItemTemplate template) => IsUsedUp(template) || OnUseEffects(template).Count > 0;
+
+    /// <summary>Whether the toggleable effect is on (its effect is on the character).</summary>
+    public static bool IsOn(CharacterEdit character, Guid itemId, ItemEffectDefinition effect) =>
+        character.Effects.Any(e => e.SourceItemId == itemId && e.Name == effect.Name);
+
+    /// <summary>
+    /// Makes the activation: loads the character and the item (the character's) fresh, checks,
+    /// pays, changes the effects and the item and saves the character, in one unit of work. Throws
+    /// <see cref="InvalidOperationException"/> when it's refused.
+    /// </summary>
+    /// <param name="costType">How a use (an action) is paid; toggles cost their own AP.</param>
+    /// <param name="tableTimeSeconds">The character's table's game time, when it's at one: the
+    /// character's clock is brought up to it first (as the time system does), so a timed effect runs
+    /// from now, not from a clock that hasn't caught up (a newly spawned NPC's starts at 0).</param>
+    public Task<ActivationOutcome> ChangeAsync(int characterId, ActivationRequest request,
+        ActionCostType costType = ActionCostType.OneAPOneFat, long? tableTimeSeconds = null) =>
+        _unitOfWork.RunAsync(async () =>
+        {
+            var character = await _characterPortal.FetchAsync(characterId);
+            if (tableTimeSeconds is > 0 and var now && character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
+            var apply = await PlanAsync(character, request, ActionCost.For(costType));
+            var outcome = await apply();
+            character = await character.SaveAsync();
+            return outcome;
+        });
+
+    /// <summary>Why <see cref="ChangeAsync"/> would refuse the activation for <paramref name="character"/> now, or null.</summary>
+    public async Task<string?> RefusalAsync(CharacterEdit character, ActivationRequest request,
+        ActionCostType costType = ActionCostType.OneAPOneFat)
+    {
+        try
+        {
+            await PlanAsync(character, request, ActionCost.For(costType));
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    // Checks (throws InvalidOperationException when refused) and returns what makes the change
+    private async Task<Func<Task<ActivationOutcome>>> PlanAsync(CharacterEdit character, ActivationRequest request, ActionCost cost)
+    {
+        CharacterItem item;
+        try
+        {
+            item = await _itemDal.GetItemAsync(request.ItemId);
+        }
+        catch (NotFoundException)
+        {
+            throw new InvalidOperationException("That item no longer exists.");
+        }
+        if (item.OwnerCharacterId != character.Id)
+            throw new InvalidOperationException("That item doesn't belong to this character.");
+        var template = item.Template ?? throw new InvalidOperationException("That item's template no longer exists.");
+        string name = item.CustomName ?? template.Name;
+
+        return request.Kind == ActivationKind.Use
+            ? PlanUse(character, item, template, name, cost)
+            : PlanToggle(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate);
+    }
+
+    private Func<Task<ActivationOutcome>> PlanToggle(CharacterEdit character, CharacterItem item, ItemTemplate template,
+        string name, string? effectName, bool on)
+    {
+        if (!item.IsEquipped)
+            throw new InvalidOperationException($"{name} isn't equipped: only an equipped item's effects can be turned on or off.");
+        var toggleable = ToggleableEffects(template);
+        if (toggleable.Count == 0)
+            throw new InvalidOperationException($"{name} has no effect that can be turned on or off.");
+        var effect = effectName == null
+            ? toggleable.Count == 1
+                ? toggleable[0]
+                : throw new InvalidOperationException($"Name the effect: {string.Join(", ", toggleable.Select(e => e.Name))}.")
+            : toggleable.FirstOrDefault(e => e.Name.Equals(effectName.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException(
+                    $"{name} has no toggleable effect \"{effectName}\": {string.Join(", ", toggleable.Select(e => e.Name))}.");
+
+        if (IsOn(character, item.Id, effect) == on)
+            throw new InvalidOperationException($"{effect.Name} is already {(on ? "on" : "off")}.");
+        if (effect.ToggleApCost > 0)
+        {
+            if (character.CannotActReason is { } cannotAct)
+                throw new InvalidOperationException($"{cannotAct}: {character.Name} can't turn {effect.Name} {(on ? "on" : "off")}.");
+            if (character.ActionPoints.Available < effect.ToggleApCost)
+                throw new InvalidOperationException(
+                    $"{character.Name} doesn't have the AP to turn {effect.Name} {(on ? "on" : "off")} ({effect.ToggleApCost} AP).");
+        }
+
+        return async () =>
+        {
+            // ItemEffectService pays the toggle's AP (not an action) and adds or removes the effect
+            var result = on
+                ? await _itemEffects.ToggleImplantEffectOnAsync(character, item.Id, effect)
+                : _itemEffects.ToggleImplantEffectOff(character, item.Id, effect);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned {(on ? "on" : "off")}.");
+            string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
+            return new ActivationOutcome($"{character.Name} turns {effect.Name} {(on ? "on" : "off")} ({name}){paid}", false, null);
+        };
+    }
+
+    private Func<Task<ActivationOutcome>> PlanUse(CharacterEdit character, CharacterItem item, ItemTemplate template,
+        string name, ActionCost cost)
+    {
+        if (!IsUsable(template))
+            throw new InvalidOperationException($"{name} can't be used.");
+        bool usedUp = IsUsedUp(template);
+        if (usedUp && item.IsEquipped)
+            throw new InvalidOperationException($"Unequip {name} before using it up.");
+        if (character.CannotActReason is { } cannotAct)
+            throw new InvalidOperationException($"{cannotAct}: {character.Name} can't use {name}.");
+        if (!character.ActionPoints.CanPay(cost))
+            throw new InvalidOperationException(
+                $"{character.Name} doesn't have the AP and FAT to use {name} ({EquipmentService.Describe(cost)}).");
+
+        return async () =>
+        {
+            string? broke = CombatService.EndConcentrationForAction(character, $"Used {name}");
+            _combat.PayAction(character, cost);
+
+            // A used-up item's effects outlive it, so they don't point at it
+            var applied = new List<string>();
+            foreach (var definition in OnUseEffects(template))
+            {
+                var effect = await _effectPortal.CreateChildAsync(definition, usedUp ? (Guid?)null : item.Id,
+                    character.CurrentGameTimeSeconds);
+                if (character.Effects.AddEffect(effect))
+                    applied.Add(definition.DurationRounds is { } rounds ? $"{definition.Name} ({rounds} rounds)" : definition.Name);
+            }
+
+            if (usedUp)
+            {
+                item.StackSize -= 1;
+                var result = await _items.UpdateItemAsync(character.Id, item);
+                if (!result.Success)
+                    throw new InvalidOperationException(result.ErrorMessage ?? $"{name} couldn't be used up.");
+            }
+
+            string what = applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
+            return new ActivationOutcome($"{character.Name} uses {name}{what} ({EquipmentService.Describe(cost)})", true, broke);
+        };
+    }
+}

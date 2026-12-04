@@ -11,6 +11,7 @@
 @inject IItemTemplateDal templateDal
 @inject ItemManagementService itemService
 @inject EquipmentService equipmentService
+@inject ItemActivationService activationService
 @inject GameMechanics.Messaging.IActivityLogService ActivityLog
 @inject GameMechanics.Combat.CombatService CombatService
 @inject DialogService DialogService
@@ -425,6 +426,14 @@
                     </span>
                 }
             }
+            @if (_selTpl != null && ItemActivationService.IsUsable(_selTpl))
+            {
+                @* Using an item is an action: its On Use effects apply, a consumable is used up *@
+                <button class="btn btn-outline-primary ms-2" @onclick="UseSelectedItem"
+                        title="An action (@EquipmentService.Describe(ActionCost.For(equipCostType)))">
+                    <i class="bi bi-capsule"></i> Use
+                </button>
+            }
             @if (selectedItem != null)
             {
                 <span class="ms-3 text-muted">
@@ -467,11 +476,11 @@
 
     <!-- Equipment Slots / Container Panel / Skillwire Panel -->
     <div class="col-md-5">
-        @if (InCombat)
+        @if (InCombat || SelectedIsUsable)
         {
-            @* In combat, changing what's in hand, jewelry and chips is an action (equipment slots, Skillwire and container panels) *@
+            @* Actions here: in combat changing what's in hand, jewelry and chips (equipment slots, Skillwire and container panels); using an item, always *@
             <div class="d-flex align-items-center justify-content-end small mb-2" title="In combat, drawing, stowing or swapping what's in hand, jewelry and skill chips is an action; other worn gear can't be changed">
-                Equipment actions: pay with
+                Actions: pay with
                 <select class="form-select form-select-sm d-inline-block w-auto ms-1" @bind="equipCostType">
                     <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT</option>
                     <option value="@ActionCostType.TwoAP">2 AP</option>
@@ -1158,6 +1167,71 @@
         catch (Exception ex)
         {
             errorMessage = $"Error equipping item: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    private bool SelectedIsUsable =>
+        selectedItem != null && GetTemplate(selectedItem.ItemTemplateId) is { } template && ItemActivationService.IsUsable(template);
+
+    /// <summary>
+    /// Uses the selected item through <see cref="ItemActivationService"/>: an action (asks first
+    /// when it would end concentration), applying its On Use effects; a consumable is used up.
+    /// </summary>
+    private async Task UseSelectedItem()
+    {
+        if (Character == null || selectedItem == null || Owner == null) return;
+        ClearMessages();
+        try
+        {
+            var request = new ActivationRequest(ActivationKind.Use, selectedItem.Id);
+            if (await activationService.RefusalAsync(Character, request, equipCostType) is { } refusal)
+            {
+                errorMessage = refusal;
+                return;
+            }
+            if (Character.GetConcentrationEffect() is { } concentration
+                && ConcentrationState.FromJson(concentration.BehaviorState) is { } state
+                && !await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+                return;
+
+            ActivationOutcome? outcome = null;
+            string? refused = null;
+            var characterId = Character.Id;
+            var characterName = Character.Name;
+            var tableTime = Table?.CurrentTimeSeconds;
+            // Other failures the owner shows itself
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        outcome = await activationService.ChangeAsync(characterId, request, equipCostType, tableTime);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        refused = ex.Message;
+                    }
+                }))
+                return;
+            if (outcome == null)
+            {
+                errorMessage = refused ?? "The item wasn't used.";
+                return;
+            }
+
+            successMessage = outcome.ConcentrationNote is { } note ? $"{outcome.Message}. {note}" : $"{outcome.Message}.";
+            if (Table != null)
+            {
+                ActivityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
+                if (outcome.ConcentrationNote != null)
+                    ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
+            }
+            selectedItem = null;
+            selectedItemId = null;
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error using item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

@@ -12,7 +12,6 @@
 @using GameMechanics.Effects
 
 @inject Radzen.DialogService DialogService
-@inject ItemEffectService ImplantEffectService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject ISkillDal SkillDal
 @inject GameMechanics.Items.ItemManagementService ItemService
@@ -319,9 +318,9 @@
                                 <button class="btn combat-tile combat-tile-other @(!CanActivateImplant() ? "combat-tile-dimmed" : "")"
                                         @onclick="StartActivateImplant"
                                         disabled="@(!CanActivateImplant())"
-                                        title="@(CanActivateImplant() ? "Activate / Deactivate implants" : "Implant activation requires AP")">
+                                        title="Turn equipped items' effects on or off">
                                     <i class="bi bi-cpu"></i>
-                                    <span>Implants</span>
+                                    <span>Activate</span>
                                 </button>
                             }
                             @if (hasRangedWeaponEquipped)
@@ -460,9 +459,8 @@
     {
         <ActivateImplantMode Character="Character"
                              EquippedItems="equippedItems"
-                             ImplantEffectService="ImplantEffectService"
-                             OnComplete="OnActivateImplantComplete"
-                             OnCharacterChanged="OnCharacterChanged" />
+                             Table="Table"
+                             OnComplete="OnActivateImplantComplete" />
     }
     else if (combatMode == CombatMode.AnonymousAction)
     {
@@ -655,11 +653,9 @@
         var offHand = equippedItems.FirstOrDefault(i => i.EquippedSlot == EquipmentSlot.OffHand);
         hasShieldEquipped = offHand?.Template?.ItemType == ItemType.Shield;
 
-        // Detect equipped implants with toggleable effects
+        // Equipped items (implants, rings, visors...) with effects that can be turned on and off
         hasToggleableImplantsEquipped = equippedItems.Any(i =>
-            i.EquippedSlot.IsImplant() &&
-            i.Template?.ItemType == ItemType.Implant &&
-            i.Template?.Effects?.Any(e => e.IsActive && e.IsToggleable) == true);
+            i.Template != null && GameMechanics.Items.ItemActivationService.ToggleableEffects(i.Template).Count > 0);
 
         // Get equipped weapon skill names (exclude shields from weapons, include implant weapons)
         var weaponItems = equippedItems
@@ -1213,10 +1209,8 @@
         return "Rest requires 1 AP";
     }
 
-    private bool CanActivateImplant() =>
-        Character != null &&
-        Character.CanAct &&
-        Character.ActionPoints.Available >= 1;
+    // Free toggles need no AP; the screen says why a paid one can't be made
+    private bool CanActivateImplant() => Character != null;
 
     private int GetVitPercent() => Character?.Vitality.BaseValue > 0
         ? (int)((double)Character.Vitality.Value / Character.Vitality.BaseValue * 100) : 0;
