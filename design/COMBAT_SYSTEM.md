@@ -500,6 +500,7 @@ A hit can deal more than one damage type. Each type is its own SV, with its own 
 - Critical-only bonuses (an `OnCritical` effect) count only on a critical: melee is judged on the SV, ranged on the round's RV.
 - The ammo's damage modifier is not bonus damage: it is already in the ranged SV.
 - Bonus damage is damage, not an effect: a grant that only adds damage, with no duration, leaves nothing on the target.
+- **Local play** (the Play page without a targeting exchange): the attacker's result lists the extra damage ("+2 Energy (always)", and what a critical adds) to tell the defender, alongside the AV or SV. The defender enters it in Damage Resolution, which resolves each type as its own pass, as above.
 
 ### Hit Locations
 

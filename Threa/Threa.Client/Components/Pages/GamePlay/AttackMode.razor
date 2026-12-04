@@ -347,6 +347,8 @@
                                 <br />
                                 <small>They will calculate if the attack hits based on their defense.</small>
                             </div>
+                            <ExtraDamageNote Extra="@attackResult.ExtraDamage" CriticalExtra="@attackResult.CriticalExtraDamage"
+                                             CriticalText="@($"SV {GameMechanics.GameRules.CriticalSuccessValue}+")" />
                         }
                     </div>
                 </div>
@@ -407,6 +409,10 @@
 
     [Parameter]
     public EventCallback<MeleeWeaponInfo> OnWeaponChanged { get; set; }
+
+    /// <summary>The attacker's options (<c>AttackOptions</c>): the attack's extra damage, from its effects.</summary>
+    [Parameter]
+    public AttackOptions? Options { get; set; }
 
     private int selectedSkillIndex;
     private int selectedWeaponIndex;
@@ -639,6 +645,13 @@
             PendingDebuffAttackPenalty = pendingDebuffPenalty,
             PendingDebuffDurationRounds = pendingDebuffDuration
         };
+        if (Options != null)
+        {
+            // The extra damage from the attacker's effects, for the defender's damage resolution
+            var weapon = GetSelectedWeapon();
+            attackResult.ExtraDamage = Options.BonusDamage(weapon, critical: false);
+            attackResult.CriticalExtraDamage = BonusDamagePart.CriticalExtra(attackResult.ExtraDamage, Options.BonusDamage(weapon, critical: true));
+        }
 
         hasRolled = true;
 
@@ -691,12 +704,18 @@
         {
             message += $" (+{attackResult.PhysicalityDamageBonus} physicality bonus)";
         }
+        if (attackResult.ExtraDamage.Count > 0)
+            message += $", extra damage {BonusDamagePart.Describe(attackResult.ExtraDamage)}";
+        if (attackResult.CriticalExtraDamage.Count > 0)
+            message += $", on a critical also {BonusDamagePart.Describe(attackResult.CriticalExtraDamage)}";
 
         await OnAttackComplete.InvokeAsync(message);
     }
 
     private class AttackResultData
     {
+        public IReadOnlyList<BonusDamagePart> ExtraDamage { get; set; } = [];
+        public IReadOnlyList<BonusDamagePart> CriticalExtraDamage { get; set; } = [];
         public string SkillName { get; set; } = "";
         public string WeaponName { get; set; } = "";
         public int WeaponSVModifier { get; set; }

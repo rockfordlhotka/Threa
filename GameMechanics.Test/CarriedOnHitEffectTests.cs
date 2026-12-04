@@ -207,6 +207,31 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
+    public async Task AttackOptions_BonusDamage_TheLocalAttackCanReportIt()
+    {
+        var (_, attacker) = Setup();
+        var state = new GameMechanics.Effects.Behaviors.ItemEffectState
+        {
+            BonusDamage = 2, BonusDamageType = DamageType.Energy, BonusDamageCondition = BonusDamageCondition.Always
+        };
+        var ring = new ItemTemplate
+        {
+            Id = 902, Name = "Ember Ring", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1, IsActive = true,
+            Effects = [new ItemEffectDefinition { Name = "Embers", Trigger = ItemEffectTrigger.OnAttackWith, IsActive = true, BehaviorState = state.Serialize() }]
+        };
+        var item = new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = ring.Id, OwnerCharacterId = attacker.Id, IsEquipped = true,
+            EquippedSlot = EquipmentSlot.FingerLeft1, EquippedSlots = [EquipmentSlot.FingerLeft1], Template = ring
+        };
+
+        var options = await AttackOptions.ForCharacterAsync(attacker, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>(), [item]);
+
+        Assert.AreEqual("+2 Energy (always)", BonusDamagePart.Describe(options.BonusDamage(options.DefaultMeleeWeapon, critical: false)));
+    }
+
+    [TestMethod]
     [DataRow(2, false, DisplayName = "Not a critical")]
     [DataRow(GameRules.CriticalSuccessValue, true, DisplayName = "Critical")]
     public async Task ApplyHitAsync_CriticalOnlyCarriedEffect_OnlyOnACritical(int sv, bool applied)

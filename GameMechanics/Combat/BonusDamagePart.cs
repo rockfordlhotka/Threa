@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Linq;
+
 namespace GameMechanics.Combat;
 
 /// <summary>
@@ -22,4 +25,21 @@ public enum BonusDamageCondition
 /// <summary>
 /// Bonus damage of one type and condition for a hit (<see cref="Effects.AttackEffectService.BonusDamageFor"/>).
 /// </summary>
-public sealed record BonusDamagePart(DamageType Type, int Amount, BonusDamageCondition Condition = BonusDamageCondition.Always);
+public sealed record BonusDamagePart(DamageType Type, int Amount, BonusDamageCondition Condition = BonusDamageCondition.Always)
+{
+    /// <summary>E.g. "+2 Energy (always)".</summary>
+    public override string ToString() => $"+{Amount} {Type} ({Items.ItemEffectSummary.Dealt(Condition)})";
+
+    /// <summary>The parts, e.g. "+2 Energy (always), +1 Piercing (if the weapon gets through)"; empty for none.</summary>
+    public static string Describe(IEnumerable<BonusDamagePart> parts) => string.Join(", ", parts);
+
+    /// <summary>
+    /// What a critical adds on top of <paramref name="normal"/> (the critical-only bonuses), from the
+    /// bonus on a critical (<see cref="Effects.AttackEffectService.BonusDamageFor"/> with critical).
+    /// </summary>
+    public static IReadOnlyList<BonusDamagePart> CriticalExtra(IReadOnlyList<BonusDamagePart> normal, IReadOnlyList<BonusDamagePart> onCritical) =>
+        onCritical
+            .Select(c => c with { Amount = c.Amount - normal.Where(n => n.Type == c.Type && n.Condition == c.Condition).Sum(n => n.Amount) })
+            .Where(c => c.Amount > 0)
+            .ToList();
+}

@@ -379,6 +379,7 @@
                     WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
                     WeaponDamageClass="@(selectedMeleeWeapon?.WeaponDamageClass ?? 1)"
                     AvailableWeapons="meleeWeaponOptions"
+                    Options="attackOptions"
                     OnWeaponChanged="OnMeleeWeaponChanged"
                     OnCancel="ReturnToDefault"
                     OnAttackComplete="OnAttackComplete" />
@@ -427,6 +428,7 @@
         <RangedAttackMode Character="Character"
                           Table="Table"
                           AvailableWeapons="rangedWeapons"
+                          Options="attackOptions"
                           OnCancel="ReturnToDefault"
                           OnAttackComplete="OnRangedAttackComplete" />
     }
@@ -815,8 +817,10 @@
         _ => "bi-star"
     };
 
-    private void StartAttack()
+    private async Task StartAttack()
     {
+        // The attack's extra damage comes from buffs and equipment as they are now
+        await RefreshAttackOptionsAsync();
         selectedSkill = attackSkills.FirstOrDefault();
         combatMode = CombatMode.Attack;
     }
@@ -839,8 +843,10 @@
         combatMode = CombatMode.Defend;
     }
 
-    private void StartRangedAttack()
+    private async Task StartRangedAttack()
     {
+        // Buffs, equipment and the loaded round as they are now
+        await RefreshAttackOptionsAsync();
         combatMode = CombatMode.RangedAttack;
     }
 
@@ -1233,17 +1239,27 @@
         combatMode = CombatMode.SelectTarget;
     }
 
-    private async Task OnTargetSelected(TargetSelectionModal.TargetInfo target)
+    /// <summary>
+    /// The attack options from the character and equipment as they are now: AS, buffs, the on-hit
+    /// effects and extra damage they carry, and the loaded rounds may have changed since the tab
+    /// loaded. The melee weapon chosen stays chosen.
+    /// </summary>
+    private async Task RefreshAttackOptionsAsync()
     {
         if (Character == null) return;
-
-        // From the character and equipment as they are now: AS, buffs and the on-hit effects they
-        // carry may have changed since the tab loaded. The melee weapon chosen stays chosen
         var chosenMelee = selectedMeleeWeapon?.Name;
         equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
         attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
         selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
+        rangedWeapons = attackOptions.RangedWeapons.ToList();
+    }
+
+    private async Task OnTargetSelected(TargetSelectionModal.TargetInfo target)
+    {
+        if (Character == null) return;
+
+        await RefreshAttackOptionsAsync();
 
         // Build attacker data based on action type
         var attackerData = BuildAttackerData(pendingTargetingActionType);
