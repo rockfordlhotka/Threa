@@ -49,6 +49,8 @@ public abstract class TestBase
         services.AddScoped<Csla.Core.IContextManager, TestContextManager>();
         services.AddTestSqlite(DbPath);
         ConfigureAdditionalServices(services);
+        // Dice for business objects that roll (a new character's attributes); a class's own roller wins
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<IDiceRoller>(services, _ => new RandomDiceRoller());
         Services = services.BuildServiceProvider();
 
         // The business objects authorize every operation (GameMechanics/Security): tests run as an

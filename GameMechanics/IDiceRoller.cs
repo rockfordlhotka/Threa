@@ -27,3 +27,11 @@ public interface IDiceRoller
   /// <returns>-1, 0, or +1</returns>
   int RollFudge();
 }
+
+/// <summary>Rolls built from an <see cref="IDiceRoller"/>'s dice.</summary>
+public static class DiceRollerExtensions
+{
+  /// <summary>Rolls 4dF (four Fudge dice, -4 to +4) without the 4dF+ explosion: a new character's attribute roll.</summary>
+  public static int Roll4dF(this IDiceRoller dice) =>
+    dice.RollFudge() + dice.RollFudge() + dice.RollFudge() + dice.RollFudge();
+}
