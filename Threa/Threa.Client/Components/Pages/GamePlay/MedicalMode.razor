@@ -429,7 +429,9 @@
         {
             patientsTableId = Table.Id;
             var list = await TableCharacterPortal.FetchAsync(Table.Id);
-            patients = list.Where(c => c.CharacterId != Character.Id).OrderBy(c => c.CharacterName).ToList();
+            // Not the dead, and not NPCs the GM is hiding from the players
+            patients = list.Where(c => c.CharacterId != Character.Id && !c.IsDead && (!c.IsNpc || c.VisibleToPlayers))
+                .OrderBy(c => c.CharacterName).ToList();
         }
     }
 
