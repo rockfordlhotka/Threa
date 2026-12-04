@@ -162,10 +162,10 @@ else
                                 <tr>
                                     <td style="vertical-align: top; padding-top: 0.5rem;">Equipment Slots</td>
                                     <td>
-                                        <div style="max-height: 200px; overflow-y: auto; border: 1px solid var(--rz-border-color, #dee2e6); border-radius: 4px; padding: 0.5rem;">
+                                        <div class="slot-grid">
                                             @foreach (var slot in GetAvailableEquipmentSlots())
                                             {
-                                                <div class="form-check">
+                                                <div class="form-check mb-0">
                                                     <input type="checkbox"
                                                            class="form-check-input"
                                                            id="slot_@((int)slot)"
@@ -942,14 +942,27 @@ else
 }
 
 <style>
+    /* Stays in reach at the bottom of the screen while scrolling; the page's own colors, with a
+       shadow so it reads as a bar over the form rather than part of it */
     .form-actions-bar {
         position: sticky;
         bottom: 0;
-        background: var(--rz-base-background-color, white);
-        padding: 1rem;
-        border-top: 1px solid var(--rz-border-color, #dee2e6);
+        background-color: var(--color-bg-primary, var(--rz-base-background-color));
+        padding: 0.75rem 1rem;
+        border-top: 1px solid var(--color-card-border, var(--rz-border-color, #dee2e6));
+        box-shadow: 0 -4px 8px rgba(0, 0, 0, 0.08);
         z-index: 100;
         margin-top: 1rem;
+    }
+
+    /* Equipment slots in columns rather than one long scrolling list */
+    .slot-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 0.25rem 1rem;
+        padding: 0.5rem;
+        border: 1px solid var(--rz-border-color, #dee2e6);
+        border-radius: 4px;
     }
 </style>
 
