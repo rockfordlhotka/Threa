@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using GameMechanics.Combat;
 using Threa.Dal.Dto;
 
 namespace GameMechanics.Effects.Behaviors;
@@ -58,6 +60,34 @@ public class ItemEffectState
   /// Difficulty to remove this effect via Remove Curse or similar.
   /// </summary>
   public int RemovalDifficulty { get; set; } = 10;
+
+  /// <summary>
+  /// An On Attack With / On Critical effect's bonus damage (0 = none): its own damage pass at the
+  /// hit's SV + this, resolved against armor for <see cref="BonusDamageType"/> (COMBAT_SYSTEM.md
+  /// "Multiple Damage Types and Bonus Damage"). Named as the attack code reads them.
+  /// </summary>
+  [JsonPropertyName("bonusDamage")]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+  public int BonusDamage { get; set; }
+
+  /// <summary>The bonus damage's type; written only with a bonus.</summary>
+  [JsonPropertyName("bonusDamageType")]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  [JsonConverter(typeof(JsonStringEnumConverter<DamageType>))]
+  public DamageType? BonusDamageType { get; set; }
+
+  /// <summary>When the bonus damage is dealt; written only with a bonus.</summary>
+  [JsonPropertyName("bonusDamageCondition")]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  [JsonConverter(typeof(JsonStringEnumConverter<BonusDamageCondition>))]
+  public BonusDamageCondition? BonusDamageCondition { get; set; }
+
+  /// <summary>
+  /// Anything else in the stored state (from an effect template), kept as it was when the editor
+  /// writes the state back.
+  /// </summary>
+  [JsonExtensionData]
+  public Dictionary<string, JsonElement>? Extra { get; set; }
 
   /// <summary>
   /// Serializes this state to JSON for storage in BehaviorState.

@@ -165,11 +165,31 @@ public class AttackEffectService
                 {
                     // Its effect on the target is read from the template at the defender's side; its
                     // bonus damage has to be known when the hit is resolved
-                    var bonus = AttackEffectGrant.CreateBonusDamage(grant.BonusDamage, grant.BonusDamageType ?? DamageType.Energy, template.Name);
+                    var bonus = AttackEffectGrant.CreateBonusDamage(grant.BonusDamage, grant.BonusDamageType ?? DamageType.Energy,
+                        template.Name, grant.BonusDamageCondition);
                     bonus.CriticalOnly = grant.CriticalOnly;
                     carried.Add(new CarriedOnHitGrant(bonus, null, template.Id, OnlyWithThisWeapon: true));
                 }
             }
+        }
+        return carried;
+    }
+
+    /// <summary>
+    /// The attack effects (When Fired / On Critical) of the round loaded in a ranged weapon, carried
+    /// with a shot from that weapon: for the target and the shooter, and their bonus damage.
+    /// </summary>
+    public static List<CarriedOnHitGrant> LoadedAmmoGrants(ItemTemplate ammo, Guid weaponItemId, int weaponTemplateId)
+    {
+        var carried = new List<CarriedOnHitGrant>();
+        foreach (var definition in ammo.Effects.Where(e => e.IsActive
+                     && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
+        {
+            var grant = ConvertEffectDefinitionToGrant(definition, ammo.Name);
+            if (grant == null)
+                continue;
+            grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
+            carried.Add(new CarriedOnHitGrant(grant, weaponItemId, weaponTemplateId, FromLoadedAmmo: true));
         }
         return carried;
     }
@@ -180,26 +200,25 @@ public class AttackEffectService
     /// it's made with), plus the loaded
     /// special ammo's (Shock, Hollow-point, Explosive). Critical-only bonuses count on a
     /// <paramref name="critical"/> hit. Each is an SV modifier for its damage type, resolved
-    /// against armor separately (MultiDamageRequest.BonusDamage). Not the ammo's damage modifier,
-    /// which is already in the ranged SV.
+    /// against armor separately, when its <see cref="BonusDamageCondition"/> holds
+    /// (MultiDamageRequest.BonusDamage); summed per type and condition. Not the ammo's damage
+    /// modifier, which is already in the ranged SV.
     /// </summary>
-    public static IReadOnlyDictionary<DamageType, int> BonusDamageFor(Messaging.TargetingAttackerData attack, bool critical)
+    public static IReadOnlyList<BonusDamagePart> BonusDamageFor(Messaging.TargetingAttackerData attack, bool critical)
     {
-        var bonus = new Dictionary<DamageType, int>();
+        var bonus = new Dictionary<(DamageType, BonusDamageCondition), int>();
         void Add(AttackEffectGrant grant)
         {
             if (grant.BonusDamage <= 0 || grant.AppliesToAttacker || (grant.CriticalOnly && !critical))
                 return;
-            var type = grant.BonusDamageType ?? DamageType.Energy;
-            bonus[type] = bonus.GetValueOrDefault(type) + grant.BonusDamage;
+            var key = (grant.BonusDamageType ?? DamageType.Energy, grant.BonusDamageCondition);
+            bonus[key] = bonus.GetValueOrDefault(key) + grant.BonusDamage;
         }
 
         foreach (var carried in attack.CarriedOnHitGrants)
         {
-            if (carried.OnlyWithThisWeapon && carried.SourceTemplateId != attack.WeaponTemplateId)
-                continue;
-            // Another weapon's bonus damage (one in the other hand) isn't this attack's damage
-            if (carried.FromWeaponItem && !carried.IsFromWeapon(attack.WeaponInHandItemId, attack.WeaponTemplateId))
+            // Another weapon's bonus damage (one in the other hand, or its round) isn't this attack's
+            if (!carried.GoesWith(attack.WeaponInHandItemId, attack.WeaponTemplateId))
                 continue;
             Add(carried.Grant);
         }
@@ -207,7 +226,7 @@ public class AttackEffectService
             && !string.IsNullOrEmpty(attack.AmmoSpecialEffect)
             && ParseLegacySpecialEffect(attack.AmmoSpecialEffect, "Ammo") is { } ammo)
             Add(ammo);
-        return bonus;
+        return bonus.Select(b => new BonusDamagePart(b.Key.Item1, b.Value, b.Key.Item2)).ToList();
     }
 
     #region Private Collection Methods
@@ -418,11 +437,20 @@ public class AttackEffectService
 
     #region Helper Methods
 
+    private static T? ReadEnum<T>(JsonElement element) where T : struct, Enum =>
+        element.ValueKind switch
+        {
+            JsonValueKind.String when Enum.TryParse<T>(element.GetString(), true, out var named) => named,
+            JsonValueKind.Number when element.TryGetInt32(out var number) && Enum.IsDefined(typeof(T), number) => (T)(object)number,
+            _ => null
+        };
+
     private static AttackEffectGrant? ConvertEffectDefinitionToGrant(ItemEffectDefinition effectDef, string sourceName)
     {
         // Try to extract bonus damage info from behavior state
         int bonusDamage = 0;
         DamageType? bonusDamageType = null;
+        var bonusDamageCondition = BonusDamageCondition.Always;
         bool appliesToAttacker = false;
 
         if (!string.IsNullOrEmpty(effectDef.BehaviorState))
@@ -435,11 +463,12 @@ public class AttackEffectService
                 if (root.TryGetProperty("bonusDamage", out var dmgElement))
                     bonusDamage = dmgElement.GetInt32();
 
-                if (root.TryGetProperty("bonusDamageType", out var typeElement))
-                {
-                    if (Enum.TryParse<DamageType>(typeElement.GetString(), true, out var parsedType))
-                        bonusDamageType = parsedType;
-                }
+                if (root.TryGetProperty("bonusDamageType", out var typeElement) && ReadEnum<DamageType>(typeElement) is { } parsedType)
+                    bonusDamageType = parsedType;
+
+                if (root.TryGetProperty("bonusDamageCondition", out var conditionElement)
+                    && ReadEnum<BonusDamageCondition>(conditionElement) is { } parsedCondition)
+                    bonusDamageCondition = parsedCondition;
 
                 if (root.TryGetProperty("appliesToAttacker", out var attackerElement))
                     appliesToAttacker = attackerElement.GetBoolean();
@@ -459,6 +488,7 @@ public class AttackEffectService
             DurationRounds = effectDef.DurationRounds,
             BonusDamage = bonusDamage,
             BonusDamageType = bonusDamageType,
+            BonusDamageCondition = bonusDamageCondition,
             Source = sourceName,
             AppliesToAttacker = appliesToAttacker,
             IconName = effectDef.IconName,
@@ -502,6 +532,7 @@ public class AttackEffectService
                 Description = "Increased damage to unarmored targets",
                 BonusDamage = 2,
                 BonusDamageType = DamageType.Projectile,
+                BonusDamageCondition = BonusDamageCondition.NoArmor,
                 Source = sourceName
             },
 

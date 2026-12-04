@@ -40,16 +40,32 @@ public class MultiDamageResolver
     if (damageTypes.Count == 0)
       damageTypes.Add(new KeyValuePair<DamageType, int>(DamageType.Bashing, 0));
 
-    // Bonus damage: onto the weapon's modifier for that type, else a pass of its own
-    foreach (var (bonusType, bonus) in request.BonusDamage)
+    // The weapon's own passes: the first ones (bonus types of their own are added after them)
+    int weaponPasses = damageTypes.Count;
+    bool armored = request.ArmorPieces.Any(a => a.IsIntact && a.CoversLocation(request.HitLocation));
+
+    // Bonus damage known to apply before anything is resolved (Always; NoArmor at an unarmored
+    // location): onto the weapon's modifier for that type, else a pass of its own
+    var afterWeapon = new List<BonusDamagePart>();
+    foreach (var part in request.BonusDamage)
     {
-      if (bonus == 0)
+      if (part.Amount == 0)
         continue;
-      int at = damageTypes.FindIndex(t => t.Key == bonusType);
+      switch (part.Condition)
+      {
+        case BonusDamageCondition.NoArmor when armored:
+          continue;
+        case BonusDamageCondition.ArmorPenetrated when !armored:
+          continue;
+        case BonusDamageCondition.Penetrates or BonusDamageCondition.ArmorPenetrated:
+          afterWeapon.Add(part);
+          continue;
+      }
+      int at = damageTypes.FindIndex(t => t.Key == part.Type);
       if (at >= 0)
-        damageTypes[at] = new KeyValuePair<DamageType, int>(bonusType, damageTypes[at].Value + bonus);
+        damageTypes[at] = new KeyValuePair<DamageType, int>(part.Type, damageTypes[at].Value + part.Amount);
       else
-        damageTypes.Add(new KeyValuePair<DamageType, int>(bonusType, bonus));
+        damageTypes.Add(new KeyValuePair<DamageType, int>(part.Type, part.Amount));
     }
 
     // Roll armor skill check ONCE for all damage types
@@ -64,19 +80,42 @@ public class MultiDamageResolver
 
     var perTypeResults = new List<DamageResolutionResult>();
 
-    foreach (var typeEntry in damageTypes)
+    bool weaponGotThrough = false;
+    for (int i = 0; i < damageTypes.Count; i++)
     {
-      int effectiveSV = request.BaseSV + typeEntry.Value;
+      var result = ResolvePass(damageTypes[i].Key, damageTypes[i].Value);
+      if (result != null && i < weaponPasses && !result.FullyAbsorbed)
+        weaponGotThrough = true;
+    }
+
+    // Bonus damage that needs the weapon's damage to get through: its own pass, if it did
+    if (weaponGotThrough)
+    {
+      foreach (var group in afterWeapon.GroupBy(p => p.Type))
+        ResolvePass(group.Key, group.Sum(p => p.Amount));
+    }
+
+    return new MultiDamageResolutionResult
+    {
+      PerTypeResults = perTypeResults,
+      ArmorSkillRoll = armorRoll,
+      ArmorSkillRV = armorRV,
+      ArmorSkillBonus = armorBonus
+    };
+
+    DamageResolutionResult? ResolvePass(DamageType type, int modifier)
+    {
+      int effectiveSV = request.BaseSV + modifier;
       // SV 0 is still a hit (damage table: SV 0 = 1d6÷3)
       if (effectiveSV < 0)
-        continue;
+        return null;
 
-      var entry = request.WeaponDamage.GetEntry(typeEntry.Key);
+      var entry = request.WeaponDamage.GetEntry(type);
 
       var damageRequest = new DamageRequest
       {
         IncomingSV = effectiveSV,
-        DamageType = typeEntry.Key,
+        DamageType = type,
         DamageClass = request.DamageClass,
         TargetDamageClass = request.TargetDamageClass,
         HitLocation = request.HitLocation,
@@ -89,20 +128,12 @@ public class MultiDamageResolver
         SvMax = entry.SvMax
       };
 
-      var result = _damageResolver.Resolve(damageRequest, armorBonus, armorRoll, armorRV);
-      perTypeResults.Add(result);
-
       // The shared armor skill bonus applies to the first armor layer of each type's pass.
       // Shield/armor durability is consumed cumulatively via the shared clones.
+      var result = _damageResolver.Resolve(damageRequest, armorBonus, armorRoll, armorRV);
+      perTypeResults.Add(result);
+      return result;
     }
-
-    return new MultiDamageResolutionResult
-    {
-      PerTypeResults = perTypeResults,
-      ArmorSkillRoll = armorRoll,
-      ArmorSkillRV = armorRV,
-      ArmorSkillBonus = armorBonus
-    };
   }
 
   private static int CalculateArmorSkillBonus(int rv)

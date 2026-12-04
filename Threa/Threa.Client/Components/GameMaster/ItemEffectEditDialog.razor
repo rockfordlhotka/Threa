@@ -1,3 +1,5 @@
+@using GameMechanics.Combat
+@using GameMechanics.Effects.Behaviors
 @using GameMechanics.Items
 @using Threa.Dal.Dto
 @using Radzen
@@ -6,175 +8,202 @@
 @inject Radzen.DialogService DialogService
 @inject IDataPortal<GameMechanics.EffectTemplateCreator> TemplateCreatorPortal
 
+@* One item effect. "When" comes first; only what that trigger uses is shown, in plain words
+   saying who gets what. The effect's settings (modifiers, extra damage, curse removal) are kept
+   in its BehaviorState (ItemEffectState), which this dialog owns. *@
 <div class="effect-edit-dialog">
-    <!-- Basic Information Section -->
-    <RadzenFieldset Text="Basic Information" class="mb-3">
-        <div class="row">
-            <div class="col-12 mb-2">
-                <RadzenLabel Text="Effect Name" Component="effectName" />
-                <RadzenTextBox @bind-Value="Effect.Name" Name="effectName" Style="width: 100%"
-                               Placeholder="e.g., Strength Boost, Life Drain" />
-                @if (!string.IsNullOrEmpty(nameError))
+    <div class="row mb-2">
+        <div class="col-7">
+            <RadzenLabel Text="Name" Component="effectName" />
+            <RadzenTextBox @bind-Value="Effect.Name" Name="effectName" Style="width: 100%"
+                           Placeholder="e.g. Flaming Edge, Ring of Strength" />
+            @if (!string.IsNullOrEmpty(nameError))
+            {
+                <div class="text-danger small">@nameError</div>
+            }
+        </div>
+        <div class="col-5">
+            <RadzenLabel Text="When" Component="trigger" />
+            <RadzenDropDown TValue="ItemEffectTrigger" Value="@Effect.Trigger" ValueChanged="@TriggerChanged"
+                            Data="@_triggers" Name="trigger" TextProperty="Text" ValueProperty="Value" Style="width: 100%" />
+        </div>
+    </div>
+    <div class="mb-3">
+        <RadzenLabel Text="Description" Component="effectDescription" />
+        <RadzenTextArea @bind-Value="Effect.Description" Name="effectDescription" Rows="2" Style="width: 100%"
+                        Placeholder="What players see" />
+    </div>
+
+    @if (!_isItemEffect)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" ShowIcon="true" AllowClose="false" Size="AlertSize.Small" class="mb-3">
+            Made from a template of the <strong>@Effect.EffectType</strong> kind: it keeps that template's own settings.
+            <RadzenButton Text="Make it a plain item effect" Size="ButtonSize.ExtraSmall" ButtonStyle="ButtonStyle.Light"
+                          Click="@MakePlainItemEffect" class="ms-2" />
+        </RadzenAlert>
+    }
+
+    @if (ItemEffectSummary.IsAttack(Effect.Trigger))
+    {
+        @* ---- An attack's: extra damage, an effect on the target ---- *@
+        <RadzenFieldset Text="Extra damage" class="mb-3">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <span>+</span>
+                <RadzenNumeric TValue="int" Value="@_state.BonusDamage" ValueChanged="@BonusChanged" Min="0" Style="width: 80px"
+                               Disabled="@(!_isItemEffect)" Name="bonusDamage" />
+                <RadzenDropDown TValue="DamageType" Value="@(_state.BonusDamageType ?? DamageType.Energy)"
+                                ValueChanged="@(t => { _state.BonusDamageType = t; StateChanged(); })"
+                                Data="@_damageTypes" Style="width: 140px" Disabled="@(_state.BonusDamage == 0)" Name="bonusDamageType" />
+                <span class="text-muted small">Its own damage roll at the hit's SV + this, against armor's rating for this type. 0 = none.</span>
+            </div>
+            @if (_state.BonusDamage > 0)
+            {
+                <RadzenLabel Text="Dealt" />
+                <RadzenRadioButtonList TValue="BonusDamageCondition" Value="@(_state.BonusDamageCondition ?? BonusDamageCondition.Always)"
+                                       ValueChanged="@(c => { _state.BonusDamageCondition = c; StateChanged(); })"
+                                       Orientation="Orientation.Vertical" Name="bonusDamageCondition">
+                    <Items>
+                        <RadzenRadioButtonListItem Text="Always: the armor's rating for this type decides (a blaster bolt's blast, a flaming sword)" Value="BonusDamageCondition.Always" />
+                        <RadzenRadioButtonListItem Text="If the weapon's damage gets through, armored or not (venom on a blade)" Value="BonusDamageCondition.Penetrates" />
+                        <RadzenRadioButtonListItem Text="Only through armor: an armored target and the weapon got through (an anti-tank round)" Value="BonusDamageCondition.ArmorPenetrated" />
+                        <RadzenRadioButtonListItem Text="Only against no armor at the hit location (a hollow-point round)" Value="BonusDamageCondition.NoArmor" />
+                    </Items>
+                </RadzenRadioButtonList>
+            }
+        </RadzenFieldset>
+
+        <RadzenFieldset class="mb-3">
+            <HeaderTemplate>
+                <RadzenCheckBox TValue="bool" Value="@_targetEffect" ValueChanged="@TargetEffectChanged" Name="targetEffect" />
+                <RadzenLabel Text="Also puts an effect on the target" Component="targetEffect" Style="margin-left: 6px" />
+            </HeaderTemplate>
+            <ChildContent>
+                @if (_targetEffect)
                 {
-                    <div class="text-danger small">@nameError</div>
+                    <div class="row mb-2">
+                        <div class="col-6">
+                            <RadzenLabel Text="Lasts (rounds)" Component="duration" />
+                            <RadzenNumeric @bind-Value="Effect.DurationRounds" Name="duration" Min="1" Style="width: 100%"
+                                           Placeholder="Until removed" />
+                        </div>
+                    </div>
+                    @if (_isItemEffect)
+                    {
+                        <RadzenLabel Text="Gives the target" />
+                        <ItemEffectModifiersEditor Modifiers="@_state.Modifiers" Changed="@StateChanged"
+                                                   EmptyText="No modifiers: just the named effect on the target." />
+                    }
+                    <div class="mt-3">
+                        <RadzenLabel Text="Applies" />
+                        <RadzenRadioButtonList TValue="ArmorInteractionRule" @bind-Value="Effect.ArmorRule" Orientation="Orientation.Vertical" Name="armorRule">
+                            <Items>
+                                <RadzenRadioButtonListItem Text="If the weapon gets through (or there's no armor at the hit location)" Value="ArmorInteractionRule.PenetrationOnly" />
+                                <RadzenRadioButtonListItem Text="Only against no armor at the hit location" Value="ArmorInteractionRule.NoArmor" />
+                                <RadzenRadioButtonListItem Text="Always, even when the armor stops the hit" Value="ArmorInteractionRule.IgnoreArmor" />
+                            </Items>
+                        </RadzenRadioButtonList>
+                    </div>
+                    <details class="mt-2">
+                        <summary class="small text-muted">More</summary>
+                        <div class="row mt-2">
+                            <div class="col-6">
+                                <RadzenLabel Text="Damage class limit (0 = none)" Component="effectDc" />
+                                <RadzenNumeric @bind-Value="Effect.EffectDamageClass" Name="effectDc" Min="0" Max="4" Style="width: 100%" />
+                            </div>
+                            <div class="col-6 small text-muted pt-4">
+                                Not applied when the target, its armor or shield is of this class or higher
+                                (a class 1 flame doesn't burn a class 2 dragon).
+                            </div>
+                        </div>
+                    </details>
+                }
+            </ChildContent>
+        </RadzenFieldset>
+    }
+    else if (Effect.Trigger == ItemEffectTrigger.OnHitWhileWearing)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" ShowIcon="true" AllowClose="false" Size="AlertSize.Small" class="mb-3">
+            "When the wearer is hit" isn't in play yet: this effect does nothing. Pick another "When".
+        </RadzenAlert>
+    }
+    else
+    {
+        @* ---- The wearer's, carrier's or user's ---- *@
+        <RadzenFieldset Text="@GivesText" class="mb-3">
+            @if (_isItemEffect)
+            {
+                <ItemEffectModifiersEditor Modifiers="@_state.Modifiers" Changed="@StateChanged" EmptyText="No modifiers yet." />
+            }
+            @if (Effect.Trigger is ItemEffectTrigger.OnUse or ItemEffectTrigger.OnPickup)
+            {
+                <div class="row mt-3">
+                    <div class="col-6">
+                        <RadzenLabel Text="Lasts (rounds)" Component="duration" />
+                        <RadzenNumeric @bind-Value="Effect.DurationRounds" Name="duration" Min="1" Style="width: 100%"
+                                       Placeholder="Until removed" />
+                    </div>
+                </div>
+            }
+        </RadzenFieldset>
+
+        @if (Effect.Trigger == ItemEffectTrigger.WhileEquipped)
+        {
+            <RadzenFieldset Text="Switchable" class="mb-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div>
+                        <RadzenCheckBox @bind-Value="Effect.IsToggleable" Name="isToggleable" />
+                        <RadzenLabel Text="The wearer can switch it on and off" Component="isToggleable" Style="margin-left: 6px" />
+                    </div>
+                    @if (Effect.IsToggleable)
+                    {
+                        <RadzenLabel Text="AP to switch" Component="toggleApCost" />
+                        <RadzenNumeric @bind-Value="Effect.ToggleApCost" Name="toggleApCost" Min="0" Style="width: 80px" />
+                        <span class="small text-muted">0 = free</span>
+                    }
+                </div>
+            </RadzenFieldset>
+        }
+
+        <RadzenFieldset Text="Curse" class="mb-3">
+            <div class="d-flex align-items-center gap-3">
+                <div>
+                    <RadzenCheckBox TValue="bool" Value="@Effect.IsCursed" ValueChanged="@CursedChanged" Name="isCursed" />
+                    <RadzenLabel Text="Cursed" Component="isCursed" Style="margin-left: 6px" />
+                </div>
+                @if (Effect.IsCursed && _isItemEffect)
+                {
+                    <RadzenLabel Text="Removal difficulty" Component="removalDiff" />
+                    <RadzenNumeric TValue="int" Value="@_state.RemovalDifficulty"
+                                   ValueChanged="@(v => { _state.RemovalDifficulty = v; StateChanged(); })"
+                                   Name="removalDiff" Min="0" Style="width: 80px" />
                 }
             </div>
-        </div>
-        <div class="row">
-            <div class="col-12">
-                <RadzenLabel Text="Description" Component="effectDescription" />
-                <RadzenTextArea @bind-Value="Effect.Description" Name="effectDescription"
-                                Rows="2" Style="width: 100%"
-                                Placeholder="What does this effect do?" />
-            </div>
-        </div>
-    </RadzenFieldset>
-
-    <!-- Effect Configuration Section -->
-    <RadzenFieldset Text="Effect Configuration" class="mb-3">
-        <div class="row">
-            <div class="col-6 mb-2">
-                <RadzenLabel Text="Trigger" Component="trigger" />
-                <RadzenDropDown @bind-Value="Effect.Trigger" Data="@_triggers" Name="trigger"
-                                TextProperty="Text" ValueProperty="Value" Style="width: 100%" />
-                <small class="text-muted">@ItemEffectEdit.GetTriggerDescription(Effect.Trigger)</small>
-            </div>
-            <div class="col-6 mb-2">
-                <RadzenLabel Text="Effect Type" Component="effectType" />
-                <RadzenDropDown @bind-Value="Effect.EffectType" Data="@_effectTypes" Name="effectType"
-                                TextProperty="Text" ValueProperty="Value" Style="width: 100%" />
-            </div>
-        </div>
-
-        @if (ShowDurationField)
-        {
-            <div class="row">
-                <div class="col-6">
-                    <RadzenLabel Text="Duration (rounds)" Component="duration" />
-                    <RadzenNumeric @bind-Value="Effect.DurationRounds" Name="duration" Style="width: 100%"
-                                   Min="1" Placeholder="Leave blank for permanent" />
-                    <small class="text-muted">
-                        @if (Effect.Trigger == ItemEffectTrigger.OnUse)
-                        {
-                            <text>How long the effect lasts after use</text>
-                        }
-                        else
-                        {
-                            <text>Leave blank for permanent while trigger condition is met</text>
-                        }
-                    </small>
-                </div>
-                <div class="col-6">
-                    <RadzenLabel Text="Priority" Component="priority" />
-                    <RadzenNumeric @bind-Value="Effect.Priority" Name="priority" Style="width: 100%"
-                                   Placeholder="0" />
-                    <small class="text-muted">Higher priority effects apply first</small>
-                </div>
-            </div>
-        }
-    </RadzenFieldset>
-
-    <!-- Target Effect Settings (on-hit, on-critical) -->
-    @if (IsTargetCombatEffect)
-    {
-        <RadzenFieldset Text="Target Effect Settings" class="mb-3">
-            <div class="mb-2">
-                <RadzenAlert AlertStyle="AlertStyle.Info" ShowIcon="true" Variant="Variant.Flat" Size="AlertSize.Small">
-                    These settings control when this effect is applied to the <strong>target</strong> of the attack.
-                    Effects that target the attacker (self-buffs, life-steal) are not affected by these settings.
-                </RadzenAlert>
-            </div>
-            <div class="row">
-                <div class="col-6 mb-2">
-                    <RadzenLabel Text="Armor Interaction" Component="armorRule" />
-                    <RadzenDropDown @bind-Value="Effect.ArmorRule" Data="@_armorRules" Name="armorRule"
-                                    TextProperty="Text" ValueProperty="Value" Style="width: 100%" />
-                    <small class="text-muted">@GetArmorRuleDescription(Effect.ArmorRule)</small>
-                </div>
-                <div class="col-6 mb-2">
-                    <RadzenLabel Text="Effect Damage Class (1–4, 0 = no restriction)" Component="effectDc" />
-                    <RadzenNumeric @bind-Value="Effect.EffectDamageClass" Name="effectDc" Style="width: 100%"
-                                   Min="0" Max="4" />
-                    <small class="text-muted">
-                        Effect won't apply if armor, shield, or target DC ≥ this value.
-                        Example: DC 1 flame effect won't affect a dragon with DC 2+ hide.
-                    </small>
-                </div>
-            </div>
+            @if (Effect.IsCursed)
+            {
+                <div class="small text-muted mt-1">@ItemEffectEdit.GetCurseBlockingDescription(Effect.Trigger)</div>
+            }
         </RadzenFieldset>
     }
 
-    <!-- Curse Settings Section -->
-    <RadzenFieldset Text="Curse Settings" class="mb-3">
-        <div class="row">
-            <div class="col-6">
-                <RadzenCheckBox @bind-Value="Effect.IsCursed" Name="isCursed" />
-                <RadzenLabel Text="Is Cursed" Component="isCursed" Style="margin-left: 8px" />
-            </div>
-            <div class="col-6">
-                <RadzenCheckBox @bind-Value="Effect.RequiresAttunement" Name="requiresAttunement" />
-                <RadzenLabel Text="Requires Attunement" Component="requiresAttunement" Style="margin-left: 8px" />
-            </div>
+    <div class="effect-summary small p-2 mb-3 border rounded">
+        <strong>@ItemEffectSummary.When(Effect.Trigger, ItemType):</strong> @Summary
+    </div>
+
+    <div class="d-flex align-items-center gap-3 mb-2">
+        <div>
+            <RadzenCheckBox @bind-Value="Effect.IsActive" Name="isActive" />
+            <RadzenLabel Text="In use" Component="isActive" Style="margin-left: 6px" />
         </div>
-        @if (Effect.IsCursed)
-        {
-            <div class="mt-2">
-                <RadzenAlert AlertStyle="AlertStyle.Warning" ShowIcon="true" Variant="Variant.Flat" Size="AlertSize.Small">
-                    @ItemEffectEdit.GetCurseBlockingDescription(Effect.Trigger)
-                </RadzenAlert>
-            </div>
-        }
-    </RadzenFieldset>
+        <details>
+            <summary class="small text-muted">Icon</summary>
+            <RadzenTextBox @bind-Value="Effect.IconName" Name="iconName" Style="width: 200px" Placeholder="e.g. fire, shield" />
+        </details>
+    </div>
 
-    <!-- Activation Settings Section -->
-    <RadzenFieldset Text="Activation Settings" class="mb-3">
-        <div class="row">
-            <div class="col-6">
-                <RadzenCheckBox @bind-Value="Effect.IsToggleable" Name="isToggleable" />
-                <RadzenLabel Text="Player can toggle this effect on/off" Component="isToggleable" Style="margin-left: 8px" />
-                <div><small class="text-muted">For activatable implants or similar equipment</small></div>
-            </div>
-            @if (Effect.IsToggleable)
-            {
-                <div class="col-6">
-                    <RadzenLabel Text="Toggle AP Cost" Component="toggleApCost" />
-                    <RadzenNumeric @bind-Value="Effect.ToggleApCost" Name="toggleApCost" Style="width: 100%"
-                                   Min="0" Placeholder="0" />
-                    <small class="text-muted">0 = free action, 1+ = AP cost per toggle</small>
-                </div>
-            }
-        </div>
-    </RadzenFieldset>
-
-    <!-- Effect Modifiers Section -->
-    <RadzenFieldset Text="Effect Modifiers" class="mb-3">
-        <ItemEffectModifiersEditor @bind-BehaviorState="Effect.BehaviorState" />
-    </RadzenFieldset>
-
-    <!-- Display Section -->
-    <RadzenFieldset Text="Display Settings" class="mb-3">
-        <div class="row">
-            <div class="col-6">
-                <RadzenLabel Text="Icon Name" Component="iconName" />
-                <RadzenTextBox @bind-Value="Effect.IconName" Name="iconName" Style="width: 100%"
-                               Placeholder="e.g., shield, fire, heart" />
-                <small class="text-muted">Icon identifier for UI display</small>
-            </div>
-            <div class="col-6">
-                <RadzenLabel Text="Active" Component="isActive" />
-                <div class="mt-2">
-                    <RadzenCheckBox @bind-Value="Effect.IsActive" Name="isActive" />
-                    <RadzenLabel Text="Effect is active" Component="isActive" Style="margin-left: 8px" />
-                </div>
-            </div>
-        </div>
-    </RadzenFieldset>
-
-    <!-- Dialog Buttons -->
     <div class="dialog-buttons d-flex justify-content-between pt-2 border-top">
         <div>
-            <RadzenButton Text="@(isSavingTemplate ? "Saving..." : "Save as Template")"
-                          Icon="bookmark_add" ButtonStyle="ButtonStyle.Secondary" Size="ButtonSize.Small"
+            <RadzenButton Text="@(isSavingTemplate ? "Saving..." : "Save as template")"
+                          Icon="bookmark_add" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
                           Click="@SaveAsTemplate"
                           Disabled="@(string.IsNullOrWhiteSpace(Effect.Name) || isSavingTemplate)" />
             @if (!string.IsNullOrEmpty(templateFeedback))
@@ -193,73 +222,118 @@
     [Parameter]
     public required ItemEffectEdit Effect { get; set; }
 
+    /// <summary>The kind of item the effect is on: words the triggers ("When fired" for a round).</summary>
+    [Parameter]
+    public ItemType ItemType { get; set; }
+
+    private ItemEffectState _state = new();
+    private bool _isItemEffect;
+    private bool _targetEffect;
     private string? nameError;
     private bool isSavingTemplate;
     private string? templateFeedback;
     private string templateFeedbackClass = "text-success";
 
-    private readonly List<DropdownItem<ItemEffectTrigger>> _triggers =
-    [
-        new("While Equipped", ItemEffectTrigger.WhileEquipped),
-        new("While Possessed", ItemEffectTrigger.WhilePossessed),
-        new("On Pickup", ItemEffectTrigger.OnPickup),
-        new("On Use", ItemEffectTrigger.OnUse),
-        new("On Attack With", ItemEffectTrigger.OnAttackWith),
-        new("On Hit While Wearing", ItemEffectTrigger.OnHitWhileWearing),
-        new("On Critical", ItemEffectTrigger.OnCritical)
-    ];
+    private List<DropdownItem<ItemEffectTrigger>> _triggers = [];
+    private static readonly DamageType[] _damageTypes = Enum.GetValues<DamageType>();
 
-    private readonly List<DropdownItem<ArmorInteractionRule>> _armorRules =
-    [
-        new("Penetration Only (default)", ArmorInteractionRule.PenetrationOnly),
-        new("No Armor at Hit Location", ArmorInteractionRule.NoArmor),
-        new("Ignore Armor Completely", ArmorInteractionRule.IgnoreArmor)
-    ];
-
-    private readonly List<DropdownItem<EffectType>> _effectTypes =
-    [
-        new("Item Effect", EffectType.ItemEffect),
-        new("Buff", EffectType.Buff),
-        new("Debuff", EffectType.Debuff),
-        new("Condition", EffectType.Condition),
-        new("Poison", EffectType.Poison),
-        new("Disease", EffectType.Disease),
-        new("Spell Effect", EffectType.SpellEffect)
-    ];
-
-    private bool ShowDurationField => Effect.Trigger == ItemEffectTrigger.OnUse ||
-                                       Effect.Trigger == ItemEffectTrigger.OnAttackWith ||
-                                       Effect.Trigger == ItemEffectTrigger.OnHitWhileWearing ||
-                                       Effect.Trigger == ItemEffectTrigger.OnCritical;
-
-    private bool IsTargetCombatEffect => Effect.Trigger == ItemEffectTrigger.OnAttackWith ||
-                                          Effect.Trigger == ItemEffectTrigger.OnCritical;
-
-    private static string GetArmorRuleDescription(ArmorInteractionRule rule) => rule switch
+    protected override void OnInitialized()
     {
-        ArmorInteractionRule.PenetrationOnly => "Effect applies only if the attack penetrated the target's armor (or target has no armor at hit location)",
-        ArmorInteractionRule.NoArmor => "Effect only applies if the target has no armor at the hit location",
-        ArmorInteractionRule.IgnoreArmor => "Effect applies regardless of armor — even if the armor absorbed the hit",
-        _ => string.Empty
+        // Effects made here are item effects: the kind whose behavior reads these modifiers
+        _isItemEffect = Effect.EffectType == EffectType.ItemEffect;
+        _state = _isItemEffect ? ItemEffectState.Deserialize(Effect.BehaviorState) : new ItemEffectState();
+        _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue || !_isItemEffect;
+
+        var triggers = ItemEffectSummary.Triggers(ItemType).ToList();
+        if (!triggers.Contains(Effect.Trigger))
+            triggers.Add(Effect.Trigger);
+        _triggers = triggers.Select(t => new DropdownItem<ItemEffectTrigger>(ItemEffectSummary.When(t, ItemType), t)).ToList();
+    }
+
+    private string GivesText => Effect.Trigger switch
+    {
+        ItemEffectTrigger.OnUse => "Gives the user",
+        ItemEffectTrigger.WhileEquipped => "Gives the wearer",
+        _ => "Gives the carrier"
     };
+
+    private string Summary => ItemEffectSummary.WhatItDoes(Effect.Trigger, Effect.Name, Effect.EffectType,
+        Effect.DurationRounds, Effect.BehaviorState, Effect.IsCursed, Effect.IsToggleable, Effect.ToggleApCost);
+
+    /// <summary>Writes the settings back to the effect (none when there's nothing to keep).</summary>
+    private void StateChanged()
+    {
+        if (!_isItemEffect)
+            return;
+        bool keep = _state.Modifiers.Count > 0 || _state.BonusDamage > 0 || Effect.IsCursed || _state.Extra is { Count: > 0 };
+        Effect.BehaviorState = keep ? _state.Serialize() : null;
+    }
+
+    private void TriggerChanged(ItemEffectTrigger trigger)
+    {
+        bool wasAttack = ItemEffectSummary.IsAttack(Effect.Trigger);
+        Effect.Trigger = trigger;
+        if (wasAttack && !ItemEffectSummary.IsAttack(trigger))
+            BonusChanged(0);
+        if (ItemEffectSummary.IsAttack(trigger))
+        {
+            Effect.IsCursed = false;
+            Effect.IsToggleable = false;
+        }
+        if (trigger is ItemEffectTrigger.WhileEquipped or ItemEffectTrigger.WhilePossessed)
+            Effect.DurationRounds = null;   // lasts while equipped or carried
+        if (trigger != ItemEffectTrigger.WhileEquipped)
+            Effect.IsToggleable = false;
+        StateChanged();
+    }
+
+    private void BonusChanged(int bonus)
+    {
+        _state.BonusDamage = bonus;
+        _state.BonusDamageType = bonus > 0 ? _state.BonusDamageType ?? DamageType.Energy : null;
+        _state.BonusDamageCondition = bonus > 0 ? _state.BonusDamageCondition ?? BonusDamageCondition.Always : null;
+        StateChanged();
+    }
+
+    private void TargetEffectChanged(bool on)
+    {
+        _targetEffect = on;
+        if (!on)
+        {
+            // Nothing left on the target: extra damage only
+            _state.Modifiers.Clear();
+            Effect.DurationRounds = null;
+            StateChanged();
+        }
+    }
+
+    private void CursedChanged(bool cursed)
+    {
+        Effect.IsCursed = cursed;
+        StateChanged();
+    }
+
+    private void MakePlainItemEffect()
+    {
+        Effect.EffectType = EffectType.ItemEffect;
+        Effect.BehaviorState = null;
+        _state = new ItemEffectState();
+        _isItemEffect = true;
+    }
 
     private void Save()
     {
-        // Validate
         nameError = null;
         if (string.IsNullOrWhiteSpace(Effect.Name))
         {
-            nameError = "Effect name is required.";
+            nameError = "The effect needs a name.";
             return;
         }
-
+        StateChanged();
         DialogService.Close(true);
     }
 
-    private void Cancel()
-    {
-        DialogService.Close(false);
-    }
+    private void Cancel() => DialogService.Close(false);
 
     private async Task SaveAsTemplate()
     {
@@ -267,9 +341,9 @@
 
         isSavingTemplate = true;
         templateFeedback = null;
-
         try
         {
+            StateChanged();
             var templateDto = new EffectTemplateDto
             {
                 Name = Effect.Name,
@@ -287,7 +361,7 @@
 
             var saved = await TemplateCreatorPortal.ExecuteAsync(templateDto);
             Effect.EffectDefinitionId = saved.TemplateId;
-            templateFeedback = "Template saved!";
+            templateFeedback = "Template saved";
             templateFeedbackClass = "text-success";
         }
         catch (Exception ex)
@@ -301,6 +375,5 @@
         }
     }
 
-    // Helper class for dropdown items
     private record DropdownItem<T>(string Text, T Value);
 }

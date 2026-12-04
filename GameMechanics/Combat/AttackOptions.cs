@@ -103,10 +103,12 @@ public sealed class AttackOptions
 
         var unarmedTemplates = new List<ItemTemplate>();
         var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills, unarmedTemplates);
-        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills);
+        var loadedAmmoGrants = new List<Effects.CarriedOnHitGrant>();
+        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills, loadedAmmoGrants);
         return new AttackOptions(character, skills, melee, ranged,
             [.. Effects.AttackEffectService.CarriedGrants(character, equippedItemList),
-             .. Effects.AttackEffectService.UnarmedAttackerGrants(unarmedTemplates)]);
+             .. Effects.AttackEffectService.UnarmedAttackerGrants(unarmedTemplates),
+             .. loadedAmmoGrants]);
     }
 
     /// <summary>
@@ -162,7 +164,8 @@ public sealed class AttackOptions
             AttackerCharacterId = _character.Id,
             MultipleActionPenalty = MultipleActionPenalty,
             AvailableWeapons = MeleeWeapons.ToList(),
-            CarriedOnHitGrants = _carriedOnHit
+            // A loaded round's effects go only with a shot, not a swing with the gun
+            CarriedOnHitGrants = _carriedOnHit.Where(c => !c.FromLoadedAmmo).ToList()
         };
         return data.With(choices ?? new AttackChoices(), weapon ?? DefaultMeleeWeapon);
     }
@@ -298,7 +301,8 @@ public sealed class AttackOptions
 
     private static async Task<List<RangedWeaponInfo>> GetRangedWeaponsAsync(
         CharacterEdit character, List<EquippedItemInfo> equipped,
-        ICharacterItemDal itemDal, IItemTemplateDal templateDal, IReadOnlyList<Skill> skills)
+        ICharacterItemDal itemDal, IItemTemplateDal templateDal, IReadOnlyList<Skill> skills,
+        List<Effects.CarriedOnHitGrant> loadedAmmoGrants)
     {
         var result = new List<RangedWeaponInfo>();
         List<ItemTemplate>? ammoTemplates = null;
@@ -337,11 +341,14 @@ public sealed class AttackOptions
             if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
             {
                 ammoTemplates ??= await templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
-                var ammo = ammoTemplates
-                    .Select(t => AmmunitionProperties.FromJson(t.CustomProperties))
-                    .FirstOrDefault(p => p != null && !p.IsContainer &&
-                        string.Equals(p.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
-                ammoDamageModifier = ammo?.DamageModifier ?? 0;
+                var loaded = ammoTemplates
+                    .Select(t => (Template: t, Props: AmmunitionProperties.FromJson(t.CustomProperties)))
+                    .FirstOrDefault(a => a.Props != null && !a.Props.IsContainer &&
+                        string.Equals(a.Props.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
+                ammoDamageModifier = loaded.Props?.DamageModifier ?? 0;
+                // The round's own attack effects go with a shot from this weapon
+                if (loaded.Template != null)
+                    loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded.Template, item.Id, template.Id));
             }
 
             result.Add(new RangedWeaponInfo
