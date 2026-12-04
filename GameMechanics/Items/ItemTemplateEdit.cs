@@ -44,28 +44,28 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(DescriptionProperty, value);
     }
 
-    public static readonly PropertyInfo<string> ShortDescriptionProperty = RegisterProperty<string>(nameof(ShortDescription), "Short description");
+    public static readonly PropertyInfo<string> ShortDescriptionProperty = RegisterProperty<string>(nameof(ShortDescription), "Short Description");
     public string ShortDescription
     {
         get => GetProperty(ShortDescriptionProperty);
         set => SetProperty(ShortDescriptionProperty, value);
     }
 
-    public static readonly PropertyInfo<ItemType> ItemTypeProperty = RegisterProperty<ItemType>(nameof(ItemType), "Item type");
+    public static readonly PropertyInfo<ItemType> ItemTypeProperty = RegisterProperty<ItemType>(nameof(ItemType), "Item Type");
     public ItemType ItemType
     {
         get => GetProperty(ItemTypeProperty);
         set => SetProperty(ItemTypeProperty, value);
     }
 
-    public static readonly PropertyInfo<WeaponType> WeaponTypeProperty = RegisterProperty<WeaponType>(nameof(WeaponType), "Weapon type");
+    public static readonly PropertyInfo<WeaponType> WeaponTypeProperty = RegisterProperty<WeaponType>(nameof(WeaponType), "Weapon Type");
     public WeaponType WeaponType
     {
         get => GetProperty(WeaponTypeProperty);
         set => SetProperty(WeaponTypeProperty, value);
     }
 
-    public static readonly PropertyInfo<EquipmentSlot> EquipmentSlotProperty = RegisterProperty<EquipmentSlot>(nameof(EquipmentSlot), "Equipment slot");
+    public static readonly PropertyInfo<EquipmentSlot> EquipmentSlotProperty = RegisterProperty<EquipmentSlot>(nameof(EquipmentSlot), "Equipment Slot");
     public EquipmentSlot EquipmentSlot
     {
         get => GetProperty(EquipmentSlotProperty);
@@ -88,7 +88,7 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             new Csla.Core.MobileList<int>(value.Select(s => (int)s)));
     }
 
-    public static readonly PropertyInfo<bool> OccupiesAllSlotsProperty = RegisterProperty<bool>(nameof(OccupiesAllSlots), "Occupies all slots");
+    public static readonly PropertyInfo<bool> OccupiesAllSlotsProperty = RegisterProperty<bool>(nameof(OccupiesAllSlots), "Occupies All Slots");
     /// <summary>
     /// When true, equipping occupies ALL slots in EquipmentSlots simultaneously.
     /// When false, the player picks one slot.
@@ -127,21 +127,21 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(IsStackableProperty, value);
     }
 
-    public static readonly PropertyInfo<int> MaxStackSizeProperty = RegisterProperty<int>(nameof(MaxStackSize), "Max stack size");
+    public static readonly PropertyInfo<int> MaxStackSizeProperty = RegisterProperty<int>(nameof(MaxStackSize), "Max Stack Size");
     public int MaxStackSize
     {
         get => GetProperty(MaxStackSizeProperty);
         set => SetProperty(MaxStackSizeProperty, value);
     }
 
-    public static readonly PropertyInfo<bool> HasDurabilityProperty = RegisterProperty<bool>(nameof(HasDurability), "Has durability");
+    public static readonly PropertyInfo<bool> HasDurabilityProperty = RegisterProperty<bool>(nameof(HasDurability), "Has Durability");
     public bool HasDurability
     {
         get => GetProperty(HasDurabilityProperty);
         set => SetProperty(HasDurabilityProperty, value);
     }
 
-    public static readonly PropertyInfo<int?> MaxDurabilityProperty = RegisterProperty<int?>(nameof(MaxDurability), "Max durability");
+    public static readonly PropertyInfo<int?> MaxDurabilityProperty = RegisterProperty<int?>(nameof(MaxDurability), "Max Durability");
     public int? MaxDurability
     {
         get => GetProperty(MaxDurabilityProperty);
@@ -155,14 +155,14 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(RarityProperty, value);
     }
 
-    public static readonly PropertyInfo<bool> IsActiveProperty = RegisterProperty<bool>(nameof(IsActive), "Active (available to use)");
+    public static readonly PropertyInfo<bool> IsActiveProperty = RegisterProperty<bool>(nameof(IsActive), "Active");
     public bool IsActive
     {
         get => GetProperty(IsActiveProperty);
         set => SetProperty(IsActiveProperty, value);
     }
 
-    public static readonly PropertyInfo<bool> IsVirtualProperty = RegisterProperty<bool>(nameof(IsVirtual), "Virtual weapon");
+    public static readonly PropertyInfo<bool> IsVirtualProperty = RegisterProperty<bool>(nameof(IsVirtual), "Virtual Weapon");
     /// <summary>
     /// Whether this is a virtual weapon (innate ability like punch/kick).
     /// Virtual weapons are not shown in inventory or equipment UI,
@@ -181,49 +181,49 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(TagsProperty, value);
     }
 
-    public static readonly PropertyInfo<string?> RelatedSkillProperty = RegisterProperty<string?>(nameof(RelatedSkill), "Related skill");
+    public static readonly PropertyInfo<string?> RelatedSkillProperty = RegisterProperty<string?>(nameof(RelatedSkill), "Related Skill");
     public string? RelatedSkill
     {
         get => GetProperty(RelatedSkillProperty);
         set => SetProperty(RelatedSkillProperty, value);
     }
 
-    public static readonly PropertyInfo<int> MinSkillLevelProperty = RegisterProperty<int>(nameof(MinSkillLevel), "Min skill level");
+    public static readonly PropertyInfo<int> MinSkillLevelProperty = RegisterProperty<int>(nameof(MinSkillLevel), "Min Skill Level");
     public int MinSkillLevel
     {
         get => GetProperty(MinSkillLevelProperty);
         set => SetProperty(MinSkillLevelProperty, value);
     }
 
-    public static readonly PropertyInfo<int> DamageClassProperty = RegisterProperty<int>(nameof(DamageClass), "Damage class");
+    public static readonly PropertyInfo<int> DamageClassProperty = RegisterProperty<int>(nameof(DamageClass), "Damage Class");
     public int DamageClass
     {
         get => GetProperty(DamageClassProperty);
         set => SetProperty(DamageClassProperty, value);
     }
 
-    public static readonly PropertyInfo<string> DamageTypeProperty = RegisterProperty<string>(nameof(DamageType), "Damage type");
+    public static readonly PropertyInfo<string> DamageTypeProperty = RegisterProperty<string>(nameof(DamageType), "Damage Type");
     public string DamageType
     {
         get => GetProperty(DamageTypeProperty);
         set => SetProperty(DamageTypeProperty, value);
     }
 
-    public static readonly PropertyInfo<int> SVModifierProperty = RegisterProperty<int>(nameof(SVModifier), "SV modifier");
+    public static readonly PropertyInfo<int> SVModifierProperty = RegisterProperty<int>(nameof(SVModifier), "SV Modifier");
     public int SVModifier
     {
         get => GetProperty(SVModifierProperty);
         set => SetProperty(SVModifierProperty, value);
     }
 
-    public static readonly PropertyInfo<int> AVModifierProperty = RegisterProperty<int>(nameof(AVModifier), "AV modifier");
+    public static readonly PropertyInfo<int> AVModifierProperty = RegisterProperty<int>(nameof(AVModifier), "AV Modifier");
     public int AVModifier
     {
         get => GetProperty(AVModifierProperty);
         set => SetProperty(AVModifierProperty, value);
     }
 
-    public static readonly PropertyInfo<int> DodgeModifierProperty = RegisterProperty<int>(nameof(DodgeModifier), "Dodge modifier");
+    public static readonly PropertyInfo<int> DodgeModifierProperty = RegisterProperty<int>(nameof(DodgeModifier), "Dodge Modifier");
     public int DodgeModifier
     {
         get => GetProperty(DodgeModifierProperty);
@@ -270,28 +270,28 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(IsContainerProperty, value);
     }
 
-    public static readonly PropertyInfo<decimal?> ContainerMaxWeightProperty = RegisterProperty<decimal?>(nameof(ContainerMaxWeight), "Container max weight");
+    public static readonly PropertyInfo<decimal?> ContainerMaxWeightProperty = RegisterProperty<decimal?>(nameof(ContainerMaxWeight), "Container Max Weight");
     public decimal? ContainerMaxWeight
     {
         get => GetProperty(ContainerMaxWeightProperty);
         set => SetProperty(ContainerMaxWeightProperty, value);
     }
 
-    public static readonly PropertyInfo<decimal?> ContainerMaxVolumeProperty = RegisterProperty<decimal?>(nameof(ContainerMaxVolume), "Container max volume");
+    public static readonly PropertyInfo<decimal?> ContainerMaxVolumeProperty = RegisterProperty<decimal?>(nameof(ContainerMaxVolume), "Container Max Volume");
     public decimal? ContainerMaxVolume
     {
         get => GetProperty(ContainerMaxVolumeProperty);
         set => SetProperty(ContainerMaxVolumeProperty, value);
     }
 
-    public static readonly PropertyInfo<string?> ContainerAllowedTypesProperty = RegisterProperty<string?>(nameof(ContainerAllowedTypes), "Allowed item types");
+    public static readonly PropertyInfo<string?> ContainerAllowedTypesProperty = RegisterProperty<string?>(nameof(ContainerAllowedTypes), "Allowed Item Types");
     public string? ContainerAllowedTypes
     {
         get => GetProperty(ContainerAllowedTypesProperty);
         set => SetProperty(ContainerAllowedTypesProperty, value);
     }
 
-    public static readonly PropertyInfo<decimal> ContainerWeightReductionProperty = RegisterProperty<decimal>(nameof(ContainerWeightReduction), "Weight reduction");
+    public static readonly PropertyInfo<decimal> ContainerWeightReductionProperty = RegisterProperty<decimal>(nameof(ContainerWeightReduction), "Weight Reduction");
     public decimal ContainerWeightReduction
     {
         get => GetProperty(ContainerWeightReductionProperty);
