@@ -913,7 +913,7 @@ public class CombatService
         {
             var grant = carried.Grant;
             if (grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
-                || carried.IsFromWeapon(attackerData.WeaponItemId, attackerData.WeaponTemplateId)
+                || carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId)
                 || !AttackEffectService.ShouldTargetEffectApply(grant, context))
                 continue;
             collected.AddTargetEffect(grant, grant.Source ?? "Attacker");
@@ -944,7 +944,8 @@ public class CombatService
         foreach (var carried in interaction.AttackerData.CarriedOnHitGrants)
         {
             var grant = carried.Grant;
-            if (!grant.AppliesToAttacker || (grant.CriticalOnly && !critical))
+            if (!grant.AppliesToAttacker || (grant.CriticalOnly && !critical)
+                || (carried.OnlyWithThisWeapon && carried.SourceTemplateId != interaction.AttackerData.WeaponTemplateId))
                 continue;
             if (_attackEffects.ApplyGrant(grant, attacker, grant.Source ?? "On hit"))
                 applied.Add(grant.EffectName);

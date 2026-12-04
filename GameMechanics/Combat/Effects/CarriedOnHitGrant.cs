@@ -7,12 +7,18 @@ namespace GameMechanics.Combat.Effects;
 /// the grant (its <see cref="AttackEffectGrant.CriticalOnly"/> and
 /// <see cref="AttackEffectGrant.AppliesToAttacker"/> say when and to whom it applies), and the
 /// equipped item it comes from (null and 0 for a buff), so the weapon in hand isn't counted twice.
+/// <paramref name="OnlyWithThisWeapon"/>: an unarmed attack's (a template, not an item) effect for
+/// the attacker, which applies only when the attack is made with that template.
 /// </summary>
-public sealed record CarriedOnHitGrant(AttackEffectGrant Grant, Guid? SourceItemId, int SourceTemplateId)
+public sealed record CarriedOnHitGrant(AttackEffectGrant Grant, Guid? SourceItemId, int SourceTemplateId,
+    bool OnlyWithThisWeapon = false)
 {
-    /// <summary>Whether it comes from the weapon the attack is made with.</summary>
-    public bool IsFromWeapon(Guid weaponItemId, int weaponTemplateId) =>
-        SourceItemId.HasValue && (weaponItemId != Guid.Empty
-            ? SourceItemId.Value == weaponItemId
+    /// <summary>
+    /// Whether it comes from the weapon the attack is made with: the same item when the weapon in
+    /// hand is known (<paramref name="weaponInHandItemId"/>), else the same template.
+    /// </summary>
+    public bool IsFromWeapon(Guid? weaponInHandItemId, int weaponTemplateId) =>
+        SourceItemId.HasValue && (weaponInHandItemId is { } id && id != Guid.Empty
+            ? SourceItemId.Value == id
             : weaponTemplateId > 0 && SourceTemplateId == weaponTemplateId);
 }

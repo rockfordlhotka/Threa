@@ -135,6 +135,29 @@ public class AttackEffectService
         return carried;
     }
 
+    /// <summary>
+    /// The unarmed attacks' (Punch, Kick: templates, not items) effects for the attacker itself, each
+    /// applying only when the attack is made with that template. Their effects for the target are
+    /// read from the template at the defender's side, as a weapon's are.
+    /// </summary>
+    public static List<CarriedOnHitGrant> UnarmedAttackerGrants(IEnumerable<ItemTemplate> unarmedTemplates)
+    {
+        var carried = new List<CarriedOnHitGrant>();
+        foreach (var template in unarmedTemplates)
+        {
+            foreach (var definition in template.Effects.Where(e => e.IsActive
+                         && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
+            {
+                var grant = ConvertEffectDefinitionToGrant(definition, template.Name);
+                if (grant is not { AppliesToAttacker: true })
+                    continue;
+                grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
+                carried.Add(new CarriedOnHitGrant(grant, null, template.Id, OnlyWithThisWeapon: true));
+            }
+        }
+        return carried;
+    }
+
     #region Private Collection Methods
 
     private async Task CollectWeaponEffectsAsync(AttackEffectContext context, AttackEffectCollectionResult result)

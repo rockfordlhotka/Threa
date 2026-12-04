@@ -85,6 +85,63 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(false, true, DisplayName = "The other dagger of the same kind: applied")]
+    [DataRow(true, false, DisplayName = "The dagger in hand: from its template, not again")]
+    public async Task ApplyHitAsync_TwoWeaponsOfOneTemplate_OnlyTheOneInHandSkipped(bool fromWeaponInHand, bool applied)
+    {
+        var (service, defender) = Setup();
+        var dagger = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Dagger", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true
+        });
+        Guid inHand = Guid.NewGuid(), offHand = Guid.NewGuid();
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack,
+            WeaponTemplateId = dagger.Id,
+            MeleeWeaponItemId = inHand,
+            CarriedOnHitGrants = [new CarriedOnHitGrant(Grant("Venom"), fromWeaponInHand ? inHand : offHand, dagger.Id)]
+        };
+
+        var outcome = await service.ApplyHitAsync(defender, Hit(2, attack));
+
+        Assert.AreEqual(applied, outcome.EffectsApplied.Contains("Venom"));
+    }
+
+    [TestMethod]
+    [DataRow(77, true, DisplayName = "Attacking with that unarmed attack")]
+    [DataRow(78, false, DisplayName = "Attacking with another")]
+    public void ApplyAttackerAftermath_UnarmedAttacksOwnEffect_OnlyWithThatAttack(int weaponTemplateId, bool applied)
+    {
+        var (service, attacker) = Setup();
+
+        service.ApplyAttackerAftermath(attacker,
+            Hit(2, Melee(weaponTemplateId, new CarriedOnHitGrant(Grant("Chi", toAttacker: true), null, 77, OnlyWithThisWeapon: true))));
+
+        Assert.AreEqual(applied, attacker.Effects.Any(e => e.Name == "Chi"));
+    }
+
+    [TestMethod]
+    public async Task AttackOptions_MeleeWeapon_AttackKnowsTheItemInHand()
+    {
+        var (_, attacker) = Setup();
+        var sword = new ItemTemplate { Id = 901, Name = "Sword", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true };
+        var item = new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = sword.Id, OwnerCharacterId = attacker.Id, IsEquipped = true,
+            EquippedSlot = EquipmentSlot.MainHand, EquippedSlots = [EquipmentSlot.MainHand], Template = sword
+        };
+
+        var options = await AttackOptions.ForCharacterAsync(attacker, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>(), [item]);
+        var attack = options.BuildMelee(options.FindMeleeWeapon("Sword"));
+
+        Assert.AreEqual(item.Id, attack.MeleeWeaponItemId);
+        Assert.AreEqual(item.Id, attack.WeaponInHandItemId);
+        Assert.AreEqual(Guid.Empty, attack.WeaponItemId, "Ammo tracking's weapon id stays unset for melee");
+    }
+
+    [TestMethod]
     [DataRow(2, false, DisplayName = "Not a critical")]
     [DataRow(GameRules.CriticalSuccessValue, true, DisplayName = "Critical")]
     public async Task ApplyHitAsync_CriticalOnlyCarriedEffect_OnlyOnACritical(int sv, bool applied)

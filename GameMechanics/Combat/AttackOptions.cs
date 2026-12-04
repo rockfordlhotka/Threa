@@ -101,10 +101,12 @@ public sealed class AttackOptions
             .ToList();
         var skills = await skillDal.GetAllSkillsAsync();
 
-        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills);
+        var unarmedTemplates = new List<ItemTemplate>();
+        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills, unarmedTemplates);
         var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills);
         return new AttackOptions(character, skills, melee, ranged,
-            Effects.AttackEffectService.CarriedGrants(character, equippedItemList));
+            [.. Effects.AttackEffectService.CarriedGrants(character, equippedItemList),
+             .. Effects.AttackEffectService.UnarmedAttackerGrants(unarmedTemplates)]);
     }
 
     /// <summary>
@@ -221,7 +223,7 @@ public sealed class AttackOptions
 
     private static async Task<List<MeleeWeaponInfo>> GetMeleeWeaponsAsync(
         CharacterEdit character, List<EquippedItemInfo> equipped, IItemTemplateDal templateDal,
-        IReadOnlyList<Skill> skills)
+        IReadOnlyList<Skill> skills, List<ItemTemplate> unarmedTemplates)
     {
         var result = new List<MeleeWeaponInfo>();
 
@@ -237,13 +239,17 @@ public sealed class AttackOptions
                     ? w.Template.DamageType
                     : profile?.PrimaryDamageType.ToString() ?? "Bashing",
                 damageModifiers));
+            result[^1].ItemId = w.Item.Id;
         }
 
         // Unarmed attacks (Punch, Kick) are always available
         var templates = await templateDal.GetAllTemplatesAsync();
         var unarmed = templates.Where(t => t.IsVirtual || (t.ItemType == ItemType.Weapon && t.WeaponType == WeaponType.Unarmed));
         foreach (var vw in WeaponSelector.GetAvailableUnarmedWeapons(unarmed, equipped))
+        {
             result.Add(CreateMelee(character, skills, vw, isVirtual: true, vw.DamageType ?? "Bludgeoning", null));
+            unarmedTemplates.Add(vw);
+        }
 
         // Always offer something to attack with
         if (result.Count == 0)
