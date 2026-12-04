@@ -11,6 +11,7 @@
 @inject IItemTemplateDal templateDal
 @inject ItemManagementService itemService
 @inject EquipmentService equipmentService
+@inject GameMechanics.Messaging.IActivityLogService ActivityLog
 @inject GameMechanics.Combat.CombatService CombatService
 @inject DialogService DialogService
 @inject IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
@@ -466,6 +467,17 @@
 
     <!-- Equipment Slots / Container Panel / Skillwire Panel -->
     <div class="col-md-5">
+        @if (InCombat)
+        {
+            @* In combat, changing what's in hand, jewelry and chips is an action (equipment slots, Skillwire and container panels) *@
+            <div class="d-flex align-items-center justify-content-end small mb-2" title="In combat, drawing, stowing or swapping what's in hand, jewelry and skill chips is an action; other worn gear can't be changed">
+                Equipment actions: pay with
+                <select class="form-select form-select-sm d-inline-block w-auto ms-1" @bind="equipCostType">
+                    <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT</option>
+                    <option value="@ActionCostType.TwoAP">2 AP</option>
+                </select>
+            </div>
+        }
         @if (skillwirePanel != null)
         {
             var swTemplate = GetTemplate(skillwirePanel.ItemTemplateId);
@@ -590,19 +602,8 @@
         else
         {
             <div class="card">
-                <div class="card-header bg-success text-white d-flex align-items-center">
+                <div class="card-header bg-success text-white">
                     <strong>Equipment</strong>
-                    @if (InCombat)
-                    {
-                        @* In combat, changing what's in hand, jewelry and chips is an action *@
-                        <span class="ms-auto small" title="In combat, drawing, stowing or swapping what's in hand, jewelry and skill chips is an action; other worn gear can't be changed">
-                            Pay with
-                            <select class="form-select form-select-sm d-inline-block w-auto ms-1" @bind="equipCostType">
-                                <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT</option>
-                                <option value="@ActionCostType.TwoAP">2 AP</option>
-                            </select>
-                        </span>
-                    }
                 </div>
                 <div class="card-body equipment-slots-container">
                     @foreach (var category in slotCategories)
@@ -1223,6 +1224,13 @@
         }
 
         successMessage = outcome!.ConcentrationNote is { } note ? $"{outcome.Message}. {note}" : $"{outcome.Message}.";
+        if (outcome.WasAction && Table != null)
+        {
+            // An action at the table: the GM sees it, as an NPC's equipment change
+            ActivityLog.Publish(Table.Id, outcome.Message, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
+            if (outcome.ConcentrationNote != null)
+                ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
+        }
         await LoadItemsAsync();
         return true;
     }
@@ -1596,17 +1604,17 @@
     {
         if (selectedContainerItem == null || selectedContainer == null) return;
 
-        // A chip out of a Skillwire is pulling it (an action in combat)
-        if (GetTemplate(selectedContainer.ItemTemplateId)?.MaxChipSlots.HasValue == true)
-        {
-            if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedContainerItem.Id)))
-                CloseContainerPanel();
-            return;
-        }
-
         try
         {
             ClearMessages();
+
+            // A chip out of a Skillwire is pulling it (an action in combat)
+            if (GetTemplate(selectedContainer.ItemTemplateId)?.MaxChipSlots.HasValue == true)
+            {
+                if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedContainerItem.Id)))
+                    CloseContainerPanel();
+                return;
+            }
 
             // Move item out of container (containerItemId = null)
             var result = await itemService.MoveToContainerAsync(Character!, selectedContainerItem.Id, null);
@@ -1687,6 +1695,14 @@
             {
                 errorMessage = itemService.GetDropBlockReason(Character!, selectedItem.Id)
                     ?? "This item cannot be dropped.";
+                return;
+            }
+
+            // Dropping worn gear (armor, clothing, implants) takes it off, which can't happen in combat
+            if (InCombat && selectedItem.IsEquipped && template != null
+                && EquipmentRules.InCombat(template, EquipmentService.SlotsOf(selectedItem)) == CombatEquipChange.NotInCombat)
+            {
+                errorMessage = $"{itemName} can't be taken off during combat, so it can't be dropped.";
                 return;
             }
 

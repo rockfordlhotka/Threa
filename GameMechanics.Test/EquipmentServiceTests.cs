@@ -322,6 +322,18 @@ public class EquipmentServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task UnloadChip_ContainerGone_RefusedNotThrown()
+    {
+        var g = await SetupAsync();
+        var chip = await GiveAsync(g, g.Chip, container: Guid.NewGuid());
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => g.Service.UnloadChipAsync(g.CharacterId, chip.Id, inCombat: false));
+
+        StringAssert.Contains(ex.Message, "isn't in a Skillwire");
+    }
+
+    [TestMethod]
     public async Task Equip_ImplantInCombat_Refused_OutOfCombatAllowed()
     {
         var g = await SetupAsync();

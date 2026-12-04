@@ -270,7 +270,18 @@ public class EquipmentService
         ItemTemplate template, bool inCombat, ActionCost cost)
     {
         string name = NameOf(chip, template);
-        var skillwire = chip.ContainerItemId is { } containerId ? await _itemDal.GetItemAsync(containerId) : null;
+        CharacterItem? skillwire = null;
+        if (chip.ContainerItemId is { } containerId)
+        {
+            try
+            {
+                skillwire = await _itemDal.GetItemAsync(containerId);
+            }
+            catch (NotFoundException)
+            {
+                // Its container is gone: it isn't in a Skillwire
+            }
+        }
         if (template.ItemType != ItemType.SkillChip || skillwire?.Template?.MaxChipSlots.HasValue != true)
             throw new InvalidOperationException($"{name} isn't in a Skillwire.");
         if (CombatRefusal(character, template, [], inCombat, cost, $"pull {name}") is { } refusal)
