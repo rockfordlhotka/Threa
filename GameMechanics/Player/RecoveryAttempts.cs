@@ -39,6 +39,8 @@ public static class RecoveryAttempts
         if (player == null || IsLockedOut(player))
             return false;
         bool isCorrect = dal.SecretAnswerMatches(player, answer);
+        // An older plaintext answer is hashed here too, not by the save inside the transaction
+        var storedAnswer = dal.SecretAnswerForStorage(player.SecretAnswer);
 
         return await unitOfWork.RunAsync(async () =>
         {
@@ -65,6 +67,7 @@ public static class RecoveryAttempts
                     current.RecoveryLockoutUntil = DateTime.UtcNow + LockoutPeriod;
             }
 
+            current.SecretAnswer = storedAnswer;
             await dal.SavePlayerAsync(current);
             return isCorrect;
         });

@@ -26,10 +26,15 @@ public interface IPlayerDal
     bool SecretAnswerMatches(Player player, string answer);
 
     /// <summary>
+    /// The stored form of a secret answer (hashed; an already stored one is returned as it is), so
+    /// a caller can hash before a transaction instead of the save hashing inside it.
+    /// </summary>
+    string SecretAnswerForStorage(string? answer);
+
+    /// <summary>
     /// Resets password for username. Should only be called after successful answer validation.
     /// </summary>
     Task ResetPasswordAsync(string username, string newPassword);
-
 
     /// <summary>
     /// Counts enabled users with Administrator role.

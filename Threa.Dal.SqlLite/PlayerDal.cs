@@ -231,6 +231,8 @@ public class PlayerDal : IPlayerDal
     public bool SecretAnswerMatches(Player player, string answer) =>
         SecretAnswerHash.Matches(player.SecretAnswer, answer);
 
+    public string SecretAnswerForStorage(string? answer) => SecretAnswerHash.ForStorage(answer);
+
     public async Task ResetPasswordAsync(string username, string newPassword)
     {
         var player = await GetPlayerByEmailAsync(username)
