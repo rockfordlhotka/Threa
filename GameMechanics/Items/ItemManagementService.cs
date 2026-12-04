@@ -217,20 +217,31 @@ public class ItemManagementService
         // For now, just allow implant equipping
       }
 
-      // Whatever holds those slots comes off: not a cursed item, and its equip effects end
-      var displaced = (await _itemDal.GetEquippedItemsAsync(character.Id))
-        .Where(i => i.Id != itemId && (targetSlots.Contains(i.EquippedSlot) || i.EquippedSlots.Any(targetSlots.Contains)))
-        .ToList();
-      foreach (var other in displaced)
+      // Whatever holds those slots comes off (not a cursed item) and the item goes on, all or
+      // nothing: the slots are read inside the unit, so an equip landing meanwhile is taken off too
+      List<CharacterItem> displaced = [];
+      string? swapRefusal = null;
+      await _unitOfWork.RunAsync(async () =>
       {
-        var curse = _effectService.CanUnequipItem(character, other.Id);
-        if (!curse.IsAllowed)
-          return ItemOperationResult.Failed(
-            $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {curse.BlockReason}");
-      }
-
-      // Equip in DAL (handles unequipping existing items in those slots)
-      await _itemDal.EquipItemAsync(itemId, targetSlots);
+        displaced = (await _itemDal.GetEquippedItemsAsync(character.Id))
+          .Where(i => i.Id != itemId && (targetSlots.Contains(i.EquippedSlot) || i.EquippedSlots.Any(targetSlots.Contains)))
+          .ToList();
+        foreach (var other in displaced)
+        {
+          var curse = _effectService.CanUnequipItem(character, other.Id);
+          if (!curse.IsAllowed)
+          {
+            swapRefusal = $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {curse.BlockReason}";
+            return;
+          }
+        }
+        foreach (var other in displaced)
+          await _itemDal.UnequipItemAsync(other.Id);
+        await _itemDal.EquipItemAsync(itemId, targetSlots);
+      });
+      if (swapRefusal != null)
+        return ItemOperationResult.Failed(swapRefusal);
+      // Their equip effects end
       foreach (var other in displaced)
         _effectService.OnItemUnequipped(character, other.Id);
 
@@ -433,64 +444,89 @@ public class ItemManagementService
 
       if (await RefusalAsync(character.Id, item) is { } refusal)
         return ItemOperationResult.Failed(refusal);
-      // Checked before anything changes (the unequip below)
-      if (containerItemId.HasValue
-          && (await _itemDal.GetItemAsync(containerItemId.Value)).OwnerCharacterId != character.Id)
-        return ItemOperationResult.Failed("That container doesn't belong to this character.");
-
-      // If item is equipped, need to unequip first
-      if (item.IsEquipped && containerItemId.HasValue)
-      {
-        var unequipResult = await UnequipItemAsync(character, itemId);
-        if (!unequipResult.Success)
-          return unequipResult;
-      }
-
-      // Validate ammo compatibility if moving into an AmmoContainer
+      // The target is checked before anything changes (the unequip below): one of this
+      // character's containers that takes this item
       if (containerItemId.HasValue)
       {
         var containerItem = await _itemDal.GetItemAsync(containerItemId.Value);
+        if (containerItem.OwnerCharacterId != character.Id)
+          return ItemOperationResult.Failed("That container doesn't belong to this character.");
 
-        if (containerItem != null)
+        var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
+        if (!(containerTemplate.IsContainer || containerTemplate.ItemType is ItemType.Container or ItemType.AmmoContainer))
+          return ItemOperationResult.Failed($"{containerItem.CustomName ?? containerTemplate.Name} isn't a container.");
+        if (await IsInsideAsync(containerItem, itemId))
+          return ItemOperationResult.Failed("An item can't go inside itself or something it holds.");
+
+        // AmmoContainers (magazines, quivers, etc.) cannot receive items via drag-and-drop.
+        // They must be loaded using the Reload button which properly tracks rounds and time.
+        if (containerTemplate.ItemType == ItemType.AmmoContainer)
         {
-          var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
+          return ItemOperationResult.Failed(
+            "Ammo containers must be loaded using the Reload button. " +
+            "Select the magazine/quiver and click Reload.");
+        }
 
-          // AmmoContainers (magazines, quivers, etc.) cannot receive items via drag-and-drop.
-          // They must be loaded using the Reload button which properly tracks rounds and time.
-          if (containerTemplate.ItemType == ItemType.AmmoContainer)
-          {
+        // Validate skill chip slot rules for implant containers
+        if (containerTemplate.MaxChipSlots.HasValue)
+        {
+          // Only SkillChip items allowed in Skillwire implants
+          var itemToMove = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+          if (itemToMove.ItemType != ItemType.SkillChip)
             return ItemOperationResult.Failed(
-              "Ammo containers must be loaded using the Reload button. " +
-              "Select the magazine/quiver and click Reload.");
-          }
+              "Only skill chips can be loaded into a Skillwire implant.");
 
-          // Validate skill chip slot rules for implant containers
-          if (containerTemplate.MaxChipSlots.HasValue)
-          {
-            // Only SkillChip items allowed in Skillwire implants
-            var itemToMove = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-            if (itemToMove.ItemType != ItemType.SkillChip)
-              return ItemOperationResult.Failed(
-                "Only skill chips can be loaded into a Skillwire implant.");
-
-            // Count current chips and check against slot limit
-            var existingChips = await _itemDal.GetContainerContentsAsync(containerItemId.Value);
-            if (existingChips.Count >= containerTemplate.MaxChipSlots.Value)
-              return ItemOperationResult.Failed(
-                $"This Skillwire is full ({containerTemplate.MaxChipSlots.Value} chip slots used).");
-          }
+          // Count current chips and check against slot limit
+          var existingChips = await _itemDal.GetContainerContentsAsync(containerItemId.Value);
+          if (existingChips.Count >= containerTemplate.MaxChipSlots.Value)
+            return ItemOperationResult.Failed(
+              $"This Skillwire is full ({containerTemplate.MaxChipSlots.Value} chip slots used).");
         }
       }
 
-      await _itemDal.MoveToContainerAsync(itemId, containerItemId);
-      item.ContainerItemId = containerItemId;
+      // An equipped item comes off first (curses and its equip effects), then moves: all or nothing
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        if (item.IsEquipped && containerItemId.HasValue)
+        {
+          var unequipResult = await UnequipItemAsync(character, itemId);
+          if (!unequipResult.Success)
+            return unequipResult;
+        }
 
-      return ItemOperationResult.Succeeded(item);
+        await _itemDal.MoveToContainerAsync(itemId, containerItemId);
+        item.ContainerItemId = containerItemId;
+        if (containerItemId.HasValue)
+        {
+          item.IsEquipped = false;
+          item.EquippedSlot = EquipmentSlot.None;
+          item.EquippedSlots = [];
+        }
+        return ItemOperationResult.Succeeded(item);
+      });
     }
     catch (Exception ex)
     {
       return ItemOperationResult.Failed("Failed to move item.");
     }
+  }
+
+  /// <summary>
+  /// Whether <paramref name="container"/> is the item <paramref name="itemId"/> or anything inside
+  /// it (following the container chain up), so moving the item in would make a loop.
+  /// </summary>
+  private async Task<bool> IsInsideAsync(CharacterItem container, Guid itemId)
+  {
+    var current = container;
+    for (int depth = 0; depth < 100; depth++)
+    {
+      if (current.Id == itemId)
+        return true;
+      if (current.ContainerItemId is not { } parent)
+        return false;
+      current = await _itemDal.GetItemAsync(parent);
+    }
+    return true; // a chain this long is already a loop
   }
 
   /// <summary>
