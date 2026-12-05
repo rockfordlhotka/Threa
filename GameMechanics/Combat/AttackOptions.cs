@@ -91,6 +91,31 @@ public sealed class AttackOptions
         IEnumerable<CharacterItem>? equippedItems = null)
     {
         var equippedItemList = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id)).ToList();
+        var templates = await templateDal.GetAllTemplatesAsync();
+        var skills = await skillDal.GetAllSkillsAsync();
+        return ForCharacter(character, equippedItemList, templates, skills);
+    }
+
+    /// <summary>
+    /// Builds a character's attack options from what the caller has loaded (a page: the
+    /// character's <see cref="CharacterInventory"/> and the <see cref="ItemTemplateCatalog"/>).
+    /// </summary>
+    /// <param name="character">The attacker.</param>
+    /// <param name="equippedItems">The character's equipped items, with their templates.</param>
+    /// <param name="templates">
+    /// The active item templates: unarmed attacks (Punch, Kick) and the loaded rounds' ammunition.
+    /// </param>
+    /// <param name="skillDefinitions">
+    /// Skill definitions, for weapon skills the character hasn't learned (used at level 0);
+    /// defaults to the ones the character was fetched with (<see cref="CharacterEdit.SkillDefinitions"/>).
+    /// </param>
+    public static AttackOptions ForCharacter(
+        CharacterEdit character,
+        IEnumerable<CharacterItem> equippedItems,
+        IReadOnlyList<ItemTemplate> templates,
+        IReadOnlyList<Skill>? skillDefinitions = null)
+    {
+        var equippedItemList = equippedItems.ToList();
         // A fetched character comes with its items; one built in memory has none set: without
         // them its ability scores would miss the items' attribute and skill bonuses
         if (character.GetEquippedItems() == null)
@@ -99,12 +124,12 @@ public sealed class AttackOptions
             .Where(i => i.Template != null)
             .Select(i => new EquippedItemInfo(i, i.Template!))
             .ToList();
-        var skills = await skillDal.GetAllSkillsAsync();
+        var skills = skillDefinitions ?? character.SkillDefinitions;
 
         var unarmedTemplates = new List<ItemTemplate>();
-        var melee = await GetMeleeWeaponsAsync(character, equipped, templateDal, skills, unarmedTemplates);
+        var melee = GetMeleeWeapons(character, equipped, templates, skills, unarmedTemplates);
         var loadedAmmoGrants = new List<Effects.CarriedOnHitGrant>();
-        var ranged = await GetRangedWeaponsAsync(character, equipped, itemDal, templateDal, skills, loadedAmmoGrants);
+        var ranged = GetRangedWeapons(character, equipped, templates, skills, loadedAmmoGrants);
         return new AttackOptions(character, skills, melee, ranged,
             [.. Effects.AttackEffectService.CarriedGrants(character, equippedItemList),
              .. Effects.AttackEffectService.UnarmedAttackerGrants(unarmedTemplates),
@@ -239,8 +264,8 @@ public sealed class AttackOptions
         MultipleActionPenalty = MultipleActionPenalty
     };
 
-    private static async Task<List<MeleeWeaponInfo>> GetMeleeWeaponsAsync(
-        CharacterEdit character, List<EquippedItemInfo> equipped, IItemTemplateDal templateDal,
+    private static List<MeleeWeaponInfo> GetMeleeWeapons(
+        CharacterEdit character, List<EquippedItemInfo> equipped, IReadOnlyList<ItemTemplate> templates,
         IReadOnlyList<Skill> skills, List<ItemTemplate> unarmedTemplates)
     {
         var result = new List<MeleeWeaponInfo>();
@@ -261,7 +286,6 @@ public sealed class AttackOptions
         }
 
         // Unarmed attacks (Punch, Kick) are always available
-        var templates = await templateDal.GetAllTemplatesAsync();
         var unarmed = templates.Where(t => t.IsVirtual || (t.ItemType == ItemType.Weapon && t.WeaponType == WeaponType.Unarmed));
         foreach (var vw in WeaponSelector.GetAvailableUnarmedWeapons(unarmed, equipped))
         {
@@ -314,13 +338,13 @@ public sealed class AttackOptions
         };
     }
 
-    private static async Task<List<RangedWeaponInfo>> GetRangedWeaponsAsync(
+    private static List<RangedWeaponInfo> GetRangedWeapons(
         CharacterEdit character, List<EquippedItemInfo> equipped,
-        ICharacterItemDal itemDal, IItemTemplateDal templateDal, IReadOnlyList<Skill> skills,
+        IReadOnlyList<ItemTemplate> templates, IReadOnlyList<Skill> skills,
         List<Effects.CarriedOnHitGrant> loadedAmmoGrants)
     {
         var result = new List<RangedWeaponInfo>();
-        List<ItemTemplate>? ammoTemplates = null;
+        var ammoTemplates = templates.Where(t => t.ItemType == ItemType.Ammunition).ToList();
 
         foreach (var weaponInfo in WeaponSelector.GetRangedWeapons(equipped))
         {
@@ -340,7 +364,6 @@ public sealed class AttackOptions
             int ammoDamageModifier = 0;
             if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
             {
-                ammoTemplates ??= await templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
                 var loaded = ammoTemplates
                     .Select(t => (Template: t, Props: AmmunitionProperties.FromJson(t.CustomProperties)))
                     .FirstOrDefault(a => a.Props != null && !a.Props.IsContainer &&

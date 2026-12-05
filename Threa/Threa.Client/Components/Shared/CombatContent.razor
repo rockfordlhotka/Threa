@@ -13,7 +13,8 @@
 
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
-@inject ISkillDal SkillDal
+@inject IDataPortal<CharacterInventory> InventoryPortal
+@inject IDataPortal<ItemTemplateCatalog> TemplateCatalogPortal
 @inject GameMechanics.Items.ItemManagementService ItemService
 @inject GameMechanics.Combat.CombatService CombatService
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
@@ -572,11 +573,6 @@
     [Parameter]
     public Func<ActivityCategory, string>? GetActivityCssClass { get; set; }
 
-    [Parameter]
-    public ICharacterItemDal? CharacterItemDal { get; set; }
-
-    [Parameter]
-    public IItemTemplateDal? ItemTemplateDal { get; set; }
 
     [Parameter]
     public IActivityLogService? ActivityLog { get; set; }
@@ -642,10 +638,9 @@
     {
         if (Character == null) return;
 
-        equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
-
         // Weapons the character can attack with (shared with NPC agents)
-        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
+        attackOptions = await LoadAttackOptionsAsync();
+
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
         selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
@@ -1023,14 +1018,17 @@
     public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
     {
         if (weaponItemId == Guid.Empty) return;
+        var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
+        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
+        // Not a weapon this screen shows: nothing to refresh
+        if (weapon == null && item == null) return;
 
         // The stored count wins: the ammo may not have been recorded
-        var stored = await CharacterItemDal.GetItemAsync(weaponItemId);
-        var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
+        var inventory = Character != null ? await InventoryPortal.FetchAsync(Character.Id) : null;
+        var stored = inventory?.Find(weaponItemId);
         if (weapon != null)
             weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
 
-        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
         if (stored != null && item != null)
         {
             item.CustomProperties = stored.CustomProperties;
@@ -1038,7 +1036,7 @@
             var ammoState = WeaponAmmoState.FromJson(stored.CustomProperties);
             if (ammoState.LoadedMagazineId.HasValue)
             {
-                var magazineItem = await CharacterItemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
+                var magazineItem = inventory?.Find(ammoState.LoadedMagazineId.Value);
                 var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
                 if (magazineItem != null && cachedMag != null)
                     cachedMag.CurrentAmmo = AmmoContainerState.FromJson(magazineItem.CustomProperties).LoadedAmmo;
@@ -1240,6 +1238,18 @@
     }
 
     /// <summary>
+    /// Reads the character's items as stored now (into <c>equippedItems</c>) and the item templates,
+    /// and builds the attack options from them and the character.
+    /// </summary>
+    private async Task<AttackOptions> LoadAttackOptionsAsync()
+    {
+        var inventory = await InventoryPortal.FetchAsync(Character!.Id);
+        var catalog = await TemplateCatalogPortal.FetchAsync();
+        equippedItems = inventory.Equipped.ToList();
+        return AttackOptions.ForCharacter(Character, equippedItems, catalog.Templates);
+    }
+
+    /// <summary>
     /// The attack options from the character and equipment as they are now: AS, buffs, the on-hit
     /// effects and extra damage they carry, and the loaded rounds may have changed since the tab
     /// loaded. The melee weapon chosen stays chosen.
@@ -1248,8 +1258,8 @@
     {
         if (Character == null) return;
         var chosenMelee = selectedMeleeWeapon?.Name;
-        equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
-        attackOptions = await AttackOptions.ForCharacterAsync(Character, CharacterItemDal!, ItemTemplateDal!, SkillDal, equippedItems);
+        attackOptions = await LoadAttackOptionsAsync();
+
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
         selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();

@@ -1,6 +1,6 @@
-@inject ICharacterItemDal itemDal
+@inject IDataPortal<GameMechanics.Items.CharacterInventory> inventoryPortal
 @inject GameMechanics.Items.ItemManagementService itemService
-@inject IItemTemplateDal itemTemplateDal
+@inject IDataPortal<GameMechanics.Items.ItemTemplateCatalog> templateCatalogPortal
 
 @using GameMechanics.Combat
 @using Threa.Dal.Dto
@@ -500,17 +500,21 @@ else
     private List<ItemTemplate>? filteredTemplates;
     private readonly IEnumerable<ItemType> itemTypes = Enum.GetValues<ItemType>();
 
+    // The character whose items are loaded (0: none yet)
+    private int loadedCharacterId;
+
     protected override async Task OnInitializedAsync()
     {
         await LoadItemTemplatesAsync();
-        await LoadItemsAsync();
     }
 
     protected override async Task OnParametersSetAsync()
     {
-        // Reload items if the character changes
-        if (vm?.Model?.Id > 0)
+        // Load the items for a new (or newly saved) character, not on every render of the page;
+        // this tab's own changes reload them
+        if (vm?.Model?.Id > 0 && vm.Model.Id != loadedCharacterId)
         {
+            loadedCharacterId = vm.Model.Id;
             await LoadItemsAsync();
         }
     }
@@ -519,12 +523,12 @@ else
     {
         try
         {
-            itemTemplates = await itemTemplateDal.GetAllTemplatesAsync();
+            itemTemplates = (await templateCatalogPortal.FetchAsync()).Templates.ToList();
             ApplyFilters();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading item templates: {ex.Message}";
+            errorMessage = $"Error loading item templates: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -537,7 +541,7 @@ else
                 isLoadingItems = true;
                 errorMessage = null;
 
-                allItems = await itemDal.GetCharacterItemsAsync(vm.Model.Id);
+                allItems = (await inventoryPortal.FetchAsync(vm.Model.Id)).Items.ToList();
 
                 // Separate equipped items from inventory items
                 // Inventory items are those not equipped and not inside a container
@@ -547,7 +551,7 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading items: {ex.Message}";
+            errorMessage = $"Error loading items: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

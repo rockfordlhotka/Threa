@@ -4,7 +4,7 @@
 @using Threa.Dal.Dto
 
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
-@inject Threa.Dal.ICharacterItemDal CharacterItemDal
+@inject Csla.IDataPortal<GameMechanics.Items.CharacterInventory> InventoryPortal
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 
@@ -730,7 +730,7 @@
 
         if (Character == null) return;
 
-        var equippedItems = await CharacterItemDal.GetEquippedItemsAsync(Character.Id);
+        var equippedItems = (await InventoryPortal.FetchAsync(Character.Id)).Equipped;
 
         foreach (var item in equippedItems)
         {

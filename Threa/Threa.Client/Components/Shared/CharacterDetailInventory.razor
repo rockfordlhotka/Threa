@@ -8,8 +8,8 @@
 @using GameMechanics.Messaging
 @using Radzen
 
-@inject ICharacterItemDal itemDal
-@inject IItemTemplateDal templateDal
+@inject IDataPortal<CharacterInventory> inventoryPortal
+@inject IDataPortal<ItemTemplateCatalog> templateCatalogPortal
 @inject ItemManagementService itemManagementService
 @inject ITimeEventPublisher timeEventPublisher
 @inject IDataPortal<CharacterEdit> characterPortal
@@ -381,7 +381,7 @@
 
     private List<CharacterItem>? items;
     private HashSet<Guid> loadedMagazineIds = new();
-    private Dictionary<int, ItemTemplate>? templates;
+    private IReadOnlyDictionary<int, ItemTemplate>? templates;
     private bool isLoading = true;
     private bool isProcessing = false;
     private string? feedbackMessage;
@@ -446,27 +446,10 @@
             isLoading = true;
             StateHasChanged();
 
-            items = await itemDal.GetCharacterItemsAsync(Character.Id);
-            templates = new Dictionary<int, ItemTemplate>();
-
-            var uniqueTemplateIds = items.Select(i => i.ItemTemplateId).Distinct().ToList();
-
-            foreach (var templateId in uniqueTemplateIds)
-            {
-                if (!templates.ContainsKey(templateId))
-                {
-                    var template = await templateDal.GetTemplateAsync(templateId);
-                    templates[templateId] = template;
-                }
-            }
-
-            foreach (var item in items)
-            {
-                if (templates.TryGetValue(item.ItemTemplateId, out var template))
-                {
-                    item.Template = template;
-                }
-            }
+            // The items come with their templates
+            var inventory = await inventoryPortal.FetchAsync(Character.Id);
+            items = inventory.Items.ToList();
+            templates = inventory.Templates;
 
             // Collect magazine IDs currently loaded in weapons so they can be hidden from inventory
             loadedMagazineIds = items
@@ -474,6 +457,11 @@
                 .Where(id => id.HasValue)
                 .Select(id => id!.Value)
                 .ToHashSet();
+        }
+        catch (Exception ex)
+        {
+            // Refused (no longer allowed to read the character) or unreadable: say so, don't fail the modal
+            ShowFeedback($"Couldn't load the inventory: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
         }
         finally
         {
@@ -596,7 +584,17 @@
         if (selectedTemplate is ItemTemplateInfo template)
         {
             // Check if item is stackable to determine if we need quantity prompt
-            var fullTemplate = await templateDal.GetTemplateAsync(template.Id);
+            ItemTemplate fullTemplate;
+            try
+            {
+                fullTemplate = (await templateCatalogPortal.FetchAsync(template.Id)).Templates[0];
+            }
+            catch (Exception ex)
+            {
+                // e.g. deleted since the picker listed it
+                ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
 
             if (fullTemplate.IsStackable && fullTemplate.MaxStackSize > 1)
             {
@@ -644,7 +642,7 @@
             var character = await characterPortal.FetchAsync(CharacterId);
 
             // Fetch full template to access Effects and other detailed properties
-            var fullTemplate = await templateDal.GetTemplateAsync(templateInfo.Id);
+            var fullTemplate = (await templateCatalogPortal.FetchAsync(templateInfo.Id)).Templates[0];
 
             var newItem = new CharacterItem
             {

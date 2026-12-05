@@ -53,6 +53,7 @@ public class CharacterItemDal : ICharacterItemDal
             command.Parameters.AddWithValue("@CharacterId", characterId);
             using var reader = await command.ExecuteReaderAsync();
             var items = new List<CharacterItem>();
+            var templates = new Dictionary<int, ItemTemplate?>();
             while (reader.Read())
             {
                 string json = reader.GetString(0);
@@ -60,7 +61,7 @@ public class CharacterItemDal : ICharacterItemDal
                 if (item != null)
                 {
                     NormalizeItem(item);
-                    await PopulateTemplateAsync(item);
+                    await PopulateTemplateAsync(item, templates);
                     items.Add(item);
                 }
             }
@@ -88,6 +89,7 @@ public class CharacterItemDal : ICharacterItemDal
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var items = new List<CharacterItem>();
+            var templates = new Dictionary<int, ItemTemplate?>();
             while (reader.Read())
             {
                 string json = reader.GetString(0);
@@ -95,7 +97,7 @@ public class CharacterItemDal : ICharacterItemDal
                 if (item != null && item.ContainerItemId == containerItemId)
                 {
                     NormalizeItem(item);
-                    await PopulateTemplateAsync(item);
+                    await PopulateTemplateAsync(item, templates);
                     items.Add(item);
                 }
             }
@@ -280,8 +282,17 @@ public class CharacterItemDal : ICharacterItemDal
         return items.Where(i => i.Template != null).ToList();
     }
 
-    private async Task PopulateTemplateAsync(CharacterItem item)
+    /// <param name="loaded">
+    /// Templates already read for this result (a list of items reads each template once; the items
+    /// share it), or null for a single item.
+    /// </param>
+    private async Task PopulateTemplateAsync(CharacterItem item, Dictionary<int, ItemTemplate?>? loaded = null)
     {
+        if (loaded != null && loaded.TryGetValue(item.ItemTemplateId, out var known))
+        {
+            item.Template = known;
+            return;
+        }
         try
         {
             item.Template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
@@ -291,5 +302,7 @@ public class CharacterItemDal : ICharacterItemDal
             // Template not found, leave as null
             item.Template = null;
         }
+        if (loaded != null)
+            loaded[item.ItemTemplateId] = item.Template;
     }
 }
