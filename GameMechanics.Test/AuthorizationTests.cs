@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.GamePlay;
@@ -405,6 +406,37 @@ public class AuthorizationTests : TestBase
         var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.BobCharacter, "who?"));
 
         Assert.AreEqual("This character is no longer at the table.", ex.BusinessExceptionMessage);
+    }
+
+    [TestMethod]
+    public async Task GmNotesInfo_TheTablesGameMasterOnly()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+        await Portal<GmNotesUpdater>().ExecuteAsync(w.TableId, w.AliceCharacter, "owes the guild");
+
+        Assert.AreEqual("owes the guild", (await Portal<GmNotesInfo>().FetchAsync(w.TableId, w.AliceCharacter)).Notes);
+
+        // The player whose character it is, and a game master of another table
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<GmNotesInfo>().FetchAsync(w.TableId, w.AliceCharacter));
+        SignIn(Gm + 1, Roles.GameMaster);
+        await Denied(() => Portal<GmNotesInfo>().FetchAsync(w.TableId, w.AliceCharacter));
+    }
+
+    [TestMethod]
+    public async Task ArchivedNpcList_StaffOnly_ListsArchivedNpcs()
+    {
+        var w = await SetupAsync();
+        SignIn(Gm, Roles.GameMaster);
+        await Portal<NpcArchiver>().ExecuteAsync(w.Npc, w.TableId);
+
+        var archived = await Portal<GameMechanics.GameMaster.ArchivedNpcList>().FetchAsync();
+
+        Assert.IsTrue(archived.Any(n => n.Id == w.Npc));
+        Assert.IsFalse(archived.Any(n => n.Id == w.AliceCharacter));
+        SignIn(Alice, Roles.Player);
+        await Denied(() => Portal<GameMechanics.GameMaster.ArchivedNpcList>().FetchAsync());
     }
 
     [TestMethod]

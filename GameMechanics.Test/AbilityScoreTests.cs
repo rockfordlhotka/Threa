@@ -71,10 +71,10 @@ public class AbilityScoreTests : TestBase
     }
 
     [TestMethod]
-    public async System.Threading.Tasks.Task AttackOptions_ServerLoadedCharacter_GetsItsItemSkillBonus()
+    public async System.Threading.Tasks.Task Fetch_EquippedItem_ComesWithItsItemSkillBonusThroughASave()
     {
-        // An NPC agent's character is loaded on the server with no items set; building its attack
-        // options loads them, so its AS has the same item bonuses as on a page
+        // A fetched character comes with its equipment and the skill definitions, on a page or in a
+        // server-side service, and keeps them in the copy a save returns
         var character = NewCharacter();
         character.Name = "Agent NPC";
         character = await character.SaveAsync();
@@ -93,12 +93,31 @@ public class AbilityScoreTests : TestBase
             IsEquipped = true, EquippedSlot = EquipmentSlot.Neck, EquippedSlots = [EquipmentSlot.Neck]
         });
         var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
-        Assert.AreEqual(0, loaded.GetSkillItemBonus(skill.Name), "Nothing set on a freshly loaded character");
-
-        await GameMechanics.Combat.AttackOptions.ForCharacterAsync(loaded, itemDal, templateDal,
-            Services!.GetRequiredService<Threa.Dal.ISkillDal>());
-
         Assert.AreEqual(2, loaded.GetSkillItemBonus(skill.Name));
+        Assert.IsTrue(loaded.SkillDefinitions.Count > 0);
+
+        loaded.Name = "Agent NPC, saved";
+        var saved = await loaded.SaveAsync();
+
+        Assert.AreEqual(2, saved.GetSkillItemBonus(skill.Name));
+        Assert.AreEqual(loaded.SkillDefinitions.Count, saved.SkillDefinitions.Count);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task Resolve_FetchedCharacterUnlearnedSkill_LevelZeroFromItsDefinitions()
+    {
+        var character = NewCharacter();
+        character.Name = "Untrained";
+        character = await character.SaveAsync();
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+        var unlearned = loaded.SkillDefinitions.First(d => !string.IsNullOrWhiteSpace(d.PrimaryAttribute)
+            && SkillLookup.Find(loaded, d.Id) == null);
+
+        var resolved = SkillLookup.Resolve(loaded, unlearned.Name);
+
+        Assert.IsNotNull(resolved);
+        Assert.IsFalse(resolved.IsTrained);
+        Assert.AreEqual(SkillLookup.GetUntrainedAbilityScore(loaded, unlearned.Name, unlearned.PrimaryAttribute), resolved.AbilityScore);
     }
 
     [DataTestMethod]

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using Threa.Dal;
@@ -18,6 +20,15 @@ public class NpcTemplateList : ReadOnlyListBase<NpcTemplateList, NpcTemplateInfo
     {
         Csla.Rules.BusinessRules.AddRule(typeof(NpcTemplateList), new GameMechanics.Security.IsStaffRule(Csla.Rules.AuthorizationActions.GetObject));
     }
+
+    /// <summary>The templates' categories, distinct and sorted (for category suggestions).</summary>
+    public List<string> Categories =>
+        this.Select(t => t.Category)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c!)
+            .Distinct()
+            .OrderBy(c => c)
+            .ToList();
 
     [Fetch]
     private async Task Fetch([Inject] ICharacterDal dal, [Inject] IChildDataPortal<NpcTemplateInfo> childPortal)

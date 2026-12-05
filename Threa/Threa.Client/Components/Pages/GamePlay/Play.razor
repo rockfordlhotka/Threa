@@ -27,9 +27,6 @@
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IChildDataPortal<GameMechanics.EffectRecord> effectPortal
 @inject IJSRuntime JS
-@inject ICharacterItemDal CharacterItemDal
-@inject ISkillDal SkillDal
-@inject IItemTemplateDal ItemTemplateDal
 @inject IGameTimeFormatService TimeFormat
 @inject GameMechanics.Combat.CombatService CombatService
 
@@ -37,7 +34,6 @@
 @using Threa.Dal
 @using Threa.Dal.Dto
 
-@inject ITableDal TableDal
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterList> characterListPortal
 @inject DialogService DialogService
 @inject PlayerConnectionTracker ConnectionTracker
@@ -521,7 +517,6 @@ protected override async Task OnInitializedAsync()
 
             // Load character directly from URL parameter
             character = await characterPortal.FetchAsync(CharacterId);
-            await LoadEquippedItemsAsync();
 
             // If TableId is provided, load the table and verify character attachment
             if (TableId != Guid.Empty)
@@ -529,8 +524,7 @@ protected override async Task OnInitializedAsync()
                 try
                 {
                     // First verify the character is actually attached to this table
-                    var attachedTable = await TableDal.GetTableForCharacterAsync(CharacterId);
-                    if (attachedTable == null || attachedTable.Id != TableId)
+                    if (!character.TableIds.Contains(TableId))
                     {
                         errorMessage = "This character is not attached to this table. You must request to join the table and be approved by the Game Master before you can play.";
                         isLoading = false;
@@ -601,18 +595,6 @@ protected override async Task OnAfterRenderAsync(bool firstRender)
             // JS might not be ready yet, ignore
         }
     }
-}
-
-private async Task LoadEquippedItemsAsync()
-{
-    if (character == null) return;
-    var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-    character.SetEquippedItems(equippedItems);
-    skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
-
-    // Also load chip items (needs all items to find chips inside equipped Skillwires)
-    var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
-    character.SetChipItems(allItems);
 }
 
 private async Task LoadTableCharactersAsync()
@@ -710,7 +692,6 @@ private async Task LoadTableCharactersAsync()
                 // Reload character from database to get the updated state
                 int characterId = character.Id;
                 character = await characterPortal.FetchAsync(characterId);
-                await LoadEquippedItemsAsync();
 
                 // Also refresh table state
                 table = await tablePortal.FetchAsync(table.Id);
@@ -1067,12 +1048,11 @@ private async Task LoadTableCharactersAsync()
         }
     }
 
-    /// <summary>Replaces the page's character with the stored one, with its equipment bonuses.</summary>
+    /// <summary>Replaces the page's character with the stored one (it comes with its equipment).</summary>
     private async Task ReloadCharacterCoreAsync()
     {
         if (character == null) return;
         character = await characterPortal.FetchAsync(character.Id);
-        await LoadEquippedItemsAsync();
     }
 
     /// <summary>Saves the character (the tabs' OnCharacterChanged and Play's own changes).</summary>
@@ -1471,10 +1451,7 @@ private async Task LoadTableCharactersAsync()
 
     // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
     private DefenseOptions? GetDefenderDefenseOptions() =>
-        character == null ? null : DefenseOptions.For(character, skillDefinitions: skillDefinitions);
-
-    // Skill definitions, so untrained skills count at level 0 in the defense options
-    private List<Threa.Dal.Dto.Skill>? skillDefinitions;
+        character == null ? null : DefenseOptions.For(character);
     /// <summary>
     /// Handles the targeting initiation callback from TabCombat.
     /// </summary>

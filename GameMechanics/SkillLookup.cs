@@ -35,16 +35,17 @@ public static class SkillLookup
     }
 
     /// <summary>
-    /// The skill for an action: the character's own, or, from <paramref name="definitions"/>,
+    /// The skill for an action: the character's own, or, from <paramref name="definitions"/>
+    /// (by default the ones the character was fetched with, <see cref="CharacterEdit.SkillDefinitions"/>),
     /// the skill at level 0. Null when the character doesn't have it and it isn't defined.
     /// </summary>
-    public static ResolvedSkill? Resolve(CharacterEdit character, string? idOrName, IEnumerable<Skill>? definitions)
+    public static ResolvedSkill? Resolve(CharacterEdit character, string? idOrName, IEnumerable<Skill>? definitions = null)
     {
         var skill = Find(character, idOrName);
         if (skill != null)
             return new ResolvedSkill(skill.Id, skill.Name, skill.AbilityScore, IsTrained: true);
 
-        var definition = FindDefinition(definitions, idOrName);
+        var definition = FindDefinition(definitions ?? character.SkillDefinitions, idOrName);
         if (definition == null || string.IsNullOrWhiteSpace(definition.PrimaryAttribute))
             return null;
         return new ResolvedSkill(definition.Id, definition.Name,

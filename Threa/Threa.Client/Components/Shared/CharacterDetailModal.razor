@@ -16,11 +16,10 @@
 @inject IDataPortal<TableEdit> tablePortal
 @inject IDataPortal<TableCharacterList> characterListPortal
 @inject DialogService DialogService
-@inject ITableDal tableDal
+@inject IDataPortal<GmNotesInfo> gmNotesPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ITimeEventPublisher TimeEventPublisher
 @inject ICharacterItemDal CharacterItemDal
-@inject ISkillDal SkillDal
 @inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 @inject ITargetingInteractionManager TargetingManager
@@ -379,11 +378,8 @@
                 await SaveCharacterAsync();
             }
 
-            // Load equipped items and chip data so chip skills are visible on the character sheet
-            await LoadItemBonusesAsync();
-
-            // Load GM notes directly from DAL to ensure we get the latest saved value
-            currentGmNotes = await tableDal.GetGmNotesAsync(TableId, selectedCharacterId);
+            // The latest saved GM notes (the table's character list doesn't carry them)
+            currentGmNotes = (await gmNotesPortal.FetchAsync(TableId, selectedCharacterId)).Notes;
         }
         catch
         {
@@ -521,10 +517,8 @@
 
     // Defense options shared with NPC agents (GameMechanics.Combat.DefenseOptions)
     private DefenseOptions? GetDefenderDefenseOptions() =>
-        character == null ? null : DefenseOptions.For(character, skillDefinitions: skillDefinitions);
+        character == null ? null : DefenseOptions.For(character);
 
-    // Skill definitions, so untrained skills count at level 0 in the defense options
-    private List<Threa.Dal.Dto.Skill>? skillDefinitions;
     // ================================
     // Targeting Modal Callbacks
     // ================================
@@ -812,22 +806,10 @@
         }
     }
 
-    /// <summary>Replaces the modal's character with the stored one, with its equipment and chip bonuses.</summary>
+    /// <summary>Replaces the modal's character with the stored one (it comes with its equipment and chips).</summary>
     private async Task ReloadCharacterCoreAsync()
     {
         character = await characterPortal.FetchAsync(selectedCharacterId);
-        await LoadItemBonusesAsync();
-    }
-
-    /// <summary>Equipped items and chips, for item bonuses and chip skills (not part of the fetch).</summary>
-    private async Task LoadItemBonusesAsync()
-    {
-        if (character == null) return;
-        var equippedItems = await CharacterItemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-        character.SetEquippedItems(equippedItems);
-        skillDefinitions ??= await SkillDal.GetAllSkillsAsync();
-        var allItems = await CharacterItemDal.GetCharacterItemsAsync(character.Id);
-        character.SetChipItems(allItems);
     }
 
     /// <summary>Saves the character (CombatContent's OnCharacterChanged and the modal's own changes).</summary>

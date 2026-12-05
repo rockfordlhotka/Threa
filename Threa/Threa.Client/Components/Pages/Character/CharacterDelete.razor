@@ -82,13 +82,12 @@ else
         {
             character = await characterPortal.FetchAsync(id);
 
-            // Check if character is attached to a table (using ITableDal would be better)
-            // For now, we'll just show a generic warning
-            tableWarning = "This character will be removed from any game tables they are currently in.";
+            if (character.TableIds.Count > 0)
+                tableWarning = "This character will be removed from the game table they are playing at.";
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading character: {ex.Message}";
+            errorMessage = $"Error loading character: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -107,7 +106,7 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error deleting character: {ex.Message}";
+            errorMessage = $"Error deleting character: {Threa.Services.UserErrors.Describe(ex)}";
             isDeleting = false;
             StateHasChanged();
         }

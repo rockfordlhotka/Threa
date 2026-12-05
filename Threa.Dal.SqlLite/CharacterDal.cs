@@ -166,25 +166,6 @@ namespace Threa.Dal.Sqlite
             }
         }
 
-        public async Task<List<string>> GetNpcCategoriesAsync()
-        {
-            try
-            {
-                // Reuse existing template fetch, extract distinct categories
-                var templates = await GetNpcTemplatesAsync();
-                return templates
-                    .Where(c => !string.IsNullOrWhiteSpace(c.Category))
-                    .Select(c => c.Category!)
-                    .Distinct()
-                    .OrderBy(c => c)
-                    .ToList();
-            }
-            catch (Exception ex)
-            {
-                throw new OperationFailedException("Error getting NPC categories", ex);
-            }
-        }
-
         public async Task<List<Character>> GetArchivedNpcsAsync()
         {
             try

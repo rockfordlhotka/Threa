@@ -43,6 +43,16 @@ namespace GameMechanics
     [NonSerialized]
     private List<Items.GrantedSkillInfo>? _chipGrantedSkills;
 
+    [NonSerialized]
+    private List<Skill>? _skillDefinitions;
+
+    /// <summary>
+    /// Every skill's definition, loaded with the character, so an action can use a skill the
+    /// character hasn't learned at level 0 (<see cref="SkillLookup.Resolve"/>). Empty for a
+    /// character that hasn't been fetched.
+    /// </summary>
+    public IReadOnlyList<Skill> SkillDefinitions => _skillDefinitions ?? [];
+
     /// <summary>
     /// Result from the last concentration effect that completed or was interrupted.
     /// Used by UI/controller to handle deferred actions like magazine reload.
@@ -52,7 +62,8 @@ namespace GameMechanics
     private ConcentrationCompletionResult? _lastConcentrationResult;
 
     /// <summary>
-    /// Sets equipped items for bonus calculations. Call this after fetching character.
+    /// Sets equipped items for bonus calculations. A fetched character comes with them; call
+    /// this to replace them (a character built in memory, or items changed since the fetch).
     /// </summary>
     /// <param name="items">Character items with templates populated.</param>
     public void SetEquippedItems(IEnumerable<CharacterItem> items)
@@ -80,8 +91,8 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Sets chip-granted skills from skill chips loaded in equipped Skillwire implants.
-    /// Call this after SetEquippedItems() with ALL character items (equipped + unequipped).
+    /// Sets chip-granted skills from skill chips loaded in equipped Skillwire implants, from ALL
+    /// the character's items (equipped + unequipped). A fetched character comes with them.
     /// </summary>
     public void SetChipItems(IEnumerable<CharacterItem> allItems)
     {
@@ -618,6 +629,7 @@ namespace GameMechanics
     private const string EquippedItemsState = "threa.equippedItems";
     private const string ChipGrantedSkillsState = "threa.chipGrantedSkills";
     private const string OriginalSkillLevelsState = "threa.originalSkillLevels";
+    private const string SkillDefinitionsState = "threa.skillDefinitions";
 
     protected override void OnGetState(SerializationInfo info, StateMode mode)
     {
@@ -626,6 +638,8 @@ namespace GameMechanics
         info.AddValue(EquippedItemsState, JsonSerializer.Serialize(_equippedItems.Select(e => WithTemplate(e)).ToList()));
       if (_chipGrantedSkills != null)
         info.AddValue(ChipGrantedSkillsState, JsonSerializer.Serialize(_chipGrantedSkills));
+      if (_skillDefinitions != null)
+        info.AddValue(SkillDefinitionsState, JsonSerializer.Serialize(_skillDefinitions));
       info.AddValue(OriginalSkillLevelsState, JsonSerializer.Serialize(_originalSkillLevels));
     }
 
@@ -640,6 +654,9 @@ namespace GameMechanics
         : null;
       _chipGrantedSkills = info.Values.ContainsKey(ChipGrantedSkillsState)
         ? JsonSerializer.Deserialize<List<Items.GrantedSkillInfo>>(info.GetValue<string>(ChipGrantedSkillsState))
+        : null;
+      _skillDefinitions = info.Values.ContainsKey(SkillDefinitionsState)
+        ? JsonSerializer.Deserialize<List<Skill>>(info.GetValue<string>(SkillDefinitionsState))
         : null;
       if (info.Values.ContainsKey(OriginalSkillLevelsState))
         _originalSkillLevels = JsonSerializer.Deserialize<Dictionary<string, int>>(info.GetValue<string>(OriginalSkillLevelsState))
@@ -1267,6 +1284,7 @@ namespace GameMechanics
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
         nameof(TableIds),
+        nameof(SkillDefinitions),
         nameof(Version),
         nameof(TotalBaseValue),
         nameof(Threa.Dal.Dto.Character.ActionPointAvailable),
@@ -1304,7 +1322,8 @@ namespace GameMechanics
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
       [Inject] IDataPortal<Reference.SpeciesList> speciesPortal,
       [Inject] Threa.Dal.ISkillDal skillDal,
-      [Inject] ITableDal tableDal)
+      [Inject] ITableDal tableDal,
+      [Inject] ICharacterItemDal itemDal)
     {
       _walletPortal = walletPortal;
       var existing = await dal.GetCharacterAsync(id);
@@ -1336,6 +1355,13 @@ namespace GameMechanics
           if (skillDefMap.TryGetValue(skill.Id, out var def))
             skill.SyncConcentrationFromDefinition(def);
         }
+        _skillDefinitions = skillDefs;
+
+        // The character comes with its equipment, so every ability score (on a page or in a
+        // server-side service) includes the items' and loaded skill chips' bonuses
+        var items = await itemDal.GetCharacterItemsAsync(id);
+        SetEquippedItems(items.Where(i => i.IsEquipped));
+        SetChipItems(items);
 
         // Load wallet with legacy migration (setting-aware)
 #pragma warning disable CS0612 // Obsolete member usage for migration
