@@ -6,6 +6,7 @@ using Csla.Serialization.Mobile;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Items;
 using GameMechanics.Reference;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
@@ -36,14 +37,18 @@ namespace GameMechanics
     // Static calculator for item bonuses (stateless, thread-safe)
     private static readonly ItemBonusCalculator _itemBonusCalculator = new();
 
-    // Non-CSLA property for equipped items (loaded on demand for bonus calculations)
+    // Loaded with the character (bonus calculations, untrained skills). Carried through the save
+    // clone in OnGetState/OnSetState; not undoable: they aren't edits, and n-level undo can't copy them
     [NonSerialized]
+    [NotUndoable]
     private List<EquippedItemInfo>? _equippedItems;
 
     [NonSerialized]
+    [NotUndoable]
     private List<Items.GrantedSkillInfo>? _chipGrantedSkills;
 
     [NonSerialized]
+    [NotUndoable]
     private List<Skill>? _skillDefinitions;
 
     /// <summary>
@@ -638,7 +643,9 @@ namespace GameMechanics
         info.AddValue(EquippedItemsState, JsonSerializer.Serialize(_equippedItems.Select(e => WithTemplate(e)).ToList()));
       if (_chipGrantedSkills != null)
         info.AddValue(ChipGrantedSkillsState, JsonSerializer.Serialize(_chipGrantedSkills));
-      if (_skillDefinitions != null)
+      // Reference data that never changes with an edit: carried through the save clone, not
+      // copied into every undo snapshot (OnSetState keeps the current list when it's absent)
+      if (_skillDefinitions != null && mode != StateMode.Undo)
         info.AddValue(SkillDefinitionsState, JsonSerializer.Serialize(_skillDefinitions));
       info.AddValue(OriginalSkillLevelsState, JsonSerializer.Serialize(_originalSkillLevels));
     }
@@ -655,9 +662,8 @@ namespace GameMechanics
       _chipGrantedSkills = info.Values.ContainsKey(ChipGrantedSkillsState)
         ? JsonSerializer.Deserialize<List<Items.GrantedSkillInfo>>(info.GetValue<string>(ChipGrantedSkillsState))
         : null;
-      _skillDefinitions = info.Values.ContainsKey(SkillDefinitionsState)
-        ? JsonSerializer.Deserialize<List<Skill>>(info.GetValue<string>(SkillDefinitionsState))
-        : null;
+      if (info.Values.ContainsKey(SkillDefinitionsState))
+        _skillDefinitions = JsonSerializer.Deserialize<List<Skill>>(info.GetValue<string>(SkillDefinitionsState));
       if (info.Values.ContainsKey(OriginalSkillLevelsState))
         _originalSkillLevels = JsonSerializer.Deserialize<Dictionary<string, int>>(info.GetValue<string>(OriginalSkillLevelsState))
           ?? new Dictionary<string, int>();
@@ -821,8 +827,10 @@ namespace GameMechanics
     /// Used to determine which skill levels can be decreased during character creation.
     /// Key is skill name, value is the original level.
     /// Note: CSLA business objects are not thread-safe by design. This field should only be
-    /// accessed from a single thread.
+    /// accessed from a single thread. Carried (also into undo snapshots) by OnGetState/OnSetState;
+    /// n-level undo can't copy the field itself.
     /// </summary>
+    [NotUndoable]
     private Dictionary<string, int> _originalSkillLevels = new Dictionary<string, int>();
 
     /// <summary>
@@ -1323,7 +1331,8 @@ namespace GameMechanics
       [Inject] IDataPortal<Reference.SpeciesList> speciesPortal,
       [Inject] Threa.Dal.ISkillDal skillDal,
       [Inject] ITableDal tableDal,
-      [Inject] ICharacterItemDal itemDal)
+      [Inject] ICharacterItemDal itemDal,
+      [Inject(AllowNull = true)] ILogger<CharacterEdit>? logger)
     {
       _walletPortal = walletPortal;
       var existing = await dal.GetCharacterAsync(id);
@@ -1358,10 +1367,19 @@ namespace GameMechanics
         _skillDefinitions = skillDefs;
 
         // The character comes with its equipment, so every ability score (on a page or in a
-        // server-side service) includes the items' and loaded skill chips' bonuses
-        var items = await itemDal.GetCharacterItemsAsync(id);
-        SetEquippedItems(items.Where(i => i.IsEquipped));
-        SetChipItems(items);
+        // server-side service) includes the items' and loaded skill chips' bonuses. Items that
+        // can't be read don't stop the character loading (round processing, the GM's tools): it
+        // loads without them, as it did before the fetch read items
+        try
+        {
+          var items = await itemDal.GetCharacterItemsAsync(id);
+          SetEquippedItems(items.Where(i => i.IsEquipped));
+          SetChipItems(items);
+        }
+        catch (OperationFailedException ex)
+        {
+          logger?.LogWarning(ex, "Character {CharacterId} loaded without its items: they couldn't be read", id);
+        }
 
         // Load wallet with legacy migration (setting-aware)
 #pragma warning disable CS0612 // Obsolete member usage for migration

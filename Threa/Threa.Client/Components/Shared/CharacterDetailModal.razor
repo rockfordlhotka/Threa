@@ -377,20 +377,25 @@
                 character.Setting = tableTheme;
                 await SaveCharacterAsync();
             }
-
-            // The latest saved GM notes (the table's character list doesn't carry them)
-            currentGmNotes = (await gmNotesPortal.FetchAsync(TableId, selectedCharacterId)).Notes;
         }
         catch
         {
             character = null;
+        }
+
+        // The latest saved GM notes (the table's character list doesn't carry them). Only the table's
+        // own GM (or an administrator) may read them; another GM viewing this table sees none
+        try
+        {
+            currentGmNotes = character == null ? null : (await gmNotesPortal.FetchAsync(TableId, selectedCharacterId)).Notes;
+        }
+        catch
+        {
             currentGmNotes = null;
         }
-        finally
-        {
-            isLoading = false;
-            StateHasChanged();
-        }
+
+        isLoading = false;
+        StateHasChanged();
     }
 
     private void Close()

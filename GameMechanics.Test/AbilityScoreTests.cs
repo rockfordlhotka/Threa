@@ -104,6 +104,50 @@ public class AbilityScoreTests : TestBase
     }
 
     [TestMethod]
+    public async System.Threading.Tasks.Task Fetch_CancelEdit_KeepsSkillDefinitions()
+    {
+        // Undo snapshots leave the definitions out; cancelling an edit must not lose them
+        var character = NewCharacter();
+        character.Name = "Undo";
+        character = await character.SaveAsync();
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+        var count = loaded.SkillDefinitions.Count;
+
+        loaded.BeginEdit();
+        loaded.Name = "Changed";
+        loaded.CancelEdit();
+
+        Assert.AreEqual("Undo", loaded.Name);
+        Assert.AreEqual(count, loaded.SkillDefinitions.Count);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task Fetch_UnreadableItemRow_LoadsWithoutItems()
+    {
+        var character = NewCharacter();
+        character.Name = "Bad item";
+        character = await character.SaveAsync();
+        var itemDal = Services!.GetRequiredService<Threa.Dal.ICharacterItemDal>();
+        var template = await Services!.GetRequiredService<Threa.Dal.IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Charm", ItemType = ItemType.Miscellaneous, IsActive = true, EquipmentSlots = [EquipmentSlot.Neck]
+        });
+        await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = character.Id,
+            IsEquipped = true, EquippedSlot = EquipmentSlot.Neck, EquippedSlots = [EquipmentSlot.Neck]
+        });
+        using (var connection = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().Open())
+        using (var command = connection.CreateCommand($"UPDATE CharacterItems SET Json = '{{not json' WHERE OwnerCharacterId = {character.Id}"))
+            await command.ExecuteNonQueryAsync();
+
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+
+        Assert.AreEqual("Bad item", loaded.Name);
+        Assert.IsNull(loaded.GetEquippedItems());
+    }
+
+    [TestMethod]
     public async System.Threading.Tasks.Task Resolve_FetchedCharacterUnlearnedSkill_LevelZeroFromItsDefinitions()
     {
         var character = NewCharacter();
