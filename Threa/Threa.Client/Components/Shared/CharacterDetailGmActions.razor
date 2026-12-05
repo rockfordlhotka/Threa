@@ -7,12 +7,12 @@
 @using Threa.Dal.Dto
 @using Radzen
 
-@inject IDataPortal<CharacterEdit> characterPortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject DialogService DialogService
 @inject IGameTimeFormatService TimeFormat
 @inject IDataPortal<GameMechanics.GamePlay.PassedOutSetter> passedOutPortal
 @inject IDataPortal<GameMechanics.GamePlay.CharacterReviver> reviverPortal
+@inject IDataPortal<GameMechanics.GamePlay.PoolAdjuster> poolAdjusterPortal
 @inject IActivityLogService ActivityLog
 
 <div class="row g-3">
@@ -570,31 +570,25 @@
         woundDamageExcess = 0;
     }
 
-    private async Task ExecuteApply()
+    // Returns whether the change was made
+    private async Task<bool> ExecuteApply()
     {
-        if (Character == null || string.IsNullOrEmpty(pendingPool)) return;
+        if (Character == null || string.IsNullOrEmpty(pendingPool)) return false;
         isProcessing = true;
 
         try
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
-
-            if (healthMode == HealthMode.Damage)
+            var pool = pendingPool == "FAT" ? GameMechanics.GamePlay.HealthPool.Fatigue : GameMechanics.GamePlay.HealthPool.Vitality;
+            bool damage = healthMode == HealthMode.Damage;
+            int amount = healthAmount;
+            // On the stored character, through the modal (which reloads its copy)
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => poolAdjusterPortal.ExecuteAsync(TableId, CharacterId, pool, damage, amount));
+            if (error != null)
             {
-                if (pendingPool == "FAT")
-                    character.Fatigue.PendingDamage += healthAmount;
-                else
-                    character.Vitality.PendingDamage += healthAmount;
+                ShowFeedback($"Error saving: {Threa.Services.UserErrors.Describe(error)}", "alert-danger", "bi-exclamation-triangle");
+                return false;
             }
-            else
-            {
-                if (pendingPool == "FAT")
-                    character.Fatigue.PendingHealing += healthAmount;
-                else
-                    character.Vitality.PendingHealing += healthAmount;
-            }
-
-            await characterPortal.UpdateAsync(character);
 
             var updateType = healthMode == HealthMode.Damage
                 ? CharacterUpdateType.Damage
@@ -611,11 +605,14 @@
             });
 
             ShowFeedback($"Saved: {healthAmount} {pendingPool} {action} applied", "alert-success", "bi-check-circle");
-            await OnCharacterUpdated.InvokeAsync();
+            if (Owner == null)
+                await OnCharacterUpdated.InvokeAsync();
+            return true;
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error saving: {ex.Message}", "alert-danger", "bi-exclamation-triangle");
+            ShowFeedback($"Error saving: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-triangle");
+            return false;
         }
         finally
         {
@@ -629,18 +626,17 @@
     {
         showOverflowWarning = false;
 
-        // First apply the damage
-        await ExecuteApply();
+        // First apply the damage (no wound for damage that wasn't dealt)
+        if (!await ExecuteApply())
+        {
+            woundDamageExcess = 0;
+            return;
+        }
 
         // Then open wound form modal
         var result = await DialogService.OpenAsync<WoundFormModal>(
             "Add Wound (VIT Exceeded)",
-            new Dictionary<string, object>
-            {
-                { "Character", Character! },
-                { "CharacterId", CharacterId },
-                { "TableId", TableId }
-            },
+            DialogParameters(),
             new DialogOptions { Width = "500px", CloseDialogOnOverlayClick = true });
 
         if (result == true)
@@ -651,16 +647,26 @@
         woundDamageExcess = 0;
     }
 
+    // The character's dialogs (wounds, effects) change it through this tab's owner, so the modal's
+    // copy reloads
+    private Dictionary<string, object> DialogParameters()
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            { "Character", Character! },
+            { "CharacterId", CharacterId },
+            { "TableId", TableId }
+        };
+        if (Owner != null)
+            parameters["Owner"] = Owner;
+        return parameters;
+    }
+
     private async Task OpenEffectManagement()
     {
         var result = await DialogService.OpenAsync<EffectManagementModal>(
             "Manage Effects",
-            new Dictionary<string, object>
-            {
-                { "Character", Character! },
-                { "CharacterId", CharacterId },
-                { "TableId", TableId }
-            },
+            DialogParameters(),
             new DialogOptions
             {
                 Width = "800px",
@@ -754,12 +760,7 @@
     {
         var result = await DialogService.OpenAsync<WoundManagementModal>(
             "Manage Wounds",
-            new Dictionary<string, object>
-            {
-                { "Character", Character! },
-                { "CharacterId", CharacterId },
-                { "TableId", TableId }
-            },
+            DialogParameters(),
             new DialogOptions
             {
                 Width = "700px",

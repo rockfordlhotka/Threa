@@ -6,11 +6,9 @@
 @using Threa.Dal.Dto
 @using Radzen
 
-@inject IDataPortal<CharacterEdit> characterPortal
-@inject IChildDataPortal<EffectRecord> effectPortal
+@inject IDataPortal<GameMechanics.GamePlay.WoundSetter> woundSetterPortal
 @inject DialogService DialogService
 @inject ITimeEventPublisher TimeEventPublisher
-@inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
 
 <div class="p-3">
     <EditForm Model="@this" OnValidSubmit="SaveWound">
@@ -164,6 +162,8 @@
     [Parameter] public int CharacterId { get; set; }
     [Parameter] public Guid TableId { get; set; }
     [Parameter] public EffectRecord? ExistingWound { get; set; }
+    /// <summary>The page that owns the character (the GM's modal): the change goes through it, so its copy reloads.</summary>
+    [Parameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
 
     private string selectedSeverity = "";
     private string selectedLocation = "";
@@ -335,57 +335,18 @@
 
         try
         {
-            // Re-fetch character for fresh state
-            var character = await characterPortal.FetchAsync(CharacterId);
-
-            // Sync character's game time to the table's current time if behind.
-            // This prevents wounds from being created with a stale base time that
-            // would cause them to expire prematurely on the next time advancement.
-            if (TableId != Guid.Empty)
-            {
-                try
-                {
-                    var tableCurrentTime = (await tablePortal.FetchAsync(TableId)).CurrentTimeSeconds;
-                    if (tableCurrentTime > character.CurrentGameTimeSeconds)
-                        character.CurrentGameTimeSeconds = tableCurrentTime;
-                }
-                catch { /* ignore if table can't be loaded — use character's own time */ }
-            }
-
+            // On the stored character, through the GM's modal (which reloads its copy); the wound's
+            // healing time runs from the table's time
             var healingSeconds = GetHealingTimeSeconds();
-
-            if (ExistingWound != null)
+            Guid? woundId = ExistingWound?.Id;
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => woundSetterPortal.ExecuteAsync(TableId, CharacterId, woundId, selectedLocation, selectedSeverity,
+                    description, asPenalty, fatDamage, vitDamage, healingSeconds));
+            if (error != null)
             {
-                // Edit: Find and update existing wound
-                var wound = character.Effects.FirstOrDefault(e => e.Id == ExistingWound.Id);
-                if (wound != null)
-                {
-                    var state = WoundState.Deserialize(wound.BehaviorState);
-                    state.Severity = selectedSeverity;
-                    state.Description = description;
-                    state.CustomASPenalty = asPenalty;
-                    state.FatDamagePerTick = fatDamage;
-                    state.VitDamagePerTick = vitDamage;
-                    state.ExpiryTimeSeconds = healingSeconds.HasValue
-                        ? character.CurrentGameTimeSeconds + healingSeconds.Value
-                        : null;
-                    wound.BehaviorState = state.Serialize();
-                    wound.Location = selectedLocation;
-                    wound.Name = $"Wound: {selectedLocation}";
-                    wound.Description = description;
-                }
+                errorMessage = $"Error saving wound: {Threa.Services.UserErrors.Describe(error)}";
+                return;
             }
-            else
-            {
-                // Add: Create new wound using WoundBehavior.CreateCustomWound
-                WoundBehavior.CreateCustomWound(
-                    character, effectPortal,
-                    selectedLocation, selectedSeverity, description,
-                    asPenalty, fatDamage, vitDamage,
-                    healingSeconds);
-            }
-
-            await characterPortal.UpdateAsync(character);
 
             // Publish update
             await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
@@ -401,7 +362,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error saving wound: {ex.Message}";
+            errorMessage = $"Error saving wound: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
