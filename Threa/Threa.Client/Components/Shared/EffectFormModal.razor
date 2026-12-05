@@ -7,8 +7,7 @@
 @using Threa.Dal.Dto
 @using Radzen
 
-@inject IDataPortal<CharacterEdit> characterPortal
-@inject IChildDataPortal<EffectRecord> effectPortal
+@inject IDataPortal<GameMechanics.GamePlay.EffectSetter> effectSetterPortal
 @inject DialogService DialogService
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IDataPortal<GameMechanics.EffectTemplateCreator> TemplateCreatorPortal
@@ -268,12 +267,16 @@
     [Parameter] public int CharacterId { get; set; }
     [Parameter] public Guid TableId { get; set; }
     [Parameter] public EffectRecord? ExistingEffect { get; set; }
+    /// <summary>The page that owns the character (the GM's modal): the change goes through it, so its copy reloads.</summary>
+    [Parameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
 
     // Form fields
     private string effectName = "";
     private EffectType selectedEffectType = EffectType.Buff;
     private string description = "";
     private string durationType = "Rounds";
+    // The duration the form showed for an existing effect: only a different one restarts its timing
+    private long? loadedDurationSeconds;
     private int durationValue = 5;
     private int asModifier = 0;
     private Dictionary<string, int> attributeModifiers = new();
@@ -340,6 +343,7 @@
             {
                 durationType = "Permanent";
             }
+            loadedDurationSeconds = GetDurationSeconds();
 
             // Modifiers from state
             asModifier = state.ASModifier ?? 0;
@@ -468,60 +472,23 @@
 
         try
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
+            // On the stored character, through the GM's modal (which reloads its copy); the duration
+            // runs from the table's time
             var state = BuildEffectState();
             var durationSeconds = GetDurationSeconds();
-
-            if (ExistingEffect != null)
+            Guid? effectId = ExistingEffect?.Id;
+            var effectType = selectedEffectType;
+            var name = effectName;
+            string? text = description;
+            bool changeDuration = ExistingEffect == null || durationSeconds != loadedDurationSeconds;
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => effectSetterPortal.ExecuteAsync(TableId, CharacterId, effectId, effectType, name, text,
+                    state.Serialize(), durationSeconds, changeDuration));
+            if (error != null)
             {
-                // Edit: Find and update existing effect
-                var effect = character.Effects.FirstOrDefault(e => e.Id == ExistingEffect.Id);
-                if (effect != null)
-                {
-                    effect.Name = effectName;
-                    effect.Description = description;
-                    effect.BehaviorState = state.Serialize();
-
-                    // Update duration
-                    if (durationSeconds.HasValue)
-                    {
-                        effect.CreatedAtEpochSeconds = character.CurrentGameTimeSeconds;
-                        effect.ExpiresAtEpochSeconds = character.CurrentGameTimeSeconds + durationSeconds.Value;
-                    }
-                    else
-                    {
-                        effect.ExpiresAtEpochSeconds = null;
-                    }
-                }
+                errorMessage = $"Error saving effect: {Threa.Services.UserErrors.Describe(error)}";
+                return;
             }
-            else
-            {
-                // Add: Create new effect with epoch-based expiration
-                var currentTime = character.CurrentGameTimeSeconds;
-                var effect = await effectPortal.CreateChildAsync(
-                    selectedEffectType,
-                    effectName,
-                    (string?)null, // location
-                    durationSeconds.HasValue ? (int?)(durationSeconds.Value / 3) : null, // rounds for legacy
-                    state.Serialize()
-                );
-
-                // Set epoch-based expiration
-                if (currentTime > 0)
-                {
-                    effect.CreatedAtEpochSeconds = currentTime;
-                    if (durationSeconds.HasValue)
-                    {
-                        effect.ExpiresAtEpochSeconds = currentTime + durationSeconds.Value;
-                    }
-                }
-
-                effect.Description = description;
-                effect.Source = "GM";
-                character.Effects.AddEffect(effect);
-            }
-
-            await characterPortal.UpdateAsync(character);
 
             // Publish update
             await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage

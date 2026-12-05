@@ -17,6 +17,7 @@
 @inject IDataPortal<TableCharacterList> characterListPortal
 @inject DialogService DialogService
 @inject IDataPortal<GmNotesInfo> gmNotesPortal
+@inject IDataPortal<NpcVisibilitySetter> visibilityPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IActivityLogService ActivityLog
@@ -415,14 +416,21 @@
     {
         if (character == null || !character.IsNpc) return;
 
-        var wasVisible = character.VisibleToPlayers;
-        character.VisibleToPlayers = !character.VisibleToPlayers;
-
-        // The owner save publishes the update; on failure it shows the error, and the flag is reverted
-        if (await SaveCharacterAsync(character, character.VisibleToPlayers ? "Revealed to players" : "Hidden from players") == null && character != null)
-            character.VisibleToPlayers = wasVisible;
-
-        StateHasChanged();
+        bool visible = !character.VisibleToPlayers;
+        int id = character.Id;
+        // On the stored NPC, then reloaded (a failure shows as the save error)
+        if (await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(
+            () => visibilityPortal.ExecuteAsync(TableId, id, visible)))
+        {
+            await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = id,
+                UpdateType = CharacterUpdateType.General,
+                CampaignId = TableId.ToString(),
+                Description = visible ? "Revealed to players" : "Hidden from players",
+                SourceId = _sourceId
+            });
+        }
     }
 
     private async Task LoadTableCharactersAsync()

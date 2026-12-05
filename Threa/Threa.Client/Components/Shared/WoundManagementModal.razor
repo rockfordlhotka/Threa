@@ -8,6 +8,7 @@
 
 @inject IDataPortal<CharacterEdit> characterPortal
 @inject DialogService DialogService
+@inject IDataPortal<GameMechanics.GamePlay.EffectRemover> effectRemoverPortal
 @inject ITimeEventPublisher TimeEventPublisher
 
 <div class="p-3">
@@ -141,6 +142,23 @@
     [Parameter] public CharacterEdit? Character { get; set; }
     [Parameter] public int CharacterId { get; set; }
     [Parameter] public Guid TableId { get; set; }
+    /// <summary>The page that owns the character (the GM's modal): changes go through it, so its copy reloads.</summary>
+    [Parameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private Dictionary<string, object> FormParameters(EffectRecord? existing)
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            { "Character", Character! },
+            { "CharacterId", CharacterId },
+            { "TableId", TableId }
+        };
+        if (existing != null)
+            parameters["ExistingWound"] = existing;
+        if (Owner != null)
+            parameters["Owner"] = Owner;
+        return parameters;
+    }
 
     private bool isProcessing;
     private bool showRemoveConfirm;
@@ -188,12 +206,7 @@
     {
         var result = await DialogService.OpenAsync<WoundFormModal>(
             "Add Wound",
-            new Dictionary<string, object>
-            {
-                { "Character", Character! },
-                { "CharacterId", CharacterId },
-                { "TableId", TableId }
-            },
+            FormParameters(null),
             new DialogOptions { Width = "500px", CloseDialogOnOverlayClick = true });
 
         if (result is true)
@@ -207,13 +220,7 @@
     {
         var result = await DialogService.OpenAsync<WoundFormModal>(
             "Edit Wound",
-            new Dictionary<string, object>
-            {
-                { "Character", Character! },
-                { "CharacterId", CharacterId },
-                { "TableId", TableId },
-                { "ExistingWound", wound }
-            },
+            FormParameters(wound),
             new DialogOptions { Width = "500px", CloseDialogOnOverlayClick = true });
 
         if (result is true)
@@ -243,14 +250,22 @@
 
         try
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
-            var toRemove = character.Effects.FirstOrDefault(e => e.Id == woundToRemove.Id);
-            if (toRemove != null)
+            var toRemove = woundToRemove;
+            var state = WoundState.Deserialize(toRemove.BehaviorState);
+            GameMechanics.GamePlay.EffectRemover? removal = null;
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                async () => removal = await effectRemoverPortal.ExecuteAsync(TableId, CharacterId, toRemove.Id));
+            if (error != null)
             {
-                var state = WoundState.Deserialize(toRemove.BehaviorState);
-                character.Effects.Remove(toRemove);
-                await characterPortal.UpdateAsync(character);
-
+                ShowFeedback($"Error removing wound: {Threa.Services.UserErrors.Describe(error)}", "alert-danger", "bi-exclamation-triangle");
+            }
+            else if (removal?.Removed != true)
+            {
+                // Gone already (healed, or removed elsewhere)
+                await RefreshCharacter();
+            }
+            else
+            {
                 await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
                 {
                     CharacterId = CharacterId,
@@ -266,7 +281,7 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error removing wound: {ex.Message}", "alert-danger", "bi-exclamation-triangle");
+            ShowFeedback($"Error removing wound: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-triangle");
         }
         finally
         {

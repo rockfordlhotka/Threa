@@ -13,6 +13,7 @@
 @inject ItemManagementService itemManagementService
 @inject ITimeEventPublisher timeEventPublisher
 @inject IDataPortal<CharacterEdit> characterPortal
+@inject IDataPortal<GameMechanics.GamePlay.WalletSetter> walletSetterPortal
 @inject DialogService DialogService
 
 <style>
@@ -391,6 +392,9 @@
     // Currency editing state
     private bool isEditingCurrency = false;
     private Dictionary<string, int> editCurrency = new();
+    // The amounts when editing started: only the ones the GM changed are saved, so a purchase
+    // made meanwhile isn't undone
+    private readonly Dictionary<string, int> currencyAtEditStart = new();
 
     // Quantity editing state (for existing items in inventory)
     private Guid? editingQuantityItemId = null;
@@ -1053,11 +1057,13 @@
     private void StartEditCurrency()
     {
         editCurrency.Clear();
+        currencyAtEditStart.Clear();
         if (Character?.Wallet != null)
         {
             foreach (var entry in Character.Wallet)
             {
                 editCurrency[entry.CurrencyCode] = entry.Amount;
+                currencyAtEditStart[entry.CurrencyCode] = entry.Amount;
             }
         }
         isEditingCurrency = true;
@@ -1075,15 +1081,18 @@
 
         try
         {
-            var character = await characterPortal.FetchAsync(CharacterId);
-
-            foreach (var entry in character.Wallet)
+            // On the stored character, through the GM's modal (which reloads its copy)
+            var codes = editCurrency.Keys
+                .Where(c => !currencyAtEditStart.TryGetValue(c, out var before) || before != editCurrency[c])
+                .ToArray();
+            var amounts = codes.Select(c => editCurrency[c]).ToArray();
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => walletSetterPortal.ExecuteAsync(TableId, CharacterId, codes, amounts));
+            if (error != null)
             {
-                if (editCurrency.TryGetValue(entry.CurrencyCode, out var amount))
-                    entry.Amount = Math.Max(0, amount);
+                ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(error)}", "alert-danger", "bi-exclamation-circle");
+                return;
             }
-
-            character = await character.SaveAsync();
 
             await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
             {
@@ -1097,8 +1106,9 @@
             isEditingCurrency = false;
             ShowFeedback("Currency updated", "alert-success", "bi-check-circle");
 
-            // Update local Character reference
-            Character = character;
+            // Without an owner to reload it, show the stored amounts
+            if (Owner == null)
+                Character = await characterPortal.FetchAsync(CharacterId);
         }
         catch (Exception ex)
         {

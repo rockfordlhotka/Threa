@@ -7,12 +7,16 @@ namespace Threa.Services;
 public static class UserErrors
 {
     public const string Generic = "Something went wrong. Please try again.";
+    public const string NotAllowed = "You aren't allowed to do that.";
 
     public static string? Describe(Exception? ex) => ex switch
     {
         null => null,
         // Written for users: names the record that changed elsewhere
         Threa.Dal.ConcurrencyException ce => ce.Message,
+        // An authorization rule refused it (e.g. a GM acting at another GM's table)
+        Csla.Security.SecurityException => NotAllowed,
+        ChangeNotMadeException cnm => cnm.Message,
         // A save refused because the object breaks its rules: the broken rules are the message
         Csla.Rules.ValidationException ve => string.IsNullOrWhiteSpace(ve.Message) ? Generic : ve.Message,
         Csla.DataPortalException dpe when IsInfrastructure(dpe.BusinessException)
