@@ -5,10 +5,10 @@
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
 
 @using Microsoft.AspNetCore.Authorization
-@using Threa.Dal
 @using Threa.Dal.Dto
+@using GameMechanics.GameMaster
 
-@inject ICharacterDal CharacterDal
+@inject IDataPortal<ArchivedNpcList> ArchivedNpcPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> CharacterPortal
 @inject IDataPortal<GameMechanics.GamePlay.NpcRestorer> RestorerPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableList> TableListPortal
@@ -188,7 +188,7 @@
 }
 
 @code {
-    private List<Character>? archivedNpcs;
+    private ArchivedNpcList? archivedNpcs;
     private List<GameMechanics.GamePlay.TableInfo>? availableTables;
     private bool isLoading = true;
     private bool isProcessing;
@@ -197,12 +197,12 @@
 
     // Restore modal state
     private bool showRestoreModal;
-    private Character? restoreNpc;
+    private ArchivedNpcInfo? restoreNpc;
     private Guid selectedTableId;
 
     // Delete modal state
     private bool showDeleteModal;
-    private Character? deleteNpc;
+    private ArchivedNpcInfo? deleteNpc;
 
     protected override async Task OnInitializedAsync()
     {
@@ -214,7 +214,7 @@
         isLoading = true;
         try
         {
-            archivedNpcs = await CharacterDal.GetArchivedNpcsAsync();
+            archivedNpcs = await ArchivedNpcPortal.FetchAsync();
         }
         catch (Exception ex)
         {
@@ -226,7 +226,7 @@
         }
     }
 
-    private async Task ShowRestoreModal(Character npc)
+    private async Task ShowRestoreModal(ArchivedNpcInfo npc)
     {
         restoreNpc = npc;
         selectedTableId = Guid.Empty;
@@ -289,7 +289,7 @@
         }
     }
 
-    private void ConfirmDelete(Character npc)
+    private void ConfirmDelete(ArchivedNpcInfo npc)
     {
         deleteNpc = npc;
         showDeleteModal = true;

@@ -102,7 +102,8 @@ public sealed class DefenseOptions
     /// </param>
     /// <param name="skillDefinitions">
     /// Skill definitions, so a skill the character hasn't learned (the parry weapon's,
-    /// Shield) is used at level 0 (AS = attribute - 5). Without them it counts as AS 0.
+    /// Shield) is used at level 0 (AS = attribute - 5); defaults to the ones the character was
+    /// fetched with (<see cref="CharacterEdit.SkillDefinitions"/>).
     /// </param>
     public static DefenseOptions For(
         CharacterEdit character,
@@ -145,7 +146,7 @@ public sealed class DefenseOptions
     public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal, ISkillDal skillDal)
     {
         var equipped = await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
-        // As in AttackOptions: a server-loaded character needs its items for item bonuses in its AS
+        // As in AttackOptions: a character built in memory needs its items for item bonuses in its AS
         if (character.GetEquippedItems() == null)
             character.SetEquippedItems(equipped);
         var skills = await skillDal.GetAllSkillsAsync();

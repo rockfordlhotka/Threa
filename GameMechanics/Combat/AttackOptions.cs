@@ -91,8 +91,8 @@ public sealed class AttackOptions
         IEnumerable<CharacterItem>? equippedItems = null)
     {
         var equippedItemList = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id)).ToList();
-        // A character loaded on the server (an NPC agent's) has no items set yet: without them its
-        // ability scores would miss the items' attribute and skill bonuses a page includes
+        // A fetched character comes with its items; one built in memory has none set: without
+        // them its ability scores would miss the items' attribute and skill bonuses
         if (character.GetEquippedItems() == null)
             character.SetEquippedItems(equippedItemList);
         var equipped = equippedItemList

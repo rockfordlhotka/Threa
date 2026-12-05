@@ -627,11 +627,10 @@ namespace GameMechanics.Test
     }
 
     [TestMethod]
-    public async Task GetNpcCategoriesAsync_ReturnsDistinctCategories()
+    public async Task NpcTemplateListCategories_ReturnsDistinctCategories()
     {
       var provider = InitServices();
       var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
-      var characterDal = provider.GetRequiredService<ICharacterDal>();
 
       // Create templates with categories
       var template1 = dp.Create(42);
@@ -667,7 +666,7 @@ namespace GameMechanics.Test
       template4 = await template4.SaveAsync();
 
       // Query categories
-      var categories = await characterDal.GetNpcCategoriesAsync();
+      var categories = (await provider.GetRequiredService<IDataPortal<NpcTemplateList>>().FetchAsync()).Categories;
 
       // Verify results
       Assert.IsTrue(categories.Contains("Beasts"), "Should include Beasts category");

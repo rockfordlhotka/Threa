@@ -10,7 +10,7 @@
 @inject IChildDataPortal<EffectRecord> effectPortal
 @inject DialogService DialogService
 @inject ITimeEventPublisher TimeEventPublisher
-@inject ITableDal tableDal
+@inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
 
 <div class="p-3">
     <EditForm Model="@this" OnValidSubmit="SaveWound">
@@ -345,8 +345,7 @@
             {
                 try
                 {
-                    var gameTable = await tableDal.GetTableAsync(TableId);
-                    var tableCurrentTime = gameTable.StartTimeSeconds + (gameTable.CurrentRound * 3L);
+                    var tableCurrentTime = (await tablePortal.FetchAsync(TableId)).CurrentTimeSeconds;
                     if (tableCurrentTime > character.CurrentGameTimeSeconds)
                         character.CurrentGameTimeSeconds = tableCurrentTime;
                 }

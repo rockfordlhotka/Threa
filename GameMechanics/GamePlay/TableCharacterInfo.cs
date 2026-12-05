@@ -169,16 +169,6 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         private set => LoadProperty(EffectSummaryProperty, value);
     }
 
-    public static readonly PropertyInfo<string?> GmNotesProperty = RegisterProperty<string?>(nameof(GmNotes));
-    /// <summary>
-    /// GM-only notes for this character at this table. Not visible to players.
-    /// </summary>
-    public string? GmNotes
-    {
-        get => GetProperty(GmNotesProperty);
-        private set => LoadProperty(GmNotesProperty, value);
-    }
-
     // Concentration status
     public static readonly PropertyInfo<bool> IsConcentratingProperty = RegisterProperty<bool>(nameof(IsConcentrating));
     /// <summary>
@@ -347,9 +337,7 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
             SourceTemplateName = character.SourceTemplateName;
             VisibleToPlayers = character.VisibleToPlayers;
         }
-
-        // Load GM notes from table character record
-        GmNotes = tableChar.GmNotes;
+        // GM notes aren't loaded here: players fetch this list too. The GM reads them with GmNotesInfo
     }
 }
 

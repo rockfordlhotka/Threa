@@ -18,7 +18,7 @@
 @inject NavigationManager NavigationManager
 @inject DialogService DialogService
 @inject Threa.Services.NpcAutoNamingService NamingService
-@inject Threa.Dal.ICharacterDal CharacterDal
+@inject IDataPortal<GameMechanics.GameMaster.ArchivedNpcList> archivedNpcPortal
 @inject IDataPortal<CharacterEdit> CharacterPortal
 
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
@@ -279,7 +279,7 @@ else
         // Load archived count for badge
         try
         {
-            var archived = await CharacterDal.GetArchivedNpcsAsync();
+            var archived = await archivedNpcPortal.FetchAsync();
             archivedCount = archived.Count;
         }
         catch
