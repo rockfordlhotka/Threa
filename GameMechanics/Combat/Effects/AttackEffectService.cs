@@ -176,12 +176,20 @@ public class AttackEffectService
     }
 
     /// <summary>
-    /// The attack effects (When Fired / On Critical) of the round loaded in a ranged weapon, carried
-    /// with a shot from that weapon: for the target and the shooter, and their bonus damage.
+    /// The on-hit effects of the round loaded in a ranged weapon, carried with a shot from that
+    /// weapon: the round's own (its ammunition settings: the structured on-hit effect, else its
+    /// special effect) and its item effects (When Fired / On Critical), for the target and the
+    /// shooter, and their bonus damage. The one path for ammo effects.
     /// </summary>
     public static List<CarriedOnHitGrant> LoadedAmmoGrants(ItemTemplate ammo, Guid weaponItemId, int weaponTemplateId)
     {
         var carried = new List<CarriedOnHitGrant>();
+        if (AmmunitionProperties.FromJson(ammo.CustomProperties)?.GetOnHitEffect() is { } ownEffect)
+        {
+            if (string.IsNullOrEmpty(ownEffect.Source))
+                ownEffect.Source = ammo.Name;
+            carried.Add(new CarriedOnHitGrant(ownEffect, weaponItemId, weaponTemplateId, FromLoadedAmmo: true));
+        }
         foreach (var definition in ammo.Effects.Where(e => e.IsActive
                      && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
         {
@@ -197,8 +205,7 @@ public class AttackEffectService
     /// <summary>
     /// An attack's bonus damage per type (Rocky 2026-12-04): what its carried grants add (buffs,
     /// equipped items other than weapons, the weapon the attack is made with, the unarmed attack
-    /// it's made with), plus the loaded
-    /// special ammo's (Shock, Hollow-point, Explosive). Critical-only bonuses count on a
+    /// it's made with, the loaded round's: <see cref="LoadedAmmoGrants"/>). Critical-only bonuses count on a
     /// <paramref name="critical"/> hit. Each is an SV modifier for its damage type, resolved
     /// against armor separately, when its <see cref="BonusDamageCondition"/> holds
     /// (MultiDamageRequest.BonusDamage); summed per type and condition. Not the ammo's damage
@@ -224,10 +231,6 @@ public class AttackEffectService
                 continue;
             Add(carried.Grant);
         }
-        if (attack.ActionType == Messaging.TargetingActionType.RangedAttack
-            && !string.IsNullOrEmpty(attack.AmmoSpecialEffect)
-            && ParseLegacySpecialEffect(attack.AmmoSpecialEffect, "Ammo") is { } ammo)
-            Add(ammo);
         return bonus.Select(b => new BonusDamagePart(b.Key.Item1, b.Value, b.Key.Item2)).ToList();
     }
 
@@ -274,7 +277,7 @@ public class AttackEffectService
 
         var ammoName = context.AmmunitionTemplate?.Name ?? context.AmmoProperties.AmmoType ?? "Ammo";
 
-        // Check for structured OnHitEffect
+        // The structured on-hit effect, else the special effect (AmmunitionProperties.ParseSpecialEffect)
         var onHitEffect = context.AmmoProperties.GetOnHitEffect();
         if (onHitEffect != null)
         {
@@ -282,16 +285,6 @@ public class AttackEffectService
                 result.AddAttackerEffect(onHitEffect, ammoName);
             else if (ShouldTargetEffectApply(onHitEffect, context))
                 result.AddTargetEffect(onHitEffect, ammoName);
-        }
-
-        // Legacy: Parse SpecialEffect string for backwards compatibility
-        else if (!string.IsNullOrEmpty(context.AmmoProperties.SpecialEffect))
-        {
-            var legacyEffect = ParseLegacySpecialEffect(context.AmmoProperties.SpecialEffect, ammoName);
-            if (legacyEffect != null && ShouldTargetEffectApply(legacyEffect, context))
-            {
-                result.AddTargetEffect(legacyEffect, ammoName);
-            }
         }
 
         // Add damage modifier as bonus damage if present
@@ -496,68 +489,6 @@ public class AttackEffectService
             IconName = effectDef.IconName,
             ArmorRule = effectDef.ArmorRule,
             EffectDamageClass = effectDef.EffectDamageClass
-        };
-    }
-
-    private static AttackEffectGrant? ParseLegacySpecialEffect(string specialEffect, string sourceName)
-    {
-        return specialEffect.ToUpperInvariant() switch
-        {
-            "INCENDIARY" => AttackEffectGrant.CreateDotEffect(
-                "Burning",
-                damagePerRound: 2,
-                DamageType.Energy,
-                durationRounds: 3,
-                sourceName),
-
-            "CRYO" or "FREEZING" => AttackEffectGrant.CreateDebuff(
-                "Chilled",
-                "Movement and actions slowed",
-                JsonSerializer.Serialize(new { MovementPenalty = -2, APPenalty = -1 }),
-                durationRounds: 2,
-                sourceName),
-
-            "SHOCK" or "ELECTRIC" => new AttackEffectGrant
-            {
-                EffectName = "Shocked",
-                Description = "Electrical damage and potential stun",
-                EffectType = EffectType.Debuff,
-                BonusDamage = 1,
-                BonusDamageType = DamageType.Energy,
-                DurationRounds = 1,
-                Source = sourceName
-            },
-
-            "HOLLOW-POINT" or "HOLLOWPOINT" => new AttackEffectGrant
-            {
-                EffectName = "Expanded Wound",
-                Description = "Increased damage to unarmored targets",
-                BonusDamage = 2,
-                BonusDamageType = DamageType.Projectile,
-                BonusDamageCondition = BonusDamageCondition.NoArmor,
-                Source = sourceName
-            },
-
-            "ARMOR-PIERCING" or "AP" => new AttackEffectGrant
-            {
-                EffectName = "Penetrating",
-                Description = "Ignores some armor",
-                Source = sourceName
-                // Armor piercing is handled by penetration modifier, not damage
-            },
-
-            "TRACER" => null, // Tracer is visual only, no combat effect
-
-            "EXPLOSIVE" or "HE" => new AttackEffectGrant
-            {
-                EffectName = "Explosive",
-                Description = "Area damage",
-                BonusDamage = 3,
-                BonusDamageType = DamageType.Bashing,
-                Source = sourceName
-            },
-
-            _ => null
         };
     }
 

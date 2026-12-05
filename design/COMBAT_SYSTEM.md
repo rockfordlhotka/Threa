@@ -440,7 +440,7 @@ See [Ranged Weapons (Sci-Fi)](RANGED_WEAPONS_SCIFI.md) for modern/futuristic wea
 ### Ammunition
 
 - Ammunition is consumed on each shot
-- Different ammunition types may provide bonuses or special effects
+- Different ammunition types may provide bonuses or special effects. A round's on-hit effects (its ammunition settings: a special effect such as Hollow-Point or Incendiary, or a structured on-hit effect; and its "When fired" item effects) go with a shot from the gun it's loaded in, not the magazine's
 - Retrieving ammunition from a container has its own cooldown (typically 1 round)
 - Pre-staged ammunition (arrows in hand, loaded magazine) bypasses retrieval cooldown
 

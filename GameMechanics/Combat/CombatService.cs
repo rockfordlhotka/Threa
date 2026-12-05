@@ -851,60 +851,27 @@ public class CombatService
     private async Task<List<string>> ApplyOnHitEffectsAsync(
         TargetingAttackerData attackerData, OnHit hit, CharacterEdit target)
     {
-        bool armorPenetrated = hit.ArmorPenetrated;
-        AttackEffectContext context;
+        // The weapon template's effects (a loaded round's come carried: LoadedAmmoGrants)
+        var weaponTemplate = attackerData.WeaponTemplateId > 0
+            ? await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
+            : null;
 
-        if (!string.IsNullOrEmpty(attackerData.AmmoSpecialEffect))
+        var context = new AttackEffectContext
         {
-            // Ranged attack with special ammo: a ranged context so ammo effects are collected
-            var weaponTemplate = attackerData.WeaponTemplateId > 0
-                ? await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
-                : null;
+            Attacker = null,
+            Target = target,
+            WeaponTemplate = weaponTemplate,
+            AttackSV = hit.SuccessValue,
+            HitLocation = hit.Location,
+            IsCriticalHit = AttackEffectContext.IsCritical(hit.CriticalMargin),
+            BaseDamageType = attackerData.DamageType,
+            ArmorWasPenetrated = hit.ArmorPenetrated,
+            ArmorDamageClass = null,
+            ShieldDamageClass = null,
+            TargetDamageClass = 0
+        };
 
-            context = new RangedAttackEffectContext
-            {
-                Attacker = null,
-                Target = target,
-                WeaponTemplate = weaponTemplate,
-                AmmoProperties = new AmmunitionProperties
-                {
-                    SpecialEffect = attackerData.AmmoSpecialEffect,
-                    DamageModifier = attackerData.AmmoDamageModifier
-                },
-                AttackSV = hit.SuccessValue,
-                HitLocation = hit.Location,
-                IsCriticalHit = AttackEffectContext.IsCritical(hit.CriticalMargin),
-                BaseDamageType = attackerData.DamageType,
-                ArmorWasPenetrated = armorPenetrated,
-                ArmorDamageClass = null,
-                ShieldDamageClass = null,
-                TargetDamageClass = 0
-            };
-        }
-        else
-        {
-            // Melee, or ranged without special ammo: the weapon template's effects (if any)
-            var weaponTemplate = attackerData.WeaponTemplateId > 0
-                ? await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
-                : null;
-
-            context = new AttackEffectContext
-            {
-                Attacker = null,
-                Target = target,
-                WeaponTemplate = weaponTemplate,
-                AttackSV = hit.SuccessValue,
-                HitLocation = hit.Location,
-                IsCriticalHit = AttackEffectContext.IsCritical(hit.CriticalMargin),
-                BaseDamageType = attackerData.DamageType,
-                ArmorWasPenetrated = armorPenetrated,
-                ArmorDamageClass = null,
-                ShieldDamageClass = null,
-                TargetDamageClass = 0
-            };
-        }
-
-        // Weapon and ammo effects (the attacker isn't loaded here: its own effects come carried)
+        // The weapon's effects (the attacker isn't loaded here: its own effects come carried)
         var collected = await _attackEffects.CollectAttackEffectsAsync(context);
 
         // The attacker's buffs' and equipped items' effects for the target, carried in the attack

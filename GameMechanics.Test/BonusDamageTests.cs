@@ -285,17 +285,60 @@ public class BonusDamageTests
     [TestMethod]
     public void BonusDamageFor_SpecialAmmo_CountsItsBonusButNotTheAmmoModifier()
     {
+        // The round loaded in the gun, with a special effect and a damage modifier (already in the ranged SV)
+        Guid gun = Guid.NewGuid();
+        var round = new ItemTemplate
+        {
+            Name = "9mm hollow-point", ItemType = ItemType.Ammunition,
+            CustomProperties = """{"ammoType":"9mm","specialEffect":"Hollow-Point","damageModifier":3}"""
+        };
         var attack = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack,
-            AmmoSpecialEffect = "Hollow-Point",
-            AmmoDamageModifier = 3 // already in the ranged SV
+            WeaponTemplateId = 5, WeaponItemId = gun,
+            AmmoDamageModifier = 3,
+            CarriedOnHitGrants = AttackEffectService.LoadedAmmoGrants(round, gun, 5)
         };
 
         var bonus = AttackEffectService.BonusDamageFor(attack, critical: false);
 
         Assert.AreEqual(new BonusDamagePart(DamageType.Projectile, 2, BonusDamageCondition.NoArmor), bonus.Single(),
             "Hollow-point: increased damage to unarmored targets");
+    }
+
+    [TestMethod]
+    public void LoadedAmmoGrants_RoundsStructuredOnHitEffect_CarriedWithItsBonus()
+    {
+        // The ammunition settings' structured on-hit effect (it takes precedence over the special effect)
+        var round = new ItemTemplate
+        {
+            Name = "Venom dart", ItemType = ItemType.Ammunition,
+            CustomProperties = """{"ammoType":"dart","specialEffect":"Shock","onHitEffect":{"effectName":"Venom","bonusDamage":2,"bonusDamageType":4,"durationRounds":3}}"""
+        };
+
+        var carried = AttackEffectService.LoadedAmmoGrants(round, Guid.NewGuid(), 5).Single();
+
+        Assert.AreEqual("Venom", carried.Grant.EffectName);
+        Assert.AreEqual("Venom dart", carried.Grant.Source);
+        Assert.IsTrue(carried.FromLoadedAmmo);
+    }
+
+    [TestMethod]
+    [DataRow("Hollow-Point", "Expanded Wound")]
+    [DataRow("shock", "Shocked")]
+    [DataRow("Armor-Piercing", null, DisplayName = "Armor-piercing: the penetration modifier, no effect")]
+    [DataRow("Tracer", null)]
+    [DataRow("", null)]
+    public void ParseSpecialEffect_Names_TheOneReading(string name, string? effect)
+    {
+        Assert.AreEqual(effect, AmmunitionProperties.ParseSpecialEffect(name, "Ammo")?.EffectName);
+    }
+
+    [TestMethod]
+    public void KnownSpecialEffects_EveryNameParses()
+    {
+        foreach (var (name, _) in AmmunitionProperties.KnownSpecialEffects)
+            Assert.IsTrue(name is "Armor-Piercing" or "Tracer" || AmmunitionProperties.ParseSpecialEffect(name, "Ammo") != null, name);
     }
 
     [TestMethod]

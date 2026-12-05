@@ -94,11 +94,7 @@ public class RangedWeaponInfo
     /// </summary>
     public int AmmoDamageModifier { get; set; }
 
-    /// <summary>
-    /// Special effect string from the loaded ammo (e.g., "Incendiary", "Cryo", "AP").
-    /// Null if the loaded ammo has no special effect.
-    /// </summary>
-    public string? LoadedAmmoSpecialEffect { get; set; }
+
 
     /// <summary>
     /// Whether the weapon can be dodged (thrown, arrows).
