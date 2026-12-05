@@ -1361,7 +1361,9 @@ namespace GameMechanics
         var skillDefMap = skillDefs.ToDictionary(s => s.Id);
         foreach (var skill in Skills)
         {
-          if (skillDefMap.TryGetValue(skill.Id, out var def))
+          // By id, else by name (a skill stored under an id its definition no longer has)
+          if (skillDefMap.TryGetValue(skill.Id, out var def)
+              || (def = skillDefs.FirstOrDefault(s => string.Equals(s.Name, skill.Name, StringComparison.OrdinalIgnoreCase))) != null)
             skill.SyncConcentrationFromDefinition(def);
         }
         _skillDefinitions = skillDefs;

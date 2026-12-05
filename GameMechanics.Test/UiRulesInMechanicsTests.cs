@@ -54,10 +54,11 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public async Task Raise_SpendsTheCostAndRecordsIt()
+    public async Task Raise_InPlayAtTheUntrainedCost_SpendsTheCostAndRecordsIt()
     {
         var character = NewCharacter(xp: 100);
         var swords = await AddSkillAsync(character, "Swords");
+        character.Activate();
         var cost = SkillAdvancement.NextLevelCost(swords, trained: false)!.Value;
 
         var refusal = SkillAdvancement.Raise(character, swords, trained: false);
@@ -66,6 +67,17 @@ public class UiRulesInMechanicsTests : TestBase
         Assert.AreEqual(1, swords.Level);
         Assert.AreEqual(cost, swords.XPSpent);
         Assert.AreEqual(100 - cost, character.XPBanked);
+    }
+
+    [TestMethod]
+    public async Task Raise_UntrainedDuringCreation_Refused()
+    {
+        var character = NewCharacter(xp: 100);
+        var swords = await AddSkillAsync(character, "Swords");
+
+        StringAssert.Contains(SkillAdvancement.Raise(character, swords, trained: false), "trained cost");
+        Assert.AreEqual(0, swords.Level);
+        Assert.AreEqual(100, character.XPBanked);
     }
 
     [TestMethod]
@@ -137,6 +149,7 @@ public class UiRulesInMechanicsTests : TestBase
     {
         var character = NewCharacter(xp: 1000);
         var swords = await AddSkillAsync(character, "Swords");
+        character.Activate();
         Assert.IsNull(SkillAdvancement.Raise(character, swords, trained: false));
         Assert.IsNull(SkillAdvancement.Raise(character, swords));
 
@@ -164,6 +177,23 @@ public class UiRulesInMechanicsTests : TestBase
         var swords = await AddSkillAsync(character, "Swords");
         var trained = swords.TrainedDifficulty;
         character = await character.SaveAsync();
+
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+
+        Assert.AreEqual(trained, loaded.Skills.First(s => s.Name == "Swords").TrainedDifficulty);
+    }
+
+    [TestMethod]
+    public async Task SkillDifficulty_StoredUnderAnOldId_FoundByName()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+        var trained = swords.TrainedDifficulty;
+        character = await character.SaveAsync();
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var stored = await dal.GetCharacterAsync(character.Id);
+        stored.Skills.First(s => s.Name == "Swords").Id = "retired-swords-id";
+        await dal.SaveCharacterAsync(stored);
 
         var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
 
@@ -205,12 +235,41 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public void AttributeBase_ActiveCharacter_CantChange()
+    public void AttributeBase_NpcTemplate_CanGoBeyondTheCreationRange()
+    {
+        var character = NewCharacter();
+        character.IsNpc = true;
+        character.IsTemplate = true;
+        var str = character.AttributeList.First(a => a.Name == "STR");
+
+        str.BaseValue = 18;
+
+        Assert.IsTrue(str.IsValid, str.BrokenRulesCollection.ToString());
+    }
+
+    [TestMethod]
+    public void AttributeBase_ActiveCharacterAndAGameMaster_CanChange()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+        character.Activate();
+        SignIn(1, Player.Roles.GameMaster);
+
+        Assert.IsTrue(str.IsBaseValueEditable);
+        str.BaseValue = 17;
+
+        Assert.AreEqual(17, str.BaseValue);
+        Assert.IsTrue(str.IsValid, "The creation range is the player's, not the GM's");
+    }
+
+    [TestMethod]
+    public void AttributeBase_ActiveCharacterAndItsPlayer_CantChange()
     {
         var character = NewCharacter();
         var str = character.AttributeList.First(a => a.Name == "STR");
         var before = str.BaseValue;
         character.Activate();
+        SignIn(42, Player.Roles.Player);
 
         Assert.IsFalse(str.IsBaseValueEditable);
         Assert.ThrowsExactly<Csla.Security.SecurityException>(() => str.BaseValue = before + 1);
@@ -251,7 +310,7 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public void CarryingCapacity_FollowsStrength()
+    public void CarryingCapacity_Character_IsEncumbranceMaxWeightForStr()
     {
         var character = NewCharacter();
         var str = character.GetEffectiveAttribute("STR");
@@ -260,7 +319,7 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public void Load_AndCapacityWarning()
+    public void Load_TwoRocksInABag_ReportsWeightAndWarnsWhenOver()
     {
         var bag = Template(1, weight: 1m, volume: 1m, container: true, maxWeight: 10m, maxVolume: 5m);
         var rock = Template(2, weight: 4m, volume: 2m);
@@ -277,7 +336,7 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public void TypeWarning_OnlyForOtherTypes()
+    public void TypeWarning_ItemOfAnotherType_Warns()
     {
         var quiver = Template(1, weight: 1m, container: true, allowed: "Ammunition");
 

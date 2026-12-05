@@ -69,10 +69,16 @@ namespace GameMechanics
     private CharacterEdit? Character => (Parent as AttributeEditList)?.Parent as CharacterEdit;
 
     /// <summary>
-    /// Whether the base value can still be changed: only during creation. Once the character is
-    /// activated (<see cref="CharacterEdit.Activate"/>) its attributes are fixed.
+    /// Whether the character is still being created (not yet activated, <see cref="CharacterEdit.Activate"/>).
     /// </summary>
-    public bool IsBaseValueEditable => Character?.IsPlayable != true;
+    private bool InCreation => Character?.IsPlayable != true;
+
+    /// <summary>
+    /// Whether the caller can change the base value: during creation, or a game master or
+    /// administrator at any time (the GM's character sheet). Once a character is activated its
+    /// player can't change its attributes.
+    /// </summary>
+    public bool IsBaseValueEditable => InCreation || Security.ThreaPrincipal.IsStaff(ApplicationContext?.User);
 
     public override bool CanWriteProperty(Csla.Core.IPropertyInfo property)
     {
@@ -90,8 +96,9 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// During creation a base value stays within what the dice can roll
-    /// (<see cref="GameRules.MinAttributeBase"/>-<see cref="GameRules.MaxAttributeBase"/>).
+    /// While a player character is being created a base value stays within what the dice can roll
+    /// (<see cref="GameRules.MinAttributeBase"/>-<see cref="GameRules.MaxAttributeBase"/>). NPCs and
+    /// templates are the GM's and can go beyond it (a monster's STR 18).
     /// </summary>
     private class CreationRange : Csla.Rules.BusinessRule
     {
@@ -103,7 +110,7 @@ namespace GameMechanics
       protected override void Execute(Csla.Rules.IRuleContext context)
       {
         var target = (AttributeEdit)context.Target;
-        if (!target.IsBaseValueEditable)
+        if (!target.InCreation || target.Character?.IsNpc == true)
           return;
         if (target.BaseValue < GameRules.MinAttributeBase || target.BaseValue > GameRules.MaxAttributeBase)
           context.AddErrorResult(

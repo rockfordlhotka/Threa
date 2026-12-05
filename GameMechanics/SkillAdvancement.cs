@@ -49,6 +49,9 @@ namespace GameMechanics
       var cost = NextLevelCost(skill, trained);
       if (cost is null)
         return "Skill is already at maximum level.";
+      // Creation charges the trained cost only, which is what lowering a level refunds
+      if (!trained && !character.IsPlayable)
+        return "During character creation skills are bought at the trained cost.";
       if (character.XPBanked < cost)
         return $"Not enough XP. Need {cost} XP but only have {character.XPBanked} XP.";
       return null;

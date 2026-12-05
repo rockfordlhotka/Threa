@@ -1,4 +1,4 @@
-﻿@inject GameMechanics.IDiceRoller Dice
+@inject GameMechanics.IDiceRoller Dice
 @if (vm == null || vm.Model == null)
 {
     <p>Loading...</p>
@@ -41,13 +41,13 @@ else
             <tr>
                 <td>@GetAttributeDisplayName(item.Name)</td>
                 <td>
-                    @if (item.IsBaseValueEditable)
+                    @if (!vm.Model.IsPlayable)
                     {
                         <input type="number"
                                @bind="item.BaseValue"
                                @bind:event="oninput"
-                               min="@GameMechanics.GameRules.MinAttributeBase"
-                               max="@GameMechanics.GameRules.MaxAttributeBase"
+                               min="@(vm.Model.IsNpc ? null : (int?)GameMechanics.GameRules.MinAttributeBase)"
+                               max="@(vm.Model.IsNpc ? null : (int?)GameMechanics.GameRules.MaxAttributeBase)"
                                style="width: 60px;" />
                         @foreach (var rule in item.BrokenRulesCollection)
                         {

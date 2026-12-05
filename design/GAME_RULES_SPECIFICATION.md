@@ -769,7 +769,10 @@ Shields follow the same property structure as armor with these distinctions:
   - Quivers: only arrows and bolts
   - Spell component pouches: only spell components
   - General bags/backpacks: any item type
-- Containers can be nested (bags within bags, with cumulative restrictions)
+- Containers nest one level: an empty bag can go inside another, but nothing goes into a bag that is
+  itself inside another, and a bag holding anything can't go into another (empty it first)
+- Going over a container's weight or volume limit, or putting an item in a container meant for other
+  item types, is a warning, not a refusal
 - Container weight = container's own weight + weight of all contained items
 - **Magical containers** can reduce effective weight/volume via reduction multipliers
   - Example: Bag of Holding with 0.1 weight reduction makes items weigh only 10% of normal
