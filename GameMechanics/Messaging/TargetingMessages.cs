@@ -239,11 +239,7 @@ public class TargetingAttackerData
     /// </summary>
     public int AttackerCharacterId { get; init; }
 
-    /// <summary>
-    /// Special effect string from the loaded ammo (e.g., "Incendiary", "Cryo").
-    /// Null if no ammo or no special effect. Used to apply ammo on-hit effects to the target.
-    /// </summary>
-    public string? AmmoSpecialEffect { get; init; }
+
 
     /// <summary>
     /// On-hit effects the attacker brings from its buffs and equipped items
@@ -373,7 +369,7 @@ public class TargetingAttackerData
             IsDodgeable = IsDodgeable,
             CurrentLoadedAmmo = CurrentLoadedAmmo,
             AmmoDamageModifier = AmmoDamageModifier,
-            AmmoSpecialEffect = AmmoSpecialEffect,
+
             AttackerCharacterId = AttackerCharacterId,
             AvailableWeapons = AvailableWeapons,
             CarriedOnHitGrants = CarriedOnHitGrants,

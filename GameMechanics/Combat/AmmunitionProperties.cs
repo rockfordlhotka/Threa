@@ -96,29 +96,50 @@ public class AmmunitionProperties
     }
 
     /// <summary>
-    /// Parses the SpecialEffect string into a structured AttackEffectGrant.
-    /// Used for backwards compatibility with ammo that only has SpecialEffect defined.
+    /// The special effect's on-hit effect (the GM's Special Effect choice), or null.
     /// </summary>
-    public AttackEffectGrant? GetParsedSpecialEffect()
+    public AttackEffectGrant? GetParsedSpecialEffect() => ParseSpecialEffect(SpecialEffect, AmmoType ?? "Ammo");
+
+    /// <summary>
+    /// The special effects a GM can pick for ammunition, with what each does, for the item editor.
+    /// Anything else goes in an item effect ("When fired") on the round.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Does)> KnownSpecialEffects { get; } =
+    [
+        ("Incendiary", "Burning: 2 Energy a round for 3 rounds"),
+        ("Cryo", "Chilled: movement -2, AP -1 for 2 rounds"),
+        ("Shock", "+1 Energy damage (always) and Shocked for 1 round"),
+        ("Hollow-Point", "+2 Projectile damage (only against no armor)"),
+        ("Explosive", "+3 Bashing damage (always)"),
+        ("Armor-Piercing", "No effect of its own: set the penetration modifier"),
+        ("Tracer", "No combat effect")
+    ];
+
+    /// <summary>
+    /// The one reading of an ammunition special effect name ("Hollow-Point", "Shock"...) as an
+    /// on-hit effect; <paramref name="source"/> names where it came from. Null for none, an unknown
+    /// name, or one without a combat effect (tracer, armor-piercing: that's the penetration modifier).
+    /// </summary>
+    public static AttackEffectGrant? ParseSpecialEffect(string? specialEffect, string source)
     {
-        if (string.IsNullOrEmpty(SpecialEffect))
+        if (string.IsNullOrWhiteSpace(specialEffect))
             return null;
 
-        return SpecialEffect.ToUpperInvariant() switch
+        return specialEffect.Trim().ToUpperInvariant() switch
         {
             "INCENDIARY" => AttackEffectGrant.CreateDotEffect(
                 "Burning",
                 damagePerRound: 2,
                 DamageType.Energy,
                 durationRounds: 3,
-                AmmoType ?? "Incendiary Ammo"),
+                source),
 
             "CRYO" or "FREEZING" => AttackEffectGrant.CreateDebuff(
                 "Chilled",
                 "Movement and actions slowed",
                 JsonSerializer.Serialize(new { MovementPenalty = -2, APPenalty = -1 }),
                 durationRounds: 2,
-                AmmoType ?? "Cryo Ammo"),
+                source),
 
             "SHOCK" or "ELECTRIC" => new AttackEffectGrant
             {
@@ -128,7 +149,7 @@ public class AmmunitionProperties
                 BonusDamage = 1,
                 BonusDamageType = DamageType.Energy,
                 DurationRounds = 1,
-                Source = AmmoType ?? "Shock Ammo"
+                Source = source
             },
 
             "HOLLOW-POINT" or "HOLLOWPOINT" => new AttackEffectGrant
@@ -137,7 +158,8 @@ public class AmmunitionProperties
                 Description = "Increased damage to unarmored targets",
                 BonusDamage = 2,
                 BonusDamageType = DamageType.Projectile,
-                Source = AmmoType ?? "Hollow-Point Ammo"
+                BonusDamageCondition = BonusDamageCondition.NoArmor,
+                Source = source
             },
 
             "EXPLOSIVE" or "HE" => new AttackEffectGrant
@@ -146,10 +168,10 @@ public class AmmunitionProperties
                 Description = "Area damage",
                 BonusDamage = 3,
                 BonusDamageType = DamageType.Bashing,
-                Source = AmmoType ?? "Explosive Ammo"
+                Source = source
             },
 
-            // Armor-piercing and tracer don't create effects (handled by penetration modifier)
+            // Armor-piercing (the penetration modifier) and tracer have no on-hit effect
             _ => null
         };
     }

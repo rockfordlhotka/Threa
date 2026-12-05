@@ -208,7 +208,7 @@ public sealed class AttackOptions
             CurrentLoadedAmmo = weapon.LoadedAmmo,
             WeaponTemplateId = weapon.TemplateId,
             WeaponItemId = weapon.ItemId,
-            AmmoSpecialEffect = weapon.LoadedAmmoSpecialEffect,
+
             AmmoDamageModifier = weapon.AmmoDamageModifier,
             SupportsSingle = weapon.SupportsSingle,
             SupportsBurst = weapon.SupportsBurst,
@@ -336,22 +336,7 @@ public sealed class AttackOptions
                 : template.RelatedSkill ?? "";
             var skill = SkillLookup.Resolve(character, skillName, skills);
 
-            // Special effect of the loaded magazine's ammo
-            string? specialEffect = null;
-            if (ammoState.LoadedMagazineId.HasValue)
-            {
-                try
-                {
-                    var magazine = await itemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
-                    specialEffect = AmmunitionProperties.FromJson(magazine?.Template?.CustomProperties)?.SpecialEffect;
-                }
-                catch (Exception)
-                {
-                    // A missing magazine only loses the ammo effect
-                }
-            }
-
-            // Damage modifier of the loaded ammo type (the round, not the magazine)
+            // Damage modifier and on-hit effects of the loaded ammo type (the round, not the magazine)
             int ammoDamageModifier = 0;
             if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
             {
@@ -361,7 +346,8 @@ public sealed class AttackOptions
                     .FirstOrDefault(a => a.Props != null && !a.Props.IsContainer &&
                         string.Equals(a.Props.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
                 ammoDamageModifier = loaded.Props?.DamageModifier ?? 0;
-                // The round's own attack effects go with a shot from this weapon
+                // The round's own on-hit effects (its ammunition settings and item effects) go with a
+                // shot from this weapon
                 if (loaded.Template != null)
                     loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded.Template, item.Id, template.Id));
             }
@@ -386,7 +372,7 @@ public sealed class AttackOptions
                 AcceptsLooseAmmo = rangedProps?.AcceptsLooseAmmo ?? false,
                 LoadedMagazineId = ammoState.LoadedMagazineId,
                 AmmoDamageModifier = ammoDamageModifier,
-                LoadedAmmoSpecialEffect = specialEffect,
+
                 IsDodgeable = rangedProps?.IsDodgeable ?? true,
                 SupportsSingle = rangedProps?.HasFireMode(FireMode.Single) ?? true,
                 SupportsBurst = rangedProps?.HasFireMode(FireMode.Burst) ?? false,

@@ -106,6 +106,32 @@ public class CarriedOnHitEffectTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(true, true, DisplayName = "A shot from the gun it's loaded in: Burning")]
+    [DataRow(false, false, DisplayName = "Another gun's shot: no")]
+    public async Task ApplyHitAsync_LoadedRoundsSpecialEffect_OnTheTargetOnlyFromItsGun(bool fromThatGun, bool applied)
+    {
+        var (service, defender) = Setup();
+        Guid gun = Guid.NewGuid();
+        var round = new ItemTemplate
+        {
+            Name = "Incendiary round", ItemType = ItemType.Ammunition,
+            CustomProperties = """{"ammoType":"12mm","specialEffect":"Incendiary"}"""
+        };
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack,
+            WeaponItemId = fromThatGun ? gun : Guid.NewGuid(),
+            CarriedOnHitGrants = AttackEffectService.LoadedAmmoGrants(round, gun, 0)
+        };
+
+        var outcome = await service.ApplyHitAsync(defender, Hit(2, attack));
+
+        Assert.AreEqual(applied, outcome.EffectsApplied.Contains("Burning"));
+        if (applied)
+            Assert.AreEqual("Incendiary round", defender.Effects.Single(e => e.Name == "Burning").Source, "Named after the round");
+    }
+
+    [TestMethod]
     public async Task ApplyHitAsync_CarriedFromTheWeaponInHand_NotAppliedTwice()
     {
         var (service, defender) = Setup();
