@@ -392,6 +392,9 @@
     // Currency editing state
     private bool isEditingCurrency = false;
     private Dictionary<string, int> editCurrency = new();
+    // The amounts when editing started: only the ones the GM changed are saved, so a purchase
+    // made meanwhile isn't undone
+    private readonly Dictionary<string, int> currencyAtEditStart = new();
 
     // Quantity editing state (for existing items in inventory)
     private Guid? editingQuantityItemId = null;
@@ -1054,11 +1057,13 @@
     private void StartEditCurrency()
     {
         editCurrency.Clear();
+        currencyAtEditStart.Clear();
         if (Character?.Wallet != null)
         {
             foreach (var entry in Character.Wallet)
             {
                 editCurrency[entry.CurrencyCode] = entry.Amount;
+                currencyAtEditStart[entry.CurrencyCode] = entry.Amount;
             }
         }
         isEditingCurrency = true;
@@ -1077,7 +1082,9 @@
         try
         {
             // On the stored character, through the GM's modal (which reloads its copy)
-            var codes = editCurrency.Keys.ToArray();
+            var codes = editCurrency.Keys
+                .Where(c => !currencyAtEditStart.TryGetValue(c, out var before) || before != editCurrency[c])
+                .ToArray();
             var amounts = codes.Select(c => editCurrency[c]).ToArray();
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
                 () => walletSetterPortal.ExecuteAsync(TableId, CharacterId, codes, amounts));

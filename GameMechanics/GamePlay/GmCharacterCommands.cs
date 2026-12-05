@@ -29,21 +29,25 @@ public static class GmCharacterChange
 
     /// <summary>
     /// Loads character <paramref name="characterId"/> (which must be at table
-    /// <paramref name="tableId"/>), with its clock brought up to the table's, runs
-    /// <paramref name="change"/> on it and saves it, all in one unit of work.
+    /// <paramref name="tableId"/>), runs <paramref name="change"/> on it and saves it if anything
+    /// changed, all in one unit of work. With <paramref name="syncClock"/> (a change timed from
+    /// now: an effect, a wound's healing) the character's clock is first brought up to the table's.
     /// </summary>
     internal static Task RunAsync(Guid tableId, int characterId, Func<CharacterEdit, Task> change,
-        IDataPortal<CharacterEdit> characterPortal, ITableDal tableDal, IUnitOfWork unitOfWork) =>
+        IDataPortal<CharacterEdit> characterPortal, ITableDal tableDal, IUnitOfWork unitOfWork, bool syncClock = false) =>
         unitOfWork.RunAsync(async () =>
         {
             if (!(await tableDal.GetTableCharactersAsync(tableId)).Exists(tc => tc.CharacterId == characterId))
                 throw new InvalidOperationException(NotAtTable);
             var character = await characterPortal.FetchAsync(characterId);
-            // A character's clock can lag the table's (it's synced as time passes): an effect timed
-            // from the old clock would expire early
-            var now = CharacterChronicle.TableTime(await tableDal.GetTableAsync(tableId));
-            if (character.CurrentGameTimeSeconds < now)
-                character.CurrentGameTimeSeconds = now;
+            if (syncClock)
+            {
+                // A character's clock can lag the table's (it's synced as time passes): an effect
+                // timed from the old clock would expire early
+                var now = CharacterChronicle.TableTime(await tableDal.GetTableAsync(tableId));
+                if (character.CurrentGameTimeSeconds < now)
+                    character.CurrentGameTimeSeconds = now;
+            }
             await change(character);
             if (character.IsDirty)
                 character = await character.SaveAsync();
@@ -57,6 +61,9 @@ public static class GmCharacterChange
 [Serializable]
 public class PoolAdjuster : CommandBase<PoolAdjuster>
 {
+    /// <summary>The message for an amount below 1.</summary>
+    public const string AmountTooSmall = "The amount must be at least 1.";
+
     /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
     [Csla.ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
@@ -73,7 +80,7 @@ public class PoolAdjuster : CommandBase<PoolAdjuster>
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork)
     {
         if (amount < 1)
-            throw new ArgumentOutOfRangeException(nameof(amount), amount, "The amount must be at least 1.");
+            throw new InvalidOperationException(AmountTooSmall);
         return GmCharacterChange.RunAsync(tableId, characterId, character =>
         {
             if (pool == HealthPool.Fatigue)
@@ -119,10 +126,9 @@ public class EffectRemover : CommandBase<EffectRemover>
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, character =>
         {
-            var effect = character.Effects.FirstOrDefault(e => e.Id == effectId);
-            if (effect != null)
-                character.Effects.Remove(effect);
-            Removed = effect != null;
+            // Through the effect's behavior, so removing it does what ending it does (e.g. an
+            // interrupted concentration)
+            Removed = character.Effects.RemoveEffect(effectId);
             return Task.CompletedTask;
         }, characterPortal, tableDal, unitOfWork);
 }
@@ -146,13 +152,14 @@ public class WoundSetter : CommandBase<WoundSetter>
 
     /// <summary>
     /// Adds a wound (<paramref name="woundId"/> null) or changes wound <paramref name="woundId"/>.
-    /// <paramref name="healingSeconds"/>: how long until it's healed, from now; null for a new
-    /// wound means its severity's usual healing time, for a changed one that it keeps healing as
-    /// it was.
+    /// <paramref name="healingSeconds"/>: how long until it's healed, from now. For a new wound,
+    /// null means its severity's usual healing time. A changed wound's healing changes only with
+    /// <paramref name="changeHealing"/> (the GM changed it): restarted from now, or with null or 0
+    /// it heals only when the GM says so.
     /// </summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, Guid? woundId, string location, string severity,
-        string? description, int asPenalty, int fatDamagePerTick, int vitDamagePerTick, long? healingSeconds,
+        string? description, int asPenalty, int fatDamagePerTick, int vitDamagePerTick, long? healingSeconds, bool changeHealing,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] IChildDataPortal<EffectRecord> effectPortal,
         [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, character =>
@@ -162,23 +169,18 @@ public class WoundSetter : CommandBase<WoundSetter>
                 var wound = character.Effects.FirstOrDefault(e => e.Id == id && e.EffectType == EffectType.Wound)
                     ?? throw new InvalidOperationException(WoundGone);
                 var state = WoundState.Deserialize(wound.BehaviorState);
-                state.Severity = severity;
-                state.Description = description;
-                state.CustomASPenalty = asPenalty;
-                state.FatDamagePerTick = fatDamagePerTick;
-                state.VitDamagePerTick = vitDamagePerTick;
-                wound.BehaviorState = state.Serialize();
-                // A healing time restarts healing from now. The wound's own expiry is what counts
-                // (the old state field only for wounds without one), so set that; without a
-                // healing time the wound heals as it already did
-                if (healingSeconds is long heal && heal > 0)
+                // As a new wound stores them, so the edit is the one that counts when it ticks
+                WoundBehavior.SetCustomWound(state, severity, description, asPenalty, fatDamagePerTick, vitDamagePerTick);
+                if (changeHealing)
                 {
+                    // The wound's own expiry is what counts (the old state field only for wounds
+                    // without one), so set that
                     var now = character.CurrentGameTimeSeconds;
                     wound.CreatedAtEpochSeconds = now;
-                    wound.ExpiresAtEpochSeconds = now + heal;
+                    wound.ExpiresAtEpochSeconds = healingSeconds is long heal && heal > 0 ? now + heal : null;
                     state.ExpiryTimeSeconds = null;
-                    wound.BehaviorState = state.Serialize();
                 }
+                wound.BehaviorState = state.Serialize();
                 wound.Location = location;
                 wound.Name = $"Wound: {location}";
                 wound.Description = description;
@@ -189,7 +191,7 @@ public class WoundSetter : CommandBase<WoundSetter>
                     asPenalty, fatDamagePerTick, vitDamagePerTick, healingSeconds);
             }
             return Task.CompletedTask;
-        }, characterPortal, tableDal, unitOfWork);
+        }, characterPortal, tableDal, unitOfWork, syncClock: true);
 }
 
 /// <summary>
@@ -212,11 +214,13 @@ public class EffectSetter : CommandBase<EffectSetter>
     /// <summary>
     /// Adds an effect of <paramref name="effectType"/> (<paramref name="effectId"/> null; its source
     /// is "GM") or changes effect <paramref name="effectId"/> (its type stays). A
-    /// <paramref name="durationSeconds"/> of null: it lasts until removed.
+    /// <paramref name="durationSeconds"/> of null: it lasts until removed. A changed effect's
+    /// timing changes only with <paramref name="changeDuration"/> (the GM changed the duration):
+    /// it then runs from now.
     /// </summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
-        string? description, string behaviorState, long? durationSeconds,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] IChildDataPortal<EffectRecord> effectPortal,
         [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
@@ -229,15 +233,11 @@ public class EffectSetter : CommandBase<EffectSetter>
                 effect.Name = name;
                 effect.Description = description;
                 effect.BehaviorState = behaviorState;
-                // A new duration runs from now
-                if (durationSeconds.HasValue)
+                // A new duration runs from now; otherwise the effect keeps the time it has left
+                if (changeDuration)
                 {
                     effect.CreatedAtEpochSeconds = now;
-                    effect.ExpiresAtEpochSeconds = now + durationSeconds.Value;
-                }
-                else
-                {
-                    effect.ExpiresAtEpochSeconds = null;
+                    effect.ExpiresAtEpochSeconds = durationSeconds.HasValue ? now + durationSeconds.Value : null;
                 }
             }
             else
@@ -247,7 +247,7 @@ public class EffectSetter : CommandBase<EffectSetter>
                 effect.Source = "GM";
                 character.Effects.AddEffect(effect);
             }
-        }, characterPortal, tableDal, unitOfWork);
+        }, characterPortal, tableDal, unitOfWork, syncClock: true);
 }
 
 /// <summary>

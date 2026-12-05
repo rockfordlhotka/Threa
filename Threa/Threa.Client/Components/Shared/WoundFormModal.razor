@@ -173,6 +173,8 @@
     private int vitDamage = 0;
     private int healingTimeValue = 0;
     private string healingTimeUnit = "hours";
+    // The healing time the form showed for an existing wound: only a different one changes its healing
+    private (int Value, string Unit)? loadedHealing;
     private bool isProcessing;
     private string? errorMessage;
 
@@ -226,6 +228,7 @@
                     ConvertSecondsToTimeValue(remainingSeconds);
                 }
             }
+            loadedHealing = (healingTimeValue, healingTimeUnit);
         }
     }
 
@@ -339,9 +342,10 @@
             // healing time runs from the table's time
             var healingSeconds = GetHealingTimeSeconds();
             Guid? woundId = ExistingWound?.Id;
+            bool changeHealing = loadedHealing != (healingTimeValue, healingTimeUnit);
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
                 () => woundSetterPortal.ExecuteAsync(TableId, CharacterId, woundId, selectedLocation, selectedSeverity,
-                    description, asPenalty, fatDamage, vitDamage, healingSeconds));
+                    description, asPenalty, fatDamage, vitDamage, healingSeconds, changeHealing));
             if (error != null)
             {
                 errorMessage = $"Error saving wound: {Threa.Services.UserErrors.Describe(error)}";

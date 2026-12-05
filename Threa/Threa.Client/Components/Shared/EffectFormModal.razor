@@ -275,6 +275,8 @@
     private EffectType selectedEffectType = EffectType.Buff;
     private string description = "";
     private string durationType = "Rounds";
+    // The duration the form showed for an existing effect: only a different one restarts its timing
+    private long? loadedDurationSeconds;
     private int durationValue = 5;
     private int asModifier = 0;
     private Dictionary<string, int> attributeModifiers = new();
@@ -341,6 +343,7 @@
             {
                 durationType = "Permanent";
             }
+            loadedDurationSeconds = GetDurationSeconds();
 
             // Modifiers from state
             asModifier = state.ASModifier ?? 0;
@@ -477,9 +480,10 @@
             var effectType = selectedEffectType;
             var name = effectName;
             string? text = description;
+            bool changeDuration = ExistingEffect == null || durationSeconds != loadedDurationSeconds;
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
                 () => effectSetterPortal.ExecuteAsync(TableId, CharacterId, effectId, effectType, name, text,
-                    state.Serialize(), durationSeconds));
+                    state.Serialize(), durationSeconds, changeDuration));
             if (error != null)
             {
                 errorMessage = $"Error saving effect: {Threa.Services.UserErrors.Describe(error)}";

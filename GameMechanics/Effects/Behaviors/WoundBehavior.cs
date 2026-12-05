@@ -639,6 +639,32 @@ public class WoundBehavior : IEffectBehavior
   /// <param name="vitPerTick">Custom VIT damage per tick (null = use severity-based auto-degradation)</param>
   /// <param name="healingTimeSeconds">Time until fully healed in game seconds (null = use severity default, 0 = manual healing only)</param>
   /// <returns>The created EffectRecord</returns>
+  /// <summary>
+  /// Sets a custom wound's severity, description and overrides, for a new wound
+  /// (<see cref="CreateCustomWound"/>) or one the GM changes: an AS penalty or damage per tick
+  /// equal to the severity's default isn't stored as an override, so the wound keeps easing as it
+  /// heals (the half-life model). A different severity than the wound started with makes it the
+  /// one it starts from.
+  /// </summary>
+  public static void SetCustomWound(WoundState state, string severity, string? description,
+    int? asPenalty, int? fatPerTick, int? vitPerTick)
+  {
+    if (!string.Equals(state.OriginalSeverity ?? state.Severity, severity, StringComparison.OrdinalIgnoreCase))
+    {
+      state.OriginalSeverity = severity;
+      state.CurrentSeverity = null;
+    }
+    state.Severity = severity;
+    state.Description = description;
+    var defaults = WoundState.GetSeverityDefaults(severity);
+    state.CustomASPenalty = (asPenalty.HasValue && asPenalty.Value != defaults.asPenalty) ? asPenalty : null;
+    state.CustomFatDamagePerTick = (fatPerTick.HasValue && fatPerTick.Value != defaults.fatPerTick) ? fatPerTick : null;
+    state.CustomVitDamagePerTick = (vitPerTick.HasValue && vitPerTick.Value != defaults.vitPerTick) ? vitPerTick : null;
+    // Older per-tick fields: the overrides above replace them
+    state.FatDamagePerTick = null;
+    state.VitDamagePerTick = null;
+  }
+
   public static EffectRecord CreateCustomWound(
     CharacterEdit character,
     Csla.IChildDataPortal<EffectRecord> effectPortal,
@@ -663,24 +689,13 @@ public class WoundBehavior : IEffectBehavior
       actualHealingTime = null;
     }
 
-    // Only set custom overrides if values differ from severity defaults
-    var defaults = WoundState.GetSeverityDefaults(severity);
-    int? customAsPenalty = (asPenalty.HasValue && asPenalty.Value != defaults.asPenalty) ? asPenalty : null;
-    int? customFatPerTick = (fatPerTick.HasValue && fatPerTick.Value != defaults.fatPerTick) ? fatPerTick : null;
-    int? customVitPerTick = (vitPerTick.HasValue && vitPerTick.Value != defaults.vitPerTick) ? vitPerTick : null;
-
     var state = new WoundState
     {
-      OriginalSeverity = severity,
-      Severity = severity,
-      Description = description,
-      CustomASPenalty = customAsPenalty,
-      CustomFatDamagePerTick = customFatPerTick,
-      CustomVitDamagePerTick = customVitPerTick,
       MaxWounds = WoundState.GetMaxWoundsForLocation(location),
       RoundsToDamage = DamageIntervalRounds,
       SeriousWounds = 1 // Custom wounds count as 1 serious wound for location tracking
     };
+    SetCustomWound(state, severity, description, asPenalty, fatPerTick, vitPerTick);
 
     // Create wound with proper expiry time on the EffectRecord
     // Use CreateWithEpochTime for seconds-based duration

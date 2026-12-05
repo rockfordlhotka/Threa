@@ -54,6 +54,15 @@ public class GmCharacterCommandTests : TestBase
     }
 
     private IDataPortal<T> Portal<T>() where T : Csla.Core.ICslaObject => Services!.GetRequiredService<IDataPortal<T>>();
+
+    /// <summary>Moves the table's clock on, as playing rounds does.</summary>
+    private async Task AdvanceTableAsync(Guid tableId, int rounds)
+    {
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(tableId);
+        table.CurrentRound += rounds;
+        await tableDal.SaveTableAsync(table);
+    }
     private Task<CharacterEdit> LoadAsync(int id) => Portal<CharacterEdit>().FetchAsync(id);
     private static Task Denied(Func<Task> action) => Assert.ThrowsAsync<Csla.Security.SecurityException>(action);
 
@@ -86,7 +95,8 @@ public class GmCharacterCommandTests : TestBase
     {
         var w = await SetupAsync();
 
-        await Assert.ThrowsAsync<DataPortalException>(() => Portal<PoolAdjuster>().ExecuteAsync(w.TableId, w.AliceCharacter, HealthPool.Fatigue, true, 0));
+        Assert.AreEqual(PoolAdjuster.AmountTooSmall,
+            await RefusedAsync(() => Portal<PoolAdjuster>().ExecuteAsync(w.TableId, w.AliceCharacter, HealthPool.Fatigue, true, 0)));
 
         Assert.AreEqual(0, (await LoadAsync(w.AliceCharacter)).Fatigue.PendingDamage);
     }
@@ -113,8 +123,8 @@ public class GmCharacterCommandTests : TestBase
             SignIn(who, role);
             await Denied(() => Portal<PoolAdjuster>().ExecuteAsync(w.TableId, w.AliceCharacter, HealthPool.Vitality, false, 5));
             await Denied(() => Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, Guid.NewGuid()));
-            await Denied(() => Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Torso", "Minor", "cut", -1, 1, 0, (long?)null));
-            await Denied(() => Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed", "", "{}", (long?)null));
+            await Denied(() => Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Torso", "Minor", "cut", -1, 1, 0, (long?)null, true));
+            await Denied(() => Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed", "", "{}", (long?)null, true));
             await Denied(() => Portal<WalletSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, new[] { "GP" }, new[] { 999 }));
             await Denied(() => Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Npc, true));
         }
@@ -130,7 +140,7 @@ public class GmCharacterCommandTests : TestBase
         var w = await SetupAsync();
 
         await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Left Arm", "Moderate",
-            "sword cut", -2, 1, 0, (long?)3600);
+            "sword cut", -2, 1, 0, (long?)3600, true);
 
         var c = await LoadAsync(w.AliceCharacter);
         var wound = c.Effects.Single(e => e.EffectType == EffectType.Wound);
@@ -145,10 +155,10 @@ public class GmCharacterCommandTests : TestBase
     public async Task WoundSetter_Edit_ChangesTheWound_RemovedMeanwhileRefused()
     {
         var w = await SetupAsync();
-        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Head", "Minor", "graze", -1, 1, 0, (long?)null);
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Head", "Minor", "graze", -1, 1, 0, (long?)null, true);
         var woundId = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.EffectType == EffectType.Wound).Id;
 
-        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)woundId, "Head", "Severe", "split scalp", -3, 2, 1, (long?)600);
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)woundId, "Head", "Severe", "split scalp", -3, 2, 1, (long?)600, true);
 
         var wound = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == woundId);
         var state = WoundState.Deserialize(wound.BehaviorState);
@@ -158,7 +168,81 @@ public class GmCharacterCommandTests : TestBase
 
         await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, woundId);
         Assert.AreEqual(WoundSetter.WoundGone,
-            await RefusedAsync(() => Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)woundId, "Head", "Minor", "x", -1, 1, 0, (long?)null)));
+            await RefusedAsync(() => Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)woundId, "Head", "Minor", "x", -1, 1, 0, (long?)null, true)));
+    }
+
+    [TestMethod]
+    public async Task WoundSetter_EditWithoutChangingHealing_KeepsItsHealing_ZeroMeansGmHealsIt()
+    {
+        var w = await SetupAsync();
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Torso", "Moderate", "stab", -2, 1, 0, (long?)3600, true);
+        var before = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.EffectType == EffectType.Wound);
+        await AdvanceTableAsync(w.TableId, 5);
+
+        // Description only: the form sends the remaining time back, but it isn't a change
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)before.Id, "Torso", "Moderate", "deep stab", -2, 1, 0, (long?)1800, false);
+        var kept = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == before.Id);
+        Assert.AreEqual(before.ExpiresAtEpochSeconds, kept.ExpiresAtEpochSeconds);
+        Assert.AreEqual(before.CreatedAtEpochSeconds, kept.CreatedAtEpochSeconds);
+
+        // Changed to 0: heals only when the GM says so
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)before.Id, "Torso", "Moderate", "deep stab", -2, 1, 0, (long?)null, true);
+        Assert.IsNull((await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == before.Id).ExpiresAtEpochSeconds);
+    }
+
+    [TestMethod]
+    public async Task WoundSetter_EditDamageAndSeverity_StoredAsANewWoundWouldBe()
+    {
+        var w = await SetupAsync();
+        var minor = WoundState.GetSeverityDefaults("Minor");
+        // A custom FAT per tick (not Minor's default) is stored as an override
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Torso", "Minor", "burn",
+            minor.asPenalty, minor.fatPerTick + 2, minor.vitPerTick, (long?)null, true);
+        var wound = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.EffectType == EffectType.Wound);
+        Assert.AreEqual(minor.fatPerTick + 2, WoundState.Deserialize(wound.BehaviorState).CustomFatDamagePerTick);
+
+        // Back to the defaults, at another severity: the overrides go, the wound starts from the new severity
+        var severe = WoundState.GetSeverityDefaults("Severe");
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)wound.Id, "Torso", "Severe", "burn",
+            severe.asPenalty, severe.fatPerTick, severe.vitPerTick, (long?)null, false);
+
+        var state = WoundState.Deserialize((await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == wound.Id).BehaviorState);
+        Assert.IsNull(state.CustomFatDamagePerTick, "the old override would have kept dealing its damage");
+        Assert.IsNull(state.CustomASPenalty, "default penalty: it keeps easing as it heals");
+        Assert.IsNull(state.FatDamagePerTick);
+        Assert.AreEqual("Severe", state.OriginalSeverity);
+        Assert.AreEqual("Severe", state.Severity);
+    }
+
+    [TestMethod]
+    public async Task EffectSetter_EditWithoutChangingDuration_KeepsTheTimeLeft()
+    {
+        var w = await SetupAsync();
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Debuff, "Slowed", "", "{}", (long?)30, true);
+        var before = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Slowed");
+        await AdvanceTableAsync(w.TableId, 5);
+
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)before.Id, EffectType.Debuff, "Slowed (typo fixed)", "", "{}", (long?)30, false);
+
+        var after = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == before.Id);
+        Assert.AreEqual("Slowed (typo fixed)", after.Name);
+        Assert.AreEqual(before.ExpiresAtEpochSeconds, after.ExpiresAtEpochSeconds);
+        Assert.AreEqual(before.CreatedAtEpochSeconds, after.CreatedAtEpochSeconds);
+    }
+
+    [TestMethod]
+    public async Task GmCommands_NothingToChange_CharacterNotSaved()
+    {
+        var w = await SetupAsync();
+        var before = await LoadAsync(w.AliceCharacter);
+
+        var removal = await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, Guid.NewGuid());
+        await Portal<WalletSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, new[] { "NOPE" }, new[] { 5 });
+
+        Assert.IsFalse(removal.Removed);
+        var after = await LoadAsync(w.AliceCharacter);
+        Assert.AreEqual(before.Version, after.Version, "a save would make the player's copy stale for nothing");
+        Assert.AreEqual(before.CurrentGameTimeSeconds, after.CurrentGameTimeSeconds, "the clock is only synced for timed changes");
     }
 
     [TestMethod]
@@ -168,7 +252,7 @@ public class GmCharacterCommandTests : TestBase
         var state = new EffectState { ASModifier = 2 }.Serialize();
 
         await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed",
-            "a priest's blessing", state, (long?)60);
+            "a priest's blessing", state, (long?)60, true);
 
         var effect = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Blessed");
         Assert.AreEqual(EffectType.Buff, effect.EffectType);
@@ -182,10 +266,10 @@ public class GmCharacterCommandTests : TestBase
     public async Task EffectSetter_Edit_NewDurationFromNow_PermanentWithoutOne()
     {
         var w = await SetupAsync();
-        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed", "", "{}", (long?)60);
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed", "", "{}", (long?)60, true);
         var id = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Blessed").Id;
 
-        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)id, EffectType.Buff, "Greater Blessing", "more", "{}", (long?)null);
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)id, EffectType.Buff, "Greater Blessing", "more", "{}", (long?)null, true);
 
         var effect = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Id == id);
         Assert.AreEqual("Greater Blessing", effect.Name);
@@ -193,14 +277,14 @@ public class GmCharacterCommandTests : TestBase
 
         await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, id);
         Assert.AreEqual(EffectSetter.EffectGone,
-            await RefusedAsync(() => Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)id, EffectType.Buff, "x", "", "{}", (long?)null)));
+            await RefusedAsync(() => Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)id, EffectType.Buff, "x", "", "{}", (long?)null, true)));
     }
 
     [TestMethod]
     public async Task EffectRemover_Execute_RemovesOnce()
     {
         var w = await SetupAsync();
-        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Debuff, "Slowed", "", "{}", (long?)null);
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Debuff, "Slowed", "", "{}", (long?)null, true);
         var id = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Slowed").Id;
 
         var first = await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, id);
