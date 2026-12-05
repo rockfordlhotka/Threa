@@ -41,14 +41,18 @@ else
             <tr>
                 <td>@GetAttributeDisplayName(item.Name)</td>
                 <td>
-                    @if (!vm.Model.IsPlayable)
+                    @if (item.IsBaseValueEditable)
                     {
-                        <input type="number" 
-                               @bind="item.BaseValue" 
+                        <input type="number"
+                               @bind="item.BaseValue"
                                @bind:event="oninput"
-                               min="6" 
-                               max="14"
+                               min="@GameMechanics.GameRules.MinAttributeBase"
+                               max="@GameMechanics.GameRules.MaxAttributeBase"
                                style="width: 60px;" />
+                        @foreach (var rule in item.BrokenRulesCollection)
+                        {
+                            <div class="small text-negative">@rule.Description</div>
+                        }
                     }
                     else
                     {

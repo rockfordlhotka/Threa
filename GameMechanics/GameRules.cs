@@ -26,4 +26,12 @@ public static class GameRules
 
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
+
+    /// <summary>
+    /// The lowest base value a player can give an attribute during creation (10 + 4dF rolls 6-14).
+    /// </summary>
+    public const int MinAttributeBase = 6;
+
+    /// <summary>The highest base value a player can give an attribute during creation.</summary>
+    public const int MaxAttributeBase = 14;
 }

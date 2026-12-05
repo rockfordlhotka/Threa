@@ -78,6 +78,29 @@ namespace GameMechanics
       set => SetProperty(XPSpentProperty, value);
     }
 
+    public static readonly PropertyInfo<int> TrainedDifficultyProperty = RegisterProperty<int>(nameof(TrainedDifficulty));
+    /// <summary>
+    /// The skill's difficulty (1-14) for XP costs when the character has had training, from the
+    /// skill's definition (not stored with the character). 0 if the definition wasn't loaded;
+    /// <see cref="SkillAdvancement"/> then uses its default.
+    /// </summary>
+    public int TrainedDifficulty
+    {
+      get => GetProperty(TrainedDifficultyProperty);
+      private set => LoadProperty(TrainedDifficultyProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> UntrainedDifficultyProperty = RegisterProperty<int>(nameof(UntrainedDifficulty));
+    /// <summary>
+    /// The skill's difficulty (1-14) for XP costs without training, from the skill's definition
+    /// (not stored with the character). 0 if the definition wasn't loaded.
+    /// </summary>
+    public int UntrainedDifficulty
+    {
+      get => GetProperty(UntrainedDifficultyProperty);
+      private set => LoadProperty(UntrainedDifficultyProperty, value);
+    }
+
     // === Action System Properties ===
 
     public static readonly PropertyInfo<ActionType> ActionTypeProperty = RegisterProperty<ActionType>(nameof(ActionType));
@@ -475,6 +498,8 @@ namespace GameMechanics
       PreUseConcentrationRounds = std.PreUseConcentrationRounds;
       PostUseConcentrationRounds = std.PostUseConcentrationRounds;
       PostUseInterruptionPenaltyRounds = std.PostUseInterruptionPenaltyRounds;
+      TrainedDifficulty = std.Trained;
+      UntrainedDifficulty = std.Untrained;
     }
 
     [FetchChild]
@@ -588,6 +613,8 @@ namespace GameMechanics
         PostUseConcentrationRounds = definition.PostUseConcentrationRounds;
         PostUseInterruptionPenaltyRounds = definition.PostUseInterruptionPenaltyRounds;
         SvBonus = definition.SvBonus;
+        TrainedDifficulty = definition.Trained;
+        UntrainedDifficulty = definition.Untrained;
       }
     }
 

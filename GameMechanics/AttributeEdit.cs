@@ -65,11 +65,50 @@ namespace GameMechanics
       BusinessRules.CheckRules();
     }
 
+    /// <summary>The character this attribute belongs to (null while it isn't in one).</summary>
+    private CharacterEdit? Character => (Parent as AttributeEditList)?.Parent as CharacterEdit;
+
+    /// <summary>
+    /// Whether the base value can still be changed: only during creation. Once the character is
+    /// activated (<see cref="CharacterEdit.Activate"/>) its attributes are fixed.
+    /// </summary>
+    public bool IsBaseValueEditable => Character?.IsPlayable != true;
+
+    public override bool CanWriteProperty(Csla.Core.IPropertyInfo property)
+    {
+      if (property == BaseValueProperty && !IsBaseValueEditable)
+        return false;
+      return base.CanWriteProperty(property);
+    }
+
     protected override void AddBusinessRules()
     {
       base.AddBusinessRules();
       // Recalculate Value when BaseValue changes
       BusinessRules.AddRule(new RecalculateValue());
+      BusinessRules.AddRule(new CreationRange());
+    }
+
+    /// <summary>
+    /// During creation a base value stays within what the dice can roll
+    /// (<see cref="GameRules.MinAttributeBase"/>-<see cref="GameRules.MaxAttributeBase"/>).
+    /// </summary>
+    private class CreationRange : Csla.Rules.BusinessRule
+    {
+      public CreationRange() : base(BaseValueProperty)
+      {
+        InputProperties.Add(BaseValueProperty);
+      }
+
+      protected override void Execute(Csla.Rules.IRuleContext context)
+      {
+        var target = (AttributeEdit)context.Target;
+        if (!target.IsBaseValueEditable)
+          return;
+        if (target.BaseValue < GameRules.MinAttributeBase || target.BaseValue > GameRules.MaxAttributeBase)
+          context.AddErrorResult(
+            $"{target.Name} must be between {GameRules.MinAttributeBase} and {GameRules.MaxAttributeBase}.");
+      }
     }
 
     private class RecalculateValue : Csla.Rules.BusinessRule

@@ -1,0 +1,337 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Items;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Rules that used to live only in Razor components: skill XP (<see cref="SkillAdvancement"/>),
+/// containers and carrying (<see cref="ContainerRules"/>), and attribute values during and after
+/// creation (<see cref="AttributeEdit"/>).
+/// </summary>
+[TestClass]
+public class UiRulesInMechanicsTests : TestBase
+{
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddGameMechanics();
+    }
+
+    private CharacterEdit NewCharacter(int xp = 1000)
+    {
+        var character = InitServices().GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        character.Name = "Vex";
+        character.XPBanked = xp;
+        return character;
+    }
+
+    private async Task<SkillEdit> AddSkillAsync(CharacterEdit character, string name)
+    {
+        return await character.Skills.AddSkillAsync(
+            name,
+            Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+    }
+
+    // === Skill XP ===
+
+    [TestMethod]
+    public async Task NextLevelCost_UsesTheSkillsTrainedOrUntrainedDifficulty()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+
+        Assert.AreNotEqual(0, swords.TrainedDifficulty, "Difficulty comes from the skill's definition");
+        Assert.AreEqual(SkillCost.GetLevelUpCost(0, swords.TrainedDifficulty), SkillAdvancement.NextLevelCost(swords, trained: true));
+        Assert.AreEqual(SkillCost.GetLevelUpCost(0, swords.UntrainedDifficulty), SkillAdvancement.NextLevelCost(swords, trained: false));
+    }
+
+    [TestMethod]
+    public async Task Raise_SpendsTheCostAndRecordsIt()
+    {
+        var character = NewCharacter(xp: 100);
+        var swords = await AddSkillAsync(character, "Swords");
+        var cost = SkillAdvancement.NextLevelCost(swords, trained: false)!.Value;
+
+        var refusal = SkillAdvancement.Raise(character, swords, trained: false);
+
+        Assert.IsNull(refusal);
+        Assert.AreEqual(1, swords.Level);
+        Assert.AreEqual(cost, swords.XPSpent);
+        Assert.AreEqual(100 - cost, character.XPBanked);
+    }
+
+    [TestMethod]
+    public async Task Raise_NotEnoughXp_RefusedAndNothingChanges()
+    {
+        var character = NewCharacter(xp: 0);
+        var swords = await AddSkillAsync(character, "Swords");
+
+        var refusal = SkillAdvancement.Raise(character, swords);
+
+        StringAssert.Contains(refusal, "Not enough XP");
+        Assert.AreEqual(0, swords.Level);
+        Assert.AreEqual(0, character.XPBanked);
+    }
+
+    [TestMethod]
+    public async Task Raise_AtMaxLevel_Refused()
+    {
+        var character = NewCharacter(xp: 100000);
+        var swords = await AddSkillAsync(character, "Swords");
+        swords.Level = SkillAdvancement.MaxLevel;
+
+        Assert.IsNull(SkillAdvancement.NextLevelCost(swords));
+        StringAssert.Contains(SkillAdvancement.Raise(character, swords), "maximum level");
+        Assert.AreEqual(SkillAdvancement.MaxLevel, swords.Level);
+    }
+
+    [TestMethod]
+    public async Task Lower_DuringCreation_RefundsThatLevelsCost()
+    {
+        var character = NewCharacter(xp: 1000);
+        var swords = await AddSkillAsync(character, "Swords");
+        Assert.IsNull(SkillAdvancement.Raise(character, swords));
+        Assert.IsNull(SkillAdvancement.Raise(character, swords));
+
+        var refusal = SkillAdvancement.Lower(character, swords);
+
+        Assert.IsNull(refusal);
+        Assert.AreEqual(1, swords.Level);
+        Assert.AreEqual(SkillCost.GetLevelUpCost(0, swords.TrainedDifficulty), swords.XPSpent);
+        Assert.AreEqual(1000 - swords.XPSpent, character.XPBanked);
+    }
+
+    [TestMethod]
+    public void Lower_BelowTheLevelItWasLoadedWith_Refused()
+    {
+        var character = NewCharacter();
+        var physicality = character.Skills.First(s => s.Name == "Physicality");
+        var level = physicality.Level;
+
+        StringAssert.Contains(SkillAdvancement.Lower(character, physicality), "below its original value");
+        Assert.AreEqual(level, physicality.Level);
+    }
+
+    [TestMethod]
+    public async Task Lower_ActiveCharacter_Refused()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+        Assert.IsNull(SkillAdvancement.Raise(character, swords));
+        character.Activate();
+
+        StringAssert.Contains(SkillAdvancement.Lower(character, swords), "during character creation");
+        Assert.AreEqual(1, swords.Level);
+    }
+
+    [TestMethod]
+    public async Task Remove_AddedSkill_RefundsEverythingSpentOnIt()
+    {
+        var character = NewCharacter(xp: 1000);
+        var swords = await AddSkillAsync(character, "Swords");
+        Assert.IsNull(SkillAdvancement.Raise(character, swords, trained: false));
+        Assert.IsNull(SkillAdvancement.Raise(character, swords));
+
+        var refusal = SkillAdvancement.Remove(character, swords);
+
+        Assert.IsNull(refusal);
+        Assert.AreEqual(1000, character.XPBanked, "Both levels refunded at what was paid (one untrained, one trained)");
+        Assert.IsFalse(character.Skills.Any(s => s.Name == "Swords"));
+    }
+
+    [TestMethod]
+    public void Remove_SkillTheCharacterWasLoadedWith_Refused()
+    {
+        var character = NewCharacter();
+        var physicality = character.Skills.First(s => s.Name == "Physicality");
+
+        Assert.IsNotNull(SkillAdvancement.Remove(character, physicality));
+        Assert.IsTrue(character.Skills.Contains(physicality));
+    }
+
+    [TestMethod]
+    public async Task SkillDifficulty_SurvivesFetch()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+        var trained = swords.TrainedDifficulty;
+        character = await character.SaveAsync();
+
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+
+        Assert.AreEqual(trained, loaded.Skills.First(s => s.Name == "Swords").TrainedDifficulty);
+    }
+
+    [TestMethod]
+    public async Task SetTemplateLevel_TemplateOnly_XpSpentIsTheTrainedCumulativeCost()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+
+        Assert.IsNotNull(SkillAdvancement.SetTemplateLevel(character, swords, 3), "Not a template");
+        Assert.AreEqual(0, swords.Level);
+
+        character.IsNpc = true;
+        character.IsTemplate = true;
+        Assert.IsNull(SkillAdvancement.SetTemplateLevel(character, swords, 12));
+
+        Assert.AreEqual(SkillAdvancement.MaxLevel, swords.Level, "Clamped");
+        Assert.AreEqual(SkillCost.GetCumulativeCost(SkillAdvancement.MaxLevel, swords.TrainedDifficulty), swords.XPSpent);
+    }
+
+    // === Attributes ===
+
+    [TestMethod]
+    [DataRow(5, false)]
+    [DataRow(6, true)]
+    [DataRow(14, true)]
+    [DataRow(15, false)]
+    public void AttributeBase_DuringCreation_StaysWithinTheDiceRange(int value, bool valid)
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+
+        str.BaseValue = value;
+
+        Assert.AreEqual(valid, str.IsValid, str.BrokenRulesCollection.ToString());
+    }
+
+    [TestMethod]
+    public void AttributeBase_ActiveCharacter_CantChange()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+        var before = str.BaseValue;
+        character.Activate();
+
+        Assert.IsFalse(str.IsBaseValueEditable);
+        Assert.ThrowsExactly<Csla.Security.SecurityException>(() => str.BaseValue = before + 1);
+        Assert.ThrowsExactly<InvalidOperationException>(() => character.AttributeList.RerollAttributes(new RandomDiceRoller()));
+        Assert.AreEqual(before, str.BaseValue);
+    }
+
+    // === Containers and carrying ===
+
+    private static ItemTemplate Template(int id, decimal weight, decimal volume = 0, bool container = false,
+        decimal? maxWeight = null, decimal? maxVolume = null, decimal reduction = 1m, string? allowed = null) => new()
+    {
+        Id = id, Name = $"T{id}", Weight = weight, Volume = volume,
+        ItemType = container ? ItemType.Container : ItemType.Miscellaneous, IsContainer = container,
+        ContainerMaxWeight = maxWeight, ContainerMaxVolume = maxVolume, ContainerWeightReduction = reduction,
+        ContainerAllowedTypes = allowed
+    };
+
+    private static CharacterItem Item(int templateId, Guid? inside = null, int stack = 1) => new()
+    {
+        Id = Guid.NewGuid(), ItemTemplateId = templateId, ContainerItemId = inside, StackSize = stack
+    };
+
+    [TestMethod]
+    public void CarriedWeight_ContainerReductionAppliesToWhatItHolds()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 2m, container: true, reduction: 0.1m),
+            [2] = Template(2, weight: 10m),
+        };
+        var bag = Item(1);
+        var items = new List<CharacterItem> { bag, Item(2, bag.Id, stack: 3), Item(2) };
+
+        var carried = ContainerRules.CarriedWeight(items, id => templates.GetValueOrDefault(id));
+
+        Assert.AreEqual(2m + 30m * 0.1m + 10m, carried);
+    }
+
+    [TestMethod]
+    public void CarryingCapacity_FollowsStrength()
+    {
+        var character = NewCharacter();
+        var str = character.GetEffectiveAttribute("STR");
+
+        Assert.AreEqual((decimal)Actions.Encumbrance.CalculateMaxWeight(str), ContainerRules.CarryingCapacity(character));
+    }
+
+    [TestMethod]
+    public void Load_AndCapacityWarning()
+    {
+        var bag = Template(1, weight: 1m, volume: 1m, container: true, maxWeight: 10m, maxVolume: 5m);
+        var rock = Template(2, weight: 4m, volume: 2m);
+        var templates = new Dictionary<int, ItemTemplate> { [1] = bag, [2] = rock };
+        var bagItem = Item(1);
+
+        var load = ContainerRules.Load(bag, [Item(2, bagItem.Id, stack: 2)], id => templates.GetValueOrDefault(id));
+
+        Assert.AreEqual(8m, load.CurrentWeight);
+        Assert.AreEqual(80m, load.WeightPercent);
+        Assert.IsFalse(load.IsOverCapacity);
+        StringAssert.Contains(ContainerRules.CapacityWarning(bag, load, Item(2), rock), "weight (12/10 lbs)");
+        Assert.IsNull(ContainerRules.CapacityWarning(bag, new ContainerLoad(0, 10m, 0, 5m), Item(2), rock));
+    }
+
+    [TestMethod]
+    public void TypeWarning_OnlyForOtherTypes()
+    {
+        var quiver = Template(1, weight: 1m, container: true, allowed: "Ammunition");
+
+        Assert.IsNotNull(ContainerRules.TypeWarning(quiver, Template(2, weight: 1m)));
+        Assert.IsNull(ContainerRules.TypeWarning(quiver, new ItemTemplate { ItemType = ItemType.Ammunition }));
+        Assert.IsNull(ContainerRules.TypeWarning(Template(3, weight: 1m, container: true), Template(2, weight: 1m)));
+    }
+
+    private async Task<(ItemManagementService Service, ICharacterItemDal Items, CharacterEdit Character)> SavedCharacterAsync()
+    {
+        var character = await NewCharacter().SaveAsync();
+        return (Services!.GetRequiredService<ItemManagementService>(), Services!.GetRequiredService<ICharacterItemDal>(), character);
+    }
+
+    private async Task<CharacterItem> GiveAsync(ICharacterItemDal items, int ownerId, ItemTemplate template)
+    {
+        template.Id = 0;
+        template.IsActive = true;
+        template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(template);
+        return await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = ownerId, StackSize = 1
+        });
+    }
+
+    [TestMethod]
+    public async Task MoveToContainerAsync_IntoABagInsideABag_Refused()
+    {
+        var (service, items, c) = await SavedCharacterAsync();
+        var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
+        var pouch = await GiveAsync(items, c.Id, Template(0, 1m, container: true));
+        var coin = await GiveAsync(items, c.Id, Template(0, 0.1m));
+        Assert.IsTrue((await service.MoveToContainerAsync(c, pouch.Id, backpack.Id)).Success, "An empty bag nests one level");
+
+        var result = await service.MoveToContainerAsync(c, coin.Id, pouch.Id);
+
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.ErrorMessage, "inside another container");
+        Assert.IsNull((await items.GetItemAsync(coin.Id)).ContainerItemId);
+    }
+
+    [TestMethod]
+    public async Task MoveToContainerAsync_BagThatHoldsSomething_Refused()
+    {
+        var (service, items, c) = await SavedCharacterAsync();
+        var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
+        var pouch = await GiveAsync(items, c.Id, Template(0, 1m, container: true));
+        var coin = await GiveAsync(items, c.Id, Template(0, 0.1m));
+        Assert.IsTrue((await service.MoveToContainerAsync(c, coin.Id, pouch.Id)).Success);
+
+        var result = await service.MoveToContainerAsync(c, pouch.Id, backpack.Id);
+
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.ErrorMessage, "Empty the container first");
+        Assert.IsNull((await items.GetItemAsync(pouch.Id)).ContainerItemId);
+    }
+}

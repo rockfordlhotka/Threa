@@ -39,6 +39,8 @@ namespace GameMechanics
     /// </summary>
     public void RerollAttributes(IDiceRoller dice)
     {
+      if (Parent is CharacterEdit { IsPlayable: true })
+        throw new InvalidOperationException("Attributes can't be rerolled once the character is active.");
       foreach (var attribute in this)
       {
         attribute.RerollBaseValue(dice);
