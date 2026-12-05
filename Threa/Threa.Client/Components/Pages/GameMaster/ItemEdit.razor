@@ -821,7 +821,7 @@ else
                                                 <option value="@name">@name: @does</option>
                                             }
                                             @if (!string.IsNullOrWhiteSpace(ammoProps.SpecialEffect)
-                                                 && !GameMechanics.Combat.AmmunitionProperties.KnownSpecialEffects.Any(k => k.Name.Equals(ammoProps.SpecialEffect, StringComparison.OrdinalIgnoreCase)))
+                                                 && !GameMechanics.Combat.AmmunitionProperties.KnownSpecialEffects.Any(k => k.Name == ammoProps.SpecialEffect))
                                             {
                                                 @* A value typed before this list: kept, and said whether it does anything *@
                                                 <option value="@ammoProps.SpecialEffect">

@@ -127,6 +127,8 @@ public class CarriedOnHitEffectTests : TestBase
         var outcome = await service.ApplyHitAsync(defender, Hit(2, attack));
 
         Assert.AreEqual(applied, outcome.EffectsApplied.Contains("Burning"));
+        if (applied)
+            Assert.AreEqual("Incendiary round", defender.Effects.Single(e => e.Name == "Burning").Source, "Named after the round");
     }
 
     [TestMethod]

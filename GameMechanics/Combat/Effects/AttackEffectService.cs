@@ -184,7 +184,9 @@ public class AttackEffectService
     public static List<CarriedOnHitGrant> LoadedAmmoGrants(ItemTemplate ammo, Guid weaponItemId, int weaponTemplateId)
     {
         var carried = new List<CarriedOnHitGrant>();
-        if (AmmunitionProperties.FromJson(ammo.CustomProperties)?.GetOnHitEffect() is { } ownEffect)
+        // Its structured on-hit effect, else its special effect, named after the round
+        var props = AmmunitionProperties.FromJson(ammo.CustomProperties);
+        if ((props?.OnHitEffect ?? AmmunitionProperties.ParseSpecialEffect(props?.SpecialEffect, ammo.Name)) is { } ownEffect)
         {
             if (string.IsNullOrEmpty(ownEffect.Source))
                 ownEffect.Source = ammo.Name;
