@@ -7,8 +7,7 @@
 @using Threa.Client.Components.Shared
 @using Radzen
 
-@inject ICharacterItemDal itemDal
-@inject IItemTemplateDal templateDal
+@inject IDataPortal<CharacterInventory> InventoryPortal
 @inject ItemManagementService itemService
 @inject EquipmentService equipmentService
 @inject ItemActivationService activationService
@@ -713,7 +712,7 @@
 
     private List<CharacterItem>? inventoryItems;
     private HashSet<Guid> loadedMagazineIds = new();
-    private Dictionary<int, ItemTemplate>? templateCache;
+    private IReadOnlyDictionary<int, ItemTemplate>? templateCache;
     private bool isLoading = true;
 
     // Selection state
@@ -840,32 +839,10 @@
             StateHasChanged();
 
             // Get all items for the character
-            inventoryItems = await itemDal.GetCharacterItemsAsync(Character.Id);
-            templateCache = new Dictionary<int, ItemTemplate>();
-
-            // Load templates for all unique template IDs
-            var uniqueTemplateIds = inventoryItems
-                .Select(i => i.ItemTemplateId)
-                .Distinct()
-                .ToList();
-
-            foreach (var templateId in uniqueTemplateIds)
-            {
-                if (!templateCache.ContainsKey(templateId))
-                {
-                    var template = await templateDal.GetTemplateAsync(templateId);
-                    templateCache[templateId] = template;
-                }
-            }
-
-            // Populate template references on items
-            foreach (var item in inventoryItems)
-            {
-                if (templateCache.TryGetValue(item.ItemTemplateId, out var template))
-                {
-                    item.Template = template;
-                }
-            }
+            // The items come with their templates
+            var inventory = await InventoryPortal.FetchAsync(Character.Id);
+            inventoryItems = inventory.Items.ToList();
+            templateCache = inventory.Templates;
 
             // Collect magazine IDs currently loaded in weapons so they can be hidden from inventory
             loadedMagazineIds = inventoryItems

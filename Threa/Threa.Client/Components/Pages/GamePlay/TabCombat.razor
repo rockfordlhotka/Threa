@@ -7,8 +7,6 @@
 @using Threa.Client.Components.Pages.GamePlay
 @using Threa.Client.Components.Pages.GamePlay.Targeting
 
-@inject ICharacterItemDal CharacterItemDal
-@inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 
 <CombatContent @ref="combatContentRef"
@@ -17,8 +15,6 @@
                AvailableTargets="AvailableTargets"
                ActivityEntries="ActivityEntries"
                GetActivityCssClass="GetActivityCssClass"
-               CharacterItemDal="CharacterItemDal"
-               ItemTemplateDal="ItemTemplateDal"
                ActivityLog="ActivityLog"
                OnCharacterChanged="OnCharacterChanged"
                OnInitiateTargeting="OnInitiateTargeting" />

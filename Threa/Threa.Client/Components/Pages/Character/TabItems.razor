@@ -1,6 +1,6 @@
-@inject ICharacterItemDal itemDal
+@inject IDataPortal<GameMechanics.Items.CharacterInventory> inventoryPortal
 @inject GameMechanics.Items.ItemManagementService itemService
-@inject IItemTemplateDal itemTemplateDal
+@inject IDataPortal<GameMechanics.Items.ItemTemplateCatalog> templateCatalogPortal
 
 @using GameMechanics.Combat
 @using Threa.Dal.Dto
@@ -519,12 +519,12 @@ else
     {
         try
         {
-            itemTemplates = await itemTemplateDal.GetAllTemplatesAsync();
+            itemTemplates = (await templateCatalogPortal.FetchAsync()).Templates.ToList();
             ApplyFilters();
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading item templates: {ex.Message}";
+            errorMessage = $"Error loading item templates: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -537,7 +537,7 @@ else
                 isLoadingItems = true;
                 errorMessage = null;
 
-                allItems = await itemDal.GetCharacterItemsAsync(vm.Model.Id);
+                allItems = (await inventoryPortal.FetchAsync(vm.Model.Id)).Items.ToList();
 
                 // Separate equipped items from inventory items
                 // Inventory items are those not equipped and not inside a container
@@ -547,7 +547,7 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading items: {ex.Message}";
+            errorMessage = $"Error loading items: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

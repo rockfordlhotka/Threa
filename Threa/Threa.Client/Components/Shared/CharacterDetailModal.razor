@@ -19,8 +19,6 @@
 @inject IDataPortal<GmNotesInfo> gmNotesPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ITimeEventPublisher TimeEventPublisher
-@inject ICharacterItemDal CharacterItemDal
-@inject IItemTemplateDal ItemTemplateDal
 @inject IActivityLogService ActivityLog
 @inject ITargetingInteractionManager TargetingManager
 @inject GameMechanics.Combat.CombatService CombatService
@@ -171,8 +169,6 @@
                                AvailableTargets="GetAvailableTargets()"
                                ActivityEntries="activityLog"
                                GetActivityCssClass="GetActivityClass"
-                               CharacterItemDal="CharacterItemDal"
-                               ItemTemplateDal="ItemTemplateDal"
                                ActivityLog="ActivityLog"
                                OnCharacterChanged="SaveCharacterAsync"
                                OnInitiateTargeting="HandleInitiateTargeting"
