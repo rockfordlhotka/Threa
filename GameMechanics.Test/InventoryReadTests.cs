@@ -108,7 +108,7 @@ public class InventoryReadTests : TestBase
     }
 
     [TestMethod]
-    public async Task CharacterInventory_ReadableAsTheCharacterIs()
+    public async Task CharacterInventory_Fetch_ReadableAsTheCharacterIs()
     {
         InitServices();
         var alices = await CharacterOfAsync(Alice, "Alice's");
@@ -160,7 +160,7 @@ public class InventoryReadTests : TestBase
     }
 
     [TestMethod]
-    public async Task ItemTemplateCatalog_SignedInOnly()
+    public async Task ItemTemplateCatalog_Fetch_SignedInOnly()
     {
         InitServices();
         SignIn(Alice, Roles.Player);

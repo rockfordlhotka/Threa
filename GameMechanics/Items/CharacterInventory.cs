@@ -31,6 +31,12 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     [NonSerialized]
     private List<CharacterItem> _items = [];
 
+    // Built from _items once (SetItems)
+    [NonSerialized]
+    private List<CharacterItem> _equipped = [];
+    [NonSerialized]
+    private Dictionary<int, ItemTemplate> _templates = [];
+
     public static readonly PropertyInfo<int> CharacterIdProperty = RegisterProperty<int>(nameof(CharacterId));
     /// <summary>The character the items belong to.</summary>
     public int CharacterId
@@ -46,13 +52,10 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     public IReadOnlyList<CharacterItem> Items => _items;
 
     /// <summary>The equipped items.</summary>
-    public IReadOnlyList<CharacterItem> Equipped => _items.Where(i => i.IsEquipped).ToList();
+    public IReadOnlyList<CharacterItem> Equipped => _equipped;
 
     /// <summary>The items' templates by id (a template that no longer exists isn't there).</summary>
-    public IReadOnlyDictionary<int, ItemTemplate> Templates =>
-        _items.Where(i => i.Template != null)
-            .GroupBy(i => i.ItemTemplateId)
-            .ToDictionary(g => g.Key, g => g.First().Template!);
+    public IReadOnlyDictionary<int, ItemTemplate> Templates => _templates;
 
     /// <summary>The item with id <paramref name="itemId"/>, or null if the character has none.</summary>
     public CharacterItem? Find(Guid itemId) => _items.FirstOrDefault(i => i.Id == itemId);
@@ -61,7 +64,16 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     private async Task FetchAsync(int characterId, [Inject] ICharacterItemDal dal)
     {
         CharacterId = characterId;
-        _items = await dal.GetCharacterItemsAsync(characterId);
+        SetItems(await dal.GetCharacterItemsAsync(characterId));
+    }
+
+    private void SetItems(List<CharacterItem> items)
+    {
+        _items = items;
+        _equipped = items.Where(i => i.IsEquipped).ToList();
+        _templates = items.Where(i => i.Template != null)
+            .GroupBy(i => i.ItemTemplateId)
+            .ToDictionary(g => g.Key, g => g.First().Template!);
     }
 
     private const string ItemsState = "threa.items";
@@ -75,8 +87,8 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     protected override void OnSetState(SerializationInfo info, StateMode mode)
     {
         base.OnSetState(info, mode);
-        _items = info.Values.ContainsKey(ItemsState)
+        SetItems(info.Values.ContainsKey(ItemsState)
             ? JsonSerializer.Deserialize<List<CharacterItem>>(info.GetValue<string>(ItemsState)) ?? []
-            : [];
+            : []);
     }
 }

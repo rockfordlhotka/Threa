@@ -458,6 +458,11 @@
                 .Select(id => id!.Value)
                 .ToHashSet();
         }
+        catch (Exception ex)
+        {
+            // Refused (no longer allowed to read the character) or unreadable: say so, don't fail the modal
+            ShowFeedback($"Couldn't load the inventory: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
         finally
         {
             isLoading = false;
@@ -579,7 +584,17 @@
         if (selectedTemplate is ItemTemplateInfo template)
         {
             // Check if item is stackable to determine if we need quantity prompt
-            var fullTemplate = (await templateCatalogPortal.FetchAsync(template.Id)).Templates[0];
+            ItemTemplate fullTemplate;
+            try
+            {
+                fullTemplate = (await templateCatalogPortal.FetchAsync(template.Id)).Templates[0];
+            }
+            catch (Exception ex)
+            {
+                // e.g. deleted since the picker listed it
+                ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
 
             if (fullTemplate.IsStackable && fullTemplate.MaxStackSize > 1)
             {

@@ -1018,15 +1018,17 @@
     public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
     {
         if (weaponItemId == Guid.Empty) return;
+        var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
+        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
+        // Not a weapon this screen shows: nothing to refresh
+        if (weapon == null && item == null) return;
 
         // The stored count wins: the ammo may not have been recorded
         var inventory = Character != null ? await InventoryPortal.FetchAsync(Character.Id) : null;
         var stored = inventory?.Find(weaponItemId);
-        var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
         if (weapon != null)
             weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
 
-        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
         if (stored != null && item != null)
         {
             item.CustomProperties = stored.CustomProperties;
