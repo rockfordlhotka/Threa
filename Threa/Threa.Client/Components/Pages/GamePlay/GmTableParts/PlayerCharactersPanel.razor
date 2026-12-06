@@ -1,0 +1,88 @@
+@* The GM table's player characters: a card each, selectable for batch actions; the join link while there are none *@
+@using GameMechanics.GamePlay
+
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong>Characters at Table</strong>
+        <div class="d-flex gap-2 align-items-center">
+            <span class="badge bg-primary">@Characters.Count()</span>
+            @if (Characters.Any())
+            {
+                <button class="btn btn-outline-secondary btn-sm"
+                        @onclick="() => OnSelectAll.InvokeAsync(Characters)"
+                        title="Select all PCs">
+                    <i class="bi bi-check2-all"></i>
+                </button>
+                <button class="btn btn-outline-secondary btn-sm"
+                        @onclick="() => OnDeselectAll.InvokeAsync(Characters)"
+                        disabled="@(!Characters.Any(c => SelectedIds.Contains(c.CharacterId)))"
+                        title="Deselect all PCs">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            }
+        </div>
+    </div>
+    <div class="card-body" style="max-height: 500px; overflow-y: auto;">
+        @if (!Characters.Any())
+        {
+            <div class="text-center py-4">
+                <i class="bi bi-people fs-1 text-muted"></i>
+                <p class="text-muted mt-2 mb-0">Waiting for players to join</p>
+                <small class="text-muted">Share this link:</small>
+                <div class="mt-1">
+                    <code class="small">@JoinLink</code>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="row row-cols-1 row-cols-lg-2 g-2">
+                @foreach (var character in Characters)
+                {
+                    <div class="col" @key="@($"{character.CharacterId}-{ListVersion}")">
+                        <CharacterStatusCard Character="@character"
+                                            IsSelected="@(FocusedCharacterId == character.CharacterId)"
+                                            IsMultiSelected="@SelectedIds.Contains(character.CharacterId)"
+                                            IsSelectable="true"
+                                            OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(character.CharacterId))"
+                                            OnClick="OnOpen" />
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IEnumerable<TableCharacterInfo> Characters { get; set; } = [];
+
+    /// <summary>The page's link for players to join the table.</summary>
+    [Parameter]
+    public string JoinLink { get; set; } = "";
+
+    /// <summary>The character last opened (highlighted), if any.</summary>
+    [Parameter]
+    public int? FocusedCharacterId { get; set; }
+
+    /// <summary>The characters selected for batch actions (the page's set).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlySet<int> SelectedIds { get; set; } = new HashSet<int>();
+
+    /// <summary>Bumped by the page on every list refresh, so the cards are rebuilt.</summary>
+    [Parameter]
+    public int ListVersion { get; set; }
+
+    [Parameter]
+    public EventCallback<int> OnToggleSelection { get; set; }
+
+    [Parameter]
+    public EventCallback<IEnumerable<TableCharacterInfo>> OnSelectAll { get; set; }
+
+    [Parameter]
+    public EventCallback<IEnumerable<TableCharacterInfo>> OnDeselectAll { get; set; }
+
+    /// <summary>Open a character's details.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnOpen { get; set; }
+}

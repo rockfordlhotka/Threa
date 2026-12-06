@@ -1,0 +1,69 @@
+@* The GM table's "Spawn NPC" template picker (the table's theme's active templates) *@
+
+<div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="bi bi-person-badge me-2"></i>Select Template to Spawn
+                </h5>
+                <button type="button" class="btn-close" @onclick="OnClose"></button>
+            </div>
+            <div class="modal-body" style="max-height: 60vh; overflow-y: auto;">
+                @if (Templates == null)
+                {
+                    <div class="text-center py-3">
+                        <div class="spinner-border text-primary"></div>
+                        <div class="mt-2">Loading templates...</div>
+                    </div>
+                }
+                else if (!Templates.Any())
+                {
+                    <div class="text-center text-muted py-3">
+                        No active templates available.
+                        <a href="/gamemaster/templates" class="d-block mt-2">Create templates</a>
+                    </div>
+                }
+                else
+                {
+                    <div class="list-group">
+                        @foreach (var template in Templates.Where(t => t.IsActive))
+                        {
+                            <button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
+                                    @onclick="() => OnSelect.InvokeAsync(template)">
+                                <div>
+                                    <strong>@template.Name</strong>
+                                    <small class="text-muted d-block">@template.Species - @template.Category</small>
+                                </div>
+                                <div class="text-end">
+                                    @{
+                                        var (badgeClass, label, _) = GmTableDisplay.Difficulty(template.DifficultyRating);
+                                    }
+                                    <span class="badge @badgeClass">@label</span>
+                                    <span class="badge bg-secondary ms-1">
+                                        @GmTableDisplay.Disposition(template.DefaultDisposition)
+                                    </span>
+                                </div>
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" @onclick="OnClose">Cancel</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>The templates to pick from; null while they load.</summary>
+    [Parameter]
+    public IEnumerable<GameMechanics.NpcTemplateInfo>? Templates { get; set; }
+
+    [Parameter]
+    public EventCallback<GameMechanics.NpcTemplateInfo> OnSelect { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+}

@@ -1,0 +1,62 @@
+@* The table's NPC agent key: create, replace or revoke it; a new key is shown once *@
+
+<div class="card mb-3">
+    <div class="card-header">
+        <strong><i class="bi bi-robot me-1"></i>NPC AGENT ACCESS</strong>
+    </div>
+    <div class="card-body">
+        <p class="small mb-2" style="color: var(--color-text-muted);">
+            An AI agent with this table's key can read the table and its NPCs over MCP at
+            <code>@McpUrl</code>.
+        </p>
+        @if (NewKey != null)
+        {
+            <div class="alert alert-warning small py-2 mb-2">
+                Copy this key now. It won't be shown again.
+            </div>
+            <div class="input-group input-group-sm mb-2">
+                <input type="text" class="form-control font-monospace" readonly value="@NewKey" />
+                <button class="btn btn-outline-secondary" @onclick="OnCopy" title="Copy">
+                    <i class="bi bi-clipboard"></i>
+                </button>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary mb-2" @onclick="OnDismissNewKey">Done</button>
+        }
+        @if (KeyCreatedAt is { } keyCreated)
+        {
+            <div class="small mb-2">Key issued @keyCreated.ToString("yyyy-MM-dd HH:mm") UTC</div>
+            <button class="btn btn-sm btn-outline-primary me-2" @onclick="OnCreate">Replace key</button>
+            <button class="btn btn-sm btn-outline-danger" @onclick="OnRevoke">Revoke</button>
+        }
+        else
+        {
+            <button class="btn btn-sm btn-primary" @onclick="OnCreate">Create agent key</button>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Where an agent reaches the MCP endpoint.</summary>
+    [Parameter]
+    public string McpUrl { get; set; } = "";
+
+    /// <summary>The key just created, shown until dismissed; null otherwise.</summary>
+    [Parameter]
+    public string? NewKey { get; set; }
+
+    /// <summary>When the table's current key was issued (UTC); null when it has none.</summary>
+    [Parameter]
+    public DateTime? KeyCreatedAt { get; set; }
+
+    [Parameter]
+    public EventCallback OnCreate { get; set; }
+
+    [Parameter]
+    public EventCallback OnRevoke { get; set; }
+
+    [Parameter]
+    public EventCallback OnCopy { get; set; }
+
+    [Parameter]
+    public EventCallback OnDismissNewKey { get; set; }
+}

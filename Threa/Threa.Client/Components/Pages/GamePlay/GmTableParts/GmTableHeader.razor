@@ -1,0 +1,59 @@
+@* The GM table's header bar: name, status, the theme selector, game time and the round in combat *@
+
+<div class="d-flex justify-content-between align-items-center mb-3 p-3 bg-dark text-white rounded gm-header">
+    <div>
+        <h4 class="mb-0">@Table.Name</h4>
+        <span class="badge @GmTableDisplay.StatusBadgeClass(Table.Status)">@Table.StatusDisplay</span>
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+        <div class="me-3">
+            <small class="d-block text-muted">Theme</small>
+            <select @key="ThemeAttempt" class="form-select form-select-sm" style="width: auto;"
+                    title="The table's theme: the look of the pages and the setting (currencies, calendar) of every character at the table. Money in the other setting's currencies is kept."
+                    value="@(Table.Theme ?? GameMechanics.GameSettings.Default)"
+                    disabled="@ChangingTheme"
+                    @onchange="OnThemeSelected">
+                @foreach (var theme in GameMechanics.GameSettings.All)
+                {
+                    <option value="@theme">@GameMechanics.GameSettings.DisplayName(theme)</option>
+                }
+            </select>
+        </div>
+        <div class="text-end me-3">
+            <small class="d-block text-muted">Game Time</small>
+            <span class="fw-bold">
+                <GameTimeDisplay EpochSeconds="Table.CurrentTimeSeconds"
+                                 Theme="@Table.Theme"
+                                 DefaultCalendarId="@Table.DefaultCalendarId"
+                                 IsGm="true"
+                                 OnDefaultCalendarChanged="OnDefaultCalendarChanged" />
+            </span>
+        </div>
+        @if (Table.IsInCombat)
+        {
+            <span class="badge bg-danger fs-6">In Rounds: Round @Table.CurrentRound</span>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public GameMechanics.GamePlay.TableEdit Table { get; set; } = null!;
+
+    /// <summary>A theme change is running; the selector is disabled meanwhile.</summary>
+    [Parameter]
+    public bool ChangingTheme { get; set; }
+
+    /// <summary>
+    /// Changed by the page after each theme change attempt, so the selector is rebuilt showing the
+    /// stored theme (a refused change left the picked one showing).
+    /// </summary>
+    [Parameter]
+    public int ThemeAttempt { get; set; }
+
+    [Parameter]
+    public EventCallback<ChangeEventArgs> OnThemeSelected { get; set; }
+
+    [Parameter]
+    public EventCallback<string> OnDefaultCalendarChanged { get; set; }
+}

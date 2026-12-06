@@ -1,0 +1,104 @@
+@* The GM table's pending join requests: look at the character, approve or deny *@
+
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center bg-warning text-dark">
+        <strong><i class="bi bi-person-plus me-1"></i>Pending Join Requests</strong>
+        <span class="badge bg-dark">@Requests.Count()</span>
+    </div>
+    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
+        @foreach (var request in Requests)
+        {
+            <div class="card mb-2">
+                <div class="card-body py-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div>
+                            <strong>@request.CharacterName</strong>
+                            <small class="text-muted d-block">@request.Species</small>
+                        </div>
+                        <small class="text-muted">@request.RequestedAt.ToString("MMM d")</small>
+                    </div>
+
+                    @* Expandable character details *@
+                    <div class="mb-2">
+                        <button class="btn btn-sm btn-outline-secondary"
+                                @onclick="() => OnToggleDetails.InvokeAsync(request.CharacterId)">
+                            <i class="bi @(ExpandedCharacterId == request.CharacterId ? "bi-chevron-up" : "bi-eye")"></i>
+                            @(ExpandedCharacterId == request.CharacterId ? "Hide Details" : "View Character")
+                        </button>
+                    </div>
+
+                    @if (ExpandedCharacterId == request.CharacterId && ExpandedCharacter != null)
+                    {
+                        <div class="border rounded p-2 mb-2" style="font-size: 0.85rem;">
+                            <div class="row">
+                                <div class="col-6">
+                                    <strong>Attributes:</strong>
+                                    <ul class="list-unstyled mb-0 small">
+                                        @foreach (var attr in ExpandedCharacter.AttributeList)
+                                        {
+                                            <li>@attr.Name: @attr.Value</li>
+                                        }
+                                    </ul>
+                                </div>
+                                <div class="col-6">
+                                    <strong>Health:</strong>
+                                    <ul class="list-unstyled mb-0 small">
+                                        <li>FAT: @ExpandedCharacter.Fatigue.Value / @ExpandedCharacter.Fatigue.BaseValue</li>
+                                        <li>VIT: @ExpandedCharacter.Vitality.Value / @ExpandedCharacter.Vitality.BaseValue</li>
+                                    </ul>
+                                </div>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(ExpandedCharacter.Description))
+                            {
+                                <div class="mt-2">
+                                    <strong>Description:</strong>
+                                    <p class="mb-0 small">@ExpandedCharacter.Description</p>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-success btn-sm flex-grow-1"
+                                disabled="@IsProcessing"
+                                @onclick="() => OnApprove.InvokeAsync(request.Id)">
+                            <i class="bi bi-check-lg"></i> Approve
+                        </button>
+                        <button class="btn btn-danger btn-sm flex-grow-1"
+                                disabled="@IsProcessing"
+                                @onclick="() => OnDeny.InvokeAsync(request.Id)">
+                            <i class="bi bi-x-lg"></i> Deny
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IEnumerable<GameMechanics.GamePlay.JoinRequestInfo> Requests { get; set; } = [];
+
+    /// <summary>The character whose details are open, if any.</summary>
+    [Parameter]
+    public int? ExpandedCharacterId { get; set; }
+
+    /// <summary>That character, once loaded.</summary>
+    [Parameter]
+    public GameMechanics.CharacterEdit? ExpandedCharacter { get; set; }
+
+    /// <summary>An approval or denial is running; the buttons are disabled meanwhile.</summary>
+    [Parameter]
+    public bool IsProcessing { get; set; }
+
+    /// <summary>Show or hide a requesting character's details (by character id).</summary>
+    [Parameter]
+    public EventCallback<int> OnToggleDetails { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnApprove { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid> OnDeny { get; set; }
+}

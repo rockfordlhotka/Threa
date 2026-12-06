@@ -1,0 +1,140 @@
+@* The GM table's NPCs: the hidden ones (collapsed by default) and the visible ones by disposition *@
+@using GameMechanics.GamePlay
+
+<div class="card mt-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-people me-1"></i>NPCs</strong>
+        <div class="d-flex gap-2 align-items-center">
+            <span class="badge bg-secondary">@Roster.Npcs.Count()</span>
+            <button class="btn btn-primary btn-sm" @onclick="OnSpawn">
+                <i class="bi bi-plus-lg me-1"></i>Spawn NPC
+            </button>
+        </div>
+    </div>
+    <div class="card-body" style="max-height: 500px; overflow-y: auto;">
+        @if (!Roster.Npcs.Any())
+        {
+            <div class="text-center text-muted py-3">
+                <i class="bi bi-person-badge fs-3 opacity-50 d-block mb-2"></i>
+                No NPCs at this table. Spawn from templates to begin.
+            </div>
+        }
+        else
+        {
+            var hiddenNpcs = Roster.Hidden;
+            @* Hidden Section - Collapsed by default, shows count *@
+            @if (hiddenNpcs.Any())
+            {
+                <div class="npc-group mb-3">
+                    <button class="btn btn-sm w-100 d-flex justify-content-between align-items-center py-1"
+                            style="background: var(--color-bg-tertiary);"
+                            @onclick="() => showHiddenSection = !showHiddenSection">
+                        <span>
+                            <i class="bi bi-eye-slash text-muted me-1"></i>
+                            Hidden (@hiddenNpcs.Count())
+                        </span>
+                        <div class="d-flex align-items-center gap-1">
+                            @if (showHiddenSection)
+                            {
+                                <span class="btn btn-outline-secondary btn-sm py-0 px-1"
+                                      @onclick:stopPropagation="true"
+                                      @onclick="() => OnSelectAll.InvokeAsync(hiddenNpcs)"
+                                      title="Select all hidden NPCs">
+                                    <i class="bi bi-check2-all" style="font-size: 0.8rem;"></i>
+                                </span>
+                                <span class="btn btn-outline-secondary btn-sm py-0 px-1"
+                                      @onclick:stopPropagation="true"
+                                      @onclick="() => OnDeselectAll.InvokeAsync(hiddenNpcs)"
+                                      title="Deselect all hidden NPCs">
+                                    <i class="bi bi-x-lg" style="font-size: 0.8rem;"></i>
+                                </span>
+                            }
+                            <i class="bi @(showHiddenSection ? "bi-chevron-up" : "bi-chevron-down")"></i>
+                        </div>
+                    </button>
+
+                    @if (showHiddenSection)
+                    {
+                        <div class="mt-2">
+                            <div class="row row-cols-2 row-cols-lg-3 g-2">
+                                @foreach (var npc in hiddenNpcs)
+                                {
+                                    <div class="col" @key="@($"hidden-{npc.CharacterId}-{ListVersion}")">
+                                        <HiddenNpcCard Character="@npc"
+                                                      IsMultiSelected="@SelectedIds.Contains(npc.CharacterId)"
+                                                      IsSelectable="true"
+                                                      OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(npc.CharacterId))"
+                                                      OnReveal="OnReveal"
+                                                      OnClick="OnOpen" />
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (Roster.Hostile.Any())
+            {
+                <NpcGroup Title="Hostile" Icon="bi-skull-crossbones" HeaderClass="text-danger" Npcs="Roster.Hostile"
+                          FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
+                          OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnOpen="OnOpen" />
+            }
+
+            @if (Roster.Neutral.Any())
+            {
+                <NpcGroup Title="Neutral" Icon="bi-circle" HeaderClass="text-secondary" Npcs="Roster.Neutral"
+                          FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
+                          OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnOpen="OnOpen" />
+            }
+
+            @if (Roster.Friendly.Any())
+            {
+                <NpcGroup Title="Friendly" Icon="bi-heart" HeaderClass="text-success" Npcs="Roster.Friendly"
+                          FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
+                          OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnOpen="OnOpen" />
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public TableRoster Roster { get; set; } = new(null);
+
+    [Parameter]
+    public int? FocusedCharacterId { get; set; }
+
+    /// <summary>The characters selected for batch actions (the page's set).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlySet<int> SelectedIds { get; set; } = new HashSet<int>();
+
+    /// <summary>Bumped by the page on every list refresh, so the cards are rebuilt.</summary>
+    [Parameter]
+    public int ListVersion { get; set; }
+
+    [Parameter]
+    public EventCallback OnSpawn { get; set; }
+
+    [Parameter]
+    public EventCallback<int> OnToggleSelection { get; set; }
+
+    [Parameter]
+    public EventCallback<IEnumerable<TableCharacterInfo>> OnSelectAll { get; set; }
+
+    [Parameter]
+    public EventCallback<IEnumerable<TableCharacterInfo>> OnDeselectAll { get; set; }
+
+    /// <summary>Show a hidden NPC to the players.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnReveal { get; set; }
+
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnOpen { get; set; }
+
+    // The hidden group is collapsed until the GM opens it
+    private bool showHiddenSection = false;
+}

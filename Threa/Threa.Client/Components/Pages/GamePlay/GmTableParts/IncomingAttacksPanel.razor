@@ -1,0 +1,35 @@
+@* Player attacks on the table's NPCs, waiting for the GM to defend *@
+@using GameMechanics.Messaging
+
+<div class="card mb-3 border-danger">
+    <div class="card-header bg-danger text-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-exclamation-triangle me-1"></i>Incoming Player Attacks</strong>
+        <span class="badge bg-white text-danger">@Requests.Count</span>
+    </div>
+    <div class="card-body py-2">
+        @foreach (var request in Requests)
+        {
+            <div class="d-flex justify-content-between align-items-center mb-2 p-2 rounded" style="background: var(--color-bg-tertiary);">
+                <div>
+                    <i class="bi bi-person-fill text-primary me-1"></i>
+                    <strong>@request.AttackerName</strong>
+                    <span class="text-muted mx-1">→</span>
+                    <i class="bi bi-person-badge text-secondary me-1"></i>
+                    <strong>@request.DefenderName</strong>
+                </div>
+                <button class="btn btn-sm btn-danger" @onclick="() => OnDefend.InvokeAsync(request)">
+                    <i class="bi bi-shield me-1"></i>Defend
+                </button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<TargetingRequestMessage> Requests { get; set; } = [];
+
+    /// <summary>Open the exchange to defend the NPC.</summary>
+    [Parameter]
+    public EventCallback<TargetingRequestMessage> OnDefend { get; set; }
+}
