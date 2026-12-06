@@ -1,0 +1,104 @@
+@* The combat content's Other tiles: medical, apply healing, rest, activate, reload and unload *@
+
+<div class="card combat-group-other mb-3">
+    <div class="card-header">
+        <i class="bi bi-gear"></i> <strong>Other</strong>
+    </div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn combat-tile combat-tile-other @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="OnMedical"
+                    disabled="@(!CanAct)"
+                    title="@(CanAct ? "First-Aid, Nursing, Doctor (1 AP + 1 FAT)" : "Medical requires 1 AP + 1 FAT")">
+                <i class="bi bi-heart-pulse"></i>
+                <span>Medical</span>
+            </button>
+            <button class="btn combat-tile combat-tile-other"
+                    @onclick="OnApplyHealing"
+                    title="Apply healing from a treatment, spell, or other source (enter SV and class)">
+                <i class="bi bi-bandaid-fill"></i>
+                <span>Apply Healing</span>
+            </button>
+            <button class="btn combat-tile combat-tile-other @(!CanRest && !(Character?.IsPassedOut ?? true) ? "combat-tile-dimmed" : "")"
+                    @onclick="OnRest"
+                    disabled="@(!CanRest)"
+                    title="@CombatView.RestTitle(Character)">
+                <i class="bi bi-cup-hot"></i>
+                <span>Rest</span>
+            </button>
+            @if (HasToggleableItems)
+            {
+                <button class="btn combat-tile combat-tile-other @(!CanActivate ? "combat-tile-dimmed" : "")"
+                        @onclick="OnActivate"
+                        disabled="@(!CanActivate)"
+                        title="Turn equipped items' effects on or off">
+                    <i class="bi bi-cpu"></i>
+                    <span>Activate</span>
+                </button>
+            }
+            @if (HasRangedWeapon)
+            {
+                <button class="btn combat-tile combat-tile-other @(!CanAct ? "combat-tile-dimmed" : "")"
+                        @onclick="OnReload"
+                        disabled="@(!CanAct)"
+                        title="@(CanAct ? "Reload a ranged weapon (1 AP + 1 FAT)" : "Reload requires 1 AP + 1 FAT")">
+                    <i class="bi bi-box-arrow-in-down"></i>
+                    <span>Reload</span>
+                </button>
+            }
+            @if (HasWeaponWithAmmo)
+            {
+                <button class="btn combat-tile combat-tile-other @(!CanAct ? "combat-tile-dimmed" : "")"
+                        @onclick="OnUnload"
+                        disabled="@(!CanAct)"
+                        title="@(CanAct ? "Remove ammo from weapon (1 AP + 1 FAT)" : "Unload requires 1 AP + 1 FAT")">
+                    <i class="bi bi-box-arrow-up"></i>
+                    <span>Unload</span>
+                </button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+
+    /// <summary>The character can pay 1 AP + 1 FAT (<see cref="CombatView.CanAct"/>).</summary>
+    [Parameter]
+    public bool CanAct { get; set; }
+
+    /// <summary>An equipped item has an effect that can be turned on and off.</summary>
+    [Parameter]
+    public bool HasToggleableItems { get; set; }
+
+    [Parameter]
+    public bool HasRangedWeapon { get; set; }
+
+    /// <summary>A ranged weapon has rounds loaded.</summary>
+    [Parameter]
+    public bool HasWeaponWithAmmo { get; set; }
+
+    [Parameter]
+    public EventCallback OnMedical { get; set; }
+
+    [Parameter]
+    public EventCallback OnApplyHealing { get; set; }
+
+    [Parameter]
+    public EventCallback OnRest { get; set; }
+
+    [Parameter]
+    public EventCallback OnActivate { get; set; }
+
+    [Parameter]
+    public EventCallback OnReload { get; set; }
+
+    [Parameter]
+    public EventCallback OnUnload { get; set; }
+
+    private bool CanRest => CombatView.CanRest(Character);
+
+    // Free toggles need no AP; the screen says why a paid one can't be made
+    private bool CanActivate => Character != null;
+}

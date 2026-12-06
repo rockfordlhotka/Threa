@@ -1,0 +1,89 @@
+@* The combat content's Actions tiles: attack, targeted attack, ranged, action and use skill *@
+@using GameMechanics.Messaging
+
+<div class="card combat-group-actions mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-lightning-charge"></i> <strong>Actions</strong></span>
+        @if (Table?.IsInCombat == true)
+        {
+            <span class="badge bg-danger">Round @Table.CurrentRound</span>
+        }
+    </div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="OnAttack"
+                    disabled="@(!CanAct)"
+                    title="@(CanAct ? "Melee attack (1 AP + 1 FAT)" : "Attack requires 1 AP + 1 FAT")">
+                <i class="bi bi-bullseye"></i>
+                <span>Attack</span>
+            </button>
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.MeleeAttack)"
+                    disabled="@(!CanAct || !HasTargets)"
+                    title="@(CanAct ? "Attack a target at your table" : "Attack requires 1 AP + 1 FAT")">
+                <i class="bi bi-person-plus"></i>
+                <span>Target</span>
+            </button>
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="OnRangedAttack"
+                    disabled="@(!CanAct || !HasRangedWeapon)"
+                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack")">
+                <i class="bi bi-crosshair"></i>
+                <span>Ranged</span>
+            </button>
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.RangedAttack)"
+                    disabled="@(!CanAct || !HasRangedWeapon || !HasTargets)"
+                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack on a target at your table")">
+                <i class="bi bi-person-plus"></i>
+                <span>Ranged Target</span>
+            </button>
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="OnAnonymousAction"
+                    disabled="@(!CanAct)"
+                    title="@(CanAct ? "Attribute-only roll vs TV (1 AP + 1 FAT)" : "Action requires 1 AP + 1 FAT")">
+                <i class="bi bi-dice-5"></i>
+                <span>Action</span>
+            </button>
+            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
+                    @onclick="OnSkillCheck"
+                    disabled="@(!CanAct)"
+                    title="@(CanAct ? "Skill check from any skill" : "Skill check requires 1 AP + 1 FAT")">
+                <i class="bi bi-journal-check"></i>
+                <span>Use Skill</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
+    /// <summary>The character can pay 1 AP + 1 FAT (<see cref="CombatView.CanAct"/>).</summary>
+    [Parameter]
+    public bool CanAct { get; set; }
+
+    /// <summary>There is someone at the table to target.</summary>
+    [Parameter]
+    public bool HasTargets { get; set; }
+
+    [Parameter]
+    public bool HasRangedWeapon { get; set; }
+
+    [Parameter]
+    public EventCallback OnAttack { get; set; }
+
+    [Parameter]
+    public EventCallback<TargetingActionType> OnTargetedAttack { get; set; }
+
+    [Parameter]
+    public EventCallback OnRangedAttack { get; set; }
+
+    [Parameter]
+    public EventCallback OnAnonymousAction { get; set; }
+
+    [Parameter]
+    public EventCallback OnSkillCheck { get; set; }
+}

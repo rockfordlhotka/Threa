@@ -1,0 +1,48 @@
+@* The combat content's Standard Skills tiles: the eight standard skills and skills only a chip grants *@
+
+<div class="card combat-group-skills mb-3">
+    <div class="card-header">
+        <i class="bi bi-person-gear"></i> <strong>Standard Skills</strong>
+    </div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2">
+            @foreach (var skill in CombatView.StandardSkills(Character))
+            {
+                var skillCtx = new GameMechanics.SkillCheckContext(skill.Name, skill.PrimaryAttribute, skill.AbilityScore);
+                <button class="btn combat-tile combat-tile-skills @(!CanAct ? "combat-tile-dimmed" : "")"
+                        @onclick="() => OnSkill.InvokeAsync(skillCtx)"
+                        disabled="@(!CanAct)"
+                        title="@(CanAct ? $"{skill.Name} (AS {skill.AbilityScore}) - 1 AP + 1 FAT" : $"{skill.Name} requires 1 AP + 1 FAT")">
+                    <i class="bi bi-check-circle"></i>
+                    <span>@skill.Name</span>
+                </button>
+            }
+            @foreach (var granted in CombatView.ChipOnlySkills(Character))
+            {
+                var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
+                var chipCtx = new GameMechanics.SkillCheckContext(granted.SkillName, granted.PrimaryAttribute, chipAS, IsChipSkill: true);
+                <button class="btn combat-tile combat-tile-skills @(!CanAct ? "combat-tile-dimmed" : "")"
+                        @onclick="() => OnSkill.InvokeAsync(chipCtx)"
+                        disabled="@(!CanAct)"
+                        title="@(CanAct ? $"{granted.SkillName} via chip (AS {chipAS}) - 1 AP + 1 FAT" : $"{granted.SkillName} requires 1 AP + 1 FAT")"
+                        style="border-color: var(--bs-info); color: var(--bs-info);">
+                    <i class="bi bi-cpu"></i>
+                    <span>@granted.SkillName</span>
+                </button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+
+    /// <summary>The character can pay 1 AP + 1 FAT (<see cref="CombatView.CanAct"/>).</summary>
+    [Parameter]
+    public bool CanAct { get; set; }
+
+    /// <summary>A skill tile was clicked: open the skill check with it chosen.</summary>
+    [Parameter]
+    public EventCallback<GameMechanics.SkillCheckContext> OnSkill { get; set; }
+}

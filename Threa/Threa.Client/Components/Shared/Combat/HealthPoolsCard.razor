@@ -1,0 +1,68 @@
+@* The combat content's FAT and VIT bars and wound count *@
+
+<div class="card mb-3">
+    <div class="card-header d-flex align-items-center gap-2">
+        <i class="bi bi-heart-pulse"></i>
+        <strong>Health Pools</strong>
+    </div>
+    <div class="card-body">
+        @{
+            var fatPercent = CombatView.FatPercent(Character);
+            var vitPercent = CombatView.VitPercent(Character);
+            var woundCount = CombatView.WoundCount(Character);
+        }
+        <!-- Fatigue -->
+        <div class="mb-2">
+            <div class="d-flex justify-content-between small mb-1">
+                <span>FAT</span>
+                <span class="fw-bold" style="color: @(fatPercent <= 25 ? "var(--color-accent-red)" : "var(--color-text-primary)")">
+                    @Character?.Fatigue.Value / @Character?.Fatigue.BaseValue
+                </span>
+            </div>
+            <div class="progress" style="height: 6px;">
+                <div class="progress-bar" role="progressbar"
+                     style="width: @(fatPercent)%; background-color: var(--progress-fat-color);"
+                     aria-valuenow="@(Character?.Fatigue.Value ?? 0)"
+                     aria-valuemin="0"
+                     aria-valuemax="@(Character?.Fatigue.BaseValue ?? 1)">
+                </div>
+            </div>
+        </div>
+        <!-- Vitality -->
+        <div class="mb-2">
+            <div class="d-flex justify-content-between small mb-1">
+                <span>VIT</span>
+                <span class="fw-bold" style="color: @(vitPercent <= 25 ? "var(--color-accent-red)" : "var(--color-text-primary)")">
+                    @Character?.Vitality.Value / @Character?.Vitality.BaseValue
+                </span>
+            </div>
+            <div class="progress" style="height: 6px;">
+                <div class="progress-bar" role="progressbar"
+                     style="width: @(vitPercent)%; background-color: var(--progress-vit-color);"
+                     aria-valuenow="@(Character?.Vitality.Value ?? 0)"
+                     aria-valuemin="0"
+                     aria-valuemax="@(Character?.Vitality.BaseValue ?? 1)">
+                </div>
+            </div>
+        </div>
+        <!-- Wounds -->
+        @if (woundCount > 0)
+        {
+            <div class="d-flex justify-content-between small mt-2" style="color: var(--color-accent-red);">
+                <span><i class="bi bi-bandaid"></i> Wounds: @woundCount</span>
+                <span class="fw-bold">@(woundCount * -2) AS</span>
+            </div>
+        }
+        else
+        {
+            <div class="small text-muted mt-2">
+                <i class="bi bi-bandaid"></i> No wounds
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+}

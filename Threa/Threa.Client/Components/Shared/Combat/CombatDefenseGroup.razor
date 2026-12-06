@@ -1,0 +1,78 @@
+@* The combat content's Defense tiles (defend, take damage) and stance chips *@
+@using GameMechanics.Combat
+
+<div class="card combat-group-defense mb-3">
+    <div class="card-header">
+        <i class="bi bi-shield-shaded"></i> <strong>Defense</strong>
+    </div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn combat-tile combat-tile-defense @(CanActivelyDefend ? "" : "combat-tile-dimmed")"
+                    @onclick="OnDefend"
+                    disabled="@(!CanActivelyDefend)"
+                    title="@(CanActivelyDefend ? "Defend against an attack" : "Passive defense only (no AP for active defense)")">
+                <i class="bi bi-shield-shaded"></i>
+                <span>Defend</span>
+            </button>
+            <button class="btn combat-tile combat-tile-defense"
+                    @onclick="OnTakeDamage"
+                    title="Resolve damage from falls, spells, or other sources">
+                <i class="bi bi-bandaid"></i>
+                <span>Take Damage</span>
+            </button>
+        </div>
+        <hr class="my-2" />
+        <div class="d-flex flex-wrap gap-1 align-items-center">
+            <small class="text-muted me-1">Stance:</small>
+            <button class="btn btn-sm stance-chip @(ActiveStance == "normal" ? "active" : "")"
+                    @onclick="() => OnStance.InvokeAsync(CombatStance.Normal)"
+                    title="No special defensive focus">
+                Normal
+            </button>
+            <button class="btn btn-sm stance-chip @(ActiveStance == "parry" ? "active" : "")"
+                    @onclick="() => OnStance.InvokeAsync(CombatStance.ParryMode)"
+                    disabled="@(!HasParryWeapon || !CanActivelyDefend)"
+                    title="@CombatView.ParryModeChipTooltip(HasParryWeapon, CanActivelyDefend)">
+                Parry Mode
+            </button>
+            <button class="btn btn-sm stance-chip @(ActiveStance == "dodge" ? "active" : "")"
+                    @onclick="() => OnStance.InvokeAsync(CombatStance.DodgeFocus)"
+                    title="Pre-selects dodge when defending">
+                Dodge Focus
+            </button>
+            <button class="btn btn-sm stance-chip @(ActiveStance == "block" ? "active" : "")"
+                    @onclick="() => OnStance.InvokeAsync(CombatStance.BlockWithShield)"
+                    disabled="@(!HasShieldEquipped)"
+                    title="@(!HasShieldEquipped ? "Requires shield equipped" : "Pre-selects shield block when defending")">
+                Block
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>An active defense can be paid (<see cref="CombatView.CanActivelyDefend"/>).</summary>
+    [Parameter]
+    public bool CanActivelyDefend { get; set; }
+
+    /// <summary>The active stance chip (<see cref="CombatView.ActiveStance"/>).</summary>
+    [Parameter]
+    public string ActiveStance { get; set; } = "normal";
+
+    /// <summary>A melee weapon in hand to parry with.</summary>
+    [Parameter]
+    public bool HasParryWeapon { get; set; }
+
+    [Parameter]
+    public bool HasShieldEquipped { get; set; }
+
+    [Parameter]
+    public EventCallback OnDefend { get; set; }
+
+    [Parameter]
+    public EventCallback OnTakeDamage { get; set; }
+
+    /// <summary>A stance chip was clicked (the owner changes it through <c>CombatService.SetStance</c>).</summary>
+    [Parameter]
+    public EventCallback<CombatStance> OnStance { get; set; }
+}

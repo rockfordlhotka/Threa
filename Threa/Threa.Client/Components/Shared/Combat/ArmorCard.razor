@@ -1,0 +1,56 @@
+@* The combat content's equipped armor and shields: slot, locations covered and durability *@
+@using GameMechanics.Combat
+@using Threa.Dal.Dto
+
+<div class="card">
+    <div class="card-header d-flex align-items-center gap-2">
+        <i class="bi bi-shield"></i>
+        <strong>Armor</strong>
+    </div>
+    <div class="card-body">
+        @{
+            var armorPieces = CombatView.ArmorPieces(EquippedItems);
+        }
+        @if (armorPieces.Any())
+        {
+            @foreach (var piece in armorPieces)
+            {
+                var coveredLocations = EquipmentLocationMapper.GetCoveredLocations(piece.EquippedSlot);
+                <div class="mb-2">
+                    <div class="d-flex justify-content-between small">
+                        <span class="text-muted">@piece.EquippedSlot</span>
+                        <span class="fw-bold">@(piece.Template?.Name ?? "Unknown")</span>
+                    </div>
+                    @if (coveredLocations.Length > 0)
+                    {
+                        <div class="small text-muted mt-1">
+                            Covers: @string.Join(", ", coveredLocations.Select(CombatView.FormatHitLocation))
+                        </div>
+                    }
+                    @if (piece.CurrentDurability.HasValue && piece.Template?.MaxDurability.HasValue == true)
+                    {
+                        var durPercent = CombatView.DurabilityPercent(piece);
+                        <div class="progress mt-1" style="height: 4px;">
+                            <div class="progress-bar" role="progressbar"
+                                 style="width: @(durPercent)%; background-color: @(durPercent > 50 ? "var(--color-accent-green)" : durPercent > 25 ? "var(--color-accent-gold)" : "var(--color-accent-red)");"
+                                 aria-valuenow="@piece.CurrentDurability.Value"
+                                 aria-valuemin="0"
+                                 aria-valuemax="@piece.Template.MaxDurability.Value">
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <p class="text-muted small mb-0"><em>No armor equipped</em></p>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The character's equipped items as stored now (loaded by <c>CombatContent</c>).</summary>
+    [Parameter, EditorRequired]
+    public List<CharacterItem> EquippedItems { get; set; } = new();
+}
