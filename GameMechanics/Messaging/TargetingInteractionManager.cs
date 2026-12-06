@@ -138,6 +138,13 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             i.State != TargetingState.Cancelled);
     }
 
+    /// <inheritdoc />
+    public IReadOnlyList<TargetingInteraction> GetOpenInteractionsForTable(Guid tableId) =>
+        _interactions.Values
+            .Where(i => i.TableId == tableId && !IsFinished(i))
+            .OrderBy(i => i.CreatedAt)
+            .ToList();
+
     /// <summary>
     /// Gets all pending interactions for a defender (queued).
     /// </summary>

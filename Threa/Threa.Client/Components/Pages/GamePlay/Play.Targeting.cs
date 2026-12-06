@@ -103,7 +103,8 @@ public partial class Play
                 if (isTargetingAttacker && !e.DamageAccepted && currentTargetingInteraction?.Resolution != null)
                 {
                     // Ammo used by a ranged attack, a poor Physicality check's AV penalty (melee),
-                    // concentration: applied once to our character as stored, then reloaded
+                    // concentration: the exchange applies it once to our character as stored when
+                    // it resolves (and logs it); this makes sure, then reloads
                     var resolved = currentTargetingInteraction;
                     AttackerAftermath? done = null;
                     await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
@@ -113,17 +114,6 @@ public partial class Play
                     if (done is { AmmoConsumed: > 0 } && tabCombatRef != null && resolved.Resolution is { } res)
                         await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
 
-                    if (character != null && done?.Outcome is { } aftermath)
-                    {
-                        if (aftermath.PhysicalityPenaltyDescription != null)
-                            AddLogEntry($"Physicality check: {aftermath.PhysicalityPenaltyDescription}", ActivityCategory.Combat);
-                        if (aftermath.ConcentrationNote != null)
-                            AddLogEntry(aftermath.ConcentrationNote, ActivityCategory.Combat);
-                        if (aftermath.TreatmentNote != null)
-                            AddLogEntry(aftermath.TreatmentNote, ActivityCategory.Health);
-                        if (aftermath.EffectsApplied.Count > 0)
-                            AddLogEntry($"{character.Name} gains {string.Join(", ", aftermath.EffectsApplied)} from the hit.", ActivityCategory.Effect);
-                    }
                 }
             }
 
@@ -361,8 +351,9 @@ public partial class Play
         if (currentTargetingInteraction == null) return;
         var interaction = currentTargetingInteraction;
 
-        // Damage (pending pools) and on-hit effects, applied once to our character as stored, if
-        // we're the defender; then the attacker is told
+        // Rocky 2026-12-06: the hit landed when the exchange resolved (the exchange applied it to
+        // our character as stored, and logged it). Accepting acknowledges it: make sure it's applied,
+        // reload, and tell the attacker
         AcceptedHit? hit = null;
         if (!isTargetingAttacker && character != null)
         {
@@ -377,25 +368,6 @@ public partial class Play
 
         if (hit?.Status == ResultStatus.Unavailable)
             errorMessage = AcceptedHit.UnavailableMessage;
-        if (hit?.Outcome is { } outcome)
-        {
-            // A miss can still have broken (or tested) concentration
-            if (outcome.ConcentrationNote != null)
-                AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
-            if (outcome.Applied)
-            {
-                AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                    (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
-                    $" from {interaction.AttackerName}", ActivityCategory.Combat);
-                if (outcome.DurabilityChanges.Count > 0)
-                    AddLogEntry($"Armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
-                if (outcome.EffectsApplied.Count > 0)
-                    AddLogEntry($"On-hit effects applied: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
-                if (outcome.Warning != null)
-                    AddLogEntry($"Warning: {outcome.Warning}", ActivityCategory.Combat);
-            }
-        }
-
         StateHasChanged();
     }
 

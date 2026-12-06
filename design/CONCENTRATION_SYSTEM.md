@@ -166,8 +166,8 @@ will empty FAT or VIT, the character is incapacitated and concentration breaks e
 check held.
 
 **When it happens** (`CombatService.CheckConcentrationUnderAttack`):
-- In a targeted exchange (Play, GM table, NPC agents): when the defender accepts the result, hit
-  or miss. An attack breaks the attacker's own concentration when it resolves; an attack called off
+- In a targeted exchange (Play, GM table, NPC agents): when the exchange resolves (its result is
+  applied then, TARGETED_EXCHANGE.md "Resolution"), hit or miss. An attack breaks the attacker's own concentration when it resolves; an attack called off
   before then doesn't.
 - On the Play page's Defend screen: an active defense (and entering parry mode) asks first, then
   ends concentration. A passive defense makes the check against the attacker's AV entered there: on

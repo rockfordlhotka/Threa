@@ -90,19 +90,78 @@ When the exchange resolves, both sides' active payments are **spent**: a later c
 does nothing (the manager keeps a resolved exchange resolved), and nothing is refunded. A payment that
 was already owed (a side unlocked before) is still refunded.
 
-Applying the result also goes through the owner, once per exchange, on the stored characters. The
-owner keeps the resolved exchange (the manager forgets it a few minutes after it resolves) until its
-hit and the attacker's aftermath are both applied, or for `ResultRetention` (12 hours), so Accept
-Damage still works later. Each returns `Applied`, `AlreadyApplied` (a second click: nothing more
-happens) or `Unavailable` (not resolved, or no longer known after an app restart: pages say the
-result wasn't applied):
+**The result lands at resolution** (Rocky 2026-12-06: "When an attacker locks in and succeeds with
+an attack, it can't be the defender who is able to just cancel the attack and not get anything in
+terms of damage, period"). When the exchange resolves, the owner applies its result on the stored
+characters at once, whatever page is or isn't open:
 
-- `ApplyHitAsync`: the defender accepts the result (`CombatService.ApplyHitAsync`: damage into the
-  pending pools, wounds, durability, on-hit effects, concentration). The defender's page (Play, the
-  GM's character modal), the GM table (an NPC) or the NPC agent calls it; a second call does nothing.
-- `ApplyAttackerAftermathAsync`: the attacker's side (`CombatService.ConsumeAmmoAsync` and
-  `ApplyAttackerAftermath`: ammo, concentration, treatment, the attacker's own on-hit effects, a
-  poor Physicality check's penalty). The attacker's page or agent calls it when the result arrives.
+- the hit, to the defender (`ApplyHitAsync` → `CombatService.ApplyHitAsync`: damage into the pending
+  pools, wounds, durability, on-hit effects, the concentration check), as whoever locked in the
+  defense;
+- the attacker's aftermath (`ApplyAttackerAftermathAsync` → `CombatService.ConsumeAmmoAsync` and
+  `ApplyAttackerAftermath`: ammo, concentration, treatment, the attacker's own on-hit effects, a poor
+  Physicality check's penalty), as whoever locked in the attack.
+
+Each is applied once and written to the activity log by the owner. One whose save fails stays
+pending and is tried again like an owed refund (on the exchange's next step and every
+`RetryInterval`): a hit is never lost. A defender who closes the tab, leaves the page or never
+clicks still takes the damage. **Accept Damage is an acknowledgement**: it calls `ApplyHitAsync`
+(which returns `AlreadyApplied`, with what was applied, or applies it if the automatic step hasn't
+run yet), reloads, and publishes `DamageAccepted` for the attacker's view. The attacker's page and
+the NPC agent call `ApplyAttackerAftermathAsync` the same way.
+
+The owner keeps the resolved exchange (the manager forgets it a few minutes after it resolves) until
+its hit and the attacker's aftermath are both applied, or for `ResultRetention` (12 hours). Each call
+returns `Applied`, `AlreadyApplied`, or `Unavailable` (not resolved, or no longer known after an app
+restart: pages say the result wasn't applied). An exchange resolved without the owner knowing who
+locked a side in (its sides confirmed straight through the manager, as some tests do) waits for an
+explicit call for that side.
+
+## End of round
+
+(Rocky 2026-12-06.) When the GM ends the round (`TableTimeService.AdvanceRoundsAsync`, also through
+`RoundPhaseService.EndRoundAsync`) or moves time on by at least a round (`AdvanceTimeAsync`,
+`SetTimeAsync` forward), every exchange still open at the table is settled first
+(`ExchangePayments.EndOfRoundAsync`, as the GM):
+
+- **The attacker has locked in**: the exchange is not called off. It resolves against the defender as
+  they stand: their locked-in defense if they locked one in, otherwise a **passive defense** (no cost)
+  locked in for them. The hit (if any) and the attacker's aftermath are applied at once, as above.
+- **The attacker hasn't locked in**: the exchange is called off and every payment refunded (a
+  defender's locked-in dodge, for one). Pages get the usual cancel message.
+
+This runs **before** the round's character processing (`ActionPoints.EndOfRound`): a refund lands
+while the AP still counts as this round's, so the round's recovery (capped at Max AP) isn't added on
+top of it, and a hit's damage is in the pending pools the round's processing applies. A refund or
+hit whose save fails is still stored later by the retry (a refund stored after the round's recovery
+can leave the character up to its cost above what the recovery alone would give). Each settled
+exchange is a line in the activity log.
+
+## No way out for the defender
+
+Nothing on the defender's side calls off an exchange the attacker has locked in (Rocky 2026-12-06):
+
+- the defender's page has no cancel (only the attacker's modal does); leaving, hiding the modal or
+  closing the tab leaves the exchange open;
+- the defender can unlock (change) its defense, which keeps the exchange open; it then resolves when
+  the defender locks in again, or at the end of the round against a passive defense;
+- the GM hiding or removing the defending NPC no longer makes the attacker's page call off a
+  locked-in attack (`ExchangePayments.MayCallOffForMissingTarget`); an attack not yet locked in is
+  still called off then;
+- the GM table leaving unlocks its NPC defenses (as before), which also keeps the exchange open.
+
+The attacker (or the GM, for the attacker) may still call off their own attack before it resolves,
+and it is refunded.
+
+## The GM locking in a player's side
+
+(Rocky 2026-12-06.) When the GM locks in a player's attack (the GM table's targeting modal for an
+attack on an NPC, `ToggleNpcAttackerConfirm`, or the GM's character modal for a player's character),
+or a player's defense (the GM's character modal), the owner charges the player's character exactly
+as for the player's own lock-in: on the character as stored, in one unit of work, a refusal leaves it
+unconfirmed, and an unlock or a cancel refunds it. It runs as the GM: the business objects' rules let
+a GM change any character, and the owner adds that a GM acts for another player's character only at
+the table they run (`AccessChecks.IsTableGameMasterAsync`; an administrator anywhere).
 
 ## Messages
 
@@ -117,8 +176,8 @@ unchanged.
 
 | Page | Lock in | Edit (unlock) | Cancel | Result |
 |------|---------|---------------|--------|--------|
-| Play page | `LockInAttackAsync` / `LockInDefenseAsync`, then reload | `UnlockAsync` | `CancelAsync` (also when the page is left with its own attack open) | `ApplyHitAsync` (defender), `ApplyAttackerAftermathAsync` (attacker) |
-| GM table (NPC defending) | `LockInDefenseAsync` with the defense shown | `UnlockAsync` | (only the attacker cancels) | `ApplyHitAsync` |
+| Play page | `LockInAttackAsync` / `LockInDefenseAsync`, then reload | `UnlockAsync` | `CancelAsync` (its own attack only: also when the page is left with it open, or its target is hidden before it's locked in) | acknowledge: `ApplyHitAsync` (defender), `ApplyAttackerAftermathAsync` (attacker), then reload |
+| GM table (NPC defending) | `LockInDefenseAsync` with the defense shown; `LockInAttackAsync` for the player attacking | `UnlockAsync` | (only the attacker cancels) | acknowledge: `ApplyHitAsync` |
 | GM's character modal | as the Play page | as the Play page | as the Play page | as the Play page |
 | NPC agent | `LockInAttackAsync` / `LockInDefenseAsync` | `UnlockAsync` (defense: the attacker never came) | `CancelAsync` (the agent stopped waiting) | `ApplyHitAsync`, `ApplyAttackerAftermathAsync` |
 
@@ -132,15 +191,15 @@ refunded), as before. A Play page that goes away with its own attack open calls 
 that goes away while defending leaves its defense locked in; if the attacker then cancels, the
 refund is made without the page.
 
-## Not covered (unchanged)
+## Decisions (Rocky 2026-12-06)
 
-- An exchange has no timeout of its own: one left open by both sides stays open, with its payments
-  active, until someone cancels it. An NPC agent that stops waiting for its own attack (after
-  `ExchangeTimeout`) calls it off; if the exchange resolved just before, the cancel does nothing and
-  the agent goes on with the result. An NPC defense whose attacker never locks in stays locked in
-  (and paid): the attack can still resolve, and the GM applies its hit from the GM table.
-- The GM confirming a player's attack on the GM table (`ToggleNpcAttackerConfirm`) confirms it without
-  charging the player, as before.
+- An exchange has no timeout of its own: one left open stays open, with its payments active, until
+  someone cancels it or the round ends (above).
+- An NPC agent's attack that gets no answer within `ExchangeTimeout` is called off and refunded; if
+  the exchange resolved just before, the cancel does nothing and the agent goes on with the result.
+- An NPC defense whose attacker never locks in stays locked in (and paid): the attack can still
+  resolve (at the latest when the round ends), and its hit lands then.
+- On an app restart, what was paid for an exchange still open stays spent (below).
 
 ## An app restart
 
