@@ -46,4 +46,15 @@ public class AmmoSourceInfo
     /// Special effect (e.g., "Incendiary", "Hollow-Point").
     /// </summary>
     public string? SpecialEffect { get; set; }
+
+    /// <summary>
+    /// The containers it's stowed in ("Backpack › Pouch"), or null when it's not in one.
+    /// </summary>
+    public string? StowedIn { get; set; }
+
+    /// <summary>
+    /// Extra AP a reload from it costs to get it out of where it's stowed
+    /// (<see cref="Items.ContainerRules.RetrievalAP"/>); 0 when it's within reach.
+    /// </summary>
+    public int RetrievalAP { get; set; }
 }

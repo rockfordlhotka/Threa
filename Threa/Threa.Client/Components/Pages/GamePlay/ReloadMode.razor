@@ -94,6 +94,10 @@
                                                     <strong>@mag.Name</strong>
                                                     <div class="small @(selectedMagazine?.ItemId == mag.ItemId ? "" : "text-muted")">
                                                         @(mag.IsLooseAmmo ? "Loose ammo" : "Magazine")
+                                                        @if (mag.StowedIn != null)
+                                                        {
+                                                            <span> · in @mag.StowedIn@(mag.RetrievalAP > 0 ? $" (+{mag.RetrievalAP} AP to get out)" : "")</span>
+                                                        }
                                                     </div>
                                                 </div>
                                                 <div class="text-end">
@@ -149,6 +153,13 @@
                                         <td>Ammo Source:</td>
                                         <td class="fw-bold">@selectedMagazine.Name</td>
                                     </tr>
+                                    @if (selectedMagazine.StowedIn != null)
+                                    {
+                                        <tr>
+                                            <td>Stowed In:</td>
+                                            <td>@selectedMagazine.StowedIn</td>
+                                        </tr>
+                                    }
                                     <tr>
                                         <td>Available:</td>
                                         <td class="fw-bold">@selectedMagazine.CurrentAmmo rounds</td>
@@ -401,13 +412,14 @@
 
     private string GetCostDisplay()
     {
-        return costType switch
-        {
-            ActionCostType.OneAPOneFat => "1 AP + 1 FAT",
-            ActionCostType.TwoAP => "2 AP",
-            _ => "Unknown"
-        };
+        var baseCost = ActionCost.For(costType);
+        if (selectedMagazine == null || selectedMagazine.RetrievalAP <= 0)
+            return Describe(baseCost);
+        var cost = WeaponReloadService.ReloadCost(baseCost, selectedMagazine);
+        return $"{Describe(cost)} (includes {selectedMagazine.RetrievalAP} AP to get it out of {selectedMagazine.StowedIn})";
     }
+
+    private static string Describe(ActionCost cost) => cost.FAT > 0 ? $"{cost.AP} AP + {cost.FAT} FAT" : $"{cost.AP} AP";
 
     private bool CanReload() =>
         !busy && !hasReloaded && Character != null && selectedWeapon != null && selectedMagazine != null &&

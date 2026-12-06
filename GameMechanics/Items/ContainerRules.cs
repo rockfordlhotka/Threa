@@ -6,6 +6,12 @@ using Threa.Dal.Dto;
 
 namespace GameMechanics.Items;
 
+/// <summary>
+/// Where an item is stowed: the containers it's inside ("Backpack › Pouch") and the extra AP it
+/// costs to get it out for an action (each container's retrieval AP, added up).
+/// </summary>
+public sealed record Stowage(string Path, int RetrievalAP);
+
 /// <summary>How full a container is: its contents' weight (after any magical weight reduction) and volume against its limits.</summary>
 public sealed record ContainerLoad(decimal CurrentWeight, decimal? MaxWeight, decimal CurrentVolume, decimal? MaxVolume)
 {
@@ -105,6 +111,34 @@ public static class ContainerRules
             .Where(i => i.ContainerItemId is not { } parent || !containers.Contains(parent))
             .Sum(i => WeightWithContents(i, items, templateOf));
     }
+
+    /// <summary>
+    /// The extra AP it costs to get the item out for an action: the retrieval AP of every
+    /// container it's inside (a magazine in a pouch in a backpack pays for both). 0 for an item
+    /// not in a container, or only in ones within reach (a magazine belt).
+    /// </summary>
+    public static int RetrievalAP(CharacterItem item, IReadOnlyCollection<CharacterItem> items, Func<int, ItemTemplate?> templateOf) =>
+        ContainersAbove(item, items).Sum(c => Math.Max(0, templateOf(c.ItemTemplateId)?.ContainerRetrievalAP ?? 0));
+
+    /// <summary>
+    /// Where the item is stowed (its containers' path and retrieval AP), or null when it isn't in
+    /// a container.
+    /// </summary>
+    public static Stowage? StowageOf(
+        CharacterItem item,
+        IReadOnlyCollection<CharacterItem> items,
+        Func<int, ItemTemplate?> templateOf,
+        Func<CharacterItem, string> nameOf)
+    {
+        var above = ContainersAbove(item, items);
+        if (above.Count == 0)
+            return null;
+        return new Stowage(string.Join(" › ", above.Select(nameOf)), RetrievalAP(item, items, templateOf));
+    }
+
+    /// <summary>An action's cost with the AP to get its item out of where it's stowed.</summary>
+    public static Combat.ActionCost WithRetrieval(Combat.ActionCost cost, int retrievalAP) =>
+        retrievalAP > 0 ? cost with { AP = cost.AP + retrievalAP } : cost;
 
     /// <summary>
     /// How much weight (pounds) the character can carry: 50 × 1.15^(Physicality − 10)

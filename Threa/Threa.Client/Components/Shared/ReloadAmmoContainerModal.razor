@@ -2,6 +2,7 @@
 
 @using GameMechanics
 @using GameMechanics.Combat
+@using GameMechanics.Items
 @using Threa.Dal
 @using Threa.Dal.Dto
 @using Radzen
@@ -58,7 +59,8 @@
                 {
                     var ammoName = ammo.CustomName ?? ammo.Template?.Name ?? "Unknown";
                     var ammoType = GetAmmoType(ammo);
-                    <option value="@ammo.Id">@ammoName (@ammoType) - x@ammo.StackSize</option>
+                    var stowedLabel = Stowed?.GetValueOrDefault(ammo.Id) is { } st ? $" - in {st.Path}" + (st.RetrievalAP > 0 ? $" (+{st.RetrievalAP} AP)" : "") : "";
+                    <option value="@ammo.Id">@ammoName (@ammoType) - x@ammo.StackSize@stowedLabel</option>
                 }
             </select>
         }
@@ -95,7 +97,7 @@
                            checked="@(!useTwoApCost)" @onchange="() => useTwoApCost = false"
                            disabled="@(!CanAffordOneApOneFat)" />
                     <label class="form-check-label @(!CanAffordOneApOneFat ? "text-muted" : "")" for="normalReload">
-                        <strong>1 AP + 1 FAT</strong>
+                        <strong>@(1 + RetrievalAP) AP + 1 FAT</strong>
                         @if (!CanAffordOneApOneFat)
                         {
                             <span class="text-danger ms-2">(not enough)</span>
@@ -107,7 +109,7 @@
                            checked="@useTwoApCost" @onchange="() => useTwoApCost = true"
                            disabled="@(!CanAffordTwoAp)" />
                     <label class="form-check-label @(!CanAffordTwoAp ? "text-muted" : "")" for="twoApReload">
-                        <strong>2 AP</strong>
+                        <strong>@(2 + RetrievalAP) AP</strong>
                         <span class="text-muted ms-2">(no fatigue)</span>
                         @if (!CanAffordTwoAp)
                         {
@@ -150,6 +152,8 @@
     [Parameter] public CharacterItem? Container { get; set; }
     [Parameter] public string ContainerName { get; set; } = "";
     [Parameter] public List<CharacterItem>? AvailableAmmo { get; set; }
+    /// <summary>Where the stowed sources are and the AP to get each out (the page pays it).</summary>
+    [Parameter] public Dictionary<Guid, Stowage>? Stowed { get; set; }
     [Parameter] public int AvailableAp { get; set; }
     [Parameter] public int AvailableFat { get; set; }
 
@@ -158,9 +162,10 @@
     private int roundsToLoad = 1;
     private bool useTwoApCost = false;
 
-    // Cost availability
-    private bool CanAffordOneApOneFat => AvailableAp >= 1 && AvailableFat >= 1;
-    private bool CanAffordTwoAp => AvailableAp >= 2;
+    // Cost availability (with the AP to get the chosen source out of where it's stowed)
+    private int RetrievalAP => selectedAmmo != null && Stowed?.GetValueOrDefault(selectedAmmo.Id) is { } s ? s.RetrievalAP : 0;
+    private bool CanAffordOneApOneFat => AvailableAp >= 1 + RetrievalAP && AvailableFat >= 1;
+    private bool CanAffordTwoAp => AvailableAp >= 2 + RetrievalAP;
     private bool CanAffordAnyCost => CanAffordOneApOneFat || CanAffordTwoAp;
 #pragma warning disable CS0649 // Field is never assigned - reserved for future validation
     private string? errorMessage;

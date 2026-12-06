@@ -113,6 +113,13 @@ public class ItemTemplate
     public decimal ContainerWeightReduction { get; set; } = 1.0m;
 
     /// <summary>
+    /// Extra AP it costs to get something out of this container for an action (a reload from a
+    /// magazine stowed in it): 0 for a magazine belt or bandolier, more for a bag or backpack.
+    /// Containers inside containers add up.
+    /// </summary>
+    public int ContainerRetrievalAP { get; set; }
+
+    /// <summary>
     /// Whether this item has durability that can degrade.
     /// </summary>
     public bool HasDurability { get; set; }

@@ -137,6 +137,14 @@ When Loaded Ammo reaches 0, the weapon cannot fire until reloaded.
 | **Single Round** | 1 AP + 1 FAT | Load one round (shotguns, revolvers, bows) |
 | **Energy Cell Swap** | 1 AP + 1 FAT | Replace depleted power cell |
 
+### Reloading from Stowed Ammo
+
+A magazine or loose rounds in a container can be used for a reload. Getting them out costs the
+container's **retrieval AP** (set on the container's item template; 0 by default), added to the
+reload's cost. A magazine belt or bandolier is within reach (0); a bag or backpack costs more
+(e.g. 1 AP). Containers inside containers add up: a magazine in a pouch (1) in a backpack (1)
+costs 2 AP extra. An NPC agent that doesn't name its ammo takes the magazine within easiest reach.
+
 ### Partial Reloads
 
 For weapons without detachable magazines (shotguns, revolvers, some rifles):
