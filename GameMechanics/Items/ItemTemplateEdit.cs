@@ -12,7 +12,7 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Items;
 
 [Serializable]
-public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
+public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
 {
     /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
     [Csla.ObjectAuthorizationRules]

@@ -119,7 +119,24 @@ public class RangedWeaponProperties
     public string? DefaultBlastFalloff { get; set; }
 
     /// <summary>Total capacity including chamber.</summary>
+    [JsonIgnore]
     public int TotalCapacity => Capacity + ChamberCapacity;
+
+    /// <summary>
+    /// The SV modifier per damage type, as the item editor shows them: the per-type modifiers,
+    /// else the one legacy modifier as Projectile (the same reading as <see cref="GetWeaponDamageProfile"/>).
+    /// </summary>
+    public DamageTypeValues GetDamageValues() => DamageTypeValues.From(GetWeaponDamageProfile());
+
+    /// <summary>
+    /// Sets the per-type SV modifiers, and <see cref="BaseSVModifier"/> to the highest of them (never
+    /// below 0): a ranged hit's SV adds that one number (<c>AttackOptions</c>, <c>RangedFire</c>).
+    /// </summary>
+    public void SetDamage(DamageTypeValues damage)
+    {
+        DamageModifiers = damage.ToNonZeroDictionary();
+        BaseSVModifier = Math.Max(0, damage.Max);
+    }
 
     /// <summary>
     /// Gets a WeaponDamageProfile from per-type modifiers or legacy single-type modifier.

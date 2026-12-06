@@ -765,32 +765,8 @@
         }
     }
 
-    private Dictionary<DamageType, int> ParseArmorAbsorption(string? json)
-    {
-        var result = new Dictionary<DamageType, int>();
-        if (string.IsNullOrEmpty(json)) return result;
-
-        try
-        {
-            var parsed = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(json);
-            if (parsed != null)
-            {
-                foreach (var kvp in parsed)
-                {
-                    if (Enum.TryParse<DamageType>(kvp.Key, true, out var damageType))
-                    {
-                        result[damageType] = kvp.Value;
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // If parsing fails, return empty dictionary
-        }
-
-        return result;
-    }
+    private static Dictionary<DamageType, int> ParseArmorAbsorption(string? json) =>
+        GameMechanics.Combat.DefenderEquipment.ParseAbsorption(json);
 
     private string GetDamageTypeAbbrev(DamageType type) => type switch
     {
