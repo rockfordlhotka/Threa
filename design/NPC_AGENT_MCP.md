@@ -175,9 +175,10 @@ like a character"):
   rest), FAT to recover, nothing spent and no action this round (`ActionPoints.CanRest`). Each AP
   rested recovers 1 FAT at the end of the round; resting ends parry mode. Kind `Rest`.
 - **`get_ammo`** lists the NPC's ranged weapons (loaded, capacity, ammo type) and the ammo it
-  carries that fits each, with the rounds a reload from it loads and its concentration rounds.
-- **`reload`** (weapon, optional `ammo`: else the fullest magazine that fits, else the largest
-  loose stack) and **`unload`** (weapon, optional `rounds`: else all) run `WeaponReloadService`,
+  carries that fits each, with the rounds a reload from it loads and its concentration rounds,
+  and where it's stowed (`StowedIn`) with the extra AP to get it out (`RetrievalAP`).
+- **`reload`** (weapon, optional `ammo`: else the magazine that fits within easiest reach, then the
+  fullest, else loose rounds the same way; a stowed source adds its retrieval AP to the cost) and **`unload`** (weapon, optional `rounds`: else all) run `WeaponReloadService`,
   as the Play page's Reload and Unload modes do: an action that ends concentration. A magazine
   swap or a single loose round is immediate (the weapon and the source are saved through
   `ItemManagementService`, in the same transaction as the NPC's save); more loose rounds take

@@ -782,6 +782,10 @@ Shields follow the same property structure as armor with these distinctions:
   inside it)
 - A magazine, quiver or other ammo container holds its rounds as a count, not as items, so a loaded
   magazine goes into a bag or backpack like any other item (rounds go into it only by reloading)
+- Each container has an optional **retrieval AP**: the extra AP it costs to get something out of it
+  for an action (reloading from a stowed magazine or loose rounds). 0 means within reach (a magazine
+  belt); a bag or backpack costs more. Nested containers add up (RANGED_WEAPONS_SCIFI.md
+  "Reloading from Stowed Ammo")
 - Container weight = container's own weight + the weight of what it holds, each held item with
   whatever is inside it, times the container's weight reduction
 - Limits are cumulative: a container's weight limit counts everything inside the bags it holds (after

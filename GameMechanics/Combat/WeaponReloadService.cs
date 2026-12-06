@@ -70,14 +70,16 @@ public class WeaponReloadService
 
     /// <summary>
     /// The ammo the character carries: magazines (and other ammo containers) with their loaded
-    /// rounds, and stacks of loose rounds. The weapons in <paramref name="weaponItemIds"/> (the
-    /// ones being loaded) aren't sources.
+    /// rounds, and stacks of loose rounds, including what's stowed in bags (with the AP it costs
+    /// to get out: <see cref="AmmoSourceInfo.RetrievalAP"/>). The weapons in
+    /// <paramref name="weaponItemIds"/> (the ones being loaded) aren't sources.
     /// </summary>
     public async Task<List<AmmoSourceInfo>> GetAmmoSourcesAsync(int characterId, IEnumerable<Guid> weaponItemIds)
     {
         var weapons = weaponItemIds.ToHashSet();
         var sources = new List<AmmoSourceInfo>();
-        foreach (var item in await _itemDal.GetCharacterItemsAsync(characterId))
+        var items = await _itemDal.GetCharacterItemsAsync(characterId);
+        foreach (var item in items)
         {
             if (item.IsEquipped && weapons.Contains(item.Id))
                 continue;
@@ -138,8 +140,32 @@ public class WeaponReloadService
                 });
             }
         }
+
+        // Where each source is stowed, and what getting it out costs
+        foreach (var source in sources)
+            SetStowage(source, items);
         return sources;
     }
+
+    private static void SetStowage(AmmoSourceInfo source, IReadOnlyCollection<CharacterItem> items)
+    {
+        var item = items.FirstOrDefault(i => i.Id == source.ItemId);
+        var stowage = item == null ? null : ContainerRules.StowageOf(item, items, TemplateLookup(items), ItemName);
+        source.StowedIn = stowage?.Path;
+        source.RetrievalAP = stowage?.RetrievalAP ?? 0;
+    }
+
+    // The items as the DAL returns them carry their templates
+    private static Func<int, ItemTemplate?> TemplateLookup(IReadOnlyCollection<CharacterItem> items)
+    {
+        var templates = new Dictionary<int, ItemTemplate>();
+        foreach (var i in items)
+            if (i.Template != null)
+                templates.TryAdd(i.ItemTemplateId, i.Template);
+        return id => templates.GetValueOrDefault(id);
+    }
+
+    private static string ItemName(CharacterItem item) => item.CustomName ?? item.Template?.Name ?? "a container";
 
     // Reads just the ammo type from older ammunition JSON without the isAmmunition flag
     private static AmmunitionProperties? TryParseBasicAmmoProperties(string? json)
@@ -197,9 +223,20 @@ public class WeaponReloadService
         return new ReloadPlan(rounds, concentration, concentration ? (int)Math.Ceiling(rounds / 3.0) : 0);
     }
 
-    /// <summary>Why the character can't reload <paramref name="weapon"/> from <paramref name="source"/> now, or null.</summary>
+    /// <summary>
+    /// What a reload from <paramref name="source"/> costs: the action's <paramref name="cost"/>
+    /// plus the AP to get the source out of where it's stowed (<see cref="AmmoSourceInfo.RetrievalAP"/>).
+    /// </summary>
+    public static ActionCost ReloadCost(ActionCost cost, AmmoSourceInfo source) =>
+        ContainerRules.WithRetrieval(cost, source.RetrievalAP);
+
+    /// <summary>
+    /// Why the character can't reload <paramref name="weapon"/> from <paramref name="source"/> now,
+    /// or null. <paramref name="cost"/> is the action's; the source's retrieval AP is added.
+    /// </summary>
     public static string? ReloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost)
     {
+        cost = ReloadCost(cost, source);
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't reload.";
         if (!CompatibleSources(weapon, [source]).Any())
@@ -207,7 +244,8 @@ public class WeaponReloadService
         if (PlanReload(weapon, source).Rounds <= 0)
             return $"{weapon.Name} is already full.";
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT"
+                + (source.RetrievalAP > 0 ? $", including {source.RetrievalAP} AP to get {source.Name} out of {source.StowedIn})." : ").");
         return null;
     }
 
@@ -225,6 +263,8 @@ public class WeaponReloadService
     {
         await RefreshAsync(weapon);
         await RefreshAsync(source);
+        // Where the source is now (it may have been moved since the screen was built)
+        SetStowage(source, await _itemDal.GetCharacterItemsAsync(character.Id));
         if (ReloadRefusal(character, weapon, source, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
         var plan = PlanReload(weapon, source);
@@ -232,7 +272,8 @@ public class WeaponReloadService
         int sourceLeft = source.CurrentAmmo - plan.Rounds;
 
         string? broke = CombatService.EndConcentrationForAction(character, "Took reload action");
-        _combat.PayAction(character, cost);
+        _combat.PayAction(character, ReloadCost(cost, source));
+        var from = source.StowedIn == null ? source.Name : $"{source.Name} (from {source.StowedIn})";
 
         if (plan.NeedsConcentration)
         {
@@ -243,12 +284,12 @@ public class WeaponReloadService
             effect.Source = "Combat";
             character.Effects.AddEffect(effect);
             return new ReloadOutcome(
-                $"{character.Name} begins reloading {weapon.Name} with {plan.Rounds} rounds from {source.Name} ({plan.ConcentrationRounds} round(s))",
+                $"{character.Name} begins reloading {weapon.Name} with {plan.Rounds} rounds from {from} ({plan.ConcentrationRounds} round(s))",
                 true, plan.Rounds, newAmmo, broke, sourceLeft);
         }
 
         return new ReloadOutcome(
-            $"{character.Name} reloads {weapon.Name} with {plan.Rounds} rounds from {source.Name} ({newAmmo}/{weapon.Capacity})",
+            $"{character.Name} reloads {weapon.Name} with {plan.Rounds} rounds from {from} ({newAmmo}/{weapon.Capacity})",
             false, plan.Rounds, newAmmo, broke, sourceLeft, new AmmoMove(weapon, plan.Rounds, source, null));
     }
 
@@ -378,6 +419,9 @@ public class WeaponReloadService
                 sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, container);
             }
             Require(await _items.UpdateItemAsync(character.Id, sourceItem));
+            // A magazine swapped in from a bag is in the weapon now, not in the bag
+            if (!source.IsLooseAmmo && sourceItem.ContainerItemId != null)
+                Require(await _items.MoveToContainerAsync(character, sourceItem.Id, null));
             source.CurrentAmmo = left;
         }
         else

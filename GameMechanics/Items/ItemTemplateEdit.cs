@@ -298,6 +298,14 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(ContainerWeightReductionProperty, value);
     }
 
+    public static readonly PropertyInfo<int> ContainerRetrievalAPProperty = RegisterProperty<int>(nameof(ContainerRetrievalAP), "Retrieval AP");
+    /// <summary>Extra AP to get something out of this container for an action (0 = within reach).</summary>
+    public int ContainerRetrievalAP
+    {
+        get => GetProperty(ContainerRetrievalAPProperty);
+        set => SetProperty(ContainerRetrievalAPProperty, value);
+    }
+
     public static readonly PropertyInfo<ItemEffectEditList> EffectsProperty = RegisterProperty<ItemEffectEditList>(nameof(Effects));
     /// <summary>
     /// Magic/tech effects that this item can apply to a character.
@@ -320,6 +328,7 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         // Numeric range validation - weight and volume must be non-negative
         BusinessRules.AddRule(new MinValue<decimal>(WeightProperty, 0) { MessageText = "Weight must be non-negative." });
         BusinessRules.AddRule(new MinValue<decimal>(VolumeProperty, 0) { MessageText = "Volume must be non-negative." });
+        BusinessRules.AddRule(new MinValue<int>(ContainerRetrievalAPProperty, 0) { MessageText = "Retrieval AP must be non-negative." });
 
         // Container capacity validation - warning when container has no capacity set
         BusinessRules.AddRule(new ContainerCapacityWarningRule(IsContainerProperty, ContainerMaxWeightProperty, ContainerMaxVolumeProperty));
@@ -436,6 +445,7 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerMaxVolume = data.ContainerMaxVolume;
             ContainerAllowedTypes = data.ContainerAllowedTypes;
             ContainerWeightReduction = data.ContainerWeightReduction;
+            ContainerRetrievalAP = data.ContainerRetrievalAP;
 
             // Load effects child collection
             if (effectsPortal != null)
@@ -491,6 +501,7 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerMaxVolume = ContainerMaxVolume,
             ContainerAllowedTypes = ContainerAllowedTypes,
             ContainerWeightReduction = ContainerWeightReduction,
+            ContainerRetrievalAP = ContainerRetrievalAP,
             Effects = Effects?.ToDtoList() ?? []
         };
 
@@ -549,6 +560,7 @@ public class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerMaxVolume = ContainerMaxVolume;
         dto.ContainerAllowedTypes = ContainerAllowedTypes;
         dto.ContainerWeightReduction = ContainerWeightReduction;
+        dto.ContainerRetrievalAP = ContainerRetrievalAP;
         dto.Effects = Effects?.ToDtoList() ?? [];
 
         await dal.SaveTemplateAsync(dto);

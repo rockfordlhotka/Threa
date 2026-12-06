@@ -94,8 +94,13 @@ public sealed record AgentWeaponAmmo(
     bool AcceptsLooseAmmo,
     IReadOnlyList<AgentAmmoSource> Fits);
 
-/// <summary>Ammo that fits a weapon: a magazine (with its rounds) or a stack of loose rounds.</summary>
-public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, int ReloadLoads, int ConcentrationRounds);
+/// <summary>
+/// Ammo that fits a weapon: a magazine (with its rounds) or a stack of loose rounds. <paramref name="StowedIn"/>
+/// is the containers it's in (null when within reach) and <paramref name="RetrievalAP"/> the extra AP a
+/// reload from it costs to get it out.
+/// </summary>
+public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, int ReloadLoads, int ConcentrationRounds,
+    string? StowedIn = null, int RetrievalAP = 0);
 
 /// <summary>
 /// An item an NPC carries (<c>get_inventory</c>). <c>EquippedIn</c>: the slots it's in (empty when
@@ -883,7 +888,8 @@ public class NpcAgentActions
                 .Select(s =>
                 {
                     var plan = WeaponReloadService.PlanReload(w, s);
-                    return new AgentAmmoSource(s.Name, !s.IsLooseAmmo, s.CurrentAmmo, plan.Rounds, plan.ConcentrationRounds);
+                    return new AgentAmmoSource(s.Name, !s.IsLooseAmmo, s.CurrentAmmo, plan.Rounds, plan.ConcentrationRounds,
+                        s.StowedIn, s.RetrievalAP);
                 })
                 .ToList())).ToList();
     }
@@ -962,9 +968,13 @@ public class NpcAgentActions
         }
         else
         {
-            // A full magazine is quickest; loose rounds take concentration beyond one
-            source = fits.Where(s => !s.IsLooseAmmo).OrderByDescending(s => s.CurrentAmmo).FirstOrDefault()
-                ?? fits.OrderByDescending(s => s.CurrentAmmo).FirstOrDefault()
+            // A magazine is quickest (loose rounds take concentration beyond one): the one that loads
+            // the most, and of those the one within easiest reach (stowed ones cost AP to get out)
+            source = fits.Where(s => !s.IsLooseAmmo)
+                    .OrderByDescending(s => WeaponReloadService.PlanReload(chosen, s).Rounds).ThenBy(s => s.RetrievalAP)
+                    .FirstOrDefault()
+                ?? fits.OrderByDescending(s => WeaponReloadService.PlanReload(chosen, s).Rounds).ThenBy(s => s.RetrievalAP)
+                    .FirstOrDefault()
                 ?? throw new AgentActionException($"{npc.Name} carries no ammo that fits {chosen.Name}" +
                     (string.IsNullOrEmpty(chosen.AcceptedAmmoType) ? "." : $" ({chosen.AcceptedAmmoType})."));
         }

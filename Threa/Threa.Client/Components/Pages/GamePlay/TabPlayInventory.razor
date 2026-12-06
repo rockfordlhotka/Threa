@@ -1931,9 +1931,7 @@
 
         return inventoryItems.Where(item =>
         {
-            // Skip items in containers
-            if (item.ContainerItemId != null) return false;
-
+            // Stowed rounds count (getting them out costs the containers' retrieval AP)
             var itemTemplate = GetTemplate(item.ItemTemplateId);
             if (itemTemplate == null) return false;
 
@@ -1985,6 +1983,7 @@
                 { "Container", selectedItem },
                 { "ContainerName", containerName },
                 { "AvailableAmmo", availableAmmo },
+                { "Stowed", StowageOf(availableAmmo) },
                 { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
                 { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
             },
@@ -2013,8 +2012,15 @@
 
         try
         {
-            // Check AP cost based on reload type
-            var apCost = result.ApCost;
+            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
+            // items as stored now (it may have been moved since the page loaded)
+            await LoadItemsAsync();
+            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
+            {
+                errorMessage = "That ammo isn't there any more.";
+                return;
+            }
+            var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
             var fatCost = result.FatCost;
 
             if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
@@ -2254,8 +2260,7 @@
 
         foreach (var item in inventoryItems)
         {
-            // Skip items in containers
-            if (item.ContainerItemId != null) continue;
+            // Stowed ammo counts (getting it out costs the containers' retrieval AP)
 
             // Skip the weapon itself
             if (item.Id == weapon.Id) continue;
@@ -2311,6 +2316,22 @@
     /// <summary>
     /// Opens the reload weapon modal.
     /// </summary>
+    /// <summary>Where each of the items is stowed (only the ones in a container).</summary>
+    private Dictionary<Guid, Stowage> StowageOf(IEnumerable<CharacterItem> items)
+    {
+        var all = inventoryItems ?? [];
+        var stowed = new Dictionary<Guid, Stowage>();
+        foreach (var item in items)
+            if (ContainerRules.StowageOf(item, all, GetTemplate, GetItemName) is { } stowage)
+                stowed[item.Id] = stowage;
+        return stowed;
+    }
+
+    private int RetrievalAPOf(Guid itemId) =>
+        inventoryItems?.FirstOrDefault(i => i.Id == itemId) is { } item
+            ? ContainerRules.RetrievalAP(item, inventoryItems, GetTemplate)
+            : 0;
+
     private async Task OpenReloadWeaponModal()
     {
         if (selectedItem == null) return;
@@ -2331,6 +2352,7 @@
                 { "Weapon", selectedItem },
                 { "WeaponName", weaponName },
                 { "AvailableAmmo", availableAmmo },
+                { "Stowed", StowageOf(availableAmmo) },
                 { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
                 { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
             },
@@ -2359,8 +2381,15 @@
 
         try
         {
-            // Check AP cost based on reload type
-            var apCost = result.ApCost;
+            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
+            // items as stored now (it may have been moved since the page loaded)
+            await LoadItemsAsync();
+            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
+            {
+                errorMessage = "That ammo isn't there any more.";
+                return;
+            }
+            var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
             var fatCost = result.FatCost;
 
             if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))

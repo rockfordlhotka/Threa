@@ -739,6 +739,14 @@ else
                                         <small class="text-muted">1.0 = normal, 0.1 = 90% weight reduction (magical)</small>
                                     </td>
                                 </tr>
+                                <tr>
+                                    <td>Retrieval AP</td>
+                                    <td>
+                                        <input type="number" class="form-control" step="1" min="0"
+                                               @bind="vm.Model.ContainerRetrievalAP" />
+                                        <small class="text-muted">Extra AP to get something out of it for an action, e.g. reloading from a magazine stowed in it. 0 = within reach (magazine belt); 1 or more for a bag or backpack. Bags inside bags add up.</small>
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                     </RadzenTabsItem>

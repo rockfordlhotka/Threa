@@ -620,6 +620,150 @@ public class NpcAgentActionTests : TestBase
         StringAssert.Contains(proposal.Summary, "with 10 round(s) from 9mm magazine", "A magazine swap is immediate");
     }
 
+    /// <summary>
+    /// Stows the Brigand's item in containers nested outermost first (name, retrieval AP each).
+    /// </summary>
+    private async Task StowAsync(Scenario s, Guid itemId, params (string Name, int RetrievalAP)[] containers)
+    {
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Guid? parent = null;
+        foreach (var (name, retrievalAP) in containers)
+        {
+            var template = await templates.SaveTemplateAsync(new ItemTemplate
+            {
+                Name = name, ItemType = ItemType.Container, IsContainer = true, IsActive = true,
+                ContainerRetrievalAP = retrievalAP
+            });
+            var bag = await itemDal.AddItemAsync(new CharacterItem
+            {
+                Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+            });
+            if (parent is { } outer)
+                await itemDal.MoveToContainerAsync(bag.Id, outer);
+            parent = bag.Id;
+        }
+        await itemDal.MoveToContainerAsync(itemId, parent);
+    }
+
+    [TestMethod]
+    public async Task GetAmmo_MagazineInAPouchInABackpack_SaysWhereAndTheAddedUpRetrievalAP()
+    {
+        var s = await SetupAsync();
+        var (_, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, magazine, ("Backpack", 1), ("Pouch", 1));
+
+        var fit = (await s.Actions.GetAmmoAsync(s.TableId, s.Brigand)).Single().Fits.Single();
+
+        Assert.AreEqual("Backpack › Pouch", fit.StowedIn);
+        Assert.AreEqual(2, fit.RetrievalAP, "Each container's retrieval AP adds up");
+    }
+
+    [TestMethod]
+    public async Task Reload_MagazineInABackpack_PaysTheRetrievalAP()
+    {
+        var s = await SetupAsync();
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, magazine, ("Backpack", 1));
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "9mm magazine (from Backpack)");
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
+            "A stowed magazine is used for the reload");
+        Assert.IsNull((await itemDal.GetItemAsync(magazine)).ContainerItemId, "Swapped in: it's out of the backpack");
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(4, brigand.ActionPoints.Available, "1 AP + 1 FAT, and 1 AP to get it out of the backpack");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Reload_MagazineInABelt_CostsNoMore()
+    {
+        var s = await SetupAsync();
+        var (_, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, magazine, ("Magazine belt", 0));
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(5, (await FetchAsync(s.Brigand)).ActionPoints.Available, "Within reach: just the action");
+    }
+
+    [TestMethod]
+    public async Task Reload_StowedMagazineWithoutTheAPToGetItOut_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        var (_, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, magazine, ("Backpack", 2));
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.ActionPoints.Available = 2;
+        brigand = await brigand.SaveAsync();
+        s.Actions.DecisionTimeout = TimeSpan.FromSeconds(2);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat));
+
+        StringAssert.Contains(ex.Message, "including 2 AP to get 9mm magazine out of Backpack");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Reload_NoAmmoNamed_OfMagazinesThatLoadAsMuchPrefersTheOneWithinReach()
+    {
+        var s = await SetupAsync();
+        var (_, stowed, _) = await ArmBrigandAsync(s, revolver: false, loaded: 0, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, stowed, ("Backpack", 1));
+        // A second, less full magazine at hand
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stowedItem = await itemDal.GetItemAsync(stowed);
+        var atHand = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = stowedItem.ItemTemplateId, OwnerCharacterId = s.Brigand, StackSize = 1,
+            CustomName = "Belt magazine",
+            CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null,
+                new AmmoContainerState { LoadedAmmo = 15, AmmoType = "9mm" })
+        });
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Reject(proposal.Id);
+        await reload;
+
+        StringAssert.Contains(proposal.Summary, "from Belt magazine", "Both fill the pistol: the one that costs nothing to get out");
+    }
+
+    [TestMethod]
+    public async Task Reload_NoAmmoNamed_AFullStowedMagazineBeatsANearlyEmptyOneAtHand()
+    {
+        var s = await SetupAsync();
+        var (_, stowed, _) = await ArmBrigandAsync(s, revolver: false, loaded: 0, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, stowed, ("Backpack", 1));
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stowedItem = await itemDal.GetItemAsync(stowed);
+        await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = stowedItem.ItemTemplateId, OwnerCharacterId = s.Brigand, StackSize = 1,
+            CustomName = "Belt magazine",
+            CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null,
+                new AmmoContainerState { LoadedAmmo = 1, AmmoType = "9mm" })
+        });
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Reject(proposal.Id);
+        await reload;
+
+        StringAssert.Contains(proposal.Summary, "with 15 round(s) from 9mm magazine", "1 AP more for 15 rounds instead of 1");
+    }
+
     [TestMethod]
     public async Task Reload_LooseRounds_StartsConcentrationWithoutMovingAmmo()
     {
