@@ -49,4 +49,13 @@ public static class LocalDefense
             return null;
         return new LocalDefenseHit(sv, shieldBlock?.Succeeded, shieldBlock?.RV);
     }
+
+    /// <summary>
+    /// The hit from a ranged attack whose SV the attacker reports (<paramref name="rangedSV"/>, the
+    /// attacker's screen worked it out against the ranged TV), or null when it misses (below 0).
+    /// A shield block's result goes with it: a shield blocks ranged attacks too, as in a targeted
+    /// exchange (<see cref="Messaging.TargetingResolver"/>), so the shield absorbs on a success.
+    /// </summary>
+    public static LocalDefenseHit? RangedHit(int rangedSV, ShieldBlockCheck? shieldBlock = null) =>
+        rangedSV < 0 ? null : new LocalDefenseHit(rangedSV, shieldBlock?.Succeeded, shieldBlock?.RV);
 }

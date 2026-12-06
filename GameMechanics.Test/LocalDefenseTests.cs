@@ -115,6 +115,27 @@ public class LocalDefenseTests
     }
 
     [TestMethod]
+    [DataRow(-1, null, DisplayName = "Below 0: a miss")]
+    [DataRow(0, 0)]
+    [DataRow(5, 5)]
+    public void RangedHit_ReportedSV_HitAtThatSV(int rangedSV, int? sv)
+    {
+        Assert.AreEqual(sv, LocalDefense.RangedHit(rangedSV)?.SV);
+    }
+
+    [TestMethod]
+    public void RangedHit_ShieldBlockSucceeded_ShieldAbsorbsInDamageResolution()
+    {
+        // A shield blocks ranged attacks too (TargetingResolver's ranged path): SV 4, block RV 2
+        var hit = LocalDefense.RangedHit(4, new ShieldBlockCheck(10, 0))!.Value;
+
+        Assert.AreEqual((true, 2), (hit.ShieldBlockSucceeded, hit.ShieldBlockRV));
+        var step = ResolveDamage(hit).AbsorptionSteps.Single();
+        Assert.IsTrue(step.IsShield);
+        Assert.AreEqual(4, step.TotalAbsorbed);
+    }
+
+    [TestMethod]
     public void Hit_ShieldBlockAndAMiss_NoHit()
     {
         Assert.IsNull(LocalDefense.Hit(7, 8, new ShieldBlockCheck(10, 0)));

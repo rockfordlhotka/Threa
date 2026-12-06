@@ -268,8 +268,12 @@ block is paid (paying FAT can lower the Dodge AS).
 - Log to Activity: "[Character] defends with [Method]. TV: [value]"
 - With the attacker's AV entered and a hit (SV = AV - TV ≥ 0), Resolve Damage goes on to damage
   resolution with the SV; a shield block's result (success or failure, with its RV) goes with it, so
-  the shield absorbs on a success and the block isn't offered again (`LocalDefense.Hit`). With no AV
-  entered before the roll, the result card takes it, so the defense isn't made (and paid) again
+  the shield absorbs on a success and the block isn't offered again (`LocalDefense.Hit`). The result
+  card keeps the attack editable (the melee AV, or the ranged SV from the attacker's screen), so it can
+  be entered or corrected after the roll without making (and paying for) the defense again; a hit is
+  never finished with Done (it goes on to damage resolution). A shield blocks ranged attacks too: a
+  ranged SV entered after a shield block carries the block's result (`LocalDefense.RangedHit`). After
+  a roll, New Defense starts again from the stance's default
 
 ##### Armor/Damage Resolution (Post-Defense)
 

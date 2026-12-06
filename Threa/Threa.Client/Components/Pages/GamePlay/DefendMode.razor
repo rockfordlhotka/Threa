@@ -100,9 +100,9 @@
     else
     {
         <DefenseResultCard Result="defenseResult!"
-                           AttackerAV="attack.AttackerAV"
-                           OnAttackerAVChanged="av => attack.AttackerAV = av"
+                           Attack="attack"
                            OnResolveDamage="ProceedToDamageResolution"
+                           OnTakeRangedDamage="TakeRangedDamage"
                            OnDone="CompleteDefense"
                            OnNewDefense="ResetDefense" />
     }
@@ -208,10 +208,11 @@
     {
         if (Character == null) return;
 
-        // Only when the character or what it has equipped changed (a new character instance on
-        // each render isn't a change)
+        // Only when the character or what the panel shows of its equipped items changed (which
+        // items, their slots, names and durability; a reloaded character carries them as stored).
+        // A new character instance on each render isn't a change
         var key = $"{Character.Id}:" + string.Join(",", (Character.GetEquippedItems() ?? [])
-            .Select(i => $"{i.Item.Id}@{i.Item.EquippedSlot}").Order());
+            .Select(i => $"{i.Item.Id}@{i.Item.EquippedSlot}/{i.Item.CustomName}/{i.Item.CurrentDurability}").Order());
         if (key == armorKey) return;
         armorKey = key;
         int load = ++armorLoads;
@@ -408,6 +409,12 @@
         hasRolled = false;
         defenseResult = null;
         concentrationNote = null;
+        // The chosen defense lasted until it was rolled: the next one starts from the stance's
+        // default as the character is now (e.g. passive once the last AP went on the defense)
+        userChoseDefense = false;
+        var preferred = StanceDefense();
+        if (preferred != defenseType)
+            SetDefenseType(preferred);
     }
 
     // An active defense, or entering parry mode, is an action and ends concentration: ask first,

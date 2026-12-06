@@ -10,27 +10,36 @@ namespace Threa.Client.Components.Pages.GamePlay;
 /// </summary>
 public partial class DefendMode
 {
+    // A ranged hit: the SV the attacker reports. After a shield block (the result card) its
+    // result goes with the hit, so the shield absorbs as it does against a targeted ranged attack
+    private ShieldBlockCheck? RolledShieldBlock => hasRolled ? defenseResult?.ShieldBlock : null;
+
     private async Task TakeRangedDamage()
     {
-        if (!attack.RangedSV.HasValue || attack.RangedSV.Value < 0) return;
+        if (attack.RangedSV is not int rangedSV ||
+            LocalDefense.RangedHit(rangedSV, RolledShieldBlock) is not { } hit) return;
 
-        // Log the ranged hit
-        var message = $"{Character?.Name} takes ranged damage: SV {attack.RangedSV}";
+        // Log the ranged hit (with the defense, when one was rolled)
+        var message = $"{Character?.Name} takes ranged damage: SV {hit.SV}";
+        if (hasRolled && defenseResult != null)
+            message = $"{DefenseMessage(defenseResult)}. {message}";
         if (attack.IsCalledShot)
         {
             message += $" [Called Shot: {attack.CalledShotLocation}]";
         }
+        if (hasRolled && concentrationNote != null)
+            message += $". {concentrationNote}";
 
         await OnDefenseComplete.InvokeAsync(message);
 
         // Transition to damage resolution with the ranged SV
         var hitData = new DefenseHitData
         {
-            SV = attack.RangedSV.Value,
+            SV = hit.SV,
             DamageType = null, // Will be set in DamageResolution
             DamageClass = null, // Will be set in DamageResolution
-            ShieldBlockSuccess = null,
-            ShieldBlockRV = null,
+            ShieldBlockSuccess = hit.ShieldBlockSucceeded,
+            ShieldBlockRV = hit.ShieldBlockRV,
             CalledShotLocation = attack.IsCalledShot ? attack.CalledShotLocation : null
         };
 
@@ -40,6 +49,22 @@ public partial class DefendMode
     private async Task CompleteDefense()
     {
         if (defenseResult == null) return;
+
+        // A hit is never finished here: an AV (or ranged SV) typed on the result card can land
+        // just as Done is clicked, before the card shows Resolve Damage. Go on with the hit instead.
+        if (attack.IsRanged)
+        {
+            if (attack.RangedSV is int rangedSV && LocalDefense.RangedHit(rangedSV) != null)
+            {
+                await TakeRangedDamage();
+                return;
+            }
+        }
+        else if (defenseResult.Hit(attack.AttackerAV) != null)
+        {
+            await ProceedToDamageResolution();
+            return;
+        }
 
         // Passive defense while concentrating: the check against the attacker's AV (no damage
         // here; a hit taken to damage resolution makes the check there, with the damage)
@@ -51,8 +76,10 @@ public partial class DefendMode
         }
 
         var message = DefenseMessage(defenseResult);
-        if (attack.AttackerAV.HasValue)
-            message += defenseResult.Hit(attack.AttackerAV) is { } hit ? $" - HIT (SV {hit.SV})" : " - MISSED";
+        if (attack.IsRanged && attack.RangedSV.HasValue)
+            message += " - ranged attack MISSED";
+        else if (!attack.IsRanged && attack.AttackerAV.HasValue)
+            message += " - MISSED";
         if (concentrationNote != null)
             message += $". {concentrationNote}";
 
