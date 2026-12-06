@@ -1,3 +1,4 @@
+using GameMechanics.Messaging;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Radzen;
@@ -14,10 +15,17 @@ public partial class Play
     private int _openDialogCount = 0;
 
     /// <summary>
-    /// Intercepts navigation (e.g. browser back button). When dialogs, the targeting modal,
-    /// or a non-default combat mode are active, closes/resets them and prevents leaving the
-    /// play page.
+    /// Intercepts navigation the circuit makes (NavigationManager.NavigateTo). When dialogs, the
+    /// targeting modal, or a non-default combat mode are active, closes/resets them and prevents
+    /// leaving the play page.
     /// </summary>
+    /// <remarks>
+    /// Blazor raises location-changing events only for navigation through the circuit's
+    /// NavigationManager: this app has no interactive router (Routes is static; pages are
+    /// interactive one by one), so blazor.web.js handles the browser's back button, and links,
+    /// as enhanced navigation without asking the circuit, and the page is left (see
+    /// <see cref="CallOffOwnAttackOnLeaveAsync"/> for an attack left open).
+    /// </remarks>
     private ValueTask OnLocationChanging(LocationChangingContext context)
     {
         if (_openDialogCount > 0 || showTargetingModal || (tabCombatRef?.IsInNonDefaultMode ?? false))
@@ -29,8 +37,19 @@ public partial class Play
             {
                 DialogService.Close(null);
             }
-            // Close the targeting modal if visible
-            showTargetingModal = false;
+            // Close the targeting modal if visible. Our own attack, not yet resolved, is called
+            // off (refunded), as backing out of the other attack screens abandons the action: the
+            // page has no way back to a hidden attack, and its defender would wait on it. A
+            // defender's modal is only hidden: the incoming-attack badge opens it again
+            // (CancelTargeting closes it once the refund is stored; if it can't be, the attack
+            // stays on screen with the error)
+            if (showTargetingModal && isTargetingAttacker &&
+                currentTargetingInteraction is { State: not (TargetingState.Resolved or TargetingState.Cancelled) })
+                _ = InvokeAsync(async () => { await CancelTargeting(); StateHasChanged(); });
+            else if (showTargetingModal && isTargetingAttacker)
+                CloseTargetingModal();
+            else
+                showTargetingModal = false;
             // Reset any active combat mode (attack, defend, etc.)
             tabCombatRef?.ResetCombatMode();
             context.PreventNavigation();

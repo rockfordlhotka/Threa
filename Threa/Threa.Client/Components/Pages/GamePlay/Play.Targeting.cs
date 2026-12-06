@@ -141,7 +141,7 @@ public partial class Play
         {
             // Called off before it resolved: give back what we paid for our side
             if (TargetingManager.GetInteraction(e.InteractionId) is { } cancelled)
-                await RefundLockedInAsync(cancelled);
+                await RefundCancelledAsync(cancelled);
 
             // Close modal if we have this interaction open
             if (currentTargetingInteraction != null && e.InteractionId == currentTargetingInteraction.InteractionId)
@@ -226,20 +226,31 @@ public partial class Play
                 await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
                 return;
             }
-            // Deduct attack action costs when attacker locks in
+            // Deduct attack action costs when attacker locks in. The attack is confirmed only once
+            // the payment is stored: a refused save (e.g. round processing saved the character
+            // meanwhile) leaves it unconfirmed, with the save error shown, to lock in again
+            var interaction = currentTargetingInteraction;
             if (character != null)
             {
-                CombatService.PayAttackCost(character, currentTargetingInteraction.AttackerData);
-                paidHere.Add(currentTargetingInteraction.InteractionId);
-                await SaveCharacterAsync();
+                var paying = character;
+                CombatService.PayAttackCost(paying, interaction.AttackerData);
+                if (!await SaveChangeOrReloadAsync(paying))
+                {
+                    await TargetingManager.UpdateAttackerDataAsync(interaction.InteractionId, interaction.AttackerData, false);
+                    return;
+                }
+                paidHere.Add(interaction.InteractionId);
+                if (await RefundIfCancelledWhilePayingAsync(interaction)) return;
             }
-            await TargetingManager.ConfirmAttackerAsync(currentTargetingInteraction.InteractionId);
+            await TargetingManager.ConfirmAttackerAsync(interaction.InteractionId);
         }
         else
         {
-            // Editing a locked-in attack gives back what locking it in charged
-            await RefundLockedInAsync(currentTargetingInteraction);
-            await TargetingManager.UpdateAttackerDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.AttackerData, false);
+            // Editing a locked-in attack gives back what locking it in charged; it stays locked
+            // in if the refund can't be stored
+            var interaction = currentTargetingInteraction;
+            if (!await RefundLockedInAsync(interaction)) return;
+            await TargetingManager.UpdateAttackerDataAsync(interaction.InteractionId, interaction.AttackerData, false);
         }
     }
 
@@ -256,46 +267,123 @@ public partial class Play
                 await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
                 return;
             }
-            if (character != null &&
-                CombatService.PayDefenseCost(character, currentTargetingInteraction.DefenderData))
+            // Confirmed only once a paid defense's cost is stored (as for the attack above)
+            var interaction = currentTargetingInteraction;
+            var defense = interaction.DefenderData;
+            if (character != null)
             {
-                paidHere.Add(currentTargetingInteraction.InteractionId);
-                await SaveCharacterAsync();
+                var paying = character;
+                if (CombatService.PayDefenseCost(paying, defense))
+                {
+                    if (!await SaveChangeOrReloadAsync(paying))
+                    {
+                        await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, defense, false);
+                        return;
+                    }
+                    paidHere.Add(interaction.InteractionId);
+                    if (await RefundIfCancelledWhilePayingAsync(interaction)) return;
+                }
             }
             // Current armor, shield and skills for damage resolution
             if (character != null)
-                await CombatService.AttachDefenderEquipmentAsync(character, currentTargetingInteraction.DefenderData);
-            await TargetingManager.ConfirmDefenderAsync(currentTargetingInteraction.InteractionId);
+                await CombatService.AttachDefenderEquipmentAsync(character, defense);
+            await TargetingManager.ConfirmDefenderAsync(interaction.InteractionId);
         }
         else
         {
-            // Editing a locked-in defense gives back what locking it in charged
-            await RefundLockedInAsync(currentTargetingInteraction);
-            await TargetingManager.UpdateDefenderDataAsync(currentTargetingInteraction.InteractionId, currentTargetingInteraction.DefenderData, false);
+            // Editing a locked-in defense gives back what locking it in charged; it stays locked
+            // in if the refund can't be stored
+            var interaction = currentTargetingInteraction;
+            if (!await RefundLockedInAsync(interaction)) return;
+            await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, interaction.DefenderData, false);
         }
     }
 
-    // Gives back what locking in our side of an exchange charged, and the parry mode it ended
-    private async Task RefundLockedInAsync(TargetingInteraction interaction)
+    /// <summary>
+    /// Gives back what locking in our side of an exchange charged, and the parry mode it ended.
+    /// The exchange counts as refunded only once the refund is stored; returns false (the error
+    /// shown, the stored character on the page) when it couldn't be. True when nothing was owed.
+    /// </summary>
+    private async Task<bool> RefundLockedInAsync(TargetingInteraction interaction)
     {
-        if (character == null || !paidHere.Remove(interaction.InteractionId)) return;
-        if (interaction.AttackerId == character.Id)
-            CombatService.RefundAttackCost(character, interaction.AttackerData);
+        // Taken out of paidHere while the refund is saved, so a cancel message handled meanwhile
+        // doesn't refund it a second time; put back if the refund isn't stored
+        if (character == null || !paidHere.Remove(interaction.InteractionId)) return true;
+        var refunding = character;
+        if (interaction.AttackerId == refunding.Id)
+            CombatService.RefundAttackCost(refunding, interaction.AttackerData);
         else if (interaction.DefenderData != null)
-            CombatService.RefundDefenseCost(character, interaction.DefenderData);
-        await SaveCharacterAsync();
+            CombatService.RefundDefenseCost(refunding, interaction.DefenderData);
+        if (await SaveChangeOrReloadAsync(refunding)) return true;
+        paidHere.Add(interaction.InteractionId);
+        return false;
+    }
+
+    /// <summary>
+    /// Refunds an exchange that was called off. Nothing else will retry it, so a refund refused
+    /// by a concurrent save is made once more on the reloaded character (a refund adds back what
+    /// was paid, so it applies to the stored values as they are now).
+    /// </summary>
+    private async Task RefundCancelledAsync(TargetingInteraction interaction)
+    {
+        if (!await RefundLockedInAsync(interaction))
+            await RefundLockedInAsync(interaction);
+    }
+
+    /// <summary>
+    /// After a lock-in's payment was stored: the exchange may have been called off while it was
+    /// saved (the cancel message found nothing paid yet), so give it back now.
+    /// </summary>
+    private async Task<bool> RefundIfCancelledWhilePayingAsync(TargetingInteraction interaction)
+    {
+        var current = TargetingManager.GetInteraction(interaction.InteractionId) ?? interaction;
+        if (current.State != TargetingState.Cancelled)
+            return false;
+        await RefundCancelledAsync(current);
+        return true;
     }
 
     private async Task CancelTargeting()
     {
         if (currentTargetingInteraction == null) return;
 
-        // Refund what locking in our side charged (and the parry mode it ended)
-        await RefundLockedInAsync(currentTargetingInteraction);
+        // Refund what locking in our side charged (and the parry mode it ended). If the refund
+        // can't be stored the attack stays as it is (the error shown): cancelling it now would
+        // lose what was paid; Cancel again gives it back on the reloaded character
+        var interaction = currentTargetingInteraction;
+        if (!await RefundLockedInAsync(interaction)) return;
 
-        await TargetingManager.CancelAsync(currentTargetingInteraction.InteractionId, "Cancelled by attacker");
+        await TargetingManager.CancelAsync(interaction.InteractionId, "Cancelled by attacker");
         showTargetingModal = false;
         currentTargetingInteraction = null;
+    }
+
+    /// <summary>
+    /// The page is going away (the back button or a link: enhanced navigation leaves the page)
+    /// with our own attack not yet resolved: call it off, so its defender isn't left waiting on
+    /// an attack nobody can finish, then give back what locking it in charged. The page is gone,
+    /// so it cancels first (nobody could retry a refused refund here) and doesn't throw. When the
+    /// whole circuit closes (tab closed, page reloaded, back to a page loaded as a new document)
+    /// its services are disposed before this runs: the attack is still called off, but the
+    /// refund can't be stored.
+    /// </summary>
+    private async Task CallOffOwnAttackOnLeaveAsync()
+    {
+        if (!isTargetingAttacker || currentTargetingInteraction is not { } interaction ||
+            interaction.State is TargetingState.Resolved or TargetingState.Cancelled)
+            return;
+        try
+        {
+            await TargetingManager.CancelAsync(interaction.InteractionId, $"{interaction.AttackerName} left the attack");
+            var current = TargetingManager.GetInteraction(interaction.InteractionId) ?? interaction;
+            if (current.State == TargetingState.Cancelled)
+                await RefundCancelledAsync(current);
+        }
+        catch
+        {
+            // The circuit is closing (the tab closed or reloaded): its services are gone, so the
+            // attack is called off but the refund can't be stored; nothing to show the error on
+        }
     }
 
     private void CloseTargetingModal()

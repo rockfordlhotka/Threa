@@ -111,4 +111,30 @@ public partial class Play
     /// <summary>Saves the character (the tabs' OnCharacterChanged and Play's own changes).</summary>
     private Task SaveCharacterAsync() =>
         character == null ? Task.CompletedTask : ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync(character);
+
+    /// <summary>
+    /// Saves a change that must be stored before the page goes on (a targeted exchange's payment
+    /// or refund) and says whether it was. On a failure the error is shown, and the page doesn't
+    /// keep the unsaved change: if it still holds the changed copy (the save wasn't refused as a
+    /// concurrency conflict, which reloads), it reloads the stored character, so a later save
+    /// can't store the change after all.
+    /// </summary>
+    private async Task<bool> SaveChangeOrReloadAsync(GameMechanics.CharacterEdit changed)
+    {
+        if (await ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync(changed) != null)
+            return true;
+        if (ReferenceEquals(character, changed))
+        {
+            try
+            {
+                await ReloadCharacterAfterSavesAsync();
+            }
+            catch
+            {
+                // The save error stays on screen; the next update message reloads the character
+            }
+            StateHasChanged();
+        }
+        return false;
+    }
 }

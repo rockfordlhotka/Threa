@@ -102,9 +102,9 @@ public partial class Play
         {
             try
             {
-                // Reload character from database to get the updated state
-                int characterId = character.Id;
-                character = await characterPortal.FetchAsync(characterId);
+                // Reload the character from the database, after any save in flight (so that
+                // save's result, from the older copy, can't replace the fresh one)
+                await ReloadCharacterAfterSavesAsync();
 
                 // Also refresh table state
                 table = await tablePortal.FetchAsync(table.Id);

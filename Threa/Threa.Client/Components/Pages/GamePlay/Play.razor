@@ -140,9 +140,6 @@ else
     </div>
     </CascadingValue>
 
-    @* RadzenDialog must be in the interactive context for DialogService to work *@
-    <RadzenDialog />
-
     <!-- Targeting Modal -->
     @if (showTargetingModal && currentTargetingInteraction != null)
     {
@@ -346,6 +343,9 @@ private async Task LoadTableCharactersAsync()
         _locationChangingRegistration?.Dispose();
         DialogService.OnOpen -= OnDialogOpened;
         DialogService.OnClose -= OnDialogClosed;
+
+        // An attack of ours left open would block its defender: call it off and refund it
+        await CallOffOwnAttackOnLeaveAsync();
 
         activityLogSubscription?.Dispose();
         await UnsubscribeFromTimeEvents();

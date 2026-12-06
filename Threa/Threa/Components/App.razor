@@ -24,6 +24,8 @@
 
 <body>
     <Routes />
+    @* The one dialog host: interactive, in the same circuit (and DialogService) as every
+       interactive page, so pages don't add their own (a second one renders each dialog twice) *@
     <RadzenDialog @rendermode="InteractiveServer" />
     <script src="_framework/blazor.web.js"></script>
     <script src="_content/Radzen.Blazor/Radzen.Blazor.js"></script>
