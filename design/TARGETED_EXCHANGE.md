@@ -120,17 +120,26 @@ explicit call for that side.
 ## End of round
 
 (Rocky 2026-12-06.) When the GM ends the round (`TableTimeService.AdvanceRoundsAsync`, also through
-`RoundPhaseService.EndRoundAsync`) or moves time on by at least a round (`AdvanceTimeAsync`,
-`SetTimeAsync` forward), every exchange still open at the table is settled first
-(`ExchangePayments.EndOfRoundAsync`, as the GM):
+`RoundPhaseService.EndRoundAsync`), moves time on by at least a round (`AdvanceTimeAsync`,
+`SetTimeAsync` forward) or **ends combat** (`EndCombatAsync`: it follows from the same ruling, so no
+payment outlives the cleared round state), every exchange still open at the table is settled first
+(`ExchangePayments.EndOfRoundAsync`, as the GM; only the table's GM ends rounds and combat). Each is
+settled on its live state while holding the exchange's step lock, so a lock-in or unlock can't land
+in between:
 
-- **The attacker has locked in**: the exchange is not called off. It resolves against the defender as
-  they stand: their locked-in defense if they locked one in, otherwise a **passive defense** (no cost)
-  locked in for them. The hit (if any) and the attacker's aftermath are applied at once, as above.
-- **The attacker hasn't locked in**: the exchange is called off and every payment refunded (a
-  defender's locked-in dodge, for one). Pages get the usual cancel message.
+- **The attacker has locked in and the defender is still at the table**: the exchange is not called
+  off. It resolves against the defender as they stand: their locked-in defense if they locked one
+  in, otherwise a **passive defense** (no cost) locked in for them. The hit (if any) and the
+  attacker's aftermath are applied at once, as above. A resolution is forced only when both sides
+  are locked in at that moment.
+- **Otherwise** (the attacker hasn't locked in, or unlocked meanwhile; or the defender was deleted,
+  archived or removed from the table): the exchange is called off and every payment refunded (a
+  defender's locked-in dodge, the attacker's payment for an attack on someone no longer there).
+  Pages get the usual cancel message.
 
-This runs **before** the round's character processing (`ActionPoints.EndOfRound`): a refund lands
+This runs **before** the table moves on (the round counter and clock saved, the round timeline
+reset), so the round's exchanges settle while it is still that round and the log reads in order,
+and **before** the round's character processing (`ActionPoints.EndOfRound`): a refund lands
 while the AP still counts as this round's, so the round's recovery (capped at Max AP) isn't added on
 top of it, and a hit's damage is in the pending pools the round's processing applies. A refund or
 hit whose save fails is still stored later by the retry (a refund stored after the round's recovery
@@ -145,9 +154,10 @@ Nothing on the defender's side calls off an exchange the attacker has locked in 
   closing the tab leaves the exchange open;
 - the defender can unlock (change) its defense, which keeps the exchange open; it then resolves when
   the defender locks in again, or at the end of the round against a passive defense;
-- the GM hiding or removing the defending NPC no longer makes the attacker's page call off a
-  locked-in attack (`ExchangePayments.MayCallOffForMissingTarget`); an attack not yet locked in is
-  still called off then;
+- the GM hiding the defending NPC no longer makes the attacker's page call off a locked-in attack
+  (`ExchangePayments.MayCallOffForMissingTarget`); an attack not yet locked in is still called off
+  then. A defender no longer at the table (deleted, archived, removed) is different: they didn't
+  escape, they're gone, so the attacker's page may call it off, and the end of the round does;
 - the GM table leaving unlocks its NPC defenses (as before), which also keeps the exchange open.
 
 The attacker (or the GM, for the attacker) may still call off their own attack before it resolves,
@@ -194,12 +204,19 @@ refund is made without the page.
 ## Decisions (Rocky 2026-12-06)
 
 - An exchange has no timeout of its own: one left open stays open, with its payments active, until
-  someone cancels it or the round ends (above).
+  someone cancels it or the round or combat ends (above).
 - An NPC agent's attack that gets no answer within `ExchangeTimeout` is called off and refunded; if
   the exchange resolved just before, the cancel does nothing and the agent goes on with the result.
 - An NPC defense whose attacker never locks in stays locked in (and paid): the attack can still
   resolve (at the latest when the round ends), and its hit lands then.
 - On an app restart, what was paid for an exchange still open stays spent (below).
+
+## Current behavior, open question
+
+- **End Combat and settled hits.** End Combat settles the open exchanges (a locked-in attack's hit
+  lands in the defender's pending pools), but no round processing runs at End Combat, so that
+  damage stays pending until the next time advance (End round, a time skip) applies it. Question
+  for Rocky: should End Combat apply the pending damage at once?
 
 ## An app restart
 

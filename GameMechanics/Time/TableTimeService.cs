@@ -163,6 +163,12 @@ public class TableTimeService
         if (!table.IsInCombat)
             return new TableTimeResult { Table = table, Error = "The table is not in combat." };
 
+        // Rocky 2026-12-06: open exchanges are settled as at the end of a round, before the round
+        // state is cleared (no payment outlives it)
+        var settled = await EndOpenExchangesAsync(tableId, source, "combat ended");
+
+        // The table as stored after settling (a save meanwhile isn't overwritten or refused)
+        table = await _tablePortal.FetchAsync(tableId);
         table.ExitCombat();
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId);
@@ -182,7 +188,7 @@ public class TableTimeService
             SourceId = source
         });
 
-        return new TableTimeResult { Table = table, Changed = true, Log = [log] };
+        return new TableTimeResult { Table = table, Changed = true, Log = [.. settled, log] };
     }
 
     #endregion
@@ -205,19 +211,23 @@ public class TableTimeService
         if (table.Status != TableStatus.Active)
             return NotActive(table, "advance rounds");
 
+        // Round N's open exchanges are settled while it is still round N (before the table moves
+        // on and the timeline resets)
+        var log = new List<string>(await EndOpenExchangesAsync(tableId, source));
+
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.AdvanceRounds(count);
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId); // the next round starts a fresh timeline
 
-        var log = new List<string>
+        log.AddRange(new List<string>
         {
             Log(tableId, count == 1
                 ? $"Advanced to round {table.CurrentRound}"
                 : $"Advanced {count} rounds to round {table.CurrentRound}", source, ActivityCategory.Time)
-        };
+        });
 
-        log.AddRange(await EndOpenExchangesAsync(tableId, source));
         var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
         log.AddRange(LogErrors(tableId, advancement, source));
 
@@ -249,15 +259,16 @@ public class TableTimeService
         if (table.Status != TableStatus.Active)
             return NotActive(table, "advance time");
 
+        var skip = GetSkipUnits(seconds);
+        // At least a round passes: the open exchanges are settled before the clock moves
+        var log = new List<string>(skip is null ? [] : await EndOpenExchangesAsync(tableId, source));
+
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.AdvanceTime(seconds);
         table = await _tablePortal.UpdateAsync(table);
 
-        var skip = GetSkipUnits(seconds);
-        var log = new List<string>
-        {
-            Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time)
-        };
+        log.Add(Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time));
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
 
@@ -284,14 +295,16 @@ public class TableTimeService
         if (table.Status != TableStatus.Active)
             return NotActive(table, "set the time");
 
+        // Moving at least a round forward: the open exchanges are settled before the clock moves
+        var log = new List<string>(GetSkipUnits(epochSeconds - table.CurrentTimeSeconds) is null
+            ? [] : await EndOpenExchangesAsync(tableId, source));
+
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.SetTime(epochSeconds);
         table = await _tablePortal.UpdateAsync(table);
 
-        var log = new List<string>
-        {
-            Log(tableId, $"Game time set to {_timeFormat.FormatFull(table.CurrentTimeSeconds)}", source, ActivityCategory.Time)
-        };
+        log.Add(Log(tableId, $"Game time set to {_timeFormat.FormatFull(table.CurrentTimeSeconds)}", source, ActivityCategory.Time));
 
         long delta = epochSeconds - before;
         if (delta <= 0)
@@ -332,9 +345,6 @@ public class TableTimeService
         if (skip is not { } s)
             return null;
 
-        // At least a round passes: the open exchanges end first
-        await EndOpenExchangesAsync(tableId, source);
-
         if (s.Unit == TimeEventType.EndOfRound)
         {
             var rounds = await _timeAdvancement.AdvanceRoundsAsync(tableId, s.Count, tableTimeBefore);
@@ -348,15 +358,15 @@ public class TableTimeService
     }
 
     /// <summary>
-    /// Rocky 2026-12-06: the table's exchanges still open when a round ends are settled before the
-    /// characters' round processing (design/TARGETED_EXCHANGE.md "End of round"): a locked-in
+    /// Rocky 2026-12-06: the table's exchanges still open when a round (or combat) ends are settled
+    /// before the table moves on and before the characters' round processing (design/TARGETED_EXCHANGE.md "End of round"): a locked-in
     /// attack resolves (against a passive defense if the defender hadn't locked one in) and its hit
     /// lands this round; one not locked in is called off and refunded. Refunds land before
     /// <see cref="ActionPoints.EndOfRound"/>, so the round's recovery counts them as unspent.
     /// </summary>
-    private async Task<IReadOnlyList<string>> EndOpenExchangesAsync(Guid tableId, string source)
+    private async Task<IReadOnlyList<string>> EndOpenExchangesAsync(Guid tableId, string source, string occasion = "the round ended")
     {
-        var lines = await _exchanges.EndOfRoundAsync(tableId);
+        var lines = await _exchanges.EndOfRoundAsync(tableId, occasion);
         foreach (var line in lines)
             Log(tableId, line, source, ActivityCategory.Combat);
         return lines;
