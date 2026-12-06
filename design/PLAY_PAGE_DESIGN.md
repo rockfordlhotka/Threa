@@ -215,8 +215,14 @@ Triggered when user clicks "DEFEND" button. Replaces the main content area.
 **Defense Types**:
 - **Dodge**: Use Dodge skill (DEX-based) to generate TV
 - **Parry**: Use equipped weapon's skill to generate TV instead of Dodge (requires weapon equipped)
-- **Shield Block**: Use Shield skill to block (requires shield equipped)
+- **Shield Block**: Use Shield skill to block (requires shield equipped): Shield AS + 4dF+ vs TV 8. The block doesn't set the TV: the attack is against the passive TV, and on a success the shield absorbs (as in a targeted exchange)
 - **Passive**: No roll, TV = Dodge AS - 1 (for when out of resources or choosing not to actively defend)
+
+Dodge (and so the passive TV) uses the Dodge skill's current AS, at level 0 (attribute - 5) when the
+character hasn't learned it. A character who can't act (passed out, FAT 0, VIT 1: `CharacterEdit.CanAct`)
+defends passively only; the active defenses are disabled with the reason. The stance picks the
+default defense when the screen opens or the stance changes; a defense chosen on the screen stays
+until it is rolled.
 
 **Note**: Parry is NOT a "mode" - it's simply choosing to use your weapon skill for defense instead of Dodge. All active defenses (Dodge, Parry, Shield Block) cost the same: 1 AP + 1 FAT (or 2 AP).
 
@@ -253,9 +259,12 @@ Triggered when user clicks "DEFEND" button. Replaces the main content area.
 
 **Defense Result**:
 - Roll 4dF+ and display result
-- Calculate TV = AS + 4dF+ result (or passive TV if no roll)
+- Calculate TV = AS + 4dF+ result (or passive TV if no roll; a shield block: the passive TV, with the block's result)
 - Display final TV prominently
 - Log to Activity: "[Character] defends with [Method]. TV: [value]"
+- With the attacker's AV entered and a hit (SV = AV - TV ≥ 0), Resolve Damage goes on to damage
+  resolution with the SV; a shield block's result (success or failure, with its RV) goes with it, so
+  the shield absorbs on a success and the block isn't offered again (`LocalDefense.Hit`)
 
 ##### Armor/Damage Resolution (Post-Defense)
 

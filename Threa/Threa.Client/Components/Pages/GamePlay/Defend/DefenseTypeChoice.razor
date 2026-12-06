@@ -34,7 +34,7 @@
                     }
                     else
                     {
-                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
+                        <small class="text-danger d-block">@Choice.ActiveDefenseUnavailableText</small>
                     }
                 </label>
             </div>
@@ -56,7 +56,7 @@
                         }
                         else if (!Choice.CanPerformActiveDefense)
                         {
-                            <small class="text-danger d-block">Requires AP and FAT to enter parry mode.</small>
+                            <small class="text-danger d-block">@Choice.ActiveDefenseUnavailableText</small>
                         }
                         else
                         {
@@ -78,9 +78,16 @@
                            @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Parry))">
                     <label class="form-check-label" for="defParry">
                         <strong>Parry (FREE)</strong>
-                        <small class="text-success d-block">
-                            TV = @Choice.WeaponSkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
-                        </small>
+                        @if (Choice.CannotActReason is { } reason)
+                        {
+                            <small class="text-danger d-block">@reason: passive defense only.</small>
+                        }
+                        else
+                        {
+                            <small class="text-success d-block">
+                                TV = @Choice.WeaponSkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
+                            </small>
+                        }
                     </label>
                 </div>
             }
@@ -97,6 +104,10 @@
                         @if (!HasWeaponEquipped)
                         {
                             <small class="text-danger d-block">Requires a melee weapon in hand.</small>
+                        }
+                        else if (!Choice.CanPerformActiveDefense)
+                        {
+                            <small class="text-danger d-block">@Choice.ActiveDefenseUnavailableText</small>
                         }
                         else
                         {
@@ -123,13 +134,13 @@
                     }
                     else if (!Choice.CanPerformActiveDefense)
                     {
-                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
+                        <small class="text-danger d-block">@Choice.ActiveDefenseUnavailableText</small>
                     }
                     else
                     {
                         <small class="text-muted d-block">
-                            Roll Shield AS + 4dF+ vs TV @CombatChecks.ShieldBlockTV. On success, absorbs damage.
-                            Can layer with other defenses. Costs 1 AP + 1 FAT (or 2 AP).
+                            Roll Shield AS + 4dF+ vs TV @CombatChecks.ShieldBlockTV. On success, the shield absorbs damage.
+                            The attack is against your passive TV (@Choice.ShieldBlockAttackTV). Costs 1 AP + 1 FAT (or 2 AP).
                         </small>
                     }
                 </label>

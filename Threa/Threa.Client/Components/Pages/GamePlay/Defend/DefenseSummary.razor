@@ -37,6 +37,10 @@
                         <td><strong>Effective AS:</strong></td>
                         <td><strong class="fs-5">@(Choice.ShieldSkillAS + Choice.Boost + Choice.MultiActionPenalty)</strong></td>
                     </tr>
+                    <tr>
+                        <td>Your TV vs the attack:</td>
+                        <td class="fw-bold">@Choice.ShieldBlockAttackTV (passive)</td>
+                    </tr>
                 }
                 else if (Choice.Type == DefenseTypeOption.Passive)
                 {

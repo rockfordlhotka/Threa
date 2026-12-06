@@ -51,6 +51,10 @@
                                     </strong>
                                 </td>
                             </tr>
+                            <tr class="table-primary">
+                                <td><strong>Your TV (passive):</strong></td>
+                                <td><strong class="fs-4">@Result.TV</strong></td>
+                            </tr>
                         }
                         else if (!Result.IsPassive)
                         {
@@ -80,10 +84,10 @@
                 </table>
             </div>
             <div class="col-md-6">
-                @if (!Result.IsShieldBlock && AttackerAV.HasValue)
+                @if (AttackerAV.HasValue)
                 {
                     var sv = AttackerAV.Value - Result.TV;
-                    var isHit = sv >= 0;
+                    var isHit = Hit != null;
                     <h5>Attack Resolution</h5>
                     <table class="table table-sm">
                         <tbody>
@@ -106,7 +110,13 @@
                         {
                             <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
                             <br />
-                            <small>SV @sv determines damage. Proceed to damage resolution.</small>
+                            <small>
+                                SV @sv determines damage. Proceed to damage resolution.
+                                @if (Result.ShieldBlockSuccess)
+                                {
+                                    <text>Your shield absorbs first.</text>
+                                }
+                            </small>
                         }
                         else
                         {
@@ -116,7 +126,7 @@
                         }
                     </div>
                 }
-                else if (!Result.IsShieldBlock)
+                else
                 {
                     <div class="alert alert-info">
                         <strong>Your TV: @Result.TV</strong>
@@ -128,10 +138,10 @@
         </div>
     </div>
     <div class="card-footer d-flex gap-2">
-        @if (!Result.IsShieldBlock && AttackerAV.HasValue && (AttackerAV.Value - Result.TV) >= 0)
+        @if (Hit is { } hit)
         {
             <button class="btn btn-danger btn-lg" @onclick="OnResolveDamage">
-                <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @(AttackerAV.Value - Result.TV))
+                <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @hit.SV)
             </button>
         }
         else
@@ -154,26 +164,27 @@
     [Parameter]
     public int? AttackerAV { get; set; }
 
-    /// <summary>Hit: go on to damage resolution.</summary>
+    /// <summary>Hit: go on to damage resolution (with a shield block's result, so the shield absorbs).</summary>
     [Parameter]
     public EventCallback OnResolveDamage { get; set; }
 
-    /// <summary>Not hit (or no AV, or a shield block): log the defense and finish.</summary>
+    /// <summary>Not hit (or no AV): log the defense and finish.</summary>
     [Parameter]
     public EventCallback OnDone { get; set; }
 
     [Parameter]
     public EventCallback OnNewDefense { get; set; }
 
+    // The hit to resolve, or null on a miss or with no AV (a shield block's result goes with it)
+    private GameMechanics.Combat.LocalDefenseHit? Hit => Result.Hit(AttackerAV);
+
     private string HeaderClass
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "bg-success" : "bg-danger";
-            if (!AttackerAV.HasValue) return "bg-info";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "bg-danger" : "bg-success";
+            if (!AttackerAV.HasValue)
+                return !Result.IsShieldBlock ? "bg-info" : Result.ShieldBlockSuccess ? "bg-success" : "bg-danger";
+            return Hit != null ? "bg-danger" : "bg-success";
         }
     }
 
@@ -181,11 +192,9 @@
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
-            if (!AttackerAV.HasValue) return "bi-shield";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "bi-exclamation-triangle" : "bi-shield-check";
+            if (!AttackerAV.HasValue)
+                return !Result.IsShieldBlock ? "bi-shield" : Result.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
+            return Hit != null ? "bi-exclamation-triangle" : "bi-shield-check";
         }
     }
 
@@ -193,11 +202,11 @@
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
-            if (!AttackerAV.HasValue) return $"Defense: TV {Result.TV}";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "You Were Hit!" : "Attack Avoided!";
+            string block = Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
+            if (!AttackerAV.HasValue)
+                return Result.IsShieldBlock ? block : $"Defense: TV {Result.TV}";
+            string attack = Hit != null ? "You Were Hit!" : "Attack Avoided!";
+            return Result.IsShieldBlock ? $"{block} {attack}" : attack;
         }
     }
 }

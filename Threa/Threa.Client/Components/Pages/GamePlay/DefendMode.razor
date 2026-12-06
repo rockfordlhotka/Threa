@@ -144,6 +144,12 @@
     // Equipped armor state
     private List<EquippedArmorInfo> equippedArmor = new();
     private EquippedArmorInfo? equippedShield;
+    private string? armorKey; // the character and equipped items the lists were loaded for
+    private int armorLoads;   // counts the loads, so only the latest one assigns
+
+    // The character and stance the default defense was picked for
+    private int? defaultsCharacterId;
+    private string? defaultsStance;
 
     // What the defense did to the character's concentration, for the log
     private string? concentrationNote;
@@ -155,46 +161,78 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Character != null)
-        {
-            isInParryMode = CombatStanceBehavior.IsInParryMode(Character);
-
-            // Pre-select defense type based on active stance (only on initial load, not after rolling)
-            if (!hasRolled)
-            {
-                if (isInParryMode)
-                    defenseType = DefenseTypeOption.Parry;
-                else
-                    defenseType = ActiveStance switch
-                    {
-                        "dodge" when Choice.CanPerformActiveDefense => DefenseTypeOption.Dodge,
-                        "block" when HasShieldEquipped && Choice.CanPerformActiveDefense => DefenseTypeOption.ShieldBlock,
-                        _ => DefenseTypeOption.Passive
-                    };
-            }
-
-            await LoadEquippedArmor();
-        }
-    }
-
-    private async Task LoadEquippedArmor()
-    {
-        equippedArmor.Clear();
-        equippedShield = null;
-
         if (Character == null) return;
 
-        var equippedItems = (await InventoryPortal.FetchAsync(Character.Id)).Equipped;
+        isInParryMode = CombatStanceBehavior.IsInParryMode(Character);
 
+        // The stance's default defense, on the first load or when the character or the stance
+        // changes; not on every parameter set (the owner passes a new character instance on each
+        // render), so a defense chosen here stays until it is rolled
+        var stance = $"{ActiveStance}|{isInParryMode}";
+        if (!hasRolled && (defaultsCharacterId != Character.Id || defaultsStance != stance))
+        {
+            defaultsCharacterId = Character.Id;
+            defaultsStance = stance;
+            var preferred = StanceDefense();
+            if (preferred != defenseType)
+                SetDefenseType(preferred);
+        }
+
+        await LoadEquippedArmorAsync();
+    }
+
+    // The defense the stance picks (parry mode: parry), if the character can take it
+    private DefenseTypeOption StanceDefense()
+    {
+        if (isInParryMode)
+            return DefenseTypeOption.Parry;
+        return ActiveStance switch
+        {
+            "dodge" when Choice.CanPerformActiveDefense => DefenseTypeOption.Dodge,
+            "block" when HasShieldEquipped && Choice.CanPerformActiveDefense => DefenseTypeOption.ShieldBlock,
+            _ => DefenseTypeOption.Passive
+        };
+    }
+
+    private async Task LoadEquippedArmorAsync()
+    {
+        if (Character == null) return;
+
+        // Only when the character or what it has equipped changed (a new character instance on
+        // each render isn't a change)
+        var key = $"{Character.Id}:" + string.Join(",", (Character.GetEquippedItems() ?? [])
+            .Select(i => $"{i.Item.Id}@{i.Item.EquippedSlot}").Order());
+        if (key == armorKey) return;
+        armorKey = key;
+        int load = ++armorLoads;
+
+        List<CharacterItem> equippedItems;
+        try
+        {
+            equippedItems = (await InventoryPortal.FetchAsync(Character.Id)).Equipped.ToList();
+        }
+        catch
+        {
+            armorKey = null; // try again on the next parameter set
+            throw;
+        }
+        // A newer load started while this one waited: it has the say
+        if (load != armorLoads) return;
+
+        // Build the lists first and assign them together: the panel never sees a half-built list
+        var armor = new List<EquippedArmorInfo>();
+        EquippedArmorInfo? shield = null;
         foreach (var item in equippedItems)
         {
             if (item.Template == null) continue;
 
             if (item.Template.ItemType == ItemType.Shield)
-                equippedShield = EquippedArmorInfo.From(item, item.Template);
+                shield = EquippedArmorInfo.From(item, item.Template);
             else if (item.Template.ItemType == ItemType.Armor)
-                equippedArmor.Add(EquippedArmorInfo.From(item, item.Template));
+                armor.Add(EquippedArmorInfo.From(item, item.Template));
         }
+        equippedArmor = armor;
+        equippedShield = shield;
     }
 
     private void SetDefenseType(DefenseTypeOption type)
@@ -325,15 +363,16 @@
         // A shield block is an active defense: it ends concentration
         concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
+        // The block doesn't set the TV: the attack is against the passive TV (as before paying,
+        // as a targeted exchange takes it), and the block goes with a hit to damage resolution
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Shield Block",
             IsPassive = false,
-            IsShieldBlock = true,
+            ShieldBlock = block,
             EffectiveAS = block.AbilityScore,
             DiceRoll = block.Roll,
-            TV = CombatChecks.ShieldBlockTV,
-            ShieldBlockSuccess = block.Succeeded
+            TV = choice.ShieldBlockAttackTV
         };
 
         hasRolled = true;

@@ -8,11 +8,23 @@ public class DefenseResultData
 {
     public string DefenseTypeName { get; set; } = "";
     public bool IsPassive { get; set; }
-    public bool IsShieldBlock { get; set; }
-    public bool ShieldBlockSuccess { get; set; }
+
+    /// <summary>The shield block roll (vs TV 8), when the defense is a shield block.</summary>
+    public ShieldBlockCheck? ShieldBlock { get; set; }
+
+    public bool IsShieldBlock => ShieldBlock.HasValue;
+    public bool ShieldBlockSuccess => ShieldBlock?.Succeeded == true;
+
+    /// <summary>The roll's AS (a shield block's: the block's).</summary>
     public int EffectiveAS { get; set; }
     public int DiceRoll { get; set; }
+
+    /// <summary>The TV against the attack (a shield block: the passive TV, <see cref="LocalDefense.ShieldBlockTV"/>).</summary>
     public int TV { get; set; }
+
+    /// <summary>The hit from an attack of <paramref name="attackerAV"/>, or null when it misses or no AV was entered.</summary>
+    public LocalDefenseHit? Hit(int? attackerAV) =>
+        attackerAV is int av ? LocalDefense.Hit(av, TV, ShieldBlock) : null;
 }
 
 /// <summary>
@@ -45,24 +57,36 @@ public class EquippedArmorInfo
     public string Name { get; set; } = "";
     public EquipmentSlot Slot { get; set; }
     public int DamageClass { get; set; }
+    /// <summary>Whether the item wears down (an item without durability shows no bar).</summary>
+    public bool HasDurability { get; set; }
     public int CurrentDurability { get; set; }
     public int MaxDurability { get; set; }
     public Dictionary<DamageType, int> Absorption { get; set; } = new();
 
+    /// <summary>The damage types it absorbs (rating above 0).</summary>
+    public IEnumerable<KeyValuePair<DamageType, int>> Absorbs => Absorption.Where(a => a.Value > 0);
+
     /// <summary>An equipped item with its template (armor or shield).</summary>
-    public static EquippedArmorInfo From(CharacterItem item, ItemTemplate template) => new()
+    public static EquippedArmorInfo From(CharacterItem item, ItemTemplate template)
     {
-        ItemId = item.Id,
-        Name = item.CustomName ?? template.Name,
-        Slot = item.EquippedSlot,
-        DamageClass = template.DamageClass,
-        CurrentDurability = item.CurrentDurability ?? template.MaxDurability ?? 10,
-        MaxDurability = template.MaxDurability ?? 10,
-        Absorption = DefenderEquipment.ParseAbsorption(template.ArmorAbsorption)
-    };
+        // As combat reads it (DefenderEquipment): no durability unless the template has it, then
+        // the template's maximum (10 when unset); the current value kept within 0..max
+        int max = template.HasDurability ? Math.Max(0, template.MaxDurability ?? 10) : 0;
+        return new()
+        {
+            ItemId = item.Id,
+            Name = item.CustomName ?? template.Name,
+            Slot = item.EquippedSlot,
+            DamageClass = template.DamageClass,
+            HasDurability = template.HasDurability,
+            CurrentDurability = template.HasDurability ? Math.Clamp(item.CurrentDurability ?? max, 0, max) : 0,
+            MaxDurability = max,
+            Absorption = DefenderEquipment.ParseAbsorption(template.ArmorAbsorption)
+        };
+    }
 
     public int DurabilityPercent =>
-        MaxDurability > 0 ? (int)((double)CurrentDurability / MaxDurability * 100) : 0;
+        MaxDurability > 0 ? Math.Clamp((int)((double)CurrentDurability / MaxDurability * 100), 0, 100) : 0;
 
     public string DurabilityColor
     {
