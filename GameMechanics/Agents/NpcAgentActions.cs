@@ -163,6 +163,7 @@ public class NpcAgentActions
     private readonly ISkillDal _skillDal;
     private readonly IActivityLogService _activityLog;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly TargetedExchange _exchange;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -179,9 +180,11 @@ public class NpcAgentActions
         IItemTemplateDal templateDal,
         ISkillDal skillDal,
         IActivityLogService activityLog,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        TargetedExchange exchange)
     {
         _unitOfWork = unitOfWork;
+        _exchange = exchange;
         _queue = queue;
         _targeting = targeting;
         _combat = combat;
@@ -277,20 +280,23 @@ public class NpcAgentActions
         var npc = plan.Npc;
         var (interaction, _) = await _targeting.StartInteractionAsync(
             tableId, npc.Id, npc.Name, plan.Target.CharacterId, plan.Target.CharacterName, plan.Attack);
+        // The exchange pays on the NPC as stored and confirms (ExchangePayments)
+        LockInResult lockIn;
         try
         {
-            npc = await ChangeNpcAsync(npc.Id, n =>
-            {
-                _combat.PayAttackCost(n, plan.Attack);
-                return Task.FromResult(true);
-            });
+            lockIn = await _exchange.LockInAttackAsync(interaction.InteractionId, plan.Attack);
         }
         catch
         {
-            await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
+            await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
             throw;
         }
-        await _targeting.ConfirmAttackerAsync(interaction.InteractionId);
+        if (!lockIn.Confirmed)
+        {
+            await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but the attack can't be made now: {lockIn.Message}", proposal.Id);
+        }
 
         TargetingInteraction? done;
         try
@@ -299,39 +305,27 @@ public class NpcAgentActions
         }
         catch (OperationCanceledException)
         {
-            // The agent called it off: cancel the exchange and give the cost back
-            if (_targeting.GetInteraction(interaction.InteractionId) is { State: not TargetingState.Resolved })
-            {
-                await _targeting.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack");
-                await ChangeNpcAsync(npc.Id, n =>
-                {
-                    _combat.RefundAttackCost(n, plan.Attack);
-                    return Task.FromResult(true);
-                });
-            }
+            // The agent called it off: cancel the exchange, which gives the cost back. If it
+            // resolved first, the attack happened: its aftermath still applies
+            if (!(await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack")).Done)
+                await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId);
             throw;
         }
 
         if (done?.State != TargetingState.Resolved || done.Resolution is null)
         {
-            // Called off by the target or the GM: give the cost back (and the parry mode it ended)
-            await ChangeNpcAsync(npc.Id, n =>
-            {
-                _combat.RefundAttackCost(n, plan.Attack);
-                return Task.FromResult(true);
-            });
-            return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"The attack on {plan.Target.CharacterName} was cancelled before it resolved; its cost was refunded.", proposal.Id);
+            // Called off by the target or the GM (the exchange gives the cost back, and the parry
+            // mode it ended), or nobody answered in time: call it off. If it resolved meanwhile,
+            // go on with the result
+            var cancel = await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} stopped waiting for the attack");
+            if (cancel.Done || _targeting.GetInteraction(interaction.InteractionId) is not { State: TargetingState.Resolved, Resolution: not null } resolved)
+                return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                    $"The attack on {plan.Target.CharacterName} was cancelled before it resolved; its cost was refunded.", proposal.Id);
+            done = resolved;
         }
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
-        AttackerOutcome? aftermath = null;
-        await ChangeNpcAsync(npc.Id, async attacker =>
-        {
-            await _combat.ConsumeAmmoAsync(done);
-            aftermath = _combat.ApplyAttackerAftermath(attacker, done);
-            return true;
-        });
+        var aftermath = (await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId)).Outcome;
         if (aftermath?.ConcentrationNote is { } concentration)
             _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
         if (aftermath?.TreatmentNote is { } treatment)
@@ -472,40 +466,36 @@ public class NpcAgentActions
 
         var npc = plan.Npc;
         var defense = plan.Options.Build(choices);
-        await _combat.AttachDefenderEquipmentAsync(npc, defense);
-        bool paid = false;
-        npc = await ChangeNpcAsync(npc.Id, n =>
-        {
-            paid = _combat.PayDefenseCost(n, defense);
-            return Task.FromResult(paid);
-        });
-        await _targeting.UpdateDefenderDataAsync(interactionId, defense, isConfirmed: true);
+        // The exchange pays on the NPC as stored, attaches its equipment and confirms (ExchangePayments)
+        var lockIn = await _exchange.LockInDefenseAsync(interactionId, defense);
+        if (lockIn.Status == LockInStatus.Ended)
+            return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
+        if (!lockIn.Confirmed)
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but the defense can't be made now: {lockIn.Message}", proposal.Id);
 
         // Committed: wait for the attacker even if the agent stops waiting, so the hit is applied
         var done = await WaitForExchangeAsync(interactionId, CancellationToken.None);
-        if (done?.State != TargetingState.Resolved || done.Resolution is null)
+        if (done?.State is TargetingState.Cancelled || done is null)
         {
-            if (paid)
-            {
-                await ChangeNpcAsync(npc.Id, n =>
-                {
-                    _combat.RefundDefenseCost(n, defense);
-                    return Task.FromResult(true);
-                });
-            }
+            // Called off: the exchange gives the cost back
+            await _exchange.SettleAsync(interactionId);
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
+                $"{plan.Interaction.AttackerName} called off the attack; nothing happened, and the defense's cost was refunded.", proposal.Id);
+        }
+        if (done.State != TargetingState.Resolved || done.Resolution is null)
+        {
+            // Nobody answered in time: the defense stays locked in (paid), so the attack can still
+            // resolve; the GM applies its hit from the GM table then
+            return AgentActionResult.From(AgentActionOutcome.Withdrawn,
+                $"{plan.Interaction.AttackerName} hasn't locked in the attack yet; {npc.Name}'s defense stays locked in. " +
+                "If the attack resolves, the GM applies its result on the GM table.", proposal.Id);
         }
 
         // The NPC's side of the result, as the GM page applies it
         await _targeting.AcceptDamageAsync(interactionId);
-        HitOutcome outcome = default!;
-        await ChangeNpcAsync(npc.Id, async defender =>
-        {
-            outcome = await _combat.ApplyHitAsync(defender, done);
-            // A miss can still have broken (or tested) concentration
-            return outcome.Applied || outcome.ConcentrationNote != null;
-        });
+        var outcome = (await _exchange.ApplyHitAsync(interactionId)).Outcome ?? new HitOutcome();
         if (outcome.ConcentrationNote != null)
             _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
         if (outcome.Applied)

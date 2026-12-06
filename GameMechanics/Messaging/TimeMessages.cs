@@ -278,6 +278,12 @@ public class CharacterUpdateMessage : TimeMessageBase
     /// Optional description of what changed.
     /// </summary>
     public string? Description { get; init; }
+
+    /// <summary>
+    /// The targeted exchange whose payment, refund or result this was, or null
+    /// (<see cref="Combat.ExchangePayments"/>).
+    /// </summary>
+    public Guid? InteractionId { get; init; }
 }
 
 /// <summary>
