@@ -777,15 +777,22 @@ Shields follow the same property structure as armor with these distinctions:
   - Quivers: only arrows and bolts
   - Spell component pouches: only spell components
   - General bags/backpacks: any item type
-- Containers nest one level: an empty bag can go inside another, but nothing goes into a bag that is
-  itself inside another, and a bag holding anything can't go into another (empty it first)
+- Containers nest to any depth: a backpack can hold a bag, which can hold a pouch, and a bag goes
+  into another with what it holds. The only refusal is a loop (a bag into itself or into something
+  inside it)
 - A magazine, quiver or other ammo container holds its rounds as a count, not as items, so a loaded
   magazine goes into a bag or backpack like any other item (rounds go into it only by reloading)
-- Going over a container's weight or volume limit, or putting an item in a container meant for other
-  item types, is a warning, not a refusal
-- Container weight = container's own weight + weight of all contained items
-- **Magical containers** can reduce effective weight/volume via reduction multipliers
-  - Example: Bag of Holding with 0.1 weight reduction makes items weigh only 10% of normal
+- Container weight = container's own weight + the weight of what it holds, each held item with
+  whatever is inside it, times the container's weight reduction
+- Limits are cumulative: a container's weight limit counts everything inside the bags it holds (after
+  their reductions). A bag inside another takes up its own volume, whatever it holds
+- Going over a container's weight or volume limit (at any level), or putting an item in a container
+  meant for other item types, is a warning, not a refusal
+- **Magical containers** reduce the weight of what they hold via a reduction multiplier, bags inside
+  them included
+  - Example: a Bag of Holding with 0.1 weight reduction makes everything in it weigh 10% of normal;
+    with 0 its contents weigh nothing and the bag weighs only its own weight. A large volume limit
+    with a small item volume makes it hold more than its size
 
 ### Equipment Slots
 

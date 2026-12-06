@@ -27,12 +27,12 @@ public sealed record ContainerLoad(decimal CurrentWeight, decimal? MaxWeight, de
 /// <summary>
 /// Containers and carrying (GAME_RULES_SPECIFICATION.md "Inventory and Carrying Capacity"): what a
 /// container holds, what may go in one, and how much weight a character carries against their
-/// capacity. <see cref="ItemManagementService.MoveToContainerAsync"/> enforces the refusals; the
-/// inventory pages show the loads and warnings.
+/// capacity. Containers nest to any depth (only a loop is refused, by
+/// <see cref="ItemManagementService.MoveToContainerAsync"/>); the inventory pages show the loads and warnings.
 /// </summary>
 public static class ContainerRules
 {
-    /// <summary>Whether items can be put in this item.</summary>
+    /// <summary>Whether the item holds things (bags, magazines, quivers, a Skillwire's chips).</summary>
     public static bool IsContainer(ItemTemplate template) =>
         template.IsContainer || template.ItemType is ItemType.Container or ItemType.AmmoContainer;
 
@@ -89,46 +89,92 @@ public static class ContainerRules
         (decimal)Encumbrance.CalculateMaxWeight(character.GetEffectiveAttribute("STR"));
 
     /// <summary>
-    /// How full a container is from its contents (the items directly inside it).
+    /// Whether things can be put in the item by hand: a bag, backpack, chest... (not a magazine or
+    /// quiver, which take rounds by reloading, and not a Skillwire, which takes skill chips).
     /// </summary>
-    public static ContainerLoad Load(
-        ItemTemplate container,
-        IEnumerable<CharacterItem> contents,
-        Func<int, ItemTemplate?> templateOf)
-    {
-        decimal weight = 0;
-        decimal volume = 0;
-        foreach (var item in contents)
-        {
-            var template = templateOf(item.ItemTemplateId);
-            if (template == null) continue;
-            weight += template.Weight * item.StackSize;
-            volume += template.Volume * item.StackSize;
-        }
+    public static bool HoldsItems(ItemTemplate template) =>
+        IsContainer(template) && template.ItemType != ItemType.AmmoContainer && !template.MaxChipSlots.HasValue;
 
-        return new ContainerLoad(
-            weight * container.ContainerWeightReduction,
-            container.ContainerMaxWeight,
-            volume,
-            container.ContainerMaxVolume);
+    /// <summary>
+    /// Whether <paramref name="container"/> is the item <paramref name="itemId"/> or anywhere inside
+    /// it (following the chain of containers up), so putting the item in would make a loop.
+    /// </summary>
+    public static bool IsInside(CharacterItem container, Guid itemId, IReadOnlyCollection<CharacterItem> items)
+    {
+        var byId = items.ToDictionary(i => i.Id);
+        var current = container;
+        for (int depth = 0; depth < 100; depth++)
+        {
+            if (current.Id == itemId)
+                return true;
+            if (current.ContainerItemId is not { } parent || !byId.TryGetValue(parent, out var next))
+                return false;
+            current = next;
+        }
+        return true; // a chain this long is already a loop
     }
 
     /// <summary>
-    /// Why the item can't go in the container because of nesting, or null. Containers nest one
-    /// level: nothing goes into a container that is itself inside another one, and a container
-    /// that holds anything can't go into another (an empty one can).
+    /// The containers the item can be put in: every container of the character's that holds items
+    /// (at any depth), except the item itself, anything inside it, and the one it's already in.
     /// </summary>
-    public static string? NestingRefusal(CharacterItem container, ItemTemplate itemTemplate, bool itemHoldsAnything)
+    public static IReadOnlyList<CharacterItem> Destinations(
+        CharacterItem item,
+        IReadOnlyCollection<CharacterItem> items,
+        Func<int, ItemTemplate?> templateOf)
     {
-        if (container.ContainerItemId.HasValue)
-            return "Cannot place items in a container that is inside another container. " +
-                   "Remove the container from its parent first.";
+        return items
+            .Where(c => c.Id != item.ContainerItemId
+                && templateOf(c.ItemTemplateId) is { } template && HoldsItems(template)
+                && !IsInside(c, item.Id, items))
+            .ToList();
+    }
 
-        if (IsContainer(itemTemplate) && itemHoldsAnything)
-            return "Cannot place a container with items inside another container. " +
-                   "Empty the container first.";
+    /// <summary>
+    /// The chain of containers the item is in, outermost first (empty for an item not in one).
+    /// </summary>
+    public static IReadOnlyList<CharacterItem> ContainersAbove(CharacterItem item, IReadOnlyCollection<CharacterItem> items)
+    {
+        var byId = items.ToDictionary(i => i.Id);
+        var chain = new List<CharacterItem>();
+        var current = item;
+        while (current.ContainerItemId is { } parent && byId.TryGetValue(parent, out var next) && chain.Count < 100)
+        {
+            if (chain.Contains(next)) break;
+            chain.Insert(0, next);
+            current = next;
+        }
+        return chain;
+    }
 
-        return null;
+    /// <summary>
+    /// How full a container is. Its weight is what it holds, each item with whatever is inside it
+    /// (a bag's contents after that bag's own reduction), times this container's weight reduction:
+    /// a Bag of Holding lightens everything in it, bags inside it included. Its volume is the
+    /// items' own volume (a bag inside takes its own size, whatever it holds).
+    /// </summary>
+    public static ContainerLoad Load(
+        CharacterItem container,
+        IReadOnlyCollection<CharacterItem> items,
+        Func<int, ItemTemplate?> templateOf)
+    {
+        var template = templateOf(container.ItemTemplateId);
+        if (template == null || !IsContainer(template))
+            return new ContainerLoad(0, null, 0, null);
+
+        decimal weight = 0;
+        decimal volume = 0;
+        foreach (var item in items.Where(i => i.ContainerItemId == container.Id))
+        {
+            weight += WeightWithContents(item, items, templateOf);
+            volume += (templateOf(item.ItemTemplateId)?.Volume ?? 0) * item.StackSize;
+        }
+
+        return new ContainerLoad(
+            weight * template.ContainerWeightReduction,
+            template.ContainerMaxWeight,
+            volume,
+            template.ContainerMaxVolume);
     }
 
     /// <summary>
@@ -149,20 +195,46 @@ public static class ContainerRules
     }
 
     /// <summary>
-    /// A warning (not a refusal) when putting the item in would take the container over its
-    /// weight or volume limit, or null.
+    /// Warnings (not refusals) when putting the item in the target would take it, or any container
+    /// it sits in, over its weight or volume limit, or null. The item's weight (with whatever is
+    /// inside it) reaches each container above after the reductions of the ones in between, so
+    /// limits are cumulative; its volume counts only in the target.
     /// </summary>
-    public static string? CapacityWarning(ItemTemplate container, ContainerLoad load, CharacterItem item, ItemTemplate itemTemplate)
+    public static string? CapacityWarning(
+        CharacterItem item,
+        CharacterItem target,
+        IReadOnlyCollection<CharacterItem> items,
+        Func<int, ItemTemplate?> templateOf,
+        Func<CharacterItem, string> nameOf)
     {
-        var newWeight = load.CurrentWeight + itemTemplate.Weight * item.StackSize * container.ContainerWeightReduction;
-        var newVolume = load.CurrentVolume + itemTemplate.Volume * item.StackSize;
+        var addedWeight = WeightWithContents(item, items, templateOf);
+        var addedVolume = (templateOf(item.ItemTemplateId)?.Volume ?? 0) * item.StackSize;
 
-        var over = new List<string>();
-        if (load.MaxWeight is { } maxWeight && newWeight > maxWeight)
-            over.Add($"weight ({newWeight:0.#}/{maxWeight:0.#} lbs)");
-        if (load.MaxVolume is { } maxVolume && newVolume > maxVolume)
-            over.Add($"volume ({newVolume:0.#}/{maxVolume:0.#})");
+        var warnings = new List<string>();
+        var chain = ContainersAbove(target, items).Reverse().Prepend(target);
+        foreach (var container in chain)
+        {
+            var template = templateOf(container.ItemTemplateId);
+            if (template == null || !IsContainer(template))
+                break;
+            // An item already inside this container (moving it deeper) adds no weight to it
+            if (container.Id != target.Id && IsInside(item, container.Id, items))
+                break;
 
-        return over.Count > 0 ? $"This will exceed container {string.Join(" and ", over)}." : null;
+            var load = Load(container, items, templateOf);
+            addedWeight *= template.ContainerWeightReduction;
+            var newWeight = load.CurrentWeight + addedWeight;
+            var newVolume = load.CurrentVolume + (container.Id == target.Id ? addedVolume : 0);
+
+            var over = new List<string>();
+            if (load.MaxWeight is { } maxWeight && newWeight > maxWeight)
+                over.Add($"weight ({newWeight:0.#}/{maxWeight:0.#} lbs)");
+            if (load.MaxVolume is { } maxVolume && newVolume > maxVolume)
+                over.Add($"volume ({newVolume:0.#}/{maxVolume:0.#})");
+            if (over.Count > 0)
+                warnings.Add($"This will exceed {nameOf(container)}'s {string.Join(" and ", over)}.");
+        }
+
+        return warnings.Count > 0 ? string.Join(" ", warnings) : null;
     }
 }

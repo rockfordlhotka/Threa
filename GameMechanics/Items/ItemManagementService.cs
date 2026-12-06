@@ -458,15 +458,6 @@ public class ItemManagementService
         if (await IsInsideAsync(containerItem, itemId))
           return ItemOperationResult.Failed("An item can't go inside itself or something it holds.");
 
-        // Skill chips go into a Skillwire (an implant, checked below), not a bag: nesting is for bags
-        if (!containerTemplate.MaxChipSlots.HasValue)
-        {
-          var itemTemplate = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-          var holdsAnything = ContainerRules.IsContainer(itemTemplate)
-            && (await _itemDal.GetContainerContentsAsync(itemId)).Count > 0;
-          if (ContainerRules.NestingRefusal(containerItem, itemTemplate, holdsAnything) is { } nestingRefusal)
-            return ItemOperationResult.Failed(nestingRefusal);
-        }
 
         // AmmoContainers (magazines, quivers, etc.) cannot receive items via drag-and-drop.
         // They must be loaded using the Reload button which properly tracks rounds and time.

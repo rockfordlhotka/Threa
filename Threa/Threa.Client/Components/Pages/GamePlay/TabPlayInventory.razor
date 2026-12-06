@@ -433,6 +433,23 @@
                     <i class="bi bi-capsule"></i> Use
                 </button>
             }
+            @if (selectedItem != null && !(InCombat && selectedItem.IsEquipped))
+            {
+                var destinations = PutInDestinations(selectedItem);
+                @if (destinations.Count > 0)
+                {
+                    <select class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
+                            title="Put the selected item in a bag (bags inside bags too)"
+                            value=""
+                            @onchange="PutSelectedItemIn">
+                        <option value="">Put in...</option>
+                        @foreach (var destination in destinations)
+                        {
+                            <option value="@destination.Id">@ContainerPath(destination)</option>
+                        }
+                    </select>
+                }
+            }
             @if (selectedItem != null)
             {
                 <span class="ms-3 text-muted">
@@ -551,7 +568,17 @@
             <div class="card">
                 <div class="card-header bg-info text-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <strong>@GetItemName(selectedContainer)</strong>
+                        <span>
+                            @if (ParentOf(selectedContainer) is { } parentContainer)
+                            {
+                                <button type="button" class="btn btn-sm btn-light py-0 me-2"
+                                        title="Up to @GetItemName(parentContainer)"
+                                        @onclick="() => OpenContainerPanel(parentContainer)">
+                                    <i class="bi bi-arrow-up"></i>
+                                </button>
+                            }
+                            <strong>@ContainerPath(selectedContainer)</strong>
+                        </span>
                         <button type="button" class="btn-close btn-close-white" @onclick="CloseContainerPanel"></button>
                     </div>
                     @{ var capacity = GetContainerCapacity(selectedContainer); }
@@ -604,6 +631,14 @@
                             @onclick="RemoveFromContainer">
                         Remove to Inventory
                     </button>
+                    @if (selectedContainerItem != null && GetTemplate(selectedContainerItem.ItemTemplateId) is { } openTemplate
+                         && ContainerRules.HoldsItems(openTemplate))
+                    {
+                        var bag = selectedContainerItem;
+                        <button class="btn btn-outline-secondary btn-sm ms-2" @onclick="() => OpenContainerPanel(bag)">
+                            <i class="bi bi-box-arrow-in-down-right"></i> Open
+                        </button>
+                    }
                 </div>
             </div>
         }
@@ -1299,10 +1334,23 @@
 
     private ContainerLoad GetContainerCapacity(CharacterItem container)
     {
-        var template = GetTemplate(container.ItemTemplateId);
-        if (template == null || !ContainerRules.IsContainer(template))
-            return new ContainerLoad(0, null, 0, null);
-        return ContainerRules.Load(template, GetContainerContents(container.Id), GetTemplate);
+        return ContainerRules.Load(container, inventoryItems ?? [], GetTemplate);
+    }
+
+    private CharacterItem? ParentOf(CharacterItem item) =>
+        item.ContainerItemId is { } parent ? inventoryItems?.FirstOrDefault(i => i.Id == parent) : null;
+
+    /// <summary>"Backpack > Pouch": the container with the ones it's inside.</summary>
+    private string ContainerPath(CharacterItem container) =>
+        string.Join(" › ", ContainerRules.ContainersAbove(container, inventoryItems ?? []).Append(container).Select(GetItemName));
+
+    private IReadOnlyList<CharacterItem> PutInDestinations(CharacterItem item) =>
+        ContainerRules.Destinations(item, inventoryItems ?? [], GetTemplate);
+
+    private async Task PutSelectedItemIn(ChangeEventArgs e)
+    {
+        if (selectedItem != null && Guid.TryParse(e.Value?.ToString(), out var containerId))
+            await MoveToContainer(selectedItem.Id, containerId);
     }
 
     private string GetContainerFillClass(CharacterItem item)
@@ -1461,10 +1509,7 @@
 
     private string? CheckCapacityWarning(CharacterItem item, CharacterItem container)
     {
-        var containerTemplate = GetTemplate(container.ItemTemplateId);
-        var itemTemplate = GetTemplate(item.ItemTemplateId);
-        if (containerTemplate == null || itemTemplate == null) return null;
-        return ContainerRules.CapacityWarning(containerTemplate, GetContainerCapacity(container), item, itemTemplate);
+        return ContainerRules.CapacityWarning(item, container, inventoryItems ?? [], GetTemplate, GetItemName);
     }
 
     private async Task MoveToContainer(Guid itemId, Guid containerId)

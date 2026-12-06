@@ -375,21 +375,113 @@ public class UiRulesInMechanicsTests : TestBase
         Assert.AreEqual((decimal)Actions.Encumbrance.CalculateMaxWeight(str), ContainerRules.CarryingCapacity(character));
     }
 
+    private static Func<int, ItemTemplate?> Lookup(Dictionary<int, ItemTemplate> templates) =>
+        id => templates.GetValueOrDefault(id);
+
+    private static string Name(CharacterItem item) => $"item{item.ItemTemplateId}";
+
     [TestMethod]
     public void Load_TwoRocksInABag_ReportsWeightAndWarnsWhenOver()
     {
-        var bag = Template(1, weight: 1m, volume: 1m, container: true, maxWeight: 10m, maxVolume: 5m);
-        var rock = Template(2, weight: 4m, volume: 2m);
-        var templates = new Dictionary<int, ItemTemplate> { [1] = bag, [2] = rock };
-        var bagItem = Item(1);
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 1m, volume: 1m, container: true, maxWeight: 10m, maxVolume: 5m),
+            [2] = Template(2, weight: 4m, volume: 2m),
+        };
+        var bag = Item(1);
+        var rock = Item(2);
+        var items = new List<CharacterItem> { bag, Item(2, bag.Id, stack: 2), rock };
 
-        var load = ContainerRules.Load(bag, [Item(2, bagItem.Id, stack: 2)], id => templates.GetValueOrDefault(id));
+        var load = ContainerRules.Load(bag, items, Lookup(templates));
 
         Assert.AreEqual(8m, load.CurrentWeight);
         Assert.AreEqual(80m, load.WeightPercent);
         Assert.IsFalse(load.IsOverCapacity);
-        StringAssert.Contains(ContainerRules.CapacityWarning(bag, load, Item(2), rock), "weight (12/10 lbs)");
-        Assert.IsNull(ContainerRules.CapacityWarning(bag, new ContainerLoad(0, 10m, 0, 5m), Item(2), rock));
+        StringAssert.Contains(ContainerRules.CapacityWarning(rock, bag, items, Lookup(templates), Name), "weight (12/10 lbs)");
+        Assert.IsNull(ContainerRules.CapacityWarning(rock, Item(1), [rock], Lookup(templates), Name));
+    }
+
+    [TestMethod]
+    public void Load_BagInsideABackpack_CountsWhatTheBagHolds()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 2m, volume: 3m, container: true, maxWeight: 30m),  // backpack
+            [2] = Template(2, weight: 1m, volume: 1m, container: true),                  // pouch
+            [3] = Template(3, weight: 5m, volume: 1m),
+        };
+        var backpack = Item(1);
+        var pouch = Item(2, backpack.Id);
+        var items = new List<CharacterItem> { backpack, pouch, Item(3, pouch.Id, stack: 2) };
+
+        var load = ContainerRules.Load(backpack, items, Lookup(templates));
+
+        Assert.AreEqual(1m + 10m, load.CurrentWeight, "The pouch and what's in it");
+        Assert.AreEqual(1m, load.CurrentVolume, "A bag inside takes its own size");
+    }
+
+    [TestMethod]
+    public void Load_BagOfHoldingInsideABackpack_ReductionAppliesAtEachLevel()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 2m, container: true),                    // backpack
+            [2] = Template(2, weight: 15m, container: true, reduction: 0m),    // bag of holding: contents weigh nothing
+            [3] = Template(3, weight: 1m, container: true),                    // sack inside the bag of holding
+            [4] = Template(4, weight: 50m),
+        };
+        var backpack = Item(1);
+        var holding = Item(2, backpack.Id);
+        var sack = Item(3, holding.Id);
+        var items = new List<CharacterItem> { backpack, holding, sack, Item(4, sack.Id), Item(4, holding.Id) };
+
+        Assert.AreEqual(15m, ContainerRules.Load(backpack, items, Lookup(templates)).CurrentWeight);
+        Assert.AreEqual(2m + 15m, ContainerRules.CarriedWeight(items, Lookup(templates)));
+        Assert.AreEqual(51m, ContainerRules.WeightWithContents(sack, items, Lookup(templates)), "The sack itself isn't magic");
+    }
+
+    [TestMethod]
+    public void CapacityWarning_IntoAPouchInAFullBackpack_WarnsForTheBackpackToo()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 2m, container: true, maxWeight: 20m),   // backpack
+            [2] = Template(2, weight: 1m, container: true, maxWeight: 10m),   // pouch
+            [3] = Template(3, weight: 8m),
+        };
+        var backpack = Item(1);
+        var pouch = Item(2, backpack.Id);
+        var anvil = Item(3);
+        var items = new List<CharacterItem> { backpack, pouch, Item(3, backpack.Id, stack: 2), anvil };
+
+        var warning = ContainerRules.CapacityWarning(anvil, pouch, items, Lookup(templates), Name);
+
+        Assert.IsNotNull(warning);
+        StringAssert.Contains(warning, "item1's weight (25/20 lbs)", "The backpack holds 16 + the pouch (1) + the anvil (8)");
+        Assert.IsFalse(warning.Contains("item2's"), "The pouch itself has room");
+    }
+
+    [TestMethod]
+    public void Destinations_SkipsItselfWhatItHoldsAndAmmoContainers()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 2m, container: true),
+            [2] = new ItemTemplate { Id = 2, ItemType = ItemType.AmmoContainer, IsContainer = true },
+        };
+        var backpack = Item(1);
+        var pouch = Item(1, backpack.Id);
+        var sack = Item(1);
+        var magazine = Item(2);
+        var items = new List<CharacterItem> { backpack, pouch, sack, magazine };
+
+        var destinations = ContainerRules.Destinations(backpack, items, Lookup(templates));
+
+        CollectionAssert.AreEquivalent(new[] { sack }, destinations.ToList(),
+            "Not itself, not the pouch inside it, not the magazine (rounds go in by reloading)");
+        CollectionAssert.AreEquivalent(new[] { sack }, ContainerRules.Destinations(pouch, items, Lookup(templates)).ToList(),
+            "Not the backpack it's already in");
+        CollectionAssert.AreEqual(new[] { backpack }, ContainerRules.ContainersAbove(pouch, items).ToList());
     }
 
     [TestMethod]
@@ -442,23 +534,24 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
-    public async Task MoveToContainerAsync_IntoABagInsideABag_Refused()
+    public async Task MoveToContainerAsync_IntoABagInsideABagInsideABag_Stored()
     {
         var (service, items, c) = await SavedCharacterAsync();
         var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
-        var pouch = await GiveAsync(items, c.Id, Template(0, 1m, container: true));
+        var bag = await GiveAsync(items, c.Id, Template(0, 1m, container: true));
+        var pouch = await GiveAsync(items, c.Id, Template(0, 0.5m, container: true));
         var coin = await GiveAsync(items, c.Id, Template(0, 0.1m));
-        Assert.IsTrue((await service.MoveToContainerAsync(c, pouch.Id, backpack.Id)).Success, "An empty bag nests one level");
+        Assert.IsTrue((await service.MoveToContainerAsync(c, bag.Id, backpack.Id)).Success);
+        Assert.IsTrue((await service.MoveToContainerAsync(c, pouch.Id, bag.Id)).Success);
 
         var result = await service.MoveToContainerAsync(c, coin.Id, pouch.Id);
 
-        Assert.IsFalse(result.Success);
-        StringAssert.Contains(result.ErrorMessage, "inside another container");
-        Assert.IsNull((await items.GetItemAsync(coin.Id)).ContainerItemId);
+        Assert.IsTrue(result.Success, result.ErrorMessage);
+        Assert.AreEqual(pouch.Id, (await items.GetItemAsync(coin.Id)).ContainerItemId);
     }
 
     [TestMethod]
-    public async Task MoveToContainerAsync_BagThatHoldsSomething_Refused()
+    public async Task MoveToContainerAsync_BagThatHoldsSomethingIntoABackpack_Stored()
     {
         var (service, items, c) = await SavedCharacterAsync();
         var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
@@ -468,8 +561,24 @@ public class UiRulesInMechanicsTests : TestBase
 
         var result = await service.MoveToContainerAsync(c, pouch.Id, backpack.Id);
 
-        Assert.IsFalse(result.Success);
-        StringAssert.Contains(result.ErrorMessage, "Empty the container first");
-        Assert.IsNull((await items.GetItemAsync(pouch.Id)).ContainerItemId);
+        Assert.IsTrue(result.Success, result.ErrorMessage);
+        Assert.AreEqual(backpack.Id, (await items.GetItemAsync(pouch.Id)).ContainerItemId);
+        Assert.AreEqual(pouch.Id, (await items.GetItemAsync(coin.Id)).ContainerItemId, "What it holds goes with it");
+    }
+
+    [TestMethod]
+    public async Task MoveToContainerAsync_BackpackIntoThePouchItHolds_Refused()
+    {
+        var (service, items, c) = await SavedCharacterAsync();
+        var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
+        var bag = await GiveAsync(items, c.Id, Template(0, 1m, container: true));
+        var pouch = await GiveAsync(items, c.Id, Template(0, 0.5m, container: true));
+        Assert.IsTrue((await service.MoveToContainerAsync(c, bag.Id, backpack.Id)).Success);
+        Assert.IsTrue((await service.MoveToContainerAsync(c, pouch.Id, bag.Id)).Success);
+
+        var result = await service.MoveToContainerAsync(c, backpack.Id, pouch.Id);
+
+        Assert.IsFalse(result.Success, "A loop two levels down");
+        StringAssert.Contains(result.ErrorMessage, "inside itself or something it holds");
     }
 }
