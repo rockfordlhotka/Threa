@@ -6,21 +6,22 @@
     </div>
     <div class="card-body">
         <div class="d-flex flex-wrap gap-2">
-            @foreach (var skill in CombatView.StandardSkills(Character))
+            @* Learned and chip-granted skills with their id and concentration, as Use Skill has them;
+               unlearned ones at level 0 (StandardSkills.CheckContexts) *@
+            @foreach (var skillCtx in Character == null ? [] : GameMechanics.StandardSkills.CheckContexts(Character))
             {
-                var skillCtx = new GameMechanics.SkillCheckContext(skill.Name, skill.PrimaryAttribute, skill.AbilityScore);
                 <button class="btn combat-tile combat-tile-skills @(!CanAct ? "combat-tile-dimmed" : "")"
                         @onclick="() => OnSkill.InvokeAsync(skillCtx)"
                         disabled="@(!CanAct)"
-                        title="@(CanAct ? $"{skill.Name} (AS {skill.AbilityScore}) - 1 AP + 1 FAT" : $"{skill.Name} requires 1 AP + 1 FAT")">
+                        title="@(CanAct ? $"{skillCtx.Name} ({skillCtx.PrimaryAttribute}, AS {skillCtx.AbilityScore}) - 1 AP + 1 FAT" : $"{skillCtx.Name} requires 1 AP + 1 FAT")">
                     <i class="bi bi-check-circle"></i>
-                    <span>@skill.Name</span>
+                    <span>@skillCtx.Name</span>
                 </button>
             }
             @foreach (var granted in CombatView.ChipOnlySkills(Character))
             {
-                var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
-                var chipCtx = new GameMechanics.SkillCheckContext(granted.SkillName, granted.PrimaryAttribute, chipAS, IsChipSkill: true);
+                var chipCtx = GameMechanics.SkillCheckContext.ForChip(Character!, granted);
+                var chipAS = chipCtx.AbilityScore;
                 <button class="btn combat-tile combat-tile-skills @(!CanAct ? "combat-tile-dimmed" : "")"
                         @onclick="() => OnSkill.InvokeAsync(chipCtx)"
                         disabled="@(!CanAct)"

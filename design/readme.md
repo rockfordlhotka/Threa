@@ -65,7 +65,7 @@ This folder contains the game rules and design specifications for the Threa tabl
 - **Skill Check**: `Ability Score + 4dF+ vs Target Value`
 - **Ability Score (AS)**: `Related Attribute + Skill Level - 5`
 
-### Seven Core Attributes
+### Eight Core Attributes
 
 1. **Physicality (STR)** - Physical strength
 2. **Dodge (DEX)** - Agility and evasion
@@ -73,7 +73,11 @@ This folder contains the game rules and design specifications for the Threa tabl
 4. **Reasoning (INT)** - Intelligence and logic
 5. **Awareness (ITT)** - Intuition and perception
 6. **Focus (WIL)** - Willpower and concentration
-7. **Bearing (PHY)** - Physical presence
+7. **Influence (PHY)** - Physical beauty and attractiveness
+8. **Bearing (SOC)** - Social standing and presence
+
+Each attribute has a standard skill of the same name, using that attribute, except Dodge (DEX/ITT)
+and Drive (WIL/END), which average two (`data/standard-skills.tsv`).
 
 ### Health Pools
 

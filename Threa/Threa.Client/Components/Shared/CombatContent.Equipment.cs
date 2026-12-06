@@ -13,15 +13,86 @@ namespace Threa.Client.Components.Shared;
 /// </summary>
 public partial class CombatContent
 {
-    private async Task LoadEquipmentAndSkills()
-    {
-        if (Character == null) return;
+    // The character and equipment the tiles were last loaded for (EquipmentKey); null until a load
+    // succeeds
+    private string? loadedEquipmentKey;
+    // The character instance whose load failed: not retried until the owner passes another one
+    private CharacterEdit? failedLoadFor;
+    // Why the last load failed (UserErrors), shown above the tiles
+    private string? equipmentError;
+    // Each load (and attack options refresh) takes the next number; one that finishes after a
+    // newer one started is dropped, so an older snapshot can't overwrite a newer one
+    private int loadGeneration;
+    // The EquipmentKey a load is reading now: renders while it runs don't start another for it
+    private string? loadingEquipmentKey;
 
-        // Weapons the character can attack with (shared with NPC agents)
-        attackOptions = await LoadAttackOptionsAsync();
+    /// <summary>
+    /// What the tiles' equipment depends on: the character and its equipped items as it was loaded
+    /// with them (which, where, durability, loaded ammo). The owner passes a new instance after every
+    /// save, reload and round; only one whose equipment differs (an equip by the player or the GM)
+    /// needs the inventory read again.
+    /// </summary>
+    private static string EquipmentKey(CharacterEdit character)
+    {
+        var items = character.GetEquippedItems();
+        if (items == null) return $"{character.Id}:unknown";
+        return $"{character.Id}:" + string.Join("|", items
+            .OrderBy(e => e.Item.Id)
+            .Select(e => $"{e.Item.Id},{e.Item.EquippedSlot},{e.Item.CurrentDurability},{e.Item.CustomProperties}"));
+    }
+
+    /// <summary>
+    /// Loads the equipment when the character's equipment changed and the tiles are showing (an open
+    /// screen keeps what it opened with; the tiles catch up when it closes).
+    /// </summary>
+    private async Task EnsureEquipmentCurrentAsync()
+    {
+        if (Character == null || combatMode != CombatMode.Default || ReferenceEquals(Character, failedLoadFor))
+            return;
+        var key = EquipmentKey(Character);
+        if (key == loadedEquipmentKey || key == loadingEquipmentKey)
+            return;
+        await LoadEquipmentAndSkills();
+    }
+
+    /// <summary>
+    /// Reads the equipment as stored now and works out what the tiles and screens need from it.
+    /// False when it failed (the error is shown and the previous equipment kept) or a newer load
+    /// replaced it.
+    /// </summary>
+    private async Task<bool> LoadEquipmentAndSkills()
+    {
+        if (Character == null) return false;
+        var character = Character;
+        var key = EquipmentKey(character);
+        var generation = ++loadGeneration;
+        loadingEquipmentKey = key;
+
+        (AttackOptions Options, List<CharacterItem> Equipped) loaded;
+        try
+        {
+            loaded = await FetchAttackOptionsAsync(character);
+        }
+        catch (Exception ex)
+        {
+            if (generation != loadGeneration) return false;
+            loadingEquipmentKey = null;
+            failedLoadFor = character;
+            equipmentError = $"Couldn't load the equipment: {Threa.Services.UserErrors.Describe(ex)}";
+            await InvokeAsync(StateHasChanged);
+            return false;
+        }
+        if (generation != loadGeneration) return false;
+        loadingEquipmentKey = null;
+
+        // Weapons the character can attack with (shared with NPC agents); the melee weapon chosen
+        // stays chosen
+        var chosenMelee = selectedMeleeWeapon?.Name;
+        attackOptions = loaded.Options;
+        equippedItems = loaded.Equipped;
 
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
+        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
         hasRangedWeaponEquipped = rangedWeapons.Any();
 
@@ -68,49 +139,19 @@ public partial class CombatContent
                 equippedWeaponSkillNames.Add(vw.SkillId);
         }
 
-        var skills = Character.Skills.ToList();
-        var result = new List<SkillEdit>();
         attackSkills = new List<SkillEdit>();
-
-        foreach (var skill in skills)
+        foreach (var skill in character.Skills)
         {
             var category = CombatView.SkillCategory(skill);
 
-            // Show skill if it matches an equipped weapon's RelatedSkill (compare against Id, not Name)
-            if (equippedWeaponSkillNames.Contains(skill.Id))
+            // Attack skills: an equipped weapon's RelatedSkill (compared against Id, not Name), any
+            // Weapon-category skill (unarmed/improvised combat) and Physicality (unarmed)
+            if (equippedWeaponSkillNames.Contains(skill.Id) || category == "Weapon" || category == "Attribute")
             {
-                result.Add(skill);
                 attackSkills.Add(skill);
-
-            }
-            else if (category == "Weapon")
-            {
-                // Also include skills categorized as Weapon (ActionType.Attack) even if no matching equipment
-                // This handles unarmed/improvised combat
-                result.Add(skill);
-                attackSkills.Add(skill);
-            }
-            else if (category == "Attribute")
-            {
-                result.Add(skill);
-
-                // Physicality can be used for attacks (unarmed)
-                if (skill.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase))
-                {
-                    attackSkills.Add(skill);
-                }
-            }
-            else if (category == "Defense")
-            {
-                result.Add(skill);
-            }
-            else if (category == "Movement")
-            {
-                result.Add(skill);
             }
             else if (category == "Shield" && hasShieldEquipped)
             {
-                result.Add(skill);
                 shieldSkillAS = skill.AbilityScore;
             }
             else if (skill.Name.Equals("Armor", StringComparison.OrdinalIgnoreCase))
@@ -121,13 +162,13 @@ public partial class CombatContent
 
         // Skills the character hasn't learned count at level 0 (attribute - 5), as in targeted combat
         var skillDefinitions = attackOptions.SkillDefinitions;
-        if (SkillLookup.Find(Character, CombatService.ArmorSkillName) == null)
-            armorSkillAS = SkillLookup.Resolve(Character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
-        if (hasShieldEquipped && !Character.Skills.Any(s => CombatView.SkillCategory(s) == "Shield"))
-            shieldSkillAS = SkillLookup.Resolve(Character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (SkillLookup.Find(character, CombatService.ArmorSkillName) == null)
+            armorSkillAS = SkillLookup.Resolve(character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
+        if (hasShieldEquipped && !character.Skills.Any(s => CombatView.SkillCategory(s) == "Shield"))
+            shieldSkillAS = SkillLookup.Resolve(character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
         // Parry with the melee weapon in hand (level 0 when its skill isn't learned), as in
         // targeted combat: a ranged weapon or a shield doesn't parry
-        var defense = DefenseOptions.For(Character,
+        var defense = DefenseOptions.For(character,
             equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
             skillDefinitions);
         defenseOptions = defense;
@@ -135,20 +176,23 @@ public partial class CombatContent
         weaponSkillAS = defense.ParryAS;
         weaponSkillName = defense.ParrySkillName ?? "";
 
-        filteredSkills = result;
+        loadedEquipmentKey = key;
+        failedLoadFor = null;
+        equipmentError = null;
         await InvokeAsync(StateHasChanged);
+        return true;
     }
 
     /// <summary>
-    /// Reads the character's items as stored now (into <c>equippedItems</c>) and the item templates,
-    /// and builds the attack options from them and the character.
+    /// Reads the character's items as stored now and the item templates, and builds the attack
+    /// options from them and the character.
     /// </summary>
-    private async Task<AttackOptions> LoadAttackOptionsAsync()
+    private async Task<(AttackOptions Options, List<CharacterItem> Equipped)> FetchAttackOptionsAsync(CharacterEdit character)
     {
-        var inventory = await InventoryPortal.FetchAsync(Character!.Id);
+        var inventory = await InventoryPortal.FetchAsync(character.Id);
         var catalog = await TemplateCatalogPortal.FetchAsync();
-        equippedItems = inventory.Equipped.ToList();
-        return AttackOptions.ForCharacter(Character, equippedItems, catalog.Templates);
+        var equipped = inventory.Equipped.ToList();
+        return (AttackOptions.ForCharacter(character, equipped, catalog.Templates), equipped);
     }
 
     /// <summary>
@@ -159,8 +203,14 @@ public partial class CombatContent
     private async Task RefreshAttackOptionsAsync()
     {
         if (Character == null) return;
+        // Replaces a load in flight (its result is dropped; the tiles reload when they show again)
+        var generation = ++loadGeneration;
+        loadingEquipmentKey = null;
+        var loaded = await FetchAttackOptionsAsync(Character);
+        if (generation != loadGeneration) return;
         var chosenMelee = selectedMeleeWeapon?.Name;
-        attackOptions = await LoadAttackOptionsAsync();
+        attackOptions = loaded.Options;
+        equippedItems = loaded.Equipped;
 
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
         selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
@@ -219,11 +269,7 @@ public partial class CombatContent
     // After a reload or unload: the equipment and ammo counts as stored now, back to the tiles
     private async Task RefreshAmmoAsync()
     {
-        // Keep the melee weapon the player picked (loading the equipment picks the default)
-        var melee = selectedMeleeWeapon?.Name;
         await LoadEquipmentAndSkills();
-        if (melee != null && meleeWeaponOptions.FirstOrDefault(w => w.Name == melee) is { } kept)
-            selectedMeleeWeapon = kept;
         await LoadAvailableAmmoSources();
         combatMode = CombatMode.Default;
         await InvokeAsync(StateHasChanged);

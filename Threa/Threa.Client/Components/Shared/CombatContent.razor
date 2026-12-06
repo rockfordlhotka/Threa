@@ -23,6 +23,10 @@
    CombatContent.Equipment.cs. *@
 
 <div class="combat-tab-container">
+    @if (equipmentError != null)
+    {
+        <div class="alert alert-warning py-1">@equipmentError</div>
+    }
     @if (combatMode == CombatMode.Default)
     {
         var canAct = CombatView.CanAct(Character);
@@ -246,7 +250,6 @@
     private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest }
     private CombatMode combatMode = CombatMode.Default;
 
-    private List<GameMechanics.SkillEdit> filteredSkills = new();
     private List<GameMechanics.SkillEdit> attackSkills = new();
     private GameMechanics.SkillEdit? selectedSkill;
     private GameMechanics.SkillCheckContext? preselectedSkillForCheck;
@@ -284,21 +287,10 @@
     // Targeting state
     private TargetingActionType pendingTargetingActionType;
 
-    protected override async Task OnInitializedAsync()
-    {
-        if (Character != null)
-        {
-            await LoadEquipmentAndSkills();
-        }
-    }
+    protected override Task OnParametersSetAsync() => EnsureEquipmentCurrentAsync();
 
-    protected override async Task OnParametersSetAsync()
-    {
-        if (Character != null && !filteredSkills.Any())
-        {
-            await LoadEquipmentAndSkills();
-        }
-    }
+    // Back on the tiles after the character changed while a screen was open (or after a save here)
+    protected override Task OnAfterRenderAsync(bool firstRender) => EnsureEquipmentCurrentAsync();
 
     /// <summary>
     /// Returns true when a non-default combat mode (attack, defend, etc.) is active.
@@ -337,7 +329,7 @@
     private async Task StartDefend()
     {
         // Equipment may have changed since the tab loaded: parry with what's in hand now
-        await LoadEquipmentAndSkills();
+        if (!await LoadEquipmentAndSkills()) return;
         combatMode = CombatMode.Defend;
     }
 
@@ -580,7 +572,7 @@
     {
         if (Character == null || CombatStanceBehavior.GetStance(Character) == stance) return;
         // Equipment may have changed since the tab loaded: use what's in hand now
-        await LoadEquipmentAndSkills();
+        if (!await LoadEquipmentAndSkills()) return;
 
         var parryModeCost = GameMechanics.Combat.ActionCost.For(Character.Fatigue.Value >= 1
             ? ActionCostType.OneAPOneFat

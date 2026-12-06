@@ -379,7 +379,7 @@ Not all skill usage generates the same advancement potential:
 
 ### Untrained Skills
 
-A skill the character hasn't learned is used at **level 0**, so its AS is the attribute alone:
+A skill the character hasn't learned is used at **level 0**, so its AS is the attribute - 5:
 
 ```
 AS = Attribute + Skill Level - 5 + Modifiers
@@ -388,6 +388,8 @@ Untrained AS = Attribute + 0 - 5 + Modifiers
 
 This applies to every skill an action calls for: a weapon's skill when attacking or parrying, and
 the Shield and Armor skills when blocking or absorbing.
+The eight standard skills are always available to check (the Play page's skill tiles): an unlearned
+one is checked at level 0 on its attribute, e.g. Bearing at SOC - 5.
 
 ---
 
