@@ -1,0 +1,153 @@
+@* The Defend screen's "1. Defense Type" card: passive, dodge, parry mode, parry and shield block *@
+@using GameMechanics.Combat
+
+<div class="card mb-3">
+    <div class="card-header">
+        <strong>1. Defense Type</strong>
+    </div>
+    <div class="card-body">
+        <div class="d-grid gap-2">
+            <!-- Passive Defense -->
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="defenseType"
+                       id="defPassive" value="Passive"
+                       checked="@(Choice.Type == DefenseTypeOption.Passive)"
+                       @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Passive))">
+                <label class="form-check-label" for="defPassive">
+                    <strong>Passive</strong>
+                    <small class="text-muted d-block">TV = Dodge AS - 1. No cost, no roll.</small>
+                </label>
+            </div>
+
+            <!-- Active Dodge -->
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="defenseType"
+                       id="defDodge" value="Dodge"
+                       checked="@(Choice.Type == DefenseTypeOption.Dodge)"
+                       disabled="@(!Choice.CanPerformActiveDefense)"
+                       @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Dodge))">
+                <label class="form-check-label @(!Choice.CanPerformActiveDefense ? "text-muted" : "")" for="defDodge">
+                    <strong>Dodge</strong>
+                    @if (Choice.CanPerformActiveDefense)
+                    {
+                        <small class="text-muted d-block">TV = Dodge AS + 4dF+. Costs 1 AP + 1 FAT (or 2 AP).</small>
+                    }
+                    else
+                    {
+                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
+                    }
+                </label>
+            </div>
+
+            <!-- Enter Parry Mode -->
+            @if (!Choice.IsInParryMode)
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="defenseType"
+                           id="defEnterParry" value="EnterParry"
+                           checked="@(Choice.Type == DefenseTypeOption.EnterParry)"
+                           disabled="@(!HasWeaponEquipped || !Choice.CanPerformActiveDefense)"
+                           @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.EnterParry))">
+                    <label class="form-check-label @(!HasWeaponEquipped || !Choice.CanPerformActiveDefense ? "text-muted" : "")" for="defEnterParry">
+                        <strong>Enter Parry Mode</strong>
+                        @if (!HasWeaponEquipped)
+                        {
+                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
+                        }
+                        else if (!Choice.CanPerformActiveDefense)
+                        {
+                            <small class="text-danger d-block">Requires AP and FAT to enter parry mode.</small>
+                        }
+                        else
+                        {
+                            <small class="text-muted d-block">
+                                Costs 1 AP + 1 FAT (or 2 AP). Then parries are FREE until you take another action.
+                            </small>
+                        }
+                    </label>
+                </div>
+            }
+
+            <!-- Parry: free in parry mode (a boost is still paid), else an action -->
+            @if (Choice.IsInParryMode)
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="defenseType"
+                           id="defParry" value="Parry"
+                           checked="@(Choice.Type == DefenseTypeOption.Parry)"
+                           @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Parry))">
+                    <label class="form-check-label" for="defParry">
+                        <strong>Parry (FREE)</strong>
+                        <small class="text-success d-block">
+                            TV = @Choice.WeaponSkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
+                        </small>
+                    </label>
+                </div>
+            }
+            else
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="defenseType"
+                           id="defParry" value="Parry"
+                           checked="@(Choice.Type == DefenseTypeOption.Parry)"
+                           disabled="@(!HasWeaponEquipped || !Choice.CanPerformActiveDefense)"
+                           @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Parry))">
+                    <label class="form-check-label @(!HasWeaponEquipped || !Choice.CanPerformActiveDefense ? "text-muted" : "")" for="defParry">
+                        <strong>Parry</strong>
+                        @if (!HasWeaponEquipped)
+                        {
+                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
+                        }
+                        else
+                        {
+                            <small class="text-muted d-block">
+                                TV = @Choice.WeaponSkillName AS + 4dF+. Costs 1 AP + 1 FAT (or 2 AP), without entering Parry Mode.
+                            </small>
+                        }
+                    </label>
+                </div>
+            }
+
+            <!-- Shield Block -->
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="defenseType"
+                       id="defShield" value="ShieldBlock"
+                       checked="@(Choice.Type == DefenseTypeOption.ShieldBlock)"
+                       disabled="@(!HasShieldEquipped || !Choice.CanPerformActiveDefense)"
+                       @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.ShieldBlock))">
+                <label class="form-check-label @(!HasShieldEquipped || !Choice.CanPerformActiveDefense ? "text-muted" : "")" for="defShield">
+                    <strong>Shield Block</strong>
+                    @if (!HasShieldEquipped)
+                    {
+                        <small class="text-danger d-block">Requires equipped shield.</small>
+                    }
+                    else if (!Choice.CanPerformActiveDefense)
+                    {
+                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
+                    }
+                    else
+                    {
+                        <small class="text-muted d-block">
+                            Roll Shield AS + 4dF+ vs TV @CombatChecks.ShieldBlockTV. On success, absorbs damage.
+                            Can layer with other defenses. Costs 1 AP + 1 FAT (or 2 AP).
+                        </small>
+                    }
+                </label>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DefenseChoice Choice { get; set; } = null!;
+
+    [Parameter]
+    public bool HasWeaponEquipped { get; set; }
+
+    [Parameter]
+    public bool HasShieldEquipped { get; set; }
+
+    [Parameter]
+    public EventCallback<DefenseTypeOption> OnSelect { get; set; }
+}

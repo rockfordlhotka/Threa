@@ -1,0 +1,32 @@
+@* One equipped shield or piece of armor on the Defend screen: name, slot, damage class, durability, absorption *@
+
+<div class="@(IsShield ? "mb-2 p-2 border rounded bg-light" : "mb-2 p-2 border rounded")">
+    <div class="d-flex justify-content-between align-items-center">
+        <strong><i class="@(IsShield ? "bi bi-shield-shaded text-primary" : "bi bi-shield")"></i> @Piece.Name</strong>
+        <span class="badge bg-secondary">@(IsShield ? "Shield" : Piece.Slot.ToString())</span>
+    </div>
+    <small class="text-muted">Class @Piece.DamageClass</small>
+    <div class="progress mt-1" style="height: 6px;" title="Durability: @Piece.CurrentDurability/@Piece.MaxDurability">
+        <div class="progress-bar @Piece.DurabilityColor"
+             style="width: @Piece.DurabilityPercent%"></div>
+    </div>
+    @if (Piece.Absorption.Any())
+    {
+        <div class="mt-1">
+            <small class="text-muted">Absorbs: </small>
+            @foreach (var kvp in Piece.Absorption.Where(a => a.Value > 0))
+            {
+                <span class="badge bg-info me-1" title="@kvp.Key absorption">@EquippedArmorInfo.Abbreviation(kvp.Key) @kvp.Value</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public EquippedArmorInfo Piece { get; set; } = null!;
+
+    /// <summary>The equipped shield (shown first, highlighted, with "Shield" for its slot).</summary>
+    [Parameter]
+    public bool IsShield { get; set; }
+}

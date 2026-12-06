@@ -1,0 +1,203 @@
+@* The Defend screen's result: the roll breakdown, the attack resolution against the attacker's AV, and what to do next *@
+
+<div class="card">
+    <div class="card-header @HeaderClass text-white">
+        <strong>
+            <i class="bi @Icon"></i> @Title
+        </strong>
+    </div>
+    <div class="card-body">
+        <div class="row">
+            <div class="col-md-6">
+                <h5>Roll Breakdown</h5>
+                <table class="table table-sm">
+                    <tbody>
+                        <tr>
+                            <td>Defense Type:</td>
+                            <td class="fw-bold">@Result.DefenseTypeName</td>
+                        </tr>
+                        @if (Result.IsShieldBlock)
+                        {
+                            <tr>
+                                <td>Shield AS:</td>
+                                <td class="fw-bold">@Result.EffectiveAS</td>
+                            </tr>
+                            <tr>
+                                <td>Dice Roll (4dF+):</td>
+                                <td class="fw-bold @(Result.DiceRoll >= 0 ? "text-success" : "text-danger")">
+                                    @(Result.DiceRoll >= 0 ? "+" : "")@Result.DiceRoll
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Roll Total:</td>
+                                <td class="fw-bold">@(Result.EffectiveAS + Result.DiceRoll)</td>
+                            </tr>
+                            <tr>
+                                <td>vs TV:</td>
+                                <td class="fw-bold">8</td>
+                            </tr>
+                            <tr class="@(Result.ShieldBlockSuccess ? "table-success" : "table-danger")">
+                                <td><strong>Result:</strong></td>
+                                <td>
+                                    <strong>
+                                        @if (Result.ShieldBlockSuccess)
+                                        {
+                                            <text>Success! Shield absorbs damage.</text>
+                                        }
+                                        else
+                                        {
+                                            <text>Failed. Shield doesn't block.</text>
+                                        }
+                                    </strong>
+                                </td>
+                            </tr>
+                        }
+                        else if (!Result.IsPassive)
+                        {
+                            <tr>
+                                <td>Effective AS:</td>
+                                <td class="fw-bold">@Result.EffectiveAS</td>
+                            </tr>
+                            <tr>
+                                <td>Dice Roll (4dF+):</td>
+                                <td class="fw-bold @(Result.DiceRoll >= 0 ? "text-success" : "text-danger")">
+                                    @(Result.DiceRoll >= 0 ? "+" : "")@Result.DiceRoll
+                                </td>
+                            </tr>
+                            <tr class="table-primary">
+                                <td><strong>Target Value (TV):</strong></td>
+                                <td><strong class="fs-4">@Result.TV</strong></td>
+                            </tr>
+                        }
+                        else
+                        {
+                            <tr class="table-primary">
+                                <td><strong>Target Value (TV):</strong></td>
+                                <td><strong class="fs-4">@Result.TV</strong></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="col-md-6">
+                @if (!Result.IsShieldBlock && AttackerAV.HasValue)
+                {
+                    var sv = AttackerAV.Value - Result.TV;
+                    var isHit = sv >= 0;
+                    <h5>Attack Resolution</h5>
+                    <table class="table table-sm">
+                        <tbody>
+                            <tr>
+                                <td>Attacker's AV:</td>
+                                <td>@AttackerAV</td>
+                            </tr>
+                            <tr>
+                                <td>Your TV:</td>
+                                <td>@Result.TV</td>
+                            </tr>
+                            <tr class="@(isHit ? "table-danger" : "table-success")">
+                                <td><strong>Success Value (SV):</strong></td>
+                                <td><strong>@sv</strong></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <div class="alert @(isHit ? "alert-danger" : "alert-success")">
+                        @if (isHit)
+                        {
+                            <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
+                            <br />
+                            <small>SV @sv determines damage. Proceed to damage resolution.</small>
+                        }
+                        else
+                        {
+                            <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
+                            <br />
+                            <small>The attacker's AV was not high enough.</small>
+                        }
+                    </div>
+                }
+                else if (!Result.IsShieldBlock)
+                {
+                    <div class="alert alert-info">
+                        <strong>Your TV: @Result.TV</strong>
+                        <br />
+                        <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex gap-2">
+        @if (!Result.IsShieldBlock && AttackerAV.HasValue && (AttackerAV.Value - Result.TV) >= 0)
+        {
+            <button class="btn btn-danger btn-lg" @onclick="OnResolveDamage">
+                <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @(AttackerAV.Value - Result.TV))
+            </button>
+        }
+        else
+        {
+            <button class="btn btn-primary" @onclick="OnDone">
+                <i class="bi bi-check"></i> Done
+            </button>
+        }
+        <button class="btn btn-outline-secondary" @onclick="OnNewDefense">
+            <i class="bi bi-arrow-repeat"></i> New Defense
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DefenseResultData Result { get; set; } = null!;
+
+    /// <summary>The attacker's AV, when the defender entered it (melee).</summary>
+    [Parameter]
+    public int? AttackerAV { get; set; }
+
+    /// <summary>Hit: go on to damage resolution.</summary>
+    [Parameter]
+    public EventCallback OnResolveDamage { get; set; }
+
+    /// <summary>Not hit (or no AV, or a shield block): log the defense and finish.</summary>
+    [Parameter]
+    public EventCallback OnDone { get; set; }
+
+    [Parameter]
+    public EventCallback OnNewDefense { get; set; }
+
+    private string HeaderClass
+    {
+        get
+        {
+            if (Result.IsShieldBlock)
+                return Result.ShieldBlockSuccess ? "bg-success" : "bg-danger";
+            if (!AttackerAV.HasValue) return "bg-info";
+            var sv = AttackerAV.Value - Result.TV;
+            return sv >= 0 ? "bg-danger" : "bg-success";
+        }
+    }
+
+    private string Icon
+    {
+        get
+        {
+            if (Result.IsShieldBlock)
+                return Result.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
+            if (!AttackerAV.HasValue) return "bi-shield";
+            var sv = AttackerAV.Value - Result.TV;
+            return sv >= 0 ? "bi-exclamation-triangle" : "bi-shield-check";
+        }
+    }
+
+    private string Title
+    {
+        get
+        {
+            if (Result.IsShieldBlock)
+                return Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
+            if (!AttackerAV.HasValue) return $"Defense: TV {Result.TV}";
+            var sv = AttackerAV.Value - Result.TV;
+            return sv >= 0 ? "You Were Hit!" : "Attack Avoided!";
+        }
+    }
+}

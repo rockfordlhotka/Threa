@@ -1,0 +1,150 @@
+@* The Defend screen's Defense Summary: the AS or TV the chosen defense gives, its cost, and the button that takes it *@
+@using GameMechanics.Combat
+
+<div class="card">
+    <div class="card-header bg-info text-white">
+        <strong><i class="bi bi-calculator"></i> Defense Summary</strong>
+    </div>
+    <div class="card-body">
+        <table class="table table-sm mb-0">
+            <tbody>
+                <tr>
+                    <td>Defense Type:</td>
+                    <td class="fw-bold">@Choice.TypeName</td>
+                </tr>
+                @if (Choice.Type == DefenseTypeOption.ShieldBlock)
+                {
+                    <tr>
+                        <td>Shield AS:</td>
+                        <td class="fw-bold">@Choice.ShieldSkillAS</td>
+                    </tr>
+                    <tr>
+                        <td>Target Value:</td>
+                        <td class="fw-bold">8 (fixed)</td>
+                    </tr>
+                    <tr>
+                        <td>Boost:</td>
+                        <td class="fw-bold text-success">+@Choice.Boost</td>
+                    </tr>
+                    @if (Choice.MultiActionPenalty != 0)
+                    {
+                        <tr>
+                            <td>Multi-Action Penalty:</td>
+                            <td class="fw-bold text-danger">@Choice.MultiActionPenalty</td>
+                        </tr>
+                    }
+                    <tr class="table-active">
+                        <td><strong>Effective AS:</strong></td>
+                        <td><strong class="fs-5">@(Choice.ShieldSkillAS + Choice.Boost + Choice.MultiActionPenalty)</strong></td>
+                    </tr>
+                }
+                else if (Choice.Type == DefenseTypeOption.Passive)
+                {
+                    <tr>
+                        <td>Base AS:</td>
+                        <td class="fw-bold">@Choice.BaseAS</td>
+                    </tr>
+                    <tr class="table-active">
+                        <td><strong>Passive TV:</strong></td>
+                        <td><strong class="fs-5">@Choice.PassiveTV</strong></td>
+                    </tr>
+                }
+                else if (Choice.Type == DefenseTypeOption.EnterParry)
+                {
+                    <tr>
+                        <td colspan="2" class="text-muted">
+                            Entering parry mode. Select weapon skill after.
+                        </td>
+                    </tr>
+                }
+                else
+                {
+                    <tr>
+                        <td>Base AS:</td>
+                        <td class="fw-bold">@Choice.BaseAS</td>
+                    </tr>
+                    <tr>
+                        <td>Boost:</td>
+                        <td class="fw-bold text-success">+@Choice.Boost</td>
+                    </tr>
+                    @if (Choice.RequiresCost && Choice.MultiActionPenalty != 0)
+                    {
+                        <tr>
+                            <td>Multi-Action Penalty:</td>
+                            <td class="fw-bold text-danger">@Choice.MultiActionPenalty</td>
+                        </tr>
+                    }
+                    <tr class="table-active">
+                        <td><strong>Effective AS:</strong></td>
+                        <td><strong class="fs-5">@Choice.EffectiveAS</strong></td>
+                    </tr>
+                }
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                <tr>
+                    <td>Cost:</td>
+                    <td>@Choice.CostDisplayText</td>
+                </tr>
+                @if (Choice.Boost > 0 && (Choice.RequiresCost || Choice.IsFreeParry))
+                {
+                    <tr>
+                        <td>Boost Cost:</td>
+                        <td>@Choice.BoostCostDisplay</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer">
+        @if (Choice.Type == DefenseTypeOption.Passive)
+        {
+            <button class="btn btn-info btn-lg w-100" @onclick="OnUsePassive">
+                <i class="bi bi-shield"></i> Use Passive Defense (TV @Choice.PassiveTV)
+            </button>
+        }
+        else if (Choice.Type == DefenseTypeOption.EnterParry)
+        {
+            <button class="btn btn-warning btn-lg w-100"
+                    @onclick="OnEnterParryMode"
+                    disabled="@(!Choice.CanAct)">
+                <i class="bi bi-shield-plus"></i> Enter Parry Mode
+            </button>
+        }
+        else if (Choice.Type == DefenseTypeOption.ShieldBlock)
+        {
+            <button class="btn btn-info btn-lg w-100"
+                    @onclick="OnShieldBlock"
+                    disabled="@(!Choice.CanDefend)">
+                <i class="bi bi-dice-5"></i> Roll Shield Block vs TV @CombatChecks.ShieldBlockTV
+            </button>
+        }
+        else
+        {
+            <button class="btn btn-info btn-lg w-100"
+                    @onclick="OnRoll"
+                    disabled="@(!Choice.CanDefend)">
+                <i class="bi bi-dice-5"></i> Roll Defense (4dF+)
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public DefenseChoice Choice { get; set; } = null!;
+
+    /// <summary>Use passive defense (no roll).</summary>
+    [Parameter]
+    public EventCallback OnUsePassive { get; set; }
+
+    [Parameter]
+    public EventCallback OnEnterParryMode { get; set; }
+
+    [Parameter]
+    public EventCallback OnShieldBlock { get; set; }
+
+    /// <summary>Roll a dodge or a parry.</summary>
+    [Parameter]
+    public EventCallback OnRoll { get; set; }
+}
