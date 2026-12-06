@@ -779,6 +779,8 @@ Shields follow the same property structure as armor with these distinctions:
   - General bags/backpacks: any item type
 - Containers nest one level: an empty bag can go inside another, but nothing goes into a bag that is
   itself inside another, and a bag holding anything can't go into another (empty it first)
+- A magazine, quiver or other ammo container holds its rounds as a count, not as items, so a loaded
+  magazine goes into a bag or backpack like any other item (rounds go into it only by reloading)
 - Going over a container's weight or volume limit, or putting an item in a container meant for other
   item types, is a warning, not a refusal
 - Container weight = container's own weight + weight of all contained items

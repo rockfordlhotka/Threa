@@ -420,6 +420,28 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
+    public async Task MoveToContainerAsync_LoadedMagazineIntoABackpack_StoredWithItsRounds()
+    {
+        var (service, items, c) = await SavedCharacterAsync();
+        var backpack = await GiveAsync(items, c.Id, Template(0, 2m, container: true));
+        var magazine = await GiveAsync(items, c.Id, new ItemTemplate
+        {
+            Name = "Magazine", ItemType = ItemType.AmmoContainer, IsContainer = true, Weight = 0.5m
+        });
+        magazine.CustomProperties = Combat.AmmoContainerState.MergeIntoCustomProperties(
+            magazine.CustomProperties, new Combat.AmmoContainerState { LoadedAmmo = 30, MaxCapacity = 30, AmmoType = "9mm" });
+        await items.UpdateItemAsync(magazine);
+
+        var result = await service.MoveToContainerAsync(c, magazine.Id, backpack.Id);
+
+        Assert.IsTrue(result.Success, result.ErrorMessage);
+        var stored = await items.GetItemAsync(magazine.Id);
+        Assert.AreEqual(backpack.Id, stored.ContainerItemId);
+        Assert.AreEqual(30, Combat.AmmoContainerState.FromJson(stored.CustomProperties).LoadedAmmo,
+            "A magazine's rounds are a count on the magazine, not items inside it, so it isn't a container holding anything");
+    }
+
+    [TestMethod]
     public async Task MoveToContainerAsync_IntoABagInsideABag_Refused()
     {
         var (service, items, c) = await SavedCharacterAsync();
