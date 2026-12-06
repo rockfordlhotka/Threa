@@ -1,0 +1,30 @@
+@* The combat content's activity feed: the last ten entries, newest first *@
+@using GameMechanics.Messaging
+@using Threa.Client.Components.Pages.GamePlay
+
+<div class="activity-log activity-log-container">
+    <h6>Activity</h6>
+    @if (Entries == null || !Entries.Any())
+    {
+        <p class="text-muted small mb-0">No recent activity.</p>
+    }
+    else
+    {
+        @foreach (var entry in Entries.TakeLast(10).Reverse())
+        {
+            <div class="small @(GetCssClass?.Invoke(entry.Category) ?? "")">
+                <span class="text-muted">[@entry.Timestamp.ToString("HH:mm:ss")]</span>
+                <strong>@entry.Source:</strong> @entry.Message
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter]
+    public List<Play.ActivityLogEntry>? Entries { get; set; }
+
+    /// <summary>CSS class for an entry's category.</summary>
+    [Parameter]
+    public Func<ActivityCategory, string>? GetCssClass { get; set; }
+}

@@ -6,366 +6,69 @@
 @using Threa.Dal.Dto
 @using Threa.Dal
 @using Threa.Client.Components.Shared
+@using Threa.Client.Components.Shared.Combat
 @using Threa.Client.Components.Pages.GamePlay
 @using Threa.Client.Components.Pages.GamePlay.Targeting
 
 @using GameMechanics.Effects
 
-@inject Radzen.DialogService DialogService
-@inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject IDataPortal<CharacterInventory> InventoryPortal
 @inject IDataPortal<ItemTemplateCatalog> TemplateCatalogPortal
-@inject GameMechanics.Items.ItemManagementService ItemService
 @inject GameMechanics.Combat.CombatService CombatService
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
+
+@* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
+   CombatOtherGroup, HealthPoolsCard, ArmorCard, CombatActivityFeed, RestPanel) and what they show
+   (CombatView). This component keeps the state and runs the actions; loading the equipment is in
+   CombatContent.Equipment.cs. *@
 
 <div class="combat-tab-container">
     @if (combatMode == CombatMode.Default)
     {
+        var canAct = CombatView.CanAct(Character);
         <!-- Default Mode: Left panel + three action groups + activity feed -->
         <div class="row">
             <!-- Left Panel: Health pools and armor (collapses on small screens) -->
             <div class="col-lg-3 mb-3 mb-lg-0">
-                <!-- Health Pools Card -->
-                <div class="card mb-3">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="bi bi-heart-pulse"></i>
-                        <strong>Health Pools</strong>
-                    </div>
-                    <div class="card-body">
-                        @{
-                            var fatPercent = GetFatPercent();
-                            var vitPercent = GetVitPercent();
-                            var woundCount = GetWoundCount();
-                        }
-                        <!-- Fatigue -->
-                        <div class="mb-2">
-                            <div class="d-flex justify-content-between small mb-1">
-                                <span>FAT</span>
-                                <span class="fw-bold" style="color: @(fatPercent <= 25 ? "var(--color-accent-red)" : "var(--color-text-primary)")">
-                                    @Character?.Fatigue.Value / @Character?.Fatigue.BaseValue
-                                </span>
-                            </div>
-                            <div class="progress" style="height: 6px;">
-                                <div class="progress-bar" role="progressbar"
-                                     style="width: @(fatPercent)%; background-color: var(--progress-fat-color);"
-                                     aria-valuenow="@(Character?.Fatigue.Value ?? 0)"
-                                     aria-valuemin="0"
-                                     aria-valuemax="@(Character?.Fatigue.BaseValue ?? 1)">
-                                </div>
-                            </div>
-                        </div>
-                        <!-- Vitality -->
-                        <div class="mb-2">
-                            <div class="d-flex justify-content-between small mb-1">
-                                <span>VIT</span>
-                                <span class="fw-bold" style="color: @(vitPercent <= 25 ? "var(--color-accent-red)" : "var(--color-text-primary)")">
-                                    @Character?.Vitality.Value / @Character?.Vitality.BaseValue
-                                </span>
-                            </div>
-                            <div class="progress" style="height: 6px;">
-                                <div class="progress-bar" role="progressbar"
-                                     style="width: @(vitPercent)%; background-color: var(--progress-vit-color);"
-                                     aria-valuenow="@(Character?.Vitality.Value ?? 0)"
-                                     aria-valuemin="0"
-                                     aria-valuemax="@(Character?.Vitality.BaseValue ?? 1)">
-                                </div>
-                            </div>
-                        </div>
-                        <!-- Wounds -->
-                        @if (woundCount > 0)
-                        {
-                            <div class="d-flex justify-content-between small mt-2" style="color: var(--color-accent-red);">
-                                <span><i class="bi bi-bandaid"></i> Wounds: @woundCount</span>
-                                <span class="fw-bold">@(woundCount * -2) AS</span>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="small text-muted mt-2">
-                                <i class="bi bi-bandaid"></i> No wounds
-                            </div>
-                        }
-                    </div>
-                </div>
-
-                <!-- Armor Card -->
-                <div class="card">
-                    <div class="card-header d-flex align-items-center gap-2">
-                        <i class="bi bi-shield"></i>
-                        <strong>Armor</strong>
-                    </div>
-                    <div class="card-body">
-                        @{
-                            var armorPieces = equippedItems
-                                .Where(i => i.Template?.ItemType == ItemType.Armor || i.Template?.ItemType == ItemType.Shield)
-                                .ToList();
-                        }
-                        @if (armorPieces.Any())
-                        {
-                            @foreach (var piece in armorPieces)
-                            {
-                                var coveredLocations = EquipmentLocationMapper.GetCoveredLocations(piece.EquippedSlot);
-                                <div class="mb-2">
-                                    <div class="d-flex justify-content-between small">
-                                        <span class="text-muted">@piece.EquippedSlot</span>
-                                        <span class="fw-bold">@(piece.Template?.Name ?? "Unknown")</span>
-                                    </div>
-                                    @if (coveredLocations.Length > 0)
-                                    {
-                                        <div class="small text-muted mt-1">
-                                            Covers: @string.Join(", ", coveredLocations.Select(FormatHitLocation))
-                                        </div>
-                                    }
-                                    @if (piece.CurrentDurability.HasValue && piece.Template?.MaxDurability.HasValue == true)
-                                    {
-                                        var durPercent = piece.Template.MaxDurability.Value > 0
-                                            ? (int)((double)piece.CurrentDurability.Value / piece.Template.MaxDurability.Value * 100)
-                                            : 0;
-                                        <div class="progress mt-1" style="height: 4px;">
-                                            <div class="progress-bar" role="progressbar"
-                                                 style="width: @(durPercent)%; background-color: @(durPercent > 50 ? "var(--color-accent-green)" : durPercent > 25 ? "var(--color-accent-gold)" : "var(--color-accent-red)");"
-                                                 aria-valuenow="@piece.CurrentDurability.Value"
-                                                 aria-valuemin="0"
-                                                 aria-valuemax="@piece.Template.MaxDurability.Value">
-                                            </div>
-                                        </div>
-                                    }
-                                </div>
-                            }
-                        }
-                        else
-                        {
-                            <p class="text-muted small mb-0"><em>No armor equipped</em></p>
-                        }
-                    </div>
-                </div>
+                <HealthPoolsCard Character="Character" />
+                <ArmorCard EquippedItems="equippedItems" />
             </div>
 
             <!-- Right Panel: Action groups + activity feed -->
             <div class="col-lg-9">
-                <!-- Actions Group -->
-                <div class="card combat-group-actions mb-3">
-                    <div class="card-header d-flex justify-content-between align-items-center">
-                        <span><i class="bi bi-lightning-charge"></i> <strong>Actions</strong></span>
-                        @if (Table?.IsInCombat == true)
-                        {
-                            <span class="badge bg-danger">Round @Table.CurrentRound</span>
-                        }
-                    </div>
-                    <div class="card-body">
-                        <div class="d-flex flex-wrap gap-2">
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartAttack"
-                                    disabled="@(!CanAct())"
-                                    title="@(CanAct() ? "Melee attack (1 AP + 1 FAT)" : "Attack requires 1 AP + 1 FAT")">
-                                <i class="bi bi-bullseye"></i>
-                                <span>Attack</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="() => StartTargetedAttack(TargetingActionType.MeleeAttack)"
-                                    disabled="@(!CanAct() || !HasTargetsAvailable())"
-                                    title="@(CanAct() ? "Attack a target at your table" : "Attack requires 1 AP + 1 FAT")">
-                                <i class="bi bi-person-plus"></i>
-                                <span>Target</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartRangedAttack"
-                                    disabled="@(!CanAct() || !hasRangedWeaponEquipped)"
-                                    title="@(!hasRangedWeaponEquipped ? "No ranged weapon equipped" : !CanAct() ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack")">
-                                <i class="bi bi-crosshair"></i>
-                                <span>Ranged</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="() => StartTargetedAttack(TargetingActionType.RangedAttack)"
-                                    disabled="@(!CanAct() || !hasRangedWeaponEquipped || !HasTargetsAvailable())"
-                                    title="@(!hasRangedWeaponEquipped ? "No ranged weapon equipped" : !CanAct() ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack on a target at your table")">
-                                <i class="bi bi-person-plus"></i>
-                                <span>Ranged Target</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartAnonymousAction"
-                                    disabled="@(!CanAct())"
-                                    title="@(CanAct() ? "Attribute-only roll vs TV (1 AP + 1 FAT)" : "Action requires 1 AP + 1 FAT")">
-                                <i class="bi bi-dice-5"></i>
-                                <span>Action</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-actions @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartSkillCheck"
-                                    disabled="@(!CanAct())"
-                                    title="@(CanAct() ? "Skill check from any skill" : "Skill check requires 1 AP + 1 FAT")">
-                                <i class="bi bi-journal-check"></i>
-                                <span>Use Skill</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <CombatActionsGroup Table="Table"
+                                    CanAct="canAct"
+                                    HasTargets="@(AvailableTargets != null && AvailableTargets.Any())"
+                                    HasRangedWeapon="hasRangedWeaponEquipped"
+                                    OnAttack="StartAttack"
+                                    OnTargetedAttack="StartTargetedAttack"
+                                    OnRangedAttack="StartRangedAttack"
+                                    OnAnonymousAction="() => combatMode = CombatMode.AnonymousAction"
+                                    OnSkillCheck="() => StartSkillCheckWithSkill(null)" />
 
-                <!-- Defense Group -->
-                <div class="card combat-group-defense mb-3">
-                    <div class="card-header">
-                        <i class="bi bi-shield-shaded"></i> <strong>Defense</strong>
-                    </div>
-                    <div class="card-body">
-                        <div class="d-flex flex-wrap gap-2">
-                            <button class="btn combat-tile combat-tile-defense @(CanPerformActiveDefenseForStance() ? "" : "combat-tile-dimmed")"
-                                    @onclick="StartDefend"
-                                    disabled="@(!CanPerformActiveDefenseForStance())"
-                                    title="@(CanPerformActiveDefenseForStance() ? "Defend against an attack" : "Passive defense only (no AP for active defense)")">
-                                <i class="bi bi-shield-shaded"></i>
-                                <span>Defend</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-defense"
-                                    @onclick="StartTakeDamage"
-                                    title="Resolve damage from falls, spells, or other sources">
-                                <i class="bi bi-bandaid"></i>
-                                <span>Take Damage</span>
-                            </button>
-                        </div>
-                        <hr class="my-2" />
-                        <div class="d-flex flex-wrap gap-1 align-items-center">
-                            <small class="text-muted me-1">Stance:</small>
-                            <button class="btn btn-sm stance-chip @(GetActiveStance() == "normal" ? "active" : "")"
-                                    @onclick="SetStanceNormal"
-                                    title="No special defensive focus">
-                                Normal
-                            </button>
-                            <button class="btn btn-sm stance-chip @(GetActiveStance() == "parry" ? "active" : "")"
-                                    @onclick="ActivateParryModeFromChip"
-                                    disabled="@(!hasParryWeapon || !CanPerformActiveDefenseForStance())"
-                                    title="@GetParryModeChipTooltip()">
-                                Parry Mode
-                            </button>
-                            <button class="btn btn-sm stance-chip @(GetActiveStance() == "dodge" ? "active" : "")"
-                                    @onclick="SetStanceDodgeFocus"
-                                    title="Pre-selects dodge when defending">
-                                Dodge Focus
-                            </button>
-                            <button class="btn btn-sm stance-chip @(GetActiveStance() == "block" ? "active" : "")"
-                                    @onclick="SetStanceBlockWithShield"
-                                    disabled="@(!hasShieldEquipped)"
-                                    title="@(!hasShieldEquipped ? "Requires shield equipped" : "Pre-selects shield block when defending")">
-                                Block
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <CombatDefenseGroup CanActivelyDefend="CombatView.CanActivelyDefend(Character)"
+                                    ActiveStance="@CombatView.ActiveStance(Character)"
+                                    HasParryWeapon="hasParryWeapon"
+                                    HasShieldEquipped="hasShieldEquipped"
+                                    OnDefend="StartDefend"
+                                    OnTakeDamage="StartTakeDamage"
+                                    OnStance="SetStanceAsync" />
 
-                <!-- Standard Skills Group -->
-                <div class="card combat-group-skills mb-3">
-                    <div class="card-header">
-                        <i class="bi bi-person-gear"></i> <strong>Standard Skills</strong>
-                    </div>
-                    <div class="card-body">
-                        <div class="d-flex flex-wrap gap-2">
-                            @foreach (var skill in GetStandardSkills())
-                            {
-                                var skillCtx = new GameMechanics.SkillCheckContext(skill.Name, skill.PrimaryAttribute, skill.AbilityScore);
-                                <button class="btn combat-tile combat-tile-skills @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                        @onclick="() => StartSkillCheckWithSkill(skillCtx)"
-                                        disabled="@(!CanAct())"
-                                        title="@(CanAct() ? $"{skill.Name} (AS {skill.AbilityScore}) - 1 AP + 1 FAT" : $"{skill.Name} requires 1 AP + 1 FAT")">
-                                    <i class="bi bi-check-circle"></i>
-                                    <span>@skill.Name</span>
-                                </button>
-                            }
-                            @foreach (var granted in (Character?.GetChipGrantedSkills() ?? Enumerable.Empty<GameMechanics.Items.GrantedSkillInfo>())
-                                .Where(g => !(Character?.Skills?.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)) ?? false)))
-                            {
-                                var chipAS = GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, granted);
-                                var chipCtx = new GameMechanics.SkillCheckContext(granted.SkillName, granted.PrimaryAttribute, chipAS, IsChipSkill: true);
-                                <button class="btn combat-tile combat-tile-skills @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                        @onclick="() => StartSkillCheckWithSkill(chipCtx)"
-                                        disabled="@(!CanAct())"
-                                        title="@(CanAct() ? $"{granted.SkillName} via chip (AS {chipAS}) - 1 AP + 1 FAT" : $"{granted.SkillName} requires 1 AP + 1 FAT")"
-                                        style="border-color: var(--bs-info); color: var(--bs-info);">
-                                    <i class="bi bi-cpu"></i>
-                                    <span>@granted.SkillName</span>
-                                </button>
-                            }
-                        </div>
-                    </div>
-                </div>
+                <CombatSkillsGroup Character="Character" CanAct="canAct" OnSkill="StartSkillCheckWithSkill" />
 
-                <!-- Other Group -->
-                <div class="card combat-group-other mb-3">
-                    <div class="card-header">
-                        <i class="bi bi-gear"></i> <strong>Other</strong>
-                    </div>
-                    <div class="card-body">
-                        <div class="d-flex flex-wrap gap-2">
-                            <button class="btn combat-tile combat-tile-other @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartMedical"
-                                    disabled="@(!CanAct())"
-                                    title="@(CanAct() ? "First-Aid, Nursing, Doctor (1 AP + 1 FAT)" : "Medical requires 1 AP + 1 FAT")">
-                                <i class="bi bi-heart-pulse"></i>
-                                <span>Medical</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-other"
-                                    @onclick="StartApplyHealing"
-                                    title="Apply healing from a treatment, spell, or other source (enter SV and class)">
-                                <i class="bi bi-bandaid-fill"></i>
-                                <span>Apply Healing</span>
-                            </button>
-                            <button class="btn combat-tile combat-tile-other @(!CanRest() && !(Character?.IsPassedOut ?? true) ? "combat-tile-dimmed" : "")"
-                                    @onclick="StartRest"
-                                    disabled="@(!CanRest())"
-                                    title="@RestTitle()">
-                                <i class="bi bi-cup-hot"></i>
-                                <span>Rest</span>
-                            </button>
-                            @if (hasToggleableImplantsEquipped)
-                            {
-                                <button class="btn combat-tile combat-tile-other @(!CanActivateImplant() ? "combat-tile-dimmed" : "")"
-                                        @onclick="StartActivateImplant"
-                                        disabled="@(!CanActivateImplant())"
-                                        title="Turn equipped items' effects on or off">
-                                    <i class="bi bi-cpu"></i>
-                                    <span>Activate</span>
-                                </button>
-                            }
-                            @if (hasRangedWeaponEquipped)
-                            {
-                                <button class="btn combat-tile combat-tile-other @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                        @onclick="StartReload"
-                                        disabled="@(!CanAct())"
-                                        title="@(CanAct() ? "Reload a ranged weapon (1 AP + 1 FAT)" : "Reload requires 1 AP + 1 FAT")">
-                                    <i class="bi bi-box-arrow-in-down"></i>
-                                    <span>Reload</span>
-                                </button>
-                            }
-                            @if (HasWeaponWithAmmo())
-                            {
-                                <button class="btn combat-tile combat-tile-other @(!CanAct() ? "combat-tile-dimmed" : "")"
-                                        @onclick="StartUnload"
-                                        disabled="@(!CanAct())"
-                                        title="@(CanAct() ? "Remove ammo from weapon (1 AP + 1 FAT)" : "Unload requires 1 AP + 1 FAT")">
-                                    <i class="bi bi-box-arrow-up"></i>
-                                    <span>Unload</span>
-                                </button>
-                            }
-                        </div>
-                    </div>
-                </div>
+                <CombatOtherGroup Character="Character"
+                                  CanAct="canAct"
+                                  HasToggleableItems="hasToggleableImplantsEquipped"
+                                  HasRangedWeapon="hasRangedWeaponEquipped"
+                                  HasWeaponWithAmmo="HasWeaponWithAmmo()"
+                                  OnMedical="() => combatMode = CombatMode.Medical"
+                                  OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
+                                  OnRest="StartRest"
+                                  OnActivate="() => combatMode = CombatMode.ActivateImplant"
+                                  OnReload="StartReload"
+                                  OnUnload="() => combatMode = CombatMode.Unload" />
 
-                <!-- Activity Feed -->
-                <div class="activity-log activity-log-container">
-                    <h6>Activity</h6>
-                    @if (ActivityEntries == null || !ActivityEntries.Any())
-                    {
-                        <p class="text-muted small mb-0">No recent activity.</p>
-                    }
-                    else
-                    {
-                        @foreach (var entry in ActivityEntries.TakeLast(10).Reverse())
-                        {
-                            <div class="small @(GetActivityCssClass?.Invoke(entry.Category) ?? "")">
-                                <span class="text-muted">[@entry.Timestamp.ToString("HH:mm:ss")]</span>
-                                <strong>@entry.Source:</strong> @entry.Message
-                            </div>
-                        }
-                    }
-                </div>
+                <CombatActivityFeed Entries="ActivityEntries" GetCssClass="GetActivityCssClass" />
             </div>
         </div>
     }
@@ -395,7 +98,7 @@
                     WeaponSkillName="@weaponSkillName"
                     ShieldSkillAS="shieldSkillAS"
                     SkillDefinitions="attackOptions?.SkillDefinitions"
-                    ActiveStance="@GetActiveStance()"
+                    ActiveStance="@CombatView.ActiveStance(Character)"
                     OnCancel="ReturnToDefault"
                     OnDefenseComplete="OnDefenseComplete"
                     OnHit="OnDefenseHit" />
@@ -499,44 +202,7 @@
     }
     else if (combatMode == CombatMode.Rest)
     {
-        <div class="card">
-            <div class="card-header">
-                <i class="bi bi-cup-hot"></i> <strong>Rest</strong>
-            </div>
-            <div class="card-body text-center">
-                <p>Rest instead of acting this round: each AP you rest with recovers 1 FAT.</p>
-                <div class="d-flex justify-content-center align-items-center gap-2 mb-2">
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => restPoints = Math.Max(1, restPoints - 1)"
-                            disabled="@(restPoints <= 1)" title="Rest with less AP">
-                        <i class="bi bi-dash"></i>
-                    </button>
-                    <strong>@restPoints AP</strong>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => restPoints = Math.Min(MaxRestPoints(), restPoints + 1)"
-                            disabled="@(restPoints >= MaxRestPoints())" title="Rest with more AP">
-                        <i class="bi bi-plus"></i>
-                    </button>
-                </div>
-                @if (Character != null && Character.ActionPoints.Available > restPoints)
-                {
-                    <p class="small text-muted">
-                        Your other @(Character.ActionPoints.Available - restPoints) AP is held until the end of the round:
-                        you can't act again this round.
-                    </p>
-                }
-                else
-                {
-                    <p class="small text-muted">You can't act again this round.</p>
-                }
-                <div class="d-flex justify-content-center gap-2">
-                    <button class="btn btn-success" @onclick="ConfirmRest" disabled="@(!CanRest())">
-                        <i class="bi bi-check"></i> Confirm
-                    </button>
-                    <button class="btn btn-outline-secondary" @onclick="ReturnToDefault">
-                        <i class="bi bi-x-lg"></i> Cancel
-                    </button>
-                </div>
-            </div>
-        </div>
+        <RestPanel Character="Character" OnConfirm="ConfirmRest" OnCancel="ReturnToDefault" />
     }
 </div>
 
@@ -634,289 +300,6 @@
         }
     }
 
-    private async Task LoadEquipmentAndSkills()
-    {
-        if (Character == null) return;
-
-        // Weapons the character can attack with (shared with NPC agents)
-        attackOptions = await LoadAttackOptionsAsync();
-
-        meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
-        rangedWeapons = attackOptions.RangedWeapons.ToList();
-        hasRangedWeaponEquipped = rangedWeapons.Any();
-
-        // Detect shields
-        var offHand = equippedItems.FirstOrDefault(i => i.EquippedSlot == EquipmentSlot.OffHand);
-        hasShieldEquipped = offHand?.Template?.ItemType == ItemType.Shield;
-
-        // Equipped items (implants, rings, visors...) with effects that can be turned on and off
-        hasToggleableImplantsEquipped = equippedItems.Any(i =>
-            i.Template != null && GameMechanics.Items.ItemActivationService.ToggleableEffects(i.Template).Count > 0);
-
-        // Get equipped weapon skill names (exclude shields from weapons, include implant weapons)
-        var weaponItems = equippedItems
-            .Where(i => i.EquippedSlot == EquipmentSlot.MainHand ||
-                       i.EquippedSlot == EquipmentSlot.TwoHand ||
-                       (i.EquippedSlot == EquipmentSlot.OffHand && i.Template?.ItemType != ItemType.Shield) ||
-                       (i.EquippedSlot.IsImplant() && i.Template?.ItemType == ItemType.Implant && i.Template?.WeaponType != WeaponType.None))
-            .ToList();
-
-        // Collect skill names from melee weapons (RelatedSkill), ranged weapons (RangedSkill),
-        // and virtual weapons (RelatedSkill) for attack skill filtering
-        var equippedWeaponSkillNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var item in weaponItems)
-        {
-            // Check melee weapon skill (RelatedSkill)
-            var meleeSkill = item.Template?.RelatedSkill;
-
-            // Check ranged weapon skill (in RangedWeaponProperties JSON)
-            var rangedProps = RangedWeaponProperties.FromJson(item.Template?.CustomProperties);
-            var rangedSkill = rangedProps?.RangedSkill;
-
-            // Add both skills if they exist
-            if (!string.IsNullOrWhiteSpace(meleeSkill))
-                equippedWeaponSkillNames.Add(meleeSkill);
-            if (!string.IsNullOrWhiteSpace(rangedSkill))
-                equippedWeaponSkillNames.Add(rangedSkill);
-        }
-
-        // Add virtual weapon skills (e.g., Hand-to-Hand for Punch/Kick)
-        foreach (var vw in meleeWeaponOptions.Where(w => w.IsVirtual))
-        {
-            if (!string.IsNullOrWhiteSpace(vw.SkillId))
-                equippedWeaponSkillNames.Add(vw.SkillId);
-        }
-
-        var skills = Character.Skills.ToList();
-        var result = new List<GameMechanics.SkillEdit>();
-        attackSkills = new List<GameMechanics.SkillEdit>();
-
-        foreach (var skill in skills)
-        {
-            var category = GetSkillCategory(skill);
-
-            // Show skill if it matches an equipped weapon's RelatedSkill (compare against Id, not Name)
-            if (equippedWeaponSkillNames.Contains(skill.Id))
-            {
-                result.Add(skill);
-                attackSkills.Add(skill);
-
-            }
-            else if (category == "Weapon")
-            {
-                // Also include skills categorized as Weapon (ActionType.Attack) even if no matching equipment
-                // This handles unarmed/improvised combat
-                result.Add(skill);
-                attackSkills.Add(skill);
-            }
-            else if (category == "Attribute")
-            {
-                result.Add(skill);
-
-                // Physicality can be used for attacks (unarmed)
-                if (skill.Name.Equals("Physicality", StringComparison.OrdinalIgnoreCase))
-                {
-                    attackSkills.Add(skill);
-                }
-            }
-            else if (category == "Defense")
-            {
-                result.Add(skill);
-            }
-            else if (category == "Movement")
-            {
-                result.Add(skill);
-            }
-            else if (category == "Shield" && hasShieldEquipped)
-            {
-                result.Add(skill);
-                shieldSkillAS = skill.AbilityScore;
-            }
-            else if (skill.Name.Equals("Armor", StringComparison.OrdinalIgnoreCase))
-            {
-                armorSkillAS = skill.AbilityScore;
-            }
-        }
-
-        // Skills the character hasn't learned count at level 0 (attribute - 5), as in targeted combat
-        var skillDefinitions = attackOptions.SkillDefinitions;
-        if (SkillLookup.Find(Character, CombatService.ArmorSkillName) == null)
-            armorSkillAS = SkillLookup.Resolve(Character, CombatService.ArmorSkillName, skillDefinitions)?.AbilityScore ?? 0;
-        if (hasShieldEquipped && !Character.Skills.Any(s => GetSkillCategory(s) == "Shield"))
-            shieldSkillAS = SkillLookup.Resolve(Character, CombatService.ShieldSkillName, skillDefinitions)?.AbilityScore ?? 0;
-        // Parry with the melee weapon in hand (level 0 when its skill isn't learned), as in
-        // targeted combat: a ranged weapon or a shield doesn't parry
-        var defense = DefenseOptions.For(Character,
-            equippedItems.Where(i => i.Template != null).Select(i => new EquippedItemInfo(i, i.Template!)),
-            skillDefinitions);
-        defenseOptions = defense;
-        hasParryWeapon = defense.HasParryWeapon;
-        weaponSkillAS = defense.ParryAS;
-        weaponSkillName = defense.ParrySkillName ?? "";
-
-        filteredSkills = result;
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private static string FormatHitLocation(HitLocation location) => location switch
-    {
-        HitLocation.Head => "Head",
-        HitLocation.Torso => "Torso",
-        HitLocation.LeftArm => "Left Arm",
-        HitLocation.RightArm => "Right Arm",
-        HitLocation.LeftLeg => "Left Leg",
-        HitLocation.RightLeg => "Right Leg",
-        _ => location.ToString()
-    };
-
-    private string GetSkillCategory(GameMechanics.SkillEdit skill)
-    {
-        if (skill.ActionType == ActionType.Attack) return "Weapon";
-
-        return skill.Name.ToLower() switch
-        {
-            "physicality" => "Attribute",
-            "dodge" => "Defense",
-            "shield" or "shield block" => "Shield",
-            "sprint" or "run" => "Movement",
-            _ => "Other"
-        };
-    }
-
-    private IEnumerable<IGrouping<string, GameMechanics.SkillEdit>> GetGroupedSkills()
-    {
-        return filteredSkills
-            .GroupBy(s => GetSkillCategory(s))
-            .OrderBy(g => GetCategoryOrder(g.Key));
-    }
-
-    private int GetCategoryOrder(string category) => category switch
-    {
-        "Weapon" => 0,
-        "Defense" => 1,
-        "Shield" => 2,
-        "Attribute" => 3,
-        "Movement" => 4,
-        _ => 99
-    };
-
-    private string GetSkillGroupIcon(string category) => category switch
-    {
-        "Weapon" => "bi-bullseye",
-        "Defense" => "bi-shield",
-        "Shield" => "bi-shield-shaded",
-        "Attribute" => "bi-person-arms-up",
-        "Movement" => "bi-arrows-move",
-        _ => "bi-star"
-    };
-
-    private async Task StartAttack()
-    {
-        // The attack's extra damage comes from buffs and equipment as they are now
-        await RefreshAttackOptionsAsync();
-        selectedSkill = attackSkills.FirstOrDefault();
-        combatMode = CombatMode.Attack;
-    }
-
-    private void StartAttackWithSkill(GameMechanics.SkillEdit skill)
-    {
-        selectedSkill = skill;
-
-        // Check if this skill matches a ranged weapon
-        var isRangedSkill = rangedWeapons.Any(w => w.SkillName.Equals(skill.Id, StringComparison.OrdinalIgnoreCase));
-
-        // Route to ranged attack mode for ranged skills, melee attack mode otherwise
-        combatMode = isRangedSkill ? CombatMode.RangedAttack : CombatMode.Attack;
-    }
-
-    private async Task StartDefend()
-    {
-        // Equipment may have changed since the tab loaded: parry with what's in hand now
-        await LoadEquipmentAndSkills();
-        combatMode = CombatMode.Defend;
-    }
-
-    private async Task StartRangedAttack()
-    {
-        // Buffs, equipment and the loaded round as they are now
-        await RefreshAttackOptionsAsync();
-        combatMode = CombatMode.RangedAttack;
-    }
-
-    private string GetRangedAmmoDisplay()
-    {
-        if (rangedWeapons.Count == 0) return "No ranged weapons";
-        if (rangedWeapons.Count == 1)
-        {
-            var w = rangedWeapons[0];
-            return $"{w.LoadedAmmo}/{w.Capacity} ammo loaded";
-        }
-        var total = rangedWeapons.Sum(w => w.LoadedAmmo);
-        return $"{total} total ammo loaded";
-    }
-
-    private async Task StartReload()
-    {
-
-        // Load available ammo sources from inventory
-        await LoadAvailableAmmoSources();
-
-        combatMode = CombatMode.Reload;
-    }
-
-    private void StartActivateImplant()
-    {
-        combatMode = CombatMode.ActivateImplant;
-    }
-
-    private async Task OnActivateImplantComplete()
-    {
-        combatMode = CombatMode.Default;
-        await LoadEquipmentAndSkills();
-        StateHasChanged();
-    }
-
-    private void StartAnonymousAction()
-    {
-        combatMode = CombatMode.AnonymousAction;
-    }
-
-    private void StartSkillCheck()
-    {
-        StartSkillCheckWithSkill(null);
-    }
-
-    private void StartSkillCheckWithSkill(GameMechanics.SkillCheckContext? skill)
-    {
-        preselectedSkillForCheck = skill;
-        combatMode = CombatMode.SkillCheck;
-    }
-
-    private void StartMedical()
-    {
-        combatMode = CombatMode.Medical;
-    }
-
-    private void StartUnload()
-    {
-        combatMode = CombatMode.Unload;
-    }
-
-    private bool HasWeaponWithAmmo()
-    {
-        return rangedWeapons.Any(w => w.LoadedAmmo > 0);
-    }
-
-    // Magazines and loose ammo in inventory (the same list an NPC agent's reload picks from)
-    private async Task LoadAvailableAmmoSources()
-    {
-        availableAmmoSources = Character == null
-            ? new List<AmmoSourceInfo>()
-            : await ReloadService.GetAmmoSourcesAsync(Character.Id, rangedWeapons.Select(w => w.ItemId));
-    }
-
     /// <summary>
     /// Returns true when a non-default combat mode (attack, defend, etc.) is active.
     /// Used by Play.razor to intercept browser back-button navigation.
@@ -939,6 +322,142 @@
         selectedSkill = null;
     }
 
+    // ================================
+    // Opening a screen
+    // ================================
+
+    private async Task StartAttack()
+    {
+        // The attack's extra damage comes from buffs and equipment as they are now
+        await RefreshAttackOptionsAsync();
+        selectedSkill = attackSkills.FirstOrDefault();
+        combatMode = CombatMode.Attack;
+    }
+
+    private async Task StartDefend()
+    {
+        // Equipment may have changed since the tab loaded: parry with what's in hand now
+        await LoadEquipmentAndSkills();
+        combatMode = CombatMode.Defend;
+    }
+
+    private async Task StartRangedAttack()
+    {
+        // Buffs, equipment and the loaded round as they are now
+        await RefreshAttackOptionsAsync();
+        combatMode = CombatMode.RangedAttack;
+    }
+
+    private async Task StartReload()
+    {
+        // Load available ammo sources from inventory
+        await LoadAvailableAmmoSources();
+
+        combatMode = CombatMode.Reload;
+    }
+
+    private void StartSkillCheckWithSkill(GameMechanics.SkillCheckContext? skill)
+    {
+        preselectedSkillForCheck = skill;
+        combatMode = CombatMode.SkillCheck;
+    }
+
+    private void StartTakeDamage()
+    {
+        // For non-combat damage (falls, spells, etc.)
+        ClearPendingDamage();
+        combatMode = CombatMode.TakeDamage;
+    }
+
+    private void StartRest()
+    {
+        if (!CombatView.CanRest(Character)) return;
+        combatMode = CombatMode.Rest;
+    }
+
+    private void StartTargetedAttack(TargetingActionType actionType)
+    {
+        if (!CombatView.CanAct(Character)) return;
+
+        pendingTargetingActionType = actionType;
+        combatMode = CombatMode.SelectTarget;
+    }
+
+    // ================================
+    // A screen's result
+    // ================================
+
+    // Back to the tiles with the result in the activity feed; the owner is told when the screen
+    // changed the character
+    private async Task FinishAsync(string message, ActivityCategory category, bool characterChanged = false)
+    {
+        LogActivity(message, category);
+        combatMode = CombatMode.Default;
+
+        if (characterChanged && OnCharacterChanged.HasDelegate)
+        {
+            await OnCharacterChanged.InvokeAsync();
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private Task OnAttackComplete(string resultMessage)
+    {
+        selectedSkill = null;
+        return FinishAsync(resultMessage, ActivityCategory.Combat);
+    }
+
+    private Task OnDefenseComplete(string resultMessage)
+    {
+        ClearPendingDamage();
+        return FinishAsync(resultMessage, ActivityCategory.Combat);
+    }
+
+    private Task OnDamageComplete(string resultMessage)
+    {
+        ClearPendingDamage();
+        return FinishAsync(resultMessage, ActivityCategory.Combat);
+    }
+
+    // Notify parent to refresh character display (AP, FAT changes)
+    private Task OnMedicalComplete(MedicalCompleteData data) =>
+        FinishAsync(data.Message, ActivityCategory.Health, characterChanged: true);
+
+    private Task OnAnonymousActionComplete(string resultMessage) =>
+        FinishAsync(resultMessage, ActivityCategory.Combat, characterChanged: true);
+
+    private Task OnSkillCheckComplete(string resultMessage) =>
+        FinishAsync(resultMessage, ActivityCategory.Combat, characterChanged: true);
+
+    private Task OnHealingComplete(string resultMessage) =>
+        FinishAsync(resultMessage, ActivityCategory.Combat, characterChanged: true);
+
+    private void OnDefenseHit(DefenseHitData hitData)
+    {
+        // Transition to damage resolution with data from defense
+        pendingDamageSV = hitData.SV;
+        pendingDamageType = hitData.DamageType;
+        pendingDamageClass = hitData.DamageClass;
+        pendingShieldBlockSuccess = hitData.ShieldBlockSuccess;
+        pendingShieldBlockRV = hitData.ShieldBlockRV;
+        pendingCalledShotLocation = hitData.CalledShotLocation;
+        pendingConcentrationCheckAV = hitData.ConcentrationCheckAV;
+        combatMode = CombatMode.TakeDamage;
+        StateHasChanged();
+    }
+
+    private void ClearPendingDamage()
+    {
+        pendingDamageSV = null;
+        pendingDamageType = null;
+        pendingDamageClass = null;
+        pendingShieldBlockSuccess = null;
+        pendingShieldBlockRV = null;
+        pendingCalledShotLocation = null;
+        pendingConcentrationCheckAV = null;
+    }
+
     private void OnMeleeWeaponChanged(MeleeWeaponInfo weapon)
     {
         selectedMeleeWeapon = weapon;
@@ -957,44 +476,6 @@
         StateHasChanged();
     }
 
-    private async Task OnAttackComplete(string resultMessage)
-    {
-        LogActivity(resultMessage, ActivityCategory.Combat);
-        combatMode = CombatMode.Default;
-        selectedSkill = null;
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private async Task OnDefenseComplete(string resultMessage)
-    {
-        LogActivity(resultMessage, ActivityCategory.Combat);
-        combatMode = CombatMode.Default;
-        ClearPendingDamage();
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private void OnDefenseHit(DefenseHitData hitData)
-    {
-        // Transition to damage resolution with data from defense
-        pendingDamageSV = hitData.SV;
-        pendingDamageType = hitData.DamageType;
-        pendingDamageClass = hitData.DamageClass;
-        pendingShieldBlockSuccess = hitData.ShieldBlockSuccess;
-        pendingShieldBlockRV = hitData.ShieldBlockRV;
-        pendingCalledShotLocation = hitData.CalledShotLocation;
-        pendingConcentrationCheckAV = hitData.ConcentrationCheckAV;
-        combatMode = CombatMode.TakeDamage;
-        StateHasChanged();
-    }
-
-    private async Task OnDamageComplete(string resultMessage)
-    {
-        LogActivity(resultMessage, ActivityCategory.Combat);
-        combatMode = CombatMode.Default;
-        ClearPendingDamage();
-        await InvokeAsync(StateHasChanged);
-    }
-
     private async Task OnRangedAttackComplete(RangedAttackCompleteData data)
     {
         LogActivity(data.Message, ActivityCategory.Combat);
@@ -1007,42 +488,6 @@
         }
 
         combatMode = CombatMode.Default;
-        await InvokeAsync(StateHasChanged);
-    }
-
-    /// <summary>
-    /// Refreshes the cached weapon and magazine ammo after a ranged attack.
-    /// CombatService.ConsumeAmmoAsync has already saved the new counts; this re-reads them
-    /// so the next shot starts from the right number.
-    /// </summary>
-    public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
-    {
-        if (weaponItemId == Guid.Empty) return;
-        var weapon = rangedWeapons.FirstOrDefault(w => w.ItemId == weaponItemId);
-        var item = equippedItems.FirstOrDefault(i => i.Id == weaponItemId);
-        // Not a weapon this screen shows: nothing to refresh
-        if (weapon == null && item == null) return;
-
-        // The stored count wins: the ammo may not have been recorded
-        var inventory = Character != null ? await InventoryPortal.FetchAsync(Character.Id) : null;
-        var stored = inventory?.Find(weaponItemId);
-        if (weapon != null)
-            weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
-
-        if (stored != null && item != null)
-        {
-            item.CustomProperties = stored.CustomProperties;
-
-            var ammoState = WeaponAmmoState.FromJson(stored.CustomProperties);
-            if (ammoState.LoadedMagazineId.HasValue)
-            {
-                var magazineItem = inventory?.Find(ammoState.LoadedMagazineId.Value);
-                var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
-                if (magazineItem != null && cachedMag != null)
-                    cachedMag.CurrentAmmo = AmmoContainerState.FromJson(magazineItem.CustomProperties).LoadedAmmo;
-            }
-        }
-
         await InvokeAsync(StateHasChanged);
     }
 
@@ -1061,108 +506,50 @@
         await RefreshAmmoAsync();
     }
 
-    private async Task RefreshAmmoAsync()
+    private async Task OnActivateImplantComplete()
     {
-        // Keep the melee weapon the player picked (loading the equipment picks the default)
-        var melee = selectedMeleeWeapon?.Name;
+        combatMode = CombatMode.Default;
         await LoadEquipmentAndSkills();
-        if (melee != null && meleeWeaponOptions.FirstOrDefault(w => w.Name == melee) is { } kept)
-            selectedMeleeWeapon = kept;
-        await LoadAvailableAmmoSources();
-        combatMode = CombatMode.Default;
-        await InvokeAsync(StateHasChanged);
+        StateHasChanged();
     }
 
-    private async Task OnMedicalComplete(MedicalCompleteData data)
+    private async Task OnTargetSelected(TargetSelectionModal.TargetInfo target)
     {
-        LogActivity(data.Message, ActivityCategory.Health);
-        combatMode = CombatMode.Default;
+        if (Character == null) return;
 
-        // Notify parent to refresh character display (AP, FAT changes)
-        if (OnCharacterChanged.HasDelegate)
+        await RefreshAttackOptionsAsync();
+
+        // Build attacker data based on action type
+        var attackerData = BuildAttackerData(pendingTargetingActionType);
+
+        // Initiate targeting through parent
+        if (OnInitiateTargeting.HasDelegate)
         {
-            await OnCharacterChanged.InvokeAsync();
+            await OnInitiateTargeting.InvokeAsync((pendingTargetingActionType, target.CharacterId, target.CharacterName, attackerData, pendingTargetingActionType == TargetingActionType.MeleeAttack ? meleeWeaponOptions : null));
         }
 
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private async Task OnAnonymousActionComplete(string resultMessage)
-    {
-        LogActivity(resultMessage, ActivityCategory.Combat);
+        // Return to default mode - the targeting modal will be shown by Play.razor
         combatMode = CombatMode.Default;
-
-        if (OnCharacterChanged.HasDelegate)
-        {
-            await OnCharacterChanged.InvokeAsync();
-        }
-
-        await InvokeAsync(StateHasChanged);
     }
 
-    private async Task OnSkillCheckComplete(string resultMessage)
+    private TargetingAttackerData BuildAttackerData(TargetingActionType actionType)
     {
-        LogActivity(resultMessage, ActivityCategory.Combat);
-        combatMode = CombatMode.Default;
+        if (attackOptions == null)
+            return new TargetingAttackerData { ActionType = actionType, AttackerCharacterId = Character?.Id ?? 0 };
 
-        if (OnCharacterChanged.HasDelegate)
-        {
-            await OnCharacterChanged.InvokeAsync();
-        }
-
-        await InvokeAsync(StateHasChanged);
+        // Melee uses the weapon last chosen in the attack panel; ranged the first ranged weapon
+        return actionType == TargetingActionType.MeleeAttack
+            ? attackOptions.BuildMelee(selectedMeleeWeapon)
+            : attackOptions.Build(actionType);
     }
 
-    private void StartTakeDamage()
+    // ================================
+    // Actions taken here: rest and stance
+    // ================================
+
+    private async Task ConfirmRest(int restPoints)
     {
-        // For non-combat damage (falls, spells, etc.)
-        ClearPendingDamage();
-        combatMode = CombatMode.TakeDamage;
-    }
-
-    private void StartApplyHealing()
-    {
-        combatMode = CombatMode.ApplyHealing;
-    }
-
-    private async Task OnHealingComplete(string resultMessage)
-    {
-        LogActivity(resultMessage, ActivityCategory.Combat);
-        combatMode = CombatMode.Default;
-        if (OnCharacterChanged.HasDelegate)
-            await OnCharacterChanged.InvokeAsync();
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private void ClearPendingDamage()
-    {
-        pendingDamageSV = null;
-        pendingDamageType = null;
-        pendingDamageClass = null;
-        pendingShieldBlockSuccess = null;
-        pendingShieldBlockRV = null;
-        pendingCalledShotLocation = null;
-        pendingConcentrationCheckAV = null;
-    }
-
-
-    private int restPoints = 1;
-
-    private void StartRest()
-    {
-        if (!CanRest()) return;
-        restPoints = MaxRestPoints();
-        combatMode = CombatMode.Rest;
-    }
-
-    /// <summary>Most AP worth resting with: no more than the character has, nor than the FAT they're missing.</summary>
-    private int MaxRestPoints() => Character == null ? 1 :
-        Math.Max(1, Math.Min(Character.ActionPoints.Available,
-            Character.Fatigue.BaseValue - Character.Fatigue.Value - Character.Fatigue.PendingHealing));
-
-    private async Task ConfirmRest()
-    {
-        if (!CanRest() || Character == null) return;
+        if (!CombatView.CanRest(Character) || Character == null) return;
         var points = Math.Clamp(restPoints, 1, Character.ActionPoints.Available);
 
         // Queues the FAT healing, holds the rest of the round's AP and ends parry mode
@@ -1185,144 +572,6 @@
         combatMode = CombatMode.Default;
         StateHasChanged();
     }
-
-    private void LogActivity(string message, ActivityCategory category)
-    {
-        if (Table != null && Character != null && ActivityLog != null)
-        {
-            ActivityLog.Publish(Table.Id, message, Character.Name, category);
-        }
-    }
-
-    // Not passed out, FAT above 0, VIT above 1 (CharacterEdit.CanAct), and 1 AP + 1 FAT to spend
-    private bool CanAct() =>
-        Character != null &&
-        Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat);
-
-    private bool CanRest() =>
-        Character != null && CombatService.RestRefusal(Character, 1) == null;
-
-    private string RestTitle()
-    {
-        if (Character == null) return "";
-        if (CanRest()) return "Rest instead of acting: each AP recovers 1 FAT";
-        if (Character.Fatigue.Value >= Character.Fatigue.BaseValue) return "Fatigue is already at maximum";
-        if (!Character.ActionPoints.CanRest && Character.ActionPoints.Available >= 1)
-            return "You've already acted or spent AP this round";
-        if (Character.IsPassedOut) return "Passed out";
-        return "Rest requires 1 AP";
-    }
-
-    // Free toggles need no AP; the screen says why a paid one can't be made
-    private bool CanActivateImplant() => Character != null;
-
-    private int GetVitPercent() => Character?.Vitality.BaseValue > 0
-        ? (int)((double)Character.Vitality.Value / Character.Vitality.BaseValue * 100) : 0;
-
-    // ================================
-    // Targeting Methods
-    // ================================
-
-    private bool HasTargetsAvailable()
-    {
-        return AvailableTargets != null && AvailableTargets.Any();
-    }
-
-    private void StartTargetedAttack(TargetingActionType actionType)
-    {
-        if (!CanAct()) return;
-
-
-        pendingTargetingActionType = actionType;
-        combatMode = CombatMode.SelectTarget;
-    }
-
-    /// <summary>
-    /// Reads the character's items as stored now (into <c>equippedItems</c>) and the item templates,
-    /// and builds the attack options from them and the character.
-    /// </summary>
-    private async Task<AttackOptions> LoadAttackOptionsAsync()
-    {
-        var inventory = await InventoryPortal.FetchAsync(Character!.Id);
-        var catalog = await TemplateCatalogPortal.FetchAsync();
-        equippedItems = inventory.Equipped.ToList();
-        return AttackOptions.ForCharacter(Character, equippedItems, catalog.Templates);
-    }
-
-    /// <summary>
-    /// The attack options from the character and equipment as they are now: AS, buffs, the on-hit
-    /// effects and extra damage they carry, and the loaded rounds may have changed since the tab
-    /// loaded. The melee weapon chosen stays chosen.
-    /// </summary>
-    private async Task RefreshAttackOptionsAsync()
-    {
-        if (Character == null) return;
-        var chosenMelee = selectedMeleeWeapon?.Name;
-        attackOptions = await LoadAttackOptionsAsync();
-
-        meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
-        rangedWeapons = attackOptions.RangedWeapons.ToList();
-    }
-
-    private async Task OnTargetSelected(TargetSelectionModal.TargetInfo target)
-    {
-        if (Character == null) return;
-
-        await RefreshAttackOptionsAsync();
-
-        // Build attacker data based on action type
-        var attackerData = BuildAttackerData(pendingTargetingActionType);
-
-        // Initiate targeting through parent
-        if (OnInitiateTargeting.HasDelegate)
-        {
-            await OnInitiateTargeting.InvokeAsync((pendingTargetingActionType, target.CharacterId, target.CharacterName, attackerData, pendingTargetingActionType == TargetingActionType.MeleeAttack ? meleeWeaponOptions : null));
-        }
-
-        // Return to default mode - the targeting modal will be shown by Play.razor
-        combatMode = CombatMode.Default;
-    }
-
-    private int GetWoundCount() => Character?.Effects?.Count(e => e.EffectType == Threa.Dal.Dto.EffectType.Wound) ?? 0;
-
-    private int GetFatPercent() => Character?.Fatigue.BaseValue > 0
-        ? (int)((double)Character.Fatigue.Value / Character.Fatigue.BaseValue * 100) : 0;
-
-    private TargetingAttackerData BuildAttackerData(TargetingActionType actionType)
-    {
-        if (attackOptions == null)
-            return new TargetingAttackerData { ActionType = actionType, AttackerCharacterId = Character?.Id ?? 0 };
-
-        // Melee uses the weapon last chosen in the attack panel; ranged the first ranged weapon
-        return actionType == TargetingActionType.MeleeAttack
-            ? attackOptions.BuildMelee(selectedMeleeWeapon)
-            : attackOptions.Build(actionType);
-    }
-    // ================================
-    // Stance Chip Methods
-    // ================================
-
-    private string GetActiveStance()
-    {
-        if (Character == null) return "normal";
-        var stanceName = CombatStanceBehavior.GetActiveStanceName(Character);
-        return stanceName switch
-        {
-            CombatStanceBehavior.ParryModeName => "parry",
-            CombatStanceBehavior.DodgeFocusName => "dodge",
-            CombatStanceBehavior.BlockWithShieldName => "block",
-            _ => "normal"
-        };
-    }
-
-    private Task SetStanceNormal() => SetStanceAsync(GameMechanics.Combat.CombatStance.Normal);
-
-    private Task SetStanceDodgeFocus() => SetStanceAsync(GameMechanics.Combat.CombatStance.DodgeFocus);
-
-    private Task SetStanceBlockWithShield() => SetStanceAsync(GameMechanics.Combat.CombatStance.BlockWithShield);
-
-    private Task ActivateParryModeFromChip() => SetStanceAsync(GameMechanics.Combat.CombatStance.ParryMode);
 
     // Changes stance through CombatService (as an NPC agent's set_stance does): the free stances
     // cost nothing; parry mode is an action (1 AP + 1 FAT, or 2 AP if no FAT) with the melee
@@ -1349,61 +598,11 @@
         StateHasChanged();
     }
 
-    private bool CanPerformActiveDefenseForStance()
+    private void LogActivity(string message, ActivityCategory category)
     {
-        if (Character == null) return false;
-        return Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) ||
-               Character.ActionPoints.CanPay(ActionCostType.TwoAP);
-    }
-
-    private string GetParryModeChipTooltip()
-    {
-        if (!hasParryWeapon) return "Requires a melee weapon in hand";
-        if (!CanPerformActiveDefenseForStance()) return "Not enough AP/FAT to enter Parry Mode";
-        return "Free parry defenses (costs 1 AP + 1 FAT to enter)";
-    }
-
-    // The 8 fixed standard skills with their primary attributes.
-    // Filtered by name so the list is always correct regardless of how Category is stored.
-    private static readonly (string Name, string Attribute)[] StandardSkillDefinitions =
-    {
-        ("Awareness",   "ITT"),
-        ("Bearing",     "PHY"),
-        ("Dodge",       "DEX"),
-        ("Drive",       "END"),
-        ("Focus",       "WIL"),
-        ("Influence",   "PHY"),
-        ("Physicality", "STR"),
-        ("Reasoning",   "INT"),
-    };
-
-    private record StandardSkillEntry(string Name, string PrimaryAttribute, int AbilityScore);
-
-    private List<StandardSkillEntry> GetStandardSkills()
-    {
-        var result = new List<StandardSkillEntry>();
-
-        foreach (var (name, attribute) in StandardSkillDefinitions)
+        if (Table != null && Character != null && ActivityLog != null)
         {
-            var found = Character?.Skills?.FirstOrDefault(s =>
-                s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-
-            if (found != null)
-            {
-                result.Add(new StandardSkillEntry(found.Name, found.PrimaryAttribute, found.AbilityScore));
-            }
-            else if (Character != null)
-            {
-                // Skill not yet on this character — compute AS from attribute (untrained level = attribute value)
-                int attrBase = GameMechanics.SkillEdit.GetAttributeBase(Character, attribute);
-                result.Add(new StandardSkillEntry(name, attribute, attrBase));
-            }
-            else
-            {
-                result.Add(new StandardSkillEntry(name, attribute, 0));
-            }
+            ActivityLog.Publish(Table.Id, message, Character.Name, category);
         }
-
-        return result;
     }
 }
