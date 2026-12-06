@@ -44,23 +44,26 @@ if (document.readyState === 'loading') {
 // Bootstrap Tooltip Management
 // Handles initializing tooltips on dynamically rendered Blazor content
 
-// Initialize Bootstrap tooltips on dynamically rendered elements
+// Initialize Bootstrap tooltips on dynamically rendered elements. An element carries its
+// text in data-tooltip (not title: Bootstrap rewrites title, and Blazor wouldn't know), read
+// each time the tooltip shows, so a re-render that changes the text needs no new instance.
+// Safe to call after every render: a showing tooltip is left alone.
 window.initializeTooltips = function() {
-    // Dispose existing tooltips to prevent duplicates
-    var existingTooltips = document.querySelectorAll('[data-bs-toggle="tooltip"]');
-    existingTooltips.forEach(function(el) {
-        var existingInstance = bootstrap.Tooltip.getInstance(el);
-        if (existingInstance) {
-            existingInstance.dispose();
+    if (typeof bootstrap === 'undefined' || !bootstrap.Tooltip) return;
+
+    // A tooltip whose element a render removed while it was showing stays in the body
+    document.querySelectorAll('body > .tooltip').forEach(function(tip) {
+        if (!tip.id || !document.querySelector('[aria-describedby="' + tip.id + '"]')) {
+            tip.remove();
         }
     });
 
-    // Initialize new tooltips
-    var tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
-    tooltipTriggerList.forEach(function(el) {
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(el) {
+        if (bootstrap.Tooltip.getInstance(el)) return;
         new bootstrap.Tooltip(el, {
             container: 'body',
-            trigger: 'hover'
+            trigger: 'hover',
+            title: function() { return this.getAttribute('data-tooltip') || ''; }
         });
     });
 };
