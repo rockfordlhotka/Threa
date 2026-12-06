@@ -92,15 +92,20 @@ public class ManaDal : IManaDal
 
     public async Task UpdateCurrentManaAsync(int characterId, MagicSchool school, int currentMana)
     {
+        using var connection = _db.Open();
         try
         {
-            var pool = await GetManaPoolAsync(characterId, school);
-            if (pool != null)
-            {
-                pool.CurrentMana = currentMana;
-                pool.LastUpdated = DateTime.UtcNow;
-                await SaveManaPoolAsync(pool);
-            }
+            // One statement: nothing can land between a read and a write. A missing pool
+            // matches nothing (quietly, as before).
+            using var command = connection.CreateCommand();
+            command.CommandText = @"UPDATE CharacterMana
+                        SET Json = json_set(Json, '$.CurrentMana', @CurrentMana, '$.LastUpdated', @LastUpdated)
+                        WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
+            command.Parameters.AddWithValue("@CurrentMana", currentMana);
+            command.Parameters.AddWithValue("@LastUpdated", DateTime.UtcNow.ToString("O"));
+            command.Parameters.AddWithValue("@CharacterId", characterId);
+            command.Parameters.AddWithValue("@MagicSchool", (int)school);
+            await command.ExecuteNonQueryAsync();
         }
         catch (Exception ex)
         {

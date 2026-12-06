@@ -555,4 +555,25 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(5, read?.CurrentMana);
         Assert.AreEqual(saved.Id, (await dal.GetAllManaPoolsAsync(7)).Single().Id);
     }
+
+    [TestMethod]
+    public async Task UpdateCurrentManaAsync_StoredPool_ChangesOnlyCurrentMana()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IManaDal>();
+        var saved = await dal.SaveManaPoolAsync(new CharacterMana
+        {
+            CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 3, ManaSkillId = "fire-mana"
+        });
+
+        await dal.UpdateCurrentManaAsync(7, MagicSchool.Fire, 9);
+        await dal.UpdateCurrentManaAsync(7, MagicSchool.Water, 4); // no pool: nothing happens
+
+        var read = await dal.GetManaPoolAsync(7, MagicSchool.Fire);
+        Assert.AreEqual(9, read?.CurrentMana);
+        Assert.AreEqual("fire-mana", read?.ManaSkillId);
+        Assert.AreEqual(saved.Id, read?.Id);
+        Assert.IsLessThan(TimeSpan.FromMinutes(1), DateTime.UtcNow - read!.LastUpdated.ToUniversalTime());
+        Assert.IsNull(await dal.GetManaPoolAsync(7, MagicSchool.Water));
+    }
 }
