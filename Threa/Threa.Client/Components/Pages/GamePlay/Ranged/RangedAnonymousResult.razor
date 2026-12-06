@@ -1,13 +1,14 @@
 @* A rolled ranged attack at an anonymous target: the result card's header and body (AV against the entered TV) *@
 @using GameMechanics.Combat
+@using Threa.Client.Components.Pages.GamePlay
 
-<div class="card-header @(SV >= 0 ? "bg-success" : "bg-secondary") text-white">
+<div class="card-header @HeaderClass text-white">
     <strong>
         @if (Result.InsufficientAmmo)
         {
             <i class="bi bi-exclamation-circle"></i> <text>Insufficient Ammo!</text>
         }
-        else if (SV >= 0)
+        else if (RV >= 0)
         {
             <i class="bi bi-check-circle"></i> <text>Hit!</text>
         }
@@ -49,12 +50,17 @@
                     <td>TV Modifier:</td>
                     <td class="fw-bold">@TVModifier</td>
                 </tr>
-                <tr class="@(SV >= 0 ? "table-success" : "table-danger")">
-                    <td><strong>Success Value (SV):</strong></td>
-                    <td><strong class="fs-3">@SV</strong></td>
+                <tr class="@(RV >= 0 ? "table-success" : "table-danger")">
+                    <td><strong>Result Value (RV):</strong></td>
+                    <td><strong class="fs-3">@RV</strong></td>
                 </tr>
             </tbody>
         </table>
+        @if (RangedAttackReport.AnyHit(Result))
+        {
+            <ExtraDamageNote Extra="@ExtraDamage" CriticalExtra="@CriticalExtraDamage"
+                             CriticalText="@($"a round's RV {GameMechanics.GameRules.CriticalSuccessValue}+")" />
+        }
         <RangedAmmoUsed Result="Result" />
     }
 </div>
@@ -67,5 +73,16 @@
     [Parameter]
     public int TVModifier { get; set; }
 
-    private int SV => Result.AV - TVModifier;
+    /// <summary>The shot's extra damage, for the defender's damage resolution.</summary>
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> ExtraDamage { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> CriticalExtraDamage { get; set; } = [];
+
+    // The roll's result value: AV against the entered TV (not the damage SV)
+    private int RV => Result.AV - TVModifier;
+
+    private string HeaderClass =>
+        Result.InsufficientAmmo ? "bg-danger" : RV >= 0 ? "bg-success" : "bg-secondary";
 }

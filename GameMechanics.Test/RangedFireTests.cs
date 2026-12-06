@@ -55,6 +55,65 @@ public class RangedFireTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(FireMode.Single, false, 0)]
+    [DataRow(FireMode.Burst, false, 1)]
+    [DataRow(FireMode.Suppression, false, 3)]
+    [DataRow(FireMode.Burst, true, 0, DisplayName = "AOE with Burst chosen: one round at the area, no modifier")]
+    [DataRow(FireMode.Suppression, true, 0, DisplayName = "AOE with Suppression chosen: no modifier")]
+    public void AttackTVModifier_FireModeAndAoe_MatchesRule(FireMode mode, bool aoe, int expected)
+    {
+        Assert.AreEqual(expected, RangedFire.AttackTVModifier(mode, aoe));
+    }
+
+    /// <summary>
+    /// The TV the Play page's ranged screen shows before the roll (<see cref="FirearmAttackRequest.CalculateTV"/>)
+    /// is the TV the shot is rolled against: Medium range 8, crouching +2, half cover +1, dodge +1,
+    /// then the fire mode's modifier, none for an AOE weapon.
+    /// </summary>
+    [TestMethod]
+    [DataRow(FireMode.Single, false, 12)]
+    [DataRow(FireMode.Burst, false, 13)]
+    [DataRow(FireMode.Suppression, false, 15)]
+    [DataRow(FireMode.Burst, true, 12)]
+    [DataRow(FireMode.Suppression, true, 12)]
+    public void CalculateTV_FireModeAndAoe_IsTheTvTheResolverRollsAgainst(FireMode mode, bool aoe, int expectedTV)
+    {
+        var request = new FirearmAttackRequest
+        {
+            AttackerSkillAS = 10,
+            Range = RangeCategory.Medium,
+            TargetIsCrouching = true,
+            TargetCover = CoverType.Half,
+            TVAdjustment = 1,
+            FireMode = mode,
+            BurstSize = 3,
+            SuppressiveRounds = 10,
+            CurrentLoadedAmmo = 30,
+            IsAOEAttack = aoe,
+            EffectiveBlastRadius = 5
+        };
+
+        var result = new FirearmAttackResolver(new DeterministicDiceRoller().Queue4dFPlusResults(0)).Resolve(request);
+
+        Assert.AreEqual(expectedTV, request.CalculateTV());
+        Assert.AreEqual(expectedTV, result.TV);
+    }
+
+    [TestMethod]
+    [DataRow(true, true, false, FireMode.Burst, FireMode.Burst, DisplayName = "Supported: kept")]
+    [DataRow(true, false, false, FireMode.Burst, FireMode.Single, DisplayName = "Single-only weapon: Burst becomes Single")]
+    [DataRow(false, true, true, FireMode.Single, FireMode.Burst, DisplayName = "No single: the first it supports")]
+    [DataRow(false, false, true, FireMode.Burst, FireMode.Suppression, DisplayName = "Suppression only")]
+    [DataRow(false, false, false, FireMode.Burst, FireMode.Single, DisplayName = "No mode set: Single")]
+    public void FireModeOrDefault_WeaponModes_PreferredIfSupportedElseFirst(
+        bool single, bool burst, bool suppression, FireMode preferred, FireMode expected)
+    {
+        var weapon = new RangedWeaponInfo { SupportsSingle = single, SupportsBurst = burst, SupportsSuppression = suppression };
+
+        Assert.AreEqual(expected, weapon.FireModeOrDefault(preferred));
+    }
+
+    [TestMethod]
     public void ResolveRangedAttack_SingleShot_SvIsHalfTheRvPlusWeaponAndAmmo()
     {
         // AV 13 vs TV 8: RV 5 -> SV 2; +1 weapon +2 ammo = SV 5 into damage

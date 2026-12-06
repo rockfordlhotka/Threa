@@ -34,10 +34,36 @@ public sealed class RangedAttackSetup
     public void SetCostType(ActionCostType type)
     {
         CostType = type;
-        // Reset boost when cost type changes
+        // Reset boost when cost type changes (the screen starts a new Boost card with it)
+        ClearBoost();
+    }
+
+    /// <summary>
+    /// Back to the cost and boost the Action Cost and Boost cards start with (a new attack):
+    /// the default cost for the AP and FAT the character has, no boost.
+    /// </summary>
+    public void ResetCost(int availableAP, int fatigue)
+    {
+        CostType = ActionCost.DefaultType(availableAP, fatigue);
+        ClearBoost();
+    }
+
+    private void ClearBoost()
+    {
         BoostValue = 0;
         BoostAPCost = 0;
         BoostFATCost = 0;
+    }
+
+    /// <summary>
+    /// The player chose <paramref name="weapon"/> (or it's the first one shown): keep the fire mode
+    /// if it can fire in it, else its first mode. A dodge result entered is kept for when a
+    /// dodgeable weapon is chosen again; it only counts for one (<see cref="DodgeAdjustment"/>).
+    /// </summary>
+    public void SelectWeapon(RangedWeaponInfo? weapon)
+    {
+        if (weapon == null) return;
+        FireMode = weapon.FireModeOrDefault(FireMode);
     }
 
     public void SetBoostCost((int Boost, int APCost, int FATCost) cost)
@@ -61,44 +87,46 @@ public sealed class RangedAttackSetup
         return Math.Max(0, fatigue - baseCost);
     }
 
-    public int AVBase(RangedWeaponInfo? weapon, int multiActionPenalty)
+    /// <summary>
+    /// The AV before the dice, as the resolver works it out: skill AS, weapon modifier, the
+    /// multiple-action penalty and boost, and a moving attacker's penalty (a shot at a target only).
+    /// </summary>
+    public int AVBase(RangedWeaponInfo? weapon, int multiActionPenalty, bool anonymousTarget)
     {
         if (weapon == null) return 0;
-
-        int av = weapon.SkillAS + weapon.WeaponAVModifier + multiActionPenalty + BoostValue;
-        if (AttackerIsMoving) av -= 2;
-        return av;
+        return Request(weapon, weapon.SkillAS + multiActionPenalty + BoostValue, anonymousTarget).CalculateAVBase();
     }
 
-    public int TV()
+    /// <summary>Whether the moving attacker's penalty applies: to a shot at a target, not an anonymous one.</summary>
+    public bool MovingPenaltyApplies(bool anonymousTarget) => AttackerIsMoving && !anonymousTarget;
+
+    /// <summary>
+    /// The TV a shot at a target is rolled against (its first round), as the resolver works it out:
+    /// range, conditions, a dodgeable weapon's dodge result and the fire mode (none for AOE).
+    /// </summary>
+    public int TV(RangedWeaponInfo? weapon)
     {
-        int tv = RangeModifiers.GetBaseTV(Range);
-        tv += RangeModifiers.GetTargetMovementModifier(TargetIsMoving, TargetIsProne, TargetIsCrouching);
-        tv += RangeModifiers.GetCoverModifier(TargetCover);
-        tv += RangeModifiers.GetSizeModifier(TargetSize);
-        tv += TvAdjustment;
-        // Fire mode modifiers
-        if (FireMode == FireMode.Burst)
-            tv += 1;
-        else if (FireMode == FireMode.Suppression)
-            tv += 3;
-        return tv;
+        var request = new FirearmAttackRequest { FireMode = FireMode };
+        if (weapon != null)
+            request = Request(weapon, attackerSkillAS: 0, anonymousTarget: false);
+        else
+            ApplyTargetConditions(request, dodgeable: false);
+        return request.CalculateTV();
     }
 
-    public int AmmoConsumption(RangedWeaponInfo? weapon)
-    {
-        // AOE attacks (from weapon or ammo) consume 1 round
-        if (weapon?.IsAOECapable == true)
-            return 1;
+    /// <summary>The fire mode's TV modifier shown in the summary: none for an AOE weapon.</summary>
+    public int FireModeTVModifier(RangedWeaponInfo? weapon) =>
+        RangedFire.AttackTVModifier(FireMode, weapon?.IsAOECapable == true);
 
-        return FireMode switch
-        {
-            FireMode.Single => 1,
-            FireMode.Burst => weapon?.BurstSize ?? 3,
-            FireMode.Suppression => weapon?.SuppressiveRounds ?? 10,
-            _ => 1
-        };
-    }
+    /// <summary>The dodge result counted in the TV: only a dodgeable weapon's.</summary>
+    public int DodgeAdjustment(RangedWeaponInfo? weapon) =>
+        weapon?.IsDodgeable == true ? TvAdjustment : 0;
+
+    /// <summary>Rounds the shot uses (the resolver's count).</summary>
+    public int AmmoConsumption(RangedWeaponInfo? weapon) =>
+        weapon == null
+            ? RangedFire.AmmoUsed(FireMode, 3, 10)
+            : Request(weapon, attackerSkillAS: 0, anonymousTarget: false).GetAmmoConsumption();
 
     public bool HasEnoughAmmo(RangedWeaponInfo? weapon) =>
         weapon != null && weapon.LoadedAmmo >= AmmoConsumption(weapon);
@@ -158,25 +186,29 @@ public sealed class RangedAttackSetup
             request.TargetSize = TargetSize.Normal;
 
             int baseRangeTV = RangeModifiers.GetBaseTV(RangeCategory.Short); // 6
-            int fireModeTV = RangedFire.TVModifier(FireMode);
             // For AOE, the resolver uses the single/AOE path (no fire mode TV added)
-            if (weapon.IsAOECapable)
-                fireModeTV = 0;
+            int fireModeTV = RangedFire.AttackTVModifier(FireMode, weapon.IsAOECapable);
 
             request.TVAdjustment = AnonymousTVModifier - baseRangeTV - fireModeTV;
         }
         else
         {
-            request.AttackerIsMoving = AttackerIsMoving;
-            request.Range = Range;
-            request.TargetIsMoving = TargetIsMoving;
-            request.TargetIsProne = TargetIsProne;
-            request.TargetIsCrouching = TargetIsCrouching;
-            request.TargetCover = TargetCover;
-            request.TargetSize = TargetSize;
-            request.TVAdjustment = TvAdjustment;
+            ApplyTargetConditions(request, weapon.IsDodgeable);
         }
 
         return request;
+    }
+
+    // The range and conditions of a shot at a target; the dodge result counts only for a dodgeable weapon
+    private void ApplyTargetConditions(FirearmAttackRequest request, bool dodgeable)
+    {
+        request.AttackerIsMoving = AttackerIsMoving;
+        request.Range = Range;
+        request.TargetIsMoving = TargetIsMoving;
+        request.TargetIsProne = TargetIsProne;
+        request.TargetIsCrouching = TargetIsCrouching;
+        request.TargetCover = TargetCover;
+        request.TargetSize = TargetSize;
+        request.TVAdjustment = dodgeable ? TvAdjustment : 0;
     }
 }

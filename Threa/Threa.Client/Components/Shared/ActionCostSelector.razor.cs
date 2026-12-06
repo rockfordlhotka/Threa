@@ -17,14 +17,7 @@ public class ActionCostSelectorBase : ComponentBase
     protected override void OnInitialized()
     {
         // Default to the most common/cheapest option if available
-        if (AP >= 1 && Fat >= 1)
-        {
-            SelectedCostType = ActionCostType.OneAPOneFat;
-        }
-        else if (AP >= 2)
-        {
-            SelectedCostType = ActionCostType.TwoAP;
-        }
+        SelectedCostType = GameMechanics.Combat.ActionCost.DefaultType(AP, Fat);
     }
 
     protected async Task SetCostType(ActionCostType costType)

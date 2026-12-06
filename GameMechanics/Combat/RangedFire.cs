@@ -33,6 +33,13 @@ public static class RangedFire
     };
 
     /// <summary>
+    /// The fire mode's TV modifier for an attack's first round (<see cref="TVModifier"/>). An
+    /// area-of-effect attack fires one round at the area whatever mode is chosen, so it has none.
+    /// </summary>
+    public static int AttackTVModifier(FireMode fireMode, bool isAOE) =>
+        isAOE ? 0 : TVModifier(fireMode);
+
+    /// <summary>
     /// Rounds a shot uses: the burst size, the suppressive rounds, or 1 (never fewer than 1, so a
     /// weapon saved with a size of 0 still uses what it fires).
     /// </summary>

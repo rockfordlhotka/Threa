@@ -21,21 +21,26 @@ public static class RangedAttackReport
     {
         string message;
 
-        if (anonymousTarget)
+        if (attackResult.InsufficientAmmo)
         {
-            var sv = attackResult.AV - anonymousTVModifier;
-            message = $"{characterName} fires {weaponName} vs anonymous target ({attackResult.FireMode}): AV {attackResult.AV}, TV {anonymousTVModifier}, SV {sv}";
+            // Not fired, at a target or not
+            message = $"{characterName} attempted to fire {weaponName} but had insufficient ammo";
+            message += $" ({attackResult.AmmoConsumed} ammo used, {attackResult.AmmoRemaining} remaining)";
+        }
+        else if (anonymousTarget)
+        {
+            // The roll's RV against the entered TV (the damage SV is the defender's to work out)
+            var rv = attackResult.AV - anonymousTVModifier;
+            // An AOE attack isn't a fire mode (its result keeps the default Single)
+            var mode = attackResult.IsAOE ? "AOE" : attackResult.FireMode.ToString();
+            message = $"{characterName} fires {weaponName} vs anonymous target ({mode}): AV {attackResult.AV}, TV {anonymousTVModifier}, RV {rv}";
             message += $" ({attackResult.AmmoConsumed} ammo used, {attackResult.AmmoRemaining} remaining)";
         }
         else
         {
             message = $"{characterName} fires {weaponName} ({attackResult.FireMode})";
 
-            if (attackResult.InsufficientAmmo)
-            {
-                message = $"{characterName} attempted to fire {weaponName} but had insufficient ammo";
-            }
-            else if (attackResult.FireMode == FireMode.Single)
+            if (attackResult.FireMode == FireMode.Single)
             {
                 if (attackResult.Hit && attackResult.Hits.Count > 0)
                 {

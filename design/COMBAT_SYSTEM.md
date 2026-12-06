@@ -340,7 +340,12 @@ the chosen location when RV ≥ 2.
 | Suppression | the weapon's suppressive rounds (usually 10) | TV +3 | one hit, SV = RV / 2; on the Play page the GM applies that SV to the targets in the area |
 
 All rounds of a burst use the one attack roll (AV). Because each round is at a higher TV, a burst's
-rounds hit in order: once one misses, the rest do too. The rounds are used whether or not they hit.
+rounds hit in order: once one misses, the rest do too. The rounds are used whether or not they hit;
+on the Play page's ranged attack they're taken off when the shot is rolled, whether or not the
+player then finishes it with Done.
+
+An area-of-effect weapon (a grenade or rocket launcher) fires one round at the area whatever fire
+mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifier`).
 
 **Base TV**: Ranged attacks use **passive defense TV** (Dodge AS - 1) unless the defender spends an action to actively dodge.
 

@@ -370,4 +370,15 @@ public class ActionPaymentTests : TestBase
 
         Assert.IsTrue(c.ActionPoints.CanRest);
     }
+
+    [TestMethod]
+    [DataRow(1, 1, ActionCostType.OneAPOneFat)]
+    [DataRow(5, 0, ActionCostType.TwoAP)]
+    [DataRow(2, 0, ActionCostType.TwoAP)]
+    [DataRow(1, 0, ActionCostType.OneAPOneFat, DisplayName = "Neither can be paid: 1 AP + 1 FAT")]
+    [DataRow(0, 5, ActionCostType.OneAPOneFat, DisplayName = "No AP: 1 AP + 1 FAT")]
+    public void DefaultType_ApAndFat_CheapestPayableFirst(int ap, int fat, ActionCostType expected)
+    {
+        Assert.AreEqual(expected, ActionCost.DefaultType(ap, fat));
+    }
 }

@@ -50,7 +50,7 @@ public class FirearmAttackResolver
         int av = avBase + diceRoll;
 
         int baseTV = request.CalculateBaseTV();
-        int finalTV = baseTV + request.TVAdjustment;
+        int finalTV = request.CalculateTV();
 
         int rv = av - finalTV;
         bool hit = rv >= 0;
@@ -100,7 +100,7 @@ public class FirearmAttackResolver
 
         int baseTV = request.CalculateBaseTV();
         // Burst fire: the first round at TV +1
-        int baseFinalTV = baseTV + request.TVAdjustment + RangedFire.TVModifier(FireMode.Burst);
+        int baseFinalTV = request.CalculateTV();
 
         // First shot at base TV
         int rv = av - baseFinalTV;
@@ -170,7 +170,7 @@ public class FirearmAttackResolver
 
         int baseTV = request.CalculateBaseTV();
         // Suppression fire: TV +3
-        int finalTV = baseTV + request.TVAdjustment + RangedFire.TVModifier(FireMode.Suppression);
+        int finalTV = request.CalculateTV();
 
         int rv = av - finalTV;
         bool hit = rv >= 0;
@@ -212,7 +212,8 @@ public class FirearmAttackResolver
         int av = avBase + diceRoll;
 
         int baseTV = request.CalculateBaseTV();
-        int finalTV = baseTV + request.TVAdjustment;
+        // One round at the area: no fire mode modifier
+        int finalTV = request.CalculateTV();
 
         int rv = av - finalTV;
         bool hit = rv >= 0;
