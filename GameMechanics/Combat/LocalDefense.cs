@@ -1,3 +1,5 @@
+using System;
+
 namespace GameMechanics.Combat;
 
 /// <summary>
@@ -33,9 +35,16 @@ public static class LocalDefense
     /// with the hit (success or failure, with its RV): damage resolution has the shield absorb on
     /// a success, and doesn't offer the block again.
     /// </summary>
-    public static LocalDefenseHit? Hit(int attackerAV, int tv, ShieldBlockCheck? shieldBlock = null)
+    /// <param name="defenseless">
+    /// The defender is dead (<see cref="CharacterEdit.IsDead"/>), as a targeted exchange's
+    /// <see cref="Messaging.TargetingDefenderData.IsDefenseless"/>: the TV stands, but the attack
+    /// hits (SV at least 0) and there is no shield block.
+    /// </param>
+    public static LocalDefenseHit? Hit(int attackerAV, int tv, ShieldBlockCheck? shieldBlock = null, bool defenseless = false)
     {
         int sv = attackerAV - tv;
+        if (defenseless)
+            return new LocalDefenseHit(Math.Max(0, sv), null, null);
         if (sv < 0)
             return null;
         return new LocalDefenseHit(sv, shieldBlock?.Succeeded, shieldBlock?.RV);

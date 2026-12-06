@@ -64,6 +64,8 @@ public partial class DefendMode
     {
         if (result.IsShieldBlock)
             return $"{Character?.Name} attempts Shield Block: {(result.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {result.EffectiveAS + result.DiceRoll} vs TV {CombatChecks.ShieldBlockTV}), passive TV {result.TV}";
+        if (result.IsDefenseless)
+            return $"{Character?.Name} is dead and can't defend: TV {result.TV}, any attack hits";
         if (result.IsPassive)
             return $"{Character?.Name} uses passive defense: TV {result.TV}";
         return $"{Character?.Name} {result.DefenseTypeName}: TV {result.TV} (rolled {(result.DiceRoll >= 0 ? "+" : "")}{result.DiceRoll})";

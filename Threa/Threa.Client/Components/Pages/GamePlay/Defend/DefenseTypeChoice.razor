@@ -15,7 +15,14 @@
                        @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Passive))">
                 <label class="form-check-label" for="defPassive">
                     <strong>Passive</strong>
-                    <small class="text-muted d-block">TV = Dodge AS - 1. No cost, no roll.</small>
+                    @if (Choice.IsDefenseless)
+                    {
+                        <small class="text-danger d-block">@Choice.CannotActReason: no defense, any attack hits (SV = AV - TV, at least 0).</small>
+                    }
+                    else
+                    {
+                        <small class="text-muted d-block">TV = Dodge AS - 1. No cost, no roll.</small>
+                    }
                 </label>
             </div>
 
@@ -75,8 +82,9 @@
                     <input class="form-check-input" type="radio" name="defenseType"
                            id="defParry" value="Parry"
                            checked="@(Choice.Type == DefenseTypeOption.Parry)"
+                           disabled="@(Choice.CannotActReason != null)"
                            @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.Parry))">
-                    <label class="form-check-label" for="defParry">
+                    <label class="form-check-label @(Choice.CannotActReason != null ? "text-muted" : "")" for="defParry">
                         <strong>Parry (FREE)</strong>
                         @if (Choice.CannotActReason is { } reason)
                         {

@@ -44,8 +44,8 @@ public static class DefenderEquipment
                 DamageClass = Math.Max(1, template.DamageClass),
                 Absorption = absorption,
                 HasDurability = template.HasDurability,
-                CurrentDurability = template.HasDurability ? item.CurrentDurability ?? template.MaxDurability ?? 10 : 0,
-                MaxDurability = template.HasDurability ? template.MaxDurability ?? 10 : 0,
+                CurrentDurability = Durability(item, template).Current,
+                MaxDurability = Durability(item, template).Max,
                 LayerOrder = GetLayerOrder(item.EquippedSlot)
             });
         }
@@ -70,9 +70,22 @@ public static class DefenderEquipment
             DamageClass = Math.Max(1, template.DamageClass),
             Absorption = ParseAbsorption(template.ArmorAbsorption),
             HasDurability = template.HasDurability,
-            CurrentDurability = template.HasDurability ? item.CurrentDurability ?? template.MaxDurability ?? 10 : 0,
-            MaxDurability = template.HasDurability ? template.MaxDurability ?? 10 : 0
+            CurrentDurability = Durability(item, template).Current,
+            MaxDurability = Durability(item, template).Max
         };
+    }
+
+    /// <summary>
+    /// An equipped item's durability as combat reads it (and the Defend screen shows it): none
+    /// (0 of 0) unless the template has durability; then the template's maximum (10 when unset)
+    /// and the item's current value (the maximum when unset), kept within 0..max.
+    /// </summary>
+    public static (int Current, int Max) Durability(CharacterItem item, ItemTemplate template)
+    {
+        if (!template.HasDurability)
+            return (0, 0);
+        int max = Math.Max(0, template.MaxDurability ?? 10);
+        return (Math.Clamp(item.CurrentDurability ?? max, 0, max), max);
     }
 
     /// <summary>

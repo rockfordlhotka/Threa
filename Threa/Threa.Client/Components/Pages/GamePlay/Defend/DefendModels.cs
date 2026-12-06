@@ -22,9 +22,12 @@ public class DefenseResultData
     /// <summary>The TV against the attack (a shield block: the passive TV, <see cref="LocalDefense.ShieldBlockTV"/>).</summary>
     public int TV { get; set; }
 
+    /// <summary>The defender is dead: the TV stands, but any attack hits (<see cref="LocalDefense.Hit"/>).</summary>
+    public bool IsDefenseless { get; set; }
+
     /// <summary>The hit from an attack of <paramref name="attackerAV"/>, or null when it misses or no AV was entered.</summary>
     public LocalDefenseHit? Hit(int? attackerAV) =>
-        attackerAV is int av ? LocalDefense.Hit(av, TV, ShieldBlock) : null;
+        attackerAV is int av ? LocalDefense.Hit(av, TV, ShieldBlock, IsDefenseless) : null;
 }
 
 /// <summary>
@@ -69,9 +72,8 @@ public class EquippedArmorInfo
     /// <summary>An equipped item with its template (armor or shield).</summary>
     public static EquippedArmorInfo From(CharacterItem item, ItemTemplate template)
     {
-        // As combat reads it (DefenderEquipment): no durability unless the template has it, then
-        // the template's maximum (10 when unset); the current value kept within 0..max
-        int max = template.HasDurability ? Math.Max(0, template.MaxDurability ?? 10) : 0;
+        // Durability as combat reads it (DefenderEquipment.Durability)
+        var (current, max) = DefenderEquipment.Durability(item, template);
         return new()
         {
             ItemId = item.Id,
@@ -79,7 +81,7 @@ public class EquippedArmorInfo
             Slot = item.EquippedSlot,
             DamageClass = template.DamageClass,
             HasDurability = template.HasDurability,
-            CurrentDurability = template.HasDurability ? Math.Clamp(item.CurrentDurability ?? max, 0, max) : 0,
+            CurrentDurability = current,
             MaxDurability = max,
             Absorption = DefenderEquipment.ParseAbsorption(template.ArmorAbsorption)
         };

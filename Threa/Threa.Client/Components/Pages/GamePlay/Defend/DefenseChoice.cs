@@ -150,6 +150,9 @@ public sealed record DefenseChoice(
         Character != null &&
         (Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) || Character.ActionPoints.CanPay(ActionCostType.TwoAP));
 
+    /// <summary>The character is dead: no defense, any attack hits (<see cref="LocalDefense.Hit"/>).</summary>
+    public bool IsDefenseless => Character?.IsDead == true;
+
     /// <summary>Why the character can't act (<see cref="CharacterEdit.CannotActReason"/>), or null.</summary>
     public string? CannotActReason => Character?.CannotActReason;
 
@@ -165,7 +168,8 @@ public sealed record DefenseChoice(
             if (Type == DefenseTypeOption.Parry && IsInParryMode)
                 return Character.ActionPoints.CanPay(BoostCost);
             // Passive defense needs no action: a character who can't act (passed out, FAT 0,
-            // VIT 1) still defends passively (GAME_RULES_SPECIFICATION.md "Passing out and coming to")
+            // VIT 1) still defends passively (GAME_RULES_SPECIFICATION.md "Passing out and coming
+            // to"); the dead take it as defenseless (IsDefenseless: any attack hits)
             if (!RequiresCost) return true;
             return CanAct;
         }

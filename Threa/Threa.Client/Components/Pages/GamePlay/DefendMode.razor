@@ -51,7 +51,7 @@
                 <DefenseTypeChoice Choice="choice"
                                    HasWeaponEquipped="HasWeaponEquipped"
                                    HasShieldEquipped="HasShieldEquipped"
-                                   OnSelect="SetDefenseType" />
+                                   OnSelect="ChooseDefenseType" />
 
                 @if (choice.RequiresCost)
                 {
@@ -101,6 +101,7 @@
     {
         <DefenseResultCard Result="defenseResult!"
                            AttackerAV="attack.AttackerAV"
+                           OnAttackerAVChanged="av => attack.AttackerAV = av"
                            OnResolveDamage="ProceedToDamageResolution"
                            OnDone="CompleteDefense"
                            OnNewDefense="ResetDefense" />
@@ -147,9 +148,10 @@
     private string? armorKey; // the character and equipped items the lists were loaded for
     private int armorLoads;   // counts the loads, so only the latest one assigns
 
-    // The character and stance the default defense was picked for
-    private int? defaultsCharacterId;
-    private string? defaultsStance;
+    // The character and stance the default defense was picked for, and whether the user has
+    // chosen a defense on the screen since (then the default isn't picked again)
+    private string? defaultsKey;
+    private bool userChoseDefense;
 
     // What the defense did to the character's concentration, for the log
     private string? concentrationNote;
@@ -165,14 +167,19 @@
 
         isInParryMode = CombatStanceBehavior.IsInParryMode(Character);
 
-        // The stance's default defense, on the first load or when the character or the stance
-        // changes; not on every parameter set (the owner passes a new character instance on each
-        // render), so a defense chosen here stays until it is rolled
-        var stance = $"{ActiveStance}|{isInParryMode}";
-        if (!hasRolled && (defaultsCharacterId != Character.Id || defaultsStance != stance))
+        // The stance's default defense, until the user chooses one here: the owner passes a new
+        // character instance on each render, so a chosen defense must not be replaced then. A
+        // change of character or stance picks the default again. While the user hasn't chosen,
+        // the default follows what the character can take now (shield equipped, AP and FAT, able
+        // to act), so a default that fell to Passive on the way in doesn't stick.
+        var key = $"{Character.Id}|{ActiveStance}|{isInParryMode}";
+        if (key != defaultsKey)
         {
-            defaultsCharacterId = Character.Id;
-            defaultsStance = stance;
+            defaultsKey = key;
+            userChoseDefense = false;
+        }
+        if (!hasRolled && !userChoseDefense)
+        {
             var preferred = StanceDefense();
             if (preferred != defenseType)
                 SetDefenseType(preferred);
@@ -181,9 +188,12 @@
         await LoadEquippedArmorAsync();
     }
 
-    // The defense the stance picks (parry mode: parry), if the character can take it
+    // The defense the stance picks (parry mode: parry), if the character can take it; passive
+    // when the character can't act
     private DefenseTypeOption StanceDefense()
     {
+        if (Choice.CannotActReason != null)
+            return DefenseTypeOption.Passive;
         if (isInParryMode)
             return DefenseTypeOption.Parry;
         return ActiveStance switch
@@ -235,6 +245,13 @@
         equippedShield = shield;
     }
 
+    // The user picked a defense on the screen: it stays until rolled, or the character or stance changes
+    private void ChooseDefenseType(DefenseTypeOption type)
+    {
+        userChoseDefense = true;
+        SetDefenseType(type);
+    }
+
     private void SetDefenseType(DefenseTypeOption type)
     {
         defenseType = type;
@@ -275,7 +292,9 @@
             IsPassive = true,
             EffectiveAS = choice.DodgeAS,
             DiceRoll = 0,
-            TV = choice.PassiveTV
+            TV = choice.PassiveTV,
+            // The dead don't defend: the TV stands, but any attack hits (as a targeted exchange)
+            IsDefenseless = choice.IsDefenseless
         };
         hasRolled = true;
     }
@@ -357,14 +376,18 @@
         var choice = Choice;
         if (!choice.CanDefend) return;
 
+        // The block doesn't set the TV: the attack is against the passive TV, read before paying
+        // (as a targeted exchange takes the Dodge AS before paying: paying FAT can lower the
+        // attribute, so a TV read after it could differ from what the screen showed)
+        int attackTV = choice.ShieldBlockAttackTV;
+
         // Pays, then rolls Shield AS + boost + multiple-action penalty vs TV 8 (the same roll as
         // a targeted exchange's block)
         var block = CombatService.ShieldBlock(Character, ShieldSkillAS, choice.Cost, boostValue);
         // A shield block is an active defense: it ends concentration
         concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
-        // The block doesn't set the TV: the attack is against the passive TV (as before paying,
-        // as a targeted exchange takes it), and the block goes with a hit to damage resolution
+        // The block goes with a hit to damage resolution
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Shield Block",
@@ -372,7 +395,7 @@
             ShieldBlock = block,
             EffectiveAS = block.AbilityScore,
             DiceRoll = block.Roll,
-            TV = choice.ShieldBlockAttackTV
+            TV = attackTV
         };
 
         hasRolled = true;

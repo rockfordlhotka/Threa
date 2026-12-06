@@ -87,6 +87,34 @@ public class LocalDefenseTests
     }
 
     [TestMethod]
+    [DataRow(7, 9, 0, DisplayName = "AV below the TV: hit at SV 0")]
+    [DataRow(12, 9, 3, DisplayName = "AV above the TV: SV = AV - TV")]
+    public void Hit_Defenseless_AlwaysHitsLikeATargetedDefenselessDefender(int av, int tv, int sv)
+    {
+        // A targeted attack on a dead defender (IsDefenseless) at the same AV and passive TV
+        int attackSkill = 8;
+        var targeted = TargetingResolver.ResolveMeleeAttack(
+            new TargetingAttackerData { SkillAS = attackSkill, WeaponDamageClass = 1, DamageType = DamageType.Cutting },
+            new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = tv + 1, IsDefenseless = true },
+            new DeterministicDiceRoller().Queue4dFPlusResults(av - attackSkill).QueueDiceRolls(1, 1, 1, 1));
+
+        var hit = LocalDefense.Hit(av, tv, defenseless: true);
+
+        Assert.IsTrue(targeted.IsHit);
+        Assert.AreEqual(targeted.SuccessValue, hit?.SV);
+        Assert.AreEqual(sv, hit?.SV);
+    }
+
+    [TestMethod]
+    public void Hit_DefenselessWithAShieldBlock_NoBlock()
+    {
+        var hit = LocalDefense.Hit(12, 9, new ShieldBlockCheck(10, 0), defenseless: true)!.Value;
+
+        Assert.IsNull(hit.ShieldBlockSucceeded, "A dead defender doesn't block");
+        Assert.IsNull(hit.ShieldBlockRV);
+    }
+
+    [TestMethod]
     public void Hit_ShieldBlockAndAMiss_NoHit()
     {
         Assert.IsNull(LocalDefense.Hit(7, 8, new ShieldBlockCheck(10, 0)));

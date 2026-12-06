@@ -86,8 +86,8 @@
             <div class="col-md-6">
                 @if (AttackerAV.HasValue)
                 {
-                    var sv = AttackerAV.Value - Result.TV;
                     var isHit = Hit != null;
+                    var sv = Hit?.SV ?? AttackerAV.Value - Result.TV;
                     <h5>Attack Resolution</h5>
                     <table class="table table-sm">
                         <tbody>
@@ -112,6 +112,10 @@
                             <br />
                             <small>
                                 SV @sv determines damage. Proceed to damage resolution.
+                                @if (Result.IsDefenseless)
+                                {
+                                    <text>Defenseless (dead): any attack hits, at SV 0 or more.</text>
+                                }
                                 @if (Result.ShieldBlockSuccess)
                                 {
                                     <text>Your shield absorbs first.</text>
@@ -131,7 +135,21 @@
                     <div class="alert alert-info">
                         <strong>Your TV: @Result.TV</strong>
                         <br />
-                        <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
+                        @if (Result.IsDefenseless)
+                        {
+                            <small>Defenseless (dead): any attack hits, at SV = AV - TV (at least 0).</small>
+                        }
+                        else
+                        {
+                            <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
+                        }
+                    </div>
+                    @* The AV can still be entered here, so a hit (and a shield block's result) goes on
+                       to damage resolution without making the defense again *@
+                    <div class="input-group">
+                        <span class="input-group-text">Attacker's AV</span>
+                        <input type="number" class="form-control" id="resultAttackerAV" placeholder="Enter the attacker's AV"
+                               @onchange="AttackerAVEntered" />
                     </div>
                 }
             </div>
@@ -163,6 +181,13 @@
     /// <summary>The attacker's AV, when the defender entered it (melee).</summary>
     [Parameter]
     public int? AttackerAV { get; set; }
+
+    /// <summary>The attacker's AV entered on the result (none was entered before the roll).</summary>
+    [Parameter]
+    public EventCallback<int?> OnAttackerAVChanged { get; set; }
+
+    private Task AttackerAVEntered(ChangeEventArgs e) =>
+        OnAttackerAVChanged.InvokeAsync(int.TryParse(e.Value?.ToString(), out var av) ? av : null);
 
     /// <summary>Hit: go on to damage resolution (with a shield block's result, so the shield absorbs).</summary>
     [Parameter]
@@ -205,7 +230,7 @@
             string block = Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
             if (!AttackerAV.HasValue)
                 return Result.IsShieldBlock ? block : $"Defense: TV {Result.TV}";
-            string attack = Hit != null ? "You Were Hit!" : "Attack Avoided!";
+            string attack = Hit == null ? "Attack Avoided!" : Result.IsDefenseless ? "You Were Hit! (defenseless)" : "You Were Hit!";
             return Result.IsShieldBlock ? $"{block} {attack}" : attack;
         }
     }
