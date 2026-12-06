@@ -170,6 +170,13 @@
                             {
                                 <div class="d-flex align-items-center gap-1">
                                     <span class="flex-grow-1">@GetItemName(equipped)</span>
+                                    @if (HoldsItems(equipped))
+                                    {
+                                        <button class="btn btn-sm btn-link p-0" @onclick="() => OpenContainer(equipped)"
+                                                title="See what's in it (@ContentsOf(equipped).Count)">
+                                            <i class="bi bi-box-seam"></i>
+                                        </button>
+                                    }
                                     <button class="btn btn-sm btn-link text-danger p-0"
                                             @onclick="() => UnequipItem(equipped)"
                                             disabled="@isProcessing"
@@ -191,7 +198,9 @@
 
     <!-- Right: Carried Items Grid -->
     <div class="col-md-7">
-        <div class="card" style="@(openMenuItemId != null ? "position: relative; z-index: 10;" : "")">
+        @* While a tile's menu is open the card drops the sci-fi theme's clip-path (angled corners),
+           which cut off a menu reaching past the card's edge *@
+        <div class="card" style="@(openMenuItemId != null ? "position: relative; z-index: 10; clip-path: none;" : "")">
             <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
                 <strong>Inventory</strong>
                 <button class="btn btn-sm btn-light" @onclick="OpenAddItemModal" disabled="@(isProcessing || showAddQuantityPrompt)">
@@ -222,6 +231,12 @@
                                     @if (openMenuItemId == item.Id)
                                     {
                                         <div class="item-dropdown-menu">
+                                            @if (HoldsItems(item))
+                                            {
+                                                <button class="dropdown-item" @onclick="() => OpenContainerAndCloseMenu(item)">
+                                                    <i class="bi bi-box-seam me-2"></i>Open (@ContentsOf(item).Count)
+                                                </button>
+                                            }
                                             @if (CanEquip(item))
                                             {
                                                 <button class="dropdown-item" @onclick="() => EquipItemAndCloseMenu(item)" disabled="@isProcessing">
@@ -284,6 +299,97 @@
                 }
             </div>
         </div>
+
+        @if (openContainer != null)
+        {
+            var load = ContainerRules.Load(openContainer, items ?? [], TemplateOf);
+            <!-- What's in a container (bags inside bags too) -->
+            <div class="card mt-3">
+                <div class="card-header bg-info text-white d-flex justify-content-between align-items-center">
+                    <span>
+                        @if (ParentOf(openContainer) is { } parentContainer)
+                        {
+                            <button type="button" class="btn btn-sm btn-light py-0 me-2"
+                                    title="Up to @GetItemName(parentContainer)"
+                                    @onclick="() => OpenContainer(parentContainer)">
+                                <i class="bi bi-arrow-up"></i>
+                            </button>
+                        }
+                        <strong>@ContainerPath(openContainer)</strong>
+                        <span class="small ms-2">
+                            @if (load.MaxWeight is { } maxWeight)
+                            {
+                                <span>@load.CurrentWeight.ToString("0.#")/@maxWeight.ToString("0.#") lbs</span>
+                            }
+                            @if (load.MaxVolume is { } maxVolume)
+                            {
+                                <span class="ms-2">@load.CurrentVolume.ToString("0.#")/@maxVolume.ToString("0.#") vol</span>
+                            }
+                        </span>
+                    </span>
+                    <button type="button" class="btn-close btn-close-white" @onclick="CloseContainer"></button>
+                </div>
+                <div class="card-body p-2">
+                    @{ var contents = ContentsOf(openContainer); }
+                    @if (contents.Count == 0)
+                    {
+                        <p class="text-muted text-center mb-0">Empty.</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-0">
+                            <tbody>
+                                @foreach (var inside in contents)
+                                {
+                                    var ammo = GetLoadedAmmoInfo(inside);
+                                    <tr>
+                                        <td style="width: 2rem;">@GetItemIcon(inside)</td>
+                                        <td>
+                                            @GetItemName(inside)
+                                            @if (inside.StackSize > 1)
+                                            {
+                                                <span class="text-muted ms-1">x@(inside.StackSize)</span>
+                                            }
+                                            @if (ammo.HasAmmo)
+                                            {
+                                                <span class="small ms-2 @ammo.StatusClass" title="@ammo.Tooltip">@ammo.Display</span>
+                                            }
+                                            @if (HoldsItems(inside))
+                                            {
+                                                <span class="text-muted small ms-1">(@ContentsOf(inside).Count inside)</span>
+                                            }
+                                            @if (loadedMagazineIds.Contains(inside.Id))
+                                            {
+                                                <span class="badge bg-secondary ms-1">loaded in a weapon</span>
+                                            }
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            @if (HoldsItems(inside))
+                                            {
+                                                <button class="btn btn-sm btn-outline-secondary py-0" @onclick="() => OpenContainer(inside)" title="Open">
+                                                    <i class="bi bi-box-arrow-in-down-right"></i>
+                                                </button>
+                                            }
+                                            @if (!loadedMagazineIds.Contains(inside.Id))
+                                            {
+                                                <button class="btn btn-sm btn-outline-primary py-0" @onclick="() => TakeOut(inside)"
+                                                        disabled="@isProcessing" title="Take it out into the inventory">
+                                                    <i class="bi bi-box-arrow-up"></i>
+                                                </button>
+                                            }
+                                            <button class="btn btn-sm btn-outline-danger py-0" @onclick="() => RemoveItem(inside)"
+                                                    disabled="@isProcessing" title="Remove">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        }
 
         <!-- Currency -->
         <div class="card mt-3" style="@(openMenuItemId != null ? "position: relative; z-index: 1;" : "")"
@@ -403,6 +509,9 @@
     // Dropdown menu state
     private Guid? openMenuItemId = null;
 
+    // The container whose contents are shown (null: none)
+    private CharacterItem? openContainer;
+
     // Add item flow state (for quantity prompt after template selection)
     private ItemTemplateInfo? pendingAddTemplate = null;
     private int pendingAddQuantity = 1;
@@ -461,6 +570,10 @@
                 .Where(id => id.HasValue)
                 .Select(id => id!.Value)
                 .ToHashSet();
+
+            // The open container as just loaded (closed if it's gone)
+            if (openContainer != null)
+                openContainer = items.FirstOrDefault(i => i.Id == openContainer.Id);
         }
         catch (Exception ex)
         {
@@ -470,6 +583,69 @@
         finally
         {
             isLoading = false;
+        }
+    }
+
+    // === Containers ===
+
+    private ItemTemplate? TemplateOf(int templateId) => templates?.GetValueOrDefault(templateId);
+
+    private bool HoldsItems(CharacterItem item) =>
+        TemplateOf(item.ItemTemplateId) is { } template && ContainerRules.HoldsItems(template);
+
+    private List<CharacterItem> ContentsOf(CharacterItem container) =>
+        items?.Where(i => i.ContainerItemId == container.Id).ToList() ?? [];
+
+    private CharacterItem? ParentOf(CharacterItem item) =>
+        item.ContainerItemId is { } parent ? items?.FirstOrDefault(i => i.Id == parent) : null;
+
+    /// <summary>"Backpack › Pouch": the container with the ones it's inside.</summary>
+    private string ContainerPath(CharacterItem container) =>
+        string.Join(" › ", ContainerRules.ContainersAbove(container, items ?? []).Append(container).Select(GetItemName));
+
+    private void OpenContainer(CharacterItem container) => openContainer = container;
+
+    private void OpenContainerAndCloseMenu(CharacterItem container)
+    {
+        CloseMenu();
+        OpenContainer(container);
+    }
+
+    private void CloseContainer() => openContainer = null;
+
+    /// <summary>Takes the item out of its container into the inventory (a bag comes out with what it holds).</summary>
+    private async Task TakeOut(CharacterItem item)
+    {
+        isProcessing = true;
+        ClearFeedback();
+        try
+        {
+            var result = await RunWithCharacterAsync(c => itemManagementService.MoveToContainerAsync(c, item.Id, null));
+            if (result.Success)
+            {
+                await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                {
+                    CharacterId = CharacterId,
+                    UpdateType = CharacterUpdateType.InventoryChanged,
+                    CampaignId = TableId.ToString(),
+                    SourceId = "GM",
+                    Description = $"Took {GetItemName(item)} out"
+                });
+                ShowFeedback($"Took {GetItemName(item)} out", "alert-success", "bi-check-circle");
+                await LoadItemsAsync();
+            }
+            else
+            {
+                ShowFeedback(result.ErrorMessage!, "alert-danger", "bi-exclamation-circle");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
+        finally
+        {
+            isProcessing = false;
         }
     }
 
@@ -712,6 +888,18 @@
         var template = templates?.GetValueOrDefault(item.ItemTemplateId);
         var needsConfirmation = item.IsEquipped || (template?.Rarity >= ItemRarity.Rare);
 
+        // A bag goes with everything in it (deleting it alone would spill its contents into the inventory)
+        var inside = HoldsItems(item) ? ContainerRules.AllContents(item, items ?? []) : [];
+        if (inside.Count > 0)
+        {
+            var confirmedAll = await DialogService.Confirm(
+                $"Remove {GetItemName(item)} and the {inside.Count} item(s) inside it? To keep them, take them out first.",
+                "Remove a Container",
+                new ConfirmOptions { OkButtonText = "Remove All", CancelButtonText = "Cancel" });
+            if (confirmedAll != true) return;
+            needsConfirmation = false;
+        }
+
         if (needsConfirmation)
         {
             var confirmed = await DialogService.Confirm(
@@ -735,8 +923,27 @@
                 ShowFeedback($"Cannot remove: {blockReason}", "alert-warning", "bi-exclamation-triangle");
                 return;
             }
+            // Nothing is removed unless everything inside can be (a curse on something in the bag)
+            foreach (var content in inside)
+            {
+                if (itemManagementService.GetDropBlockReason(character, content.Id) is { } contentBlock)
+                {
+                    ShowFeedback($"Cannot remove {GetItemName(content)} inside it: {contentBlock}", "alert-warning", "bi-exclamation-triangle");
+                    return;
+                }
+            }
 
-            var result = await RunWithCharacterAsync(c => itemManagementService.RemoveItemFromInventoryAsync(c, item.Id));
+            // What's inside first, deepest first, then the item; stops at the first refusal (a curse)
+            var result = await RunWithCharacterAsync(async c =>
+            {
+                foreach (var content in inside)
+                {
+                    var removed = await itemManagementService.RemoveItemFromInventoryAsync(c, content.Id);
+                    if (!removed.Success)
+                        return GameMechanics.Items.ItemOperationResult.Failed($"{GetItemName(content)}: {removed.ErrorMessage}");
+                }
+                return await itemManagementService.RemoveItemFromInventoryAsync(c, item.Id);
+            });
 
             if (result.Success)
             {
@@ -746,15 +953,18 @@
                     UpdateType = CharacterUpdateType.InventoryChanged,
                     CampaignId = TableId.ToString(),
                     SourceId = "GM",
-                    Description = $"Removed {GetItemName(item)}"
+                    Description = inside.Count > 0 ? $"Removed {GetItemName(item)} and what was in it" : $"Removed {GetItemName(item)}"
                 });
 
-                ShowFeedback($"Removed {GetItemName(item)}", "alert-success", "bi-check-circle");
+                ShowFeedback(inside.Count > 0 ? $"Removed {GetItemName(item)} and the {inside.Count} item(s) in it" : $"Removed {GetItemName(item)}",
+                    "alert-success", "bi-check-circle");
                 await LoadItemsAsync();
             }
             else
             {
                 ShowFeedback(result.ErrorMessage!, "alert-danger", "bi-exclamation-circle");
+                if (inside.Count > 0)
+                    await LoadItemsAsync(); // some of the contents may be gone already
             }
         }
         catch (Exception ex)
