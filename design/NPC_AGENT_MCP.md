@@ -121,7 +121,10 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
     attacker never confirms within `ExchangeTimeout`, the defense stays locked in (the attack can
     still resolve; the GM applies its hit) and the agent is told so (`Withdrawn`).
   - The payments, refunds and the result are the exchange's, as for pages
-    (TARGETED_EXCHANGE.md): the agent asks `TargetedExchange` to lock in, cancel and apply.
+    (TARGETED_EXCHANGE.md): the agent asks `TargetedExchange` to lock in and cancel. The result
+    lands when the exchange resolves (the exchange applies and logs it); the agent only makes sure.
+    An exchange still open when the round ends resolves (an attack locked in, against a passive
+    defense if needed) or is called off and refunded.
   - **buy_back_time** / **act_in_next_phase**: the declaration is made through `RoundPhaseService`,
     hidden until the GM closes the call like everyone's.
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an

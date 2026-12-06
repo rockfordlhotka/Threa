@@ -141,15 +141,36 @@ public partial class GmTable
         await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, data);
     }
 
+    /// <summary>
+    /// The GM locks in (or unlocks) the player's attack for them (Rocky 2026-12-06): the exchange
+    /// charges the player's character as stored, as for the player's own lock-in, and refunds it
+    /// on an unlock or a cancel.
+    /// </summary>
     private async Task ToggleNpcAttackerConfirm(bool confirmed)
     {
-        if (currentNpcTargetingInteraction == null) return;
-        // The attacker is a player character — their costs are deducted on their own Play.razor client.
-        // The GM only confirms on the attacker's behalf if needed; no local character to charge here.
-        if (confirmed)
-            await TargetingManager.ConfirmAttackerAsync(currentNpcTargetingInteraction.InteractionId);
-        else
-            await TargetingManager.UpdateAttackerDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.AttackerData, false);
+        var interaction = currentNpcTargetingInteraction;
+        if (interaction == null || npcTargetingBusy) return;
+        var id = interaction.InteractionId;
+        await OneAtATimeAsync(async () =>
+        {
+            try
+            {
+                string? message = confirmed
+                    ? (await Exchange.LockInAttackAsync(id)) is { Confirmed: false } refused ? refused.Message : null
+                    : (await Exchange.UnlockAsync(id, ExchangeSide.Attacker)).Message;
+                if (message != null)
+                {
+                    errorMessage = message;
+                    owedRefundInteraction = message == ExchangePayments.RefundOwedMessage ? id : null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Locking in the attack of character {CharacterId} failed at table {TableId}", interaction.AttackerId, TableId);
+                errorMessage = UserErrors.Describe(ex);
+            }
+            RefreshNpcInteraction(id);
+        });
     }
 
     private Task ToggleNpcDefenderConfirm(bool confirmed)
@@ -318,16 +339,13 @@ public partial class GmTable
         if (interaction == null) return;
         var id = interaction.InteractionId;
 
-        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too. The
-        // exchange applies it once, to the NPC as stored now, in one unit of work, before the
-        // attacker is told it was accepted
-        HitOutcome outcome;
+        // Rocky 2026-12-06: the hit landed on the NPC when the exchange resolved (applied as stored,
+        // and logged). Accepting acknowledges it: make sure it's applied (a failure can be tried
+        // again), then tell the attacker
         try
         {
             var accepted = await Exchange.ApplyHitAsync(id);
-            if (accepted.Status == ResultStatus.AlreadyApplied)
-                return; // A second click
-            if (accepted.Outcome is null)
+            if (accepted.Status == ResultStatus.Unavailable)
             {
                 // Not known any more (an app restart): nothing applied
                 errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {AcceptedHit.UnavailableMessage}";
@@ -335,7 +353,6 @@ public partial class GmTable
                 return;
             }
             await ReloadTargetedNpcAsync(interaction.DefenderId);
-            outcome = accepted.Outcome;
         }
         catch (Exception ex)
         {
@@ -359,25 +376,7 @@ public partial class GmTable
             errorMessage = $"The hit on {interaction.DefenderName} was applied, but the attacker wasn't told: {UserErrors.Describe(ex)}";
         }
 
-        // A miss can still have broken (or tested) concentration
-        if (outcome.ConcentrationNote != null)
-            AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
-        if (outcome.Applied)
-        {
-            AddLogEntry(
-                $"{interaction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
-                $" from {interaction.AttackerName}",
-                ActivityCategory.Combat);
-            if (outcome.DurabilityChanges.Count > 0)
-                AddLogEntry($"{interaction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
-            if (outcome.EffectsApplied.Count > 0)
-                AddLogEntry($"On-hit effects applied to {interaction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
-            if (outcome.Warning != null)
-                AddLogEntry($"Warning: {outcome.Warning}", ActivityCategory.Combat);
-
-            await RefreshCharacterListAsync();
-        }
+        await RefreshCharacterListAsync();
         StateHasChanged();
     }
 }

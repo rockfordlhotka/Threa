@@ -92,6 +92,7 @@ public class TableTimeService
     private readonly IActivityLogService _activityLog;
     private readonly IGameTimeFormatService _timeFormat;
     private readonly RoundPhaseTracker _roundPhases;
+    private readonly Combat.TargetedExchange _exchanges;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -99,8 +100,10 @@ public class TableTimeService
         ITimeEventPublisher publisher,
         IActivityLogService activityLog,
         IGameTimeFormatService timeFormat,
-        RoundPhaseTracker roundPhases)
+        RoundPhaseTracker roundPhases,
+        Combat.TargetedExchange exchanges)
     {
+        _exchanges = exchanges;
         _tablePortal = tablePortal;
         _timeAdvancement = timeAdvancement;
         _publisher = publisher;
@@ -214,6 +217,7 @@ public class TableTimeService
                 : $"Advanced {count} rounds to round {table.CurrentRound}", source, ActivityCategory.Time)
         };
 
+        log.AddRange(await EndOpenExchangesAsync(tableId, source));
         var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
         log.AddRange(LogErrors(tableId, advancement, source));
 
@@ -328,6 +332,9 @@ public class TableTimeService
         if (skip is not { } s)
             return null;
 
+        // At least a round passes: the open exchanges end first
+        await EndOpenExchangesAsync(tableId, source);
+
         if (s.Unit == TimeEventType.EndOfRound)
         {
             var rounds = await _timeAdvancement.AdvanceRoundsAsync(tableId, s.Count, tableTimeBefore);
@@ -338,6 +345,21 @@ public class TableTimeService
         var result = await _timeAdvancement.ProcessTimeSkipAsync(tableId, s.Unit, s.Count, tableTimeBefore);
         await PublishTimeSkipAsync(tableId, s, source);
         return result;
+    }
+
+    /// <summary>
+    /// Rocky 2026-12-06: the table's exchanges still open when a round ends are settled before the
+    /// characters' round processing (design/TARGETED_EXCHANGE.md "End of round"): a locked-in
+    /// attack resolves (against a passive defense if the defender hadn't locked one in) and its hit
+    /// lands this round; one not locked in is called off and refunded. Refunds land before
+    /// <see cref="ActionPoints.EndOfRound"/>, so the round's recovery counts them as unspent.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> EndOpenExchangesAsync(Guid tableId, string source)
+    {
+        var lines = await _exchanges.EndOfRoundAsync(tableId);
+        foreach (var line in lines)
+            Log(tableId, line, source, ActivityCategory.Combat);
+        return lines;
     }
 
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)

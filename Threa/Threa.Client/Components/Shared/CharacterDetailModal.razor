@@ -705,8 +705,9 @@
         if (currentTargetingInteraction == null) return;
         var interaction = currentTargetingInteraction;
 
-        // Damage (pending pools) and on-hit effects, applied once to the character as stored, if
-        // we're the defender; then the attacker is told
+        // Rocky 2026-12-06: the hit landed when the exchange resolved (applied to the character as
+        // stored, and logged). Accepting acknowledges it: make sure it's applied, reload, and tell
+        // the attacker
         AcceptedHit? hit = null;
         if (!isTargetingAttacker && character != null &&
             !await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
@@ -719,27 +720,6 @@
 
         if (hit?.Status == ResultStatus.Unavailable)
             saveError = AcceptedHit.UnavailableMessage;
-        if (character != null && hit?.Outcome is { } outcome)
-        {
-            // A miss can still have broken (or tested) concentration
-            if (outcome.ConcentrationNote != null)
-                activityLog.Add(new Play.ActivityLogEntry(DateTime.UtcNow, outcome.ConcentrationNote, character.Name, ActivityCategory.Combat));
-            if (outcome.Applied)
-            {
-                var message = $"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                    (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
-                    $" from {interaction.AttackerName}";
-                if (outcome.DurabilityChanges.Count > 0)
-                    message += $"; armor damaged: {string.Join(", ", outcome.DurabilityChanges)}";
-                if (outcome.EffectsApplied.Count > 0)
-                    message += $"; on-hit effects: {string.Join(", ", outcome.EffectsApplied)}";
-                if (outcome.Warning != null)
-                    message += $" (warning: {outcome.Warning})";
-                activityLog.Add(new Play.ActivityLogEntry(DateTime.UtcNow, message, character.Name, ActivityCategory.Combat));
-                if (activityLog.Count > 100) activityLog.RemoveAt(0);
-            }
-        }
-
         StateHasChanged();
     }
 

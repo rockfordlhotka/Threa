@@ -44,6 +44,11 @@ public interface ITargetingInteractionManager
     TargetingInteraction? GetActiveInteractionForAttacker(int attackerId);
 
     /// <summary>
+    /// The table's exchanges that haven't resolved or been called off (active and queued).
+    /// </summary>
+    IReadOnlyList<TargetingInteraction> GetOpenInteractionsForTable(Guid tableId);
+
+    /// <summary>
     /// Gets all pending interactions for a defender (including queued).
     /// </summary>
     IReadOnlyList<TargetingInteraction> GetPendingInteractionsForDefender(int defenderId);

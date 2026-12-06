@@ -192,8 +192,11 @@ public partial class Play
                 // Always refresh table characters to catch NPC visibility changes
                 await LoadTableCharactersAsync();
 
-                // Check if we're in targeting and our target is no longer valid
-                if (currentTargetingInteraction != null && showTargetingModal)
+                // Check if we're attacking and our target is no longer valid. An attack already
+                // locked in isn't called off (Rocky 2026-12-06: the GM hiding the defender is no
+                // way out of it); it resolves, at the latest when the round ends
+                if (currentTargetingInteraction != null && showTargetingModal && isTargetingAttacker
+                    && GameMechanics.Combat.ExchangePayments.MayCallOffForMissingTarget(currentTargetingInteraction))
                 {
                     var targetId = currentTargetingInteraction.DefenderId;
                     var target = tableCharacters.FirstOrDefault(c => c.CharacterId == targetId);
@@ -204,8 +207,8 @@ public partial class Play
 
                     if (targetInvalid)
                     {
-                        // Cancel the targeting interaction
-                        await TargetingManager.CancelAsync(
+                        // Call it off (the exchange gives back anything paid)
+                        await Exchange.CancelAsync(
                             currentTargetingInteraction.InteractionId,
                             "Target is no longer available");
 

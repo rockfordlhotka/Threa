@@ -324,15 +324,9 @@ public class NpcAgentActions
             done = resolved;
         }
 
-        // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
-        var aftermath = (await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId)).Outcome;
-        if (aftermath?.ConcentrationNote is { } concentration)
-            _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
-        if (aftermath?.TreatmentNote is { } treatment)
-            _activityLog.Publish(tableId, treatment, TableTimeService.GmSource, ActivityCategory.Health);
-        if (aftermath is { EffectsApplied.Count: > 0 })
-            _activityLog.Publish(tableId, $"{npc.Name} gains {string.Join(", ", aftermath.EffectsApplied)} from the hit.",
-                TableTimeService.GmSource, ActivityCategory.Effect);
+        // The attacker's side of the result (ammo used, a poor Physicality check's AV penalty): the
+        // exchange applied it at resolution, and logged it; this makes sure
+        await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId);
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
@@ -493,18 +487,10 @@ public class NpcAgentActions
                 "If the attack resolves, the GM applies its result on the GM table.", proposal.Id);
         }
 
-        // The NPC's side of the result, as the GM page applies it
+        // The NPC's side of the result: the exchange applied the hit at resolution, and logged it
+        // (Rocky 2026-12-06); this makes sure, and tells the attacker it was accepted
+        await _exchange.ApplyHitAsync(interactionId);
         await _targeting.AcceptDamageAsync(interactionId);
-        var outcome = (await _exchange.ApplyHitAsync(interactionId)).Outcome ?? new HitOutcome();
-        if (outcome.ConcentrationNote != null)
-            _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
-        if (outcome.Applied)
-        {
-            _activityLog.Publish(tableId,
-                $"{done.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                (outcome.Wounds > 0 ? $" and {done.Resolution.DescribeWounds()}" : "") +
-                $" from {done.AttackerName}", TableTimeService.GmSource, ActivityCategory.Combat);
-        }
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
