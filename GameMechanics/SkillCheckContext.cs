@@ -43,4 +43,21 @@ public record SkillCheckContext(
             : new SkillCheckContext(chip.SkillName, chip.PrimaryAttribute,
                 SkillLookup.GetChipSkillAbilityScore(character, chip), IsChipSkill: true);
     }
+
+    /// <summary>
+    /// The skill named <paramref name="name"/> for a check anyone can make: the character's own or a
+    /// chip-granted one (<see cref="Find"/>), else the skill at level 0, AS = attribute - 5
+    /// (<see cref="SkillLookup.Resolve"/>: the attribute from its definition, or
+    /// <paramref name="primaryAttribute"/> when the character was loaded without one). The level-0
+    /// skill has no id and no concentration.
+    /// </summary>
+    public static SkillCheckContext ForAnyone(CharacterEdit character, string name, string primaryAttribute)
+    {
+        if (Find(character, name) is { } known)
+            return known;
+        if (SkillLookup.Resolve(character, name) is { } untrained)
+            return new SkillCheckContext(untrained.Name, untrained.PrimaryAttribute, untrained.AbilityScore);
+        return new SkillCheckContext(name, primaryAttribute,
+            SkillLookup.GetUntrainedAbilityScore(character, name, primaryAttribute));
+    }
 }

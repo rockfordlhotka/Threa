@@ -49,10 +49,9 @@
 
     private string searchFilter = "";
 
-    private static readonly HashSet<string> StandardSkillNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Awareness", "Bearing", "Dodge", "Drive", "Focus", "Influence", "Physicality", "Reasoning"
-    };
+    // The standard skills have their own tiles on the Actions tab
+    private static readonly HashSet<string> StandardSkillNames =
+        new(GameMechanics.StandardSkills.All.Select(s => s.Name), StringComparer.OrdinalIgnoreCase);
 
     private IEnumerable<GameMechanics.SkillCheckContext> GetSkills()
     {
@@ -63,12 +62,8 @@
         if (!string.IsNullOrWhiteSpace(searchFilter))
             native = native.Where(s => s.Name.Contains(searchFilter, StringComparison.OrdinalIgnoreCase));
 
-        var nativeContexts = native.Select(s =>
-            new GameMechanics.SkillCheckContext(s.Name, s.PrimaryAttribute, s.AbilityScore,
-                SkillId: s.Id,
-                PreUseConcentrationRounds: s.PreUseConcentrationRounds,
-                PostUseConcentrationRounds: s.PostUseConcentrationRounds,
-                PostUseInterruptionPenaltyRounds: s.PostUseInterruptionPenaltyRounds));
+        // With its id and concentration (a medical skill's post-use rounds are its treatment time)
+        var nativeContexts = native.Select(GameMechanics.SkillCheckContext.For);
 
         // Chip-only skills (granted by chip, not already a native skill)
         var chipOnly = (Character == null

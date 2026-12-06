@@ -7,9 +7,6 @@ using Threa.Dal.Dto;
 
 namespace Threa.Client.Components.Shared.Combat;
 
-/// <summary>A standard skill as the combat content's skill tiles show it.</summary>
-public record StandardSkillEntry(string Name, string PrimaryAttribute, int AbilityScore);
-
 /// <summary>
 /// What the combat content shows about a character: pools, armor, skill tiles, stance and whether an
 /// action, a defense or a rest is possible now. Read-only; the rules are <see cref="ActionPoints"/>,
@@ -64,48 +61,6 @@ public static class CombatView
             "sprint" or "run" => "Movement",
             _ => "Other"
         };
-    }
-
-    // The 8 fixed standard skills with their primary attributes.
-    // Filtered by name so the list is always correct regardless of how Category is stored.
-    private static readonly (string Name, string Attribute)[] StandardSkillDefinitions =
-    {
-        ("Awareness",   "ITT"),
-        ("Bearing",     "PHY"),
-        ("Dodge",       "DEX"),
-        ("Drive",       "END"),
-        ("Focus",       "WIL"),
-        ("Influence",   "PHY"),
-        ("Physicality", "STR"),
-        ("Reasoning",   "INT"),
-    };
-
-    public static List<StandardSkillEntry> StandardSkills(CharacterEdit? character)
-    {
-        var result = new List<StandardSkillEntry>();
-
-        foreach (var (name, attribute) in StandardSkillDefinitions)
-        {
-            var found = character?.Skills?.FirstOrDefault(s =>
-                s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-
-            if (found != null)
-            {
-                result.Add(new StandardSkillEntry(found.Name, found.PrimaryAttribute, found.AbilityScore));
-            }
-            else if (character != null)
-            {
-                // Skill not yet on this character — compute AS from attribute (untrained level = attribute value)
-                int attrBase = SkillEdit.GetAttributeBase(character, attribute);
-                result.Add(new StandardSkillEntry(name, attribute, attrBase));
-            }
-            else
-            {
-                result.Add(new StandardSkillEntry(name, attribute, 0));
-            }
-        }
-
-        return result;
     }
 
     /// <summary>Skills a loaded chip grants that the character hasn't learned.</summary>

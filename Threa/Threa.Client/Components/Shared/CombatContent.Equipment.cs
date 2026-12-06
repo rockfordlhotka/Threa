@@ -13,15 +13,33 @@ namespace Threa.Client.Components.Shared;
 /// </summary>
 public partial class CombatContent
 {
+    // The character instance the equipment was loaded for. The owner passes a new instance after
+    // every save or reload (an equipment change in the inventory, or by the GM, among them).
+    private CharacterEdit? equipmentLoadedFor;
+
+    /// <summary>
+    /// Loads the equipment when the character is a new instance and the tiles are showing (an open
+    /// screen keeps what it opened with; the tiles catch up when it closes).
+    /// </summary>
+    private async Task EnsureEquipmentCurrentAsync()
+    {
+        if (Character == null || ReferenceEquals(Character, equipmentLoadedFor) || combatMode != CombatMode.Default)
+            return;
+        await LoadEquipmentAndSkills();
+    }
+
     private async Task LoadEquipmentAndSkills()
     {
         if (Character == null) return;
+        equipmentLoadedFor = Character;
 
-        // Weapons the character can attack with (shared with NPC agents)
+        // Weapons the character can attack with (shared with NPC agents); the melee weapon chosen
+        // stays chosen
+        var chosenMelee = selectedMeleeWeapon?.Name;
         attackOptions = await LoadAttackOptionsAsync();
 
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = attackOptions.DefaultMeleeWeapon;
+        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
         hasRangedWeaponEquipped = rangedWeapons.Any();
 
@@ -219,11 +237,7 @@ public partial class CombatContent
     // After a reload or unload: the equipment and ammo counts as stored now, back to the tiles
     private async Task RefreshAmmoAsync()
     {
-        // Keep the melee weapon the player picked (loading the equipment picks the default)
-        var melee = selectedMeleeWeapon?.Name;
         await LoadEquipmentAndSkills();
-        if (melee != null && meleeWeaponOptions.FirstOrDefault(w => w.Name == melee) is { } kept)
-            selectedMeleeWeapon = kept;
         await LoadAvailableAmmoSources();
         combatMode = CombatMode.Default;
         await InvokeAsync(StateHasChanged);

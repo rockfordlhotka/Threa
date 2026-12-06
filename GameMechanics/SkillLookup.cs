@@ -13,7 +13,8 @@ namespace GameMechanics;
 /// <param name="Name">Skill name.</param>
 /// <param name="AbilityScore">AS for the action.</param>
 /// <param name="IsTrained">Whether the character has the skill.</param>
-public sealed record ResolvedSkill(string Id, string Name, int AbilityScore, bool IsTrained);
+/// <param name="PrimaryAttribute">The attribute (or attributes, "DEX/ITT") the AS is from.</param>
+public sealed record ResolvedSkill(string Id, string Name, int AbilityScore, bool IsTrained, string PrimaryAttribute = "");
 
 /// <summary>
 /// Finds the skills an action calls for (a weapon's related skill, Dodge, Shield, Armor).
@@ -43,13 +44,14 @@ public static class SkillLookup
     {
         var skill = Find(character, idOrName);
         if (skill != null)
-            return new ResolvedSkill(skill.Id, skill.Name, skill.AbilityScore, IsTrained: true);
+            return new ResolvedSkill(skill.Id, skill.Name, skill.AbilityScore, IsTrained: true, skill.PrimaryAttribute);
 
         var definition = FindDefinition(definitions ?? character.SkillDefinitions, idOrName);
         if (definition == null || string.IsNullOrWhiteSpace(definition.PrimaryAttribute))
             return null;
         return new ResolvedSkill(definition.Id, definition.Name,
-            GetUntrainedAbilityScore(character, definition.Name, definition.PrimaryAttribute), IsTrained: false);
+            GetUntrainedAbilityScore(character, definition.Name, definition.PrimaryAttribute), IsTrained: false,
+            definition.PrimaryAttribute);
     }
 
     /// <summary>

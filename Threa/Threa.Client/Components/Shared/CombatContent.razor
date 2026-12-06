@@ -284,21 +284,10 @@
     // Targeting state
     private TargetingActionType pendingTargetingActionType;
 
-    protected override async Task OnInitializedAsync()
-    {
-        if (Character != null)
-        {
-            await LoadEquipmentAndSkills();
-        }
-    }
+    protected override Task OnParametersSetAsync() => EnsureEquipmentCurrentAsync();
 
-    protected override async Task OnParametersSetAsync()
-    {
-        if (Character != null && !filteredSkills.Any())
-        {
-            await LoadEquipmentAndSkills();
-        }
-    }
+    // Back on the tiles after the character changed while a screen was open (or after a save here)
+    protected override Task OnAfterRenderAsync(bool firstRender) => EnsureEquipmentCurrentAsync();
 
     /// <summary>
     /// Returns true when a non-default combat mode (attack, defend, etc.) is active.

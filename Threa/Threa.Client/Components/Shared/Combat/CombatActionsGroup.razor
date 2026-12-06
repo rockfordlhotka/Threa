@@ -21,7 +21,7 @@
             <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
                     @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.MeleeAttack)"
                     disabled="@(!CanAct || !HasTargets)"
-                    title="@(CanAct ? "Attack a target at your table" : "Attack requires 1 AP + 1 FAT")">
+                    title="@(!CanAct ? "Attack requires 1 AP + 1 FAT" : !HasTargets ? NoTargetsReason : "Attack a target at your table")">
                 <i class="bi bi-person-plus"></i>
                 <span>Target</span>
             </button>
@@ -35,7 +35,7 @@
             <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
                     @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.RangedAttack)"
                     disabled="@(!CanAct || !HasRangedWeapon || !HasTargets)"
-                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack on a target at your table")">
+                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : !HasTargets ? NoTargetsReason : "Ranged attack on a target at your table")">
                 <i class="bi bi-person-plus"></i>
                 <span>Ranged Target</span>
             </button>
@@ -71,6 +71,9 @@
 
     [Parameter]
     public bool HasRangedWeapon { get; set; }
+
+    // Why the Target and Ranged Target tiles are off when there is no one to target
+    private string NoTargetsReason => Table == null ? "Join a table to attack a target" : "No targets at your table";
 
     [Parameter]
     public EventCallback OnAttack { get; set; }
