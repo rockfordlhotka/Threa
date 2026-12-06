@@ -438,9 +438,8 @@
                 var destinations = PutInDestinations(selectedItem);
                 @if (destinations.Count > 0)
                 {
-                    <select class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
+                    <select @key="putInAttempt" class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
                             title="Put the selected item in a bag (bags inside bags too)"
-                            value=""
                             @onchange="PutSelectedItemIn">
                         <option value="">Put in...</option>
                         @foreach (var destination in destinations)
@@ -1347,10 +1346,14 @@
     private IReadOnlyList<CharacterItem> PutInDestinations(CharacterItem item) =>
         ContainerRules.Destinations(item, inventoryItems ?? [], GetTemplate);
 
+    // Changed after each "Put in..." attempt so the dropdown is rebuilt showing "Put in..." again
+    private int putInAttempt;
+
     private async Task PutSelectedItemIn(ChangeEventArgs e)
     {
         if (selectedItem != null && Guid.TryParse(e.Value?.ToString(), out var containerId))
             await MoveToContainer(selectedItem.Id, containerId);
+        putInAttempt++;
     }
 
     private string GetContainerFillClass(CharacterItem item)
@@ -1691,7 +1694,7 @@
             // Check if this is a container with contents
             if (IsContainerItem(selectedItem))
             {
-                var contents = GetContainerContents(selectedItem.Id);
+                var contents = ContainerRules.AllContents(selectedItem, inventoryItems ?? []).ToList();
                 if (contents.Any())
                 {
                     await ConfirmDropContainerWithContents(selectedItem, contents);
@@ -1752,19 +1755,25 @@
         {
             if (action == "drop")
             {
-                // Drop container with all contents
-                // First drop all contents
+                // Drop the container with everything in it: contents come deepest first, so a
+                // bag inside goes after what it holds (deleting a bag moves what's left in it out)
                 foreach (var item in contents)
                 {
-                    await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
+                    var removed = await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
+                    if (!removed.Success)
+                    {
+                        errorMessage = $"{GetItemName(item)}: {removed.ErrorMessage}";
+                        await LoadItemsAsync();
+                        return;
+                    }
                 }
                 // Then drop the container
                 await DropItem(container.Id);
             }
             else if (action == "empty")
             {
-                // Move all contents out of container
-                foreach (var item in contents)
+                // Move what's directly inside out (a bag comes out with what it holds)
+                foreach (var item in contents.Where(c => c.ContainerItemId == container.Id))
                 {
                     await itemService.MoveToContainerAsync(Character!, item.Id, null);
                 }

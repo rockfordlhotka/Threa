@@ -45,24 +45,49 @@ public static class ContainerRules
         IReadOnlyCollection<CharacterItem> allItems,
         Func<int, ItemTemplate?> templateOf)
     {
-        return WeightWithContents(item, allItems, templateOf, depth: 0);
+        return WeightWithContents(item, allItems, templateOf, []);
     }
 
     private static decimal WeightWithContents(
         CharacterItem item,
         IReadOnlyCollection<CharacterItem> allItems,
         Func<int, ItemTemplate?> templateOf,
-        int depth)
+        HashSet<Guid> visited)
     {
         var template = templateOf(item.ItemTemplateId);
         var own = (template?.Weight ?? 0) * item.StackSize;
-        if (template == null || !IsContainer(template) || depth > 20)
+        // visited guards against a loop in bad data (moves refuse loops), at any depth
+        if (template == null || !IsContainer(template) || !visited.Add(item.Id))
             return own;
 
         var contents = allItems
             .Where(i => i.ContainerItemId == item.Id)
-            .Sum(i => WeightWithContents(i, allItems, templateOf, depth + 1));
+            .Sum(i => WeightWithContents(i, allItems, templateOf, visited));
         return own + contents * template.ContainerWeightReduction;
+    }
+
+    /// <summary>
+    /// Everything inside the item, at any depth, deepest first (so removing them in this order
+    /// never leaves something inside a removed bag).
+    /// </summary>
+    public static IReadOnlyList<CharacterItem> AllContents(CharacterItem item, IReadOnlyCollection<CharacterItem> allItems)
+    {
+        var byParent = allItems
+            .Where(i => i.ContainerItemId.HasValue)
+            .ToLookup(i => i.ContainerItemId!.Value);
+        var result = new List<CharacterItem>();
+        var visited = new HashSet<Guid> { item.Id };
+        void Collect(Guid parent)
+        {
+            foreach (var child in byParent[parent])
+            {
+                if (!visited.Add(child.Id)) continue;
+                Collect(child.Id);
+                result.Add(child);
+            }
+        }
+        Collect(item.Id);
+        return result;
     }
 
     /// <summary>
@@ -101,13 +126,12 @@ public static class ContainerRules
     /// </summary>
     public static bool IsInside(CharacterItem container, Guid itemId, IReadOnlyCollection<CharacterItem> items)
     {
-        var byId = items.ToDictionary(i => i.Id);
         var current = container;
         for (int depth = 0; depth < 100; depth++)
         {
             if (current.Id == itemId)
                 return true;
-            if (current.ContainerItemId is not { } parent || !byId.TryGetValue(parent, out var next))
+            if (current.ContainerItemId is not { } parent || items.FirstOrDefault(i => i.Id == parent) is not { } next)
                 return false;
             current = next;
         }
@@ -123,10 +147,10 @@ public static class ContainerRules
         IReadOnlyCollection<CharacterItem> items,
         Func<int, ItemTemplate?> templateOf)
     {
+        var insideItem = AllContents(item, items).Select(i => i.Id).ToHashSet();
         return items
-            .Where(c => c.Id != item.ContainerItemId
-                && templateOf(c.ItemTemplateId) is { } template && HoldsItems(template)
-                && !IsInside(c, item.Id, items))
+            .Where(c => c.Id != item.Id && c.Id != item.ContainerItemId && !insideItem.Contains(c.Id)
+                && templateOf(c.ItemTemplateId) is { } template && HoldsItems(template))
             .ToList();
     }
 
@@ -135,10 +159,9 @@ public static class ContainerRules
     /// </summary>
     public static IReadOnlyList<CharacterItem> ContainersAbove(CharacterItem item, IReadOnlyCollection<CharacterItem> items)
     {
-        var byId = items.ToDictionary(i => i.Id);
         var chain = new List<CharacterItem>();
         var current = item;
-        while (current.ContainerItemId is { } parent && byId.TryGetValue(parent, out var next) && chain.Count < 100)
+        while (current.ContainerItemId is { } parent && items.FirstOrDefault(i => i.Id == parent) is { } next && chain.Count < 100)
         {
             if (chain.Contains(next)) break;
             chain.Insert(0, next);

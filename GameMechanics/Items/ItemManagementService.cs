@@ -458,7 +458,6 @@ public class ItemManagementService
         if (await IsInsideAsync(containerItem, itemId))
           return ItemOperationResult.Failed("An item can't go inside itself or something it holds.");
 
-
         // AmmoContainers (magazines, quivers, etc.) cannot receive items via drag-and-drop.
         // They must be loaded using the Reload button which properly tracks rounds and time.
         if (containerTemplate.ItemType == ItemType.AmmoContainer)

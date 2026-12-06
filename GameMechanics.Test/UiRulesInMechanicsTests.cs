@@ -462,6 +462,44 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
+    public void AllContents_BagsInsideBags_EverythingDeepestFirst()
+    {
+        var backpack = Item(1);
+        var pouch = Item(1, backpack.Id);
+        var coin = Item(2, pouch.Id);
+        var rope = Item(2, backpack.Id);
+        var outside = Item(2);
+        var items = new List<CharacterItem> { backpack, pouch, coin, rope, outside };
+
+        var contents = ContainerRules.AllContents(backpack, items);
+
+        CollectionAssert.AreEquivalent(new[] { pouch, coin, rope }, contents.ToList());
+        Assert.IsTrue(contents.ToList().IndexOf(coin) < contents.ToList().IndexOf(pouch), "What a bag holds comes before the bag");
+    }
+
+    [TestMethod]
+    public void WeightWithContents_TwentyFiveBagsDeep_CountsTheInnermost()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 0m, container: true),
+            [2] = Template(2, weight: 7m),
+        };
+        var outer = Item(1);
+        var items = new List<CharacterItem> { outer };
+        var parent = outer;
+        for (int i = 0; i < 24; i++)
+        {
+            var bag = Item(1, parent.Id);
+            items.Add(bag);
+            parent = bag;
+        }
+        items.Add(Item(2, parent.Id));
+
+        Assert.AreEqual(7m, ContainerRules.WeightWithContents(outer, items, Lookup(templates)));
+    }
+
+    [TestMethod]
     public void Destinations_SkipsItselfWhatItHoldsAndAmmoContainers()
     {
         var templates = new Dictionary<int, ItemTemplate>
