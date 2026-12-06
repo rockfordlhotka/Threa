@@ -45,7 +45,7 @@
 @inject GameMechanics.Agents.TableAgentKeyService AgentKeys
 @inject IGameTimeFormatService TimeFormat
 @inject ITargetingInteractionManager TargetingManager
-@inject GameMechanics.Combat.TargetedDefenseService DefenseService
+@inject GameMechanics.Combat.TargetedExchange Exchange
 @inject ILogger<GmTable> Logger
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
@@ -209,6 +209,7 @@ else
                 <TargetingModal @key="npcTargetingModalVersion"
                                 Interaction="@currentNpcTargetingInteraction"
                                 IsAttacker="false"
+                                IsBusy="@IsNpcTargetingBusy"
                                 maxAPBoost="@GetNpcMaxAPBoost()"
                                 maxFATBoost="@GetNpcMaxFATBoost()"
                                 DefenderOptions="@GetNpcDefenseOptions()"

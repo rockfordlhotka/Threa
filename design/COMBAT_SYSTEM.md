@@ -153,7 +153,7 @@ that isn't an action.
 for: an attack locked in, a dodge or shield block, a skill check rolled, a reload started, and so
 on. Opening an action and cancelling it doesn't end parry mode, and an action paid for and then
 called off (an attack cancelled before it resolves) is refunded and puts the character back in
-parry mode. Changing stance or resting also ends it.
+parry mode (TARGETED_EXCHANGE.md "Refunds"). Changing stance or resting also ends it.
 
 **Parry vs Dodge Trade-off**:
 | Aspect | Dodge | Parry (action) | Parry mode |
@@ -843,6 +843,10 @@ See [ACTION_POINTS.md](ACTION_POINTS.md) for low FAT/VIT effects on action capab
 11. Apply damage
 12. Deduct AP/FAT costs
 13. When everyone in the phase has acted, go to the next phase; end the round when nobody acts any further
+
+In a targeted exchange (an attack between two characters at a table) each side's cost is paid when
+it locks in and given back if it is unlocked or the exchange is called off before it resolves: see
+[TARGETED_EXCHANGE.md](TARGETED_EXCHANGE.md) for when costs are charged and refunded, and who does it.
 
 ### Required Tracking
 

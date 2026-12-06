@@ -113,11 +113,15 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   happen ends `Failed`). Then it runs the action as the GM page would:
   - **attack**: the NPC pays, confirms, the target defends (a player on the Play page, the GM,
     or an agent's `defend` for an NPC), and the result comes back. The attacker's aftermath (ammo,
-    a poor Physicality check's AV penalty) is applied. Cancelling before the exchange resolves
-    calls it off and refunds the cost.
+    a poor Physicality check's AV penalty) is applied. Cancelling before the exchange resolves,
+    or nobody answering within `ExchangeTimeout`, calls it off and refunds the cost.
   - **defend**: the NPC pays for an active defense, locks it in, and when the attacker has
     confirmed, the exchange resolves and the hit is applied to the NPC (as the GM's "accept
-    damage" does). An approved defense goes ahead even if the agent stops waiting.
+    damage" does). An approved defense goes ahead even if the agent stops waiting; if the
+    attacker never confirms within `ExchangeTimeout`, the defense stays locked in (the attack can
+    still resolve; the GM applies its hit) and the agent is told so (`Withdrawn`).
+  - The payments, refunds and the result are the exchange's, as for pages
+    (TARGETED_EXCHANGE.md): the agent asks `TargetedExchange` to lock in, cancel and apply.
   - **buy_back_time** / **act_in_next_phase**: the declaration is made through `RoundPhaseService`,
     hidden until the GM closes the call like everyone's.
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an

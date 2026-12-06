@@ -185,6 +185,8 @@ public partial class Play
                 {
                     // After any save in flight, so its result can't replace the fresh copy
                     await ReloadCharacterAfterSavesAsync();
+                    // A refund that was owed is stored now
+                    ClearOwedRefundMessage(e);
                 }
 
                 // Always refresh table characters to catch NPC visibility changes

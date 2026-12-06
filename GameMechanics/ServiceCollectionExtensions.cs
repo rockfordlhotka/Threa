@@ -47,14 +47,16 @@ public static class ServiceCollectionExtensions
 
         // Targeted combat state changes (costs, hits, attacker aftermath)
         services.AddScoped<Combat.CombatService>();
-        // ...and the defender's side done on the stored defender, for a host that doesn't own it (the GM table's NPCs)
-        services.AddScoped<Combat.TargetedDefenseService>();
 
         // Targeting interactions between attacker and defender (needs an ITimeEventPublisher,
         // e.g. from AddInMemoryMessaging)
         services.AddSingleton<Messaging.TargetingInteractionManager>();
         services.AddSingleton<Messaging.ITargetingInteractionManager>(sp =>
             sp.GetRequiredService<Messaging.TargetingInteractionManager>());
+        // ...and what their sides pay: lock-ins, refunds and the result, on the stored characters
+        // (pages and agents reach it as the caller through the scoped TargetedExchange)
+        services.AddSingleton<Combat.ExchangePayments>();
+        services.AddScoped<Combat.TargetedExchange>();
 
         // Register item management service
         services.AddScoped<ItemManagementService>();

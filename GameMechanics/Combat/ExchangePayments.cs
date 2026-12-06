@@ -1,0 +1,893 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Threa.Dal;
+
+namespace GameMechanics.Combat;
+
+/// <summary>A side of a targeted exchange.</summary>
+public enum ExchangeSide
+{
+    Attacker,
+    Defender
+}
+
+/// <summary>How a lock-in ended (<see cref="ExchangePayments.LockInAttackAsync"/>, <see cref="ExchangePayments.LockInDefenseAsync"/>).</summary>
+public enum LockInStatus
+{
+    /// <summary>The side is locked in (paid, or free); also when it already was.</summary>
+    Confirmed,
+    /// <summary>The character can't make the action as stored now (the message says why): nothing was charged.</summary>
+    Refused,
+    /// <summary>The exchange resolved or was called off first: nothing stays charged.</summary>
+    Ended
+}
+
+/// <summary>
+/// A lock-in: whether the side is locked in, why not, and whether this lock-in charged it. (The
+/// character was loaded and saved in a scope of the exchange's own: reload it to show it.)
+/// </summary>
+public sealed record LockInResult(LockInStatus Status, string? Message, bool Paid)
+{
+    public bool Confirmed => Status == LockInStatus.Confirmed;
+}
+
+/// <summary>
+/// An unlock or a cancel: whether it happened (false: the exchange resolved first, or had already
+/// ended), and a message for the user, or null (a refund that couldn't be saved yet and will be
+/// retried; a payment spent because the exchange resolved first).
+/// </summary>
+public sealed record ExchangeStepResult(bool Done, string? Message);
+
+/// <summary>Whether a resolved exchange's result was applied (<see cref="ExchangePayments.ApplyHitAsync"/>, <see cref="ExchangePayments.ApplyAttackerAftermathAsync"/>).</summary>
+public enum ResultStatus
+{
+    /// <summary>Applied now.</summary>
+    Applied,
+    /// <summary>It was applied before (a second click): nothing more happened.</summary>
+    AlreadyApplied,
+    /// <summary>The exchange isn't resolved, or is no longer known (an app restart): nothing was applied.</summary>
+    Unavailable
+}
+
+/// <summary>A hit applied to the defender: whether it was, and what it did (when it was). (Reload the defender to show it.)</summary>
+public sealed record AcceptedHit(ResultStatus Status, HitOutcome? Outcome)
+{
+    /// <summary>The message for <see cref="ResultStatus.Unavailable"/>.</summary>
+    public const string UnavailableMessage = "This exchange is no longer available, so its result wasn't applied.";
+}
+
+/// <summary>The attacker's side of a resolved exchange: whether it was applied, what happened, and the rounds used. (Reload the attacker to show it.)</summary>
+public sealed record AttackerAftermath(ResultStatus Status, AttackerOutcome? Outcome, int AmmoConsumed);
+
+/// <summary>
+/// The one owner of what the sides of targeted exchanges pay (design/TARGETED_EXCHANGE.md). A
+/// lock-in pays on the character as stored (load, <see cref="CombatService"/> pay, save, in one
+/// <see cref="IUnitOfWork"/>) and only then confirms the side with the
+/// <see cref="ITargetingInteractionManager"/>. What a side paid is refunded exactly once when it
+/// is unconfirmed (an edit), or the exchange is called off; a resolved exchange keeps it. A
+/// refund is made on the stored character as whoever paid (their principal), whatever page is or
+/// isn't open, and one that fails stays owed and is tried again on the exchange's next step and
+/// every <see cref="RetryInterval"/>. Each change is published as a
+/// <see cref="CharacterUpdateMessage"/>, so the page showing the character reloads it. Applying a
+/// resolved exchange to its characters (the hit, the attacker's aftermath) is done here too, once.
+/// </summary>
+/// <remarks>
+/// No business object leaves this class: each was loaded in a DI scope that is gone once the step
+/// is done (reading it would fail), so callers reload what they show.
+/// A singleton: the books are in memory, as the exchanges are. Every step on an exchange runs
+/// one at a time (its gate); the manager's changes (<see cref="ITargetingInteractionManager.InteractionChanged"/>)
+/// only move payments in the books and start the refunds. Each step on a character runs in its
+/// own DI scope as the principal given (the caller's, or the payer's for a refund), away from the
+/// caller's async flow (its HTTP request or unit of work). An app restart loses the exchanges and
+/// these books: what was paid for an exchange still open stays spent.
+/// </remarks>
+public sealed class ExchangePayments : IDisposable
+{
+    private sealed class Payment
+    {
+        public required int CharacterId { get; init; }
+        public required Guid TableId { get; init; }
+        public required Guid InteractionId { get; init; }
+        public required IPrincipal Payer { get; init; }
+        /// <summary>The attack as charged (cost fields and the parry mode it ended), for an attacker.</summary>
+        public TargetingAttackerData? Attack { get; init; }
+        /// <summary>The defense as charged, for a defender.</summary>
+        public TargetingDefenderData? Defense { get; init; }
+    }
+
+    private sealed class Books
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        /// <summary>The confirmed attack's payment (spent if the exchange resolves).</summary>
+        public Payment? Attack;
+        /// <summary>The confirmed defense's payment.</summary>
+        public Payment? Defense;
+        /// <summary>Payments to give back (an unconfirmed side's, a called-off exchange's).</summary>
+        public readonly List<Payment> Owed = [];
+        public bool Ended;
+        public bool HitApplied;
+        public bool AftermathApplied;
+        /// <summary>
+        /// The resolved exchange, kept until its hit and the attacker's aftermath are both applied
+        /// (or <see cref="ResultRetention"/> has passed): the manager forgets a resolved exchange
+        /// after a few minutes, and Accept Damage can come later.
+        /// </summary>
+        public TargetingInteraction? Resolved;
+        public DateTime EndedAt;
+    }
+
+    /// <summary>Marks this owner's character update messages.</summary>
+    public const string SourceId = "exchange-payments";
+
+    /// <summary>The message for a refund that couldn't be stored yet (it is retried).</summary>
+    public const string RefundOwedMessage = "A refund couldn't be saved yet; it will be tried again.";
+
+    /// <summary>The description of a refund's character update message.</summary>
+    public const string RefundedDescription = "Refunded an exchange's cost";
+
+    /// <summary>
+    /// A character update message saying this owner stored a refund (a page showing
+    /// <see cref="RefundOwedMessage"/> can take it down).
+    /// </summary>
+    public static bool IsRefund(CharacterUpdateMessage message) =>
+        message.SourceId == SourceId && message.Description == RefundedDescription;
+
+    private readonly ITargetingInteractionManager _targeting;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ITimeEventPublisher _publisher;
+    private readonly ILogger<ExchangePayments> _logger;
+    private readonly Dictionary<Guid, Books> _books = [];
+    private readonly object _lock = new();
+    private readonly CancellationTokenSource _stop = new();
+    private int _sweeping;
+
+    public ExchangePayments(
+        ITargetingInteractionManager targeting,
+        IServiceScopeFactory scopes,
+        ITimeEventPublisher publisher,
+        ILogger<ExchangePayments> logger)
+    {
+        _targeting = targeting;
+        _scopes = scopes;
+        _publisher = publisher;
+        _logger = logger;
+        _targeting.InteractionChanged += OnInteractionChanged;
+    }
+
+    /// <summary>How often refunds still owed are tried again, and finished exchanges forgotten.</summary>
+    public TimeSpan RetryInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a resolved exchange's result can still be applied after it resolved.</summary>
+    public TimeSpan ResultRetention { get; set; } = TimeSpan.FromHours(12);
+
+    #region Lock-in
+
+    /// <summary>
+    /// Locks in the attack: checks it against the attacker as stored (the rounds it needs loaded,
+    /// the AP and FAT), pays (<see cref="CombatService.PayAttackCost"/>, which ends parry mode) and
+    /// saves in one unit of work as <paramref name="caller"/>, then confirms
+    /// <paramref name="attack"/> (default: the exchange's attack now). Locking in a side already
+    /// locked in does nothing. A refusal charges nothing and leaves the side unconfirmed; an
+    /// exchange called off while the payment was saved gets it back.
+    /// </summary>
+    /// <exception cref="Exception">Loading or saving the attacker failed: nothing was charged.</exception>
+    public async Task<LockInResult> LockInAttackAsync(IPrincipal caller, Guid interactionId, TargetingAttackerData? attack = null)
+    {
+        var books = BooksFor(interactionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            await SettleLockedAsync(books);
+            var interaction = _targeting.GetInteraction(interactionId);
+            if (interaction is null || IsFinished(interaction))
+                return Ended(interaction);
+            if (interaction.AttackerConfirmed)
+                return new LockInResult(LockInStatus.Confirmed, null, false);
+
+            var data = attack ?? interaction.AttackerData;
+            // A ranged attack fires only with the rounds it needs loaded
+            if (!data.HasEnoughAmmo)
+                return new LockInResult(LockInStatus.Refused,
+                    $"Not enough ammo loaded for this attack ({data.RoundsNeeded} rounds needed, {data.CurrentLoadedAmmo} loaded).", false);
+
+            var refusal = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            {
+                var stored = await portal.FetchAsync(interaction.AttackerId);
+                if (!combat.CanPayAttackCost(stored, data))
+                    return "Not enough AP or FAT left for this attack.";
+                combat.PayAttackCost(stored, data);
+                _ = await stored.SaveAsync();
+                return (string?)null;
+            }));
+            if (refusal != null)
+                return new LockInResult(LockInStatus.Refused, refusal, false);
+
+            var payment = new Payment
+            {
+                CharacterId = interaction.AttackerId,
+                TableId = interaction.TableId,
+                InteractionId = interaction.InteractionId,
+                Payer = caller,
+                Attack = new TargetingAttackerData
+                {
+                    ActionCostType = data.ActionCostType,
+                    APBoost = data.APBoost,
+                    FATBoost = data.FATBoost,
+                    ParryModeSkillName = data.ParryModeSkillName
+                }
+            };
+            return await ConfirmPaidAsync(books, interaction, ExchangeSide.Attacker, payment,
+                () => _targeting.UpdateAttackerDataAsync(interactionId, data, isConfirmed: true));
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Locks in the defense: checks it against the defender as stored
+    /// (<see cref="CombatService.DefenseRefusal"/>), pays an active defense or a free parry's boost
+    /// (<see cref="CombatService.PayDefenseCost"/>) and saves in one unit of work as
+    /// <paramref name="caller"/>, attaches the defender's current armor, shield and skills
+    /// (<see cref="CombatService.AttachDefenderEquipmentAsync"/>), then confirms that defense
+    /// (<paramref name="defense"/>, default: the exchange's defense now). Locking in a side already
+    /// locked in does nothing. A refusal charges and attaches nothing and leaves it unconfirmed.
+    /// </summary>
+    /// <exception cref="Exception">Loading or saving the defender failed: nothing was charged.</exception>
+    public async Task<LockInResult> LockInDefenseAsync(IPrincipal caller, Guid interactionId, TargetingDefenderData? defense = null)
+    {
+        var books = BooksFor(interactionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            await SettleLockedAsync(books);
+            var interaction = _targeting.GetInteraction(interactionId);
+            if (interaction is null || IsFinished(interaction))
+                return Ended(interaction);
+            if (interaction.DefenderConfirmed)
+                return new LockInResult(LockInStatus.Confirmed, null, false);
+
+            var data = defense ?? interaction.DefenderData;
+            if (data is null)
+                return new LockInResult(LockInStatus.Refused, "Choose a defense first.", false);
+
+            var (refusal, paid) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            {
+                var stored = await portal.FetchAsync(interaction.DefenderId);
+                if (CombatService.DefenseRefusal(stored, data) is { } refused)
+                    return ((string?)refused, false);
+                bool charged = combat.PayDefenseCost(stored, data);
+                if (charged)
+                    stored = await stored.SaveAsync();
+                await combat.AttachDefenderEquipmentAsync(stored, data);
+                return ((string?)null, charged);
+            }));
+            if (refusal != null)
+                return new LockInResult(LockInStatus.Refused, refusal, false);
+
+            var payment = !paid ? null : new Payment
+            {
+                CharacterId = interaction.DefenderId,
+                TableId = interaction.TableId,
+                InteractionId = interaction.InteractionId,
+                Payer = caller,
+                Defense = new TargetingDefenderData
+                {
+                    DefenseType = data.DefenseType,
+                    IsInParryMode = data.IsInParryMode,
+                    DefenseCostType = data.DefenseCostType,
+                    APBoost = data.APBoost,
+                    FATBoost = data.FATBoost,
+                    ParryModeSkillName = data.ParryModeSkillName
+                }
+            };
+            return await ConfirmPaidAsync(books, interaction, ExchangeSide.Defender, payment,
+                () => _targeting.UpdateDefenderDataAsync(interactionId, data, isConfirmed: true));
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    // The payment is saved: it becomes the side's (or owed, when the exchange ended meanwhile),
+    // then the side is confirmed. Holding the exchange's gate.
+    private async Task<LockInResult> ConfirmPaidAsync(Books books, TargetingInteraction interaction, ExchangeSide side,
+        Payment? payment, Func<Task> confirm)
+    {
+        bool ended;
+        lock (_lock)
+        {
+            ended = books.Ended;
+            if (payment != null)
+            {
+                if (ended)
+                    books.Owed.Add(payment);
+                else if (side == ExchangeSide.Attacker)
+                    books.Attack = payment;
+                else
+                    books.Defense = payment;
+            }
+        }
+        if (payment != null)
+            await PublishAsync(payment.TableId, payment.CharacterId, interaction.InteractionId, side == ExchangeSide.Attacker ? "Paid for an attack" : "Paid for a defense");
+
+        if (ended)
+        {
+            // Called off while the payment was saved: give it back instead of confirming
+            await SettleLockedAsync(books);
+            return Ended(_targeting.GetInteraction(interaction.InteractionId) ?? interaction);
+        }
+
+        try
+        {
+            await confirm();
+        }
+        catch
+        {
+            // The manager confirms the side before it publishes and resolves, either of which can
+            // fail: a side confirmed (or an exchange resolved) anyway keeps its payment; one that
+            // isn't gets it back
+            var after = _targeting.GetInteraction(interaction.InteractionId);
+            bool stands = after is not null && (after.State == TargetingState.Resolved
+                || (after.State != TargetingState.Cancelled && IsConfirmed(after, side)));
+            if (!stands)
+                MoveToOwed(books, side, payment);
+            await SettleLockedAsync(books);
+            throw;
+        }
+
+        var now = _targeting.GetInteraction(interaction.InteractionId) ?? interaction;
+        if (now.State == TargetingState.Cancelled)
+        {
+            // Called off before the confirmation landed (the change moved the payment to owed)
+            await SettleLockedAsync(books);
+            return Ended(now);
+        }
+        if (now.State != TargetingState.Resolved && !IsConfirmed(now, side))
+        {
+            MoveToOwed(books, side, payment);
+            await SettleLockedAsync(books);
+            return new LockInResult(LockInStatus.Refused, "The lock-in didn't take; lock in again.", false);
+        }
+        return new LockInResult(LockInStatus.Confirmed, null, payment != null);
+    }
+
+    private void MoveToOwed(Books books, ExchangeSide side, Payment? payment)
+    {
+        if (payment is null) return;
+        lock (_lock)
+        {
+            if (side == ExchangeSide.Attacker && books.Attack == payment)
+                books.Attack = null;
+            else if (side == ExchangeSide.Defender && books.Defense == payment)
+                books.Defense = null;
+            else
+                return;
+            books.Owed.Add(payment);
+        }
+    }
+
+    private static LockInResult Ended(TargetingInteraction? interaction) =>
+        new(LockInStatus.Ended,
+            interaction?.State == TargetingState.Resolved
+                ? "This exchange has already resolved."
+                : "This exchange was called off.",
+            false);
+
+    #endregion
+
+    #region Unlock and cancel
+
+    /// <summary>
+    /// Unlocks (edits) a locked-in side: unconfirms it first, so the exchange can't resolve on a
+    /// refunded payment, then gives back what locking it in charged, on the stored character. If
+    /// the exchange resolved first, the payment was spent on it. A side that isn't locked in is
+    /// left as it is.
+    /// </summary>
+    public async Task<ExchangeStepResult> UnlockAsync(Guid interactionId, ExchangeSide side)
+    {
+        var books = BooksFor(interactionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            var interaction = _targeting.GetInteraction(interactionId);
+            if (interaction is null || IsFinished(interaction) || !IsConfirmed(interaction, side))
+            {
+                await SettleLockedAsync(books);
+                return interaction?.State == TargetingState.Resolved
+                    ? new ExchangeStepResult(false, "The exchange resolved first: its cost was spent on it.")
+                    : new ExchangeStepResult(interaction is not null && !IsFinished(interaction), OwedMessage(books));
+            }
+
+            try
+            {
+                // The manager's change moves the side's payment to owed
+                if (side == ExchangeSide.Attacker)
+                    await _targeting.UpdateAttackerDataAsync(interactionId, interaction.AttackerData, isConfirmed: false);
+                else
+                    await _targeting.UpdateDefenderDataAsync(interactionId, interaction.DefenderData!, isConfirmed: false);
+            }
+            finally
+            {
+                await SettleLockedAsync(books);
+            }
+
+            var now = _targeting.GetInteraction(interactionId) ?? interaction;
+            return now.State == TargetingState.Resolved
+                ? new ExchangeStepResult(false, "The exchange resolved first: its cost was spent on it.")
+                : new ExchangeStepResult(true, OwedMessage(books));
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Calls the exchange off (<see cref="ITargetingInteractionManager.CancelAsync"/>) and gives
+    /// both sides back what they paid. False when it resolved first (it stands).
+    /// </summary>
+    public async Task<ExchangeStepResult> CancelAsync(Guid interactionId, string? reason)
+    {
+        await _targeting.CancelAsync(interactionId, reason);
+        await SettleAsync(interactionId);
+        var now = _targeting.GetInteraction(interactionId);
+        if (now?.State == TargetingState.Resolved)
+            return new ExchangeStepResult(false, "The exchange resolved first.");
+        lock (_lock)
+            return new ExchangeStepResult(true, _books.TryGetValue(interactionId, out var books) ? OwedMessageUnlocked(books) : null);
+    }
+
+    /// <summary>
+    /// Gives back what the exchange owes now (waiting for a step already running on it). A refund
+    /// that fails stays owed (and is retried later).
+    /// </summary>
+    public async Task SettleAsync(Guid interactionId)
+    {
+        Books? books;
+        lock (_lock)
+            _books.TryGetValue(interactionId, out books);
+        if (books is null) return;
+        await books.Gate.WaitAsync();
+        try
+        {
+            await SettleLockedAsync(books);
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    /// <summary>Payments owed back for the exchange and not yet stored (refunds that failed).</summary>
+    public int OwedCount(Guid interactionId)
+    {
+        lock (_lock)
+            return _books.TryGetValue(interactionId, out var books) ? books.Owed.Count : 0;
+    }
+
+    private string? OwedMessage(Books books)
+    {
+        lock (_lock)
+            return OwedMessageUnlocked(books);
+    }
+
+    private static string? OwedMessageUnlocked(Books books) =>
+        books.Owed.Count > 0 ? RefundOwedMessage : null;
+
+    #endregion
+
+    #region The result
+
+    /// <summary>
+    /// Applies the resolved exchange's result to its defender as stored, as <paramref name="caller"/>
+    /// (<see cref="CombatService.ApplyHitAsync"/>: damage into the pending pools, wounds,
+    /// durability, on-hit effects; a miss can still have broken or tested concentration), and saves
+    /// when it changed anything. Once per exchange (<see cref="ResultStatus.AlreadyApplied"/> after
+    /// that); <see cref="ResultStatus.Unavailable"/> when it isn't resolved or is no longer known.
+    /// </summary>
+    public async Task<AcceptedHit> ApplyHitAsync(IPrincipal caller, Guid interactionId)
+    {
+        var books = BooksFor(interactionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            if (books.HitApplied)
+                return new AcceptedHit(ResultStatus.AlreadyApplied, null);
+            if (ResolvedExchange(books, interactionId) is not { } interaction)
+                return new AcceptedHit(ResultStatus.Unavailable, null);
+            var outcome = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            {
+                var defender = await portal.FetchAsync(interaction.DefenderId);
+                var hit = await combat.ApplyHitAsync(defender, interaction);
+                if (hit.Applied || hit.ConcentrationNote != null)
+                    _ = await defender.SaveAsync();
+                return hit;
+            }));
+            books.HitApplied = true;
+            ForgetResultWhenApplied(books);
+            if (outcome.Applied || outcome.ConcentrationNote != null)
+                await PublishAsync(interaction.TableId, interaction.DefenderId, interactionId, "Hit applied");
+            return new AcceptedHit(ResultStatus.Applied, outcome);
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Applies the attacker's side of the resolved exchange to the attacker as stored, as
+    /// <paramref name="caller"/>: the rounds a ranged attack used (<see cref="CombatService.ConsumeAmmoAsync(TargetingInteraction)"/>)
+    /// and <see cref="CombatService.ApplyAttackerAftermath"/> (concentration, treatment, the
+    /// attacker's own on-hit effects, a poor Physicality check's penalty), saved when it changed.
+    /// Once per exchange (<see cref="ResultStatus.AlreadyApplied"/> after that);
+    /// <see cref="ResultStatus.Unavailable"/> when it isn't resolved or is no longer known.
+    /// </summary>
+    public async Task<AttackerAftermath> ApplyAttackerAftermathAsync(IPrincipal caller, Guid interactionId)
+    {
+        var books = BooksFor(interactionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            if (books.AftermathApplied)
+                return new AttackerAftermath(ResultStatus.AlreadyApplied, null, 0);
+            if (ResolvedExchange(books, interactionId) is not { } interaction)
+                return new AttackerAftermath(ResultStatus.Unavailable, null, 0);
+            var (outcome, ammo) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            {
+                int used = await combat.ConsumeAmmoAsync(interaction);
+                var attacker = await portal.FetchAsync(interaction.AttackerId);
+                var aftermath = combat.ApplyAttackerAftermath(attacker, interaction);
+                if (aftermath.Changed)
+                    _ = await attacker.SaveAsync();
+                return (aftermath, used);
+            }));
+            books.AftermathApplied = true;
+            ForgetResultWhenApplied(books);
+            if (outcome.Changed || ammo > 0)
+                await PublishAsync(interaction.TableId, interaction.AttackerId, interactionId, "Attack resolved");
+            return new AttackerAftermath(ResultStatus.Applied, outcome, ammo);
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+    }
+
+    // The resolved exchange: as the books kept it, else as the manager still has it
+    private TargetingInteraction? ResolvedExchange(Books books, Guid interactionId)
+    {
+        TargetingInteraction? kept;
+        lock (_lock)
+            kept = books.Resolved;
+        var interaction = kept ?? _targeting.GetInteraction(interactionId);
+        return interaction is { State: TargetingState.Resolved, Resolution: not null } ? interaction : null;
+    }
+
+    private void ForgetResultWhenApplied(Books books)
+    {
+        lock (_lock)
+            if (books.HitApplied && books.AftermathApplied)
+                books.Resolved = null;
+    }
+
+    #endregion
+
+    #region Books
+
+    private Books BooksFor(Guid interactionId)
+    {
+        lock (_lock)
+        {
+            if (!_books.TryGetValue(interactionId, out var books))
+                _books[interactionId] = books = new Books();
+            EnsureSweeping();
+            return books;
+        }
+    }
+
+    // The manager changed an exchange: a confirmed side's payment unconfirmed or called off is
+    // owed; a resolved exchange's were spent. The refunds run apart from whoever made the change
+    private void OnInteractionChanged(object? sender, TargetingChangedEventArgs e)
+    {
+        bool owes;
+        lock (_lock)
+        {
+            if (!_books.TryGetValue(e.Interaction.InteractionId, out var books))
+            {
+                // Nothing paid here; a resolution is still kept, to apply later
+                if (e.Change != TargetingChange.Resolved)
+                    return;
+                _books[e.Interaction.InteractionId] = books = new Books();
+                EnsureSweeping();
+            }
+            switch (e.Change)
+            {
+                case TargetingChange.AttackerUnconfirmed:
+                    Owe(books, ref books.Attack);
+                    break;
+                case TargetingChange.DefenderUnconfirmed:
+                    Owe(books, ref books.Defense);
+                    break;
+                case TargetingChange.Cancelled:
+                    books.Ended = true;
+                    books.EndedAt = DateTime.UtcNow;
+                    Owe(books, ref books.Attack);
+                    Owe(books, ref books.Defense);
+                    break;
+                case TargetingChange.Resolved:
+                    books.Ended = true;
+                    books.EndedAt = DateTime.UtcNow;
+                    books.Attack = null;
+                    books.Defense = null;
+                    if (!(books.HitApplied && books.AftermathApplied))
+                        books.Resolved = e.Interaction;
+                    break;
+            }
+            owes = books.Owed.Count > 0;
+        }
+        if (owes)
+            _ = Detached(() => SettleAsync(e.Interaction.InteractionId));
+    }
+
+    private static void Owe(Books books, ref Payment? payment)
+    {
+        if (payment is null) return;
+        books.Owed.Add(payment);
+        payment = null;
+    }
+
+    // Refunds what the exchange owes, each on the stored character as its payer. Holding the gate
+    private async Task SettleLockedAsync(Books books)
+    {
+        List<Payment> owed;
+        lock (_lock)
+            owed = books.Owed.ToList();
+        bool failed = false;
+        foreach (var payment in owed)
+        {
+            try
+            {
+                await RunAsAsync(payment.Payer, sp => InUnit(sp, async (portal, combat) =>
+                {
+                    var character = await portal.FetchAsync(payment.CharacterId);
+                    bool changed = true;
+                    if (payment.Attack != null)
+                        combat.RefundAttackCost(character, payment.Attack);
+                    else
+                        changed = combat.RefundDefenseCost(character, payment.Defense!);
+                    if (changed)
+                        _ = await character.SaveAsync();
+                    return true;
+                }));
+                lock (_lock)
+                    books.Owed.Remove(payment);
+                await PublishAsync(payment.TableId, payment.CharacterId, payment.InteractionId, RefundedDescription);
+            }
+            catch (Exception ex) when (IsNotFound(ex))
+            {
+                // The character is gone: nobody to give it back to
+                lock (_lock)
+                    books.Owed.Remove(payment);
+                _logger.LogWarning(ex, "Dropped a refund for character {CharacterId}: it no longer exists", payment.CharacterId);
+            }
+            catch (Exception ex)
+            {
+                failed = true;
+                _logger.LogWarning(ex, "Refunding character {CharacterId} failed; it stays owed and will be tried again", payment.CharacterId);
+            }
+        }
+        if (failed)
+            EnsureSweeping();
+    }
+
+    private static bool IsNotFound(Exception ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+        {
+            if (e is NotFoundException)
+                return true;
+            if (e is DataPortalException { BusinessException: NotFoundException })
+                return true;
+        }
+        return false;
+    }
+
+    // Starts the retry and cleanup loop, if it isn't running (under _lock or not: idempotent)
+    private void EnsureSweeping()
+    {
+        if (_stop.IsCancellationRequested || Interlocked.CompareExchange(ref _sweeping, 1, 0) != 0)
+            return;
+        _ = Detached(SweepLoopAsync);
+    }
+
+    private async Task SweepLoopAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                await Task.Delay(RetryInterval, _stop.Token);
+                if (!await SweepAsync())
+                    break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Disposed
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Retrying owed exchange refunds failed");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _sweeping, 0);
+        }
+        bool more;
+        lock (_lock)
+            more = _books.Count > 0;
+        if (more)
+            EnsureSweeping();
+    }
+
+    /// <summary>
+    /// Tries the owed refunds again and forgets exchanges that are over (ended, nothing owed, and
+    /// gone from the manager). Returns whether any exchange is still tracked.
+    /// </summary>
+    internal async Task<bool> SweepAsync()
+    {
+        List<(Guid Id, Books Books)> all;
+        lock (_lock)
+            all = _books.Select(kv => (kv.Key, kv.Value)).ToList();
+        foreach (var (id, books) in all)
+        {
+            if (OwedCount(id) > 0)
+                await SettleAsync(id);
+            lock (_lock)
+            {
+                bool over = books.Owed.Count == 0 && (books.Ended || books.Attack is null && books.Defense is null)
+                    && _targeting.GetInteraction(id) is null
+                    && (books.Resolved is null || DateTime.UtcNow - books.EndedAt > ResultRetention);
+                // Not while a step is running on it
+                if (over && books.Gate.Wait(0))
+                {
+                    _books.Remove(id);
+                    books.Gate.Release();
+                }
+            }
+        }
+        lock (_lock)
+            return _books.Count > 0;
+    }
+
+    #endregion
+
+    #region Running steps
+
+    private static bool IsFinished(TargetingInteraction interaction) =>
+        interaction.State is TargetingState.Resolved or TargetingState.Cancelled;
+
+    private static bool IsConfirmed(TargetingInteraction interaction, ExchangeSide side) =>
+        side == ExchangeSide.Attacker ? interaction.AttackerConfirmed : interaction.DefenderConfirmed;
+
+    // A load-change-save in one unit of work, with the scope's data portal and combat service
+    private static Task<T> InUnit<T>(IServiceProvider services, Func<IDataPortal<CharacterEdit>, CombatService, Task<T>> work) =>
+        services.GetRequiredService<IUnitOfWork>().RunAsync(() =>
+            work(services.GetRequiredService<IDataPortal<CharacterEdit>>(), services.GetRequiredService<CombatService>()));
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in a new DI scope whose CSLA principal is
+    /// <paramref name="principal"/>, apart from the caller's async flow (so neither its HTTP
+    /// request, whose principal CSLA would use and change, nor its unit of work comes along).
+    /// </summary>
+    private Task<T> RunAsAsync<T>(IPrincipal principal, Func<IServiceProvider, Task<T>> work) =>
+        Detached(async () =>
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = principal;
+            return await work(scope.ServiceProvider);
+        });
+
+    private static Task<T> Detached<T>(Func<Task<T>> work)
+    {
+        if (ExecutionContext.IsFlowSuppressed())
+            return Task.Run(work);
+        using (ExecutionContext.SuppressFlow())
+            return Task.Run(work);
+    }
+
+    private static Task Detached(Func<Task> work) => Detached(async () =>
+    {
+        await work();
+        return true;
+    });
+
+    // Tells the pages showing the character to reload it (a failure only logs)
+    private async Task PublishAsync(Guid tableId, int characterId, Guid interactionId, string description)
+    {
+        try
+        {
+            if (!_publisher.IsConnected)
+                await _publisher.ConnectAsync();
+            await _publisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = characterId,
+                UpdateType = CharacterUpdateType.General,
+                CampaignId = tableId.ToString(),
+                InteractionId = interactionId,
+                Description = description,
+                SourceId = SourceId
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Publishing the update of character {CharacterId} failed", characterId);
+        }
+    }
+
+    #endregion
+
+    public void Dispose()
+    {
+        _targeting.InteractionChanged -= OnInteractionChanged;
+        _stop.Cancel();
+    }
+}
+
+/// <summary>
+/// A page's or an agent's way into <see cref="ExchangePayments"/>: the same steps, run as the
+/// caller (the CSLA principal of its scope).
+/// </summary>
+public sealed class TargetedExchange
+{
+    private readonly ExchangePayments _payments;
+    private readonly ApplicationContext _applicationContext;
+
+    public TargetedExchange(ExchangePayments payments, ApplicationContext applicationContext)
+    {
+        _payments = payments;
+        _applicationContext = applicationContext;
+    }
+
+    /// <inheritdoc cref="ExchangePayments.LockInAttackAsync"/>
+    public Task<LockInResult> LockInAttackAsync(Guid interactionId, TargetingAttackerData? attack = null) =>
+        _payments.LockInAttackAsync(_applicationContext.User, interactionId, attack);
+
+    /// <inheritdoc cref="ExchangePayments.LockInDefenseAsync"/>
+    public Task<LockInResult> LockInDefenseAsync(Guid interactionId, TargetingDefenderData? defense = null) =>
+        _payments.LockInDefenseAsync(_applicationContext.User, interactionId, defense);
+
+    /// <inheritdoc cref="ExchangePayments.UnlockAsync"/>
+    public Task<ExchangeStepResult> UnlockAsync(Guid interactionId, ExchangeSide side) =>
+        _payments.UnlockAsync(interactionId, side);
+
+    /// <inheritdoc cref="ExchangePayments.CancelAsync"/>
+    public Task<ExchangeStepResult> CancelAsync(Guid interactionId, string? reason) =>
+        _payments.CancelAsync(interactionId, reason);
+
+    /// <inheritdoc cref="ExchangePayments.OwedCount"/>
+    public int OwedCount(Guid interactionId) => _payments.OwedCount(interactionId);
+
+    /// <inheritdoc cref="ExchangePayments.SettleAsync"/>
+    public Task SettleAsync(Guid interactionId) => _payments.SettleAsync(interactionId);
+
+    /// <inheritdoc cref="ExchangePayments.ApplyHitAsync"/>
+    public Task<AcceptedHit> ApplyHitAsync(Guid interactionId) =>
+        _payments.ApplyHitAsync(_applicationContext.User, interactionId);
+
+    /// <inheritdoc cref="ExchangePayments.ApplyAttackerAftermathAsync"/>
+    public Task<AttackerAftermath> ApplyAttackerAftermathAsync(Guid interactionId) =>
+        _payments.ApplyAttackerAftermathAsync(_applicationContext.User, interactionId);
+}

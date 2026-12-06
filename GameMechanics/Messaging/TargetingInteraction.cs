@@ -3,6 +3,26 @@ using GameMechanics.Combat;
 
 namespace GameMechanics.Messaging;
 
+/// <summary>What changed in a targeted exchange (<see cref="ITargetingInteractionManager.InteractionChanged"/>).</summary>
+public enum TargetingChange
+{
+    /// <summary>The attacker's confirmed side was unconfirmed (an edit).</summary>
+    AttackerUnconfirmed,
+    /// <summary>The defender's confirmed side was unconfirmed (an edit).</summary>
+    DefenderUnconfirmed,
+    /// <summary>The exchange was called off before it resolved.</summary>
+    Cancelled,
+    /// <summary>The exchange resolved.</summary>
+    Resolved
+}
+
+/// <summary>A change in a targeted exchange.</summary>
+public sealed class TargetingChangedEventArgs(TargetingInteraction interaction, TargetingChange change) : EventArgs
+{
+    public TargetingInteraction Interaction { get; } = interaction;
+    public TargetingChange Change { get; } = change;
+}
+
 /// <summary>
 /// Represents an active targeting interaction between an attacker and defender.
 /// </summary>
