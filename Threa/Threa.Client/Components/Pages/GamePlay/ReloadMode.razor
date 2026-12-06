@@ -211,6 +211,10 @@
                         }
                     </div>
                     <div class="card-footer">
+                        @if (ReloadBlockedReason() is { } blocked)
+                        {
+                            <div class="small text-warning mb-2">@blocked</div>
+                        }
                         <button class="btn btn-success btn-lg w-100"
                                 @onclick="ExecuteReload"
                                 disabled="@(!CanReload())">
@@ -420,6 +424,12 @@
     }
 
     private static string Describe(ActionCost cost) => cost.FAT > 0 ? $"{cost.AP} AP + {cost.FAT} FAT" : $"{cost.AP} AP";
+
+    // Why a chosen weapon and source can't be reloaded now (e.g. the AP to get a stowed magazine out)
+    private string? ReloadBlockedReason() =>
+        busy || hasReloaded || Character == null || selectedWeapon == null || selectedMagazine == null
+            ? null
+            : WeaponReloadService.ReloadRefusal(Character, selectedWeapon, selectedMagazine, ActionCost.For(costType));
 
     private bool CanReload() =>
         !busy && !hasReloaded && Character != null && selectedWeapon != null && selectedMagazine != null &&

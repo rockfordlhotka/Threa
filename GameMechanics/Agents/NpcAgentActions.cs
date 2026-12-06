@@ -968,10 +968,13 @@ public class NpcAgentActions
         }
         else
         {
-            // A magazine within reach is quickest (stowed ones cost AP to get out), then the fullest;
-            // loose rounds take concentration beyond one
-            source = fits.Where(s => !s.IsLooseAmmo).OrderBy(s => s.RetrievalAP).ThenByDescending(s => s.CurrentAmmo).FirstOrDefault()
-                ?? fits.OrderBy(s => s.RetrievalAP).ThenByDescending(s => s.CurrentAmmo).FirstOrDefault()
+            // A magazine is quickest (loose rounds take concentration beyond one): the one that loads
+            // the most, and of those the one within easiest reach (stowed ones cost AP to get out)
+            source = fits.Where(s => !s.IsLooseAmmo)
+                    .OrderByDescending(s => WeaponReloadService.PlanReload(chosen, s).Rounds).ThenBy(s => s.RetrievalAP)
+                    .FirstOrDefault()
+                ?? fits.OrderByDescending(s => WeaponReloadService.PlanReload(chosen, s).Rounds).ThenBy(s => s.RetrievalAP)
+                    .FirstOrDefault()
                 ?? throw new AgentActionException($"{npc.Name} carries no ammo that fits {chosen.Name}" +
                     (string.IsNullOrEmpty(chosen.AcceptedAmmoType) ? "." : $" ({chosen.AcceptedAmmoType})."));
         }

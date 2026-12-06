@@ -558,6 +558,10 @@ public class TimeAdvancementService
                 weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
                     weapon.CustomProperties, weaponState);
                 await _itemDal.UpdateItemAsync(weapon);
+
+                // A magazine swapped in from a bag is in the weapon now, not in the bag
+                if (ammoSource.ContainerItemId != null)
+                    await _itemDal.MoveToContainerAsync(ammoSource.Id, null);
             }
         }
     }

@@ -2012,7 +2012,14 @@
 
         try
         {
-            // The reload's cost plus the AP to get the ammo out of where it's stowed
+            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
+            // items as stored now (it may have been moved since the page loaded)
+            await LoadItemsAsync();
+            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
+            {
+                errorMessage = "That ammo isn't there any more.";
+                return;
+            }
             var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
             var fatCost = result.FatCost;
 
@@ -2374,7 +2381,14 @@
 
         try
         {
-            // The reload's cost plus the AP to get the ammo out of where it's stowed
+            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
+            // items as stored now (it may have been moved since the page loaded)
+            await LoadItemsAsync();
+            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
+            {
+                errorMessage = "That ammo isn't there any more.";
+                return;
+            }
             var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
             var fatCost = result.FatCost;
 

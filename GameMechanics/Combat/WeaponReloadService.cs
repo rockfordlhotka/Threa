@@ -419,6 +419,9 @@ public class WeaponReloadService
                 sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, container);
             }
             Require(await _items.UpdateItemAsync(character.Id, sourceItem));
+            // A magazine swapped in from a bag is in the weapon now, not in the bag
+            if (!source.IsLooseAmmo && sourceItem.ContainerItemId != null)
+                Require(await _items.MoveToContainerAsync(character, sourceItem.Id, null));
             source.CurrentAmmo = left;
         }
         else

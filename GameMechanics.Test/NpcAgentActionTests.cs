@@ -676,6 +676,7 @@ public class NpcAgentActionTests : TestBase
         var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
         Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
             "A stowed magazine is used for the reload");
+        Assert.IsNull((await itemDal.GetItemAsync(magazine)).ContainerItemId, "Swapped in: it's out of the backpack");
         var brigand = await FetchAsync(s.Brigand);
         Assert.AreEqual(4, brigand.ActionPoints.Available, "1 AP + 1 FAT, and 1 AP to get it out of the backpack");
         Assert.AreEqual(9, brigand.Fatigue.Value);
@@ -715,7 +716,7 @@ public class NpcAgentActionTests : TestBase
     }
 
     [TestMethod]
-    public async Task Reload_NoAmmoNamed_PrefersAMagazineWithinReach()
+    public async Task Reload_NoAmmoNamed_OfMagazinesThatLoadAsMuchPrefersTheOneWithinReach()
     {
         var s = await SetupAsync();
         var (_, stowed, _) = await ArmBrigandAsync(s, revolver: false, loaded: 0, magazineRounds: 15, looseRounds: 0);
@@ -728,7 +729,7 @@ public class NpcAgentActionTests : TestBase
             Id = Guid.NewGuid(), ItemTemplateId = stowedItem.ItemTemplateId, OwnerCharacterId = s.Brigand, StackSize = 1,
             CustomName = "Belt magazine",
             CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null,
-                new AmmoContainerState { LoadedAmmo = 10, AmmoType = "9mm" })
+                new AmmoContainerState { LoadedAmmo = 15, AmmoType = "9mm" })
         });
 
         var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
@@ -736,7 +737,31 @@ public class NpcAgentActionTests : TestBase
         s.Queue.Reject(proposal.Id);
         await reload;
 
-        StringAssert.Contains(proposal.Summary, "from Belt magazine", "The one that costs nothing to get out");
+        StringAssert.Contains(proposal.Summary, "from Belt magazine", "Both fill the pistol: the one that costs nothing to get out");
+    }
+
+    [TestMethod]
+    public async Task Reload_NoAmmoNamed_AFullStowedMagazineBeatsANearlyEmptyOneAtHand()
+    {
+        var s = await SetupAsync();
+        var (_, stowed, _) = await ArmBrigandAsync(s, revolver: false, loaded: 0, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, stowed, ("Backpack", 1));
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var stowedItem = await itemDal.GetItemAsync(stowed);
+        await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = stowedItem.ItemTemplateId, OwnerCharacterId = s.Brigand, StackSize = 1,
+            CustomName = "Belt magazine",
+            CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null,
+                new AmmoContainerState { LoadedAmmo = 1, AmmoType = "9mm" })
+        });
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Reject(proposal.Id);
+        await reload;
+
+        StringAssert.Contains(proposal.Summary, "with 15 round(s) from 9mm magazine", "1 AP more for 15 rounds instead of 1");
     }
 
     [TestMethod]
