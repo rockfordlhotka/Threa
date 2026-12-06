@@ -7,7 +7,8 @@ namespace Threa.Client.Components.Pages.GamePlay;
 
 /// <summary>
 /// The GM as defender: player attacks on the table's NPCs arrive here, and the GM defends in the
-/// targeting modal (paying, refunding and applying the hit through <see cref="CombatService"/>).
+/// targeting modal (paying, refunding and applying the hit to the NPC as stored, through
+/// <see cref="TargetedDefenseService"/>).
 /// </summary>
 public partial class GmTable
 {
@@ -146,56 +147,90 @@ public partial class GmTable
 
     private async Task ToggleNpcDefenderConfirm(bool confirmed)
     {
-        if (currentNpcTargetingInteraction == null || currentNpcTargetingInteraction.DefenderData == null) return;
+        // The modal can be closed while this runs: work on the exchange it started with
+        var interaction = currentNpcTargetingInteraction;
+        if (interaction?.DefenderData is not { } defense) return;
         if (confirmed)
         {
-            // Deduct defense costs from the NPC when the GM locks in their defense
-            if (targetedNpc != null &&
-                CombatService.DefenseRefusal(targetedNpc, currentNpcTargetingInteraction.DefenderData) is { } refusal)
+            // The NPC pays for the defense as stored now (round processing or an agent may have
+            // saved it since the modal opened), in one unit of work, and its current armor,
+            // shield and skills go to damage resolution
+            DefenseLockIn lockIn;
+            try
             {
-                errorMessage = refusal;
-                await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.DefenderData, false);
+                lockIn = await DefenseService.LockInAsync(interaction.DefenderId, defense);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Locking in the defense of character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
+                errorMessage = UserErrors.Describe(ex);
+                await ReloadTargetedNpcAsync(interaction.DefenderId);
+                await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, defense, false);
                 return;
             }
-            if (targetedNpc != null &&
-                CombatService.PayDefenseCost(targetedNpc, currentNpcTargetingInteraction.DefenderData))
+            KeepTargetedNpc(lockIn.Defender);
+            if (lockIn.Refusal != null)
             {
-                npcPaidHere.Add(currentNpcTargetingInteraction.InteractionId);
-                // The saved copy replaces the kept one: the hit below is applied to it and saved again
-                targetedNpc = await targetedNpc.SaveAsync();
+                errorMessage = lockIn.Refusal;
+                await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, defense, false);
+                return;
             }
-            // The NPC's current armor, shield and skills for damage resolution
-            if (targetedNpc != null)
-                await CombatService.AttachDefenderEquipmentAsync(targetedNpc, currentNpcTargetingInteraction.DefenderData);
-            await TargetingManager.ConfirmDefenderAsync(currentNpcTargetingInteraction.InteractionId);
+            if (lockIn.Paid)
+                npcPaidHere.Add(interaction.InteractionId);
+            await TargetingManager.ConfirmDefenderAsync(interaction.InteractionId);
         }
         else
         {
             // Editing a locked-in defense gives back what locking it in charged
-            await RefundNpcDefenseAsync(currentNpcTargetingInteraction);
-            await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, currentNpcTargetingInteraction.DefenderData, false);
+            await RefundNpcDefenseAsync(interaction);
+            await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, defense, false);
         }
     }
 
-    // Gives back what locking in the NPC's defense charged, and the parry mode it ended, on a
-    // fresh copy of the NPC (the modal may be closed)
+    // NPC defenses whose refund is being saved, so an edit and a cancel at once refund it once
+    private readonly HashSet<Guid> npcRefunding = [];
+
+    // Gives back what locking in the NPC's defense charged, and the parry mode it ended, on the
+    // NPC as stored (the modal may be closed). It stays owed until the refund is saved.
     private async Task RefundNpcDefenseAsync(TargetingInteraction interaction)
     {
-        if (interaction.DefenderData == null || !npcPaidHere.Remove(interaction.InteractionId)) return;
+        if (interaction.DefenderData == null || !npcPaidHere.Contains(interaction.InteractionId)) return;
+        if (!npcRefunding.Add(interaction.InteractionId)) return;
         try
         {
-            var npc = await characterPortal.FetchAsync(interaction.DefenderId);
-            if (CombatService.RefundDefenseCost(npc, interaction.DefenderData))
-            {
-                npc = await npc.SaveAsync();
-                if (targetedNpc?.Id == npc.Id)
-                    targetedNpc = npc;
-            }
+            var npc = await DefenseService.RefundAsync(interaction.DefenderId, interaction.DefenderData);
+            npcPaidHere.Remove(interaction.InteractionId);
+            KeepTargetedNpc(npc);
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Couldn't refund the defense of character {CharacterId}", interaction.DefenderId);
             errorMessage = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            npcRefunding.Remove(interaction.InteractionId);
+        }
+    }
+
+    // The NPC as just saved replaces the modal's copy (its AP and FAT limit the boosts)
+    private void KeepTargetedNpc(GameMechanics.CharacterEdit npc)
+    {
+        if (targetedNpc?.Id == npc.Id)
+            targetedNpc = npc;
+    }
+
+    private async Task ReloadTargetedNpcAsync(int npcId)
+    {
+        if (targetedNpc?.Id != npcId) return;
+        try
+        {
+            KeepTargetedNpc(await characterPortal.FetchAsync(npcId));
+        }
+        catch (Exception ex)
+        {
+            // Keep the old copy; the next lock-in works on the stored NPC anyway
+            Logger.LogWarning(ex, "Reloading NPC {CharacterId} failed at table {TableId}", npcId, TableId);
         }
     }
 
@@ -217,40 +252,49 @@ public partial class GmTable
 
     private async Task AcceptNpcTargetingDamage()
     {
-        if (currentNpcTargetingInteraction == null || targetedNpc == null) return;
+        // The modal can be closed while this runs: work on the exchange it started with
+        var interaction = currentNpcTargetingInteraction;
+        if (interaction == null) return;
 
-        await TargetingManager.AcceptDamageAsync(currentNpcTargetingInteraction.InteractionId);
+        await TargetingManager.AcceptDamageAsync(interaction.InteractionId);
 
-        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too
-        var outcome = await CombatService.ApplyHitAsync(targetedNpc, currentNpcTargetingInteraction);
-        if (outcome.ConcentrationNote != null)
+        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too. Applied
+        // to the NPC as stored now, in one unit of work
+        HitOutcome outcome;
+        try
         {
-            AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
-            // A miss can still have broken (or tested) concentration
-            if (!outcome.Applied)
-            {
-                targetedNpc = await targetedNpc.SaveAsync();
-                StateHasChanged();
-            }
+            var accepted = await DefenseService.ApplyHitAsync(interaction);
+            KeepTargetedNpc(accepted.Defender);
+            outcome = accepted.Outcome;
         }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Applying a hit to character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
+            errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {UserErrors.Describe(ex)}";
+            await ReloadTargetedNpcAsync(interaction.DefenderId);
+            StateHasChanged();
+            return;
+        }
+
+        // A miss can still have broken (or tested) concentration
+        if (outcome.ConcentrationNote != null)
+            AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
         if (outcome.Applied)
         {
-            targetedNpc = await targetedNpc.SaveAsync();
-
             AddLogEntry(
-                $"{currentNpcTargetingInteraction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                (outcome.Wounds > 0 ? $" and {currentNpcTargetingInteraction.Resolution?.DescribeWounds()}" : "") +
-                $" from {currentNpcTargetingInteraction.AttackerName}",
+                $"{interaction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
+                (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
+                $" from {interaction.AttackerName}",
                 ActivityCategory.Combat);
             if (outcome.DurabilityChanges.Count > 0)
-                AddLogEntry($"{currentNpcTargetingInteraction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
+                AddLogEntry($"{interaction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
             if (outcome.EffectsApplied.Count > 0)
-                AddLogEntry($"On-hit effects applied to {currentNpcTargetingInteraction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
+                AddLogEntry($"On-hit effects applied to {interaction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", ActivityCategory.Combat);
             if (outcome.Warning != null)
                 AddLogEntry($"Warning: {outcome.Warning}", ActivityCategory.Combat);
 
             await RefreshCharacterListAsync();
-            StateHasChanged();
         }
+        StateHasChanged();
     }
 }

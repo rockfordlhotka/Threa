@@ -4,7 +4,7 @@
 
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
 
-@implements IDisposable
+@implements IAsyncDisposable
 
 @* The parts are in GmTableParts/; live updates, join requests, NPCs and selection, and the GM's
    defense of NPCs are in GmTable.Events.cs, GmTable.JoinRequests.cs, GmTable.Npcs.cs and
@@ -45,7 +45,7 @@
 @inject GameMechanics.Agents.TableAgentKeyService AgentKeys
 @inject IGameTimeFormatService TimeFormat
 @inject ITargetingInteractionManager TargetingManager
-@inject GameMechanics.Combat.CombatService CombatService
+@inject GameMechanics.Combat.TargetedDefenseService DefenseService
 @inject ILogger<GmTable> Logger
 
 <PageTitle>GM Table - @(table?.Name ?? "Loading...")</PageTitle>
@@ -328,7 +328,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load table: {ex.Message}";
+            Logger.LogWarning(ex, "Loading table {TableId} failed", TableId);
+            errorMessage = $"Failed to load table: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -461,7 +462,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to save: {ex.Message}";
+            Logger.LogWarning(ex, "A time control failed at table {TableId}", TableId);
+            errorMessage = $"Failed to save: {Threa.Services.UserErrors.Describe(ex)}";
         }
         StateHasChanged();
     }
@@ -481,7 +483,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to create the agent key: {ex.Message}";
+            Logger.LogWarning(ex, "Creating the agent key failed at table {TableId}", TableId);
+            errorMessage = $"Failed to create the agent key: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -495,7 +498,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to revoke the agent key: {ex.Message}";
+            Logger.LogWarning(ex, "Revoking the agent key failed at table {TableId}", TableId);
+            errorMessage = $"Failed to revoke the agent key: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -580,8 +584,9 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to open character details: {ex.Message}";
-            AddLogEntry($"Error opening modal: {ex.Message}", ActivityCategory.General);
+            // Not to the activity log: the players see it
+            Logger.LogWarning(ex, "Opening character {CharacterId} failed at table {TableId}", character.CharacterId, TableId);
+            errorMessage = $"Failed to open character details: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

@@ -159,13 +159,28 @@ public partial class GmTable
         });
     }
 
-    public async void Dispose()
+    public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
 
-        activityLogSubscription?.Dispose();
-        await UnsubscribeFromTimeEventsAsync();
+        // A failure here must not reach the circuit: the page is going away either way
+        try
+        {
+            activityLogSubscription?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Ending the activity log subscription failed at table {TableId}", TableId);
+        }
+        try
+        {
+            await UnsubscribeFromTimeEventsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Unsubscribing from time events failed at table {TableId}", TableId);
+        }
         // Note: TimeEventPublisher is a singleton service, do not dispose
     }
 }
