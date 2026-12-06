@@ -20,6 +20,9 @@ public partial class GmTable
     // The exchanges this page locked an NPC's defense in, to unlock when the page goes away
     private readonly HashSet<Guid> npcLockIns = [];
 
+    // Exchanges whose hit the GM acknowledged (Accept Damage), so a second click does nothing
+    private readonly HashSet<Guid> npcHitsAcknowledged = [];
+
     /// <summary>This page's lock-in or edit of an NPC defense is running (its button waits).</summary>
     private bool IsNpcTargetingBusy => npcTargetingBusy;
     private bool npcTargetingBusy;
@@ -338,6 +341,7 @@ public partial class GmTable
         var interaction = currentNpcTargetingInteraction;
         if (interaction == null) return;
         var id = interaction.InteractionId;
+        if (!npcHitsAcknowledged.Add(id)) return;
 
         // Rocky 2026-12-06: the hit landed on the NPC when the exchange resolved (applied as stored,
         // and logged). Accepting acknowledges it: make sure it's applied (a failure can be tried
@@ -349,6 +353,7 @@ public partial class GmTable
             {
                 // Not known any more (an app restart): nothing applied
                 errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {AcceptedHit.UnavailableMessage}";
+                npcHitsAcknowledged.Remove(id);
                 StateHasChanged();
                 return;
             }
@@ -360,6 +365,7 @@ public partial class GmTable
             errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {UserErrors.Describe(ex)}";
             await ReloadTargetedNpcAsync(interaction.DefenderId);
             // Rebuild the modal so Accept Damage is offered again
+            npcHitsAcknowledged.Remove(id);
             npcTargetingModalVersion++;
             StateHasChanged();
             return;

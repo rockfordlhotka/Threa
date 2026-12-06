@@ -119,7 +119,8 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
     confirmed, the exchange resolves and the hit is applied to the NPC (as the GM's "accept
     damage" does). An approved defense goes ahead even if the agent stops waiting; if the
     attacker never confirms within `ExchangeTimeout`, the defense stays locked in (the attack can
-    still resolve; the GM applies its hit) and the agent is told so (`Withdrawn`).
+    still resolve, at the latest when the round ends, and its hit lands on the NPC automatically)
+    and the agent is told so (`Withdrawn`).
   - The payments, refunds and the result are the exchange's, as for pages
     (TARGETED_EXCHANGE.md): the agent asks `TargetedExchange` to lock in and cancel. The result
     lands when the exchange resolves (the exchange applies and logs it); the agent only makes sure.

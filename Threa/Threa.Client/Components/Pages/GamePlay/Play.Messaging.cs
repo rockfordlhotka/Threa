@@ -192,20 +192,18 @@ public partial class Play
                 // Always refresh table characters to catch NPC visibility changes
                 await LoadTableCharactersAsync();
 
-                // Check if we're attacking and our target is no longer valid. An attack already
-                // locked in isn't called off (Rocky 2026-12-06: the GM hiding the defender is no
-                // way out of it); it resolves, at the latest when the round ends
-                if (currentTargetingInteraction != null && showTargetingModal && isTargetingAttacker
-                    && GameMechanics.Combat.ExchangePayments.MayCallOffForMissingTarget(currentTargetingInteraction))
+                // Check if we're attacking and our target is no longer valid: gone from the table
+                // (deleted, archived, removed), or an NPC the GM hid. A hidden target doesn't call
+                // off an attack already locked in (Rocky 2026-12-06: no way out for the defender);
+                // it resolves, at the latest when the round ends
+                if (currentTargetingInteraction != null && showTargetingModal && isTargetingAttacker)
                 {
                     var targetId = currentTargetingInteraction.DefenderId;
                     var target = tableCharacters.FirstOrDefault(c => c.CharacterId == targetId);
+                    bool targetInvalid = target == null || (target.IsNpc && !target.VisibleToPlayers);
 
-                    // Target invalid if: not found, or is NPC that's now hidden
-                    bool targetInvalid = target == null ||
-                        (target.IsNpc && !target.VisibleToPlayers);
-
-                    if (targetInvalid)
+                    if (targetInvalid && GameMechanics.Combat.ExchangePayments.MayCallOffForMissingTarget(
+                            currentTargetingInteraction, defenderStillAtTable: target != null))
                     {
                         // Call it off (the exchange gives back anything paid)
                         await Exchange.CancelAsync(

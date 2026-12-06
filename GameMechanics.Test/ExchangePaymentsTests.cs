@@ -74,8 +74,13 @@ public class ExchangePaymentsTests : TestBase
 
         public Task RunAsync(Func<Task> work) => RunAsync(async () => { await work(); return true; });
 
-        public Task<T> RunAsync<T>(Func<Task<T>> work)
+        /// <summary>Awaited once, before the next unit starts its transaction (holding no lock).</summary>
+        public Func<Task>? PauseBeforeOnce;
+
+        public async Task<T> RunAsync<T>(Func<Task<T>> work)
         {
+            if (Interlocked.Exchange(ref PauseBeforeOnce, null) is { } before)
+                await before();
             if (FailAfter >= 0 && Interlocked.Decrement(ref FailAfter) < 0)
             {
                 FailAfter = -1;
@@ -83,7 +88,7 @@ public class ExchangePaymentsTests : TestBase
             }
             if (Fail)
                 throw new OperationFailedException("The database is locked.");
-            return inner.RunAsync(async () =>
+            return await inner.RunAsync(async () =>
             {
                 if (Interlocked.Exchange(ref PauseOnce, null) is { } pause)
                     await pause();
@@ -525,7 +530,7 @@ public class ExchangePaymentsTests : TestBase
     }
 
     [TestMethod]
-    public async Task Resolved_NoAcceptAndNoPage_HitAppliedOnceToTheStoredDefender()
+    public async Task SettleAsync_ResolvedWithNoAcceptAndNoPage_HitAppliedOnceToTheStoredDefender()
     {
         // Rocky 2026-12-06: a successful attack's damage lands at resolution, whatever the defender's
         // page does. Attack 4dF+ = 0, hit location d24 = 10 (torso), SV 4 damage 1d10 = 7 -> 7 FAT, 4 VIT, 1 wound
@@ -556,7 +561,7 @@ public class ExchangePaymentsTests : TestBase
     }
 
     [TestMethod]
-    public async Task Resolved_HitSaveFails_RetriedUntilTheHitLandsOnce()
+    public async Task SettleAsync_HitSaveFails_RetriedUntilTheHitLandsOnce()
     {
         Init(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7));
         var ligo = await CharacterAsync("Ligo", isNpc: false);
@@ -752,7 +757,7 @@ public class ExchangePaymentsTests : TestBase
         Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
         var ligo = await CharacterAsync("Ligo", isNpc: false);
         var brigand = await CharacterAsync("Brigand", isNpc: true);
-        var attack = Sword();
+        await TableAsync(ligo, brigand);
         var id = await StartAsync(ligo, brigand, new TargetingAttackerData
         {
             ActionType = TargetingActionType.MeleeAttack, SkillAS = 20, WeaponName = "Sword",
@@ -780,6 +785,7 @@ public class ExchangePaymentsTests : TestBase
         Init();
         var ligo = await CharacterAsync("Ligo", isNpc: false);
         var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
         var id = await StartAsync(ligo, brigand);
         await Payments.LockInDefenseAsync(Caller, id, Dodge());
         Assert.AreEqual((5, 9), await PoolsAsync(brigand));
@@ -849,6 +855,7 @@ public class ExchangePaymentsTests : TestBase
         Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
         var ligo = await CharacterAsync("Ligo", isNpc: false);
         var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
         var id = await StartAsync(ligo, brigand, new TargetingAttackerData
         {
             ActionType = TargetingActionType.MeleeAttack, SkillAS = 20, WeaponName = "Sword",
@@ -861,7 +868,7 @@ public class ExchangePaymentsTests : TestBase
 
         var interaction = Targeting.GetInteraction(id)!;
         Assert.AreEqual(TargetingState.AttackerConfirmed, interaction.State, "Still open");
-        Assert.IsFalse(ExchangePayments.MayCallOffForMissingTarget(interaction), "Hiding the defender doesn't call it off");
+        Assert.IsFalse(ExchangePayments.MayCallOffForMissingTarget(interaction, defenderStillAtTable: true), "Hiding the defender doesn't call it off");
         await Payments.EndOfRoundAsync(Caller, TableId);
         Assert.AreEqual(TargetingState.Resolved, interaction.State);
         Assert.IsTrue((await Characters.FetchAsync(brigand)).Fatigue.PendingDamage > 0);
@@ -875,7 +882,199 @@ public class ExchangePaymentsTests : TestBase
         var brigand = await CharacterAsync("Brigand", isNpc: true);
         var id = await StartAsync(ligo, brigand);
 
-        Assert.IsTrue(ExchangePayments.MayCallOffForMissingTarget(Targeting.GetInteraction(id)!));
+        Assert.IsTrue(ExchangePayments.MayCallOffForMissingTarget(Targeting.GetInteraction(id)!, defenderStillAtTable: true));
+    }
+
+
+    private static TargetingAttackerData SureHit() => new()
+    {
+        ActionType = TargetingActionType.MeleeAttack, SkillAS = 20, WeaponName = "Sword",
+        WeaponDamageClass = 1, ActionCostType = ActionCostType.OneAPOneFat
+    };
+
+    [TestMethod]
+    public async Task EndOfRoundAsync_AttackerUnlocksWhileTheRoundEnds_CalledOffNotResolved()
+    {
+        // Two open attacks; while the first is being settled (its passive defense saving), the second's
+        // attacker unlocks. The second is settled on its live state: called off, not rolled
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4, 4).QueueDiceRolls(10, 7, 10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var guard = await CharacterAsync("Guard", isNpc: true);
+        var ogre = await CharacterAsync("Ogre", isNpc: true);
+        await TableAsync(ligo, brigand, guard, ogre);
+        var first = await StartAsync(ligo, brigand, SureHit());
+        await Task.Delay(20);
+        var (second, _) = await Targeting.StartInteractionAsync(TableId, guard, "Guard", ogre, "Ogre", SureHit());
+        var secondId = second.InteractionId;
+        await Payments.LockInAttackAsync(Caller, first);
+        await Payments.LockInAttackAsync(Caller, secondId);
+        Assert.AreEqual((5, 9), await PoolsAsync(guard));
+
+        var settling = new TaskCompletionSource();
+        var unlocked = new TaskCompletionSource();
+        Unit.PauseBeforeOnce = async () =>
+        {
+            settling.SetResult();
+            await unlocked.Task;
+        };
+        var endOfRound = Payments.EndOfRoundAsync(Caller, TableId);
+        await settling.Task;
+        await Payments.UnlockAsync(secondId, ExchangeSide.Attacker);
+        unlocked.SetResult();
+        var lines = await endOfRound;
+
+        Assert.AreEqual(TargetingState.Resolved, Targeting.GetInteraction(first)!.State);
+        Assert.AreEqual(TargetingState.Cancelled, second.State, "Not resolved on the refunded attack");
+        Assert.IsNull(second.Resolution);
+        Assert.AreEqual(0, (await Characters.FetchAsync(ogre)).Fatigue.PendingDamage, "No damage from a refunded attack");
+        Assert.AreEqual((6, 10), await PoolsAsync(guard), "Refunded once");
+        Assert.AreEqual(2, lines.Count);
+    }
+
+    [TestMethod]
+    public async Task EndOfRoundAsync_DefenderDeleted_CalledOffAndTheAttackRefunded()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+        await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(brigand);
+
+        var lines = await Payments.EndOfRoundAsync(Caller, TableId);
+
+        Assert.AreEqual(TargetingState.Cancelled, Targeting.GetInteraction(id)!.State);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo), "The attacker's payment isn't held forever");
+        StringAssert.Contains(lines.Single(), "no longer at the table");
+    }
+
+    [TestMethod]
+    public async Task EndOfRoundAsync_DefenderRemovedFromTheTable_CalledOffAndTheAttackRefunded()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+        await Services!.GetRequiredService<ITableDal>().RemoveCharacterFromTableAsync(TableId, brigand);
+
+        await Payments.EndOfRoundAsync(Caller, TableId);
+
+        Assert.AreEqual(TargetingState.Cancelled, Targeting.GetInteraction(id)!.State);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo));
+        Assert.AreEqual(0, (await Characters.FetchAsync(brigand)).Fatigue.PendingDamage);
+    }
+
+    [TestMethod]
+    public async Task MayCallOffForMissingTarget_LockedInAttackDefenderGoneFromTheTable_True()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+        var interaction = Targeting.GetInteraction(id)!;
+
+        Assert.IsTrue(ExchangePayments.MayCallOffForMissingTarget(interaction, defenderStillAtTable: false), "Gone: the defender didn't escape");
+        Assert.IsFalse(ExchangePayments.MayCallOffForMissingTarget(interaction, defenderStillAtTable: true), "Only hidden: it stands");
+    }
+
+    [TestMethod]
+    public async Task SettleAsync_AttackUnlockedThenConfirmedOutsideTheExchange_AftermathNotAppliedAsTheOldLocker()
+    {
+        // Whoever locked in the attack and unlocked it is no longer who the result is applied as
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand, SureHit());
+        await Payments.LockInAttackAsync(Caller, id);
+        await Payments.UnlockAsync(id, ExchangeSide.Attacker);
+        await Targeting.ConfirmAttackerAsync(id); // straight through the manager
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+        await Payments.SettleAsync(id);
+
+        var aftermath = await Payments.ApplyAttackerAftermathAsync(Caller, id);
+
+        Assert.AreEqual(ResultStatus.Applied, aftermath.Status, "Not applied before as the attacker's old locker");
+    }
+
+    [TestMethod]
+    public async Task ApplyHitAsync_HitDroppedBecauseTheDefenderWasDeleted_AlreadyAppliedWithoutReloading()
+    {
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand, SureHit());
+        await Payments.LockInAttackAsync(Caller, id);
+        Unit.FailAfter = 1; // the defense's lock-in is saved; applying the hit fails
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+        await Payments.SettleAsync(id);
+        await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(brigand);
+        Unit.Fail = false;
+        await Payments.SettleAsync(id); // the retry finds the defender gone: the hit is dropped
+
+        var accepted = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.AreEqual(ResultStatus.AlreadyApplied, accepted.Status);
+        Assert.IsNull(accepted.Outcome);
+    }
+
+    /// <summary>The activity log lines published for the table, in order.</summary>
+    private System.Collections.Generic.List<string> WatchLog()
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        Services!.GetRequiredService<IActivityLogService>().Subscribe(TableId, m => { lock (lines) lines.Add(m.Message); });
+        return lines;
+    }
+
+    [TestMethod]
+    public async Task AdvanceRoundsAsync_OpenExchange_SettledBeforeTheTableMovesOn()
+    {
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var id = await StartAsync(ligo, brigand, SureHit());
+        await Payments.LockInAttackAsync(Caller, id);
+        var log = WatchLog();
+
+        await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(TableId);
+
+        int settled = log.FindIndex(l => l.Contains("resolved as the round ended"));
+        int advanced = log.FindIndex(l => l.StartsWith("Advanced to round"));
+        Assert.IsTrue(settled >= 0 && advanced >= 0, string.Join(" | ", log));
+        Assert.IsTrue(settled < advanced, "Round 1's exchange is settled before the table moves to round 2: " + string.Join(" | ", log));
+        Assert.IsTrue(log.FindIndex(l => l.Contains("took")) < advanced, "...and its hit lands in round 1");
+    }
+
+    [TestMethod]
+    public async Task EndCombatAsync_OpenExchanges_SettledLikeTheEndOfARound()
+    {
+        // A locked-in attack resolves (passive defense) and its hit lands; an attack not locked in is
+        // called off and the defender's dodge refunded, before the round state is cleared
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var guard = await CharacterAsync("Guard", isNpc: true);
+        var ogre = await CharacterAsync("Ogre", isNpc: true);
+        await TableAsync(ligo, brigand, guard, ogre);
+        var lockedIn = await StartAsync(ligo, brigand, SureHit());
+        await Payments.LockInAttackAsync(Caller, lockedIn);
+        var (open, _) = await Targeting.StartInteractionAsync(TableId, guard, "Guard", ogre, "Ogre", Sword());
+        await Payments.LockInDefenseAsync(Caller, open.InteractionId, Dodge());
+        var log = WatchLog();
+
+        var result = await Services!.GetRequiredService<TableTimeService>().EndCombatAsync(TableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        Assert.AreEqual(TargetingState.Resolved, Targeting.GetInteraction(lockedIn)!.State);
+        Assert.IsTrue((await Characters.FetchAsync(brigand)).Fatigue.PendingDamage > 0, "The hit landed");
+        Assert.AreEqual(TargetingState.Cancelled, open.State);
+        Assert.AreEqual((6, 10), await PoolsAsync(ogre), "The dodge is given back");
+        Assert.IsTrue(log.FindIndex(l => l.Contains("as combat ended")) < log.IndexOf("Combat ended"), string.Join(" | ", log));
     }
 
     #endregion

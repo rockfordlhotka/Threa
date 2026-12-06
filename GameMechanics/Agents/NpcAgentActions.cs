@@ -481,10 +481,10 @@ public class NpcAgentActions
         if (done.State != TargetingState.Resolved || done.Resolution is null)
         {
             // Nobody answered in time: the defense stays locked in (paid), so the attack can still
-            // resolve; the GM applies its hit from the GM table then
+            // resolve; its hit then lands on the NPC by itself (at the latest when the round ends)
             return AgentActionResult.From(AgentActionOutcome.Withdrawn,
                 $"{plan.Interaction.AttackerName} hasn't locked in the attack yet; {npc.Name}'s defense stays locked in. " +
-                "If the attack resolves, the GM applies its result on the GM table.", proposal.Id);
+                "If the attack resolves (at the latest when the round ends), its hit lands on " + npc.Name + " automatically.", proposal.Id);
         }
 
         // The NPC's side of the result: the exchange applied the hit at resolution, and logged it
