@@ -39,7 +39,7 @@ namespace GameMechanics
     /// </summary>
     public void RerollAttributes(IDiceRoller dice)
     {
-      if (Parent is CharacterEdit { IsPlayable: true })
+      if (this.Any(a => !a.IsBaseValueEditable))
         throw new InvalidOperationException("Attributes can't be rerolled once the character is active.");
       foreach (var attribute in this)
       {
@@ -47,6 +47,16 @@ namespace GameMechanics
       }
 
       _initialSum = this.Sum(a => a.BaseValue);
+    }
+
+    /// <summary>
+    /// Re-runs the attributes' rules after something they depend on changed on the character
+    /// (activated, made an NPC or template).
+    /// </summary>
+    internal void RecheckRules()
+    {
+      foreach (var attribute in this)
+        attribute.RecheckRules();
     }
 
     protected override void OnChildChanged(Csla.Core.ChildChangedEventArgs e)

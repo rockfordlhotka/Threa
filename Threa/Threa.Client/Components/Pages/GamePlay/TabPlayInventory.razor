@@ -1533,7 +1533,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error moving item: {ex.Message}";
+            errorMessage = $"Error moving item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1584,7 +1584,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error removing item: {ex.Message}";
+            errorMessage = $"Error removing item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1678,7 +1678,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error dropping item: {ex.Message}";
+            errorMessage = $"Error dropping item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

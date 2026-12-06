@@ -10,12 +10,6 @@ namespace GameMechanics
   /// </summary>
   public static class SkillAdvancement
   {
-    /// <summary>The highest level a skill can be raised to with XP.</summary>
-    public const int MaxLevel = 10;
-
-    /// <summary>The difficulty used when a skill's definition wasn't loaded.</summary>
-    public const int DefaultDifficulty = 5;
-
     /// <summary>
     /// The skill's difficulty for XP costs: its trained difficulty (the character has had
     /// training) or its untrained one.
@@ -23,15 +17,15 @@ namespace GameMechanics
     public static int Difficulty(SkillEdit skill, bool trained = true)
     {
       var difficulty = trained ? skill.TrainedDifficulty : skill.UntrainedDifficulty;
-      return difficulty is >= 1 and <= 14 ? difficulty : DefaultDifficulty;
+      return difficulty is >= 1 and <= 14 ? difficulty : GameRules.DefaultSkillDifficulty;
     }
 
     /// <summary>
-    /// The XP the next level costs, or null at <see cref="MaxLevel"/>.
+    /// The XP the next level costs, or null at <see cref="GameRules.MaxSkillLevel"/>.
     /// </summary>
     public static int? NextLevelCost(SkillEdit skill, bool trained = true)
     {
-      if (skill.Level >= MaxLevel) return null;
+      if (skill.Level >= GameRules.MaxSkillLevel) return null;
       return SkillCost.GetLevelUpCost(Math.Max(skill.Level, 0), Difficulty(skill, trained));
     }
 
@@ -40,7 +34,7 @@ namespace GameMechanics
     /// </summary>
     public static int CumulativeCost(SkillEdit skill)
     {
-      return SkillCost.GetCumulativeCost(Math.Clamp(skill.Level, 0, MaxLevel), Difficulty(skill));
+      return SkillCost.GetCumulativeCost(Math.Clamp(skill.Level, 0, GameRules.MaxSkillLevel), Difficulty(skill));
     }
 
     /// <summary>Why the character can't buy the skill's next level now, or null.</summary>
@@ -132,7 +126,7 @@ namespace GameMechanics
     {
       if (!character.IsTemplate)
         return "Only an NPC template's skill levels can be set directly.";
-      skill.Level = Math.Clamp(level, 0, MaxLevel);
+      skill.Level = Math.Clamp(level, 0, GameRules.MaxSkillLevel);
       skill.XPSpent = CumulativeCost(skill);
       return null;
     }

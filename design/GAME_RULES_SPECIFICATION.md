@@ -210,6 +210,14 @@ During character creation:
 4. **Starting Skills**: Core attribute skills are set to their calculated attribute values
 5. **Skill Point Allocation**: Player receives bonus skill points to distribute among learned skills
 
+Adjusting attributes:
+
+- During creation the player may move points between attributes: the total of the base values stays
+  what was rolled, and each base value stays within 6-14 (what 10 + 4dF can roll). NPCs and NPC
+  templates are the GM's and may go beyond that range (a monster's STR 18).
+- Once the character is activated, its player can't change or reroll its attributes. A game master
+  or administrator still can (the GM's character sheet), without the creation range or the fixed total.
+
 ---
 
 ## Skill System

@@ -19,6 +19,12 @@
         <button @onclick="RerollAttributes" class="btn btn-secondary">Reroll Attributes</button>
     </div>
 }
+else if (vm.Model.AttributeList.Any(a => a.IsBaseValueEditable))
+{
+    <div class="alert alert-warning">
+        This character is playable. As a game master you can still adjust its attributes.
+    </div>
+}
 else
 {
     <div class="alert alert-warning">
@@ -41,13 +47,14 @@ else
             <tr>
                 <td>@GetAttributeDisplayName(item.Name)</td>
                 <td>
-                    @if (!vm.Model.IsPlayable)
+                    @if (item.IsBaseValueEditable)
                     {
+                        var creationRange = item.InCreation && !vm.Model.IsNpc;
                         <input type="number"
                                @bind="item.BaseValue"
                                @bind:event="oninput"
-                               min="@(vm.Model.IsNpc ? null : (int?)GameMechanics.GameRules.MinAttributeBase)"
-                               max="@(vm.Model.IsNpc ? null : (int?)GameMechanics.GameRules.MaxAttributeBase)"
+                               min="@(creationRange ? (int?)GameMechanics.GameRules.MinAttributeBase : null)"
+                               max="@(creationRange ? (int?)GameMechanics.GameRules.MaxAttributeBase : null)"
                                style="width: 60px;" />
                         @foreach (var rule in item.BrokenRulesCollection)
                         {

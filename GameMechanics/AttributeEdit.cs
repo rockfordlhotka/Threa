@@ -68,10 +68,13 @@ namespace GameMechanics
     /// <summary>The character this attribute belongs to (null while it isn't in one).</summary>
     private CharacterEdit? Character => (Parent as AttributeEditList)?.Parent as CharacterEdit;
 
+    /// <summary>Re-runs this attribute's rules (they read the character's flags).</summary>
+    internal void RecheckRules() => BusinessRules.CheckRules(BaseValueProperty);
+
     /// <summary>
     /// Whether the character is still being created (not yet activated, <see cref="CharacterEdit.Activate"/>).
     /// </summary>
-    private bool InCreation => Character?.IsPlayable != true;
+    public bool InCreation => Character?.IsPlayable != true;
 
     /// <summary>
     /// Whether the caller can change the base value: during creation, or a game master or

@@ -70,9 +70,14 @@ public static class ContainerRules
     /// </summary>
     public static decimal CarriedWeight(IReadOnlyCollection<CharacterItem> items, Func<int, ItemTemplate?> templateOf)
     {
-        var ids = items.Select(i => i.Id).ToHashSet();
+        // Only a parent that is weighed as a container adds its contents; an item inside anything
+        // else (a missing template, a template no longer a container) counts on its own
+        var containers = items
+            .Where(i => templateOf(i.ItemTemplateId) is { } template && IsContainer(template))
+            .Select(i => i.Id)
+            .ToHashSet();
         return items
-            .Where(i => i.ContainerItemId is not { } parent || !ids.Contains(parent))
+            .Where(i => i.ContainerItemId is not { } parent || !containers.Contains(parent))
             .Sum(i => WeightWithContents(i, items, templateOf));
     }
 

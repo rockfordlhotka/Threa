@@ -98,11 +98,11 @@ public class UiRulesInMechanicsTests : TestBase
     {
         var character = NewCharacter(xp: 100000);
         var swords = await AddSkillAsync(character, "Swords");
-        swords.Level = SkillAdvancement.MaxLevel;
+        swords.Level = GameRules.MaxSkillLevel;
 
         Assert.IsNull(SkillAdvancement.NextLevelCost(swords));
         StringAssert.Contains(SkillAdvancement.Raise(character, swords), "maximum level");
-        Assert.AreEqual(SkillAdvancement.MaxLevel, swords.Level);
+        Assert.AreEqual(GameRules.MaxSkillLevel, swords.Level);
     }
 
     [TestMethod]
@@ -213,8 +213,8 @@ public class UiRulesInMechanicsTests : TestBase
         character.IsTemplate = true;
         Assert.IsNull(SkillAdvancement.SetTemplateLevel(character, swords, 12));
 
-        Assert.AreEqual(SkillAdvancement.MaxLevel, swords.Level, "Clamped");
-        Assert.AreEqual(SkillCost.GetCumulativeCost(SkillAdvancement.MaxLevel, swords.TrainedDifficulty), swords.XPSpent);
+        Assert.AreEqual(GameRules.MaxSkillLevel, swords.Level, "Clamped");
+        Assert.AreEqual(SkillCost.GetCumulativeCost(GameRules.MaxSkillLevel, swords.TrainedDifficulty), swords.XPSpent);
     }
 
     // === Attributes ===
@@ -245,6 +245,46 @@ public class UiRulesInMechanicsTests : TestBase
         str.BaseValue = 18;
 
         Assert.IsTrue(str.IsValid, str.BrokenRulesCollection.ToString());
+    }
+
+    [TestMethod]
+    public void AttributeBase_OutOfRangeThenMadeAnNpc_RuleClears()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+        str.BaseValue = 18;
+        Assert.IsFalse(str.IsValid);
+
+        character.IsNpc = true;
+
+        Assert.IsTrue(str.IsValid, "The creation range is for player characters");
+        character.IsNpc = false;
+        Assert.IsFalse(str.IsValid, "And comes back for a player character");
+    }
+
+    [TestMethod]
+    public void AttributeBase_OutOfRangeThenActivated_RuleClears()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+        str.BaseValue = 18;
+        Assert.IsFalse(str.IsValid);
+
+        character.Activate();
+
+        Assert.IsTrue(str.IsValid, "The creation range is over once the character is active");
+    }
+
+    [TestMethod]
+    public void RerollAttributes_ActiveCharacterAndAGameMaster_Rerolls()
+    {
+        var character = NewCharacter();
+        character.Activate();
+        SignIn(1, Player.Roles.GameMaster);
+
+        character.AttributeList.RerollAttributes(new DeterministicDiceRoller().SetDefaults(fudgeResult: 0));
+
+        Assert.IsTrue(character.AttributeList.All(a => a.BaseValue == 10));
     }
 
     [TestMethod]
@@ -307,6 +347,23 @@ public class UiRulesInMechanicsTests : TestBase
         var carried = ContainerRules.CarriedWeight(items, id => templates.GetValueOrDefault(id));
 
         Assert.AreEqual(2m + 30m * 0.1m + 10m, carried);
+    }
+
+    [TestMethod]
+    public void CarriedWeight_ItemInsideANonContainerOrUnknownTemplate_StillCounted()
+    {
+        var templates = new Dictionary<int, ItemTemplate>
+        {
+            [1] = Template(1, weight: 1m),          // no longer a container
+            [2] = Template(2, weight: 10m),
+        };
+        var oldBag = Item(1);
+        var unknown = Item(99);                  // template missing
+        var items = new List<CharacterItem> { oldBag, unknown, Item(2, oldBag.Id), Item(2, unknown.Id) };
+
+        var carried = ContainerRules.CarriedWeight(items, id => templates.GetValueOrDefault(id));
+
+        Assert.AreEqual(1m + 0m + 10m + 10m, carried);
     }
 
     [TestMethod]

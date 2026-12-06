@@ -34,4 +34,10 @@ public static class GameRules
 
     /// <summary>The highest base value a player can give an attribute during creation.</summary>
     public const int MaxAttributeBase = 14;
+
+    /// <summary>The highest level a skill can be raised to with XP (SKILL_PROGRESSION.md).</summary>
+    public const int MaxSkillLevel = 10;
+
+    /// <summary>The XP difficulty (1-14) used for a skill whose definition wasn't loaded.</summary>
+    public const int DefaultSkillDifficulty = 5;
 }
