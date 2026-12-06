@@ -48,7 +48,7 @@ public partial class Play
         if (table != null || !localIsInCombat || count <= 0 || character == null) return;
 
         localCurrentRound += count;
-        localTimeSeconds += count * 3; // 3 seconds per round per design spec
+        localTimeSeconds += count * GameMechanics.GameRules.SecondsPerRound;
 
         // Process game mechanics for each round (AP recovery, pending pools, effects)
         for (int i = 0; i < count; i++)
@@ -76,12 +76,12 @@ public partial class Play
         // Map seconds to TimeEventType + count for ProcessTimeSkip
         var (skipUnit, skipCount) = seconds switch
         {
-            60 => (GameMechanics.Time.TimeEventType.EndOfMinute, 1),
+            GameMechanics.GameRules.SecondsPerMinute => (GameMechanics.Time.TimeEventType.EndOfMinute, 1),
             GameMechanics.GameRules.SecondsPerTurn => (GameMechanics.Time.TimeEventType.EndOfTurn, 1),
             3600 => (GameMechanics.Time.TimeEventType.EndOfHour, 1),
             86400 => (GameMechanics.Time.TimeEventType.EndOfDay, 1),
             604800 => (GameMechanics.Time.TimeEventType.EndOfWeek, 1),
-            _ => (GameMechanics.Time.TimeEventType.EndOfMinute, Math.Max(1, seconds / 60))
+            _ => (GameMechanics.Time.TimeEventType.EndOfMinute, Math.Max(1, seconds / GameMechanics.GameRules.SecondsPerMinute))
         };
 
         // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration)
@@ -89,8 +89,8 @@ public partial class Play
 
         string timeDesc = seconds switch
         {
-            60 => "1 minute",
-            600 => "10 minutes",
+            GameMechanics.GameRules.SecondsPerMinute => "1 minute",
+            GameMechanics.GameRules.SecondsPerTurn => "10 minutes",
             3600 => "1 hour",
             86400 => "1 day",
             604800 => "1 week",

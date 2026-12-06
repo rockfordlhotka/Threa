@@ -113,7 +113,7 @@ public partial class Play
             }
             catch (Exception ex)
             {
-                errorMessage = $"Error refreshing character: {ex.Message}";
+                errorMessage = $"Error refreshing character: {Threa.Services.UserErrors.Describe(ex)}";
                 StateHasChanged();
             }
         });
@@ -165,7 +165,7 @@ public partial class Play
             }
             catch (Exception ex)
             {
-                errorMessage = $"{errorPrefix}: {ex.Message}";
+                errorMessage = $"{errorPrefix}: {Threa.Services.UserErrors.Describe(ex)}";
                 StateHasChanged();
             }
         });
@@ -220,7 +220,7 @@ public partial class Play
             }
             catch (Exception ex)
             {
-                errorMessage = $"Error processing character update: {ex.Message}";
+                errorMessage = $"Error processing character update: {Threa.Services.UserErrors.Describe(ex)}";
                 StateHasChanged();
             }
         });
@@ -249,7 +249,7 @@ public partial class Play
             }
             catch (Exception ex)
             {
-                errorMessage = $"Error processing table update: {ex.Message}";
+                errorMessage = $"Error processing table update: {Threa.Services.UserErrors.Describe(ex)}";
                 StateHasChanged();
             }
         });

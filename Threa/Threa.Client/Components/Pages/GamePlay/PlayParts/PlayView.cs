@@ -19,7 +19,7 @@ public static class PlayView
             var remainingSeconds = effect.ExpiresAtEpochSeconds.Value - (character?.CurrentGameTimeSeconds ?? 0);
             if (remainingSeconds > 0)
             {
-                var remainingRounds = (int)(remainingSeconds / 3);
+                var remainingRounds = (int)(remainingSeconds / GameMechanics.GameRules.SecondsPerRound);
                 duration = $" ({remainingRounds} rounds left)";
             }
             else
