@@ -1,0 +1,107 @@
+@* The Play inventory's open container: its load, its contents, take one out or open a bag inside *@
+@using Threa.Dal.Dto
+
+<div class="card">
+    <div class="card-header bg-info text-white">
+        <div class="d-flex justify-content-between align-items-center">
+            <span>
+                @if (View.ParentOf(Container) is { } parentContainer)
+                {
+                    <button type="button" class="btn btn-sm btn-light py-0 me-2"
+                            title="Up to @View.Name(parentContainer)"
+                            @onclick="() => OnOpen.InvokeAsync(parentContainer)">
+                        <i class="bi bi-arrow-up"></i>
+                    </button>
+                }
+                <strong>@View.ContainerPath(Container)</strong>
+            </span>
+            <button type="button" class="btn-close btn-close-white" @onclick="OnClose"></button>
+        </div>
+        @{ var capacity = View.Load(Container); }
+        <div class="small mt-1">
+            @if (capacity.MaxWeight.HasValue)
+            {
+                <span class="@(capacity.WeightPercent >= 100 ? "text-warning" : "")">
+                    Weight: @capacity.CurrentWeight.ToString("0.#")/@capacity.MaxWeight.Value.ToString("0.#") lbs
+                </span>
+            }
+            @if (capacity.MaxVolume.HasValue)
+            {
+                <span class="ms-2 @(capacity.VolumePercent >= 100 ? "text-warning" : "")">
+                    Volume: @capacity.CurrentVolume.ToString("0.#")/@capacity.MaxVolume.Value.ToString("0.#")
+                </span>
+            }
+            @if (capacity.IsOverCapacity)
+            {
+                <span class="badge bg-warning text-dark ms-2">Over Capacity</span>
+            }
+        </div>
+    </div>
+    <div class="card-body">
+        @if (!Contents.Any())
+        {
+            <p class="text-muted text-center">Container is empty.</p>
+        }
+        else
+        {
+            <div class="container-grid">
+                @foreach (var item in Contents)
+                {
+                    <div class="container-item @(SelectedItem?.Id == item.Id ? "selected" : "")"
+                         title="@View.Tooltip(item)"
+                         @onclick="() => OnSelect.InvokeAsync(item)">
+                        <span class="item-icon">@InventoryView.Icon(item)</span>
+                        <span class="item-name">@InventoryView.DisplayName(item)</span>
+                        @if (item.Template?.IsStackable == true && item.StackSize > 1)
+                        {
+                            <span class="item-qty">@($"x{item.StackSize}")</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+    <div class="card-footer">
+        <button class="btn btn-outline-primary btn-sm"
+                disabled="@(SelectedItem == null)"
+                @onclick="OnRemove">
+            Remove to Inventory
+        </button>
+        @if (SelectedItem is { } bag && View.HoldsItems(bag))
+        {
+            <button class="btn btn-outline-secondary btn-sm ms-2" @onclick="() => OnOpen.InvokeAsync(bag)">
+                <i class="bi bi-box-arrow-in-down-right"></i> Open
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    [Parameter, EditorRequired]
+    public CharacterItem Container { get; set; } = null!;
+
+    /// <summary>What's directly inside the container.</summary>
+    [Parameter]
+    public IReadOnlyList<CharacterItem> Contents { get; set; } = [];
+
+    /// <summary>The item selected inside the container, if any.</summary>
+    [Parameter]
+    public CharacterItem? SelectedItem { get; set; }
+
+    [Parameter]
+    public EventCallback<CharacterItem> OnSelect { get; set; }
+
+    /// <summary>Open another container in the panel (the one above, or a bag inside).</summary>
+    [Parameter]
+    public EventCallback<CharacterItem> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>Take the selected item out to the inventory.</summary>
+    [Parameter]
+    public EventCallback OnRemove { get; set; }
+}

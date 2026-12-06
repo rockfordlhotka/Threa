@@ -1,0 +1,129 @@
+@* What can be done with the item selected in the Play inventory: drop, reload/unload, equip, use, put in a bag *@
+@using Threa.Dal.Dto
+@using GameMechanics.Items
+@using GameMechanics.Combat
+
+<div class="inventory-actions mt-3 p-2 border-top">
+    <button class="btn btn-outline-danger"
+            disabled="@(Selected == null)"
+            @onclick="OnDrop">
+        <i class="bi bi-trash"></i> Drop
+    </button>
+    @if (View.IsReloadableAmmoContainer(Selected) && View.CompatibleLooseAmmo(Selected!).Any())
+    {
+        <button class="btn btn-outline-primary ms-2" @onclick="OnReloadMagazine">
+            <i class="bi bi-box-arrow-in-down"></i> Reload
+        </button>
+    }
+    @if (View.IsUnloadableAmmoContainer(Selected))
+    {
+        <button class="btn btn-outline-warning ms-2" @onclick="OnUnloadMagazine">
+            <i class="bi bi-box-arrow-up"></i> Unload
+        </button>
+    }
+    @if (View.IsReloadableWeapon(Selected) && View.CompatibleAmmoForWeapon(Selected!).Any())
+    {
+        <button class="btn btn-outline-primary ms-2" @onclick="OnReloadWeapon">
+            <i class="bi bi-box-arrow-in-down"></i> Reload
+        </button>
+    }
+    @if (View.IsUnloadableWeapon(Selected))
+    {
+        <button class="btn btn-outline-warning ms-2" @onclick="OnUnloadWeapon">
+            <i class="bi bi-box-arrow-up"></i> Unload
+        </button>
+    }
+    @{
+        var template = Selected != null ? View.TemplateOf(Selected) : null;
+        var showEquip = Selected != null && !Selected.IsEquipped &&
+                        template != null && EquipmentRules.IsEquippableType(template.ItemType);
+        // One possible slot (or all of them): equip straight away; else the player picks a slot
+        var equipDirect = showEquip && (template!.OccupiesAllSlots || template.EquipmentSlots.Count <= 1);
+    }
+    @if (showEquip)
+    {
+        @if (equipDirect)
+        {
+            <button class="btn btn-outline-success ms-2" @onclick="OnEquip">
+                <i class="bi bi-shield-check"></i> Equip
+            </button>
+        }
+        else
+        {
+            <span class="ms-2 text-success small fst-italic">
+                <i class="bi bi-arrow-right"></i> Click a highlighted slot to equip
+            </span>
+        }
+    }
+    @if (template != null && ItemActivationService.IsUsable(template))
+    {
+        @* Using an item is an action: its On Use effects apply, a consumable is used up *@
+        <button class="btn btn-outline-primary ms-2" @onclick="OnUse"
+                title="An action (@EquipmentService.Describe(ActionCost.For(CostType)))">
+            <i class="bi bi-capsule"></i> Use
+        </button>
+    }
+    @if (Selected != null && !(InCombat && Selected.IsEquipped))
+    {
+        var destinations = View.Destinations(Selected);
+        @if (destinations.Count > 0)
+        {
+            <select @key="putInAttempt" class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
+                    title="Put the selected item in a bag (bags inside bags too)"
+                    @onchange="PutIn">
+                <option value="">Put in...</option>
+                @foreach (var destination in destinations)
+                {
+                    <option value="@destination.Id">@View.ContainerPath(destination)</option>
+                }
+            </select>
+        }
+    }
+    @if (Selected != null)
+    {
+        <span class="ms-3 text-muted">
+            Selected: <strong>@View.Name(Selected)</strong>
+            @if (Selected.IsEquipped)
+            {
+                <span class="badge bg-success ms-1">Equipped</span>
+            }
+        </span>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    [Parameter]
+    public CharacterItem? Selected { get; set; }
+
+    /// <summary>In combat an equipped item can't go in a bag (taking it off is its own action).</summary>
+    [Parameter]
+    public bool InCombat { get; set; }
+
+    /// <summary>How the player pays for actions (shown on Use).</summary>
+    [Parameter]
+    public ActionCostType CostType { get; set; }
+
+    [Parameter] public EventCallback OnDrop { get; set; }
+    [Parameter] public EventCallback OnReloadMagazine { get; set; }
+    [Parameter] public EventCallback OnUnloadMagazine { get; set; }
+    [Parameter] public EventCallback OnReloadWeapon { get; set; }
+    [Parameter] public EventCallback OnUnloadWeapon { get; set; }
+    [Parameter] public EventCallback OnEquip { get; set; }
+    [Parameter] public EventCallback OnUse { get; set; }
+
+    /// <summary>Put the selected item in this container.</summary>
+    [Parameter] public EventCallback<Guid> OnPutIn { get; set; }
+
+    // Changed after each "Put in..." attempt so the dropdown is rebuilt showing "Put in..." again
+    private int putInAttempt;
+
+    private async Task PutIn(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var containerId))
+            await OnPutIn.InvokeAsync(containerId);
+        putInAttempt++;
+    }
+}

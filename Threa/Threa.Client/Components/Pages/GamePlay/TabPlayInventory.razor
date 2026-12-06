@@ -1,10 +1,12 @@
 @* Inventory Tab for gameplay - Grid-based inventory and equipment slots *@
+@* The parts are in Inventory/; reloading and unloading are in TabPlayInventory.Ammo.cs *@
 @using Threa.Dal
 @using Threa.Dal.Dto
 @using GameMechanics.Items
 @using GameMechanics.Combat
 @using GameMechanics.Effects.Behaviors
 @using Threa.Client.Components.Shared
+@using Threa.Client.Components.Pages.GamePlay.Inventory
 @using Radzen
 
 @inject IDataPortal<CharacterInventory> InventoryPortal
@@ -16,281 +18,7 @@
 @inject DialogService DialogService
 @inject IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 
-<style>
-    .inventory-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
-        gap: 8px;
-        max-height: 500px;
-        overflow-y: auto;
-        padding: 8px;
-        background: var(--color-bg-secondary, #f8f9fa);
-        border-radius: 4px;
-    }
-
-    .inventory-tile {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 8px;
-        border: 1px solid var(--color-card-border, #dee2e6);
-        border-radius: var(--border-radius, 4px);
-        cursor: pointer;
-        background: var(--color-card-bg, #fff);
-        color: var(--color-text-primary, #212529);
-        min-height: 80px;
-        transition: all 0.15s ease-in-out;
-    }
-
-    .inventory-tile:hover {
-        border-color: var(--color-accent-primary, #adb5bd);
-        background: var(--color-bg-tertiary, #e9ecef);
-    }
-
-    .inventory-tile.equipped {
-        border-color: var(--bs-success);
-        border-width: 2px;
-    }
-
-    .inventory-tile.selected {
-        border-color: var(--bs-primary);
-        border-width: 2px;
-        background: rgba(var(--bs-primary-rgb), 0.1);
-    }
-
-    .inventory-tile.selected.equipped {
-        border-color: var(--bs-primary);
-    }
-
-    .equipped-badge {
-        position: absolute;
-        top: 2px;
-        right: 2px;
-        background: var(--bs-success);
-        color: white;
-        border-radius: 50%;
-        width: 16px;
-        height: 16px;
-        font-size: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .item-quantity {
-        position: absolute;
-        bottom: 2px;
-        right: 2px;
-        background: rgba(0,0,0,0.6);
-        color: white;
-        padding: 0 4px;
-        border-radius: 2px;
-        font-size: 11px;
-    }
-
-    .item-loaded-ammo {
-        position: absolute;
-        bottom: 2px;
-        left: 2px;
-        background: var(--bs-primary);
-        color: white;
-        padding: 0 4px;
-        border-radius: 2px;
-        font-size: 11px;
-    }
-
-    .item-loaded-ammo.empty {
-        background: var(--bs-danger);
-    }
-
-    .item-loaded-ammo.low {
-        background: var(--bs-warning);
-        color: black;
-    }
-
-    .item-icon {
-        font-size: 24px;
-        margin-bottom: 4px;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .item-name {
-        font-size: 11px;
-        text-align: center;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 100%;
-        white-space: nowrap;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .equipment-slots-container {
-        max-height: 600px;
-        overflow-y: auto;
-    }
-
-    .equipment-slot {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 6px 10px;
-        border-bottom: 1px solid var(--color-card-border, #eee);
-        font-size: 0.9rem;
-    }
-
-    .equipment-slot:last-child {
-        border-bottom: none;
-    }
-
-    .slot-name {
-        color: var(--color-text-muted, #6c757d);
-        min-width: 120px;
-    }
-
-    .slot-item-name {
-        font-weight: 500;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .empty-slot {
-        color: var(--color-text-muted, #adb5bd);
-        font-style: italic;
-    }
-
-    .slot-category {
-        margin-bottom: 1rem;
-    }
-
-    .slot-category h6 {
-        margin-bottom: 0.5rem;
-        font-size: 0.8rem;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-    }
-
-    .slot-category.cybernetics h6 {
-        color: var(--bs-info, #0dcaf0);
-    }
-
-    .slot-category.cybernetics .equipment-slot {
-        border-left: 2px solid var(--bs-info, #0dcaf0);
-        padding-left: 12px;
-    }
-
-    .equipment-slot.clickable {
-        cursor: pointer;
-    }
-
-    .equipment-slot.clickable:hover {
-        background: var(--color-bg-tertiary, #f0f0f0);
-    }
-
-    .equipment-slot.valid-target {
-        background: rgba(var(--bs-success-rgb), 0.1);
-        border-color: var(--bs-success);
-    }
-
-    .equipment-slot.active-skillwire {
-        background: rgba(13, 202, 240, 0.1);
-        border-left-color: var(--bs-info, #0dcaf0);
-    }
-
-    .inventory-actions {
-        background: var(--color-bg-tertiary, #f8f9fa);
-        border-radius: 0 0 4px 4px;
-    }
-
-    .container-grid {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        max-height: 300px;
-        overflow-y: auto;
-    }
-
-    .container-item {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 6px 10px;
-        border: 1px solid var(--color-card-border, #dee2e6);
-        border-radius: var(--border-radius, 4px);
-        cursor: pointer;
-        background: var(--color-card-bg, #fff);
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item:hover {
-        background: var(--color-bg-tertiary, #f0f0f0);
-    }
-
-    .container-item.selected {
-        border-color: var(--bs-primary);
-        background: rgba(var(--bs-primary-rgb), 0.1);
-    }
-
-    .container-item .item-icon {
-        font-size: 16px;
-        width: 20px;
-        text-align: center;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item .item-name {
-        flex: 1;
-        font-size: 0.9rem;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item .item-qty {
-        color: var(--color-text-muted, #6c757d);
-        font-size: 0.8rem;
-    }
-
-    .inventory-tile.is-container {
-        border-style: dashed;
-    }
-
-    .inventory-tile.is-container::before {
-        content: "";
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 3px;
-        background: var(--color-text-muted, #6c757d);
-    }
-
-    .inventory-tile.container-empty::before {
-        background: var(--color-text-muted, #6c757d);
-    }
-
-    .inventory-tile.container-partial {
-        border-color: var(--bs-success);
-    }
-
-    .inventory-tile.container-partial::before {
-        background: var(--bs-success);
-    }
-
-    .inventory-tile.container-warning {
-        border-color: var(--bs-warning);
-    }
-
-    .inventory-tile.container-warning::before {
-        background: var(--bs-warning);
-    }
-
-    .inventory-tile.container-full {
-        border-color: var(--bs-danger);
-    }
-
-    .inventory-tile.container-full::before {
-        background: var(--bs-danger);
-    }
-</style>
+<InventoryStyles />
 
 @if (!string.IsNullOrEmpty(errorMessage))
 {
@@ -315,178 +43,16 @@
 }
 
 <div class="row">
-    <!-- Inventory Grid -->
     <div class="col-md-7">
-        <div class="card mb-3">
-            <div class="card-header bg-primary text-white">
-                <strong>Inventory</strong>
-            </div>
-            <div class="card-body">
-                @if (isLoading)
-                {
-                    <div class="text-center py-4">
-                        <div class="spinner-border text-primary" role="status">
-                            <span class="visually-hidden">Loading...</span>
-                        </div>
-                    </div>
-                }
-                else if (inventoryItems == null || !inventoryItems.Any())
-                {
-                    <p class="text-muted text-center py-3">No items in inventory.</p>
-                }
-                else
-                {
-                    <div class="inventory-grid">
-                        @foreach (var item in inventoryItems.Where(i => i.ContainerItemId == null && !loadedMagazineIds.Contains(i.Id)))
-                        {
-                            <div class="inventory-tile @(item.IsEquipped ? "equipped" : "") @(selectedItemId == item.Id ? "selected" : "") @(IsContainerItem(item) ? "is-container" : "") @GetContainerFillClass(item)"
-                                 title="@GetItemTooltip(item)"
-                                 @onclick="async () => await SelectItem(item)">
-                                @if (item.IsEquipped)
-                                {
-                                    <div class="equipped-badge" title="Equipped">E</div>
-                                }
-                                <div class="item-icon">@GetItemIcon(item)</div>
-                                <div class="item-name">@GetItemDisplayName(item)</div>
-                                @{
-                                    var loadedAmmoInfo = GetLoadedAmmoInfo(item);
-                                }
-                                @if (loadedAmmoInfo.HasAmmo)
-                                {
-                                    <div class="item-loaded-ammo @loadedAmmoInfo.StatusClass" title="@loadedAmmoInfo.Tooltip">
-                                        @loadedAmmoInfo.Display
-                                    </div>
-                                }
-                                @if (item.Template?.IsStackable == true && item.StackSize > 1)
-                                {
-                                    <div class="item-quantity">@($"x{item.StackSize}")</div>
-                                }
-                            </div>
-                        }
-                    </div>
-                }
-            </div>
-        </div>
+        <InventoryGrid View="view" IsLoading="isLoading" SelectedItemId="selectedItem?.Id" OnSelect="SelectItem" />
 
-        <!-- Inventory Actions -->
-        <div class="inventory-actions mt-3 p-2 border-top">
-            <button class="btn btn-outline-danger"
-                    disabled="@(selectedItem == null)"
-                    @onclick="ConfirmDropItem">
-                <i class="bi bi-trash"></i> Drop
-            </button>
-            @if (IsReloadableAmmoContainer(selectedItem) && GetCompatibleLooseAmmo(selectedItem!).Any())
-            {
-                <button class="btn btn-outline-primary ms-2"
-                        @onclick="OpenReloadAmmoContainerModal">
-                    <i class="bi bi-box-arrow-in-down"></i> Reload
-                </button>
-            }
-            @if (IsUnloadableAmmoContainer(selectedItem))
-            {
-                <button class="btn btn-outline-warning ms-2"
-                        @onclick="OpenUnloadAmmoContainerModal">
-                    <i class="bi bi-box-arrow-up"></i> Unload
-                </button>
-            }
-            @if (IsReloadableWeapon(selectedItem) && GetCompatibleAmmoForWeapon(selectedItem!).Any())
-            {
-                <button class="btn btn-outline-primary ms-2"
-                        @onclick="OpenReloadWeaponModal">
-                    <i class="bi bi-box-arrow-in-down"></i> Reload
-                </button>
-            }
-            @if (IsUnloadableWeapon(selectedItem))
-            {
-                <button class="btn btn-outline-warning ms-2"
-                        @onclick="OpenUnloadWeaponModal">
-                    <i class="bi bi-box-arrow-up"></i> Unload
-                </button>
-            }
-            @{
-                var _selTpl = selectedItem != null ? GetTemplate(selectedItem.ItemTemplateId) : null;
-                var _showEquip = selectedItem != null && !selectedItem.IsEquipped &&
-                                 _selTpl != null && EquipmentRules.IsEquippableType(_selTpl.ItemType);
-                var _equipDirect = _showEquip &&
-                                   (_selTpl!.OccupiesAllSlots || _selTpl.EquipmentSlots.Count <= 1);
-            }
-            @if (_showEquip)
-            {
-                @if (_equipDirect)
-                {
-                    <button class="btn btn-outline-success ms-2" @onclick="EquipSelectedItemDirect">
-                        <i class="bi bi-shield-check"></i> Equip
-                    </button>
-                }
-                else
-                {
-                    <span class="ms-2 text-success small fst-italic">
-                        <i class="bi bi-arrow-right"></i> Click a highlighted slot to equip
-                    </span>
-                }
-            }
-            @if (_selTpl != null && ItemActivationService.IsUsable(_selTpl))
-            {
-                @* Using an item is an action: its On Use effects apply, a consumable is used up *@
-                <button class="btn btn-outline-primary ms-2" @onclick="UseSelectedItem"
-                        title="An action (@EquipmentService.Describe(ActionCost.For(equipCostType)))">
-                    <i class="bi bi-capsule"></i> Use
-                </button>
-            }
-            @if (selectedItem != null && !(InCombat && selectedItem.IsEquipped))
-            {
-                var destinations = PutInDestinations(selectedItem);
-                @if (destinations.Count > 0)
-                {
-                    <select @key="putInAttempt" class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
-                            title="Put the selected item in a bag (bags inside bags too)"
-                            @onchange="PutSelectedItemIn">
-                        <option value="">Put in...</option>
-                        @foreach (var destination in destinations)
-                        {
-                            <option value="@destination.Id">@ContainerPath(destination)</option>
-                        }
-                    </select>
-                }
-            }
-            @if (selectedItem != null)
-            {
-                <span class="ms-3 text-muted">
-                    Selected: <strong>@GetItemName(selectedItem)</strong>
-                    @if (selectedItem.IsEquipped)
-                    {
-                        <span class="badge bg-success ms-1">Equipped</span>
-                    }
-                </span>
-            }
-        </div>
+        <InventoryActionsBar View="view" Selected="selectedItem" InCombat="InCombat" CostType="equipCostType"
+                             OnDrop="ConfirmDropItem"
+                             OnReloadMagazine="OpenReloadAmmoContainerModal" OnUnloadMagazine="OpenUnloadAmmoContainerModal"
+                             OnReloadWeapon="OpenReloadWeaponModal" OnUnloadWeapon="OpenUnloadWeaponModal"
+                             OnEquip="EquipSelectedItemDirect" OnUse="UseSelectedItem" OnPutIn="PutSelectedItemIn" />
 
-        <!-- Currency -->
-        <div class="card mt-3">
-            <div class="card-header">
-                <strong>Currency</strong>
-            </div>
-            <div class="card-body">
-                @{
-                    var playProvider = CurrencyProviderFactory.GetProvider(Table?.Theme ?? Character?.Setting);
-                }
-                <table class="table table-sm mb-0">
-                    <tbody>
-                        @if (Character?.Wallet != null)
-                        {
-                            @foreach (var entry in Character.CurrentWallet)
-                            {
-                                var denom = playProvider.Denominations.FirstOrDefault(d => d.Code == entry.CurrencyCode);
-                                <tr>
-                                    <td>@(denom?.Name ?? entry.CurrencyCode)</td>
-                                    <td class="text-end"><strong>@entry.Amount</strong> @(denom?.Abbreviation ?? entry.CurrencyCode)</td>
-                                </tr>
-                            }
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
+        <InventoryCurrency Character="Character" Table="Table" />
     </div>
 
     <!-- Equipment Slots / Container Panel / Skillwire Panel -->
@@ -504,222 +70,25 @@
         }
         @if (skillwirePanel != null)
         {
-            var swTemplate = GetTemplate(skillwirePanel.ItemTemplateId);
-            var maxSlots = swTemplate?.MaxChipSlots ?? 0;
-            <div class="card mb-3">
-                <div class="card-header text-white" style="background: var(--bs-info, #0dcaf0);">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <strong><i class="bi bi-cpu me-1"></i>@GetItemName(skillwirePanel)</strong>
-                        <button type="button" class="btn-close btn-close-white" @onclick="CloseSkillwirePanel"></button>
-                    </div>
-                    <div class="small mt-1">
-                        @skillwireChips.Count / @maxSlots chip slots used
-                        @if (skillwireChips.Count >= maxSlots)
-                        {
-                            <span class="badge bg-danger ms-2">Full</span>
-                        }
-                    </div>
-                </div>
-                <div class="card-body">
-                    @if (!skillwireChips.Any())
-                    {
-                        <p class="text-muted text-center py-2">No chips loaded.</p>
-                    }
-                    else
-                    {
-                        <div class="container-grid">
-                            @foreach (var chip in skillwireChips)
-                            {
-                                var grantBonus = chip.Template?.SkillBonuses
-                                    .FirstOrDefault(b => b.BonusType == BonusType.GrantSkill);
-                                <div class="container-item @(selectedSkillwireChipId == chip.Id ? "selected" : "")"
-                                     title="@GetItemTooltip(chip)"
-                                     @onclick="() => SelectSkillwireChip(chip)">
-                                    <span class="item-icon">SC</span>
-                                    <span class="item-name">@GetItemDisplayName(chip)</span>
-                                    @if (grantBonus != null)
-                                    {
-                                        <span class="item-qty" style="color: var(--bs-info);">Lv @((int)grantBonus.BonusValue)</span>
-                                    }
-                                </div>
-                            }
-                        </div>
-                    }
-                    @if (skillwireChips.Count < maxSlots)
-                    {
-                        <p class="text-muted small mt-2 mb-0">
-                            <i class="bi bi-info-circle me-1"></i>
-                            Select a skill chip in inventory, then click the Skillwire slot to load it.
-                        </p>
-                    }
-                </div>
-                <div class="card-footer">
-                    <button class="btn btn-outline-warning btn-sm"
-                            disabled="@(selectedSkillwireChip == null)"
-                            @onclick="UnloadChipFromSkillwire">
-                        <i class="bi bi-box-arrow-up"></i> Unload Chip
-                    </button>
-                </div>
-            </div>
+            <SkillwirePanel View="view" Skillwire="skillwirePanel" Chips="skillwireChips" SelectedChip="selectedSkillwireChip"
+                            OnSelectChip="SelectSkillwireChip" OnClose="CloseSkillwirePanel" OnUnloadChip="UnloadChipFromSkillwire" />
         }
         @if (selectedContainer != null)
         {
-            <div class="card">
-                <div class="card-header bg-info text-white">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <span>
-                            @if (ParentOf(selectedContainer) is { } parentContainer)
-                            {
-                                <button type="button" class="btn btn-sm btn-light py-0 me-2"
-                                        title="Up to @GetItemName(parentContainer)"
-                                        @onclick="() => OpenContainerPanel(parentContainer)">
-                                    <i class="bi bi-arrow-up"></i>
-                                </button>
-                            }
-                            <strong>@ContainerPath(selectedContainer)</strong>
-                        </span>
-                        <button type="button" class="btn-close btn-close-white" @onclick="CloseContainerPanel"></button>
-                    </div>
-                    @{ var capacity = GetContainerCapacity(selectedContainer); }
-                    <div class="small mt-1">
-                        @if (capacity.MaxWeight.HasValue)
-                        {
-                            <span class="@(capacity.WeightPercent >= 100 ? "text-warning" : "")">
-                                Weight: @capacity.CurrentWeight.ToString("0.#")/@capacity.MaxWeight.Value.ToString("0.#") lbs
-                            </span>
-                        }
-                        @if (capacity.MaxVolume.HasValue)
-                        {
-                            <span class="ms-2 @(capacity.VolumePercent >= 100 ? "text-warning" : "")">
-                                Volume: @capacity.CurrentVolume.ToString("0.#")/@capacity.MaxVolume.Value.ToString("0.#")
-                            </span>
-                        }
-                        @if (capacity.IsOverCapacity)
-                        {
-                            <span class="badge bg-warning text-dark ms-2">Over Capacity</span>
-                        }
-                    </div>
-                </div>
-                <div class="card-body">
-                    @if (!containerContents.Any())
-                    {
-                        <p class="text-muted text-center">Container is empty.</p>
-                    }
-                    else
-                    {
-                        <div class="container-grid">
-                            @foreach (var item in containerContents)
-                            {
-                                <div class="container-item @(selectedContainerItemId == item.Id ? "selected" : "")"
-                                     title="@GetItemTooltip(item)"
-                                     @onclick="() => SelectContainerItem(item)">
-                                    <span class="item-icon">@GetItemIcon(item)</span>
-                                    <span class="item-name">@GetItemDisplayName(item)</span>
-                                    @if (item.Template?.IsStackable == true && item.StackSize > 1)
-                                    {
-                                        <span class="item-qty">@($"x{item.StackSize}")</span>
-                                    }
-                                </div>
-                            }
-                        </div>
-                    }
-                </div>
-                <div class="card-footer">
-                    <button class="btn btn-outline-primary btn-sm"
-                            disabled="@(selectedContainerItem == null)"
-                            @onclick="RemoveFromContainer">
-                        Remove to Inventory
-                    </button>
-                    @if (selectedContainerItem != null && GetTemplate(selectedContainerItem.ItemTemplateId) is { } openTemplate
-                         && ContainerRules.HoldsItems(openTemplate))
-                    {
-                        var bag = selectedContainerItem;
-                        <button class="btn btn-outline-secondary btn-sm ms-2" @onclick="() => OpenContainerPanel(bag)">
-                            <i class="bi bi-box-arrow-in-down-right"></i> Open
-                        </button>
-                    }
-                </div>
-            </div>
+            <ContainerPanel View="view" Container="selectedContainer" Contents="containerContents" SelectedItem="selectedContainerItem"
+                            OnSelect="SelectContainerItem" OnOpen="OpenContainerPanel" OnClose="CloseContainerPanel" OnRemove="RemoveFromContainer" />
         }
         else
         {
-            <div class="card">
-                <div class="card-header bg-success text-white">
-                    <strong>Equipment</strong>
-                </div>
-                <div class="card-body equipment-slots-container">
-                    @foreach (var category in slotCategories)
-                    {
-                        <div class="slot-category @(category.Name.StartsWith("Cybernetics") ? "cybernetics" : "")">
-                            <h6 class="text-muted">
-                                @if (category.Name.StartsWith("Cybernetics"))
-                                {
-                                    <i class="bi bi-cpu me-1"></i>
-                                }
-                                @category.Name
-                            </h6>
-                            @foreach (var slot in category.Slots)
-                            {
-                                var equipped = GetEquippedItem(slot);
-                                var equippedTpl = equipped != null ? GetTemplate(equipped.ItemTemplateId) : null;
-                                var isSkillwireSlot = equippedTpl?.MaxChipSlots.HasValue == true;
-                                var isActiveSkillwire = skillwirePanel?.Id == equipped?.Id;
-                                <div class="equipment-slot clickable @(IsValidTarget(slot) ? "valid-target" : "") @(isActiveSkillwire ? "active-skillwire" : "")"
-                                     @onclick="() => OnEquipmentSlotClick(slot)">
-                                    <span class="slot-name">@slot.GetDisplayName()</span>
-                                    @if (equipped != null)
-                                    {
-                                        <span class="slot-item-name">@GetItemDisplayName(equipped)</span>
-                                        @if (isSkillwireSlot)
-                                        {
-                                            var chipCount = GetContainerContents(equipped.Id).Count;
-                                            <span class="badge ms-1" style="background: var(--bs-info);">
-                                                @chipCount/@equippedTpl!.MaxChipSlots
-                                            </span>
-                                        }
-                                    }
-                                    else
-                                    {
-                                        <span class="empty-slot">Empty</span>
-                                    }
-                                </div>
-                            }
-                        </div>
-                    }
-                </div>
-            </div>
+            <EquipmentSlotsPanel View="view" SelectedItem="selectedItem" OpenSkillwireId="skillwirePanel?.Id" OnSlotClick="OnEquipmentSlotClick" />
         }
     </div>
 </div>
 
 @if (showDropQuantityDialog && selectedItem != null)
 {
-    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
-        <div class="modal-dialog modal-sm">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Drop @GetItemName(selectedItem)</h5>
-                    <button type="button" class="btn-close" @onclick="CancelDropQuantity"></button>
-                </div>
-                <div class="modal-body">
-                    <p>How many do you want to drop?</p>
-                    <div class="mb-3">
-                        <label class="form-label">Quantity (max: @selectedItem.StackSize)</label>
-                        <input type="number" class="form-control"
-                               @bind="dropQuantity"
-                               min="1"
-                               max="@selectedItem.StackSize" />
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" @onclick="CancelDropQuantity">Cancel</button>
-                    <button type="button" class="btn btn-danger" @onclick="ConfirmDropQuantity">
-                        Drop @dropQuantity
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <DropQuantityDialog ItemName="@view.Name(selectedItem)" Max="selectedItem.StackSize" @bind-Quantity="dropQuantity"
+                        OnConfirm="ConfirmDropQuantity" OnCancel="CancelDropQuantity" />
 }
 
 @code {
@@ -744,13 +113,10 @@
 
     private ActionCostType equipCostType = ActionCostType.OneAPOneFat;
 
-    private List<CharacterItem>? inventoryItems;
-    private HashSet<Guid> loadedMagazineIds = new();
-    private IReadOnlyDictionary<int, ItemTemplate>? templateCache;
+    // The items as stored now, with their templates
+    private InventoryView view = InventoryView.Empty;
     private bool isLoading = true;
 
-    // Selection state
-    private Guid? selectedItemId;
     private CharacterItem? selectedItem;
     private string? errorMessage;
     private string? successMessage;
@@ -759,78 +125,16 @@
     // Container panel state
     private CharacterItem? selectedContainer;
     private List<CharacterItem> containerContents = new();
-    private Guid? selectedContainerItemId;
     private CharacterItem? selectedContainerItem;
 
     // Skillwire chip panel state
     private CharacterItem? skillwirePanel;
     private List<CharacterItem> skillwireChips = new();
-    private Guid? selectedSkillwireChipId;
     private CharacterItem? selectedSkillwireChip;
 
     // Drop quantity dialog state
     private int dropQuantity = 1;
-    private bool showDropQuantityDialog = false;
-
-    private static readonly SlotCategory[] slotCategories = new[]
-    {
-        new SlotCategory("Weapons", new[] {
-            EquipmentSlot.MainHand,
-            EquipmentSlot.OffHand,
-            EquipmentSlot.TwoHand
-        }),
-        new SlotCategory("Head & Neck", new[] {
-            EquipmentSlot.Head,
-            EquipmentSlot.Face,
-            EquipmentSlot.Ears,
-            EquipmentSlot.Neck
-        }),
-        new SlotCategory("Body", new[] {
-            EquipmentSlot.Shoulders,
-            EquipmentSlot.Back,
-            EquipmentSlot.Chest,
-            EquipmentSlot.Waist
-        }),
-        new SlotCategory("Arms", new[] {
-            EquipmentSlot.ArmLeft, EquipmentSlot.ArmRight,
-            EquipmentSlot.WristLeft, EquipmentSlot.WristRight,
-            EquipmentSlot.HandLeft, EquipmentSlot.HandRight
-        }),
-        new SlotCategory("Legs & Feet", new[] {
-            EquipmentSlot.Legs,
-            EquipmentSlot.AnkleLeft, EquipmentSlot.AnkleRight,
-            EquipmentSlot.FootLeft, EquipmentSlot.FootRight
-        }),
-        new SlotCategory("Rings - Left", new[] {
-            EquipmentSlot.FingerLeft1, EquipmentSlot.FingerLeft2,
-            EquipmentSlot.FingerLeft3, EquipmentSlot.FingerLeft4,
-            EquipmentSlot.FingerLeft5
-        }),
-        new SlotCategory("Rings - Right", new[] {
-            EquipmentSlot.FingerRight1, EquipmentSlot.FingerRight2,
-            EquipmentSlot.FingerRight3, EquipmentSlot.FingerRight4,
-            EquipmentSlot.FingerRight5
-        }),
-        new SlotCategory("Cybernetics - Head", new[] {
-            EquipmentSlot.ImplantNeural,
-            EquipmentSlot.ImplantOpticLeft, EquipmentSlot.ImplantOpticRight,
-            EquipmentSlot.ImplantAuralLeft, EquipmentSlot.ImplantAuralRight
-        }),
-        new SlotCategory("Cybernetics - Body", new[] {
-            EquipmentSlot.ImplantCardiac, EquipmentSlot.ImplantSpine,
-            EquipmentSlot.ImplantSubdermal, EquipmentSlot.ImplantOrgan
-        }),
-        new SlotCategory("Cybernetics - Arms", new[] {
-            EquipmentSlot.ImplantArmLeft, EquipmentSlot.ImplantArmRight,
-            EquipmentSlot.ImplantHandLeft, EquipmentSlot.ImplantHandRight
-        }),
-        new SlotCategory("Cybernetics - Legs", new[] {
-            EquipmentSlot.ImplantLegLeft, EquipmentSlot.ImplantLegRight,
-            EquipmentSlot.ImplantFootLeft, EquipmentSlot.ImplantFootRight
-        })
-    };
-
-    private record SlotCategory(string Name, EquipmentSlot[] Slots);
+    private bool showDropQuantityDialog;
 
     protected override async Task OnInitializedAsync()
     {
@@ -850,7 +154,7 @@
     {
         if (Character == null || Character.Id == 0)
         {
-            inventoryItems = new List<CharacterItem>();
+            view = InventoryView.Empty;
             isLoading = false;
             return;
         }
@@ -862,15 +166,7 @@
 
             // The items come with their templates
             var inventory = await InventoryPortal.FetchAsync(Character.Id);
-            inventoryItems = inventory.Items.ToList();
-            templateCache = inventory.Templates;
-
-            // Collect magazine IDs currently loaded in weapons so they can be hidden from inventory
-            loadedMagazineIds = inventoryItems
-                .Select(i => WeaponAmmoState.FromJson(i.CustomProperties).LoadedMagazineId)
-                .Where(id => id.HasValue)
-                .Select(id => id!.Value)
-                .ToHashSet();
+            view = new InventoryView(inventory.Items.ToList(), inventory.Templates);
         }
         catch (Exception ex)
         {
@@ -883,160 +179,42 @@
         }
     }
 
-    private string GetItemDisplayName(CharacterItem item)
-    {
-        return item.CustomName ?? item.Template?.Name ?? "Unknown Item";
-    }
+    private void Select(CharacterItem? item) => selectedItem = item;
 
-    private string GetItemIcon(CharacterItem item)
-    {
-        if (item.Template == null)
-            return "?";
-
-        return item.Template.ItemType switch
-        {
-            ItemType.Weapon => "W",
-            ItemType.Armor => "A",
-            ItemType.Shield => "S",
-            ItemType.Ammunition => "*",
-            ItemType.AmmoContainer => "M",
-            ItemType.Consumable => "+",
-            ItemType.Container => "[]",
-            ItemType.Jewelry => "o",
-            ItemType.Clothing => "C",
-            ItemType.Food => "F",
-            ItemType.Drink => "D",
-            ItemType.Tool => "T",
-            ItemType.Key => "K",
-            ItemType.Magic => "~",
-            ItemType.Treasure => "$",
-            ItemType.RawMaterial => "R",
-            ItemType.Miscellaneous => "?",
-            ItemType.Implant => "Im",
-            ItemType.SkillChip => "SC",
-            _ => "?"
-        };
-    }
-
-    private CharacterItem? GetEquippedItem(EquipmentSlot slot)
-    {
-        return inventoryItems?.FirstOrDefault(i => i.IsEquipped &&
-            (i.EquippedSlots.Contains(slot) || i.EquippedSlot == slot));
-    }
-
-    // Loaded ammo display info
-    private record LoadedAmmoInfo(bool HasAmmo, string Display, string StatusClass, string Tooltip);
-
-    /// <summary>
-    /// Gets loaded ammo information for display on inventory tiles.
-    /// Shows ammo count for ammo containers and weapons with magazines.
-    /// </summary>
-    private LoadedAmmoInfo GetLoadedAmmoInfo(CharacterItem item)
-    {
-        var template = GetTemplate(item.ItemTemplateId);
-        if (template == null)
-            return new LoadedAmmoInfo(false, "", "", "");
-
-        // Check for ammo containers (magazines, quivers, speedloaders)
-        if (template.ItemType == ItemType.AmmoContainer)
-        {
-            var containerState = GameMechanics.Combat.AmmoContainerState.FromJson(item.CustomProperties);
-            var containerProps = AmmoContainerProperties.FromJson(template.CustomProperties);
-
-            int loaded = containerState.LoadedAmmo;
-            int maxCapacity = containerState.MaxCapacity;
-            if (maxCapacity == 0 && containerProps != null)
-                maxCapacity = containerProps.Capacity;
-
-            if (maxCapacity == 0)
-                return new LoadedAmmoInfo(false, "", "", "");
-
-            string statusClass = "";
-            if (loaded == 0)
-                statusClass = "empty";
-            else if (loaded <= maxCapacity / 4)
-                statusClass = "low";
-
-            string ammoType = containerState.AmmoType ?? containerProps?.AmmoType ?? "";
-            string tooltip = $"{loaded}/{maxCapacity} rounds";
-            if (!string.IsNullOrEmpty(ammoType))
-                tooltip += $" ({ammoType})";
-
-            return new LoadedAmmoInfo(true, $"x{loaded}", statusClass, tooltip);
-        }
-
-        // Check for weapons with loaded ammo
-        if (template.ItemType == ItemType.Weapon)
-        {
-            var weaponState = GameMechanics.Combat.WeaponAmmoState.FromJson(item.CustomProperties);
-            int totalAmmo = weaponState.TotalAvailable; // Includes chamber
-
-            // Only show if weapon has ammo capacity (ranged weapons)
-            if (totalAmmo > 0 || weaponState.LoadedMagazineId.HasValue)
-            {
-                string statusClass = "";
-                if (totalAmmo == 0)
-                    statusClass = "empty";
-                // Can't easily determine "low" without capacity info from template
-
-                string tooltip = $"{totalAmmo} rounds loaded";
-                if (weaponState.ChamberLoaded)
-                    tooltip += " (+1 chambered)";
-                if (!string.IsNullOrEmpty(weaponState.LoadedAmmoType))
-                    tooltip += $" ({weaponState.LoadedAmmoType})";
-
-                return new LoadedAmmoInfo(true, $"x{totalAmmo}", statusClass, tooltip);
-            }
-        }
-
-        return new LoadedAmmoInfo(false, "", "", "");
-    }
-
-    // Selection methods
     private async Task SelectItem(CharacterItem item)
     {
         ClearMessages();
 
         // If user has an item selected and clicks a container, move item into container
-        if (selectedItem != null && IsContainerItem(item) && selectedItem.Id != item.Id)
+        if (selectedItem != null && view.IsContainer(item) && selectedItem.Id != item.Id)
         {
             // Special handling for AmmoContainers: check if user is trying to load ammo
-            var containerTemplate = GetTemplate(item.ItemTemplateId);
-            if (containerTemplate?.ItemType == ItemType.AmmoContainer)
+            if (view.IsAmmoContainer(item))
             {
-                // Check if selected item is compatible loose ammo
-                var selectedTemplate = GetTemplate(selectedItem.ItemTemplateId);
-                if (selectedTemplate?.ItemType == ItemType.Ammunition)
+                if (view.TemplateOf(selectedItem)?.ItemType == ItemType.Ammunition)
                 {
                     // Select the container and open reload dialog if ammo is compatible
                     var previousAmmo = selectedItem;
-                    selectedItemId = item.Id;
-                    selectedItem = item;
+                    Select(item);
 
-                    var compatibleAmmo = GetCompatibleLooseAmmo(item);
-                    if (compatibleAmmo.Any(a => a.Id == previousAmmo.Id))
+                    if (view.CompatibleLooseAmmo(item).Any(a => a.Id == previousAmmo.Id))
                     {
-                        // Ammo is compatible - open reload modal directly
                         await OpenReloadAmmoContainerModal();
                     }
                     else
                     {
-                        // Ammo is not compatible - show error but keep container selected
-                        errorMessage = $"{GetItemName(previousAmmo)} is not compatible with this {containerTemplate.Name}. " +
+                        // Not compatible: say so, keep the container selected
+                        errorMessage = $"{view.Name(previousAmmo)} is not compatible with this {view.TemplateOf(item)?.Name}. " +
                                        "Select the container and click Reload to see compatible ammo types.";
                     }
                     return;
                 }
-                else
-                {
-                    // Non-ammo item trying to go into ammo container
-                    errorMessage = "Only ammunition can be loaded into ammo containers. " +
-                                   "Select the magazine/quiver and click Reload.";
-                    // Select the container so Reload button appears
-                    selectedItemId = item.Id;
-                    selectedItem = item;
-                    return;
-                }
+
+                // Non-ammo item trying to go into ammo container: select the container so Reload appears
+                errorMessage = "Only ammunition can be loaded into ammo containers. " +
+                               "Select the magazine/quiver and click Reload.";
+                Select(item);
+                return;
             }
 
             await MoveToContainer(selectedItem.Id, item.Id);
@@ -1044,46 +222,31 @@
         }
 
         // If clicking a container with no item selected, open container panel
-        if (IsContainerItem(item) && selectedItem == null)
+        if (view.IsContainer(item) && selectedItem == null)
         {
-            // For AmmoContainers, don't open container panel - just select for reload
-            var template = GetTemplate(item.ItemTemplateId);
-            if (template?.ItemType == ItemType.AmmoContainer)
-            {
-                selectedItemId = item.Id;
-                selectedItem = item;
-                // Don't open container panel for ammo containers
-                return;
-            }
-
-            OpenContainerPanel(item);
-            // Also select the container in inventory (for potential drop)
-            selectedItemId = item.Id;
-            selectedItem = item;
+            // An ammo container is only selected (for reloading), not opened
+            if (!view.IsAmmoContainer(item))
+                OpenContainerPanel(item);
+            // Selected in the inventory too (for a drop)
+            Select(item);
             return;
         }
 
         // Normal toggle selection
-        if (selectedItemId == item.Id)
+        if (selectedItem?.Id == item.Id)
         {
-            selectedItemId = null;
-            selectedItem = null;
+            Select(null);
+            return;
         }
-        else
+
+        Select(item);
+        // Close container panel when selecting non-container
+        if (!view.IsContainer(item))
         {
-            selectedItemId = item.Id;
-            selectedItem = item;
-            // Close container panel when selecting non-container
-            if (!IsContainerItem(item))
-            {
-                CloseContainerPanel();
-                // Close skillwire panel unless user is selecting a chip to load
-                var itemTemplate = GetTemplate(item.ItemTemplateId);
-                if (itemTemplate?.ItemType != ItemType.SkillChip)
-                {
-                    CloseSkillwirePanel();
-                }
-            }
+            CloseContainerPanel();
+            // Close skillwire panel unless user is selecting a chip to load
+            if (view.TemplateOf(item)?.ItemType != ItemType.SkillChip)
+                CloseSkillwirePanel();
         }
     }
 
@@ -1097,9 +260,7 @@
     // Equip/Unequip methods
     private async Task EquipSelectedItemDirect()
     {
-        if (selectedItem == null) return;
-        var template = GetTemplate(selectedItem.ItemTemplateId);
-        if (template == null) return;
+        if (selectedItem == null || view.TemplateOf(selectedItem) is not { } template) return;
 
         var slot = template.EquipmentSlots.Count > 0 ? template.EquipmentSlots[0] : template.EquipmentSlot;
         if (slot == EquipmentSlot.None) return;
@@ -1113,48 +274,32 @@
         {
             ClearMessages();
 
-            // Check if the equipped item in this slot is a Skillwire chip container
-            var equippedInSlot = GetEquippedItem(slot);
-            var equippedInSlotTemplate = equippedInSlot != null ? GetTemplate(equippedInSlot.ItemTemplateId) : null;
-            if (equippedInSlotTemplate?.MaxChipSlots.HasValue == true)
+            var equippedInSlot = view.EquippedIn(slot);
+
+            // A Skillwire's slot: load the selected chip, or open its chip panel
+            if (view.IsSkillwire(equippedInSlot))
             {
-                if (selectedItem != null)
+                if (selectedItem == null)
                 {
-                    // User has an item selected — must be a skill chip to load
-                    var selectedTemplate = GetTemplate(selectedItem.ItemTemplateId);
-                    if (selectedTemplate?.ItemType == ItemType.SkillChip)
-                    {
-                        await LoadChipIntoSkillwire(selectedItem.Id, equippedInSlot!.Id);
-                        return;
-                    }
-                    else
-                    {
-                        errorMessage = "Only skill chips can be loaded into a Skillwire. Select a skill chip from inventory first.";
-                        return;
-                    }
-                }
-                else
-                {
-                    // No item selected — open chip management panel
                     OpenSkillwirePanel(equippedInSlot!);
                     return;
                 }
-            }
-
-            // If no item selected, check if we should unequip
-            if (selectedItem == null)
-            {
-                var equippedItem = GetEquippedItem(slot);
-                if (equippedItem != null)
-                {
-                    await UnequipItem(equippedItem.Id);
-                }
+                if (view.TemplateOf(selectedItem)?.ItemType == ItemType.SkillChip)
+                    await LoadChipIntoSkillwire(selectedItem.Id, equippedInSlot!.Id);
+                else
+                    errorMessage = "Only skill chips can be loaded into a Skillwire. Select a skill chip from inventory first.";
                 return;
             }
 
-            // Check slot compatibility
-            var template = GetTemplate(selectedItem.ItemTemplateId);
-            if (template == null)
+            // Nothing selected: take off what's in the slot
+            if (selectedItem == null)
+            {
+                if (equippedInSlot != null)
+                    await UnequipItem(equippedInSlot.Id);
+                return;
+            }
+
+            if (view.TemplateOf(selectedItem) == null)
             {
                 errorMessage = "Item template not found.";
                 return;
@@ -1162,10 +307,7 @@
 
             // The slot rules, curses and the combat cost are checked by the equipment service
             if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Equip, selectedItem.Id, slot)))
-            {
-                selectedItem = null;
-                selectedItemId = null;
-            }
+                Select(null);
         }
         catch (Exception ex)
         {
@@ -1174,7 +316,7 @@
     }
 
     private bool SelectedIsUsable =>
-        selectedItem != null && GetTemplate(selectedItem.ItemTemplateId) is { } template && ItemActivationService.IsUsable(template);
+        selectedItem != null && view.TemplateOf(selectedItem) is { } template && ItemActivationService.IsUsable(template);
 
     /// <summary>
     /// Uses the selected item through <see cref="ItemActivationService"/>: an action (asks first
@@ -1192,9 +334,7 @@
                 errorMessage = refusal;
                 return;
             }
-            if (Character.GetConcentrationEffect() is { } concentration
-                && ConcentrationState.FromJson(concentration.BehaviorState) is { } state
-                && !await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+            if (!await ConfirmBreakingConcentrationAsync())
                 return;
 
             ActivationOutcome? outcome = null;
@@ -1221,15 +361,9 @@
                 return;
             }
 
-            successMessage = outcome.ConcentrationNote is { } note ? $"{outcome.Message}. {note}" : $"{outcome.Message}.";
-            if (Table != null)
-            {
-                ActivityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
-                if (outcome.ConcentrationNote != null)
-                    ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
-            }
-            selectedItem = null;
-            selectedItemId = null;
+            successMessage = WithNote(outcome.Message, outcome.ConcentrationNote);
+            PublishAtTable(characterName, outcome.Message, outcome.ConcentrationNote);
+            Select(null);
             await LoadItemsAsync();
         }
         catch (Exception ex)
@@ -1256,9 +390,7 @@
             errorMessage = refusal;
             return false;
         }
-        if (InCombat && Character.GetConcentrationEffect() is { } concentration
-            && ConcentrationState.FromJson(concentration.BehaviorState) is { } state
-            && !await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+        if (InCombat && !await ConfirmBreakingConcentrationAsync())
             return false;
 
         EquipmentOutcome? outcome = null;
@@ -1300,100 +432,50 @@
             return false;
         }
 
-        successMessage = outcome!.ConcentrationNote is { } note ? $"{outcome.Message}. {note}" : $"{outcome.Message}.";
-        if (outcome.WasAction && Table != null)
-        {
-            // An action at the table: the GM sees it, as an NPC's equipment change
-            ActivityLog.Publish(Table.Id, outcome.Message, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
-            if (outcome.ConcentrationNote != null)
-                ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, Character.Name, GameMechanics.Messaging.ActivityCategory.Combat);
-        }
+        successMessage = WithNote(outcome.Message, outcome.ConcentrationNote);
+        // An action at the table: the GM sees it, as an NPC's equipment change
+        if (outcome.WasAction)
+            PublishAtTable(Character.Name, outcome.Message, outcome.ConcentrationNote);
         await LoadItemsAsync();
         return true;
     }
 
-    // Helper methods
-    private ItemTemplate? GetTemplate(int templateId)
+    /// <summary>
+    /// When the character is concentrating, asks whether to end it for this action; true to go
+    /// ahead (also when not concentrating).
+    /// </summary>
+    private async Task<bool> ConfirmBreakingConcentrationAsync()
     {
-        return templateCache?.GetValueOrDefault(templateId);
+        if (Character?.GetConcentrationEffect() is { } concentration
+            && ConcentrationState.FromJson(concentration.BehaviorState) is { } state)
+            return await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name);
+        return true;
     }
 
-    private string GetItemName(CharacterItem? item)
+    private static string WithNote(string message, string? note) =>
+        note is null ? $"{message}." : $"{message}. {note}";
+
+    /// <summary>An action at the table goes to the activity log (with what happened to concentration).</summary>
+    private void PublishAtTable(string characterName, string message, string? concentrationNote)
     {
-        if (item == null) return "item";
-        return item.CustomName ?? GetTemplate(item.ItemTemplateId)?.Name ?? "item";
+        if (Table == null) return;
+        ActivityLog.Publish(Table.Id, message, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
+        if (concentrationNote != null)
+            ActivityLog.Publish(Table.Id, concentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Combat);
     }
 
-    // Container methods
-    private bool IsContainerItem(CharacterItem item)
+    // ---------- Containers ----------
+
+    private async Task PutSelectedItemIn(Guid containerId)
     {
-        var template = GetTemplate(item.ItemTemplateId);
-        return template != null && ContainerRules.IsContainer(template);
-    }
-
-    private ContainerLoad GetContainerCapacity(CharacterItem container)
-    {
-        return ContainerRules.Load(container, inventoryItems ?? [], GetTemplate);
-    }
-
-    private CharacterItem? ParentOf(CharacterItem item) =>
-        item.ContainerItemId is { } parent ? inventoryItems?.FirstOrDefault(i => i.Id == parent) : null;
-
-    /// <summary>"Backpack > Pouch": the container with the ones it's inside.</summary>
-    private string ContainerPath(CharacterItem container) =>
-        string.Join(" › ", ContainerRules.ContainersAbove(container, inventoryItems ?? []).Append(container).Select(GetItemName));
-
-    private IReadOnlyList<CharacterItem> PutInDestinations(CharacterItem item) =>
-        ContainerRules.Destinations(item, inventoryItems ?? [], GetTemplate);
-
-    // Changed after each "Put in..." attempt so the dropdown is rebuilt showing "Put in..." again
-    private int putInAttempt;
-
-    private async Task PutSelectedItemIn(ChangeEventArgs e)
-    {
-        if (selectedItem != null && Guid.TryParse(e.Value?.ToString(), out var containerId))
+        if (selectedItem != null)
             await MoveToContainer(selectedItem.Id, containerId);
-        putInAttempt++;
-    }
-
-    private string GetContainerFillClass(CharacterItem item)
-    {
-        if (!IsContainerItem(item)) return "";
-
-        var capacity = GetContainerCapacity(item);
-
-        if (capacity.FillPercent >= 100) return "container-full";
-        if (capacity.FillPercent >= 75) return "container-warning";
-        if (capacity.FillPercent > 0) return "container-partial";
-        return "container-empty";
-    }
-
-    private string GetCapacityDisplay(CharacterItem container)
-    {
-        var capacity = GetContainerCapacity(container);
-        var parts = new List<string>();
-
-        if (capacity.MaxWeight is { } maxWeight)
-            parts.Add($"{capacity.CurrentWeight:0.#}/{maxWeight:0.#} lbs");
-        if (capacity.MaxVolume is { } maxVolume)
-            parts.Add($"{capacity.CurrentVolume:0.#}/{maxVolume:0.#} vol");
-
-        return string.Join(" | ", parts);
-    }
-
-    private List<CharacterItem> GetContainerContents(Guid containerId)
-    {
-        // Client-side filtering from already-loaded items (per RESEARCH.md performance recommendation)
-        if (inventoryItems == null) return new List<CharacterItem>();
-        return inventoryItems.Where(i => i.ContainerItemId == containerId).ToList();
     }
 
     private void OpenContainerPanel(CharacterItem container)
     {
         selectedContainer = container;
-        containerContents = GetContainerContents(container.Id);
-        // Clear container item selection
-        selectedContainerItemId = null;
+        containerContents = view.Contents(container.Id);
         selectedContainerItem = null;
         // Opening a container panel closes the skillwire panel
         CloseSkillwirePanel();
@@ -1402,126 +484,28 @@
     private void CloseContainerPanel()
     {
         selectedContainer = null;
-        containerContents.Clear();
-        selectedContainerItemId = null;
+        containerContents = new();
         selectedContainerItem = null;
     }
 
-    // ==========================================
-    // Skillwire Chip Panel Methods
-    // ==========================================
+    private void SelectContainerItem(CharacterItem item) =>
+        selectedContainerItem = selectedContainerItem?.Id == item.Id ? null : item;
 
-    private void OpenSkillwirePanel(CharacterItem skillwire)
+    /// <summary>Reopens the container panel on the container as loaded now (closes it if it's gone).</summary>
+    private void ReopenContainerPanel(Guid containerId)
     {
-        skillwirePanel = skillwire;
-        skillwireChips = GetContainerContents(skillwire.Id);
-        selectedSkillwireChipId = null;
-        selectedSkillwireChip = null;
-        // Opening skillwire panel closes the regular container panel
-        CloseContainerPanel();
-    }
-
-    private void CloseSkillwirePanel()
-    {
-        skillwirePanel = null;
-        skillwireChips.Clear();
-        selectedSkillwireChipId = null;
-        selectedSkillwireChip = null;
-    }
-
-    private void SelectSkillwireChip(CharacterItem chip)
-    {
-        if (selectedSkillwireChipId == chip.Id)
-        {
-            selectedSkillwireChipId = null;
-            selectedSkillwireChip = null;
-        }
+        if (view.Find(containerId) is { } container)
+            OpenContainerPanel(container);
         else
-        {
-            selectedSkillwireChipId = chip.Id;
-            selectedSkillwireChip = chip;
-        }
-    }
-
-    private async Task LoadChipIntoSkillwire(Guid chipId, Guid skillwireId)
-    {
-        try
-        {
-            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.LoadChip, chipId, SkillwireId: skillwireId)))
-                return;
-            selectedItem = null;
-            selectedItemId = null;
-
-            // Refresh the skillwire panel to show the new chip
-            var updatedSkillwire = inventoryItems?.FirstOrDefault(i => i.Id == skillwireId);
-            if (updatedSkillwire != null)
-                OpenSkillwirePanel(updatedSkillwire);
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error loading chip: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    private async Task UnloadChipFromSkillwire()
-    {
-        if (selectedSkillwireChip == null || skillwirePanel == null) return;
-
-        try
-        {
-            var skillwireId = skillwirePanel.Id;
-            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedSkillwireChip.Id)))
-                return;
-            selectedSkillwireChipId = null;
-            selectedSkillwireChip = null;
-
-            // Refresh the skillwire panel
-            var updatedSkillwire = inventoryItems?.FirstOrDefault(i => i.Id == skillwireId);
-            if (updatedSkillwire != null)
-                OpenSkillwirePanel(updatedSkillwire);
-            else
-                CloseSkillwirePanel();
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error unloading chip: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    private void SelectContainerItem(CharacterItem item)
-    {
-        if (selectedContainerItemId == item.Id)
-        {
-            selectedContainerItemId = null;
-            selectedContainerItem = null;
-        }
-        else
-        {
-            selectedContainerItemId = item.Id;
-            selectedContainerItem = item;
-        }
-    }
-
-    private string? ValidateContainerTypeRestriction(CharacterItem item, CharacterItem container)
-    {
-        var containerTemplate = GetTemplate(container.ItemTemplateId);
-        var itemTemplate = GetTemplate(item.ItemTemplateId);
-        if (containerTemplate == null || itemTemplate == null) return null;
-        return ContainerRules.TypeWarning(containerTemplate, itemTemplate);
-    }
-
-    private string? CheckCapacityWarning(CharacterItem item, CharacterItem container)
-    {
-        return ContainerRules.CapacityWarning(item, container, inventoryItems ?? [], GetTemplate, GetItemName);
+            CloseContainerPanel();
     }
 
     private async Task MoveToContainer(Guid itemId, Guid containerId)
     {
         try
         {
-            var item = inventoryItems?.FirstOrDefault(i => i.Id == itemId);
-            var container = inventoryItems?.FirstOrDefault(i => i.Id == containerId);
-
+            var item = view.Find(itemId);
+            var container = view.Find(containerId);
             if (item == null || container == null)
             {
                 errorMessage = "Item or container not found.";
@@ -1530,22 +514,20 @@
 
             // A chip into a Skillwire is slotting it (an action in combat); stowing an equipped item
             // in combat is unequipping it first, which has its own cost
-            if (GetTemplate(container.ItemTemplateId)?.MaxChipSlots.HasValue == true)
+            if (view.IsSkillwire(container))
             {
                 await LoadChipIntoSkillwire(itemId, containerId);
                 return;
             }
             if (InCombat && item.IsEquipped)
             {
-                errorMessage = $"Unequip {GetItemName(item)} first: in combat that's its own action.";
+                errorMessage = $"Unequip {view.Name(item)} first: in combat that's its own action.";
                 return;
             }
 
-            // Check type restriction (warning only - does not block)
-            var typeWarning = ValidateContainerTypeRestriction(item, container);
-
-            // Check capacity (warning only - does not block)
-            var capacityWarning = CheckCapacityWarning(item, container);
+            // Type and capacity are warnings: the item still goes in
+            var warnings = new[] { view.TypeWarning(item, container), view.CapacityWarning(item, container) }
+                .OfType<string>().ToList();
 
             var result = await itemService.MoveToContainerAsync(Character!, itemId, containerId);
             if (!result.Success)
@@ -1554,30 +536,15 @@
                 return;
             }
 
-            var itemName = GetItemName(item);
-            var containerName = GetItemName(container);
-            successMessage = $"Moved {itemName} into {containerName}.";
-
-            // Show warnings if any (item was still moved successfully)
-            var warnings = new List<string>();
-            if (typeWarning != null) warnings.Add(typeWarning);
-            if (capacityWarning != null) warnings.Add(capacityWarning);
+            successMessage = $"Moved {view.Name(item)} into {view.Name(container)}.";
             if (warnings.Any())
-            {
                 warningMessage = string.Join(" ", warnings);
-            }
 
-            // Clear selection and refresh
-            selectedItem = null;
-            selectedItemId = null;
+            Select(null);
             await LoadItemsAsync();
-
-            // Re-open container panel to show updated contents
-            var updatedContainer = inventoryItems?.FirstOrDefault(i => i.Id == containerId);
-            if (updatedContainer != null)
-            {
-                OpenContainerPanel(updatedContainer);
-            }
+            // Show the container with what's in it now
+            if (view.Find(containerId) is { } updated)
+                OpenContainerPanel(updated);
         }
         catch (Exception ex)
         {
@@ -1594,14 +561,13 @@
             ClearMessages();
 
             // A chip out of a Skillwire is pulling it (an action in combat)
-            if (GetTemplate(selectedContainer.ItemTemplateId)?.MaxChipSlots.HasValue == true)
+            if (view.IsSkillwire(selectedContainer))
             {
                 if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedContainerItem.Id)))
                     CloseContainerPanel();
                 return;
             }
 
-            // Move item out of container (containerItemId = null)
             var result = await itemService.MoveToContainerAsync(Character!, selectedContainerItem.Id, null);
             if (!result.Success)
             {
@@ -1609,26 +575,12 @@
                 return;
             }
 
-            var itemName = GetItemName(selectedContainerItem);
-            successMessage = $"Removed {itemName} from container.";
-
-            // Clear container item selection
-            selectedContainerItemId = null;
+            successMessage = $"Removed {view.Name(selectedContainerItem)} from container.";
             selectedContainerItem = null;
 
-            // Refresh and re-open container panel
             var containerId = selectedContainer.Id;
             await LoadItemsAsync();
-
-            var container = inventoryItems?.FirstOrDefault(i => i.Id == containerId);
-            if (container != null)
-            {
-                OpenContainerPanel(container);
-            }
-            else
-            {
-                CloseContainerPanel();
-            }
+            ReopenContainerPanel(containerId);
         }
         catch (Exception ex)
         {
@@ -1636,34 +588,75 @@
         }
     }
 
-    private bool IsValidTarget(EquipmentSlot slot)
+    // ---------- Skillwire chips ----------
+
+    private void OpenSkillwirePanel(CharacterItem skillwire)
     {
-        if (selectedItem == null) return false;
-        var template = GetTemplate(selectedItem.ItemTemplateId);
-        if (template == null) return false;
+        skillwirePanel = skillwire;
+        skillwireChips = view.Contents(skillwire.Id);
+        selectedSkillwireChip = null;
+        // Opening skillwire panel closes the regular container panel
+        CloseContainerPanel();
+    }
 
-        // Skill chips highlight any equipped Skillwire slot as a valid load target
-        if (template.ItemType == ItemType.SkillChip)
+    private void CloseSkillwirePanel()
+    {
+        skillwirePanel = null;
+        skillwireChips = new();
+        selectedSkillwireChip = null;
+    }
+
+    private void SelectSkillwireChip(CharacterItem chip) =>
+        selectedSkillwireChip = selectedSkillwireChip?.Id == chip.Id ? null : chip;
+
+    private async Task LoadChipIntoSkillwire(Guid chipId, Guid skillwireId)
+    {
+        try
         {
-            var equippedInSlot = GetEquippedItem(slot);
-            var equippedTemplate = equippedInSlot != null ? GetTemplate(equippedInSlot.ItemTemplateId) : null;
-            return equippedTemplate?.MaxChipSlots.HasValue == true;
-        }
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.LoadChip, chipId, SkillwireId: skillwireId)))
+                return;
+            Select(null);
 
-        // A slot the item can be equipped in (the rule the equip itself uses)
-        return EquipmentRules.IsEquippableType(template.ItemType)
-            && EquipmentRules.TargetSlots(template, slot, out _) != null;
+            // Show the Skillwire with the new chip
+            if (view.Find(skillwireId) is { } skillwire)
+                OpenSkillwirePanel(skillwire);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading chip: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    private async Task UnloadChipFromSkillwire()
+    {
+        if (selectedSkillwireChip == null || skillwirePanel == null) return;
+
+        try
+        {
+            var skillwireId = skillwirePanel.Id;
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedSkillwireChip.Id)))
+                return;
+            selectedSkillwireChip = null;
+
+            if (view.Find(skillwireId) is { } skillwire)
+                OpenSkillwirePanel(skillwire);
+            else
+                CloseSkillwirePanel();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error unloading chip: {Threa.Services.UserErrors.Describe(ex)}";
+        }
     }
 
     private async Task NotifyCharacterChanged()
     {
         if (OnCharacterChanged.HasDelegate)
-        {
             await OnCharacterChanged.InvokeAsync();
-        }
     }
 
-    // Drop methods
+    // ---------- Dropping ----------
+
     private async Task ConfirmDropItem()
     {
         if (selectedItem == null) return;
@@ -1672,8 +665,8 @@
         {
             ClearMessages();
 
-            var itemName = GetItemName(selectedItem);
-            var template = GetTemplate(selectedItem.ItemTemplateId);
+            var itemName = view.Name(selectedItem);
+            var template = view.TemplateOf(selectedItem);
 
             // Check if item can be dropped (curse check)
             if (!itemService.CanDropItem(Character!, selectedItem.Id))
@@ -1691,10 +684,10 @@
                 return;
             }
 
-            // Check if this is a container with contents
-            if (IsContainerItem(selectedItem))
+            // A container with something in it: drop it all, or empty it first
+            if (view.IsContainer(selectedItem))
             {
-                var contents = ContainerRules.AllContents(selectedItem, inventoryItems ?? []).ToList();
+                var contents = ContainerRules.AllContents(selectedItem, view.Items).ToList();
                 if (contents.Any())
                 {
                     await ConfirmDropContainerWithContents(selectedItem, contents);
@@ -1702,14 +695,14 @@
                 }
             }
 
-            // For stackable items with quantity > 1, show quantity dialog
+            // Part of a stack: ask how many
             if (template?.IsStackable == true && selectedItem.StackSize > 1)
             {
-                await ShowDropQuantityDialog();
+                dropQuantity = selectedItem.StackSize;  // Default to all
+                showDropQuantityDialog = true;
                 return;
             }
 
-            // Single item or non-stackable - simple confirmation
             var confirmed = await DialogService.Confirm(
                 $"Are you sure you want to drop {itemName}? This cannot be undone.",
                 "Drop Item",
@@ -1720,9 +713,7 @@
                 });
 
             if (confirmed == true)
-            {
                 await DropItem(selectedItem.Id);
-            }
         }
         catch (Exception ex)
         {
@@ -1732,14 +723,10 @@
 
     private async Task ConfirmDropContainerWithContents(CharacterItem container, List<CharacterItem> contents)
     {
-        var containerName = GetItemName(container);
-        var itemCount = contents.Count;
-        var totalItems = contents.Sum(c => c.StackSize);
-
-        var message = $"'{containerName}' contains {itemCount} item(s) ({totalItems} total). " +
+        var containerName = view.Name(container);
+        var message = $"'{containerName}' contains {contents.Count} item(s) ({contents.Sum(c => c.StackSize)} total). " +
                       "What would you like to do?";
 
-        // Use custom dialog with three options
         var result = await DialogService.OpenAsync("Drop Container?", ds =>
             @<div>
                 <p>@message</p>
@@ -1751,48 +738,33 @@
             </div>
         );
 
-        if (result is string action)
+        if (result is "drop")
         {
-            if (action == "drop")
+            // Drop the container with everything in it: contents come deepest first, so a
+            // bag inside goes after what it holds (deleting a bag moves what's left in it out)
+            foreach (var item in contents)
             {
-                // Drop the container with everything in it: contents come deepest first, so a
-                // bag inside goes after what it holds (deleting a bag moves what's left in it out)
-                foreach (var item in contents)
+                var removed = await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
+                if (!removed.Success)
                 {
-                    var removed = await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
-                    if (!removed.Success)
-                    {
-                        errorMessage = $"{GetItemName(item)}: {removed.ErrorMessage}";
-                        await LoadItemsAsync();
-                        return;
-                    }
+                    errorMessage = $"{view.Name(item)}: {removed.ErrorMessage}";
+                    await LoadItemsAsync();
+                    return;
                 }
-                // Then drop the container
-                await DropItem(container.Id);
             }
-            else if (action == "empty")
-            {
-                // Move what's directly inside out (a bag comes out with what it holds)
-                foreach (var item in contents.Where(c => c.ContainerItemId == container.Id))
-                {
-                    await itemService.MoveToContainerAsync(Character!, item.Id, null);
-                }
-                successMessage = $"Emptied {containerName}. Select it again to drop.";
-                await LoadItemsAsync();
-                // Keep container selected
-                selectedItem = inventoryItems?.FirstOrDefault(i => i.Id == container.Id);
-                selectedItemId = container.Id;
-                CloseContainerPanel();
-            }
+            await DropItem(container.Id);
         }
-    }
-
-    private Task ShowDropQuantityDialog()
-    {
-        dropQuantity = selectedItem!.StackSize;  // Default to all
-        showDropQuantityDialog = true;
-        StateHasChanged();
-        return Task.CompletedTask;
+        else if (result is "empty")
+        {
+            // Move what's directly inside out (a bag comes out with what it holds)
+            foreach (var item in contents.Where(c => c.ContainerItemId == container.Id))
+                await itemService.MoveToContainerAsync(Character!, item.Id, null);
+            successMessage = $"Emptied {containerName}. Select it again to drop.";
+            await LoadItemsAsync();
+            // Keep the container selected
+            Select(view.Find(container.Id));
+            CloseContainerPanel();
+        }
     }
 
     private async Task ConfirmDropQuantity()
@@ -1802,15 +774,9 @@
         showDropQuantityDialog = false;
 
         if (dropQuantity >= selectedItem.StackSize)
-        {
-            // Drop entire stack
             await DropItem(selectedItem.Id);
-        }
         else
-        {
-            // Reduce quantity (update item, don't delete)
             await DropPartialStack(selectedItem.Id, dropQuantity);
-        }
     }
 
     private void CancelDropQuantity()
@@ -1821,8 +787,7 @@
 
     private async Task DropItem(Guid itemId)
     {
-        var item = inventoryItems?.FirstOrDefault(i => i.Id == itemId);
-        var itemName = GetItemName(item);
+        var itemName = view.Name(view.Find(itemId));
 
         var result = await itemService.RemoveItemFromInventoryAsync(Character!, itemId);
         if (!result.Success)
@@ -1832,20 +797,17 @@
         }
 
         successMessage = $"Dropped {itemName}.";
-        selectedItem = null;
-        selectedItemId = null;
+        Select(null);
         await LoadItemsAsync();
         await NotifyCharacterChanged();
     }
 
     private async Task DropPartialStack(Guid itemId, int quantity)
     {
-        var item = inventoryItems?.FirstOrDefault(i => i.Id == itemId);
-        if (item == null) return;
+        if (view.Find(itemId) is not { } item) return;
 
-        var itemName = GetItemName(item);
+        var itemName = view.Name(item);
 
-        // Update the item's stack size
         item.StackSize -= quantity;
         var result = await itemService.UpdateItemAsync(Character!.Id, item);
         if (!result.Success)
@@ -1856,736 +818,8 @@
         }
 
         successMessage = $"Dropped {quantity}x {itemName}.";
-        selectedItem = null;
-        selectedItemId = null;
+        Select(null);
         await LoadItemsAsync();
         await NotifyCharacterChanged();
-    }
-
-    // ==========================================
-    // Ammo Container Reload Methods
-    // ==========================================
-
-    /// <summary>
-    /// Checks if the selected item is an ammo container with space available.
-    /// </summary>
-    private bool IsReloadableAmmoContainer(CharacterItem? item)
-    {
-        if (item == null) return false;
-        var template = GetTemplate(item.ItemTemplateId);
-        if (template == null) return false;
-
-        // Check if it's an ammo container type
-        if (template.ItemType != ItemType.AmmoContainer)
-            return false;
-
-        // Get container properties - may be null for legacy items
-        var containerProps = AmmoContainerProperties.FromJson(template.CustomProperties);
-
-        // Check container state for space available
-        var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-
-        // Determine capacity from state or template properties
-        int maxCapacity = containerState.MaxCapacity;
-        if (maxCapacity == 0 && containerProps != null)
-            maxCapacity = containerProps.Capacity;
-
-        // If we still don't have capacity, assume it's reloadable (show button, let modal handle details)
-        if (maxCapacity == 0)
-            return true;
-
-        return containerState.LoadedAmmo < maxCapacity;
-    }
-
-    /// <summary>
-    /// Checks if the selected item is an ammo container with ammo loaded that can be unloaded.
-    /// </summary>
-    private bool IsUnloadableAmmoContainer(CharacterItem? item)
-    {
-        if (item == null) return false;
-        var template = GetTemplate(item.ItemTemplateId);
-        if (template == null) return false;
-
-        // Check if it's an ammo container type
-        if (template.ItemType != ItemType.AmmoContainer)
-            return false;
-
-        // Check container state for loaded ammo
-        var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-        return containerState.LoadedAmmo > 0;
-    }
-
-    /// <summary>
-    /// Gets loose ammo items compatible with the selected ammo container.
-    /// </summary>
-    private List<CharacterItem> GetCompatibleLooseAmmo(CharacterItem container)
-    {
-        if (inventoryItems == null) return new List<CharacterItem>();
-
-        var template = GetTemplate(container.ItemTemplateId);
-        if (template == null) return new List<CharacterItem>();
-
-        // Get container properties - may be null for legacy items
-        var containerProps = AmmoContainerProperties.FromJson(template.CustomProperties);
-        var allowedTypes = containerProps?.GetAllowedAmmoTypes().ToList() ?? new List<string>();
-
-        return inventoryItems.Where(item =>
-        {
-            // Stowed rounds count (getting them out costs the containers' retrieval AP)
-            var itemTemplate = GetTemplate(item.ItemTemplateId);
-            if (itemTemplate == null) return false;
-
-            // Must be ammunition type
-            if (itemTemplate.ItemType != ItemType.Ammunition) return false;
-
-            var ammoProps = AmmunitionProperties.FromJson(itemTemplate.CustomProperties);
-
-            // If no ammo properties, check if it's a stackable item (likely ammo)
-            if (ammoProps == null)
-            {
-                // Fall back to checking if item is stackable ammo without explicit properties
-                return itemTemplate.IsStackable;
-            }
-
-            // Must be loose ammo, not a container
-            if (ammoProps.IsContainer) return false;
-
-            // If container has no allowed types specified, accept any ammunition
-            if (!allowedTypes.Any())
-                return true;
-
-            // Must be compatible ammo type
-            if (string.IsNullOrEmpty(ammoProps.AmmoType)) return true; // Accept untyped ammo
-            return allowedTypes.Contains(ammoProps.AmmoType, StringComparer.OrdinalIgnoreCase);
-        }).ToList();
-    }
-
-    /// <summary>
-    /// Opens the reload ammo container modal.
-    /// </summary>
-    private async Task OpenReloadAmmoContainerModal()
-    {
-        if (selectedItem == null) return;
-
-        var availableAmmo = GetCompatibleLooseAmmo(selectedItem);
-        if (!availableAmmo.Any())
-        {
-            errorMessage = "No compatible loose ammo available.";
-            return;
-        }
-
-        var containerName = GetItemName(selectedItem);
-
-        var result = await DialogService.OpenAsync<ReloadAmmoContainerModal>(
-            "Reload Ammo Container",
-            new Dictionary<string, object>
-            {
-                { "Container", selectedItem },
-                { "ContainerName", containerName },
-                { "AvailableAmmo", availableAmmo },
-                { "Stowed", StowageOf(availableAmmo) },
-                { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
-                { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
-            },
-            new DialogOptions
-            {
-                Width = "400px",
-                CloseDialogOnOverlayClick = true,
-                ShowClose = true
-            });
-
-        if (result is ReloadAmmoContainerResult reloadResult)
-        {
-            await OnReloadAmmoContainerConfirm(reloadResult);
-        }
-    }
-
-    /// <summary>
-    /// Handles the reload ammo container confirmation.
-    /// Costs 1 AP + 1 FAT (standard) or 2 AP (speed reload).
-    /// </summary>
-    private async Task OnReloadAmmoContainerConfirm(ReloadAmmoContainerResult result)
-    {
-        if (Character == null) return;
-
-        ClearMessages();
-
-        try
-        {
-            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
-            // items as stored now (it may have been moved since the page loaded)
-            await LoadItemsAsync();
-            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
-            {
-                errorMessage = "That ammo isn't there any more.";
-                return;
-            }
-            var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
-            var fatCost = result.FatCost;
-
-            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
-            {
-                errorMessage = $"Not enough AP or FAT to start reloading. Requires {apCost} AP" +
-                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
-                return;
-            }
-
-            // Check for existing concentration effect
-            var concentrationEffect = Character.GetConcentrationEffect();
-            if (concentrationEffect != null)
-            {
-                var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-                if (state != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService, state, concentrationEffect.Name);
-                    if (!confirmed)
-                        return;
-                    ConcentrationBehavior.BreakConcentration(Character, "Started ammo container reload");
-                }
-            }
-
-            // Create concentration effect for the reload
-            var behaviorState = ConcentrationBehavior.CreateAmmoContainerReloadState(
-                result.ContainerId,
-                result.SourceItemId,
-                result.RoundsToLoad,
-                result.ContainerName ?? "Ammo Container",
-                result.AmmoType);
-
-            // Create the effect using CSLA child portal pattern
-            var effect = await EffectPortal.CreateChildAsync(
-                Threa.Dal.Dto.EffectType.Concentration,
-                $"Reloading {result.ContainerName}",
-                (string?)null, // location
-                (int?)null,    // duration (handled by concentration system)
-                behaviorState);
-
-            effect.Source = "Player";
-            effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
-
-            // Paid once the effect exists, so a failure above costs nothing
-            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
-            Character.Effects.AddEffect(effect);
-            await NotifyCharacterChanged();
-
-            // Build cost description
-            var costDesc = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";
-            successMessage = $"Started reloading {result.ContainerName} ({result.RoundsToLoad} rounds, {result.DurationRounds} round(s)). Cost: {costDesc}";
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error starting reload: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    // ==========================================
-    // Ammo Container Unload Methods
-    // ==========================================
-
-    /// <summary>
-    /// Opens the unload ammo container modal.
-    /// </summary>
-    private async Task OpenUnloadAmmoContainerModal()
-    {
-        if (selectedItem == null) return;
-
-        var containerName = GetItemName(selectedItem);
-
-        var result = await DialogService.OpenAsync<UnloadAmmoContainerModal>(
-            "Unload Ammo Container",
-            new Dictionary<string, object>
-            {
-                { "Container", selectedItem },
-                { "ContainerName", containerName },
-                { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
-                { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
-            },
-            new DialogOptions
-            {
-                Width = "400px",
-                CloseDialogOnOverlayClick = true,
-                ShowClose = true
-            });
-
-        if (result is UnloadAmmoContainerResult unloadResult)
-        {
-            await OnUnloadAmmoContainerConfirm(unloadResult);
-        }
-    }
-
-    /// <summary>
-    /// Handles the unload ammo container confirmation.
-    /// Costs 1 AP + 1 FAT (standard) or 2 AP (no fatigue).
-    /// </summary>
-    private async Task OnUnloadAmmoContainerConfirm(UnloadAmmoContainerResult result)
-    {
-        if (Character == null) return;
-
-        ClearMessages();
-
-        try
-        {
-            // Check AP cost based on unload type
-            var apCost = result.ApCost;
-            var fatCost = result.FatCost;
-
-            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
-            {
-                errorMessage = $"Not enough AP or FAT to start unloading. Requires {apCost} AP" +
-                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
-                return;
-            }
-
-            // Check for existing concentration effect
-            var concentrationEffect = Character.GetConcentrationEffect();
-            if (concentrationEffect != null)
-            {
-                var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-                if (state != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService, state, concentrationEffect.Name);
-                    if (!confirmed)
-                        return;
-                    ConcentrationBehavior.BreakConcentration(Character, "Started ammo container unload");
-                }
-            }
-
-            // Create concentration effect for the unload
-            var behaviorState = ConcentrationBehavior.CreateAmmoContainerUnloadState(
-                result.ContainerId,
-                Character.Id,
-                result.RoundsToUnload,
-                result.ContainerName ?? "Ammo Container",
-                result.AmmoType);
-
-            // Create the effect using CSLA child portal pattern
-            var effect = await EffectPortal.CreateChildAsync(
-                Threa.Dal.Dto.EffectType.Concentration,
-                $"Unloading {result.ContainerName}",
-                (string?)null, // location
-                (int?)null,    // duration (handled by concentration system)
-                behaviorState);
-
-            effect.Source = "Player";
-            effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
-
-            // Paid once the effect exists, so a failure above costs nothing
-            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
-            Character.Effects.AddEffect(effect);
-            await NotifyCharacterChanged();
-
-            // Build cost description
-            var costDesc = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";
-            successMessage = $"Started unloading {result.ContainerName} ({result.RoundsToUnload} rounds, {result.DurationRounds} round(s)). Cost: {costDesc}";
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error starting unload: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    // ==========================================
-    // Weapon Reload/Unload Methods
-    // ==========================================
-
-    /// <summary>
-    /// Checks if the selected item is a ranged weapon with space for ammo.
-    /// Weapon doesn't need to be equipped to reload from inventory.
-    /// </summary>
-    private bool IsReloadableWeapon(CharacterItem? item)
-    {
-        if (item == null) return false;
-        var template = GetTemplate(item.ItemTemplateId);
-        if (template == null) return false;
-
-        // Check if it's a ranged weapon
-        var weaponProps = RangedWeaponProperties.FromJson(template.CustomProperties);
-        if (weaponProps == null || !weaponProps.IsRangedWeapon)
-            return false;
-
-        // Thrown weapons don't reload (they are consumed)
-        if (weaponProps.IsThrown)
-            return false;
-
-        // Check if weapon has capacity
-        if (weaponProps.TotalCapacity <= 0)
-            return false;
-
-        // Check current ammo state
-        var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
-        return ammoState.TotalAvailable < weaponProps.TotalCapacity;
-    }
-
-    /// <summary>
-    /// Checks if the selected item is a ranged weapon with ammo that can be unloaded.
-    /// Weapon doesn't need to be equipped to unload from inventory.
-    /// </summary>
-    private bool IsUnloadableWeapon(CharacterItem? item)
-    {
-        if (item == null) return false;
-        var template = GetTemplate(item.ItemTemplateId);
-        if (template == null) return false;
-
-        // Check if it's a ranged weapon
-        var weaponProps = RangedWeaponProperties.FromJson(template.CustomProperties);
-        if (weaponProps == null || !weaponProps.IsRangedWeapon)
-            return false;
-
-        // Thrown weapons don't unload
-        if (weaponProps.IsThrown)
-            return false;
-
-        // Check if weapon has ammo loaded
-        var ammoState = WeaponAmmoState.FromJson(item.CustomProperties);
-        return ammoState.TotalAvailable > 0;
-    }
-
-    /// <summary>
-    /// Gets compatible ammo for a weapon from inventory.
-    /// Includes both loose ammo and loaded magazines.
-    /// </summary>
-    private List<CharacterItem> GetCompatibleAmmoForWeapon(CharacterItem weapon)
-    {
-        if (inventoryItems == null) return new List<CharacterItem>();
-
-        var template = GetTemplate(weapon.ItemTemplateId);
-        if (template == null) return new List<CharacterItem>();
-
-        var weaponProps = RangedWeaponProperties.FromJson(template.CustomProperties);
-        if (weaponProps == null) return new List<CharacterItem>();
-
-        var compatibleAmmo = new List<CharacterItem>();
-
-        foreach (var item in inventoryItems)
-        {
-            // Stowed ammo counts (getting it out costs the containers' retrieval AP)
-
-            // Skip the weapon itself
-            if (item.Id == weapon.Id) continue;
-
-            var itemTemplate = GetTemplate(item.ItemTemplateId);
-            if (itemTemplate == null) continue;
-
-            // Check if it's loose ammo
-            if (itemTemplate.ItemType == ItemType.Ammunition)
-            {
-                // Only if weapon accepts loose ammo
-                if (!weaponProps.AcceptsLooseAmmo)
-                    continue;
-
-                var ammoProps = AmmunitionProperties.FromJson(itemTemplate.CustomProperties);
-                if (ammoProps?.IsContainer == true)
-                    continue; // Skip ammo containers
-
-                // Check ammo type compatibility
-                if (!string.IsNullOrEmpty(weaponProps.AmmoType) &&
-                    !string.IsNullOrEmpty(ammoProps?.AmmoType) &&
-                    !weaponProps.AmmoType.Equals(ammoProps.AmmoType, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                compatibleAmmo.Add(item);
-            }
-            // Check if it's a loaded magazine
-            else if (itemTemplate.ItemType == ItemType.AmmoContainer)
-            {
-                // Skip magazines already loaded in a weapon
-                if (loadedMagazineIds.Contains(item.Id)) continue;
-
-                var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-                if (containerState.LoadedAmmo <= 0)
-                    continue; // Empty magazine
-
-                var containerProps = AmmoContainerProperties.FromJson(itemTemplate.CustomProperties);
-
-                // Check ammo type compatibility
-                var containerAmmoType = containerState.AmmoType ?? containerProps?.AllowedAmmoTypes;
-                if (!string.IsNullOrEmpty(weaponProps.AmmoType) &&
-                    !string.IsNullOrEmpty(containerAmmoType) &&
-                    !weaponProps.AmmoType.Equals(containerAmmoType, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                compatibleAmmo.Add(item);
-            }
-        }
-
-        return compatibleAmmo;
-    }
-
-    /// <summary>
-    /// Opens the reload weapon modal.
-    /// </summary>
-    /// <summary>Where each of the items is stowed (only the ones in a container).</summary>
-    private Dictionary<Guid, Stowage> StowageOf(IEnumerable<CharacterItem> items)
-    {
-        var all = inventoryItems ?? [];
-        var stowed = new Dictionary<Guid, Stowage>();
-        foreach (var item in items)
-            if (ContainerRules.StowageOf(item, all, GetTemplate, GetItemName) is { } stowage)
-                stowed[item.Id] = stowage;
-        return stowed;
-    }
-
-    private int RetrievalAPOf(Guid itemId) =>
-        inventoryItems?.FirstOrDefault(i => i.Id == itemId) is { } item
-            ? ContainerRules.RetrievalAP(item, inventoryItems, GetTemplate)
-            : 0;
-
-    private async Task OpenReloadWeaponModal()
-    {
-        if (selectedItem == null) return;
-
-        var availableAmmo = GetCompatibleAmmoForWeapon(selectedItem);
-        if (!availableAmmo.Any())
-        {
-            errorMessage = "No compatible ammo available.";
-            return;
-        }
-
-        var weaponName = GetItemName(selectedItem);
-
-        var result = await DialogService.OpenAsync<ReloadWeaponModal>(
-            "Reload Weapon",
-            new Dictionary<string, object>
-            {
-                { "Weapon", selectedItem },
-                { "WeaponName", weaponName },
-                { "AvailableAmmo", availableAmmo },
-                { "Stowed", StowageOf(availableAmmo) },
-                { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
-                { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
-            },
-            new DialogOptions
-            {
-                Width = "400px",
-                CloseDialogOnOverlayClick = true,
-                ShowClose = true
-            });
-
-        if (result is ReloadWeaponResult reloadResult)
-        {
-            await OnReloadWeaponConfirm(reloadResult);
-        }
-    }
-
-    /// <summary>
-    /// Handles the reload weapon confirmation.
-    /// Costs 1 AP + 1 FAT (standard) or 2 AP (speed reload).
-    /// </summary>
-    private async Task OnReloadWeaponConfirm(ReloadWeaponResult result)
-    {
-        if (Character == null) return;
-
-        ClearMessages();
-
-        try
-        {
-            // The reload's cost plus the AP to get the ammo out of where it's stowed, priced from the
-            // items as stored now (it may have been moved since the page loaded)
-            await LoadItemsAsync();
-            if (inventoryItems?.Any(i => i.Id == result.SourceItemId) != true)
-            {
-                errorMessage = "That ammo isn't there any more.";
-                return;
-            }
-            var apCost = result.ApCost + RetrievalAPOf(result.SourceItemId);
-            var fatCost = result.FatCost;
-
-            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
-            {
-                errorMessage = $"Not enough AP or FAT to start reloading. Requires {apCost} AP" +
-                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
-                return;
-            }
-
-            // Check for existing concentration effect
-            var concentrationEffect = Character.GetConcentrationEffect();
-            if (concentrationEffect != null)
-            {
-                var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-                if (state != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService, state, concentrationEffect.Name);
-                    if (!confirmed)
-                        return;
-                    ConcentrationBehavior.BreakConcentration(Character, "Started weapon reload");
-                }
-            }
-
-            // Create concentration effect for the reload
-            var behaviorState = ConcentrationBehavior.CreateWeaponReloadState(
-                result.WeaponItemId,
-                result.SourceItemId,
-                result.RoundsToLoad,
-                result.IsLooseAmmo,
-                result.AmmoType,
-                result.WeaponName);
-
-            // Create the effect using CSLA child portal pattern
-            var effect = await EffectPortal.CreateChildAsync(
-                Threa.Dal.Dto.EffectType.Concentration,
-                $"Reloading {result.WeaponName}",
-                (string?)null, // location
-                (int?)null,    // duration (handled by concentration system)
-                behaviorState);
-
-            effect.Source = "Player";
-            effect.Description = $"Loading {result.RoundsToLoad} rounds ({result.DurationRounds} rounds)";
-
-            // Paid once the effect exists, so a failure above costs nothing
-            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
-            Character.Effects.AddEffect(effect);
-            await NotifyCharacterChanged();
-
-            // Build cost description
-            var costDesc = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";
-            successMessage = $"Started reloading {result.WeaponName} ({result.RoundsToLoad} rounds, {result.DurationRounds} round(s)). Cost: {costDesc}";
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error starting reload: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    /// <summary>
-    /// Opens the unload weapon modal.
-    /// </summary>
-    private async Task OpenUnloadWeaponModal()
-    {
-        if (selectedItem == null) return;
-
-        var weaponName = GetItemName(selectedItem);
-
-        var result = await DialogService.OpenAsync<UnloadWeaponModal>(
-            "Unload Weapon",
-            new Dictionary<string, object>
-            {
-                { "Weapon", selectedItem },
-                { "WeaponName", weaponName },
-                { "AvailableAp", Character?.ActionPoints?.Available ?? 0 },
-                { "AvailableFat", Character?.Fatigue?.Value ?? 0 }
-            },
-            new DialogOptions
-            {
-                Width = "400px",
-                CloseDialogOnOverlayClick = true,
-                ShowClose = true
-            });
-
-        if (result is UnloadWeaponResult unloadResult)
-        {
-            await OnUnloadWeaponConfirm(unloadResult);
-        }
-    }
-
-    /// <summary>
-    /// Handles the unload weapon confirmation.
-    /// Costs 1 AP + 1 FAT (standard) or 2 AP (no fatigue).
-    /// Unload takes half the time of reload.
-    /// </summary>
-    private async Task OnUnloadWeaponConfirm(UnloadWeaponResult result)
-    {
-        if (Character == null) return;
-
-        ClearMessages();
-
-        try
-        {
-            // Check AP cost based on unload type
-            var apCost = result.ApCost;
-            var fatCost = result.FatCost;
-
-            if (!Character.ActionPoints.CanPay(new GameMechanics.Combat.ActionCost(apCost, fatCost)))
-            {
-                errorMessage = $"Not enough AP or FAT to start unloading. Requires {apCost} AP" +
-                    (fatCost > 0 ? $" and {fatCost} FAT." : ".");
-                return;
-            }
-
-            // Check for existing concentration effect
-            var concentrationEffect = Character.GetConcentrationEffect();
-            if (concentrationEffect != null)
-            {
-                var state = ConcentrationState.FromJson(concentrationEffect.BehaviorState);
-                if (state != null)
-                {
-                    var confirmed = await ConcentrationBreakDialog.ShowAsync(
-                        DialogService, state, concentrationEffect.Name);
-                    if (!confirmed)
-                        return;
-                    ConcentrationBehavior.BreakConcentration(Character, "Started weapon unload");
-                }
-            }
-
-            // Create concentration effect for the unload
-            var behaviorState = ConcentrationBehavior.CreateWeaponUnloadState(
-                result.WeaponItemId,
-                Character.Id,
-                result.RoundsToUnload,
-                result.WeaponName ?? "Weapon",
-                result.AmmoType);
-
-            // Create the effect using CSLA child portal pattern
-            var effect = await EffectPortal.CreateChildAsync(
-                Threa.Dal.Dto.EffectType.Concentration,
-                $"Unloading {result.WeaponName}",
-                (string?)null, // location
-                (int?)null,    // duration (handled by concentration system)
-                behaviorState);
-
-            effect.Source = "Player";
-            effect.Description = $"Unloading {result.RoundsToUnload} rounds ({result.DurationRounds} rounds)";
-
-            // Paid once the effect exists, so a failure above costs nothing
-            CombatService.PayAction(Character, new GameMechanics.Combat.ActionCost(apCost, fatCost));
-            Character.Effects.AddEffect(effect);
-            await NotifyCharacterChanged();
-
-            // Build cost description
-            var costDesc = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";
-            successMessage = $"Started unloading {result.WeaponName} ({result.RoundsToUnload} rounds, {result.DurationRounds} round(s)). Cost: {costDesc}";
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Error starting unload: {Threa.Services.UserErrors.Describe(ex)}";
-        }
-    }
-
-    private string GetItemTooltip(CharacterItem item)
-    {
-        var name = GetItemDisplayName(item);
-        var template = GetTemplate(item.ItemTemplateId);
-        
-        if (template == null)
-            return name;
-        
-        var parts = new List<string> { name };
-        
-        // Add weight
-        var weight = template.Weight;
-        if (item.StackSize > 1)
-        {
-            var totalWeight = weight * item.StackSize;
-            parts.Add($"Weight: {totalWeight:0.#} lbs (x{item.StackSize})");
-        }
-        else
-        {
-            parts.Add($"Weight: {weight:0.#} lbs");
-        }
-        
-        // Add value
-        if (template.Value > 0)
-        {
-            parts.Add($"Value: {FormatCurrency(template.Value)}");
-        }
-        
-        return string.Join(" | ", parts);
-    }
-
-    private string FormatCurrency(int copperValue)
-    {
-        return GameMechanics.MoneyChanger.FormatCopper(copperValue);
     }
 }

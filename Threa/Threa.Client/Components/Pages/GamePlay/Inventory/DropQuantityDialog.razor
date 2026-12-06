@@ -1,0 +1,53 @@
+@* How many of a stack to drop *@
+
+<div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+    <div class="modal-dialog modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Drop @ItemName</h5>
+                <button type="button" class="btn-close" @onclick="OnCancel"></button>
+            </div>
+            <div class="modal-body">
+                <p>How many do you want to drop?</p>
+                <div class="mb-3">
+                    <label class="form-label">Quantity (max: @Max)</label>
+                    <input type="number" class="form-control"
+                           value="@Quantity"
+                           @onchange="OnQuantityChanged"
+                           min="1"
+                           max="@Max" />
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" @onclick="OnCancel">Cancel</button>
+                <button type="button" class="btn btn-danger" @onclick="OnConfirm">
+                    Drop @Quantity
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public string ItemName { get; set; } = "";
+
+    /// <summary>The stack size.</summary>
+    [Parameter]
+    public int Max { get; set; }
+
+    [Parameter]
+    public int Quantity { get; set; }
+
+    [Parameter]
+    public EventCallback<int> QuantityChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private Task OnQuantityChanged(ChangeEventArgs e) =>
+        int.TryParse(e.Value?.ToString(), out var quantity) ? QuantityChanged.InvokeAsync(quantity) : Task.CompletedTask;
+}

@@ -1,0 +1,65 @@
+@* The Play inventory's grid of tiles: items not in a container and not loaded in a weapon *@
+@using Threa.Dal.Dto
+
+<div class="card mb-3">
+    <div class="card-header bg-primary text-white">
+        <strong>Inventory</strong>
+    </div>
+    <div class="card-body">
+        @if (IsLoading)
+        {
+            <div class="text-center py-4">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
+            </div>
+        }
+        else if (!View.Items.Any())
+        {
+            <p class="text-muted text-center py-3">No items in inventory.</p>
+        }
+        else
+        {
+            <div class="inventory-grid">
+                @foreach (var item in View.TopLevel)
+                {
+                    var loadedAmmo = View.LoadedAmmo(item);
+                    <div class="inventory-tile @(item.IsEquipped ? "equipped" : "") @(SelectedItemId == item.Id ? "selected" : "") @(View.IsContainer(item) ? "is-container" : "") @View.FillClass(item)"
+                         title="@View.Tooltip(item)"
+                         @onclick="() => OnSelect.InvokeAsync(item)">
+                        @if (item.IsEquipped)
+                        {
+                            <div class="equipped-badge" title="Equipped">E</div>
+                        }
+                        <div class="item-icon">@InventoryView.Icon(item)</div>
+                        <div class="item-name">@InventoryView.DisplayName(item)</div>
+                        @if (loadedAmmo.HasAmmo)
+                        {
+                            <div class="item-loaded-ammo @loadedAmmo.StatusClass" title="@loadedAmmo.Tooltip">
+                                @loadedAmmo.Display
+                            </div>
+                        }
+                        @if (item.Template?.IsStackable == true && item.StackSize > 1)
+                        {
+                            <div class="item-quantity">@($"x{item.StackSize}")</div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    [Parameter]
+    public bool IsLoading { get; set; }
+
+    [Parameter]
+    public Guid? SelectedItemId { get; set; }
+
+    [Parameter]
+    public EventCallback<CharacterItem> OnSelect { get; set; }
+}

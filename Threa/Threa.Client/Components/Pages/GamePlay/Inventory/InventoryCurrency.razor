@@ -1,0 +1,35 @@
+@* The character's money in the current setting's currencies *@
+
+<div class="card mt-3">
+    <div class="card-header">
+        <strong>Currency</strong>
+    </div>
+    <div class="card-body">
+        @{
+            var provider = CurrencyProviderFactory.GetProvider(Table?.Theme ?? Character?.Setting);
+        }
+        <table class="table table-sm mb-0">
+            <tbody>
+                @if (Character?.Wallet != null)
+                {
+                    @foreach (var entry in Character.CurrentWallet)
+                    {
+                        var denom = provider.Denominations.FirstOrDefault(d => d.Code == entry.CurrencyCode);
+                        <tr>
+                            <td>@(denom?.Name ?? entry.CurrencyCode)</td>
+                            <td class="text-end"><strong>@entry.Amount</strong> @(denom?.Abbreviation ?? entry.CurrencyCode)</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public GameMechanics.CharacterEdit? Character { get; set; }
+
+    [Parameter]
+    public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+}
