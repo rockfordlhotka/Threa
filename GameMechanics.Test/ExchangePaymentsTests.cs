@@ -69,6 +69,8 @@ public class ExchangePaymentsTests : TestBase
         public volatile bool Fail;
         /// <summary>When 0 or more: that many more units succeed, then <see cref="Fail"/> turns on.</summary>
         public int FailAfter = -1;
+        /// <summary>When 0 or more: that many more units succeed, then one fails with a NotFoundException (not the character's).</summary>
+        public int NotFoundAfter = -1;
         /// <summary>Awaited once, inside the next unit's transaction, before its work.</summary>
         public Func<Task>? PauseOnce;
 
@@ -85,6 +87,11 @@ public class ExchangePaymentsTests : TestBase
             {
                 FailAfter = -1;
                 Fail = true;
+            }
+            if (NotFoundAfter >= 0 && Interlocked.Decrement(ref NotFoundAfter) < 0)
+            {
+                NotFoundAfter = -1;
+                throw new NotFoundException("Item not found.");
             }
             if (Fail)
                 throw new OperationFailedException("The database is locked.");
@@ -1075,6 +1082,74 @@ public class ExchangePaymentsTests : TestBase
         Assert.AreEqual(TargetingState.Cancelled, open.State);
         Assert.AreEqual((6, 10), await PoolsAsync(ogre), "The dodge is given back");
         Assert.IsTrue(log.FindIndex(l => l.Contains("as combat ended")) < log.IndexOf("Combat ended"), string.Join(" | ", log));
+    }
+
+    [TestMethod]
+    public async Task EndOfRoundAsync_RosterUnreadable_StillSettlesWithoutThrowing()
+    {
+        // Who is at the table can't be read (here: a caller who may not read it): the round still
+        // moves on, the defender counted as present
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInDefenseAsync(Caller, id, Dodge());
+
+        var lines = await Payments.EndOfRoundAsync(Principal(99, "Player"), TableId);
+
+        Assert.AreEqual(TargetingState.Cancelled, Targeting.GetInteraction(id)!.State, "Not locked in by the attacker: called off");
+        Assert.AreEqual((6, 10), await PoolsAsync(brigand), "...and the dodge refunded (as whoever paid)");
+        StringAssert.Contains(lines.Single(), "before it was locked in");
+    }
+
+    [TestMethod]
+    public async Task SettleAsync_HitFailsWithAnotherNotFound_RetriedUntilTheHitLands()
+    {
+        // Something other than the character not found (an armor item deleted meanwhile): the hit
+        // isn't dropped, it lands on a retry
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(4).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand, SureHit());
+        await Payments.LockInAttackAsync(Caller, id);
+        Unit.NotFoundAfter = 1; // the defense's lock-in is saved; applying the hit hits a NotFound once
+
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+        await Payments.SettleAsync(id);
+        for (int i = 0; i < 100 && (await Characters.FetchAsync(brigand)).Fatigue.PendingDamage == 0; i++)
+            await Task.Delay(20);
+
+        int landed = (await Characters.FetchAsync(brigand)).Fatigue.PendingDamage;
+        Assert.IsTrue(landed > 0, "The hit landed on the retry");
+        await Task.Delay(150);
+        Assert.AreEqual(landed, (await Characters.FetchAsync(brigand)).Fatigue.PendingDamage, "...once");
+    }
+
+    [TestMethod]
+    public async Task AdvanceRoundsAsync_TableSavedWhileExchangesSettle_StillAdvances()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInDefenseAsync(Caller, id, Dodge());
+        var tables = Services!.GetRequiredService<IDataPortal<GameMechanics.GamePlay.TableEdit>>();
+        Unit.PauseBeforeOnce = async () =>
+        {
+            // While the dodge's refund is being saved, the GM's page saves the table
+            var table = await tables.FetchAsync(TableId);
+            table.Name = "Rulings (renamed)";
+            _ = await table.SaveAsync();
+        };
+
+        var result = await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(TableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        Assert.AreEqual(2, result.Table.CurrentRound);
+        Assert.AreEqual("Rulings (renamed)", result.Table.Name, "The other save is kept");
+        Assert.AreEqual(TargetingState.Cancelled, Targeting.GetInteraction(id)!.State);
     }
 
     #endregion

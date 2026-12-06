@@ -167,6 +167,8 @@ public class TableTimeService
         // state is cleared (no payment outlives it)
         var settled = await EndOpenExchangesAsync(tableId, source, "combat ended");
 
+        // The table as stored after settling (a save meanwhile isn't overwritten or refused)
+        table = await _tablePortal.FetchAsync(tableId);
         table.ExitCombat();
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId);
@@ -213,6 +215,7 @@ public class TableTimeService
         // on and the timeline resets)
         var log = new List<string>(await EndOpenExchangesAsync(tableId, source));
 
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.AdvanceRounds(count);
         table = await _tablePortal.UpdateAsync(table);
@@ -260,6 +263,7 @@ public class TableTimeService
         // At least a round passes: the open exchanges are settled before the clock moves
         var log = new List<string>(skip is null ? [] : await EndOpenExchangesAsync(tableId, source));
 
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.AdvanceTime(seconds);
         table = await _tablePortal.UpdateAsync(table);
@@ -295,6 +299,7 @@ public class TableTimeService
         var log = new List<string>(GetSkipUnits(epochSeconds - table.CurrentTimeSeconds) is null
             ? [] : await EndOpenExchangesAsync(tableId, source));
 
+        table = await _tablePortal.FetchAsync(tableId); // as stored after settling
         long before = table.CurrentTimeSeconds;
         table.SetTime(epochSeconds);
         table = await _tablePortal.UpdateAsync(table);

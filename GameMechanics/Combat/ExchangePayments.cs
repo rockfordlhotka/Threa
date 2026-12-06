@@ -562,14 +562,6 @@ public sealed class ExchangePayments : IDisposable
     {
         var lines = new List<string>();
         var open = _targeting.GetOpenInteractionsForTable(tableId);
-        if (open.Count == 0)
-            return lines;
-
-        // Who is still at the table
-        var atTable = await RunAsAsync(gm, async sp =>
-            (await sp.GetRequiredService<IDataPortal<GamePlay.TableCharacterList>>().FetchAsync(tableId))
-                .Select(c => c.CharacterId).ToHashSet());
-
         foreach (var snapshot in open)
         {
             var id = snapshot.InteractionId;
@@ -577,7 +569,9 @@ public sealed class ExchangePayments : IDisposable
             await books.Gate.WaitAsync();
             try
             {
-                if (await EndExchangeLockedAsync(books, gm, id, atTable.Contains(snapshot.DefenderId), occasion) is { } line)
+                // Whether the defender is still at the table, read now (holding the exchange's gate)
+                bool defenderAtTable = await DefenderAtTableAsync(gm, tableId, snapshot.DefenderId);
+                if (await EndExchangeLockedAsync(books, gm, id, defenderAtTable, occasion) is { } line)
                     lines.Add(line);
             }
             catch (Exception ex)
@@ -591,6 +585,24 @@ public sealed class ExchangePayments : IDisposable
             }
         }
         return lines;
+    }
+
+    // Whether the defender is at the table. A roster that can't be read (a busy database, access)
+    // counts as "still there": the round must still move on, and the exchange is then settled as
+    // if the defender were present (resolved or called off by the attacker's lock-in alone)
+    private async Task<bool> DefenderAtTableAsync(IPrincipal gm, Guid tableId, int defenderId)
+    {
+        try
+        {
+            return await RunAsAsync(gm, async sp =>
+                (await sp.GetRequiredService<IDataPortal<GamePlay.TableCharacterList>>().FetchAsync(tableId))
+                    .Any(c => c.CharacterId == defenderId));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Reading who is at table {TableId} failed; treating character {CharacterId} as still there", tableId, defenderId);
+            return true;
+        }
     }
 
     // One exchange at the end of the round, on its live state, holding its gate
@@ -959,7 +971,14 @@ public sealed class ExchangePayments : IDisposable
         }
         catch (Exception ex) when (IsNotFound(ex))
         {
-            // The character is gone: nothing to apply it to
+            // Dropped only when the character itself is gone. Anything else not found (an armor
+            // item deleted meanwhile) is a failure like any other: tried again, so the hit lands
+            if (await CharacterExistsAsync(hit ? interaction.DefenderId : interaction.AttackerId))
+            {
+                _logger.LogWarning(ex, "Applying the {Side} of exchange {InteractionId} failed; it will be tried again",
+                    hit ? "hit" : "attacker's aftermath", interaction.InteractionId);
+                return false;
+            }
             lock (_lock)
             {
                 if (hit) books.HitApplied = true;
@@ -974,6 +993,27 @@ public sealed class ExchangePayments : IDisposable
             _logger.LogWarning(ex, "Applying the {Side} of exchange {InteractionId} failed; it will be tried again",
                 hit ? "hit" : "attacker's aftermath", interaction.InteractionId);
             return false;
+        }
+    }
+
+    // Whether the character is still stored
+    private async Task<bool> CharacterExistsAsync(int characterId)
+    {
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<Threa.Dal.ICharacterDal>().GetCharacterAsync(characterId);
+            return true;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            // Can't tell: keep the result pending, to try again
+            _logger.LogWarning(ex, "Checking whether character {CharacterId} exists failed", characterId);
+            return true;
         }
     }
 

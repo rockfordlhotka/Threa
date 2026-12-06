@@ -211,6 +211,13 @@ refund is made without the page.
   resolve (at the latest when the round ends), and its hit lands then.
 - On an app restart, what was paid for an exchange still open stays spent (below).
 
+## Current behavior, open question
+
+- **End Combat and settled hits.** End Combat settles the open exchanges (a locked-in attack's hit
+  lands in the defender's pending pools), but no round processing runs at End Combat, so that
+  damage stays pending until the next time advance (End round, a time skip) applies it. Question
+  for Rocky: should End Combat apply the pending damage at once?
+
 ## An app restart
 
 The exchanges and these books are in memory. A restart loses every open exchange and every payment

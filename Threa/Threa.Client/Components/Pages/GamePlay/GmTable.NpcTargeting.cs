@@ -361,12 +361,13 @@ public partial class GmTable
         }
         catch (Exception ex)
         {
+            // Offered again (before anything else here can fail)
+            npcHitsAcknowledged.Remove(id);
             Logger.LogWarning(ex, "Applying a hit to character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
             errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {UserErrors.Describe(ex)}";
-            await ReloadTargetedNpcAsync(interaction.DefenderId);
             // Rebuild the modal so Accept Damage is offered again
-            npcHitsAcknowledged.Remove(id);
             npcTargetingModalVersion++;
+            await ReloadTargetedNpcAsync(interaction.DefenderId);
             StateHasChanged();
             return;
         }
@@ -377,7 +378,9 @@ public partial class GmTable
         }
         catch (Exception ex)
         {
-            // The hit is applied; only the attacker's notice failed
+            // The hit is applied; only the attacker's notice failed: it can be tried again
+            npcHitsAcknowledged.Remove(id);
+            npcTargetingModalVersion++;
             Logger.LogWarning(ex, "Publishing the accepted hit on character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
             errorMessage = $"The hit on {interaction.DefenderName} was applied, but the attacker wasn't told: {UserErrors.Describe(ex)}";
         }
