@@ -213,7 +213,7 @@ refund is made without the page.
 - **End Combat and settled hits**: End Combat settles the open exchanges (a locked-in attack's hit
   lands in the defender's pending pools) and runs no round processing, so that damage stays pending
   until the next time advance (End round, a time skip) applies it. That is the design: pending pools
-  are processed when time changes, not when combat ends.
+  are processed when time changes, not when combat ends. That is how the game simulates simultaneous actions (GAME_RULES_SPECIFICATION.md "Pending Damage Pools").
 
 ## An app restart
 
