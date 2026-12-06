@@ -81,7 +81,7 @@
             </tr>
         </thead>
         <tbody>
-            @foreach (var entry in vm.Model.Wallet)
+            @foreach (var entry in vm.Model.CurrentWallet)
             {
                 var denom = currencyProvider.Denominations.FirstOrDefault(d => d.Code == entry.CurrencyCode);
                 <tr>

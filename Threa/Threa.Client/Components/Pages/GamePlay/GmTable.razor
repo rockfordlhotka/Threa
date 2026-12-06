@@ -26,6 +26,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterList> characterListPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.NpcVisibilitySetter> visibilityPortal
+@inject IDataPortal<GameMechanics.GamePlay.TableThemeSetter> themeSetterPortal
 @inject IActivityLogService ActivityLog
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IJSRuntime JS
@@ -64,6 +65,19 @@ else
             <span class="badge @GetStatusBadgeClass()">@table.StatusDisplay</span>
         </div>
         <div class="d-flex gap-2 align-items-center">
+            <div class="me-3">
+                <small class="d-block text-muted">Theme</small>
+                <select @key="themeAttempt" class="form-select form-select-sm" style="width: auto;"
+                        title="The table's theme: the look of the pages and the setting (currencies, calendar) of every character at the table. Money in the other setting's currencies is kept."
+                        value="@(table.Theme ?? GameMechanics.GameSettings.Default)"
+                        disabled="@changingTheme"
+                        @onchange="OnThemeSelected">
+                    @foreach (var theme in GameMechanics.GameSettings.All)
+                    {
+                        <option value="@theme">@GameMechanics.GameSettings.DisplayName(theme)</option>
+                    }
+                </select>
+            </div>
             <div class="text-end me-3">
                 <small class="d-block text-muted">Game Time</small>
                 <span class="fw-bold">
@@ -1086,25 +1100,60 @@ else
         AddLogEntry($"Default calendar changed to {calendarId}", ActivityCategory.Session);
     }
 
+    private bool changingTheme;
+    // Changed after each attempt so the selector is rebuilt showing the stored theme (a refused
+    // change left the picked one showing)
+    private int themeAttempt;
+
+    private async Task OnThemeSelected(ChangeEventArgs e)
+    {
+        var theme = e.Value?.ToString();
+        if (table == null || string.IsNullOrEmpty(theme) || theme == table.Theme) return;
+        await ChangeTheme(theme);
+    }
+
+    /// <summary>
+    /// The table's theme and every character's setting at it, through <see cref="GameMechanics.GamePlay.TableThemeSetter"/>
+    /// (one unit of work; nobody's money is lost), then the players' pages are told.
+    /// </summary>
     private async Task ChangeTheme(string newTheme)
     {
         if (table == null) return;
 
-        table.Theme = newTheme;
-        if (!await SaveTable()) return;
+        changingTheme = true;
+        try
+        {
+            await themeSetterPortal.ExecuteAsync(table.Id, newTheme);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Couldn't change the theme: {Threa.Services.UserErrors.Describe(ex)}";
+            return;
+        }
+        finally
+        {
+            changingTheme = false;
+            themeAttempt++;
+        }
 
-        // Apply theme immediately
-        await JS.InvokeVoidAsync("threaTheme.apply", newTheme);
-
-        AddLogEntry($"Theme changed to {(newTheme == "scifi" ? "Neon Circuit (Sci-Fi)" : "Arcanum (Fantasy)")}", ActivityCategory.Session);
-
-        // Notify all players that theme changed via a table update message
+        // Changed: tell the players first, so a failed refresh here can't keep it from them
         await TimeEventPublisher.PublishTableUpdateAsync(new TableUpdateMessage
         {
-            TableId = table.Id,
+            TableId = TableId,
             UpdateType = "ThemeChanged",
             Theme = newTheme
         });
+        AddLogEntry($"Theme changed to {GameMechanics.GameSettings.DisplayName(newTheme)}", ActivityCategory.Session);
+        await JS.InvokeVoidAsync("threaTheme.apply", newTheme);
+        try
+        {
+            table = await tablePortal.FetchAsync(TableId);
+            await RefreshCharacterListAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"The theme changed, but the table didn't reload: {Threa.Services.UserErrors.Describe(ex)}";
+        }
     }
 
     private void AddLogEntry(string message, ActivityCategory category = ActivityCategory.General)
@@ -1358,16 +1407,8 @@ else
             expandedCharacterId = characterId;
             try
             {
+                // (Its setting is the table's theme: the join paths and the theme change keep it so)
                 expandedCharacter = await characterPortal.FetchAsync(characterId);
-
-                // Sync character setting with table theme (rebuilds wallet if needed)
-                if (expandedCharacter != null && table != null
-                    && !string.IsNullOrEmpty(table.Theme)
-                    && expandedCharacter.Setting != table.Theme)
-                {
-                    expandedCharacter.Setting = table.Theme;
-                    expandedCharacter = await expandedCharacter.SaveAsync();
-                }
             }
             catch
             {

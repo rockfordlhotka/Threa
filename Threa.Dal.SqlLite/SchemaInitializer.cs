@@ -26,6 +26,7 @@ internal static class SchemaInitializer
         new(4, "Row versions on Characters and GameTables (optimistic concurrency)", AddRowVersions),
         new(5, "Hash stored secret answers", HashSecretAnswers),
         new(6, "Medical skills in the Medical category, with their treatment times", MedicalSkillTreatmentTimes),
+        new(7, "Characters at a table take its theme as their setting", AlignSettingsWithTables),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -310,6 +311,41 @@ internal static class SchemaInitializer
     private const string MedicalTreatmentRounds = @"CASE {0}
                 WHEN 'first-aid' THEN 10 WHEN 'medical-tech' THEN 10 WHEN 'medical-nurse' THEN 20
                 WHEN 'medical-doctor' THEN 40 WHEN 'medical-surgeon' THEN 100 END";
+
+    // The pages used to set a character's setting to its table's theme as it loaded; the join paths
+    // and the GM's theme change do it now, so characters already at a table are aligned once here.
+    // Only the setting changes: the wallet keeps its currencies, and a fetched character adds the
+    // new setting's at zero
+    private static void AlignSettingsWithTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            UPDATE Characters SET Version = Version + 1, Json = json_set(Json, '$.Setting', (
+                    SELECT json_extract(t.Json, '$.Theme') FROM TableCharacters tc
+                    JOIN GameTables t ON t.Id = tc.TableId
+                    WHERE tc.CharacterId = Characters.Id LIMIT 1))
+                WHERE EXISTS (SELECT 1 FROM TableCharacters tc
+                    JOIN GameTables t ON t.Id = tc.TableId
+                    WHERE tc.CharacterId = Characters.Id
+                      AND json_extract(t.Json, '$.Theme') IN ('fantasy', 'scifi')
+                      AND json_extract(t.Json, '$.Theme') IS NOT json_extract(Characters.Json, '$.Setting'))");
+
+        // Each wallet (an empty one means legacy coin fields: the fetch migrates those) gets its
+        // setting's currencies at zero next to the ones it has, as a setting change does
+        var currencies = new[]
+        {
+            ("fantasy", new[] { "PP", "GP", "SP", "CP" }),
+            ("scifi", new[] { "IC", "CS", "HS" }),
+        };
+        foreach (var (setting, codes) in currencies)
+            foreach (var code in codes)
+                Execute(connection, transaction, $@"
+                    UPDATE Characters SET Version = Version + 1,
+                        Json = json_insert(Json, '$.Wallet[#]', json_object('CurrencyCode', '{code}', 'Amount', 0))
+                    WHERE json_extract(Json, '$.Setting') = '{setting}'
+                      AND json_array_length(Json, '$.Wallet') > 0
+                      AND NOT EXISTS (SELECT 1 FROM json_each(Characters.Json, '$.Wallet') w
+                                      WHERE json_extract(w.value, '$.CurrencyCode') = '{code}')");
+    }
 
     private static void MedicalSkillTreatmentTimes(SqliteConnection connection, SqliteTransaction transaction)
     {

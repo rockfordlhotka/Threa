@@ -67,7 +67,7 @@ public class NpcRestorer : CommandBase<NpcRestorer>
             if (!character.IsNpc || !character.IsArchived)
                 throw new InvalidOperationException($"{character.Name} isn't an archived NPC.");
             // Throws NotFoundException for a table that doesn't exist
-            await tableDal.GetTableAsync(tableId);
+            var table = await tableDal.GetTableAsync(tableId);
 
             character.IsArchived = false;
             character.VisibleToPlayers = false;
@@ -85,6 +85,8 @@ public class NpcRestorer : CommandBase<NpcRestorer>
                 ConnectionStatus = Threa.Dal.Dto.ConnectionStatus.Connected,
                 LastActivity = DateTime.UtcNow
             });
+            // The table's theme is its setting (currencies, calendar)
+            await TableSetting.AlignCharacterAsync(characterDal, characterId, table);
         });
 }
 

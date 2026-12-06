@@ -433,7 +433,7 @@
                     <div class="d-flex gap-3">
                         @if (Character?.Wallet != null)
                         {
-                            @foreach (var entry in Character.Wallet)
+                            @foreach (var entry in Character.CurrentWallet)
                             {
                                 var denom = displayProvider.Denominations.FirstOrDefault(d => d.Code == entry.CurrencyCode);
                                 <span><strong>@entry.Amount</strong> @(denom?.Abbreviation ?? entry.CurrencyCode)</span>
@@ -1270,7 +1270,7 @@
         currencyAtEditStart.Clear();
         if (Character?.Wallet != null)
         {
-            foreach (var entry in Character.Wallet)
+            foreach (var entry in Character.CurrentWallet)
             {
                 editCurrency[entry.CurrencyCode] = entry.Amount;
                 currencyAtEditStart[entry.CurrencyCode] = entry.Amount;
