@@ -1,0 +1,159 @@
+@* The item editor's Weapon tab: weapon type, skill, damage class and damage by type; a ranged weapon's
+   settings below (RangedWeaponSection). The damage values are the page's settings object: an edit here
+   changes it and the page writes it back (OnWeaponDamageChanged) *@
+@using GameMechanics.Items
+@using GameMechanics.Combat
+@using GameMechanics.Reference
+@using Threa.Dal.Dto
+
+<div class="info-box mt-3">
+    <strong>Weapon Properties</strong>
+</div>
+<table class="table table-sm">
+<tbody>
+    <tr>
+        <td>Weapon Type</td>
+        <td>
+            <select @bind="Item.WeaponType" @bind:after="() => OnWeaponTypeChanged.InvokeAsync()" class="form-control">
+                @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
+                {
+                    <option value="@wtype">@wtype</option>
+                }
+            </select>
+        </td>
+    </tr>
+
+    <tr>
+        <td>@(IsRangedWeaponType ? "Melee Skill (Optional)" : "Related Skill")</td>
+        <td>
+            <select @bind="Item.RelatedSkill" class="form-control">
+                <option value="">-- None --</option>
+                @if (AvailableSkills != null)
+                {
+                    @foreach (var skill in AvailableSkills)
+                    {
+                        <option value="@skill.Id">@skill.Name</option>
+                    }
+                }
+            </select>
+            @if (IsRangedWeaponType)
+            {
+                <small class="text-muted">Skill for melee use (e.g., Brawling for pistol-whip, Light Blades for dagger stab)</small>
+            }
+        </td>
+    </tr>
+
+    <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.MinSkillLevel)" />
+
+    <tr>
+        <td>Damage Class (1-4)</td>
+        <td>
+            <select @bind="Item.DamageClass" class="form-control">
+                <option value="1">1 - Normal weapons, human-scale combat</option>
+                <option value="2">2 - Vehicles, giant creatures (10x Class 1)</option>
+                <option value="3">3 - Armored vehicles, structures, dragons (10x Class 2)</option>
+                <option value="4">4 - Armored structures, high-end magic (10x Class 3)</option>
+            </select>
+        </td>
+    </tr>
+
+    <tr>
+        <td colspan="2"><strong>Weapon Damage by Type</strong></td>
+    </tr>
+    <tr>
+        <td colspan="2"><small class="text-muted">Enter SV modifier for each damage type this weapon deals. Weapons can deal multiple damage types simultaneously (e.g., a flaming sword with Cutting +4 AND Energy +2).</small></td>
+    </tr>
+    <tr>
+        <td>Bashing</td>
+        <td>
+            <input type="number" class="form-control" @bind="WeaponDamage.Bashing"
+                   @bind:after="() => OnWeaponDamageChanged.InvokeAsync()" />
+            <small class="text-muted">Blunt impact (maces, clubs, fists)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Cutting</td>
+        <td>
+            <input type="number" class="form-control" @bind="WeaponDamage.Cutting"
+                   @bind:after="() => OnWeaponDamageChanged.InvokeAsync()" />
+            <small class="text-muted">Slashing (swords, axes)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Piercing</td>
+        <td>
+            <input type="number" class="form-control" @bind="WeaponDamage.Piercing"
+                   @bind:after="() => OnWeaponDamageChanged.InvokeAsync()" />
+            <small class="text-muted">Puncture (daggers, spears)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Projectile</td>
+        <td>
+            <input type="number" class="form-control" @bind="WeaponDamage.Projectile"
+                   @bind:after="() => OnWeaponDamageChanged.InvokeAsync()" />
+            <small class="text-muted">Ranged (arrows, bolts, bullets)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Energy</td>
+        <td>
+            <input type="number" class="form-control" @bind="WeaponDamage.Energy"
+                   @bind:after="() => OnWeaponDamageChanged.InvokeAsync()" />
+            <small class="text-muted">Magic/tech (fire, lightning, plasma)</small>
+        </td>
+    </tr>
+
+    <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.AVModifier)" />
+</tbody>
+</table>
+
+@if (IsRangedWeaponType)
+{
+    <RangedWeaponSection RangedProps="RangedProps" RangedWeaponDamage="RangedWeaponDamage"
+                         AvailableSkills="AvailableSkills"
+                         OnRangedChanged="OnRangedChanged" OnThrownChanged="OnThrownChanged"
+                         OnRangedDamageChanged="OnRangedDamageChanged" />
+}
+
+@code {
+    /// <summary>The page's view model (the rows read their property info from it).</summary>
+    [Parameter, EditorRequired]
+    public ViewModel<ItemTemplateEdit> Vm { get; set; } = default!;
+
+    [Parameter]
+    public SkillNameList? AvailableSkills { get; set; }
+
+    /// <summary>Whether the weapon type is a ranged one (the page decides).</summary>
+    [Parameter]
+    public bool IsRangedWeaponType { get; set; }
+
+    /// <summary>The page's weapon damage settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public DamageTypeValues WeaponDamage { get; set; } = default!;
+
+    /// <summary>The page's ranged settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public RangedWeaponProperties RangedProps { get; set; } = default!;
+
+    /// <summary>The page's ranged damage values (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public DamageTypeValues RangedWeaponDamage { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnWeaponTypeChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnWeaponDamageChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnRangedChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnThrownChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnRangedDamageChanged { get; set; }
+
+    private ItemTemplateEdit Item => Vm.Model!;
+}

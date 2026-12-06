@@ -1,0 +1,300 @@
+@* A ranged weapon's settings on the item editor's Weapon tab. RangedProps and RangedWeaponDamage are the
+   page's settings objects: an edit here changes them and the page writes them back to the template
+   (OnRangedChanged, OnRangedDamageChanged; OnThrownChanged applies the thrown defaults first) *@
+@using GameMechanics.Combat
+@using GameMechanics.Reference
+
+<div class="info-box mt-4">
+    <strong>Ranged Weapon Properties</strong>
+</div>
+<table class="table table-sm">
+    <tbody>
+        <tr>
+            <td>Ranged Skill</td>
+            <td>
+                <select class="form-control" @bind="RangedProps.RangedSkill" @bind:after="RangedChanged">
+                    <option value="">-- Select Skill --</option>
+                    @if (AvailableSkills != null)
+                    {
+                        @foreach (var skill in AvailableSkills)
+                        {
+                            <option value="@skill.Id">@skill.Name</option>
+                        }
+                    }
+                </select>
+                <small class="text-muted">Skill for ranged use (e.g., Archery, Pistols, Throwing - Light)</small>
+            </td>
+        </tr>
+        <tr>
+            <td>Is Thrown Weapon</td>
+            <td>
+                <input type="checkbox" class="form-check-input" @bind="RangedProps.IsThrown"
+                       @bind:after="() => OnThrownChanged.InvokeAsync()" />
+                <small class="text-muted ms-2">Thrown weapons (knives, javelins) are consumed when thrown</small>
+            </td>
+        </tr>
+        @if (!RangedProps.IsThrown)
+        {
+            <tr>
+                <td>Ammo Type</td>
+                <td>
+                    <input type="text" class="form-control" @bind="RangedProps.AmmoType"
+                           @bind:after="RangedChanged" placeholder="e.g., 9mm, Arrow" />
+                </td>
+            </tr>
+            <tr>
+                <td>Capacity</td>
+                <td>
+                    <input type="number" class="form-control" @bind="RangedProps.Capacity"
+                           @bind:after="RangedChanged" min="0" />
+                </td>
+            </tr>
+            <tr>
+                <td>Chamber Capacity</td>
+                <td>
+                    <input type="number" class="form-control" @bind="RangedProps.ChamberCapacity"
+                           @bind:after="RangedChanged" min="0" />
+                    <small class="text-muted">Typically 0 or 1 for weapons with a chamber</small>
+                </td>
+            </tr>
+        }
+        <tr>
+            <td>Short Range (m)</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedProps.ShortRange"
+                       @bind:after="RangedChanged" min="0" />
+                <small class="text-muted">Base TV 8</small>
+            </td>
+        </tr>
+        <tr>
+            <td>Medium Range (m)</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedProps.MediumRange"
+                       @bind:after="RangedChanged" min="0" />
+                <small class="text-muted">Base TV 10</small>
+            </td>
+        </tr>
+        <tr>
+            <td>Long Range (m)</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedProps.LongRange"
+                       @bind:after="RangedChanged" min="0" />
+                <small class="text-muted">Base TV 12</small>
+            </td>
+        </tr>
+        <tr>
+            <td>Extreme Range (m)</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedProps.ExtremeRange"
+                       @bind:after="RangedChanged" min="0" />
+                <small class="text-muted">Base TV 14</small>
+            </td>
+        </tr>
+        <tr>
+            <td>Accuracy Modifier (AV)</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedProps.AccuracyModifier"
+                       @bind:after="RangedChanged" />
+                <small class="text-muted">Bonus/penalty to hit rolls</small>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="2"><strong>Ranged Weapon Damage by Type</strong></td>
+        </tr>
+        <tr>
+            <td colspan="2"><small class="text-muted">Per-type SV modifiers for this ranged weapon. Leave at 0 for no modifier.</small></td>
+        </tr>
+        <tr>
+            <td>Bashing</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedWeaponDamage.Bashing"
+                       @bind:after="RangedDamageChanged" />
+            </td>
+        </tr>
+        <tr>
+            <td>Cutting</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedWeaponDamage.Cutting"
+                       @bind:after="RangedDamageChanged" />
+            </td>
+        </tr>
+        <tr>
+            <td>Piercing</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedWeaponDamage.Piercing"
+                       @bind:after="RangedDamageChanged" />
+            </td>
+        </tr>
+        <tr>
+            <td>Projectile</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedWeaponDamage.Projectile"
+                       @bind:after="RangedDamageChanged" />
+            </td>
+        </tr>
+        <tr>
+            <td>Energy</td>
+            <td>
+                <input type="number" class="form-control" @bind="RangedWeaponDamage.Energy"
+                       @bind:after="RangedDamageChanged" />
+            </td>
+        </tr>
+        @if (!RangedProps.IsThrown)
+        {
+            <tr>
+                <td>Fire Modes</td>
+                <td>
+                    <div class="form-check form-check-inline">
+                        <input type="checkbox" class="form-check-input" id="fmSingle"
+                               checked="@HasFireMode(FireModeSingle)" @onchange="OnToggleSingleMode" />
+                        <label class="form-check-label" for="fmSingle">Single</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input type="checkbox" class="form-check-input" id="fmBurst"
+                               checked="@HasFireMode(FireModeBurst)" @onchange="OnToggleBurstMode" />
+                        <label class="form-check-label" for="fmBurst">Burst</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input type="checkbox" class="form-check-input" id="fmSuppression"
+                               checked="@HasFireMode(FireModeSuppression)" @onchange="OnToggleSuppressionMode" />
+                        <label class="form-check-label" for="fmSuppression">Suppression</label>
+                    </div>
+                </td>
+            </tr>
+            @if (HasFireMode(FireModeBurst))
+            {
+                <tr>
+                    <td>Burst Size</td>
+                    <td>
+                        <input type="number" class="form-control" @bind="RangedProps.BurstSize"
+                               @bind:after="RangedChanged" min="2" max="10" />
+                    </td>
+                </tr>
+            }
+            @if (HasFireMode(FireModeSuppression))
+            {
+                <tr>
+                    <td>Suppressive Rounds</td>
+                    <td>
+                        <input type="number" class="form-control" @bind="RangedProps.SuppressiveRounds"
+                               @bind:after="RangedChanged" min="3" />
+                    </td>
+                </tr>
+            }
+            <tr>
+                <td>Reload Type</td>
+                <td>
+                    <select class="form-control" @bind="RangedProps.ReloadType" @bind:after="RangedChanged">
+                        <option value="None">None (thrown weapons)</option>
+                        <option value="Magazine">Magazine (swap magazine)</option>
+                        <option value="SingleRound">Single Round (load one at a time)</option>
+                        <option value="Cylinder">Cylinder (revolver-style)</option>
+                        <option value="Belt">Belt (belt-fed)</option>
+                        <option value="Battery">Battery (energy weapons)</option>
+                    </select>
+                </td>
+            </tr>
+            <tr>
+                <td>Accepts Loose Ammo</td>
+                <td>
+                    <input type="checkbox" class="form-check-input" @bind="RangedProps.AcceptsLooseAmmo"
+                           @bind:after="RangedChanged" />
+                    <small class="text-muted ms-2">Can be loaded with individual rounds (arrows, loose bullets)</small>
+                </td>
+            </tr>
+        }
+        <tr>
+            <td>Is Dodgeable</td>
+            <td>
+                <input type="checkbox" class="form-check-input" @bind="RangedProps.IsDodgeable"
+                       @bind:after="RangedChanged" />
+                <small class="text-muted ms-2">Arrows/thrown can be dodged, bullets typically cannot</small>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="2"><hr class="my-2" /><strong>Inherent AOE (for grenades, rockets, etc.)</strong></td>
+        </tr>
+        <tr>
+            <td>Is Inherent AOE</td>
+            <td>
+                <input type="checkbox" class="form-check-input" @bind="RangedProps.IsInherentAOE"
+                       @bind:after="RangedChanged" />
+                <small class="text-muted ms-2">Weapon itself causes area effect damage (grenades, rockets)</small>
+            </td>
+        </tr>
+        @if (RangedProps.IsInherentAOE)
+        {
+            <tr>
+                <td>Blast Radius (m)</td>
+                <td>
+                    <input type="number" class="form-control" @bind="RangedProps.DefaultBlastRadius"
+                           @bind:after="RangedChanged" min="1" max="50" />
+                    <small class="text-muted">Default radius if ammo doesn't specify</small>
+                </td>
+            </tr>
+            <tr>
+                <td>Blast Falloff</td>
+                <td>
+                    <select class="form-control" @bind="RangedProps.DefaultBlastFalloff" @bind:after="RangedChanged">
+                        <option value="Linear">Linear (damage decreases linearly)</option>
+                        <option value="Steep">Steep (damage drops quickly)</option>
+                        <option value="Flat">Flat (same damage throughout)</option>
+                    </select>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    /// <summary>The page's ranged settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public RangedWeaponProperties RangedProps { get; set; } = default!;
+
+    /// <summary>The page's ranged damage values (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public DamageTypeValues RangedWeaponDamage { get; set; } = default!;
+
+    [Parameter]
+    public SkillNameList? AvailableSkills { get; set; }
+
+    /// <summary>After a ranged setting changed: the page writes the settings back.</summary>
+    [Parameter]
+    public EventCallback OnRangedChanged { get; set; }
+
+    /// <summary>After Is Thrown changed: the page applies the thrown defaults and writes the settings back.</summary>
+    [Parameter]
+    public EventCallback OnThrownChanged { get; set; }
+
+    /// <summary>After a ranged damage value changed: the page puts them in the settings and writes them back.</summary>
+    [Parameter]
+    public EventCallback OnRangedDamageChanged { get; set; }
+
+    // Fire mode constants (AOE is no longer a fire mode - it's a property on weapon/ammo)
+    private const string FireModeSingle = "Single";
+    private const string FireModeBurst = "Burst";
+    private const string FireModeSuppression = "Suppression";
+
+    private Task RangedChanged() => OnRangedChanged.InvokeAsync();
+
+    private Task RangedDamageChanged() => OnRangedDamageChanged.InvokeAsync();
+
+    private bool HasFireMode(string mode) => RangedProps.FireModes.Contains(mode);
+
+    private Task OnToggleSingleMode(ChangeEventArgs e) => ToggleFireMode(FireModeSingle, (bool)e.Value!);
+    private Task OnToggleBurstMode(ChangeEventArgs e) => ToggleFireMode(FireModeBurst, (bool)e.Value!);
+    private Task OnToggleSuppressionMode(ChangeEventArgs e) => ToggleFireMode(FireModeSuppression, (bool)e.Value!);
+
+    private Task ToggleFireMode(string mode, bool enabled)
+    {
+        if (enabled && !RangedProps.FireModes.Contains(mode))
+        {
+            RangedProps.FireModes.Add(mode);
+        }
+        else if (!enabled && RangedProps.FireModes.Contains(mode))
+        {
+            RangedProps.FireModes.Remove(mode);
+        }
+        return OnRangedChanged.InvokeAsync();
+    }
+}

@@ -1,0 +1,59 @@
+@* The item editor's Ammo Container tab. AmmoContainerProps is the page's settings object: an edit here
+   changes it and the page writes it back (OnAmmoContainerChanged) *@
+@using GameMechanics.Combat
+
+<div class="info-box mt-3">
+    <strong>Ammo Container Properties</strong>
+</div>
+<table class="table table-sm">
+<tbody>
+    <tr>
+        <td>Ammo Type</td>
+        <td>
+            <input type="text" class="form-control" @bind="AmmoContainerProps.AmmoType"
+                   @bind:after="AmmoContainerChanged" placeholder="e.g., 9mm, Arrow" />
+            <small class="text-muted">Primary ammunition type this container holds</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Capacity</td>
+        <td>
+            <input type="number" class="form-control" @bind="AmmoContainerProps.Capacity"
+                   @bind:after="AmmoContainerChanged" min="1" />
+            <small class="text-muted">Maximum number of rounds this container can hold</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Container Type</td>
+        <td>
+            <select class="form-control" @bind="AmmoContainerProps.ContainerType" @bind:after="AmmoContainerChanged">
+                <option value="Magazine">Magazine (detachable box magazine)</option>
+                <option value="Quiver">Quiver (arrow/bolt container)</option>
+                <option value="Speedloader">Speedloader (quick-load revolver device)</option>
+                <option value="Belt">Belt (belt-fed ammunition)</option>
+                <option value="Clip">Clip (stripper clip for internal magazines)</option>
+                <option value="PowerCell">PowerCell (rechargeable energy cell)</option>
+            </select>
+        </td>
+    </tr>
+    <tr>
+        <td>Allowed Ammo Types</td>
+        <td>
+            <input type="text" class="form-control" @bind="AmmoContainerProps.AllowedAmmoTypes"
+                   @bind:after="AmmoContainerChanged" placeholder="e.g., 9mm,9mm+P (leave blank for same as Ammo Type)" />
+            <small class="text-muted">Comma-separated list of compatible ammo types (defaults to Ammo Type if empty)</small>
+        </td>
+    </tr>
+</tbody>
+</table>
+
+@code {
+    /// <summary>The page's ammo container settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public AmmoContainerProperties AmmoContainerProps { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnAmmoContainerChanged { get; set; }
+
+    private Task AmmoContainerChanged() => OnAmmoContainerChanged.InvokeAsync();
+}
