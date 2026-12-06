@@ -1,0 +1,99 @@
+@* The Defend screen's Attack Info card: melee AV or ranged SV, a called shot, and taking a ranged hit *@
+@using GameMechanics.Combat
+
+<div class="card mt-3">
+    <div class="card-header">
+        <strong><i class="bi bi-input-cursor-text"></i> Attack Info (Optional)</strong>
+    </div>
+    <div class="card-body">
+        <!-- Attack Type Toggle -->
+        <div class="btn-group w-100 mb-3" role="group">
+            <input type="radio" class="btn-check" name="attackType" id="attackTypeMelee"
+                   checked="@(!Info.IsRanged)" @onchange="() => Info.SetRanged(false)">
+            <label class="btn btn-outline-secondary" for="attackTypeMelee">
+                <i class="bi bi-sword"></i> Melee (Enter AV)
+            </label>
+            <input type="radio" class="btn-check" name="attackType" id="attackTypeRanged"
+                   checked="@Info.IsRanged" @onchange="() => Info.SetRanged(true)">
+            <label class="btn btn-outline-secondary" for="attackTypeRanged">
+                <i class="bi bi-crosshair"></i> Ranged (Enter SV)
+            </label>
+        </div>
+
+        @if (!Info.IsRanged)
+        {
+            <!-- Melee: Enter AV -->
+            <div class="input-group mb-3">
+                <span class="input-group-text">AV</span>
+                <input type="number" class="form-control" @bind="Info.AttackerAV" placeholder="Enter attacker's AV">
+            </div>
+            <small class="text-muted d-block mb-3">Enter the attacker's AV to see if you're hit after rolling.</small>
+        }
+        else
+        {
+            <!-- Ranged: Enter SV directly -->
+            <div class="input-group mb-3">
+                <span class="input-group-text">SV</span>
+                <input type="number" class="form-control" @bind="Info.RangedSV" placeholder="Enter attack's SV">
+            </div>
+            <small class="text-muted d-block mb-3">For ranged attacks, enter the SV directly from the attacker's result.</small>
+            @if (Info.RangedSV.HasValue && Info.RangedSV.Value >= 0)
+            {
+                <div class="alert alert-danger py-2">
+                    <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
+                    <br />
+                    <small>SV @Info.RangedSV determines damage. Click "Take Ranged Damage" to proceed.</small>
+                </div>
+            }
+            else if (Info.RangedSV.HasValue)
+            {
+                <div class="alert alert-success py-2">
+                    <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
+                    <br />
+                    <small>Negative SV means the attack did not hit.</small>
+                </div>
+            }
+        }
+
+        <!-- Called Shot -->
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="calledShotCheck"
+                   @bind="Info.IsCalledShot">
+            <label class="form-check-label" for="calledShotCheck">
+                <strong>Called Shot</strong>
+                <small class="text-muted d-block">Attacker targeted a specific body location</small>
+            </label>
+        </div>
+        @if (Info.IsCalledShot)
+        {
+            <select class="form-select" @bind="Info.CalledShotLocation">
+                <option value="@HitLocation.Head">Head (4.17% normally)</option>
+                <option value="@HitLocation.Torso">Torso (45.83% normally)</option>
+                <option value="@HitLocation.LeftArm">Left Arm (8.33% normally)</option>
+                <option value="@HitLocation.RightArm">Right Arm (8.33% normally)</option>
+                <option value="@HitLocation.LeftLeg">Left Leg (16.67% normally)</option>
+                <option value="@HitLocation.RightLeg">Right Leg (16.67% normally)</option>
+            </select>
+            <small class="text-info d-block mt-1">
+                <i class="bi bi-info-circle"></i> Called shots bypass random hit location roll.
+            </small>
+        }
+
+        @if (Info.IsRanged && Info.RangedSV.HasValue && Info.RangedSV.Value >= 0)
+        {
+            <hr />
+            <button class="btn btn-danger w-100" @onclick="OnTakeRangedDamage">
+                <i class="bi bi-lightning-charge"></i> Take Ranged Damage (SV @Info.RangedSV)
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The Defend screen's attack info, edited here in place (it reads it when the defense is taken).</summary>
+    [Parameter, EditorRequired]
+    public AttackInfo Info { get; set; } = null!;
+
+    [Parameter]
+    public EventCallback OnTakeRangedDamage { get; set; }
+}

@@ -1,13 +1,15 @@
 @using Threa.Client.Components.Shared
+@using Threa.Client.Components.Pages.GamePlay.Defend
 @using GameMechanics.Effects.Behaviors
 @using GameMechanics.Combat
 @using Threa.Dal.Dto
 
-@inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
 @inject Csla.IDataPortal<GameMechanics.Items.CharacterInventory> InventoryPortal
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 
+@* The Play page's Defend screen (local play): choose a defense, roll it, and pass a hit on to damage
+   resolution. This component keeps the state and takes the actions; the parts are in Defend/ *@
 <div class="defend-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="mb-0"><i class="bi bi-shield-shaded text-info"></i> Defend Mode</h4>
@@ -18,6 +20,7 @@
 
     @if (!hasRolled)
     {
+        var choice = Choice;
         <!-- Defense Setup -->
         <div class="row">
             <div class="col-md-6">
@@ -28,7 +31,7 @@
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
                                 <strong><i class="bi bi-shield-check"></i> Parry Mode Active</strong>
-                                <div class="small">Using @WeaponSkillName (AS @GetParryAS()). Parries are FREE (a boost is still paid).</div>
+                                <div class="small">Using @WeaponSkillName (AS @choice.ParryAS). Parries are FREE (a boost is still paid).</div>
                             </div>
                             <button class="btn btn-outline-danger btn-sm" @onclick="EndParryModeClicked">
                                 End Parry Mode
@@ -45,144 +48,12 @@
                     </div>
                 }
 
-                <div class="card mb-3">
-                    <div class="card-header">
-                        <strong>1. Defense Type</strong>
-                    </div>
-                    <div class="card-body">
-                        <div class="d-grid gap-2">
-                            <!-- Passive Defense -->
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="defenseType"
-                                       id="defPassive" value="Passive"
-                                       checked="@(defenseType == DefenseTypeOption.Passive)"
-                                       @onchange="@(() => SetDefenseType(DefenseTypeOption.Passive))">
-                                <label class="form-check-label" for="defPassive">
-                                    <strong>Passive</strong>
-                                    <small class="text-muted d-block">TV = Dodge AS - 1. No cost, no roll.</small>
-                                </label>
-                            </div>
+                <DefenseTypeChoice Choice="choice"
+                                   HasWeaponEquipped="HasWeaponEquipped"
+                                   HasShieldEquipped="HasShieldEquipped"
+                                   OnSelect="SetDefenseType" />
 
-                            <!-- Active Dodge -->
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="defenseType"
-                                       id="defDodge" value="Dodge"
-                                       checked="@(defenseType == DefenseTypeOption.Dodge)"
-                                       disabled="@(!CanPerformActiveDefense())"
-                                       @onchange="@(() => SetDefenseType(DefenseTypeOption.Dodge))">
-                                <label class="form-check-label @(!CanPerformActiveDefense() ? "text-muted" : "")" for="defDodge">
-                                    <strong>Dodge</strong>
-                                    @if (CanPerformActiveDefense())
-                                    {
-                                        <small class="text-muted d-block">TV = Dodge AS + 4dF+. Costs 1 AP + 1 FAT (or 2 AP).</small>
-                                    }
-                                    else
-                                    {
-                                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
-                                    }
-                                </label>
-                            </div>
-
-                            <!-- Enter Parry Mode -->
-                            @if (!isInParryMode)
-                            {
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="defenseType"
-                                           id="defEnterParry" value="EnterParry"
-                                           checked="@(defenseType == DefenseTypeOption.EnterParry)"
-                                           disabled="@(!HasWeaponEquipped || !CanPerformActiveDefense())"
-                                           @onchange="@(() => SetDefenseType(DefenseTypeOption.EnterParry))">
-                                    <label class="form-check-label @(!HasWeaponEquipped || !CanPerformActiveDefense() ? "text-muted" : "")" for="defEnterParry">
-                                        <strong>Enter Parry Mode</strong>
-                                        @if (!HasWeaponEquipped)
-                                        {
-                                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
-                                        }
-                                        else if (!CanPerformActiveDefense())
-                                        {
-                                            <small class="text-danger d-block">Requires AP and FAT to enter parry mode.</small>
-                                        }
-                                        else
-                                        {
-                                            <small class="text-muted d-block">
-                                                Costs 1 AP + 1 FAT (or 2 AP). Then parries are FREE until you take another action.
-                                            </small>
-                                        }
-                                    </label>
-                                </div>
-                            }
-
-                            <!-- Parry: free in parry mode (a boost is still paid), else an action -->
-                            @if (isInParryMode)
-                            {
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="defenseType"
-                                           id="defParry" value="Parry"
-                                           checked="@(defenseType == DefenseTypeOption.Parry)"
-                                           @onchange="@(() => SetDefenseType(DefenseTypeOption.Parry))">
-                                    <label class="form-check-label" for="defParry">
-                                        <strong>Parry (FREE)</strong>
-                                        <small class="text-success d-block">
-                                            TV = @WeaponSkillName AS + 4dF+. No cost while in Parry Mode (a boost is still paid).
-                                        </small>
-                                    </label>
-                                </div>
-                            }
-                            else
-                            {
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="defenseType"
-                                           id="defParry" value="Parry"
-                                           checked="@(defenseType == DefenseTypeOption.Parry)"
-                                           disabled="@(!HasWeaponEquipped || !CanPerformActiveDefense())"
-                                           @onchange="@(() => SetDefenseType(DefenseTypeOption.Parry))">
-                                    <label class="form-check-label @(!HasWeaponEquipped || !CanPerformActiveDefense() ? "text-muted" : "")" for="defParry">
-                                        <strong>Parry</strong>
-                                        @if (!HasWeaponEquipped)
-                                        {
-                                            <small class="text-danger d-block">Requires a melee weapon in hand.</small>
-                                        }
-                                        else
-                                        {
-                                            <small class="text-muted d-block">
-                                                TV = @WeaponSkillName AS + 4dF+. Costs 1 AP + 1 FAT (or 2 AP), without entering Parry Mode.
-                                            </small>
-                                        }
-                                    </label>
-                                </div>
-                            }
-
-                            <!-- Shield Block -->
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="defenseType"
-                                       id="defShield" value="ShieldBlock"
-                                       checked="@(defenseType == DefenseTypeOption.ShieldBlock)"
-                                       disabled="@(!HasShieldEquipped || !CanPerformActiveDefense())"
-                                       @onchange="@(() => SetDefenseType(DefenseTypeOption.ShieldBlock))">
-                                <label class="form-check-label @(!HasShieldEquipped || !CanPerformActiveDefense() ? "text-muted" : "")" for="defShield">
-                                    <strong>Shield Block</strong>
-                                    @if (!HasShieldEquipped)
-                                    {
-                                        <small class="text-danger d-block">Requires equipped shield.</small>
-                                    }
-                                    else if (!CanPerformActiveDefense())
-                                    {
-                                        <small class="text-danger d-block">Requires AP and FAT to perform active defense.</small>
-                                    }
-                                    else
-                                    {
-                                        <small class="text-muted d-block">
-                                            Roll Shield AS + 4dF+ vs TV @CombatChecks.ShieldBlockTV. On success, absorbs damage.
-                                            Can layer with other defenses. Costs 1 AP + 1 FAT (or 2 AP).
-                                        </small>
-                                    }
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                @if (RequiresCost())
+                @if (choice.RequiresCost)
                 {
                     <div class="card mb-3">
                         <div class="card-header">
@@ -196,15 +67,15 @@
                     </div>
                 }
 
-                @if ((RequiresCost() || IsFreeParry) && defenseType != DefenseTypeOption.EnterParry)
+                @if ((choice.RequiresCost || choice.IsFreeParry) && defenseType != DefenseTypeOption.EnterParry)
                 {
                     <div class="card mb-3">
                         <div class="card-header">
-                            <strong>@(IsFreeParry ? "2. Boost (Optional, paid even in Parry Mode)" : "3. Boost (Optional)")</strong>
+                            <strong>@(choice.IsFreeParry ? "2. Boost (Optional, paid even in Parry Mode)" : "3. Boost (Optional)")</strong>
                         </div>
                         <div class="card-body">
-                            <BoostSelector AvailableAP="@GetAvailableAPForBoost()"
-                                           AvailableFAT="@GetAvailableFATForBoost()"
+                            <BoostSelector AvailableAP="@choice.AvailableAPForBoost"
+                                           AvailableFAT="@choice.AvailableFATForBoost"
                                            CostType="@costType"
                                            OnBoostChanged="OnBoostChanged"
                                            OnBoostCostChanged="OnBoostCostChanged" />
@@ -214,442 +85,25 @@
             </div>
 
             <div class="col-md-6">
-                <!-- Defense Summary -->
-                <div class="card">
-                    <div class="card-header bg-info text-white">
-                        <strong><i class="bi bi-calculator"></i> Defense Summary</strong>
-                    </div>
-                    <div class="card-body">
-                        <table class="table table-sm mb-0">
-                            <tbody>
-                                <tr>
-                                    <td>Defense Type:</td>
-                                    <td class="fw-bold">@GetDefenseTypeName()</td>
-                                </tr>
-                                @if (defenseType == DefenseTypeOption.ShieldBlock)
-                                {
-                                    <tr>
-                                        <td>Shield AS:</td>
-                                        <td class="fw-bold">@ShieldSkillAS</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Target Value:</td>
-                                        <td class="fw-bold">8 (fixed)</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Boost:</td>
-                                        <td class="fw-bold text-success">+@boostValue</td>
-                                    </tr>
-                                    @if (GetMultiActionPenalty() != 0)
-                                    {
-                                        <tr>
-                                            <td>Multi-Action Penalty:</td>
-                                            <td class="fw-bold text-danger">@GetMultiActionPenalty()</td>
-                                        </tr>
-                                    }
-                                    <tr class="table-active">
-                                        <td><strong>Effective AS:</strong></td>
-                                        <td><strong class="fs-5">@(ShieldSkillAS + boostValue + GetMultiActionPenalty())</strong></td>
-                                    </tr>
-                                }
-                                else if (defenseType == DefenseTypeOption.Passive)
-                                {
-                                    <tr>
-                                        <td>Base AS:</td>
-                                        <td class="fw-bold">@GetBaseAS()</td>
-                                    </tr>
-                                    <tr class="table-active">
-                                        <td><strong>Passive TV:</strong></td>
-                                        <td><strong class="fs-5">@GetPassiveTV()</strong></td>
-                                    </tr>
-                                }
-                                else if (defenseType == DefenseTypeOption.EnterParry)
-                                {
-                                    <tr>
-                                        <td colspan="2" class="text-muted">
-                                            Entering parry mode. Select weapon skill after.
-                                        </td>
-                                    </tr>
-                                }
-                                else
-                                {
-                                    <tr>
-                                        <td>Base AS:</td>
-                                        <td class="fw-bold">@GetBaseAS()</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Boost:</td>
-                                        <td class="fw-bold text-success">+@boostValue</td>
-                                    </tr>
-                                    @if (RequiresCost() && GetMultiActionPenalty() != 0)
-                                    {
-                                        <tr>
-                                            <td>Multi-Action Penalty:</td>
-                                            <td class="fw-bold text-danger">@GetMultiActionPenalty()</td>
-                                        </tr>
-                                    }
-                                    <tr class="table-active">
-                                        <td><strong>Effective AS:</strong></td>
-                                        <td><strong class="fs-5">@GetEffectiveAS()</strong></td>
-                                    </tr>
-                                }
-                                <tr>
-                                    <td colspan="2"><hr class="my-1" /></td>
-                                </tr>
-                                <tr>
-                                    <td>Cost:</td>
-                                    <td>@GetCostDisplayText()</td>
-                                </tr>
-                                @if (boostValue > 0 && (RequiresCost() || IsFreeParry))
-                                {
-                                    <tr>
-                                        <td>Boost Cost:</td>
-                                        <td>@GetBoostCostDisplay()</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="card-footer">
-                        @if (defenseType == DefenseTypeOption.Passive)
-                        {
-                            <button class="btn btn-info btn-lg w-100" @onclick="UsePassiveDefense">
-                                <i class="bi bi-shield"></i> Use Passive Defense (TV @GetPassiveTV())
-                            </button>
-                        }
-                        else if (defenseType == DefenseTypeOption.EnterParry)
-                        {
-                            <button class="btn btn-warning btn-lg w-100"
-                                    @onclick="EnterParryMode"
-                                    disabled="@(!CanAct())">
-                                <i class="bi bi-shield-plus"></i> Enter Parry Mode
-                            </button>
-                        }
-                        else if (defenseType == DefenseTypeOption.ShieldBlock)
-                        {
-                            <button class="btn btn-info btn-lg w-100"
-                                    @onclick="ExecuteShieldBlock"
-                                    disabled="@(!CanDefend())">
-                                <i class="bi bi-dice-5"></i> Roll Shield Block vs TV @CombatChecks.ShieldBlockTV
-                            </button>
-                        }
-                        else
-                        {
-                            <button class="btn btn-info btn-lg w-100"
-                                    @onclick="ExecuteDefense"
-                                    disabled="@(!CanDefend())">
-                                <i class="bi bi-dice-5"></i> Roll Defense (4dF+)
-                            </button>
-                        }
-                    </div>
-                </div>
+                <DefenseSummary Choice="choice"
+                                OnUsePassive="UsePassiveDefense"
+                                OnEnterParryMode="EnterParryMode"
+                                OnShieldBlock="ExecuteShieldBlock"
+                                OnRoll="ExecuteDefense" />
 
-                <!-- Equipped Armor -->
-                <div class="card mt-3">
-                    <div class="card-header">
-                        <strong><i class="bi bi-shield-fill"></i> Equipped Armor</strong>
-                    </div>
-                    <div class="card-body" style="max-height: 250px; overflow-y: auto;">
-                        @if (equippedArmor.Any() || equippedShield != null)
-                        {
-                            @if (equippedShield != null)
-                            {
-                                <div class="mb-2 p-2 border rounded bg-light">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <strong><i class="bi bi-shield-shaded text-primary"></i> @equippedShield.Name</strong>
-                                        <span class="badge bg-secondary">Shield</span>
-                                    </div>
-                                    <small class="text-muted">Class @equippedShield.DamageClass</small>
-                                    <div class="progress mt-1" style="height: 6px;" title="Durability: @equippedShield.CurrentDurability/@equippedShield.MaxDurability">
-                                        <div class="progress-bar @GetDurabilityColor(equippedShield.CurrentDurability, equippedShield.MaxDurability)"
-                                             style="width: @GetDurabilityPercent(equippedShield.CurrentDurability, equippedShield.MaxDurability)%"></div>
-                                    </div>
-                                    @if (equippedShield.Absorption.Any())
-                                    {
-                                        <div class="mt-1">
-                                            <small class="text-muted">Absorbs: </small>
-                                            @foreach (var kvp in equippedShield.Absorption.Where(a => a.Value > 0))
-                                            {
-                                                <span class="badge bg-info me-1" title="@kvp.Key absorption">@GetDamageTypeAbbrev(kvp.Key) @kvp.Value</span>
-                                            }
-                                        </div>
-                                    }
-                                </div>
-                            }
-                            @foreach (var armor in equippedArmor.OrderBy(a => a.Slot.ToString()))
-                            {
-                                <div class="mb-2 p-2 border rounded">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <strong><i class="bi bi-shield"></i> @armor.Name</strong>
-                                        <span class="badge bg-secondary">@armor.Slot</span>
-                                    </div>
-                                    <small class="text-muted">Class @armor.DamageClass</small>
-                                    <div class="progress mt-1" style="height: 6px;" title="Durability: @armor.CurrentDurability/@armor.MaxDurability">
-                                        <div class="progress-bar @GetDurabilityColor(armor.CurrentDurability, armor.MaxDurability)"
-                                             style="width: @GetDurabilityPercent(armor.CurrentDurability, armor.MaxDurability)%"></div>
-                                    </div>
-                                    @if (armor.Absorption.Any())
-                                    {
-                                        <div class="mt-1">
-                                            <small class="text-muted">Absorbs: </small>
-                                            @foreach (var kvp in armor.Absorption.Where(a => a.Value > 0))
-                                            {
-                                                <span class="badge bg-info me-1" title="@kvp.Key absorption">@GetDamageTypeAbbrev(kvp.Key) @kvp.Value</span>
-                                            }
-                                        </div>
-                                    }
-                                </div>
-                            }
-                            <div class="alert alert-info py-2 mt-2 mb-0">
-                                <small><i class="bi bi-info-circle"></i> Armor automatically absorbs damage when hit. Higher damage class armor blocks lower class attacks more effectively.</small>
-                            </div>
-                        }
-                        else
-                        {
-                            <p class="text-muted mb-0"><em>No armor equipped. Damage will apply directly to your health pools.</em></p>
-                        }
-                    </div>
-                </div>
+                <EquippedArmorPanel Armor="equippedArmor" Shield="equippedShield" />
 
-                <!-- Attacker Input -->
-                <div class="card mt-3">
-                    <div class="card-header">
-                        <strong><i class="bi bi-input-cursor-text"></i> Attack Info (Optional)</strong>
-                    </div>
-                    <div class="card-body">
-                        <!-- Attack Type Toggle -->
-                        <div class="btn-group w-100 mb-3" role="group">
-                            <input type="radio" class="btn-check" name="attackType" id="attackTypeMelee"
-                                   checked="@(!isRangedDamage)" @onchange="() => SetAttackType(false)">
-                            <label class="btn btn-outline-secondary" for="attackTypeMelee">
-                                <i class="bi bi-sword"></i> Melee (Enter AV)
-                            </label>
-                            <input type="radio" class="btn-check" name="attackType" id="attackTypeRanged"
-                                   checked="@isRangedDamage" @onchange="() => SetAttackType(true)">
-                            <label class="btn btn-outline-secondary" for="attackTypeRanged">
-                                <i class="bi bi-crosshair"></i> Ranged (Enter SV)
-                            </label>
-                        </div>
-
-                        @if (!isRangedDamage)
-                        {
-                            <!-- Melee: Enter AV -->
-                            <div class="input-group mb-3">
-                                <span class="input-group-text">AV</span>
-                                <input type="number" class="form-control" @bind="attackerAV" placeholder="Enter attacker's AV">
-                            </div>
-                            <small class="text-muted d-block mb-3">Enter the attacker's AV to see if you're hit after rolling.</small>
-                        }
-                        else
-                        {
-                            <!-- Ranged: Enter SV directly -->
-                            <div class="input-group mb-3">
-                                <span class="input-group-text">SV</span>
-                                <input type="number" class="form-control" @bind="rangedSV" placeholder="Enter attack's SV">
-                            </div>
-                            <small class="text-muted d-block mb-3">For ranged attacks, enter the SV directly from the attacker's result.</small>
-                            @if (rangedSV.HasValue && rangedSV.Value >= 0)
-                            {
-                                <div class="alert alert-danger py-2">
-                                    <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
-                                    <br />
-                                    <small>SV @rangedSV determines damage. Click "Take Ranged Damage" to proceed.</small>
-                                </div>
-                            }
-                            else if (rangedSV.HasValue)
-                            {
-                                <div class="alert alert-success py-2">
-                                    <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
-                                    <br />
-                                    <small>Negative SV means the attack did not hit.</small>
-                                </div>
-                            }
-                        }
-
-                        <!-- Called Shot -->
-                        <div class="form-check mb-2">
-                            <input class="form-check-input" type="checkbox" id="calledShotCheck"
-                                   @bind="isCalledShot">
-                            <label class="form-check-label" for="calledShotCheck">
-                                <strong>Called Shot</strong>
-                                <small class="text-muted d-block">Attacker targeted a specific body location</small>
-                            </label>
-                        </div>
-                        @if (isCalledShot)
-                        {
-                            <select class="form-select" @bind="calledShotLocation">
-                                <option value="@HitLocation.Head">Head (4.17% normally)</option>
-                                <option value="@HitLocation.Torso">Torso (45.83% normally)</option>
-                                <option value="@HitLocation.LeftArm">Left Arm (8.33% normally)</option>
-                                <option value="@HitLocation.RightArm">Right Arm (8.33% normally)</option>
-                                <option value="@HitLocation.LeftLeg">Left Leg (16.67% normally)</option>
-                                <option value="@HitLocation.RightLeg">Right Leg (16.67% normally)</option>
-                            </select>
-                            <small class="text-info d-block mt-1">
-                                <i class="bi bi-info-circle"></i> Called shots bypass random hit location roll.
-                            </small>
-                        }
-
-                        @if (isRangedDamage && rangedSV.HasValue && rangedSV.Value >= 0)
-                        {
-                            <hr />
-                            <button class="btn btn-danger w-100" @onclick="TakeRangedDamage">
-                                <i class="bi bi-lightning-charge"></i> Take Ranged Damage (SV @rangedSV)
-                            </button>
-                        }
-                    </div>
-                </div>
+                <AttackInfoPanel Info="attack" OnTakeRangedDamage="TakeRangedDamage" />
             </div>
         </div>
     }
     else
     {
-        <!-- Defense Result -->
-        <div class="card">
-            <div class="card-header @GetResultHeaderClass() text-white">
-                <strong>
-                    <i class="bi @GetResultIcon()"></i> @GetResultTitle()
-                </strong>
-            </div>
-            <div class="card-body">
-                <div class="row">
-                    <div class="col-md-6">
-                        <h5>Roll Breakdown</h5>
-                        <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Defense Type:</td>
-                                    <td class="fw-bold">@defenseResult!.DefenseTypeName</td>
-                                </tr>
-                                @if (defenseResult.IsShieldBlock)
-                                {
-                                    <tr>
-                                        <td>Shield AS:</td>
-                                        <td class="fw-bold">@defenseResult.EffectiveAS</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Dice Roll (4dF+):</td>
-                                        <td class="fw-bold @(defenseResult.DiceRoll >= 0 ? "text-success" : "text-danger")">
-                                            @(defenseResult.DiceRoll >= 0 ? "+" : "")@defenseResult.DiceRoll
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Roll Total:</td>
-                                        <td class="fw-bold">@(defenseResult.EffectiveAS + defenseResult.DiceRoll)</td>
-                                    </tr>
-                                    <tr>
-                                        <td>vs TV:</td>
-                                        <td class="fw-bold">8</td>
-                                    </tr>
-                                    <tr class="@(defenseResult.ShieldBlockSuccess ? "table-success" : "table-danger")">
-                                        <td><strong>Result:</strong></td>
-                                        <td>
-                                            <strong>
-                                                @if (defenseResult.ShieldBlockSuccess)
-                                                {
-                                                    <text>Success! Shield absorbs damage.</text>
-                                                }
-                                                else
-                                                {
-                                                    <text>Failed. Shield doesn't block.</text>
-                                                }
-                                            </strong>
-                                        </td>
-                                    </tr>
-                                }
-                                else if (!defenseResult.IsPassive)
-                                {
-                                    <tr>
-                                        <td>Effective AS:</td>
-                                        <td class="fw-bold">@defenseResult.EffectiveAS</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Dice Roll (4dF+):</td>
-                                        <td class="fw-bold @(defenseResult.DiceRoll >= 0 ? "text-success" : "text-danger")">
-                                            @(defenseResult.DiceRoll >= 0 ? "+" : "")@defenseResult.DiceRoll
-                                        </td>
-                                    </tr>
-                                    <tr class="table-primary">
-                                        <td><strong>Target Value (TV):</strong></td>
-                                        <td><strong class="fs-4">@defenseResult.TV</strong></td>
-                                    </tr>
-                                }
-                                else
-                                {
-                                    <tr class="table-primary">
-                                        <td><strong>Target Value (TV):</strong></td>
-                                        <td><strong class="fs-4">@defenseResult.TV</strong></td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="col-md-6">
-                        @if (!defenseResult.IsShieldBlock && attackerAV.HasValue)
-                        {
-                            var sv = attackerAV.Value - defenseResult!.TV;
-                            var isHit = sv >= 0;
-                            <h5>Attack Resolution</h5>
-                            <table class="table table-sm">
-                                <tbody>
-                                    <tr>
-                                        <td>Attacker's AV:</td>
-                                        <td>@attackerAV</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Your TV:</td>
-                                        <td>@defenseResult.TV</td>
-                                    </tr>
-                                    <tr class="@(isHit ? "table-danger" : "table-success")">
-                                        <td><strong>Success Value (SV):</strong></td>
-                                        <td><strong>@sv</strong></td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                            <div class="alert @(isHit ? "alert-danger" : "alert-success")">
-                                @if (isHit)
-                                {
-                                    <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
-                                    <br />
-                                    <small>SV @sv determines damage. Proceed to damage resolution.</small>
-                                }
-                                else
-                                {
-                                    <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
-                                    <br />
-                                    <small>The attacker's AV was not high enough.</small>
-                                }
-                            </div>
-                        }
-                        else if (!defenseResult.IsShieldBlock)
-                        {
-                            <div class="alert alert-info">
-                                <strong>Your TV: @defenseResult!.TV</strong>
-                                <br />
-                                <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
-                            </div>
-                        }
-                    </div>
-                </div>
-            </div>
-            <div class="card-footer d-flex gap-2">
-                @if (!defenseResult!.IsShieldBlock && attackerAV.HasValue && (attackerAV.Value - defenseResult.TV) >= 0)
-                {
-                    <button class="btn btn-danger btn-lg" @onclick="ProceedToDamageResolution">
-                        <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @(attackerAV.Value - defenseResult.TV))
-                    </button>
-                }
-                else
-                {
-                    <button class="btn btn-primary" @onclick="CompleteDefense">
-                        <i class="bi bi-check"></i> Done
-                    </button>
-                }
-                <button class="btn btn-outline-secondary" @onclick="ResetDefense">
-                    <i class="bi bi-arrow-repeat"></i> New Defense
-                </button>
-            </div>
-        </div>
+        <DefenseResultCard Result="defenseResult!"
+                           AttackerAV="attack.AttackerAV"
+                           OnResolveDamage="ProceedToDamageResolution"
+                           OnDone="CompleteDefense"
+                           OnNewDefense="ResetDefense" />
     }
 </div>
 
@@ -673,24 +127,16 @@
     /// <summary>The skill definitions (<c>AttackOptions.SkillDefinitions</c>), so the parry uses the weapon skill's current AS.</summary>
     [Parameter] public IReadOnlyList<Skill>? SkillDefinitions { get; set; }
 
-    private enum DefenseTypeOption { Passive, Dodge, EnterParry, Parry, ShieldBlock }
-
     private DefenseTypeOption defenseType = DefenseTypeOption.Passive;
     private ActionCostType costType = ActionCostType.OneAPOneFat;
     private int boostValue;
     private int boostAPCost;
     private int boostFATCost;
-    private int? attackerAV;
     private bool hasRolled;
     private DefenseResultData? defenseResult;
 
-    // Called shot state
-    private bool isCalledShot;
-    private HitLocation calledShotLocation = HitLocation.Torso;
-
-    // Ranged damage state
-    private bool isRangedDamage;
-    private int? rangedSV;
+    // Attacker's AV or ranged SV, called shot (the attack info panel edits it)
+    private readonly AttackInfo attack = new();
 
     // Parry mode state
     private bool isInParryMode;
@@ -698,6 +144,14 @@
     // Equipped armor state
     private List<EquippedArmorInfo> equippedArmor = new();
     private EquippedArmorInfo? equippedShield;
+
+    // What the defense did to the character's concentration, for the log
+    private string? concentrationNote;
+
+    // The chosen defense with the character as it is now (build it again after an await: the
+    // owner may have passed a new character)
+    private DefenseChoice Choice => new(Character, defenseType, isInParryMode, costType,
+        boostValue, boostAPCost, boostFATCost, ShieldSkillAS, WeaponSkillName, WeaponSkillAS, SkillDefinitions);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -713,8 +167,8 @@
                 else
                     defenseType = ActiveStance switch
                     {
-                        "dodge" when CanPerformActiveDefense() => DefenseTypeOption.Dodge,
-                        "block" when HasShieldEquipped && CanPerformActiveDefense() => DefenseTypeOption.ShieldBlock,
+                        "dodge" when Choice.CanPerformActiveDefense => DefenseTypeOption.Dodge,
+                        "block" when HasShieldEquipped && Choice.CanPerformActiveDefense => DefenseTypeOption.ShieldBlock,
                         _ => DefenseTypeOption.Passive
                     };
             }
@@ -737,71 +191,28 @@
             if (item.Template == null) continue;
 
             if (item.Template.ItemType == ItemType.Shield)
-            {
-                equippedShield = new EquippedArmorInfo
-                {
-                    ItemId = item.Id,
-                    Name = item.CustomName ?? item.Template.Name,
-                    Slot = item.EquippedSlot,
-                    DamageClass = item.Template.DamageClass,
-                    CurrentDurability = item.CurrentDurability ?? item.Template.MaxDurability ?? 10,
-                    MaxDurability = item.Template.MaxDurability ?? 10,
-                    Absorption = ParseArmorAbsorption(item.Template.ArmorAbsorption)
-                };
-            }
+                equippedShield = EquippedArmorInfo.From(item, item.Template);
             else if (item.Template.ItemType == ItemType.Armor)
-            {
-                equippedArmor.Add(new EquippedArmorInfo
-                {
-                    ItemId = item.Id,
-                    Name = item.CustomName ?? item.Template.Name,
-                    Slot = item.EquippedSlot,
-                    DamageClass = item.Template.DamageClass,
-                    CurrentDurability = item.CurrentDurability ?? item.Template.MaxDurability ?? 10,
-                    MaxDurability = item.Template.MaxDurability ?? 10,
-                    Absorption = ParseArmorAbsorption(item.Template.ArmorAbsorption)
-                });
-            }
+                equippedArmor.Add(EquippedArmorInfo.From(item, item.Template));
         }
-    }
-
-    private static Dictionary<DamageType, int> ParseArmorAbsorption(string? json) =>
-        GameMechanics.Combat.DefenderEquipment.ParseAbsorption(json);
-
-    private string GetDamageTypeAbbrev(DamageType type) => type switch
-    {
-        DamageType.Bashing => "B",
-        DamageType.Cutting => "C",
-        DamageType.Piercing => "P",
-        DamageType.Projectile => "Pr",
-        DamageType.Energy => "E",
-        _ => "?"
-    };
-
-    private int GetDurabilityPercent(int current, int max) =>
-        max > 0 ? (int)((double)current / max * 100) : 0;
-
-    private string GetDurabilityColor(int current, int max)
-    {
-        var percent = GetDurabilityPercent(current, max);
-        if (percent > 50) return "bg-success";
-        if (percent > 25) return "bg-warning";
-        return "bg-danger";
     }
 
     private void SetDefenseType(DefenseTypeOption type)
     {
         defenseType = type;
         // A boost belongs to the defense it was chosen for
-        boostValue = 0;
-        boostAPCost = 0;
-        boostFATCost = 0;
+        ClearBoost();
     }
 
     private void OnCostTypeChanged(ActionCostType type)
     {
         costType = type;
         // Reset boost when cost type changes
+        ClearBoost();
+    }
+
+    private void ClearBoost()
+    {
         boostValue = 0;
         boostAPCost = 0;
         boostFATCost = 0;
@@ -816,142 +227,27 @@
         boostFATCost = cost.FATCost;
     }
 
-    private bool RequiresCost() => defenseType switch
-    {
-        DefenseTypeOption.Passive => false,
-        DefenseTypeOption.Parry when isInParryMode => false, // Free while in parry mode (a boost is still paid)
-        _ => true
-    };
-
-    private string GetDefenseTypeName() => defenseType switch
-    {
-        DefenseTypeOption.Passive => "Passive",
-        DefenseTypeOption.Dodge => "Active Dodge",
-        DefenseTypeOption.EnterParry => "Enter Parry Mode",
-        DefenseTypeOption.Parry => isInParryMode ? "Parry (Free)" : "Parry",
-        DefenseTypeOption.ShieldBlock => "Shield Block",
-        _ => "Unknown"
-    };
-
-    private int GetDodgeAS()
-    {
-        var dodgeSkill = Character?.Skills.FirstOrDefault(s =>
-            s.Name.Equals("Dodge", StringComparison.OrdinalIgnoreCase));
-        return dodgeSkill?.AbilityScore ?? 0;
-    }
-
-    private int GetBaseAS() => defenseType switch
-    {
-        DefenseTypeOption.Passive => GetDodgeAS(),
-        DefenseTypeOption.Dodge => GetDodgeAS(),
-        DefenseTypeOption.Parry => GetParryAS(),
-        DefenseTypeOption.ShieldBlock => ShieldSkillAS,
-        _ => 0
-    };
-
-    // The current AS (level 0 when not learned) of the melee weapon in hand's skill, as a
-    // targeted parry uses (DefenseOptions); WeaponSkillAS is that skill's AS from the page
-    private int GetParryAS()
-    {
-        if (Character == null) return 0;
-        return SkillLookup.Resolve(Character, WeaponSkillName, SkillDefinitions)?.AbilityScore ?? WeaponSkillAS;
-    }
-
-    private GameMechanics.Combat.ActionCost GetBoostCost() => new(boostAPCost, boostFATCost);
-
-    // A parry in parry mode: free, but a boost on it is paid
-    private bool IsFreeParry => defenseType == DefenseTypeOption.Parry && isInParryMode;
-
-    private int GetMultiActionPenalty() => Character?.ActionPoints.MultiActionPenalty ?? 0;
-
-    // The skill AS already includes effects; the multiple-action penalty applies to a defense that
-    // is an action (costs AP), not to passive defense
-    private int GetEffectiveAS() => GetBaseAS() + boostValue + (RequiresCost() ? GetMultiActionPenalty() : 0);
-    private int GetPassiveTV() => GetDodgeAS() - 1;
-
-    private int GetAvailableAPForBoost()
-    {
-        if (!RequiresCost()) return Character?.ActionPoints.Available ?? 0;
-        var baseCost = costType == ActionCostType.TwoAP ? 2 : 1;
-        return Math.Max(0, (Character?.ActionPoints.Available ?? 0) - baseCost);
-    }
-
-    private int GetAvailableFATForBoost()
-    {
-        if (!RequiresCost()) return Character?.Fatigue.Value ?? 0;
-        var baseCost = costType == ActionCostType.OneAPOneFat ? 1 : 0;
-        return Math.Max(0, (Character?.Fatigue.Value ?? 0) - baseCost);
-    }
-
-    private string GetCostDisplayText()
-    {
-        if (!RequiresCost()) return defenseType == DefenseTypeOption.Parry ? "None (Free; a boost is paid)" : "None (Free)";
-        return costType switch
-        {
-            ActionCostType.OneAPOneFat => "1 AP + 1 FAT",
-            ActionCostType.TwoAP => "2 AP",
-            _ => "Unknown"
-        };
-    }
-
-    private string GetBoostCostDisplay()
-    {
-        if (boostValue == 0) return "None";
-        if (boostFATCost > 0)
-            return $"{boostAPCost} AP + {boostFATCost} FAT (+{boostValue} AS)";
-        return $"{boostAPCost} AP (+{boostValue} AS)";
-    }
-
-    private bool CanAct()
-    {
-        if (Character == null) return false;
-        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost) &&
-               !Character.IsPassedOut;
-    }
-
-    /// <summary>
-    /// Checks if the character has enough resources to perform any active defense.
-    /// This is used to disable active defense options in the UI when the character
-    /// doesn't have enough AP/FAT, while still allowing passive defense.
-    /// </summary>
-    private bool CanPerformActiveDefense()
-    {
-        if (Character == null) return false;
-        // Need at least 1 AP and 1 FAT (for 1AP+1FAT cost) OR 2 AP (for 2AP cost)
-        return !Character.IsPassedOut && 
-               ((Character.ActionPoints.Available >= 1 && Character.Fatigue.Value >= 1) ||
-                Character.ActionPoints.Available >= 2);
-    }
-
-    private bool CanDefend()
-    {
-        if (Character == null) return false;
-        if (defenseType == DefenseTypeOption.Parry && isInParryMode)
-            return Character.ActionPoints.CanPay(GetBoostCost());
-        if (!RequiresCost()) return !Character.IsPassedOut;
-        return CanAct();
-    }
-
     private void UsePassiveDefense()
     {
         concentrationNote = null;
+        var choice = Choice;
         defenseResult = new DefenseResultData
         {
             DefenseTypeName = "Passive",
             IsPassive = true,
-            EffectiveAS = GetDodgeAS(),
+            EffectiveAS = choice.DodgeAS,
             DiceRoll = 0,
-            TV = GetPassiveTV()
+            TV = choice.PassiveTV
         };
         hasRolled = true;
     }
 
     private async Task EnterParryMode()
     {
-        if (!CanAct() || Character == null) return;
+        if (!Choice.CanAct || Character == null) return;
         if (!await ConfirmBreakingConcentrationAsync()) return;
         // The character may have changed while the dialog was open
-        if (!CanAct()) return;
+        if (!Choice.CanAct) return;
         if (ConcentrationBehavior.IsConcentrating(Character))
             ConcentrationBehavior.BreakConcentration(Character, "Took an action - concentration broken");
 
@@ -983,17 +279,18 @@
 
     private async Task ExecuteDefense()
     {
-        if (!CanDefend() || Character == null) return;
+        if (!Choice.CanDefend || Character == null) return;
         if (!await ConfirmBreakingConcentrationAsync()) return;
         // The character may have changed while the dialog was open
-        if (!CanDefend()) return;
+        var choice = Choice;
+        if (!choice.CanDefend) return;
 
         // An active defense pays and takes the multiple-action penalty (read before the action
         // is counted); parry in parry mode is free and takes none
-        var roll = RequiresCost()
-            ? CombatService.RollAction(Character, GetBaseAS(), GetCost(), boostValue,
+        var roll = choice.RequiresCost
+            ? CombatService.RollAction(Character, choice.BaseAS, choice.Cost, boostValue,
                 isParry: defenseType == DefenseTypeOption.Parry)
-            : CombatService.RollFreeParry(Character, GetBaseAS(), GetBoostCost(), boostValue);
+            : CombatService.RollFreeParry(Character, choice.BaseAS, choice.BoostCost, boostValue);
         int effectiveAS = roll.AbilityScore;
         int diceRoll = roll.Roll;
         int tv = roll.Total;
@@ -1002,7 +299,7 @@
 
         defenseResult = new DefenseResultData
         {
-            DefenseTypeName = GetDefenseTypeName(),
+            DefenseTypeName = choice.TypeName,
             IsPassive = false,
             EffectiveAS = effectiveAS,
             DiceRoll = diceRoll,
@@ -1016,14 +313,15 @@
 
     private async Task ExecuteShieldBlock()
     {
-        if (!CanDefend() || Character == null) return;
+        if (!Choice.CanDefend || Character == null) return;
         if (!await ConfirmBreakingConcentrationAsync()) return;
         // The character may have changed while the dialog was open
-        if (!CanDefend()) return;
+        var choice = Choice;
+        if (!choice.CanDefend) return;
 
         // Pays, then rolls Shield AS + boost + multiple-action penalty vs TV 8 (the same roll as
         // a targeted exchange's block)
-        var block = CombatService.ShieldBlock(Character, ShieldSkillAS, GetCost(), boostValue);
+        var block = CombatService.ShieldBlock(Character, ShieldSkillAS, choice.Cost, boostValue);
         // A shield block is an active defense: it ends concentration
         concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
@@ -1043,168 +341,12 @@
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
     }
 
-    private ActionCost GetCost() => ActionCost.For(costType, boostAPCost, boostFATCost);
-
-    private void DeductCosts()
-    {
-        if (Character == null) return;
-
-        CombatService.PayAction(Character, GetCost());
-    }
-
     private void ResetDefense()
     {
         hasRolled = false;
         defenseResult = null;
         concentrationNote = null;
     }
-
-    private void SetAttackType(bool isRanged)
-    {
-        isRangedDamage = isRanged;
-        // Clear the other value when switching
-        if (isRanged)
-            attackerAV = null;
-        else
-            rangedSV = null;
-    }
-
-    private async Task TakeRangedDamage()
-    {
-        if (!rangedSV.HasValue || rangedSV.Value < 0) return;
-
-        // Log the ranged hit
-        var message = $"{Character?.Name} takes ranged damage: SV {rangedSV}";
-        if (isCalledShot)
-        {
-            message += $" [Called Shot: {calledShotLocation}]";
-        }
-
-        await OnDefenseComplete.InvokeAsync(message);
-
-        // Transition to damage resolution with the ranged SV
-        var hitData = new DefenseHitData
-        {
-            SV = rangedSV.Value,
-            DamageType = null, // Will be set in DamageResolution
-            DamageClass = null, // Will be set in DamageResolution
-            ShieldBlockSuccess = null,
-            ShieldBlockRV = null,
-            CalledShotLocation = isCalledShot ? calledShotLocation : null
-        };
-
-        await OnHit.InvokeAsync(hitData);
-    }
-
-    private string GetResultHeaderClass()
-    {
-        if (defenseResult == null) return "bg-secondary";
-        if (defenseResult.IsShieldBlock)
-            return defenseResult.ShieldBlockSuccess ? "bg-success" : "bg-danger";
-        if (!attackerAV.HasValue) return "bg-info";
-        var sv = attackerAV.Value - defenseResult.TV;
-        return sv >= 0 ? "bg-danger" : "bg-success";
-    }
-
-    private string GetResultIcon()
-    {
-        if (defenseResult == null) return "bi-question-circle";
-        if (defenseResult.IsShieldBlock)
-            return defenseResult.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
-        if (!attackerAV.HasValue) return "bi-shield";
-        var sv = attackerAV.Value - defenseResult.TV;
-        return sv >= 0 ? "bi-exclamation-triangle" : "bi-shield-check";
-    }
-
-    private string GetResultTitle()
-    {
-        if (defenseResult == null) return "Defense Result";
-        if (defenseResult.IsShieldBlock)
-            return defenseResult.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
-        if (!attackerAV.HasValue) return $"Defense: TV {defenseResult.TV}";
-        var sv = attackerAV.Value - defenseResult.TV;
-        return sv >= 0 ? "You Were Hit!" : "Attack Avoided!";
-    }
-
-    private async Task CompleteDefense()
-    {
-        if (defenseResult == null) return;
-
-        // Passive defense while concentrating: the check against the attacker's AV (no damage
-        // here; a hit taken to damage resolution makes the check there, with the damage)
-        if (defenseResult.IsPassive && attackerAV.HasValue && Character != null &&
-            ConcentrationBehavior.IsConcentrating(Character))
-        {
-            concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: false, attackerAV.Value, 0);
-            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-        }
-
-        string message;
-        if (defenseResult.IsShieldBlock)
-        {
-            message = $"{Character?.Name} attempts Shield Block: {(defenseResult.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {defenseResult.EffectiveAS + defenseResult.DiceRoll} vs TV {CombatChecks.ShieldBlockTV})";
-        }
-        else if (defenseResult.IsPassive)
-        {
-            message = $"{Character?.Name} uses passive defense: TV {defenseResult.TV}";
-        }
-        else
-        {
-            message = $"{Character?.Name} {defenseResult.DefenseTypeName}: TV {defenseResult.TV} (rolled {(defenseResult.DiceRoll >= 0 ? "+" : "")}{defenseResult.DiceRoll})";
-        }
-
-        if (!defenseResult.IsShieldBlock && attackerAV.HasValue)
-        {
-            var sv = attackerAV.Value - defenseResult.TV;
-            message += sv >= 0 ? $" - HIT (SV {sv})" : " - MISSED";
-        }
-        if (concentrationNote != null)
-            message += $". {concentrationNote}";
-
-        await OnDefenseComplete.InvokeAsync(message);
-    }
-
-    private async Task ProceedToDamageResolution()
-    {
-        if (defenseResult == null || !attackerAV.HasValue) return;
-
-        var sv = attackerAV.Value - defenseResult.TV;
-        if (sv < 0) return; // Not actually hit
-
-        // Log the defense result first
-        var message = defenseResult.IsPassive
-            ? $"{Character?.Name} uses passive defense: TV {defenseResult.TV} - HIT (SV {sv})"
-            : $"{Character?.Name} {defenseResult.DefenseTypeName}: TV {defenseResult.TV} (rolled {(defenseResult.DiceRoll >= 0 ? "+" : "")}{defenseResult.DiceRoll}) - HIT (SV {sv})";
-
-        if (isCalledShot)
-        {
-            message += $" [Called Shot: {calledShotLocation}]";
-        }
-        if (concentrationNote != null)
-            message += $". {concentrationNote}";
-
-        await OnDefenseComplete.InvokeAsync(message);
-
-        // Transition to damage resolution
-        var hitData = new DefenseHitData
-        {
-            SV = sv,
-            DamageType = null, // Will be set in DamageResolution
-            DamageClass = null, // Will be set in DamageResolution
-            ShieldBlockSuccess = defenseResult.IsShieldBlock ? defenseResult.ShieldBlockSuccess : null,
-            ShieldBlockRV = defenseResult.IsShieldBlock ? (defenseResult.EffectiveAS + defenseResult.DiceRoll - CombatChecks.ShieldBlockTV) : null,
-            CalledShotLocation = isCalledShot ? calledShotLocation : null,
-            // A concentrating defender's passive defense: damage resolution checks concentration
-            // against the attacker's AV, with the damage dealt as a penalty
-            ConcentrationCheckAV = defenseResult.IsPassive && Character != null &&
-                ConcentrationBehavior.IsConcentrating(Character) ? attackerAV.Value : null
-        };
-
-        await OnHit.InvokeAsync(hitData);
-    }
-
-    // What the defense did to the character's concentration, for the log
-    private string? concentrationNote;
 
     // An active defense, or entering parry mode, is an action and ends concentration: ask first,
     // as the other actions do. True to go ahead.
@@ -1214,27 +356,5 @@
             return true;
         var state = ConcentrationState.FromJson(effect.BehaviorState);
         return state == null || await ConcentrationBreakDialog.ShowAsync(DialogService, state, effect.Name);
-    }
-
-    private class DefenseResultData
-    {
-        public string DefenseTypeName { get; set; } = "";
-        public bool IsPassive { get; set; }
-        public bool IsShieldBlock { get; set; }
-        public bool ShieldBlockSuccess { get; set; }
-        public int EffectiveAS { get; set; }
-        public int DiceRoll { get; set; }
-        public int TV { get; set; }
-    }
-
-    private class EquippedArmorInfo
-    {
-        public Guid ItemId { get; set; }
-        public string Name { get; set; } = "";
-        public EquipmentSlot Slot { get; set; }
-        public int DamageClass { get; set; }
-        public int CurrentDurability { get; set; }
-        public int MaxDurability { get; set; }
-        public Dictionary<DamageType, int> Absorption { get; set; } = new();
     }
 }

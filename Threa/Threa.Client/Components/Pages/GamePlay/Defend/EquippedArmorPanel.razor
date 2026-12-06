@@ -1,0 +1,35 @@
+@* The Defend screen's Equipped Armor card: the shield and each piece of armor, with durability and absorption *@
+
+<div class="card mt-3">
+    <div class="card-header">
+        <strong><i class="bi bi-shield-fill"></i> Equipped Armor</strong>
+    </div>
+    <div class="card-body" style="max-height: 250px; overflow-y: auto;">
+        @if (Armor.Any() || Shield != null)
+        {
+            @if (Shield != null)
+            {
+                <ArmorPiece Piece="Shield" IsShield="true" />
+            }
+            @foreach (var armor in Armor.OrderBy(a => a.Slot.ToString()))
+            {
+                <ArmorPiece Piece="armor" />
+            }
+            <div class="alert alert-info py-2 mt-2 mb-0">
+                <small><i class="bi bi-info-circle"></i> Armor automatically absorbs damage when hit. Higher damage class armor blocks lower class attacks more effectively.</small>
+            </div>
+        }
+        else
+        {
+            <p class="text-muted mb-0"><em>No armor equipped. Damage will apply directly to your health pools.</em></p>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public IReadOnlyList<EquippedArmorInfo> Armor { get; set; } = [];
+
+    [Parameter]
+    public EquippedArmorInfo? Shield { get; set; }
+}
