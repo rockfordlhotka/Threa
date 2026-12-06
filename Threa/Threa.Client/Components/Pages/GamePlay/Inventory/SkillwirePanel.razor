@@ -1,0 +1,85 @@
+@* The Play inventory's open Skillwire: its loaded skill chips and slots *@
+@using Threa.Dal.Dto
+@using GameMechanics.Items
+
+@{
+    var maxSlots = View.TemplateOf(Skillwire)?.MaxChipSlots ?? 0;
+}
+<div class="card mb-3">
+    <div class="card-header text-white" style="background: var(--bs-info, #0dcaf0);">
+        <div class="d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-cpu me-1"></i>@View.Name(Skillwire)</strong>
+            <button type="button" class="btn-close btn-close-white" @onclick="OnClose"></button>
+        </div>
+        <div class="small mt-1">
+            @Chips.Count / @maxSlots chip slots used
+            @if (Chips.Count >= maxSlots)
+            {
+                <span class="badge bg-danger ms-2">Full</span>
+            }
+        </div>
+    </div>
+    <div class="card-body">
+        @if (!Chips.Any())
+        {
+            <p class="text-muted text-center py-2">No chips loaded.</p>
+        }
+        else
+        {
+            <div class="container-grid">
+                @foreach (var chip in Chips)
+                {
+                    var grantBonus = chip.Template?.SkillBonuses
+                        .FirstOrDefault(b => b.BonusType == BonusType.GrantSkill);
+                    <div class="container-item @(SelectedChip?.Id == chip.Id ? "selected" : "")"
+                         title="@View.Tooltip(chip)"
+                         @onclick="() => OnSelectChip.InvokeAsync(chip)">
+                        <span class="item-icon">SC</span>
+                        <span class="item-name">@InventoryView.DisplayName(chip)</span>
+                        @if (grantBonus != null)
+                        {
+                            <span class="item-qty" style="color: var(--bs-info);">Lv @((int)grantBonus.BonusValue)</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @if (Chips.Count < maxSlots)
+        {
+            <p class="text-muted small mt-2 mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Select a skill chip in inventory, then click the Skillwire slot to load it.
+            </p>
+        }
+    </div>
+    <div class="card-footer">
+        <button class="btn btn-outline-warning btn-sm"
+                disabled="@(SelectedChip == null)"
+                @onclick="OnUnloadChip">
+            <i class="bi bi-box-arrow-up"></i> Unload Chip
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    [Parameter, EditorRequired]
+    public CharacterItem Skillwire { get; set; } = null!;
+
+    [Parameter]
+    public IReadOnlyList<CharacterItem> Chips { get; set; } = [];
+
+    [Parameter]
+    public CharacterItem? SelectedChip { get; set; }
+
+    [Parameter]
+    public EventCallback<CharacterItem> OnSelectChip { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback OnUnloadChip { get; set; }
+}

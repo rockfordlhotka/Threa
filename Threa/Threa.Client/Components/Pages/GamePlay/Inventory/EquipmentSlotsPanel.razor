@@ -1,0 +1,102 @@
+@* The Play inventory's equipment slots by body area; a slot the selected item can go in is highlighted *@
+@using Threa.Dal.Dto
+
+<div class="card">
+    <div class="card-header bg-success text-white">
+        <strong>Equipment</strong>
+    </div>
+    <div class="card-body equipment-slots-container">
+        @foreach (var category in slotCategories)
+        {
+            var isCybernetics = category.Name.StartsWith("Cybernetics");
+            <div class="slot-category @(isCybernetics ? "cybernetics" : "")">
+                <h6 class="text-muted">
+                    @if (isCybernetics)
+                    {
+                        <i class="bi bi-cpu me-1"></i>
+                    }
+                    @category.Name
+                </h6>
+                @foreach (var slot in category.Slots)
+                {
+                    var equipped = View.EquippedIn(slot);
+                    var equippedTpl = equipped != null ? View.TemplateOf(equipped) : null;
+                    var isSkillwireSlot = equippedTpl?.MaxChipSlots.HasValue == true;
+                    var isActiveSkillwire = equipped != null && OpenSkillwireId == equipped.Id;
+                    <div class="equipment-slot clickable @(View.IsValidTarget(SelectedItem, slot) ? "valid-target" : "") @(isActiveSkillwire ? "active-skillwire" : "")"
+                         @onclick="() => OnSlotClick.InvokeAsync(slot)">
+                        <span class="slot-name">@slot.GetDisplayName()</span>
+                        @if (equipped != null)
+                        {
+                            <span class="slot-item-name">@InventoryView.DisplayName(equipped)</span>
+                            @if (isSkillwireSlot)
+                            {
+                                <span class="badge ms-1" style="background: var(--bs-info);">
+                                    @View.Contents(equipped.Id).Count/@equippedTpl!.MaxChipSlots
+                                </span>
+                            }
+                        }
+                        else
+                        {
+                            <span class="empty-slot">Empty</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    /// <summary>The item selected in the inventory, if any (highlights where it can go).</summary>
+    [Parameter]
+    public CharacterItem? SelectedItem { get; set; }
+
+    /// <summary>The Skillwire whose chip panel is open, if any.</summary>
+    [Parameter]
+    public Guid? OpenSkillwireId { get; set; }
+
+    [Parameter]
+    public EventCallback<EquipmentSlot> OnSlotClick { get; set; }
+
+    private record SlotCategory(string Name, EquipmentSlot[] Slots);
+
+#pragma warning disable CS0618 // TwoHand: older items still sit in it
+    private static readonly SlotCategory[] slotCategories =
+    [
+        new("Weapons", [EquipmentSlot.MainHand, EquipmentSlot.OffHand, EquipmentSlot.TwoHand]),
+#pragma warning restore CS0618
+        new("Head & Neck", [EquipmentSlot.Head, EquipmentSlot.Face, EquipmentSlot.Ears, EquipmentSlot.Neck]),
+        new("Body", [EquipmentSlot.Shoulders, EquipmentSlot.Back, EquipmentSlot.Chest, EquipmentSlot.Waist]),
+        new("Arms", [
+            EquipmentSlot.ArmLeft, EquipmentSlot.ArmRight,
+            EquipmentSlot.WristLeft, EquipmentSlot.WristRight,
+            EquipmentSlot.HandLeft, EquipmentSlot.HandRight]),
+        new("Legs & Feet", [
+            EquipmentSlot.Legs,
+            EquipmentSlot.AnkleLeft, EquipmentSlot.AnkleRight,
+            EquipmentSlot.FootLeft, EquipmentSlot.FootRight]),
+        new("Rings - Left", [
+            EquipmentSlot.FingerLeft1, EquipmentSlot.FingerLeft2, EquipmentSlot.FingerLeft3,
+            EquipmentSlot.FingerLeft4, EquipmentSlot.FingerLeft5]),
+        new("Rings - Right", [
+            EquipmentSlot.FingerRight1, EquipmentSlot.FingerRight2, EquipmentSlot.FingerRight3,
+            EquipmentSlot.FingerRight4, EquipmentSlot.FingerRight5]),
+        new("Cybernetics - Head", [
+            EquipmentSlot.ImplantNeural,
+            EquipmentSlot.ImplantOpticLeft, EquipmentSlot.ImplantOpticRight,
+            EquipmentSlot.ImplantAuralLeft, EquipmentSlot.ImplantAuralRight]),
+        new("Cybernetics - Body", [
+            EquipmentSlot.ImplantCardiac, EquipmentSlot.ImplantSpine,
+            EquipmentSlot.ImplantSubdermal, EquipmentSlot.ImplantOrgan]),
+        new("Cybernetics - Arms", [
+            EquipmentSlot.ImplantArmLeft, EquipmentSlot.ImplantArmRight,
+            EquipmentSlot.ImplantHandLeft, EquipmentSlot.ImplantHandRight]),
+        new("Cybernetics - Legs", [
+            EquipmentSlot.ImplantLegLeft, EquipmentSlot.ImplantLegRight,
+            EquipmentSlot.ImplantFootLeft, EquipmentSlot.ImplantFootRight])
+    ];
+}
