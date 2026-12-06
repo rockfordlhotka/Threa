@@ -200,21 +200,22 @@ public partial class TabPlayInventory
     private async Task StartAmmoConcentrationAsync(int apCost, int fatCost, string doing, string breakReason,
         Func<string> behaviorState, string effectName, string description, string started)
     {
-        var character = Character!;
+        // Character is read again after each await: the owner may pass down a reloaded copy meanwhile,
+        // and the change must land on the copy it will save
         var cost = new ActionCost(apCost, fatCost);
-        if (!character.ActionPoints.CanPay(cost))
+        if (Character?.ActionPoints.CanPay(cost) != true)
         {
             errorMessage = $"Not enough AP or FAT to start {doing}. Requires {apCost} AP" +
                 (fatCost > 0 ? $" and {fatCost} FAT." : ".");
             return;
         }
 
-        if (character.GetConcentrationEffect() is { } concentration
+        if (Character.GetConcentrationEffect() is { } concentration
             && ConcentrationState.FromJson(concentration.BehaviorState) is { } state)
         {
-            if (!await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+            if (!await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name) || Character == null)
                 return;
-            ConcentrationBehavior.BreakConcentration(character, breakReason);
+            ConcentrationBehavior.BreakConcentration(Character, breakReason);
         }
 
         // The time system's concentration does the rest (no duration of its own)
@@ -227,9 +228,10 @@ public partial class TabPlayInventory
         effect.Source = "Player";
         effect.Description = description;
 
+        if (Character == null) return;
         // Paid once the effect exists, so a failure above costs nothing
-        CombatService.PayAction(character, cost);
-        character.Effects.AddEffect(effect);
+        CombatService.PayAction(Character, cost);
+        Character.Effects.AddEffect(effect);
         await NotifyCharacterChanged();
 
         var costDescription = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";

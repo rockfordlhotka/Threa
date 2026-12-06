@@ -12,8 +12,8 @@
                 <div class="mb-3">
                     <label class="form-label">Quantity (max: @Max)</label>
                     <input type="number" class="form-control"
-                           value="@Quantity"
-                           @onchange="OnQuantityChanged"
+                           @bind="quantity"
+                           @bind:after="() => QuantityChanged.InvokeAsync(quantity)"
                            min="1"
                            max="@Max" />
                 </div>
@@ -48,6 +48,8 @@
     [Parameter]
     public EventCallback OnCancel { get; set; }
 
-    private Task OnQuantityChanged(ChangeEventArgs e) =>
-        int.TryParse(e.Value?.ToString(), out var quantity) ? QuantityChanged.InvokeAsync(quantity) : Task.CompletedTask;
+    // The box's own value (@bind puts back the last valid number when the text isn't one)
+    private int quantity;
+
+    protected override void OnParametersSet() => quantity = Quantity;
 }
