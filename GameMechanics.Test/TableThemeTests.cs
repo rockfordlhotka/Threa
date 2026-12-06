@@ -94,6 +94,31 @@ public class TableThemeTests : TestBase
     }
 
     [TestMethod]
+    public async Task TableThemeSetter_CoinsStillInTheLegacyFields_KeptThroughTheSwitch()
+    {
+        var w = await SetupAsync();
+        // An older character: an empty stored wallet, its coins in the legacy fields
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var stored = await characterDal.GetCharacterAsync(w.AliceCharacter);
+        stored.Wallet.Clear();
+#pragma warning disable CS0612, CS0618 // the legacy fields are the point of the test
+        stored.GoldCoins = 5;
+#pragma warning restore CS0612, CS0618
+        await characterDal.SaveCharacterAsync(stored);
+        var gold = FantasyGold;
+
+        await Portal<TableThemeSetter>().ExecuteAsync(w.TableId, GameSettings.SciFi);
+        var scifi = await LoadAsync(w.AliceCharacter);
+        Assert.AreEqual(5, scifi.Wallet.GetAmount(gold), "Migrated though the setting is sci-fi now");
+        scifi.Name = "Alice's, saved in sci-fi";
+        scifi = await scifi.SaveAsync(); // from here the stored wallet is read, not the legacy fields
+
+        await Portal<TableThemeSetter>().ExecuteAsync(w.TableId, GameSettings.Fantasy);
+
+        Assert.AreEqual(5, (await LoadAsync(w.AliceCharacter)).CurrentWallet.Single(e => e.CurrencyCode == gold).Amount);
+    }
+
+    [TestMethod]
     public async Task TableThemeSetter_PlayerOrAnotherTablesGm_Refused()
     {
         var w = await SetupAsync();

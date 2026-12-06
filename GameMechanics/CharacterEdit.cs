@@ -1410,9 +1410,13 @@ namespace GameMechanics
 
         // Load wallet with legacy migration (setting-aware)
 #pragma warning disable CS0612 // Obsolete member usage for migration
+        // Coins still in the legacy (fantasy) fields migrate whatever the setting is now: a
+        // character whose table was switched to sci-fi before it was ever saved keeps them
+        bool hasLegacyCoins = existing.CopperCoins != 0 || existing.SilverCoins != 0
+          || existing.GoldCoins != 0 || existing.PlatinumCoins != 0;
         if (existing.Wallet.Count > 0)
           Wallet = walletPortal.FetchChild(existing.Wallet);
-        else if (existing.Setting == GameSettings.Fantasy)
+        else if (existing.Setting == GameSettings.Fantasy || hasLegacyCoins)
           Wallet = walletPortal.FetchChild(
             FantasyCurrencyProvider.FromLegacyCoins(
               existing.CopperCoins, existing.SilverCoins,

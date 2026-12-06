@@ -328,6 +328,23 @@ internal static class SchemaInitializer
                     WHERE tc.CharacterId = Characters.Id
                       AND json_extract(t.Json, '$.Theme') IN ('fantasy', 'scifi')
                       AND json_extract(t.Json, '$.Theme') IS NOT json_extract(Characters.Json, '$.Setting'))");
+
+        // Each wallet (an empty one means legacy coin fields: the fetch migrates those) gets its
+        // setting's currencies at zero next to the ones it has, as a setting change does
+        var currencies = new[]
+        {
+            ("fantasy", new[] { "PP", "GP", "SP", "CP" }),
+            ("scifi", new[] { "IC", "CS", "HS" }),
+        };
+        foreach (var (setting, codes) in currencies)
+            foreach (var code in codes)
+                Execute(connection, transaction, $@"
+                    UPDATE Characters SET Version = Version + 1,
+                        Json = json_insert(Json, '$.Wallet[#]', json_object('CurrencyCode', '{code}', 'Amount', 0))
+                    WHERE json_extract(Json, '$.Setting') = '{setting}'
+                      AND json_array_length(Json, '$.Wallet') > 0
+                      AND NOT EXISTS (SELECT 1 FROM json_each(Characters.Json, '$.Wallet') w
+                                      WHERE json_extract(w.value, '$.CurrencyCode') = '{code}')");
     }
 
     private static void MedicalSkillTreatmentTimes(SqliteConnection connection, SqliteTransaction transaction)
