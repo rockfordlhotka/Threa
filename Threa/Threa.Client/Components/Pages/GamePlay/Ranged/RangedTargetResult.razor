@@ -1,0 +1,93 @@
+@* A rolled ranged attack at a target: the result card's header and body (the roll, then what each mode hit) *@
+@using GameMechanics.Combat
+
+<div class="card-header @(Result.Hit ? "bg-success" : "bg-secondary") text-white">
+    <strong>
+        @if (Result.InsufficientAmmo)
+        {
+            <i class="bi bi-exclamation-circle"></i> <text>Insufficient Ammo!</text>
+        }
+        else if (Result.Hit)
+        {
+            <i class="bi bi-check-circle"></i> <text>Attack Hit!</text>
+        }
+        else
+        {
+            <i class="bi bi-x-circle"></i> <text>Attack Missed</text>
+        }
+    </strong>
+</div>
+<div class="card-body">
+    @if (Result.InsufficientAmmo)
+    {
+        <div class="alert alert-danger">
+            @Result.Description
+        </div>
+    }
+    else
+    {
+        <div class="row">
+            <div class="col-md-6">
+                <h5>Roll Breakdown</h5>
+                <table class="table table-sm">
+                    <tbody>
+                        <tr>
+                            <td>Attack Type:</td>
+                            <td class="fw-bold">
+                                @if (Result.IsAOE)
+                                {
+                                    <span class="text-danger">AOE (@Result.BlastRadius m)</span>
+                                }
+                                else
+                                {
+                                    @Result.FireMode
+                                }
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>AV Base:</td>
+                            <td class="fw-bold">@Result.AVBase</td>
+                        </tr>
+                        <tr>
+                            <td>Dice Roll (4dF+):</td>
+                            <td class="fw-bold @(Result.DiceRoll >= 0 ? "text-success" : "text-danger")">
+                                @(Result.DiceRoll >= 0 ? "+" : "")@Result.DiceRoll
+                            </td>
+                        </tr>
+                        <tr class="table-primary">
+                            <td><strong>Attack Value (AV):</strong></td>
+                            <td><strong class="fs-4">@Result.AV</strong></td>
+                        </tr>
+                        <tr>
+                            <td colspan="2"><hr class="my-1" /></td>
+                        </tr>
+                        <tr>
+                            <td>Target Value (TV):</td>
+                            <td class="fw-bold">@Result.TV</td>
+                        </tr>
+                        <tr class="@(Result.RV >= 0 ? "table-success" : "table-danger")">
+                            <td><strong>Result Value (RV):</strong></td>
+                            <td><strong class="fs-4">@Result.RV</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="col-md-6">
+                <RangedShotOutcome Result="Result" ExtraDamage="ExtraDamage" CriticalExtraDamage="CriticalExtraDamage" />
+                <RangedAmmoUsed Result="Result" />
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public FirearmAttackResult Result { get; set; } = default!;
+
+    /// <summary>The shot's extra damage, for the defender's damage resolution.</summary>
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> ExtraDamage { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> CriticalExtraDamage { get; set; } = [];
+}

@@ -1,0 +1,218 @@
+@* The ranged attack's figures before the roll (AV, TV, SV modifiers, cost, ammo) and the Roll button *@
+@using GameMechanics.Combat
+
+<div class="card">
+    <div class="card-header bg-warning text-dark">
+        <strong><i class="bi bi-calculator"></i> Ranged Attack Summary</strong>
+    </div>
+    <div class="card-body">
+        <table class="table table-sm mb-0">
+            <tbody>
+                <tr>
+                    <td>Weapon:</td>
+                    <td class="fw-bold">@(Weapon?.Name ?? "None")</td>
+                </tr>
+                <tr>
+                    <td>Attack Type:</td>
+                    <td class="fw-bold">
+                        @if (Weapon?.IsAOECapable == true)
+                        {
+                            <span class="text-danger">AOE (@(Weapon?.BlastRadius ?? 0)m)</span>
+                        }
+                        else
+                        {
+                            @Setup.FireMode
+                        }
+                        <span class="text-muted">(@Setup.AmmoConsumption(Weapon) ammo)</span>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                <tr>
+                    <td>Skill AS:</td>
+                    <td class="fw-bold">@(Weapon?.SkillAS ?? 0)</td>
+                </tr>
+                <tr>
+                    <td>Weapon Modifier:</td>
+                    <td class="fw-bold">+@(Weapon?.WeaponAVModifier ?? 0)</td>
+                </tr>
+                @if (Setup.BoostValue > 0)
+                {
+                    <tr>
+                        <td>Boost:</td>
+                        <td class="fw-bold text-success">+@Setup.BoostValue</td>
+                    </tr>
+                }
+                @if (Setup.AttackerIsMoving)
+                {
+                    <tr>
+                        <td>Moving Penalty:</td>
+                        <td class="fw-bold text-danger">-2</td>
+                    </tr>
+                }
+                @if (MultiActionPenalty != 0)
+                {
+                    <tr>
+                        <td>Multi-Action Penalty:</td>
+                        <td class="fw-bold text-danger">@MultiActionPenalty</td>
+                    </tr>
+                }
+                <tr class="table-active">
+                    <td><strong>AV Base:</strong></td>
+                    <td><strong class="fs-5">@Setup.AVBase(Weapon, MultiActionPenalty)</strong></td>
+                </tr>
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                @if (IsAnonymousTarget)
+                {
+                    <tr>
+                        <td>TV Modifier:</td>
+                        <td class="fw-bold">@Setup.AnonymousTVModifier</td>
+                    </tr>
+                }
+                else
+                {
+                    <tr>
+                        <td>Range (@Setup.Range):</td>
+                        <td class="fw-bold">@RangeModifiers.GetBaseTV(Setup.Range)</td>
+                    </tr>
+                    @if (Setup.TargetIsMoving)
+                    {
+                        <tr>
+                            <td>Target Moving:</td>
+                            <td class="fw-bold">+2</td>
+                        </tr>
+                    }
+                    @if (Setup.TargetIsProne)
+                    {
+                        <tr>
+                            <td>Target Prone:</td>
+                            <td class="fw-bold">+2</td>
+                        </tr>
+                    }
+                    @if (Setup.TargetIsCrouching)
+                    {
+                        <tr>
+                            <td>Target Crouching:</td>
+                            <td class="fw-bold">+2</td>
+                        </tr>
+                    }
+                    @if (Setup.TargetCover != CoverType.None)
+                    {
+                        <tr>
+                            <td>Cover (@Setup.TargetCover):</td>
+                            <td class="fw-bold">+@RangeModifiers.GetCoverModifier(Setup.TargetCover)</td>
+                        </tr>
+                    }
+                    @if (Setup.TargetSize != TargetSize.Normal)
+                    {
+                        <tr>
+                            <td>Size (@Setup.TargetSize):</td>
+                            <td class="fw-bold">@(RangeModifiers.GetSizeModifier(Setup.TargetSize) >= 0 ? "+" : "")@RangeModifiers.GetSizeModifier(Setup.TargetSize)</td>
+                        </tr>
+                    }
+                    @if (Setup.TvAdjustment != 0)
+                    {
+                        <tr>
+                            <td>Dodge Adjustment:</td>
+                            <td class="fw-bold">+@Setup.TvAdjustment</td>
+                        </tr>
+                    }
+                    @if (Setup.FireMode == FireMode.Burst)
+                    {
+                        <tr>
+                            <td>Burst Fire:</td>
+                            <td class="fw-bold">+1</td>
+                        </tr>
+                    }
+                    @if (Setup.FireMode == FireMode.Suppression)
+                    {
+                        <tr>
+                            <td>Suppression Fire:</td>
+                            <td class="fw-bold">+3</td>
+                        </tr>
+                    }
+                }
+                <tr class="table-active">
+                    <td><strong>Target Value (TV):</strong></td>
+                    <td><strong class="fs-5">@(IsAnonymousTarget ? Setup.AnonymousTVModifier : Setup.TV())</strong></td>
+                </tr>
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                <tr>
+                    <td>Base SV Modifier:</td>
+                    <td class="fw-bold">+@(Weapon?.BaseSV ?? 0)</td>
+                </tr>
+                @if (Weapon?.AmmoDamageModifier != 0)
+                {
+                    <tr>
+                        <td>Ammo Modifier:</td>
+                        <td class="fw-bold">+@(Weapon?.AmmoDamageModifier ?? 0)</td>
+                    </tr>
+                }
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                <tr>
+                    <td>Cost:</td>
+                    <td>@Setup.CostDisplay</td>
+                </tr>
+                @if (Setup.BoostValue > 0)
+                {
+                    <tr>
+                        <td>Boost Cost:</td>
+                        <td>@Setup.BoostCostDisplay</td>
+                    </tr>
+                }
+                <tr>
+                    <td>Loaded Ammo:</td>
+                    <td class="@(Setup.HasEnoughAmmo(Weapon) ? "" : "text-danger fw-bold")">
+                        @(Weapon?.LoadedAmmo ?? 0) / @(Weapon?.Capacity ?? 0)
+                        @if (!Setup.HasEnoughAmmo(Weapon))
+                        {
+                            <span>(Need @Setup.AmmoConsumption(Weapon))</span>
+                        }
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer">
+        <button class="btn btn-warning btn-lg w-100"
+                @onclick="OnRoll"
+                disabled="@(!CanAttack)">
+            <i class="bi bi-dice-5"></i> Roll Attack (4dF+)
+        </button>
+        @if (!Setup.HasEnoughAmmo(Weapon))
+        {
+            <div class="alert alert-danger mt-2 mb-0">
+                <small><i class="bi bi-exclamation-triangle"></i> Not enough ammo loaded!</small>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public RangedWeaponInfo? Weapon { get; set; }
+
+    [Parameter, EditorRequired]
+    public RangedAttackSetup Setup { get; set; } = default!;
+
+    [Parameter]
+    public bool IsAnonymousTarget { get; set; }
+
+    /// <summary>The attacker's multiple-action penalty this round (shown; the roll reads it when paying).</summary>
+    [Parameter]
+    public int MultiActionPenalty { get; set; }
+
+    /// <summary>Whether the attack can be rolled (weapon, ammo, cost).</summary>
+    [Parameter]
+    public bool CanAttack { get; set; }
+
+    [Parameter]
+    public EventCallback OnRoll { get; set; }
+}

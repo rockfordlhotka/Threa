@@ -1,0 +1,24 @@
+@* The ranged attack's first step: who it's at *@
+
+<div class="card">
+    <div class="card-header">
+        <strong><i class="bi bi-crosshair"></i> Select Target</strong>
+    </div>
+    <div class="card-body">
+        <div class="list-group">
+            <button class="list-group-item list-group-item-action d-flex align-items-center gap-2"
+                    @onclick="OnAnonymous">
+                <i class="bi bi-question-circle text-muted"></i>
+                <div>
+                    <strong>Anonymous Target</strong>
+                    <small class="text-muted d-block">Solo attack — enter TV modifier, see SV after rolling</small>
+                </div>
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public EventCallback OnAnonymous { get; set; }
+}

@@ -1,0 +1,55 @@
+@* Step 1 of the ranged attack: the equipped ranged weapon to fire *@
+@using GameMechanics.Combat
+
+<div class="card mb-3">
+    <div class="card-header">
+        <strong>1. Weapon</strong>
+    </div>
+    <div class="card-body">
+        @if (Weapons == null || !Weapons.Any())
+        {
+            <p class="text-muted">No ranged weapons equipped.</p>
+        }
+        else if (Weapons.Count == 1)
+        {
+            var weapon = Weapons[0];
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <strong>@weapon.Name</strong>
+                    <div class="small text-muted">
+                        AS: @weapon.SkillAS | SV: +@weapon.BaseSV
+                    </div>
+                </div>
+                <div class="text-end">
+                    <span class="badge @(weapon.LoadedAmmo > 0 ? "bg-success" : "bg-danger")">
+                        @weapon.LoadedAmmo / @weapon.Capacity
+                    </span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <select class="form-select" @bind:get="SelectedIndex" @bind:set="Select">
+                @for (int i = 0; i < Weapons.Count; i++)
+                {
+                    var weapon = Weapons[i];
+                    <option value="@i">@weapon.Name (AS: @weapon.SkillAS, Ammo: @weapon.LoadedAmmo/@weapon.Capacity)</option>
+                }
+            </select>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public List<RangedWeaponInfo>? Weapons { get; set; }
+
+    /// <summary>The index in <see cref="Weapons"/> of the chosen weapon.</summary>
+    [Parameter]
+    public int SelectedIndex { get; set; }
+
+    [Parameter]
+    public EventCallback<int> SelectedIndexChanged { get; set; }
+
+    private Task Select(int index) => SelectedIndexChanged.InvokeAsync(index);
+}

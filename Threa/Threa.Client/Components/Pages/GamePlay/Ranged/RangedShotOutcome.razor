@@ -1,0 +1,139 @@
+@* What a ranged attack at a target hit, by fire mode (single, burst rounds, suppression), its extra
+   damage and an AOE attack's blast *@
+@using GameMechanics.Combat
+@using Threa.Client.Components.Pages.GamePlay
+
+@if (Result.FireMode == FireMode.Single)
+{
+    @if (Result.Hit && Result.Hits.Count > 0)
+    {
+        <div class="alert alert-success">
+            <strong><i class="bi bi-bullseye"></i> Hit!</strong>
+            <br />
+            <span class="fs-4">SV: @Result.Hits[0].SV</span>
+            <br />
+            <small>Target should apply SV @Result.Hits[0].SV via Damage Resolution.</small>
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-secondary">
+            <strong><i class="bi bi-x-circle"></i> Miss!</strong>
+            <br />
+            <small>RV @Result.RV (needed 0+)</small>
+        </div>
+    }
+}
+else if (Result.FireMode == FireMode.Burst)
+{
+    <h5>Burst Results</h5>
+    <table class="table table-sm">
+        <thead>
+            <tr>
+                <th>Shot</th>
+                <th>TV</th>
+                <th>RV</th>
+                <th>Result</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var hit in Result.Hits)
+            {
+                <tr class="@(hit.Hit ? "table-success" : "")">
+                    <td>@hit.ShotNumber</td>
+                    <td>@hit.TVForShot</td>
+                    <td>@hit.RVForShot</td>
+                    <td>
+                        @if (hit.Hit)
+                        {
+                            <span class="badge bg-success">HIT (SV @hit.SV)</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary">MISS</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (Result.Hits.Any(h => h.Hit))
+    {
+        <div class="alert alert-success">
+            <strong>@Result.Hits.Count(h => h.Hit) hit(s)!</strong>
+            <br />
+            <small>Each hit applies its individual SV via Damage Resolution.</small>
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-secondary">
+            <strong>All shots missed!</strong>
+        </div>
+    }
+}
+else if (Result.FireMode == FireMode.Suppression)
+{
+    @if (Result.Hit && Result.OutputSV.HasValue)
+    {
+        <div class="alert alert-warning">
+            <strong><i class="bi bi-arrows-angle-expand"></i> Suppression Successful!</strong>
+            <br />
+            <span class="fs-4">Output SV: @Result.OutputSV</span>
+            <br />
+            <small>GM determines which targets are hit. Each affected target applies SV @Result.OutputSV via Damage Resolution.</small>
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-secondary">
+            <strong><i class="bi bi-x-circle"></i> Suppression Failed!</strong>
+            <br />
+            <small>No targets hit.</small>
+        </div>
+    }
+}
+@if (RangedAttackReport.AnyHit(Result))
+{
+    <ExtraDamageNote Extra="@ExtraDamage" CriticalExtra="@CriticalExtraDamage"
+                     CriticalText="@($"a round's RV {GameMechanics.GameRules.CriticalSuccessValue}+")" />
+}
+@* AOE results are shown based on IsAOE property, not FireMode *@
+@if (Result.IsAOE)
+{
+    @if (Result.Hit && Result.OutputSV.HasValue)
+    {
+        <div class="alert alert-danger">
+            <strong><i class="bi bi-bullseye"></i> AOE Hit!</strong>
+            <br />
+            <span class="fs-5">Blast Radius: @Result.BlastRadius m</span>
+            @if (Result.DirectHitSV.HasValue && Result.DirectHitSV != Result.OutputSV)
+            {
+                <br />
+                <span class="fs-4">Direct Hit SV: @Result.DirectHitSV</span>
+            }
+            <br />
+            <span class="fs-4">Area SV: @Result.OutputSV</span>
+            <br />
+            <small>GM determines targets in blast area. Direct hit target uses Direct Hit SV, others use Area SV (modified by distance from center).</small>
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-secondary">
+            <strong><i class="bi bi-x-circle"></i> AOE Missed Target Area!</strong>
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public FirearmAttackResult Result { get; set; } = default!;
+
+    /// <summary>The shot's extra damage, for the defender's damage resolution.</summary>
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> ExtraDamage { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<BonusDamagePart> CriticalExtraDamage { get; set; } = [];
+}

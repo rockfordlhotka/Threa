@@ -1,0 +1,77 @@
+@* Step 2 of the ranged attack: the fire modes the weapon offers, and whether it's an AOE attack *@
+@using GameMechanics.Combat
+
+<div class="card mb-3">
+    <div class="card-header">
+        <strong>2. Fire Mode</strong>
+    </div>
+    <div class="card-body">
+        @if (Weapon != null)
+        {
+            var weapon = Weapon;
+            <div class="d-flex flex-wrap gap-2">
+                @if (weapon.SupportsSingle)
+                {
+                    <button class="btn @(Setup.FireMode == FireMode.Single ? "btn-warning" : "btn-outline-secondary")"
+                            @onclick="() => Select(FireMode.Single)">
+                        <i class="bi bi-dot"></i> Single
+                        <span class="badge bg-dark">1 round</span>
+                    </button>
+                }
+                @if (weapon.SupportsBurst)
+                {
+                    <button class="btn @(Setup.FireMode == FireMode.Burst ? "btn-warning" : "btn-outline-secondary")"
+                            @onclick="() => Select(FireMode.Burst)">
+                        <i class="bi bi-three-dots"></i> Burst
+                        <span class="badge bg-dark">@weapon.BurstSize rounds</span>
+                    </button>
+                }
+                @if (weapon.SupportsSuppression)
+                {
+                    <button class="btn @(Setup.FireMode == FireMode.Suppression ? "btn-warning" : "btn-outline-secondary")"
+                            @onclick="() => Select(FireMode.Suppression)">
+                        <i class="bi bi-arrows-angle-expand"></i> Suppression
+                        <span class="badge bg-dark">@weapon.SuppressiveRounds rounds</span>
+                    </button>
+                }
+            </div>
+
+            @* AOE Indicator - AOE is determined by weapon/ammo properties, not a fire mode *@
+            @if (weapon.IsAOECapable)
+            {
+                <div class="alert alert-warning mt-2 mb-0 py-2">
+                    <i class="bi bi-bullseye"></i>
+                    <strong>AOE Attack</strong>
+                    <span class="badge bg-danger ms-2">@weapon.BlastRadius m radius</span>
+                    @if (weapon.AOEFromAmmo)
+                    {
+                        <small class="d-block text-muted">AOE from loaded ammo (@(weapon.LoadedAmmoType ?? "special"))</small>
+                    }
+                    else
+                    {
+                        <small class="d-block text-muted">Inherent weapon AOE</small>
+                    }
+                </div>
+            }
+
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public RangedWeaponInfo? Weapon { get; set; }
+
+    [Parameter, EditorRequired]
+    public RangedAttackSetup Setup { get; set; } = default!;
+
+    /// <summary>The fire mode changed.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private Task Select(FireMode mode)
+    {
+        Setup.FireMode = mode;
+        return OnChanged.InvokeAsync();
+    }
+}
