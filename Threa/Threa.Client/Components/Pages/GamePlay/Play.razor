@@ -140,9 +140,6 @@ else
     </div>
     </CascadingValue>
 
-    @* RadzenDialog must be in the interactive context for DialogService to work *@
-    <RadzenDialog />
-
     <!-- Targeting Modal -->
     @if (showTargetingModal && currentTargetingInteraction != null)
     {
@@ -151,6 +148,7 @@ else
                 <div class="modal-content">
                     <TargetingModal Interaction="@currentTargetingInteraction"
                                     IsAttacker="@isTargetingAttacker"
+                                    IsBusy="@IsTargetingBusy"
                                     maxAPBoost="@GetTargetingMaxAPBoost()"
                                     maxFATBoost="@GetTargetingMaxFATBoost()"
                                     DefenderOptions="@GetDefenderDefenseOptions()"
@@ -349,6 +347,9 @@ private async Task LoadTableCharactersAsync()
 
         activityLogSubscription?.Dispose();
         await UnsubscribeFromTimeEvents();
+
+        // An attack of ours left open would block its defender: call it off and refund it
+        await CallOffOwnAttackOnLeaveAsync();
     }
 
     /// <summary>

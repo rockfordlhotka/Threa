@@ -77,6 +77,7 @@
                                             MaxFATBoost="@(IsAttacker ? maxFATBoost : 0)"
                                             IsConfirmed="@Interaction.AttackerConfirmed"
                                             IsReadOnly="@(!IsAttacker)"
+                                            IsBusy="@(IsAttacker && IsBusy)"
                                             InitialData="@Interaction.AttackerData"
                                             AvailableWeapons="@(IsAttacker ? AttackerAvailableWeapons : null)"
                                             OnDataUpdated="UpdateAttackerData"
@@ -90,6 +91,7 @@
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
+                                            IsBusy="@(!IsAttacker && IsBusy)"
                                             InitialData="@Interaction.DefenderData"
                                             OnDataUpdated="UpdateDefenderData"
                                             OnConfirmChanged="ToggleDefenderConfirm" />
@@ -122,6 +124,10 @@
 
     [Parameter]
     public bool IsAttacker { get; set; }
+
+    /// <summary>The host is saving this side's lock-in or edit: its button waits for it.</summary>
+    [Parameter]
+    public bool IsBusy { get; set; }
 
     [Parameter]
     public int maxAPBoost { get; set; }

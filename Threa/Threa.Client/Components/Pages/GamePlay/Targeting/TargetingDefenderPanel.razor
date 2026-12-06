@@ -168,7 +168,7 @@
             }
             <button class="btn @(IsConfirmed ? "btn-success" : "btn-info") w-100"
                     @onclick="ToggleConfirm"
-                    disabled="@IsReadOnly">
+                    disabled="@(IsReadOnly || IsBusy)">
                 @if (IsConfirmed)
                 {
                     <i class="bi bi-check-circle"></i> <text>Confirmed - Click to Edit</text>
@@ -207,6 +207,10 @@
 
     [Parameter]
     public bool IsReadOnly { get; set; }
+
+    /// <summary>The host is saving a lock-in or an edit of this side: the button waits for it.</summary>
+    [Parameter]
+    public bool IsBusy { get; set; }
 
     [Parameter]
     public TargetingDefenderData? InitialData { get; set; }
