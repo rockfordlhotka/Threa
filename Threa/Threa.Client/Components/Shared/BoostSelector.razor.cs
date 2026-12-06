@@ -35,6 +35,17 @@ public class BoostSelectorBase : ComponentBase
     /// </summary>
     [Parameter] public EventCallback<(int Boost, int APCost, int FATCost)> OnBoostCostChanged { get; set; }
 
+    /// <summary>
+    /// The boost the parent holds. When the parent changes it (e.g. clears it to 0 because the
+    /// defense or cost type changed), the selector shows the new value. Only a change of this
+    /// parameter is adopted: a render that passes the value it passed before leaves the
+    /// selector's own count alone (the parent may re-render between this selector's two
+    /// callbacks, before it has stored the new boost).
+    /// </summary>
+    [Parameter] public int? Value { get; set; }
+
+    private int? _lastValue;
+
     protected int Boost { get; set; }
 
     /// <summary>
@@ -57,10 +68,14 @@ public class BoostSelectorBase : ComponentBase
 
     protected override void OnParametersSet()
     {
+        if (Value.HasValue && Value != _lastValue)
+            Boost = Math.Max(0, Value.Value);
+        _lastValue = Value;
+
         // Reset boost if it exceeds new max (e.g., cost type changed)
         if (Boost > MaxBoost)
         {
-            Boost = MaxBoost;
+            Boost = Math.Max(0, MaxBoost);
             _ = NotifyBoostChanged();
         }
     }
