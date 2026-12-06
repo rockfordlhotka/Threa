@@ -67,15 +67,81 @@ public class DefenseLockInLedgerTests
     }
 
     [TestMethod]
-    public void TryBeginLockIn_ExchangeEnded_Refused()
+    public void TryBeginLockIn_EndedWithARefundOutstanding_Refused()
     {
-        var cancelled = new DefenseLockInLedger();
-        cancelled.Cancelled(Exchange);
-        var resolved = new DefenseLockInLedger();
-        resolved.Resolved(Exchange);
+        var ledger = new DefenseLockInLedger();
+        LockedIn(ledger, Dodge());
+        ledger.Cancelled(Exchange);
 
-        Assert.IsFalse(cancelled.TryBeginLockIn(Exchange));
-        Assert.IsFalse(resolved.TryBeginLockIn(Exchange));
+        Assert.IsTrue(ledger.IsEnded(Exchange));
+        Assert.IsFalse(ledger.TryBeginLockIn(Exchange));
+    }
+
+    [TestMethod]
+    public void CancelledOrResolved_ExchangeNeverLockedInHere_NotTracked()
+    {
+        // Every exchange at the table is reported; only the ones this page locked in are kept
+        var ledger = new DefenseLockInLedger();
+
+        ledger.Cancelled(Guid.NewGuid());
+        ledger.Resolved(Guid.NewGuid());
+
+        Assert.AreEqual(0, ledger.TrackedCount);
+    }
+
+    [TestMethod]
+    public void Resolved_NothingOwed_ExchangeForgotten()
+    {
+        var ledger = new DefenseLockInLedger();
+        LockedIn(ledger, Dodge());
+
+        ledger.Resolved(Exchange);
+
+        Assert.AreEqual(0, ledger.TrackedCount);
+        Assert.IsFalse(ledger.IsEnded(Exchange));
+    }
+
+    [TestMethod]
+    public void RefundSaved_LastPaymentOfAnEndedExchange_ExchangeForgotten()
+    {
+        var ledger = new DefenseLockInLedger();
+        LockedIn(ledger, Dodge());
+        ledger.Cancelled(Exchange);
+        var owed = ledger.TakeOwed(Exchange).Single();
+        Assert.AreEqual(1, ledger.TrackedCount, "Kept while its refund is being saved");
+
+        ledger.RefundSaved(Exchange, owed);
+
+        Assert.AreEqual(0, ledger.TrackedCount);
+    }
+
+    [TestMethod]
+    public void RefundFailed_ExchangeEnded_StillTrackedAndListedAsOwing()
+    {
+        // No more edits, cancels or results come for an ended exchange: the host retries from ExchangesOwing
+        var ledger = new DefenseLockInLedger();
+        LockedIn(ledger, Dodge());
+        ledger.Cancelled(Exchange);
+
+        ledger.RefundFailed(Exchange, ledger.TakeOwed(Exchange).Single());
+
+        Assert.IsTrue(ledger.IsEnded(Exchange));
+        CollectionAssert.AreEqual(new[] { Exchange }, ledger.ExchangesOwing().ToArray());
+        Assert.AreEqual(1, ledger.TakeOwed(Exchange).Count);
+    }
+
+    [TestMethod]
+    public void OpenPaidExchanges_ConfirmedPaidOpenOnly_Listed()
+    {
+        var ledger = new DefenseLockInLedger();
+        LockedIn(ledger, Dodge());
+        var free = Guid.NewGuid();
+        ledger.TryBeginLockIn(free);
+        ledger.EndLockIn(free, NpcId, paid: null);
+        var busy = Guid.NewGuid();
+        ledger.TryBeginLockIn(busy);
+
+        CollectionAssert.AreEqual(new[] { Exchange }, ledger.OpenPaidExchanges().ToArray());
     }
 
     [TestMethod]

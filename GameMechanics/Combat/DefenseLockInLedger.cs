@@ -42,6 +42,10 @@ public sealed class DefensePayment
 /// being saved is turned away. The host does the saving
 /// (<see cref="TargetedDefenseService"/>) and reports back; this class only keeps the books.
 /// </summary>
+/// <remarks>
+/// Only exchanges the host has started a lock-in on are tracked, and one is forgotten once it has
+/// ended (resolved or called off) with nothing owed or being refunded.
+/// </remarks>
 public sealed class DefenseLockInLedger
 {
     private sealed class Exchange
@@ -63,6 +67,19 @@ public sealed class DefenseLockInLedger
         return exchange;
     }
 
+    // An ended exchange with nothing left to do is forgotten
+    private void Tidy(Guid interactionId, Exchange e)
+    {
+        if (e.Ended && !e.Busy && e.Active == null && e.Owed.Count == 0 && e.Refunding.Count == 0)
+            _exchanges.Remove(interactionId);
+    }
+
+    /// <summary>Exchanges tracked now (started here and not yet settled).</summary>
+    public int TrackedCount
+    {
+        get { lock (_lock) return _exchanges.Count; }
+    }
+
     /// <summary>A lock-in or an edit of the exchange's defense is being saved.</summary>
     public bool IsBusy(Guid interactionId)
     {
@@ -70,9 +87,17 @@ public sealed class DefenseLockInLedger
             return _exchanges.TryGetValue(interactionId, out var e) && e.Busy;
     }
 
+    /// <summary>The exchange resolved or was called off, and something is still owed or being refunded.</summary>
+    public bool IsEnded(Guid interactionId)
+    {
+        lock (_lock)
+            return _exchanges.TryGetValue(interactionId, out var e) && e.Ended;
+    }
+
     /// <summary>
     /// Starts a lock-in. False, and nothing started, while another lock-in or edit of the exchange
-    /// is running, or once it was resolved or called off.
+    /// is running, or once it ended with a refund still outstanding. (An exchange that ended with
+    /// nothing owed is forgotten: the host checks the exchange's own state before a lock-in.)
     /// </summary>
     public bool TryBeginLockIn(Guid interactionId)
     {
@@ -101,6 +126,7 @@ public sealed class DefenseLockInLedger
             if (e.Ended)
             {
                 if (payment != null) e.Owed.Add(payment);
+                Tidy(interactionId, e);
                 return false;
             }
             if (e.Active != null) e.Owed.Add(e.Active); // (not expected: an edit makes it owed first)
@@ -113,7 +139,11 @@ public sealed class DefenseLockInLedger
     public void AbortLockIn(Guid interactionId)
     {
         lock (_lock)
-            For(interactionId).Busy = false;
+        {
+            if (!_exchanges.TryGetValue(interactionId, out var e)) return;
+            e.Busy = false;
+            Tidy(interactionId, e);
+        }
     }
 
     /// <summary>
@@ -140,42 +170,49 @@ public sealed class DefenseLockInLedger
     {
         lock (_lock)
         {
-            var e = For(interactionId);
+            if (!_exchanges.TryGetValue(interactionId, out var e)) return;
             e.Busy = false;
             if (unconfirmed && e.Active != null)
             {
                 e.Owed.Add(e.Active);
                 e.Active = null;
             }
+            Tidy(interactionId, e);
         }
     }
 
     /// <summary>
     /// The attacker called the exchange off: the confirmed defense's payment is owed. A lock-in
-    /// still being saved finds out when it ends (<see cref="EndLockIn"/>).
+    /// still being saved finds out when it ends (<see cref="EndLockIn"/>). An exchange this
+    /// ledger doesn't track is ignored.
     /// </summary>
     public void Cancelled(Guid interactionId)
     {
         lock (_lock)
         {
-            var e = For(interactionId);
+            if (!_exchanges.TryGetValue(interactionId, out var e)) return;
             e.Ended = true;
             if (e.Active != null)
             {
                 e.Owed.Add(e.Active);
                 e.Active = null;
             }
+            Tidy(interactionId, e);
         }
     }
 
-    /// <summary>The exchange resolved: the confirmed defense's payment was spent on it.</summary>
+    /// <summary>
+    /// The exchange resolved: the confirmed defense's payment was spent on it. An exchange this
+    /// ledger doesn't track is ignored.
+    /// </summary>
     public void Resolved(Guid interactionId)
     {
         lock (_lock)
         {
-            var e = For(interactionId);
+            if (!_exchanges.TryGetValue(interactionId, out var e)) return;
             e.Ended = true;
             e.Active = null;
+            Tidy(interactionId, e);
         }
     }
 
@@ -200,8 +237,11 @@ public sealed class DefenseLockInLedger
     public void RefundSaved(Guid interactionId, DefensePayment payment)
     {
         lock (_lock)
-            if (_exchanges.TryGetValue(interactionId, out var e))
-                e.Refunding.Remove(payment);
+        {
+            if (!_exchanges.TryGetValue(interactionId, out var e)) return;
+            e.Refunding.Remove(payment);
+            Tidy(interactionId, e);
+        }
     }
 
     /// <summary>The refund of <paramref name="payment"/> failed: it is owed again.</summary>
@@ -209,8 +249,7 @@ public sealed class DefenseLockInLedger
     {
         lock (_lock)
         {
-            var e = For(interactionId);
-            if (e.Refunding.Remove(payment))
+            if (_exchanges.TryGetValue(interactionId, out var e) && e.Refunding.Remove(payment))
                 e.Owed.Add(payment);
         }
     }
@@ -220,6 +259,24 @@ public sealed class DefenseLockInLedger
     {
         lock (_lock)
             return _exchanges.TryGetValue(interactionId, out var e) ? e.Owed.Count : 0;
+    }
+
+    /// <summary>The exchanges with payments owed and not being refunded (to try again).</summary>
+    public IReadOnlyList<Guid> ExchangesOwing()
+    {
+        lock (_lock)
+            return _exchanges.Where(x => x.Value.Owed.Count > 0).Select(x => x.Key).ToList();
+    }
+
+    /// <summary>
+    /// Open exchanges whose confirmed defense was paid here, and no lock-in or edit is running:
+    /// what a host leaving the table unlocks and refunds.
+    /// </summary>
+    public IReadOnlyList<Guid> OpenPaidExchanges()
+    {
+        lock (_lock)
+            return _exchanges.Where(x => !x.Value.Ended && !x.Value.Busy && x.Value.Active != null)
+                .Select(x => x.Key).ToList();
     }
 
     /// <summary>The confirmed defense's payment, or null.</summary>
