@@ -26,11 +26,34 @@ namespace GameMechanics.Test;
 public class NpcAgentActionTests : TestBase
 {
     private DeterministicDiceRoller _dice = new();
+    private GatedDiceRoller _gate = new(new DeterministicDiceRoller());
+
+    /// <summary>
+    /// The test's dice, which can hold the next 4dF+ roll until released: a resolution then waits
+    /// inside the manager's lock on the exchange, as a slow one would.
+    /// </summary>
+    private sealed class GatedDiceRoller(IDiceRoller inner) : IDiceRoller
+    {
+        public ManualResetEventSlim? HoldNextRoll;
+        public readonly ManualResetEventSlim Rolling = new();
+
+        public int Roll(int count, int size) => inner.Roll(count, size);
+        public int RollFudge() => inner.RollFudge();
+        public int Roll4dFPlus()
+        {
+            if (Interlocked.Exchange(ref HoldNextRoll, null) is { } hold)
+            {
+                Rolling.Set();
+                hold.Wait(TimeSpan.FromSeconds(10));
+            }
+            return inner.Roll4dFPlus();
+        }
+    }
 
     protected override void ConfigureAdditionalServices(IServiceCollection services)
     {
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddSingleton<IDiceRoller>(_gate = new GatedDiceRoller(_dice));
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
     }
@@ -250,6 +273,75 @@ public class NpcAgentActionTests : TestBase
     /// Nobody defends within the exchange timeout: the attack is called off (it can't resolve
     /// later on a refunded payment) and its cost given back.
     /// </summary>
+    /// <summary>
+    /// The exchange resolves just as the agent stops waiting (its cancel comes too late): the
+    /// attack stands, and the agent reports it and applies the attacker's side.
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_ResolvesAsTheAgentStopsWaiting_DoneWithTheResult()
+    {
+        var s = await SetupAsync();
+        s.Actions.ExchangeTimeout = TimeSpan.FromMilliseconds(300);
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, new AttackChoices { UsePhysicality = false });
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+
+        // The defender locks in; the resolution holds its roll (inside the exchange's lock) past the
+        // agent's timeout, so the agent's cancel waits for it and finds the exchange resolved
+        using var hold = new ManualResetEventSlim();
+        _gate.HoldNextRoll = hold;
+        var defend = Task.Run(() => s.Targeting.UpdateDefenderDataAsync(interaction.InteractionId,
+            new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 30 }, isConfirmed: true));
+        Assert.IsTrue(_gate.Rolling.Wait(TimeSpan.FromSeconds(5)), "The resolution started");
+        await Task.Delay(800);
+        hold.Set();
+        await defend;
+        var result = await attack;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "The attack stays paid");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+        var applied = await Services!.GetRequiredService<ExchangePayments>().ApplyAttackerAftermathAsync(
+            Services!.GetRequiredService<Csla.ApplicationContext>().User, interaction.InteractionId);
+        Assert.AreEqual(ResultStatus.AlreadyApplied, applied.Status, "The agent applied the attacker's side");
+    }
+
+    /// <summary>
+    /// The attacker never locks in within the exchange timeout: the NPC's defense stays locked in
+    /// (and paid), so the attack can still resolve; the agent says so.
+    /// </summary>
+    [TestMethod]
+    public async Task Defend_AttackerNeverLocksIn_DefenseStaysLockedIn()
+    {
+        var s = await SetupAsync();
+        s.Actions.ExchangeTimeout = TimeSpan.FromMilliseconds(300);
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand",
+            attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false }));
+
+        var defend = s.Actions.DefendAsync(s.TableId, interaction.InteractionId, new DefenseChoices { DefenseType = DefenseType.Dodge });
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await defend;
+
+        Assert.AreEqual("Withdrawn", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "defense stays locked in");
+        Assert.IsTrue(interaction.DefenderConfirmed, "Still locked in: the attack can resolve");
+        Assert.AreNotEqual(TargetingState.Cancelled, interaction.State);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "The dodge stays paid");
+
+        // The attacker locks in later: the exchange resolves on the paid dodge
+        _dice.Queue4dFPlusResults(-4, 4);
+        await s.Targeting.ConfirmAttackerAsync(interaction.InteractionId);
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(5, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
     [TestMethod]
     public async Task Attack_NobodyDefendsInTime_CalledOffAndRefunded()
     {

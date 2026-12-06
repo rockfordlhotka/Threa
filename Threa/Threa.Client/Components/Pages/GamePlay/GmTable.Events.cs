@@ -109,8 +109,7 @@ public partial class GmTable
                 // The NPC defending in the targeting modal (a payment or refund of its exchange)
                 await ReloadTargetedNpcAsync(e.CharacterId);
                 // A refund that was owed is stored now
-                if (GameMechanics.Combat.ExchangePayments.IsRefund(e) && errorMessage == GameMechanics.Combat.ExchangePayments.RefundOwedMessage)
-                    errorMessage = null;
+                ClearOwedRefundMessage(e);
                 StateHasChanged();
             }
             catch (Exception ex)

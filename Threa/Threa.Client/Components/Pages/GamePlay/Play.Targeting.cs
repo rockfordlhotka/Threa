@@ -261,16 +261,38 @@ public partial class Play
         targetingBusy = true;
         try
         {
+            var id = currentTargetingInteraction?.InteractionId;
             ExchangeStepResult? result = null;
             await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () => result = await step());
             if (result?.Message is { } message)
-                errorMessage = message;
+                ShowExchangeMessage(message, id);
         }
         finally
         {
             targetingBusy = false;
         }
         RefreshOpenInteraction();
+    }
+
+    // The exchange whose refund the shown "refund will be retried" message is about: the message
+    // goes once that exchange owes nothing (its refund's character update)
+    private Guid? owedRefundInteraction;
+
+    private void ShowExchangeMessage(string message, Guid? interactionId)
+    {
+        errorMessage = message;
+        owedRefundInteraction = message == ExchangePayments.RefundOwedMessage ? interactionId : null;
+    }
+
+    /// <summary>Takes the "refund will be retried" message down once its exchange owes nothing.</summary>
+    private void ClearOwedRefundMessage(GameMechanics.Messaging.CharacterUpdateMessage e)
+    {
+        if (ExchangePayments.IsRefund(e) && errorMessage == ExchangePayments.RefundOwedMessage
+            && e.InteractionId is { } id && id == owedRefundInteraction && Exchange.OwedCount(id) == 0)
+        {
+            errorMessage = null;
+            owedRefundInteraction = null;
+        }
     }
 
     private void RefreshOpenInteraction()
@@ -296,7 +318,7 @@ public partial class Play
             return;
         }
         if (result.Message != null)
-            errorMessage = result.Message;
+            ShowExchangeMessage(result.Message, id);
         showTargetingModal = false;
         currentTargetingInteraction = null;
     }
@@ -353,6 +375,8 @@ public partial class Play
         }
         await TargetingManager.AcceptDamageAsync(interaction.InteractionId);
 
+        if (hit?.Status == ResultStatus.Unavailable)
+            errorMessage = AcceptedHit.UnavailableMessage;
         if (hit?.Outcome is { } outcome)
         {
             // A miss can still have broken (or tested) concentration

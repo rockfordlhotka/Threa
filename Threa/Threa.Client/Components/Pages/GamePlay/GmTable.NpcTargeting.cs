@@ -216,7 +216,10 @@ public partial class GmTable
         {
             var result = await Exchange.UnlockAsync(id, ExchangeSide.Defender);
             if (result.Message != null)
+            {
                 errorMessage = result.Message;
+                owedRefundInteraction = result.Message == ExchangePayments.RefundOwedMessage ? id : null;
+            }
         }
         catch (Exception ex)
         {
@@ -225,6 +228,20 @@ public partial class GmTable
         }
         await ReloadTargetedNpcAsync(interaction.DefenderId);
         RefreshNpcInteraction(id);
+    }
+
+    // The exchange whose refund the shown "refund will be retried" message is about
+    private Guid? owedRefundInteraction;
+
+    /// <summary>Takes the "refund will be retried" message down once its exchange owes nothing.</summary>
+    private void ClearOwedRefundMessage(CharacterUpdateMessage e)
+    {
+        if (ExchangePayments.IsRefund(e) && errorMessage == ExchangePayments.RefundOwedMessage
+            && e.InteractionId is { } id && id == owedRefundInteraction && Exchange.OwedCount(id) == 0)
+        {
+            errorMessage = null;
+            owedRefundInteraction = null;
+        }
     }
 
     private void RefreshNpcInteraction(Guid id)
@@ -308,8 +325,15 @@ public partial class GmTable
         try
         {
             var accepted = await Exchange.ApplyHitAsync(id);
-            if (accepted is null)
-                return; // Already applied (a second click)
+            if (accepted.Status == ResultStatus.AlreadyApplied)
+                return; // A second click
+            if (accepted.Outcome is null)
+            {
+                // Not known any more (an app restart): nothing applied
+                errorMessage = $"The hit on {interaction.DefenderName} wasn't applied: {AcceptedHit.UnavailableMessage}";
+                StateHasChanged();
+                return;
+            }
             await ReloadTargetedNpcAsync(interaction.DefenderId);
             outcome = accepted.Outcome;
         }

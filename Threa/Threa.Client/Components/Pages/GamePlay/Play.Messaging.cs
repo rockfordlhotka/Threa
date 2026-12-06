@@ -186,8 +186,7 @@ public partial class Play
                     // After any save in flight, so its result can't replace the fresh copy
                     await ReloadCharacterAfterSavesAsync();
                     // A refund that was owed is stored now
-                    if (GameMechanics.Combat.ExchangePayments.IsRefund(e) && errorMessage == GameMechanics.Combat.ExchangePayments.RefundOwedMessage)
-                        errorMessage = null;
+                    ClearOwedRefundMessage(e);
                 }
 
                 // Always refresh table characters to catch NPC visibility changes

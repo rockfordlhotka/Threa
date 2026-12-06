@@ -331,6 +331,7 @@
         // Only refresh if the updated character is the one we're viewing, and not for this
         // modal's own saves (it already holds the saved copy)
         if (e.CharacterId != selectedCharacterId || e.SourceId == _sourceId) return;
+        _ = InvokeAsync(() => ClearOwedRefundMessage(e));
 
         InvokeAsync(async () =>
         {
@@ -603,16 +604,38 @@
         targetingBusy = true;
         try
         {
+            var id = currentTargetingInteraction?.InteractionId;
             ExchangeStepResult? result = null;
             await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () => result = await step());
             if (result?.Message is { } message)
-                saveError = message;
+                ShowExchangeMessage(message, id);
         }
         finally
         {
             targetingBusy = false;
         }
         RefreshOpenInteraction();
+    }
+
+    // The exchange whose refund the shown "refund will be retried" message is about: the message
+    // goes once that exchange owes nothing (its refund's character update)
+    private Guid? owedRefundInteraction;
+
+    private void ShowExchangeMessage(string message, Guid? interactionId)
+    {
+        saveError = message;
+        owedRefundInteraction = message == ExchangePayments.RefundOwedMessage ? interactionId : null;
+    }
+
+    /// <summary>Takes the "refund will be retried" message down once its exchange owes nothing.</summary>
+    private void ClearOwedRefundMessage(GameMechanics.Messaging.CharacterUpdateMessage e)
+    {
+        if (ExchangePayments.IsRefund(e) && saveError == ExchangePayments.RefundOwedMessage
+            && e.InteractionId is { } id && id == owedRefundInteraction && Exchange.OwedCount(id) == 0)
+        {
+            saveError = null;
+            owedRefundInteraction = null;
+        }
     }
 
     private void RefreshOpenInteraction()
@@ -637,7 +660,7 @@
             return;
         }
         if (result.Message != null)
-            saveError = result.Message;
+            ShowExchangeMessage(result.Message, id);
         showTargetingModal = false;
         currentTargetingInteraction = null;
     }
@@ -694,6 +717,8 @@
         }
         await TargetingManager.AcceptDamageAsync(interaction.InteractionId);
 
+        if (hit?.Status == ResultStatus.Unavailable)
+            saveError = AcceptedHit.UnavailableMessage;
         if (character != null && hit?.Outcome is { } outcome)
         {
             // A miss can still have broken (or tested) concentration

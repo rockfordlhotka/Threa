@@ -29,6 +29,9 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     /// <inheritdoc />
     public event EventHandler<TargetingChangedEventArgs>? InteractionChanged;
 
+    /// <summary>How long a resolved or cancelled exchange is kept (to read its result) before it is forgotten.</summary>
+    public TimeSpan FinishedRetention { get; set; } = TimeSpan.FromMinutes(5);
+
     public TargetingInteractionManager(
         ITimeEventPublisher publisher,
         IDiceRoller diceRoller,
@@ -460,7 +463,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         // Remove from interactions dictionary after a delay to allow result retrieval
         _ = Task.Run(async () =>
         {
-            await Task.Delay(TimeSpan.FromMinutes(5));
+            await Task.Delay(FinishedRetention);
             _interactions.TryRemove(interaction.InteractionId, out _);
             _interactionLocks.TryRemove(interaction.InteractionId, out _);
         });

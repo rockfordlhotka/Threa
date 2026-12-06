@@ -305,22 +305,27 @@ public class NpcAgentActions
         }
         catch (OperationCanceledException)
         {
-            // The agent called it off: cancel the exchange, which gives the cost back
-            await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack");
+            // The agent called it off: cancel the exchange, which gives the cost back. If it
+            // resolved first, the attack happened: its aftermath still applies
+            if (!(await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} called off the attack")).Done)
+                await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId);
             throw;
         }
 
         if (done?.State != TargetingState.Resolved || done.Resolution is null)
         {
             // Called off by the target or the GM (the exchange gives the cost back, and the parry
-            // mode it ended), or nobody answered in time: call it off
-            await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} stopped waiting for the attack");
-            return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"The attack on {plan.Target.CharacterName} was cancelled before it resolved; its cost was refunded.", proposal.Id);
+            // mode it ended), or nobody answered in time: call it off. If it resolved meanwhile,
+            // go on with the result
+            var cancel = await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} stopped waiting for the attack");
+            if (cancel.Done || _targeting.GetInteraction(interaction.InteractionId) is not { State: TargetingState.Resolved, Resolution: not null } resolved)
+                return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                    $"The attack on {plan.Target.CharacterName} was cancelled before it resolved; its cost was refunded.", proposal.Id);
+            done = resolved;
         }
 
         // The attacker's side of the result: ammo used, a poor Physicality check's AV penalty
-        var aftermath = (await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId))?.Outcome;
+        var aftermath = (await _exchange.ApplyAttackerAftermathAsync(interaction.InteractionId)).Outcome;
         if (aftermath?.ConcentrationNote is { } concentration)
             _activityLog.Publish(tableId, concentration, TableTimeService.GmSource, ActivityCategory.Combat);
         if (aftermath?.TreatmentNote is { } treatment)
@@ -472,19 +477,25 @@ public class NpcAgentActions
 
         // Committed: wait for the attacker even if the agent stops waiting, so the hit is applied
         var done = await WaitForExchangeAsync(interactionId, CancellationToken.None);
-        if (done?.State != TargetingState.Resolved || done.Resolution is null)
+        if (done?.State is TargetingState.Cancelled || done is null)
         {
-            // Called off (the exchange gives the cost back), or nobody answered in time: unlock,
-            // which gives it back too
-            await _exchange.UnlockAsync(interactionId, ExchangeSide.Defender);
+            // Called off: the exchange gives the cost back
             await _exchange.SettleAsync(interactionId);
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
+                $"{plan.Interaction.AttackerName} called off the attack; nothing happened, and the defense's cost was refunded.", proposal.Id);
+        }
+        if (done.State != TargetingState.Resolved || done.Resolution is null)
+        {
+            // Nobody answered in time: the defense stays locked in (paid), so the attack can still
+            // resolve; the GM applies its hit from the GM table then
+            return AgentActionResult.From(AgentActionOutcome.Withdrawn,
+                $"{plan.Interaction.AttackerName} hasn't locked in the attack yet; {npc.Name}'s defense stays locked in. " +
+                "If the attack resolves, the GM applies its result on the GM table.", proposal.Id);
         }
 
         // The NPC's side of the result, as the GM page applies it
         await _targeting.AcceptDamageAsync(interactionId);
-        var outcome = (await _exchange.ApplyHitAsync(interactionId))?.Outcome ?? new HitOutcome();
+        var outcome = (await _exchange.ApplyHitAsync(interactionId)).Outcome ?? new HitOutcome();
         if (outcome.ConcentrationNote != null)
             _activityLog.Publish(tableId, outcome.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
         if (outcome.Applied)

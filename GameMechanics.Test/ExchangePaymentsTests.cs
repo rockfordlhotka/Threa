@@ -30,6 +30,33 @@ public class ExchangePaymentsTests : TestBase
     private static readonly Guid TableId = Guid.NewGuid();
     private DeterministicDiceRoller _dice = new();
     private FlakyUnitOfWork? _unit;
+    private FlakyPublisher? _publisher;
+
+    /// <summary>The app's publisher, whose targeting updates or results can be made to fail.</summary>
+    private sealed class FlakyPublisher(ITimeEventPublisher inner) : ITimeEventPublisher
+    {
+        public volatile bool FailUpdates;
+        public volatile bool FailResults;
+
+        public Task PublishTargetingUpdateAsync(TargetingUpdateMessage message, CancellationToken cancellationToken = default) =>
+            FailUpdates ? throw new InvalidOperationException("The message bus is down.") : inner.PublishTargetingUpdateAsync(message, cancellationToken);
+        public Task PublishTargetingResultAsync(TargetingResultMessage message, CancellationToken cancellationToken = default) =>
+            FailResults ? throw new InvalidOperationException("The message bus is down.") : inner.PublishTargetingResultAsync(message, cancellationToken);
+
+        public Task PublishTimeEventAsync(TimeEventMessage message, CancellationToken cancellationToken = default) => inner.PublishTimeEventAsync(message, cancellationToken);
+        public Task PublishTimeSkipAsync(TimeSkipMessage message, CancellationToken cancellationToken = default) => inner.PublishTimeSkipAsync(message, cancellationToken);
+        public Task PublishCombatStateAsync(CombatStateMessage message, CancellationToken cancellationToken = default) => inner.PublishCombatStateAsync(message, cancellationToken);
+        public Task PublishCharacterUpdateAsync(CharacterUpdateMessage message, CancellationToken cancellationToken = default) => inner.PublishCharacterUpdateAsync(message, cancellationToken);
+        public Task PublishTableUpdateAsync(TableUpdateMessage message, CancellationToken cancellationToken = default) => inner.PublishTableUpdateAsync(message, cancellationToken);
+        public Task PublishJoinRequestAsync(JoinRequestMessage message, CancellationToken cancellationToken = default) => inner.PublishJoinRequestAsync(message, cancellationToken);
+        public Task PublishCharactersUpdatedAsync(CharactersUpdatedMessage message, CancellationToken cancellationToken = default) => inner.PublishCharactersUpdatedAsync(message, cancellationToken);
+        public Task PublishTargetingRequestAsync(TargetingRequestMessage message, CancellationToken cancellationToken = default) => inner.PublishTargetingRequestAsync(message, cancellationToken);
+        public Task PublishTargetingResponseAsync(TargetingResponseMessage message, CancellationToken cancellationToken = default) => inner.PublishTargetingResponseAsync(message, cancellationToken);
+        public Task PublishTargetingCancelledAsync(TargetingCancelledMessage message, CancellationToken cancellationToken = default) => inner.PublishTargetingCancelledAsync(message, cancellationToken);
+        public Task ConnectAsync(CancellationToken cancellationToken = default) => inner.ConnectAsync(cancellationToken);
+        public bool IsConnected => inner.IsConnected;
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
 
     /// <summary>
     /// The database's unit of work, which can be made to fail (a locked database) or to wait
@@ -62,6 +89,8 @@ public class ExchangePaymentsTests : TestBase
         services.AddSingleton<IDiceRoller>(_dice);
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
+        services.AddSingleton<ITimeEventPublisher>(sp =>
+            _publisher = new FlakyPublisher(ActivatorUtilities.CreateInstance<InMemoryTimeEventPublisher>(sp)));
         services.AddSingleton(sp => _unit = new FlakyUnitOfWork(sp.GetRequiredService<SqliteDatabase>()));
         services.AddSingleton<IUnitOfWork>(sp => sp.GetRequiredService<FlakyUnitOfWork>());
     }
@@ -71,6 +100,7 @@ public class ExchangePaymentsTests : TestBase
     private ITargetingInteractionManager Targeting => Services!.GetRequiredService<ITargetingInteractionManager>();
     private IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
     private FlakyUnitOfWork Unit => _unit ??= (FlakyUnitOfWork)Services!.GetRequiredService<IUnitOfWork>();
+    private FlakyPublisher Publisher => _publisher ??= (FlakyPublisher)Services!.GetRequiredService<ITimeEventPublisher>();
 
     private void Init(DeterministicDiceRoller? dice = null)
     {
@@ -502,8 +532,9 @@ public class ExchangePaymentsTests : TestBase
         var first = await Payments.ApplyHitAsync(Caller, id);
         var second = await Payments.ApplyHitAsync(Caller, id);
 
-        Assert.IsTrue(first!.Outcome.Applied);
-        Assert.IsNull(second, "Applied once");
+        Assert.AreEqual(ResultStatus.Applied, first.Status);
+        Assert.IsTrue(first.Outcome!.Applied);
+        Assert.AreEqual(ResultStatus.AlreadyApplied, second.Status, "Applied once");
         var stored = await Characters.FetchAsync(brigand);
         Assert.AreEqual(7, stored.Fatigue.PendingDamage);
         Assert.AreEqual(4, stored.Vitality.PendingDamage);
@@ -536,11 +567,90 @@ public class ExchangePaymentsTests : TestBase
         var first = await Payments.ApplyAttackerAftermathAsync(Caller, id);
         var second = await Payments.ApplyAttackerAftermathAsync(Caller, id);
 
-        Assert.IsNotNull(first!.Outcome.PhysicalityPenaltyDescription);
-        Assert.IsNull(second);
+        Assert.IsNotNull(first.Outcome!.PhysicalityPenaltyDescription);
+        Assert.AreEqual(ResultStatus.AlreadyApplied, second.Status);
         var stored = await Characters.FetchAsync(ligo);
         Assert.AreEqual(1, stored.Effects.Count(e => e.Name == "Overexertion"));
         Assert.AreEqual((5, 9), (stored.ActionPoints.Available, stored.Fatigue.Value), "The attack stays paid");
+    }
+
+    [TestMethod]
+    public async Task ApplyHitAsync_ManagerForgotTheResolvedExchange_StillAppliedOnce()
+    {
+        // Accept Damage clicked after the manager dropped the resolved exchange (5 minutes in the app)
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7));
+        Services!.GetRequiredService<TargetingInteractionManager>().FinishedRetention = TimeSpan.FromMilliseconds(20);
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+        for (int i = 0; i < 100 && Targeting.GetInteraction(id) != null; i++)
+            await Task.Delay(10);
+        Assert.IsNull(Targeting.GetInteraction(id), "The manager forgot it");
+
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+        var aftermath = await Payments.ApplyAttackerAftermathAsync(Caller, id);
+        var again = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.AreEqual(ResultStatus.Applied, hit.Status);
+        Assert.IsTrue(hit.Outcome!.Applied);
+        Assert.AreEqual(ResultStatus.Applied, aftermath.Status);
+        Assert.AreEqual(ResultStatus.AlreadyApplied, again.Status);
+        Assert.AreEqual(7, (await Characters.FetchAsync(brigand)).Fatigue.PendingDamage);
+    }
+
+    [TestMethod]
+    public async Task ApplyHitAsync_UnknownExchange_UnavailableNotAlreadyApplied()
+    {
+        Init();
+
+        var hit = await Payments.ApplyHitAsync(Caller, Guid.NewGuid());
+
+        Assert.AreEqual(ResultStatus.Unavailable, hit.Status);
+        Assert.IsNull(hit.Outcome);
+    }
+
+    [TestMethod]
+    public async Task LockInAttackAsync_PublishingTheConfirmationFails_LockedInSideKeepsItsPayment()
+    {
+        // The manager confirms the side, then publishing the update throws
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand);
+        Publisher.FailUpdates = true;
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Payments.LockInAttackAsync(Caller, id));
+        Publisher.FailUpdates = false;
+        await Payments.SettleAsync(id);
+
+        Assert.IsTrue(Targeting.GetInteraction(id)!.AttackerConfirmed, "Locked in anyway");
+        Assert.AreEqual((5, 9), await PoolsAsync(ligo), "...and paid: no free attack");
+        Assert.IsFalse((await Payments.LockInAttackAsync(Caller, id)).Paid, "Not charged again");
+
+        await Payments.CancelAsync(id, "Cancelled by attacker");
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Refunded once on the cancel");
+    }
+
+    [TestMethod]
+    public async Task LockInDefenseAsync_PublishingTheResultFails_PaymentsStaySpent()
+    {
+        // The defense's lock-in resolves the exchange, then publishing the result throws
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(0, 0).QueueDiceRolls(10, 7));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+        Publisher.FailResults = true;
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Payments.LockInDefenseAsync(Caller, id, Dodge()));
+        Publisher.FailResults = false;
+        await Payments.SettleAsync(id);
+
+        Assert.AreEqual(TargetingState.Resolved, Targeting.GetInteraction(id)!.State);
+        Assert.AreEqual((5, 9), await PoolsAsync(brigand), "The dodge was spent on the resolution");
+        Assert.AreEqual((5, 9), await PoolsAsync(ligo));
     }
 
     #endregion

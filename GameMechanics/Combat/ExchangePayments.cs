@@ -46,11 +46,26 @@ public sealed record LockInResult(LockInStatus Status, string? Message, bool Pai
 /// </summary>
 public sealed record ExchangeStepResult(bool Done, string? Message);
 
-/// <summary>A hit applied to the defender: what it did. (Reload the defender to show it.)</summary>
-public sealed record AcceptedHit(HitOutcome Outcome);
+/// <summary>Whether a resolved exchange's result was applied (<see cref="ExchangePayments.ApplyHitAsync"/>, <see cref="ExchangePayments.ApplyAttackerAftermathAsync"/>).</summary>
+public enum ResultStatus
+{
+    /// <summary>Applied now.</summary>
+    Applied,
+    /// <summary>It was applied before (a second click): nothing more happened.</summary>
+    AlreadyApplied,
+    /// <summary>The exchange isn't resolved, or is no longer known (an app restart): nothing was applied.</summary>
+    Unavailable
+}
 
-/// <summary>The attacker's side of a resolved exchange: what happened, and the rounds used. (Reload the attacker to show it.)</summary>
-public sealed record AttackerAftermath(AttackerOutcome Outcome, int AmmoConsumed);
+/// <summary>A hit applied to the defender: whether it was, and what it did (when it was). (Reload the defender to show it.)</summary>
+public sealed record AcceptedHit(ResultStatus Status, HitOutcome? Outcome)
+{
+    /// <summary>The message for <see cref="ResultStatus.Unavailable"/>.</summary>
+    public const string UnavailableMessage = "This exchange is no longer available, so its result wasn't applied.";
+}
+
+/// <summary>The attacker's side of a resolved exchange: whether it was applied, what happened, and the rounds used. (Reload the attacker to show it.)</summary>
+public sealed record AttackerAftermath(ResultStatus Status, AttackerOutcome? Outcome, int AmmoConsumed);
 
 /// <summary>
 /// The one owner of what the sides of targeted exchanges pay (design/TARGETED_EXCHANGE.md). A
@@ -80,6 +95,7 @@ public sealed class ExchangePayments : IDisposable
     {
         public required int CharacterId { get; init; }
         public required Guid TableId { get; init; }
+        public required Guid InteractionId { get; init; }
         public required IPrincipal Payer { get; init; }
         /// <summary>The attack as charged (cost fields and the parry mode it ended), for an attacker.</summary>
         public TargetingAttackerData? Attack { get; init; }
@@ -99,6 +115,13 @@ public sealed class ExchangePayments : IDisposable
         public bool Ended;
         public bool HitApplied;
         public bool AftermathApplied;
+        /// <summary>
+        /// The resolved exchange, kept until its hit and the attacker's aftermath are both applied
+        /// (or <see cref="ResultRetention"/> has passed): the manager forgets a resolved exchange
+        /// after a few minutes, and Accept Damage can come later.
+        /// </summary>
+        public TargetingInteraction? Resolved;
+        public DateTime EndedAt;
     }
 
     /// <summary>Marks this owner's character update messages.</summary>
@@ -141,6 +164,9 @@ public sealed class ExchangePayments : IDisposable
 
     /// <summary>How often refunds still owed are tried again, and finished exchanges forgotten.</summary>
     public TimeSpan RetryInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a resolved exchange's result can still be applied after it resolved.</summary>
+    public TimeSpan ResultRetention { get; set; } = TimeSpan.FromHours(12);
 
     #region Lock-in
 
@@ -188,6 +214,7 @@ public sealed class ExchangePayments : IDisposable
             {
                 CharacterId = interaction.AttackerId,
                 TableId = interaction.TableId,
+                InteractionId = interaction.InteractionId,
                 Payer = caller,
                 Attack = new TargetingAttackerData
                 {
@@ -251,6 +278,7 @@ public sealed class ExchangePayments : IDisposable
             {
                 CharacterId = interaction.DefenderId,
                 TableId = interaction.TableId,
+                InteractionId = interaction.InteractionId,
                 Payer = caller,
                 Defense = new TargetingDefenderData
                 {
@@ -291,7 +319,7 @@ public sealed class ExchangePayments : IDisposable
             }
         }
         if (payment != null)
-            await PublishAsync(payment.TableId, payment.CharacterId, side == ExchangeSide.Attacker ? "Paid for an attack" : "Paid for a defense");
+            await PublishAsync(payment.TableId, payment.CharacterId, interaction.InteractionId, side == ExchangeSide.Attacker ? "Paid for an attack" : "Paid for a defense");
 
         if (ended)
         {
@@ -306,8 +334,14 @@ public sealed class ExchangePayments : IDisposable
         }
         catch
         {
-            // Not confirmed: the payment goes back
-            MoveToOwed(books, side, payment);
+            // The manager confirms the side before it publishes and resolves, either of which can
+            // fail: a side confirmed (or an exchange resolved) anyway keeps its payment; one that
+            // isn't gets it back
+            var after = _targeting.GetInteraction(interaction.InteractionId);
+            bool stands = after is not null && (after.State == TargetingState.Resolved
+                || (after.State != TargetingState.Cancelled && IsConfirmed(after, side)));
+            if (!stands)
+                MoveToOwed(books, side, payment);
             await SettleLockedAsync(books);
             throw;
         }
@@ -459,29 +493,32 @@ public sealed class ExchangePayments : IDisposable
     /// Applies the resolved exchange's result to its defender as stored, as <paramref name="caller"/>
     /// (<see cref="CombatService.ApplyHitAsync"/>: damage into the pending pools, wounds,
     /// durability, on-hit effects; a miss can still have broken or tested concentration), and saves
-    /// when it changed anything. Once per exchange: null when it isn't resolved or was already applied.
+    /// when it changed anything. Once per exchange (<see cref="ResultStatus.AlreadyApplied"/> after
+    /// that); <see cref="ResultStatus.Unavailable"/> when it isn't resolved or is no longer known.
     /// </summary>
-    public async Task<AcceptedHit?> ApplyHitAsync(IPrincipal caller, Guid interactionId)
+    public async Task<AcceptedHit> ApplyHitAsync(IPrincipal caller, Guid interactionId)
     {
         var books = BooksFor(interactionId);
         await books.Gate.WaitAsync();
         try
         {
-            var interaction = _targeting.GetInteraction(interactionId);
-            if (books.HitApplied || interaction is not { State: TargetingState.Resolved, Resolution: not null })
-                return null;
-            var hit = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            if (books.HitApplied)
+                return new AcceptedHit(ResultStatus.AlreadyApplied, null);
+            if (ResolvedExchange(books, interactionId) is not { } interaction)
+                return new AcceptedHit(ResultStatus.Unavailable, null);
+            var outcome = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
             {
                 var defender = await portal.FetchAsync(interaction.DefenderId);
-                var outcome = await combat.ApplyHitAsync(defender, interaction);
-                if (outcome.Applied || outcome.ConcentrationNote != null)
+                var hit = await combat.ApplyHitAsync(defender, interaction);
+                if (hit.Applied || hit.ConcentrationNote != null)
                     _ = await defender.SaveAsync();
-                return new AcceptedHit(outcome);
+                return hit;
             }));
             books.HitApplied = true;
-            if (hit.Outcome.Applied || hit.Outcome.ConcentrationNote != null)
-                await PublishAsync(interaction.TableId, interaction.DefenderId, "Hit applied");
-            return hit;
+            ForgetResultWhenApplied(books);
+            if (outcome.Applied || outcome.ConcentrationNote != null)
+                await PublishAsync(interaction.TableId, interaction.DefenderId, interactionId, "Hit applied");
+            return new AcceptedHit(ResultStatus.Applied, outcome);
         }
         finally
         {
@@ -494,35 +531,55 @@ public sealed class ExchangePayments : IDisposable
     /// <paramref name="caller"/>: the rounds a ranged attack used (<see cref="CombatService.ConsumeAmmoAsync(TargetingInteraction)"/>)
     /// and <see cref="CombatService.ApplyAttackerAftermath"/> (concentration, treatment, the
     /// attacker's own on-hit effects, a poor Physicality check's penalty), saved when it changed.
-    /// Once per exchange: null when it isn't resolved or was already applied.
+    /// Once per exchange (<see cref="ResultStatus.AlreadyApplied"/> after that);
+    /// <see cref="ResultStatus.Unavailable"/> when it isn't resolved or is no longer known.
     /// </summary>
-    public async Task<AttackerAftermath?> ApplyAttackerAftermathAsync(IPrincipal caller, Guid interactionId)
+    public async Task<AttackerAftermath> ApplyAttackerAftermathAsync(IPrincipal caller, Guid interactionId)
     {
         var books = BooksFor(interactionId);
         await books.Gate.WaitAsync();
         try
         {
-            var interaction = _targeting.GetInteraction(interactionId);
-            if (books.AftermathApplied || interaction is not { State: TargetingState.Resolved, Resolution: not null })
-                return null;
-            var aftermath = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+            if (books.AftermathApplied)
+                return new AttackerAftermath(ResultStatus.AlreadyApplied, null, 0);
+            if (ResolvedExchange(books, interactionId) is not { } interaction)
+                return new AttackerAftermath(ResultStatus.Unavailable, null, 0);
+            var (outcome, ammo) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
             {
-                int ammo = await combat.ConsumeAmmoAsync(interaction);
+                int used = await combat.ConsumeAmmoAsync(interaction);
                 var attacker = await portal.FetchAsync(interaction.AttackerId);
-                var outcome = combat.ApplyAttackerAftermath(attacker, interaction);
-                if (outcome.Changed)
+                var aftermath = combat.ApplyAttackerAftermath(attacker, interaction);
+                if (aftermath.Changed)
                     _ = await attacker.SaveAsync();
-                return new AttackerAftermath(outcome, ammo);
+                return (aftermath, used);
             }));
             books.AftermathApplied = true;
-            if (aftermath.Outcome.Changed || aftermath.AmmoConsumed > 0)
-                await PublishAsync(interaction.TableId, interaction.AttackerId, "Attack resolved");
-            return aftermath;
+            ForgetResultWhenApplied(books);
+            if (outcome.Changed || ammo > 0)
+                await PublishAsync(interaction.TableId, interaction.AttackerId, interactionId, "Attack resolved");
+            return new AttackerAftermath(ResultStatus.Applied, outcome, ammo);
         }
         finally
         {
             books.Gate.Release();
         }
+    }
+
+    // The resolved exchange: as the books kept it, else as the manager still has it
+    private TargetingInteraction? ResolvedExchange(Books books, Guid interactionId)
+    {
+        TargetingInteraction? kept;
+        lock (_lock)
+            kept = books.Resolved;
+        var interaction = kept ?? _targeting.GetInteraction(interactionId);
+        return interaction is { State: TargetingState.Resolved, Resolution: not null } ? interaction : null;
+    }
+
+    private void ForgetResultWhenApplied(Books books)
+    {
+        lock (_lock)
+            if (books.HitApplied && books.AftermathApplied)
+                books.Resolved = null;
     }
 
     #endregion
@@ -548,7 +605,13 @@ public sealed class ExchangePayments : IDisposable
         lock (_lock)
         {
             if (!_books.TryGetValue(e.Interaction.InteractionId, out var books))
-                return;
+            {
+                // Nothing paid here; a resolution is still kept, to apply later
+                if (e.Change != TargetingChange.Resolved)
+                    return;
+                _books[e.Interaction.InteractionId] = books = new Books();
+                EnsureSweeping();
+            }
             switch (e.Change)
             {
                 case TargetingChange.AttackerUnconfirmed:
@@ -559,13 +622,17 @@ public sealed class ExchangePayments : IDisposable
                     break;
                 case TargetingChange.Cancelled:
                     books.Ended = true;
+                    books.EndedAt = DateTime.UtcNow;
                     Owe(books, ref books.Attack);
                     Owe(books, ref books.Defense);
                     break;
                 case TargetingChange.Resolved:
                     books.Ended = true;
+                    books.EndedAt = DateTime.UtcNow;
                     books.Attack = null;
                     books.Defense = null;
+                    if (!(books.HitApplied && books.AftermathApplied))
+                        books.Resolved = e.Interaction;
                     break;
             }
             owes = books.Owed.Count > 0;
@@ -606,7 +673,7 @@ public sealed class ExchangePayments : IDisposable
                 }));
                 lock (_lock)
                     books.Owed.Remove(payment);
-                await PublishAsync(payment.TableId, payment.CharacterId, RefundedDescription);
+                await PublishAsync(payment.TableId, payment.CharacterId, payment.InteractionId, RefundedDescription);
             }
             catch (Exception ex) when (IsNotFound(ex))
             {
@@ -691,7 +758,8 @@ public sealed class ExchangePayments : IDisposable
             lock (_lock)
             {
                 bool over = books.Owed.Count == 0 && (books.Ended || books.Attack is null && books.Defense is null)
-                    && _targeting.GetInteraction(id) is null;
+                    && _targeting.GetInteraction(id) is null
+                    && (books.Resolved is null || DateTime.UtcNow - books.EndedAt > ResultRetention);
                 // Not while a step is running on it
                 if (over && books.Gate.Wait(0))
                 {
@@ -747,7 +815,7 @@ public sealed class ExchangePayments : IDisposable
     });
 
     // Tells the pages showing the character to reload it (a failure only logs)
-    private async Task PublishAsync(Guid tableId, int characterId, string description)
+    private async Task PublishAsync(Guid tableId, int characterId, Guid interactionId, string description)
     {
         try
         {
@@ -758,6 +826,7 @@ public sealed class ExchangePayments : IDisposable
                 CharacterId = characterId,
                 UpdateType = CharacterUpdateType.General,
                 CampaignId = tableId.ToString(),
+                InteractionId = interactionId,
                 Description = description,
                 SourceId = SourceId
             });
@@ -808,14 +877,17 @@ public sealed class TargetedExchange
     public Task<ExchangeStepResult> CancelAsync(Guid interactionId, string? reason) =>
         _payments.CancelAsync(interactionId, reason);
 
+    /// <inheritdoc cref="ExchangePayments.OwedCount"/>
+    public int OwedCount(Guid interactionId) => _payments.OwedCount(interactionId);
+
     /// <inheritdoc cref="ExchangePayments.SettleAsync"/>
     public Task SettleAsync(Guid interactionId) => _payments.SettleAsync(interactionId);
 
     /// <inheritdoc cref="ExchangePayments.ApplyHitAsync"/>
-    public Task<AcceptedHit?> ApplyHitAsync(Guid interactionId) =>
+    public Task<AcceptedHit> ApplyHitAsync(Guid interactionId) =>
         _payments.ApplyHitAsync(_applicationContext.User, interactionId);
 
     /// <inheritdoc cref="ExchangePayments.ApplyAttackerAftermathAsync"/>
-    public Task<AttackerAftermath?> ApplyAttackerAftermathAsync(Guid interactionId) =>
+    public Task<AttackerAftermath> ApplyAttackerAftermathAsync(Guid interactionId) =>
         _payments.ApplyAttackerAftermathAsync(_applicationContext.User, interactionId);
 }

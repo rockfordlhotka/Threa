@@ -54,7 +54,9 @@ cancelling an attack on an NPC) can still change the NPC.
    built with (`AttackOptions`/`DefenseOptions`).
 5. Only then is the side confirmed with the manager, with the data that was paid for. If the exchange
    was called off while the payment was being saved, the payment is owed instead and given back
-   (**Ended**). If confirming fails, the payment is owed and given back.
+   (**Ended**). If confirming throws, the exchange is read again: a side the manager confirmed
+   anyway (it confirms before it publishes the update and resolves, either of which can fail), or an
+   exchange that resolved, keeps the payment; otherwise it is owed and given back.
 
 A failure to load or save (the database) throws: nothing was charged, the side stays open.
 
@@ -88,7 +90,12 @@ When the exchange resolves, both sides' active payments are **spent**: a later c
 does nothing (the manager keeps a resolved exchange resolved), and nothing is refunded. A payment that
 was already owed (a side unlocked before) is still refunded.
 
-Applying the result also goes through the owner, once per exchange, on the stored characters:
+Applying the result also goes through the owner, once per exchange, on the stored characters. The
+owner keeps the resolved exchange (the manager forgets it a few minutes after it resolves) until its
+hit and the attacker's aftermath are both applied, or for `ResultRetention` (12 hours), so Accept
+Damage still works later. Each returns `Applied`, `AlreadyApplied` (a second click: nothing more
+happens) or `Unavailable` (not resolved, or no longer known after an app restart: pages say the
+result wasn't applied):
 
 - `ApplyHitAsync`: the defender accepts the result (`CombatService.ApplyHitAsync`: damage into the
   pending pools, wounds, durability, on-hit effects, concentration). The defender's page (Play, the
@@ -100,7 +107,7 @@ Applying the result also goes through the owner, once per exchange, on the store
 ## Messages
 
 Each payment, refund and applied result publishes a `CharacterUpdateMessage` for the character
-(source `exchange-payments`). The Play page, the GM table and the GM's character modal already reload
+(source `exchange-payments`, with the exchange's `InteractionId`). The Play page, the GM table and the GM's character modal already reload
 the character on it. A page that asked for the step also reloads right away (the Play page and the
 character modal through their owner's `ChangeAndReloadAsync`, so no save of an older copy can land
 after it). The targeting messages (`TargetingUpdate`, `TargetingResult`, `TargetingCancelled`) are
@@ -116,7 +123,9 @@ unchanged.
 | NPC agent | `LockInAttackAsync` / `LockInDefenseAsync` | `UnlockAsync` (defense: the attacker never came) | `CancelAsync` (the agent stopped waiting) | `ApplyHitAsync`, `ApplyAttackerAftermathAsync` |
 
 A page disables its lock-in button while its own step runs and ignores a second click meanwhile; the
-owner turns a second lock-in of a locked-in side into a no-op anyway. Pages keep no books.
+owner turns a second lock-in of a locked-in side into a no-op anyway. Pages keep no books. A page
+showing "a refund couldn't be saved yet" takes it down when that exchange's refund is stored (a
+refund's update message for that exchange, and nothing owed on it any more).
 
 When the GM table goes away, the NPC defenses it locked in that are still open are unlocked (and so
 refunded), as before. A Play page that goes away with its own attack open calls it off. A Play page
@@ -127,7 +136,9 @@ refund is made without the page.
 
 - An exchange has no timeout of its own: one left open by both sides stays open, with its payments
   active, until someone cancels it. An NPC agent that stops waiting for its own attack (after
-  `ExchangeTimeout`) calls it off; one whose defense was never answered unlocks it.
+  `ExchangeTimeout`) calls it off; if the exchange resolved just before, the cancel does nothing and
+  the agent goes on with the result. An NPC defense whose attacker never locks in stays locked in
+  (and paid): the attack can still resolve, and the GM applies its hit from the GM table.
 - The GM confirming a player's attack on the GM table (`ToggleNpcAttackerConfirm`) confirms it without
   charging the player, as before.
 
