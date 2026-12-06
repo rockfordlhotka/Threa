@@ -1,0 +1,200 @@
+@* The Play page's character header: identity, FAT/VIT pools, AP pips, wounds, table (or solo) time, active effects *@
+
+<!-- Character Status Header (themed) -->
+<div class="character-header p-3 rounded mb-3">
+    <div class="d-flex flex-column gap-3">
+        <!-- Top row: Character identity + Resource pools + Table info -->
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <!-- Character Identity -->
+            <div class="d-flex align-items-center gap-3">
+                @if (!string.IsNullOrEmpty(Character.ImageUrl))
+                {
+                    <img src="@Character.ImageUrl" alt="@Character.Name"
+                         class="rounded" style="width: 48px; height: 48px; object-fit: cover; cursor: pointer;"
+                         @onclick="OnImageClick"
+                         title="Click to change image" />
+                }
+                else
+                {
+                    <div class="rounded d-flex align-items-center justify-content-center"
+                         style="width: 48px; height: 48px; background: var(--color-bg-tertiary); font-size: 1.5rem; cursor: pointer;"
+                         @onclick="OnImageClick"
+                         title="Click to add image">
+                        @(Character.Name.FirstOrDefault())
+                    </div>
+                }
+                <div>
+                    <h4 class="mb-0" style="font-family: var(--font-display);">@Character.Name</h4>
+                    <small style="color: var(--color-text-muted);">@Character.Species</small>
+                </div>
+            </div>
+
+            <!-- Resource Pools -->
+            <div class="d-flex gap-3 flex-wrap justify-content-center">
+                <!-- FAT Pool -->
+                <div class="resource-pool text-center p-2 rounded" style="min-width: 100px; background: var(--color-bg-tertiary);">
+                    <small class="d-block" style="font-family: var(--font-display); letter-spacing: 0.1em;">FAT</small>
+                    <div class="fw-bold fs-5" style="color: var(--color-fatigue);">
+                        @Character.Fatigue.Value<span style="color: var(--color-text-muted);">/@Character.Fatigue.BaseValue</span>
+                    </div>
+                    <PendingPoolBar CurrentValue="@Character.Fatigue.Value"
+                                    MaxValue="@Character.Fatigue.BaseValue"
+                                    PendingDamage="@Character.Fatigue.PendingDamage"
+                                    PendingHealing="@Character.Fatigue.PendingHealing"
+                                    Height="8px" />
+                    @if (Character.Fatigue.PendingDamage > 0 || Character.Fatigue.PendingHealing > 0)
+                    {
+                        <small class="d-block mt-1" style="font-size: 0.7rem;">
+                            @if (Character.Fatigue.PendingDamage > 0)
+                            {
+                                <span style="color: var(--color-accent-red);">-@Character.Fatigue.PendingDamage</span>
+                            }
+                            @if (Character.Fatigue.PendingHealing > 0)
+                            {
+                                <span style="color: var(--color-accent-green);" class="@(Character.Fatigue.PendingDamage > 0 ? "ms-1" : "")">+@Character.Fatigue.PendingHealing</span>
+                            }
+                        </small>
+                    }
+                </div>
+
+                <!-- VIT Pool -->
+                <div class="resource-pool text-center p-2 rounded" style="min-width: 100px; background: var(--color-bg-tertiary);">
+                    <small class="d-block" style="font-family: var(--font-display); letter-spacing: 0.1em;">VIT</small>
+                    <div class="fw-bold fs-5" style="color: var(--color-vitality);">
+                        @Character.Vitality.Value<span style="color: var(--color-text-muted);">/@Character.Vitality.BaseValue</span>
+                    </div>
+                    <PendingPoolBar CurrentValue="@Character.Vitality.Value"
+                                    MaxValue="@Character.Vitality.BaseValue"
+                                    PendingDamage="@Character.Vitality.PendingDamage"
+                                    PendingHealing="@Character.Vitality.PendingHealing"
+                                    Height="8px" />
+                    @if (Character.Vitality.PendingDamage > 0 || Character.Vitality.PendingHealing > 0)
+                    {
+                        <small class="d-block mt-1" style="font-size: 0.7rem;">
+                            @if (Character.Vitality.PendingDamage > 0)
+                            {
+                                <span style="color: var(--color-accent-red);">-@Character.Vitality.PendingDamage</span>
+                            }
+                            @if (Character.Vitality.PendingHealing > 0)
+                            {
+                                <span style="color: var(--color-accent-green);" class="@(Character.Vitality.PendingDamage > 0 ? "ms-1" : "")">+@Character.Vitality.PendingHealing</span>
+                            }
+                        </small>
+                    }
+                </div>
+
+                <!-- AP Pips -->
+                <div class="resource-pool text-center p-2 rounded" style="min-width: 90px; background: var(--color-bg-tertiary);">
+                    <small class="d-block" style="font-family: var(--font-display); letter-spacing: 0.1em;">AP</small>
+                    <div class="d-flex justify-content-center gap-1 my-1">
+                        @* AP can be above Max (Max limits recovery only): one pip per point, whichever is larger *@
+                        @for (int i = 0; i < Math.Max(Character.ActionPoints.Max, Character.ActionPoints.Available); i++)
+                        {
+                            var isAvailable = i < Character.ActionPoints.Available;
+                            <div class="ap-pip @(isAvailable ? "available" : "spent")">
+                                @if (isAvailable)
+                                {
+                                    <i class="bi bi-lightning-fill" style="font-size: 0.6rem;"></i>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <small style="color: var(--color-text-muted);">@Character.ActionPoints.Available / @Character.ActionPoints.Max</small>
+                </div>
+
+                <!-- Wounds Summary -->
+                @{
+                    var woundCount = PlayView.WoundCount(Character);
+                }
+                <div class="resource-pool text-center p-2 rounded" style="min-width: 80px; background: var(--color-bg-tertiary);">
+                    <small class="d-block" style="font-family: var(--font-display); letter-spacing: 0.1em;">WOUNDS</small>
+                    <div class="fw-bold fs-5" style="color: @(woundCount > 0 ? "var(--color-accent-red)" : "var(--color-text-muted)");">
+                        <i class="bi bi-bandaid"></i> @woundCount
+                    </div>
+                    @if (woundCount > 0)
+                    {
+                        <small style="color: var(--color-accent-red);">@(woundCount * -2) AS</small>
+                    }
+                </div>
+            </div>
+
+            <!-- Table Info -->
+            @if (Table != null)
+            {
+                <div class="text-end p-2 rounded" style="background: var(--color-bg-tertiary);">
+                    <div style="font-family: var(--font-display); font-size: 0.85rem;">@Table.Name</div>
+                    <small style="color: var(--color-text-muted);">
+                        <GameTimeDisplay EpochSeconds="Table.CurrentTimeSeconds"
+                                         Theme="@Table.Theme"
+                                         DefaultCalendarId="@Table.DefaultCalendarId" />
+                    </small>
+                    <div class="mt-1">
+                        @if (Table.IsInCombat)
+                        {
+                            <span class="badge bg-danger">In Rounds</span>
+                            <span class="badge bg-info ms-1">Round @Table.CurrentRound</span>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <!-- Local Time Management (no table) -->
+                <div class="text-end p-2 rounded" style="background: var(--color-bg-tertiary);">
+                    <div style="font-family: var(--font-display); font-size: 0.85rem;">Solo Play</div>
+                    <small style="color: var(--color-text-muted);">
+                        <GameTimeDisplay EpochSeconds="LocalTimeSeconds"
+                                         Theme="@(Character.Setting ?? "fantasy")" />
+                    </small>
+                    <div class="mt-1">
+                        @if (LocalIsInCombat)
+                        {
+                            <span class="badge bg-danger">In Rounds</span>
+                            <span class="badge bg-info ms-1">Round @LocalCurrentRound</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- Active Effects Row -->
+        @if (Character.Effects.Any())
+        {
+            <div class="d-flex flex-wrap gap-2 align-items-center pt-2" style="border-top: 1px solid var(--color-card-border);">
+                <small class="me-2" style="font-family: var(--font-display); letter-spacing: 0.05em;">EFFECTS:</small>
+                @foreach (var effect in Character.Effects)
+                {
+                    <EffectIcon EffectType="@effect.EffectType.ToString()"
+                                EffectName="@effect.Name"
+                                Tooltip="@PlayView.EffectTooltip(effect, Character)"
+                                Stacks="@effect.CurrentStacks"
+                                Color="@PlayView.EffectColor(effect)" />
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The page's character (the owner's current instance).</summary>
+    [Parameter, EditorRequired]
+    public GameMechanics.CharacterEdit Character { get; set; } = default!;
+
+    /// <summary>The table, or null in solo play.</summary>
+    [Parameter]
+    public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
+    /// <summary>Solo play's clock and rounds (shown when there is no table).</summary>
+    [Parameter]
+    public long LocalTimeSeconds { get; set; }
+
+    [Parameter]
+    public int LocalCurrentRound { get; set; }
+
+    [Parameter]
+    public bool LocalIsInCombat { get; set; }
+
+    /// <summary>The portrait was clicked (change the image).</summary>
+    [Parameter]
+    public EventCallback OnImageClick { get; set; }
+}

@@ -1,0 +1,31 @@
+@* The Play page's error line; a character not attached to the table gets links to find a table or another character *@
+
+@if (Message != null)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+        <strong>Error:</strong> @Message
+        @if (Message.Contains("not attached to this table"))
+        {
+            <div class="mt-2">
+                <a href="/player/browse-campaigns" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-search me-1"></i>Browse Campaigns
+                </a>
+                <a href="/play" class="btn btn-sm btn-outline-secondary ms-2">
+                    <i class="bi bi-arrow-left me-1"></i>Select Character
+                </a>
+            </div>
+        }
+        <button type="button" class="btn-close" @onclick="OnDismiss" aria-label="Close"></button>
+    </div>
+}
+
+@code {
+    /// <summary>The error to show, or null for none.</summary>
+    [Parameter]
+    public string? Message { get; set; }
+
+    /// <summary>The close button was clicked.</summary>
+    [Parameter]
+    public EventCallback OnDismiss { get; set; }
+}
