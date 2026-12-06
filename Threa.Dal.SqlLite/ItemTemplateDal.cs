@@ -134,36 +134,18 @@ public class ItemTemplateDal : IItemTemplateDal
 
             if (template.Id <= 0)
             {
-                // New template - insert
-                sql = "INSERT INTO ItemTemplates (Json) VALUES (@Json)";
+                // New template: the row's id is the template's id. The JSON keeps the id it
+                // had (0); every read sets Id from the row.
+                sql = "INSERT INTO ItemTemplates (Json) VALUES (@Json) RETURNING Id";
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(template));
-                await command.ExecuteNonQueryAsync();
-
-                using var idCommand = connection.CreateCommand();
-                idCommand.CommandText = "SELECT last_insert_rowid()";
-                long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
-                if (lastInsertId.HasValue)
-                {
-                    template.Id = (int)lastInsertId.Value;
-                }
+                template.Id = Convert.ToInt32(await command.ExecuteScalarAsync());
             }
             else
             {
-                // Check if exists
-                using var checkCommand = connection.CreateCommand();
-                checkCommand.CommandText = "SELECT COUNT(*) FROM ItemTemplates WHERE Id = @Id";
-                checkCommand.Parameters.AddWithValue("@Id", template.Id);
-                var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;
-
-                if (exists)
-                {
-                    sql = "UPDATE ItemTemplates SET Json = @Json WHERE Id = @Id";
-                }
-                else
-                {
-                    sql = "INSERT INTO ItemTemplates (Id, Json) VALUES (@Id, @Json)";
-                }
+                // A template with an id is stored under it (an insert when no row has it yet)
+                sql = "INSERT INTO ItemTemplates (Id, Json) VALUES (@Id, @Json) " +
+                      "ON CONFLICT(Id) DO UPDATE SET Json = excluded.Json";
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@Id", template.Id);
                 command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(template));

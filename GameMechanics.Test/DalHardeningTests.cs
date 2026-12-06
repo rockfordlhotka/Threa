@@ -495,4 +495,64 @@ public class DalHardeningTests : TestBase
         Assert.IsNotNull(await playerDal.GetPlayerAsync(42));
         Assert.IsNotNull(await playerDal.GetPlayerAsync(43));
     }
+
+    // ---- New rows' ids ----
+
+    [TestMethod]
+    public async Task SaveTemplateAsync_NewTemplate_GetsTheRowIdAndReadsBackUnderIt()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IItemTemplateDal>();
+
+        var first = await dal.SaveTemplateAsync(new ItemTemplate { Name = "Rope", IsActive = true });
+        var second = await dal.SaveTemplateAsync(new ItemTemplate { Name = "Lantern", IsActive = true });
+
+        Assert.IsGreaterThan(0, first.Id);
+        Assert.AreNotEqual(first.Id, second.Id);
+        Assert.AreEqual("Lantern", (await dal.GetTemplateAsync(second.Id)).Name);
+    }
+
+    [TestMethod]
+    public async Task SaveTemplateAsync_WithAnIdNotStored_InsertsThenUpdatesUnderThatId()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IItemTemplateDal>();
+
+        await dal.SaveTemplateAsync(new ItemTemplate { Id = 500, Name = "Rope", IsActive = true });
+        await dal.SaveTemplateAsync(new ItemTemplate { Id = 500, Name = "Silk rope", IsActive = true });
+
+        Assert.AreEqual("Silk rope", (await dal.GetTemplateAsync(500)).Name);
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 500"));
+    }
+
+    [TestMethod]
+    public async Task SaveDefinitionAsync_NewDefinition_ReadsBackWithTheRowId()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IEffectDefinitionDal>();
+
+        var saved = await dal.SaveDefinitionAsync(new EffectDefinition { Name = "Blessed", IsActive = true });
+
+        Assert.IsGreaterThan(0, saved.Id);
+        Assert.AreEqual(saved.Id, (await dal.GetDefinitionAsync(saved.Id)).Id);
+        Assert.AreEqual(saved.Id, (await dal.GetDefinitionByNameAsync("Blessed"))?.Id);
+        Assert.AreEqual(saved.Id, (await dal.GetAllDefinitionsAsync()).Single(d => d.Name == "Blessed").Id);
+    }
+
+    [TestMethod]
+    public async Task SaveManaPoolAsync_SavedTwice_KeepsOneRowAndReadsBackWithItsId()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IManaDal>();
+
+        var saved = await dal.SaveManaPoolAsync(new CharacterMana { CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 3 });
+        var again = await dal.SaveManaPoolAsync(new CharacterMana { CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 5 });
+
+        Assert.IsGreaterThan(0, saved.Id);
+        Assert.AreEqual(saved.Id, again.Id);
+        var read = await dal.GetManaPoolAsync(7, MagicSchool.Fire);
+        Assert.AreEqual(saved.Id, read?.Id);
+        Assert.AreEqual(5, read?.CurrentMana);
+        Assert.AreEqual(saved.Id, (await dal.GetAllManaPoolsAsync(7)).Single().Id);
+    }
 }
