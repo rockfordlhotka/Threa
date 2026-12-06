@@ -206,7 +206,8 @@ else
     <div class="modal d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
         <div class="modal-dialog modal-xl modal-dialog-centered">
             <div class="modal-content">
-                <TargetingModal Interaction="@currentNpcTargetingInteraction"
+                <TargetingModal @key="npcTargetingModalVersion"
+                                Interaction="@currentNpcTargetingInteraction"
                                 IsAttacker="false"
                                 maxAPBoost="@GetNpcMaxAPBoost()"
                                 maxFATBoost="@GetNpcMaxFATBoost()"

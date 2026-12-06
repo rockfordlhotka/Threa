@@ -22,15 +22,21 @@ public partial class GmTable
     // Selection state for batch operations
     private HashSet<int> selectedCharacterIds = new();
 
+    // Changed on each open and close of the picker: a load that finishes after it was closed or
+    // reopened is ignored
+    private int templateLoad;
+
     private async Task ShowTemplateSelector()
     {
         // Loaded on each open: the table's theme may have changed, and templates may have been
         // created since (null shows the picker's spinner)
+        var load = ++templateLoad;
         availableTemplates = null;
         showTemplateSelector = true;
         try
         {
             var list = await templateListPortal.FetchAsync();
+            if (load != templateLoad) return;
             // Filter templates by the table's theme so fantasy tables only show fantasy templates
             var theme = table?.Theme ?? "fantasy";
             availableTemplates = list.Where(t => t.Setting == theme).ToList();
@@ -38,6 +44,7 @@ public partial class GmTable
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Loading NPC templates failed at table {TableId}", TableId);
+            if (load != templateLoad) return;
             errorMessage = $"Failed to load templates: {UserErrors.Describe(ex)}";
             showTemplateSelector = false;
         }
@@ -45,6 +52,7 @@ public partial class GmTable
 
     private void CloseTemplateSelector()
     {
+        templateLoad++;
         showTemplateSelector = false;
     }
 
