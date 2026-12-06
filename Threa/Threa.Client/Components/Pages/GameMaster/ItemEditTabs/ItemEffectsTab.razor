@@ -1,0 +1,20 @@
+@* The item editor's Effects tab: the item's effects (ItemEffectsEditor) *@
+@using GameMechanics.Items
+
+<div class="info-box mt-3">
+    <strong>Item Effects</strong>
+    <span class="badge bg-secondary ms-2">@(Item.Effects?.Count ?? 0)</span>
+</div>
+<div class="mt-3">
+    <Threa.Client.Components.GameMaster.ItemEffectsEditor Item="@Item" Changed="@Changed" />
+</div>
+
+@code {
+    /// <summary>The item being edited.</summary>
+    [Parameter, EditorRequired]
+    public ItemTemplateEdit Item { get; set; } = default!;
+
+    /// <summary>After the effects changed (the page re-renders).</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+}

@@ -1,0 +1,97 @@
+@* The item editor's Implant tab: whether the implant is a weapon, and its weapon settings if so *@
+@using GameMechanics.Items
+@using GameMechanics.Combat
+@using GameMechanics.Reference
+@using Threa.Dal.Dto
+
+<div class="info-box mt-3">
+    <strong>Implant Properties</strong>
+</div>
+<table class="table table-sm">
+<tbody>
+    <tr>
+        <td>Implant is a Weapon</td>
+        <td>
+            <input type="checkbox" class="form-check-input"
+                   checked="@(Item.WeaponType != WeaponType.None)"
+                   @onchange="OnImplantWeaponToggle" />
+            <small class="text-muted ms-2">Enable if this implant can be used as a weapon (e.g., retractable blade, built-in gun)</small>
+        </td>
+    </tr>
+    @if (Item.WeaponType != WeaponType.None)
+    {
+        <tr>
+            <td>Weapon Type</td>
+            <td>
+                <select @bind="Item.WeaponType" class="form-control">
+                    @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
+                    {
+                        @if (wtype != WeaponType.None)
+                        {
+                            <option value="@wtype">@wtype</option>
+                        }
+                    }
+                </select>
+            </td>
+        </tr>
+        <tr>
+            <td>Related Skill</td>
+            <td>
+                <select @bind="Item.RelatedSkill" class="form-control">
+                    <option value="">-- None --</option>
+                    @if (AvailableSkills != null)
+                    {
+                        @foreach (var skill in AvailableSkills)
+                        {
+                            <option value="@skill.Id">@skill.Name</option>
+                        }
+                    }
+                </select>
+            </td>
+        </tr>
+        <tr>
+            <td>Damage Class (1-4)</td>
+            <td>
+                <select @bind="Item.DamageClass" class="form-control">
+                    <option value="1">1 - Normal weapons, human-scale combat</option>
+                    <option value="2">2 - Vehicles, giant creatures (10x Class 1)</option>
+                    <option value="3">3 - Armored vehicles, structures, dragons (10x Class 2)</option>
+                    <option value="4">4 - Armored structures, high-end magic (10x Class 3)</option>
+                </select>
+            </td>
+        </tr>
+        <tr>
+            <td>Damage Type</td>
+            <td>
+                <select @bind="Item.DamageType" class="form-control">
+                    <option value="">-- None --</option>
+                    @foreach (DamageType type in Enum.GetValues(typeof(DamageType)))
+                    {
+                        <option value="@type.ToString()">@type.ToString()</option>
+                    }
+                </select>
+            </td>
+        </tr>
+        <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.SVModifier)" />
+        <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.AVModifier)" />
+    }
+</tbody>
+</table>
+
+@code {
+    /// <summary>The page's view model (the rows read their property info from it).</summary>
+    [Parameter, EditorRequired]
+    public ViewModel<ItemTemplateEdit> Vm { get; set; } = default!;
+
+    [Parameter]
+    public SkillNameList? AvailableSkills { get; set; }
+
+    private ItemTemplateEdit Item => Vm.Model!;
+
+    private void OnImplantWeaponToggle(ChangeEventArgs e)
+    {
+        var isWeapon = (bool)e.Value!;
+        Item.WeaponType = isWeapon ? WeaponType.Dagger : WeaponType.None;
+        StateHasChanged();
+    }
+}

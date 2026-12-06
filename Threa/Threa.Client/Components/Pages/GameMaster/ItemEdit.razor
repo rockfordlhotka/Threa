@@ -4,11 +4,15 @@
 
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
 
+@* The GM's item template editor. The page holds the item (vm) and its JSON settings objects and writes
+   them back (the Update* methods); each tab is a part in ItemEditTabs/ that edits them in place and calls
+   back after a change *@
 @using GameMechanics.Items
 @using GameMechanics.Combat
 @using GameMechanics.Reference
 @using Threa.Dal.Dto
 @using Microsoft.AspNetCore.Authorization
+@using Threa.Client.Components.Pages.GameMaster.ItemEditTabs
 
 @inject IDataPortal<ItemTemplateEdit> itemPortal
 @inject IDataPortal<SkillNameList> skillListPortal
@@ -48,909 +52,60 @@ else
         <div class="card-body">
             <RadzenTabs @bind-SelectedIndex="@selectedTabIndex" @key="@($"tabs-{vm.Model.ItemType}")">
                 <Tabs>
-                    <!-- ========================== -->
-                    <!-- BASIC TAB (Always visible) -->
-                    <!-- ========================== -->
                     <RadzenTabsItem Text="Basic">
-                        <div class="info-box mt-3">
-                            <strong>Basic Properties</strong>
-                        </div>
-                        <table class="table table-sm">
-                        <tbody>
-                            <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Name)" />
-                            <TextAreaRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Description)" />
-                            <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.ShortDescription)" />
+                        <ItemBasicTab Vm="vm" TagList="tagList" @bind-NewTagInput="newTagInput"
+                                      OnAddTag="AddTag" OnRemoveTag="RemoveTag" OnItemTypeChanged="OnItemTypeChanged" />
+                    </RadzenTabsItem>
 
-                            <tr>
-                                <td>Item Type</td>
-                                <td>
-                                    <select @bind="vm.Model.ItemType" @bind:after="OnItemTypeChanged" class="form-control">
-                                        @foreach (ItemType type in Enum.GetValues(typeof(ItemType)))
-                                        {
-                                            <option value="@type">@type</option>
-                                        }
-                                    </select>
-                                </td>
-                            </tr>
-
-                            <TextInputRow Property="vm.GetPropertyInfo<decimal>(() => vm.Model.Weight)" />
-                            <TextInputRow Property="vm.GetPropertyInfo<decimal>(() => vm.Model.Volume)" />
-                            <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.Value)" />
-
-                            <!-- IsStackable checkbox - disabled for AmmoContainer items -->
-                            <tr>
-                                <td>@(vm.GetPropertyInfo(() => vm.Model.IsStackable).FriendlyName)</td>
-                                <td>
-                                    <RadzenCheckBox @bind-Value="vm.Model.IsStackable" TValue="bool"
-                                                    Disabled="@(vm.Model.ItemType == ItemType.AmmoContainer)" />
-                                    <span class="text-danger">@(vm.GetPropertyInfo(() => vm.Model.IsStackable).ErrorText)</span>
-                                    <span class="text-warning">@(vm.GetPropertyInfo(() => vm.Model.IsStackable).WarningText)</span>
-                                    <span class="text-info">@(vm.GetPropertyInfo(() => vm.Model.IsStackable).InformationText)</span>
-                                </td>
-                            </tr>
-                            @if (vm.Model.IsStackable)
-                            {
-                                <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.MaxStackSize)" />
-                            }
-
-                            <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.HasDurability)" />
-                            @if (vm.Model.HasDurability)
-                            {
-                                <NumericSelectorRow Property="vm.GetPropertyInfo<int?>(() => vm.Model.MaxDurability)" />
-                            }
-
-                            <tr>
-                                <td>Rarity</td>
-                                <td>
-                                    <select @bind="vm.Model.Rarity" class="form-control">
-                                        @foreach (ItemRarity rarity in Enum.GetValues(typeof(ItemRarity)))
-                                        {
-                                            <option value="@rarity">@rarity</option>
-                                        }
-                                    </select>
-                                </td>
-                            </tr>
-
-                            <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.IsActive)" />
-
-                            @if (vm.Model.ItemType == ItemType.Weapon)
-                            {
-                                <tr>
-                                    <td>Virtual Weapon</td>
-                                    <td>
-                                        <RadzenCheckBox @bind-Value="vm.Model.IsVirtual" />
-                                        <small class="text-muted ms-2">
-                                            Virtual weapons (e.g., Punch, Kick) are innate abilities that appear as combat options
-                                            but are not shown in inventory or equipment UI.
-                                        </small>
-                                    </td>
-                                </tr>
-                            }
-
-                            <tr>
-                                <td>Tags</td>
-                                <td>
-                                    <div class="tags-input-container">
-                                        @if (tagList.Any())
-                                        {
-                                            <div class="d-flex flex-wrap gap-1 mb-2">
-                                                @foreach (var tag in tagList)
-                                                {
-                                                    <span class="badge bg-secondary d-flex align-items-center">
-                                                        @tag
-                                                        <button type="button" class="btn-close btn-close-white ms-1"
-                                                            style="font-size: 0.6rem;"
-                                                            @onclick="@(() => RemoveTag(tag))"></button>
-                                                    </span>
-                                                }
-                                            </div>
-                                        }
-                                        <div class="d-flex gap-2">
-                                            <RadzenTextBox @bind-Value="@newTagInput" Placeholder="Add tag..."
-                                                @onkeydown="@OnTagKeyDown" Style="width: 200px" />
-                                            <RadzenButton Text="Add" Icon="add" Click="@AddTag"
-                                                Disabled="@string.IsNullOrWhiteSpace(newTagInput)" Size="Radzen.ButtonSize.Small" />
-                                        </div>
-                                        <small class="text-muted">Press Enter to add tag. Tags help with filtering and search.</small>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            @if (ShowEquipmentSection)
-                            {
-                                <tr>
-                                    <td style="vertical-align: top; padding-top: 0.5rem;">Equipment Slots</td>
-                                    <td>
-                                        <div class="slot-grid">
-                                            @foreach (var slot in GetAvailableEquipmentSlots())
-                                            {
-                                                <div class="form-check mb-0">
-                                                    <input type="checkbox"
-                                                           class="form-check-input"
-                                                           id="slot_@((int)slot)"
-                                                           checked="@vm.Model.EquipmentSlots.Contains(slot)"
-                                                           @onchange="@(e => OnSlotToggle(slot, (bool)e.Value!))" />
-                                                    <label class="form-check-label" for="slot_@((int)slot)">
-                                                        @slot.GetDisplayName()
-                                                    </label>
-                                                </div>
-                                            }
-                                        </div>
-                                        <small class="text-muted">Select all slots this item can be equipped in.</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Occupies All Slots</td>
-                                    <td>
-                                        <RadzenCheckBox @bind-Value="vm.Model.OccupiesAllSlots" TValue="bool" />
-                                        <small class="text-muted ms-2">
-                                            When checked, equipping occupies ALL selected slots at once (e.g., powered armor, boots).
-                                            When unchecked, the player chooses one slot at equip time (e.g., rings).
-                                        </small>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </RadzenTabsItem>
-
-                    <!-- ========================== -->
-                    <!-- WEAPON TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.Weapon)
                     {
                         <RadzenTabsItem Text="Weapon">
-                            <div class="info-box mt-3">
-                                <strong>Weapon Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Weapon Type</td>
-                                    <td>
-                                        <select @bind="vm.Model.WeaponType" @bind:after="OnWeaponTypeChanged" class="form-control">
-                                            @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
-                                            {
-                                                <option value="@wtype">@wtype</option>
-                                            }
-                                        </select>
-                                    </td>
-                                </tr>
+                            <ItemWeaponTab Vm="vm" AvailableSkills="availableSkills" IsRangedWeaponType="IsRangedWeaponType"
+                                           WeaponDamage="weaponDamage" RangedProps="rangedProps" RangedWeaponDamage="rangedWeaponDamage"
+                                           OnWeaponTypeChanged="OnWeaponTypeChanged" OnWeaponDamageChanged="UpdateWeaponDamage"
+                                           OnRangedChanged="UpdateCustomProperties" OnThrownChanged="OnThrownChanged"
+                                           OnRangedDamageChanged="UpdateRangedWeaponDamageModifiers" />
+                        </RadzenTabsItem>
+                    }
 
-                                <tr>
-                                    <td>@(IsRangedWeaponType ? "Melee Skill (Optional)" : "Related Skill")</td>
-                                    <td>
-                                        <select @bind="vm.Model.RelatedSkill" class="form-control">
-                                            <option value="">-- None --</option>
-                                            @if (availableSkills != null)
-                                            {
-                                                @foreach (var skill in availableSkills)
-                                                {
-                                                    <option value="@skill.Id">@skill.Name</option>
-                                                }
-                                            }
-                                        </select>
-                                        @if (IsRangedWeaponType)
-                                        {
-                                            <small class="text-muted">Skill for melee use (e.g., Brawling for pistol-whip, Light Blades for dagger stab)</small>
-                                        }
-                                    </td>
-                                </tr>
-
-                                <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.MinSkillLevel)" />
-
-                                <tr>
-                                    <td>Damage Class (1-4)</td>
-                                    <td>
-                                        <select @bind="vm.Model.DamageClass" class="form-control">
-                                            <option value="1">1 - Normal weapons, human-scale combat</option>
-                                            <option value="2">2 - Vehicles, giant creatures (10x Class 1)</option>
-                                            <option value="3">3 - Armored vehicles, structures, dragons (10x Class 2)</option>
-                                            <option value="4">4 - Armored structures, high-end magic (10x Class 3)</option>
-                                        </select>
-                                    </td>
-                                </tr>
-
-                                <tr>
-                                    <td colspan="2"><strong>Weapon Damage by Type</strong></td>
-                                </tr>
-                                <tr>
-                                    <td colspan="2"><small class="text-muted">Enter SV modifier for each damage type this weapon deals. Weapons can deal multiple damage types simultaneously (e.g., a flaming sword with Cutting +4 AND Energy +2).</small></td>
-                                </tr>
-                                <tr>
-                                    <td>Bashing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="weaponDamage.Bashing"
-                                               @bind:after="UpdateWeaponDamage" />
-                                        <small class="text-muted">Blunt impact (maces, clubs, fists)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Cutting</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="weaponDamage.Cutting"
-                                               @bind:after="UpdateWeaponDamage" />
-                                        <small class="text-muted">Slashing (swords, axes)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Piercing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="weaponDamage.Piercing"
-                                               @bind:after="UpdateWeaponDamage" />
-                                        <small class="text-muted">Puncture (daggers, spears)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Projectile</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="weaponDamage.Projectile"
-                                               @bind:after="UpdateWeaponDamage" />
-                                        <small class="text-muted">Ranged (arrows, bolts, bullets)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Energy</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="weaponDamage.Energy"
-                                               @bind:after="UpdateWeaponDamage" />
-                                        <small class="text-muted">Magic/tech (fire, lightning, plasma)</small>
-                                    </td>
-                                </tr>
-
-                                <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.AVModifier)" />
-                            </tbody>
-                        </table>
-
-                        @if (IsRangedWeaponType)
-                        {
-                            <div class="info-box mt-4">
-                                <strong>Ranged Weapon Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                                <tbody>
-                                    <tr>
-                                        <td>Ranged Skill</td>
-                                        <td>
-                                            <select class="form-control" @bind="rangedProps.RangedSkill" @bind:after="UpdateCustomProperties">
-                                                <option value="">-- Select Skill --</option>
-                                                @if (availableSkills != null)
-                                                {
-                                                    @foreach (var skill in availableSkills)
-                                                    {
-                                                        <option value="@skill.Id">@skill.Name</option>
-                                                    }
-                                                }
-                                            </select>
-                                            <small class="text-muted">Skill for ranged use (e.g., Archery, Pistols, Throwing - Light)</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Is Thrown Weapon</td>
-                                        <td>
-                                            <input type="checkbox" class="form-check-input" @bind="rangedProps.IsThrown"
-                                                   @bind:after="OnThrownChanged" />
-                                            <small class="text-muted ms-2">Thrown weapons (knives, javelins) are consumed when thrown</small>
-                                        </td>
-                                    </tr>
-                                    @if (!rangedProps.IsThrown)
-                                    {
-                                        <tr>
-                                            <td>Ammo Type</td>
-                                            <td>
-                                                <input type="text" class="form-control" @bind="rangedProps.AmmoType"
-                                                       @bind:after="UpdateCustomProperties" placeholder="e.g., 9mm, Arrow" />
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>Capacity</td>
-                                            <td>
-                                                <input type="number" class="form-control" @bind="rangedProps.Capacity"
-                                                       @bind:after="UpdateCustomProperties" min="0" />
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>Chamber Capacity</td>
-                                            <td>
-                                                <input type="number" class="form-control" @bind="rangedProps.ChamberCapacity"
-                                                       @bind:after="UpdateCustomProperties" min="0" />
-                                                <small class="text-muted">Typically 0 or 1 for weapons with a chamber</small>
-                                            </td>
-                                        </tr>
-                                    }
-                                    <tr>
-                                        <td>Short Range (m)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedProps.ShortRange"
-                                                   @bind:after="UpdateCustomProperties" min="0" />
-                                            <small class="text-muted">Base TV 8</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Medium Range (m)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedProps.MediumRange"
-                                                   @bind:after="UpdateCustomProperties" min="0" />
-                                            <small class="text-muted">Base TV 10</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Long Range (m)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedProps.LongRange"
-                                                   @bind:after="UpdateCustomProperties" min="0" />
-                                            <small class="text-muted">Base TV 12</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Extreme Range (m)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedProps.ExtremeRange"
-                                                   @bind:after="UpdateCustomProperties" min="0" />
-                                            <small class="text-muted">Base TV 14</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Accuracy Modifier (AV)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedProps.AccuracyModifier"
-                                                   @bind:after="UpdateCustomProperties" />
-                                            <small class="text-muted">Bonus/penalty to hit rolls</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td colspan="2"><strong>Ranged Weapon Damage by Type</strong></td>
-                                    </tr>
-                                    <tr>
-                                        <td colspan="2"><small class="text-muted">Per-type SV modifiers for this ranged weapon. Leave at 0 for no modifier.</small></td>
-                                    </tr>
-                                    <tr>
-                                        <td>Bashing</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedWeaponDamage.Bashing"
-                                                   @bind:after="UpdateRangedWeaponDamageModifiers" />
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Cutting</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedWeaponDamage.Cutting"
-                                                   @bind:after="UpdateRangedWeaponDamageModifiers" />
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Piercing</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedWeaponDamage.Piercing"
-                                                   @bind:after="UpdateRangedWeaponDamageModifiers" />
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Projectile</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedWeaponDamage.Projectile"
-                                                   @bind:after="UpdateRangedWeaponDamageModifiers" />
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Energy</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="rangedWeaponDamage.Energy"
-                                                   @bind:after="UpdateRangedWeaponDamageModifiers" />
-                                        </td>
-                                    </tr>
-                                    @if (!rangedProps.IsThrown)
-                                    {
-                                        <tr>
-                                            <td>Fire Modes</td>
-                                            <td>
-                                                <div class="form-check form-check-inline">
-                                                    <input type="checkbox" class="form-check-input" id="fmSingle"
-                                                           checked="@HasFireMode(FireModeSingle)" @onchange="OnToggleSingleMode" />
-                                                    <label class="form-check-label" for="fmSingle">Single</label>
-                                                </div>
-                                                <div class="form-check form-check-inline">
-                                                    <input type="checkbox" class="form-check-input" id="fmBurst"
-                                                           checked="@HasFireMode(FireModeBurst)" @onchange="OnToggleBurstMode" />
-                                                    <label class="form-check-label" for="fmBurst">Burst</label>
-                                                </div>
-                                                <div class="form-check form-check-inline">
-                                                    <input type="checkbox" class="form-check-input" id="fmSuppression"
-                                                           checked="@HasFireMode(FireModeSuppression)" @onchange="OnToggleSuppressionMode" />
-                                                    <label class="form-check-label" for="fmSuppression">Suppression</label>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                        @if (HasFireMode(FireModeBurst))
-                                        {
-                                            <tr>
-                                                <td>Burst Size</td>
-                                                <td>
-                                                    <input type="number" class="form-control" @bind="rangedProps.BurstSize"
-                                                           @bind:after="UpdateCustomProperties" min="2" max="10" />
-                                                </td>
-                                            </tr>
-                                        }
-                                        @if (HasFireMode(FireModeSuppression))
-                                        {
-                                            <tr>
-                                                <td>Suppressive Rounds</td>
-                                                <td>
-                                                    <input type="number" class="form-control" @bind="rangedProps.SuppressiveRounds"
-                                                           @bind:after="UpdateCustomProperties" min="3" />
-                                                </td>
-                                            </tr>
-                                        }
-                                        <tr>
-                                            <td>Reload Type</td>
-                                            <td>
-                                                <select class="form-control" @bind="rangedProps.ReloadType" @bind:after="UpdateCustomProperties">
-                                                    <option value="None">None (thrown weapons)</option>
-                                                    <option value="Magazine">Magazine (swap magazine)</option>
-                                                    <option value="SingleRound">Single Round (load one at a time)</option>
-                                                    <option value="Cylinder">Cylinder (revolver-style)</option>
-                                                    <option value="Belt">Belt (belt-fed)</option>
-                                                    <option value="Battery">Battery (energy weapons)</option>
-                                                </select>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>Accepts Loose Ammo</td>
-                                            <td>
-                                                <input type="checkbox" class="form-check-input" @bind="rangedProps.AcceptsLooseAmmo"
-                                                       @bind:after="UpdateCustomProperties" />
-                                                <small class="text-muted ms-2">Can be loaded with individual rounds (arrows, loose bullets)</small>
-                                            </td>
-                                        </tr>
-                                    }
-                                    <tr>
-                                        <td>Is Dodgeable</td>
-                                        <td>
-                                            <input type="checkbox" class="form-check-input" @bind="rangedProps.IsDodgeable"
-                                                   @bind:after="UpdateCustomProperties" />
-                                            <small class="text-muted ms-2">Arrows/thrown can be dodged, bullets typically cannot</small>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td colspan="2"><hr class="my-2" /><strong>Inherent AOE (for grenades, rockets, etc.)</strong></td>
-                                    </tr>
-                                    <tr>
-                                        <td>Is Inherent AOE</td>
-                                        <td>
-                                            <input type="checkbox" class="form-check-input" @bind="rangedProps.IsInherentAOE"
-                                                   @bind:after="UpdateCustomProperties" />
-                                            <small class="text-muted ms-2">Weapon itself causes area effect damage (grenades, rockets)</small>
-                                        </td>
-                                    </tr>
-                                    @if (rangedProps.IsInherentAOE)
-                                    {
-                                        <tr>
-                                            <td>Blast Radius (m)</td>
-                                            <td>
-                                                <input type="number" class="form-control" @bind="rangedProps.DefaultBlastRadius"
-                                                       @bind:after="UpdateCustomProperties" min="1" max="50" />
-                                                <small class="text-muted">Default radius if ammo doesn't specify</small>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>Blast Falloff</td>
-                                            <td>
-                                                <select class="form-control" @bind="rangedProps.DefaultBlastFalloff" @bind:after="UpdateCustomProperties">
-                                                    <option value="Linear">Linear (damage decreases linearly)</option>
-                                                    <option value="Steep">Steep (damage drops quickly)</option>
-                                                    <option value="Flat">Flat (same damage throughout)</option>
-                                                </select>
-                                            </td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        }
-                    </RadzenTabsItem>
-                }
-
-                    <!-- ========================== -->
-                    <!-- IMPLANT TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.Implant)
                     {
                         <RadzenTabsItem Text="Implant">
-                            <div class="info-box mt-3">
-                                <strong>Implant Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Implant is a Weapon</td>
-                                    <td>
-                                        <input type="checkbox" class="form-check-input"
-                                               checked="@(vm.Model.WeaponType != WeaponType.None)"
-                                               @onchange="OnImplantWeaponToggle" />
-                                        <small class="text-muted ms-2">Enable if this implant can be used as a weapon (e.g., retractable blade, built-in gun)</small>
-                                    </td>
-                                </tr>
-                                @if (vm.Model.WeaponType != WeaponType.None)
-                                {
-                                    <tr>
-                                        <td>Weapon Type</td>
-                                        <td>
-                                            <select @bind="vm.Model.WeaponType" class="form-control">
-                                                @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
-                                                {
-                                                    @if (wtype != WeaponType.None)
-                                                    {
-                                                        <option value="@wtype">@wtype</option>
-                                                    }
-                                                }
-                                            </select>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Related Skill</td>
-                                        <td>
-                                            <select @bind="vm.Model.RelatedSkill" class="form-control">
-                                                <option value="">-- None --</option>
-                                                @if (availableSkills != null)
-                                                {
-                                                    @foreach (var skill in availableSkills)
-                                                    {
-                                                        <option value="@skill.Id">@skill.Name</option>
-                                                    }
-                                                }
-                                            </select>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Damage Class (1-4)</td>
-                                        <td>
-                                            <select @bind="vm.Model.DamageClass" class="form-control">
-                                                <option value="1">1 - Normal weapons, human-scale combat</option>
-                                                <option value="2">2 - Vehicles, giant creatures (10x Class 1)</option>
-                                                <option value="3">3 - Armored vehicles, structures, dragons (10x Class 2)</option>
-                                                <option value="4">4 - Armored structures, high-end magic (10x Class 3)</option>
-                                            </select>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Damage Type</td>
-                                        <td>
-                                            <select @bind="vm.Model.DamageType" class="form-control">
-                                                <option value="">-- None --</option>
-                                                @foreach (DamageType type in Enum.GetValues(typeof(DamageType)))
-                                                {
-                                                    <option value="@type.ToString()">@type.ToString()</option>
-                                                }
-                                            </select>
-                                        </td>
-                                    </tr>
-                                    <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.SVModifier)" />
-                                    <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.AVModifier)" />
-                                }
-                            </tbody>
-                        </table>
-                    </RadzenTabsItem>
+                            <ItemImplantTab Vm="vm" AvailableSkills="availableSkills" />
+                        </RadzenTabsItem>
                     }
 
-                    <!-- ========================== -->
-                    <!-- ARMOR TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.Armor || vm.Model.ItemType == ItemType.Shield)
                     {
                         <RadzenTabsItem Text="Armor">
-                            <div class="info-box mt-3">
-                                <strong>Armor Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.DodgeModifier)" />
+                            <ItemArmorTab Vm="vm" ArmorAbsorption="armorAbsorption" OnArmorAbsorptionChanged="UpdateArmorAbsorption" />
+                        </RadzenTabsItem>
+                    }
 
-                                <tr>
-                                    <td colspan="2"><strong>Armor Absorption by Damage Type</strong></td>
-                                </tr>
-                                <tr>
-                                    <td colspan="2"><small class="text-muted">Enter absorption value for each damage type this armor protects against. Leave at 0 for no protection.</small></td>
-                                </tr>
-                                <tr>
-                                    <td>Bashing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="armorAbsorption.Bashing"
-                                               @bind:after="UpdateArmorAbsorption" min="0" />
-                                        <small class="text-muted">Blunt impact (maces, clubs, fists)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Cutting</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="armorAbsorption.Cutting"
-                                               @bind:after="UpdateArmorAbsorption" min="0" />
-                                        <small class="text-muted">Slashing (swords, axes)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Piercing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="armorAbsorption.Piercing"
-                                               @bind:after="UpdateArmorAbsorption" min="0" />
-                                        <small class="text-muted">Puncture (daggers, spears)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Projectile</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="armorAbsorption.Projectile"
-                                               @bind:after="UpdateArmorAbsorption" min="0" />
-                                        <small class="text-muted">Ranged (arrows, bolts, bullets)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Energy</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="armorAbsorption.Energy"
-                                               @bind:after="UpdateArmorAbsorption" min="0" />
-                                        <small class="text-muted">Magic/tech (fire, lightning, plasma)</small>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </RadzenTabsItem>
-                }
-
-                    <!-- ========================== -->
-                    <!-- CONTAINER TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.Container)
                     {
                         <RadzenTabsItem Text="Container">
-                            <div class="info-box mt-3">
-                                <strong>Container Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Max Weight (lbs)</td>
-                                    <td>
-                                        <input type="number" class="form-control" step="0.1"
-                                               value="@vm.Model.ContainerMaxWeight"
-                                               @onchange="e => vm.Model.ContainerMaxWeight = decimal.TryParse(e.Value?.ToString(), out var v) ? v : null" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Max Volume (cu ft)</td>
-                                    <td>
-                                        <input type="number" class="form-control" step="0.1"
-                                               value="@vm.Model.ContainerMaxVolume"
-                                               @onchange="e => vm.Model.ContainerMaxVolume = decimal.TryParse(e.Value?.ToString(), out var v) ? v : null" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Allowed Item Types</td>
-                                    <td>
-                                        <input type="text" class="form-control" @bind="vm.Model.ContainerAllowedTypes"
-                                               placeholder="e.g., Arrow,Bolt or 9mm (leave blank for any)" />
-                                        <small class="text-muted">Comma-separated list. Leave blank to allow any item type.</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Weight Reduction</td>
-                                    <td>
-                                        <input type="number" class="form-control" step="0.1" min="0" max="1"
-                                               @bind="vm.Model.ContainerWeightReduction" />
-                                        <small class="text-muted">1.0 = normal, 0.1 = 90% weight reduction (magical)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Retrieval AP</td>
-                                    <td>
-                                        <input type="number" class="form-control" step="1" min="0"
-                                               @bind="vm.Model.ContainerRetrievalAP" />
-                                        <small class="text-muted">Extra AP to get something out of it for an action, e.g. reloading from a magazine stowed in it. 0 = within reach (magazine belt); 1 or more for a bag or backpack. Bags inside bags add up.</small>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </RadzenTabsItem>
-                }
+                            <ItemContainerTab Item="vm.Model" />
+                        </RadzenTabsItem>
+                    }
 
-                    <!-- ========================== -->
-                    <!-- AMMUNITION TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.Ammunition)
                     {
                         <RadzenTabsItem Text="Ammunition">
-                            <div class="info-box mt-3">
-                                <strong>Ammunition Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Ammo Type</td>
-                                    <td>
-                                        <input type="text" class="form-control" @bind="ammoProps.AmmoType"
-                                               @bind:after="UpdateAmmoProperties" placeholder="e.g., 9mm, Arrow, Bolt" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td colspan="2"><strong>Ammo Damage Modifiers by Type</strong></td>
-                                </tr>
-                                <tr>
-                                    <td colspan="2"><small class="text-muted">Enter per-type SV modifiers. These are added to the weapon's per-type damage. Leave at 0 for no modifier.</small></td>
-                                </tr>
-                                <tr>
-                                    <td>Bashing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoDamage.Bashing"
-                                               @bind:after="UpdateAmmoDamageModifiers" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Cutting</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoDamage.Cutting"
-                                               @bind:after="UpdateAmmoDamageModifiers" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Piercing</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoDamage.Piercing"
-                                               @bind:after="UpdateAmmoDamageModifiers" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Projectile</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoDamage.Projectile"
-                                               @bind:after="UpdateAmmoDamageModifiers" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Energy</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoDamage.Energy"
-                                               @bind:after="UpdateAmmoDamageModifiers" />
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Accuracy Modifier (AV)</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoProps.AccuracyModifier"
-                                               @bind:after="UpdateAmmoProperties" />
-                                        <small class="text-muted">Bonus/penalty to hit rolls (cumulative with weapon AV)</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Special Effect</td>
-                                    <td>
-                                        <select class="form-control" @bind="ammoProps.SpecialEffect" @bind:after="UpdateAmmoProperties">
-                                            <option value="">(none)</option>
-                                            @foreach (var (name, does) in GameMechanics.Combat.AmmunitionProperties.KnownSpecialEffects)
-                                            {
-                                                <option value="@name">@name: @does</option>
-                                            }
-                                            @if (!string.IsNullOrWhiteSpace(ammoProps.SpecialEffect)
-                                                 && !GameMechanics.Combat.AmmunitionProperties.KnownSpecialEffects.Any(k => k.Name == ammoProps.SpecialEffect))
-                                            {
-                                                @* A value typed before this list: kept, and said whether it does anything *@
-                                                <option value="@ammoProps.SpecialEffect">
-                                                    @ammoProps.SpecialEffect
-                                                    @(GameMechanics.Combat.AmmunitionProperties.ParseSpecialEffect(ammoProps.SpecialEffect, "Ammo") == null ? " (not recognized: no effect)" : "")
-                                                </option>
-                                            }
-                                        </select>
-                                        <small class="text-muted">
-                                            Put on the target when a round from a gun it's loaded in hits. For any other effect,
-                                            add one on the Effects tab ("When fired").
-                                        </small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td colspan="2"><hr class="my-2" /><strong>AOE Properties (for explosive ammo)</strong></td>
-                                </tr>
-                                <tr>
-                                    <td>Is AOE</td>
-                                    <td>
-                                        <input type="checkbox" class="form-check-input" @bind="ammoProps.IsAOE"
-                                               @bind:after="UpdateAmmoProperties" />
-                                        <small class="text-muted ms-2">This ammo causes area of effect damage (HE rounds, explosive arrows)</small>
-                                    </td>
-                                </tr>
-                                @if (ammoProps.IsAOE)
-                                {
-                                    <tr>
-                                        <td>Blast Radius (m)</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="ammoProps.BlastRadius"
-                                                   @bind:after="UpdateAmmoProperties" min="1" max="50" />
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Blast Falloff</td>
-                                        <td>
-                                            <select class="form-control" @bind="ammoProps.BlastFalloff" @bind:after="UpdateAmmoProperties">
-                                                <option value="Linear">Linear (damage decreases linearly)</option>
-                                                <option value="Steep">Steep (damage drops quickly)</option>
-                                                <option value="Flat">Flat (same damage throughout)</option>
-                                            </select>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>Direct Hit Bonus</td>
-                                        <td>
-                                            <input type="number" class="form-control" @bind="ammoProps.DirectHitBonus"
-                                                   @bind:after="UpdateAmmoProperties" />
-                                            <small class="text-muted">Extra SV for the direct hit target</small>
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </RadzenTabsItem>
-                }
+                            <ItemAmmunitionTab AmmoProps="ammoProps" AmmoDamage="ammoDamage"
+                                               OnAmmoChanged="UpdateAmmoProperties" OnAmmoDamageChanged="UpdateAmmoDamageModifiers" />
+                        </RadzenTabsItem>
+                    }
 
-                    <!-- ========================== -->
-                    <!-- AMMO CONTAINER TAB -->
-                    <!-- ========================== -->
                     @if (vm.Model.ItemType == ItemType.AmmoContainer)
                     {
                         <RadzenTabsItem Text="Ammo Container">
-                            <div class="info-box mt-3">
-                                <strong>Ammo Container Properties</strong>
-                            </div>
-                            <table class="table table-sm">
-                            <tbody>
-                                <tr>
-                                    <td>Ammo Type</td>
-                                    <td>
-                                        <input type="text" class="form-control" @bind="ammoContainerProps.AmmoType"
-                                               @bind:after="UpdateAmmoContainerProperties" placeholder="e.g., 9mm, Arrow" />
-                                        <small class="text-muted">Primary ammunition type this container holds</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Capacity</td>
-                                    <td>
-                                        <input type="number" class="form-control" @bind="ammoContainerProps.Capacity"
-                                               @bind:after="UpdateAmmoContainerProperties" min="1" />
-                                        <small class="text-muted">Maximum number of rounds this container can hold</small>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Container Type</td>
-                                    <td>
-                                        <select class="form-control" @bind="ammoContainerProps.ContainerType" @bind:after="UpdateAmmoContainerProperties">
-                                            <option value="Magazine">Magazine (detachable box magazine)</option>
-                                            <option value="Quiver">Quiver (arrow/bolt container)</option>
-                                            <option value="Speedloader">Speedloader (quick-load revolver device)</option>
-                                            <option value="Belt">Belt (belt-fed ammunition)</option>
-                                            <option value="Clip">Clip (stripper clip for internal magazines)</option>
-                                            <option value="PowerCell">PowerCell (rechargeable energy cell)</option>
-                                        </select>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td>Allowed Ammo Types</td>
-                                    <td>
-                                        <input type="text" class="form-control" @bind="ammoContainerProps.AllowedAmmoTypes"
-                                               @bind:after="UpdateAmmoContainerProperties" placeholder="e.g., 9mm,9mm+P (leave blank for same as Ammo Type)" />
-                                        <small class="text-muted">Comma-separated list of compatible ammo types (defaults to Ammo Type if empty)</small>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </RadzenTabsItem>
-                }
+                            <ItemAmmoContainerTab AmmoContainerProps="ammoContainerProps" OnAmmoContainerChanged="UpdateAmmoContainerProperties" />
+                        </RadzenTabsItem>
+                    }
 
-                    <!-- ========================== -->
-                    <!-- EFFECTS TAB (Always visible) -->
-                    <!-- ========================== -->
                     <RadzenTabsItem Text="Effects">
-                        <div class="info-box mt-3">
-                            <strong>Item Effects</strong>
-                            <span class="badge bg-secondary ms-2">@(vm.Model.Effects?.Count ?? 0)</span>
-                        </div>
-                        <div class="mt-3">
-                            <Threa.Client.Components.GameMaster.ItemEffectsEditor Item="@vm.Model" Changed="@StateHasChanged" />
-                        </div>
+                        <ItemEffectsTab Item="vm.Model" Changed="@StateHasChanged" />
                     </RadzenTabsItem>
                 </Tabs>
             </RadzenTabs>
@@ -1003,12 +158,8 @@ else
     private string newTagInput = "";
     private List<string> tagList = new();
 
-    // Fire mode constants (AOE is no longer a fire mode - it's a property on weapon/ammo)
-    private const string FireModeSingle = "Single";
-    private const string FireModeBurst = "Burst";
-    private const string FireModeSuppression = "Suppression";
-
-    // The template's JSON settings, as the types combat reads them (ItemTemplateEdit.Get*/Set*)
+    // The template's JSON settings, as the types combat reads them (ItemTemplateEdit.Get*/Set*).
+    // The tabs change them in place; the Update* methods write them back to the template
     private RangedWeaponProperties rangedProps = new();
     private DamageTypeValues armorAbsorption = new();
     private DamageTypeValues weaponDamage = new();
@@ -1016,10 +167,6 @@ else
     private AmmunitionProperties ammoProps = new();
     private DamageTypeValues ammoDamage = new();
     private AmmoContainerProperties ammoContainerProps = new();
-
-    // Computed properties for section visibility
-    private bool ShowEquipmentSection => vm.Model?.ItemType is ItemType.Weapon or ItemType.Armor
-        or ItemType.Shield or ItemType.Jewelry or ItemType.Clothing or ItemType.Implant;
 
     private bool IsRangedWeaponType => vm.Model?.WeaponType is WeaponType.Bow or WeaponType.Crossbow
         or WeaponType.Pistol or WeaponType.Rifle or WeaponType.Shotgun or WeaponType.SMG
@@ -1116,39 +263,6 @@ else
         StateHasChanged();
     }
 
-    /// <summary>Returns the available equipment slots for the current item type.</summary>
-    private IEnumerable<EquipmentSlot> GetAvailableEquipmentSlots()
-    {
-        if (vm.Model == null) return Enumerable.Empty<EquipmentSlot>();
-
-        var all = Enum.GetValues<EquipmentSlot>().Where(s => s != EquipmentSlot.None);
-        if (vm.Model.ItemType == ItemType.Implant)
-            return all.Where(s => s.IsImplant());
-
-#pragma warning disable CS0618 // Exclude obsolete TwoHand from new slot pickers
-        return all.Where(s => !s.IsImplant() && s != EquipmentSlot.TwoHand);
-#pragma warning restore CS0618
-    }
-
-    private void OnSlotToggle(EquipmentSlot slot, bool isChecked)
-    {
-        if (vm.Model == null) return;
-        var slots = new List<EquipmentSlot>(vm.Model.EquipmentSlots);
-        if (isChecked && !slots.Contains(slot))
-            slots.Add(slot);
-        else if (!isChecked)
-            slots.Remove(slot);
-        vm.Model.EquipmentSlots = slots;
-    }
-
-    private void OnImplantWeaponToggle(ChangeEventArgs e)
-    {
-        if (vm.Model == null) return;
-        var isWeapon = (bool)e.Value!;
-        vm.Model.WeaponType = isWeapon ? WeaponType.Dagger : WeaponType.None;
-        StateHasChanged();
-    }
-
     private void OnWeaponTypeChanged()
     {
         // Initialize ranged properties when switching to a ranged weapon type
@@ -1192,25 +306,6 @@ else
 
         UpdateCustomProperties();
         StateHasChanged();
-    }
-
-    private bool HasFireMode(string mode) => rangedProps.FireModes.Contains(mode);
-
-    private void OnToggleSingleMode(ChangeEventArgs e) => ToggleFireMode(FireModeSingle, (bool)e.Value!);
-    private void OnToggleBurstMode(ChangeEventArgs e) => ToggleFireMode(FireModeBurst, (bool)e.Value!);
-    private void OnToggleSuppressionMode(ChangeEventArgs e) => ToggleFireMode(FireModeSuppression, (bool)e.Value!);
-
-    private void ToggleFireMode(string mode, bool enabled)
-    {
-        if (enabled && !rangedProps.FireModes.Contains(mode))
-        {
-            rangedProps.FireModes.Add(mode);
-        }
-        else if (!enabled && rangedProps.FireModes.Contains(mode))
-        {
-            rangedProps.FireModes.Remove(mode);
-        }
-        UpdateCustomProperties();
     }
 
     private void UpdateCustomProperties()
@@ -1282,13 +377,5 @@ else
     {
         tagList.Remove(tag);
         SaveTags();
-    }
-
-    private void OnTagKeyDown(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter")
-        {
-            AddTag();
-        }
     }
 }

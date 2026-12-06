@@ -1,0 +1,56 @@
+@* The item editor's Container tab: capacity, allowed types, weight reduction and retrieval AP *@
+@using GameMechanics.Items
+
+<div class="info-box mt-3">
+    <strong>Container Properties</strong>
+</div>
+<table class="table table-sm">
+<tbody>
+    <tr>
+        <td>Max Weight (lbs)</td>
+        <td>
+            <input type="number" class="form-control" step="0.1"
+                   value="@Item.ContainerMaxWeight"
+                   @onchange="e => Item.ContainerMaxWeight = decimal.TryParse(e.Value?.ToString(), out var v) ? v : null" />
+        </td>
+    </tr>
+    <tr>
+        <td>Max Volume (cu ft)</td>
+        <td>
+            <input type="number" class="form-control" step="0.1"
+                   value="@Item.ContainerMaxVolume"
+                   @onchange="e => Item.ContainerMaxVolume = decimal.TryParse(e.Value?.ToString(), out var v) ? v : null" />
+        </td>
+    </tr>
+    <tr>
+        <td>Allowed Item Types</td>
+        <td>
+            <input type="text" class="form-control" @bind="Item.ContainerAllowedTypes"
+                   placeholder="e.g., Arrow,Bolt or 9mm (leave blank for any)" />
+            <small class="text-muted">Comma-separated list. Leave blank to allow any item type.</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Weight Reduction</td>
+        <td>
+            <input type="number" class="form-control" step="0.1" min="0" max="1"
+                   @bind="Item.ContainerWeightReduction" />
+            <small class="text-muted">1.0 = normal, 0.1 = 90% weight reduction (magical)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Retrieval AP</td>
+        <td>
+            <input type="number" class="form-control" step="1" min="0"
+                   @bind="Item.ContainerRetrievalAP" />
+            <small class="text-muted">Extra AP to get something out of it for an action, e.g. reloading from a magazine stowed in it. 0 = within reach (magazine belt); 1 or more for a bag or backpack. Bags inside bags add up.</small>
+        </td>
+    </tr>
+</tbody>
+</table>
+
+@code {
+    /// <summary>The item being edited.</summary>
+    [Parameter, EditorRequired]
+    public ItemTemplateEdit Item { get; set; } = default!;
+}

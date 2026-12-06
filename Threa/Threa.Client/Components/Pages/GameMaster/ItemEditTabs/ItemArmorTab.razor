@@ -1,0 +1,78 @@
+@* The item editor's Armor tab (armor and shields): dodge modifier and absorption by damage type. The
+   absorption values are the page's settings object: an edit here changes it and the page writes it back
+   (OnArmorAbsorptionChanged) *@
+@using GameMechanics.Items
+@using GameMechanics.Combat
+
+<div class="info-box mt-3">
+    <strong>Armor Properties</strong>
+</div>
+<table class="table table-sm">
+<tbody>
+    <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.DodgeModifier)" />
+
+    <tr>
+        <td colspan="2"><strong>Armor Absorption by Damage Type</strong></td>
+    </tr>
+    <tr>
+        <td colspan="2"><small class="text-muted">Enter absorption value for each damage type this armor protects against. Leave at 0 for no protection.</small></td>
+    </tr>
+    <tr>
+        <td>Bashing</td>
+        <td>
+            <input type="number" class="form-control" @bind="ArmorAbsorption.Bashing"
+                   @bind:after="ArmorAbsorptionChanged" min="0" />
+            <small class="text-muted">Blunt impact (maces, clubs, fists)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Cutting</td>
+        <td>
+            <input type="number" class="form-control" @bind="ArmorAbsorption.Cutting"
+                   @bind:after="ArmorAbsorptionChanged" min="0" />
+            <small class="text-muted">Slashing (swords, axes)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Piercing</td>
+        <td>
+            <input type="number" class="form-control" @bind="ArmorAbsorption.Piercing"
+                   @bind:after="ArmorAbsorptionChanged" min="0" />
+            <small class="text-muted">Puncture (daggers, spears)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Projectile</td>
+        <td>
+            <input type="number" class="form-control" @bind="ArmorAbsorption.Projectile"
+                   @bind:after="ArmorAbsorptionChanged" min="0" />
+            <small class="text-muted">Ranged (arrows, bolts, bullets)</small>
+        </td>
+    </tr>
+    <tr>
+        <td>Energy</td>
+        <td>
+            <input type="number" class="form-control" @bind="ArmorAbsorption.Energy"
+                   @bind:after="ArmorAbsorptionChanged" min="0" />
+            <small class="text-muted">Magic/tech (fire, lightning, plasma)</small>
+        </td>
+    </tr>
+</tbody>
+</table>
+
+@code {
+    /// <summary>The page's view model (the rows read their property info from it).</summary>
+    [Parameter, EditorRequired]
+    public ViewModel<ItemTemplateEdit> Vm { get; set; } = default!;
+
+    /// <summary>The page's armor absorption settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public DamageTypeValues ArmorAbsorption { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnArmorAbsorptionChanged { get; set; }
+
+    private ItemTemplateEdit Item => Vm.Model!;
+
+    private Task ArmorAbsorptionChanged() => OnArmorAbsorptionChanged.InvokeAsync();
+}
