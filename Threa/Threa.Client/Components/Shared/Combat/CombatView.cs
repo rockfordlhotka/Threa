@@ -33,9 +33,10 @@ public static class CombatView
         .ToList();
 
     /// <summary>A piece's durability left, in percent (0 when its template has no maximum).</summary>
-    public static int DurabilityPercent(CharacterItem piece) => piece.Template!.MaxDurability!.Value > 0
-        ? (int)((double)piece.CurrentDurability!.Value / piece.Template.MaxDurability.Value * 100)
-        : 0;
+    public static int DurabilityPercent(CharacterItem piece) =>
+        piece.Template?.MaxDurability is > 0 and var max && piece.CurrentDurability is { } current
+            ? (int)((double)current / max * 100)
+            : 0;
 
     public static string FormatHitLocation(HitLocation location) => location switch
     {
