@@ -10,6 +10,14 @@ namespace GameMechanics.Messaging;
 public interface ITargetingInteractionManager
 {
     /// <summary>
+    /// Raised when a confirmed side is unconfirmed, and when an exchange is cancelled or resolves:
+    /// once per change, after it happened and before its message is published. The payments of the
+    /// exchange's sides follow these (<see cref="Combat.ExchangePayments"/>). Handlers run on the
+    /// caller's thread and must not block or call back into the manager.
+    /// </summary>
+    event EventHandler<TargetingChangedEventArgs>? InteractionChanged;
+
+    /// <summary>
     /// Starts a new targeting interaction.
     /// </summary>
     Task<(TargetingInteraction Interaction, int QueuePosition)> StartInteractionAsync(

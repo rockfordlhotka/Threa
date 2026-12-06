@@ -5,8 +5,10 @@ using Threa.Client.Components.Pages.GamePlay.Targeting;
 namespace Threa.Client.Components.Pages.GamePlay;
 
 /// <summary>
-/// Targeted exchanges on the Play page: the targeting messages, the targeting modal's actions
-/// (lock-in pays and its edit refunds, accepting damage) and the targets the Actions tab offers.
+/// Targeted exchanges on the Play page: the targeting messages, the targeting modal's actions and
+/// the targets the Actions tab offers. What the sides pay and get back is the exchange's
+/// (<see cref="ExchangePayments"/>, through <see cref="TargetedExchange"/>): the page asks it to
+/// lock in, unlock, cancel and apply the result, then reloads the character.
 /// </summary>
 public partial class Play
 {
@@ -17,18 +19,9 @@ public partial class Play
     private bool isTargetingAttacker;
     private List<MeleeWeaponInfo>? targetingAttackerWeapons;
 
-    // What this page paid for its side of each exchange and owes back, so each payment is
-    // refunded exactly once: when the lock-in is edited, or the exchange is called off (here or
-    // by the other side) before it resolves; and one lock-in or edit at a time per exchange
-    private readonly LockInLedger lockIns = new();
-
-    /// <summary>A lock-in or edit of the open exchange is being saved (its button is disabled).</summary>
-    private bool IsTargetingBusy =>
-        currentTargetingInteraction != null && lockIns.IsBusy(currentTargetingInteraction.InteractionId);
-
-    // Our character's side of the exchange (the ledger keeps books only on those)
-    private bool IsOurs(int attackerId, int defenderId) =>
-        character != null && (attackerId == character.Id || defenderId == character.Id);
+    /// <summary>This page's lock-in or edit is being saved (its button is disabled).</summary>
+    private bool IsTargetingBusy => targetingBusy;
+    private bool targetingBusy;
 
     // ================================
     // Targeting Event Handlers
@@ -100,10 +93,6 @@ public partial class Play
 
         _ = InvokeAsync(async () =>
         {
-            // Resolved: what our side paid was spent on it
-            if (IsOurs(e.AttackerId, e.DefenderId))
-                lockIns.Resolved(e.InteractionId);
-
             // If we have this interaction open, update it
             if (currentTargetingInteraction != null && e.InteractionId == currentTargetingInteraction.InteractionId)
             {
@@ -113,19 +102,19 @@ public partial class Play
                 // later; apply it once.
                 if (isTargetingAttacker && !e.DamageAccepted && currentTargetingInteraction?.Resolution != null)
                 {
-                    // Record ammo used by a ranged attack, then refresh the cached counts
-                    if (await CombatService.ConsumeAmmoAsync(currentTargetingInteraction) > 0 && tabCombatRef != null)
-                    {
-                        var res = currentTargetingInteraction.Resolution;
-                        await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
-                    }
+                    // Ammo used by a ranged attack, a poor Physicality check's AV penalty (melee),
+                    // concentration: applied once to our character as stored, then reloaded
+                    var resolved = currentTargetingInteraction;
+                    AttackerAftermath? done = null;
+                    await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
+                        done = await Exchange.ApplyAttackerAftermathAsync(resolved.InteractionId));
 
-                    // AV penalty from a poor Physicality check (melee)
-                    if (character != null)
+                    // Refresh the cached ammo counts
+                    if (done is { AmmoConsumed: > 0 } && tabCombatRef != null && resolved.Resolution is { } res)
+                        await tabCombatRef.HandleTargetedRangedAmmoUpdateAsync(res.WeaponItemId, res.AmmoRemaining);
+
+                    if (character != null && done?.Outcome is { } aftermath)
                     {
-                        var aftermath = CombatService.ApplyAttackerAftermath(character, currentTargetingInteraction);
-                        if (aftermath.Changed)
-                            await SaveCharacterAsync();
                         if (aftermath.PhysicalityPenaltyDescription != null)
                             AddLogEntry($"Physicality check: {aftermath.PhysicalityPenaltyDescription}", ActivityCategory.Combat);
                         if (aftermath.ConcentrationNote != null)
@@ -150,15 +139,10 @@ public partial class Play
         // Ignore if not our table or disposed
         if (_disposed || table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(async () =>
+        _ = InvokeAsync(() =>
         {
-            // Called off before it resolved: give back what we paid for our side (a lock-in still
-            // being saved gives its payment back when it ends)
-            if (IsOurs(e.AttackerId, e.DefenderId))
-            {
-                lockIns.Cancelled(e.InteractionId);
-                await RefundOwedAsync(e.InteractionId);
-            }
+            // Called off before it resolved: the exchange gives back what our side paid, and its
+            // character update message reloads the character
 
             // Close modal if we have this interaction open
             if (currentTargetingInteraction != null && e.InteractionId == currentTargetingInteraction.InteractionId)
@@ -226,204 +210,93 @@ public partial class Play
     private async Task ToggleTargetingAttackerConfirm(bool confirmed)
     {
         if (currentTargetingInteraction == null) return;
-        var interaction = currentTargetingInteraction;
-        var id = interaction.InteractionId;
-        var attack = interaction.AttackerData;
+        var id = currentTargetingInteraction.InteractionId;
         if (confirmed)
-        {
-            await LockInOurSideAsync(id,
-                // A ranged attack fires only with the rounds it needs loaded; the character may
-                // have changed since the attack was set up: refuse what it can't pay
-                () => !attack.HasEnoughAmmo
-                    ? $"Not enough ammo loaded for this attack ({attack.RoundsNeeded} rounds needed, {attack.CurrentLoadedAmmo} loaded)."
-                    : character != null && !CombatService.CanPayAttackCost(character, attack)
-                        ? "Not enough AP or FAT left for this attack."
-                        : null,
-                paying =>
-                {
-                    CombatService.PayAttackCost(paying, attack);
-                    return LockInPayment.ForAttack(paying.Id, attack);
-                },
-                () => TargetingManager.UpdateAttackerDataAsync(id, attack, false),
-                () => TargetingManager.ConfirmAttackerAsync(id));
-        }
+            // The exchange pays on the character as stored and confirms only once that is saved
+            await RunExchangeStepAsync(() => Exchange.LockInAttackAsync(id));
         else
-        {
-            // Editing a locked-in attack unlocks it, then gives back what locking it in charged
-            await UnlockOurSideAsync(interaction, () => TargetingManager.UpdateAttackerDataAsync(id, attack, false));
-        }
+            // Editing a locked-in attack unlocks it, then the exchange gives back what it charged
+            await RunExchangeStepAsync(() => Exchange.UnlockAsync(id, ExchangeSide.Attacker));
     }
 
     private async Task ToggleTargetingDefenderConfirm(bool confirmed)
     {
         if (currentTargetingInteraction?.DefenderData == null) return;
-        var interaction = currentTargetingInteraction;
-        var id = interaction.InteractionId;
-        var defense = interaction.DefenderData;
+        var id = currentTargetingInteraction.InteractionId;
         if (confirmed)
-        {
-            await LockInOurSideAsync(id,
-                () => character != null ? CombatService.DefenseRefusal(character, defense) : null,
-                // An active defense is paid; a free one (passive, a free parry) costs nothing
-                paying => CombatService.PayDefenseCost(paying, defense)
-                    ? LockInPayment.ForDefense(paying.Id, defense)
-                    : null,
-                () => TargetingManager.UpdateDefenderDataAsync(id, defense, false),
-                async () =>
-                {
-                    // Current armor, shield and skills for damage resolution
-                    if (character != null)
-                        await CombatService.AttachDefenderEquipmentAsync(character, defense);
-                    await TargetingManager.ConfirmDefenderAsync(id);
-                });
-        }
+            // Paid (an active defense; a free one costs nothing) on the character as stored, with
+            // its current armor, shield and skills attached for damage resolution
+            await RunExchangeStepAsync(() => Exchange.LockInDefenseAsync(id));
         else
-        {
-            // Editing a locked-in defense unlocks it, then gives back what locking it in charged
-            await UnlockOurSideAsync(interaction, () => TargetingManager.UpdateDefenderDataAsync(id, defense, false));
-        }
+            await RunExchangeStepAsync(() => Exchange.UnlockAsync(id, ExchangeSide.Defender));
     }
 
     /// <summary>
-    /// Locks in our side of an exchange: pays on a copy of the character and confirms only once
-    /// the payment is stored. A refused save (e.g. round processing saved the character
-    /// meanwhile) leaves it unconfirmed, with the save error shown, to lock in again. One lock-in
-    /// or edit at a time per exchange: a second click while this one (or a refund) is being saved
-    /// is ignored (the button is disabled meanwhile).
+    /// Runs a lock-in or unlock on the exchange (which pays or refunds the character as stored,
+    /// <see cref="ExchangePayments"/>), then reloads the character, inside the save gate so no save
+    /// of an older copy can land after it. A refusal or a refund still owed is shown.
     /// </summary>
-    /// <param name="refusal">Why it can't be locked in now, or null.</param>
-    /// <param name="pay">Pays on the copy it's given; returns the payment, or null when free.</param>
-    /// <param name="unconfirm">Tells the exchange the side isn't locked in.</param>
-    /// <param name="confirm">Locks the side in.</param>
-    private async Task LockInOurSideAsync(Guid id, Func<string?> refusal,
-        Func<GameMechanics.CharacterEdit, LockInPayment?> pay, Func<Task> unconfirm, Func<Task> confirm)
+    private async Task RunExchangeStepAsync(Func<Task<LockInResult>> step)
     {
-        if (!lockIns.TryBeginLockIn(id)) return;
-        bool ended = false;
+        // One at a time from this page: a second click while one runs is ignored
+        if (targetingBusy) return;
+        targetingBusy = true;
         try
         {
-            // Refunds refused earlier go first, so this lock-in pays on the refunded character
-            await RetryOwedRefundsAsync();
-            if (refusal() is { } refused)
-            {
-                errorMessage = refused;
-                await unconfirm();
-                return;
-            }
-            LockInPayment? payment = null;
-            if (character != null)
-            {
-                var paying = character.Clone();
-                payment = pay(paying);
-                if (payment != null && !await SaveCopyAsync(paying))
-                {
-                    await unconfirm();
-                    return;
-                }
-            }
-            ended = true;
-            // Called off while the payment was saved: give it back instead of confirming
-            if (!lockIns.EndLockIn(id, payment))
-            {
-                await RefundOwedAsync(id);
-                return;
-            }
-            await confirm();
+            LockInResult? result = null;
+            await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () => result = await step());
+            if (result is { Confirmed: false, Message: { } message })
+                errorMessage = message;
         }
         finally
         {
-            if (!ended)
-                lockIns.AbortLockIn(id);
+            targetingBusy = false;
         }
+        RefreshOpenInteraction();
     }
 
-    /// <summary>
-    /// Edits a locked-in side: unlocks it first (so the exchange can't resolve on a refunded
-    /// side), then refunds its payment, unless the exchange resolved first (the payment was spent
-    /// on it). Ignored while a lock-in, edit or refund of the exchange is being saved.
-    /// </summary>
-    private async Task UnlockOurSideAsync(TargetingInteraction interaction, Func<Task> unconfirm)
+    private async Task RunExchangeStepAsync(Func<Task<ExchangeStepResult>> step)
     {
-        var id = interaction.InteractionId;
-        if (!lockIns.TryBeginEdit(id)) return;
-        bool unconfirmed = false;
+        if (targetingBusy) return;
+        targetingBusy = true;
         try
         {
-            await unconfirm();
-            unconfirmed = !IsResolved(interaction);
+            ExchangeStepResult? result = null;
+            await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () => result = await step());
+            if (result?.Message is { } message)
+                errorMessage = message;
         }
         finally
         {
-            lockIns.EndEdit(id, unconfirmed);
+            targetingBusy = false;
         }
-        await RefundOwedAsync(id);
+        RefreshOpenInteraction();
     }
 
-    // Whether the exchange resolved (its payments were spent on it)
-    private bool IsResolved(TargetingInteraction interaction) =>
-        (TargetingManager.GetInteraction(interaction.InteractionId) ?? interaction).State == TargetingState.Resolved;
-
-    /// <summary>
-    /// Refunds what the exchange owes (an unlocked or called-off side's payments), each on a copy
-    /// of the character that becomes the page's only once the refund is stored, so a refund that
-    /// fails leaves nothing applied for a retry to apply again. A refund refused by a concurrent
-    /// save is made once more on the reloaded character (a refund adds back what was paid, so it
-    /// applies to the stored values as they are now); one that still fails stays owed, and the
-    /// next lock-in here retries it (<see cref="RetryOwedRefundsAsync"/>).
-    /// </summary>
-    private async Task RefundOwedAsync(Guid interactionId)
+    private void RefreshOpenInteraction()
     {
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            foreach (var payment in lockIns.TakeOwed(interactionId))
-            {
-                bool saved = false;
-                try
-                {
-                    if (character != null && character.Id == payment.CharacterId)
-                    {
-                        var refunding = character.Clone();
-                        payment.Refund(CombatService, refunding);
-                        saved = await SaveCopyAsync(refunding);
-                    }
-                }
-                finally
-                {
-                    if (saved)
-                        lockIns.RefundSaved(interactionId, payment);
-                    else
-                        lockIns.RefundFailed(interactionId, payment);
-                }
-            }
-            if (lockIns.OwedCount(interactionId) == 0) return;
-        }
-    }
-
-    /// <summary>Retries refunds that were refused earlier (see <see cref="RefundOwedAsync"/>).</summary>
-    private async Task RetryOwedRefundsAsync()
-    {
-        foreach (var owedId in lockIns.ExchangesOwed())
-            await RefundOwedAsync(owedId);
+        if (currentTargetingInteraction != null)
+            RefreshCurrentInteraction(currentTargetingInteraction.InteractionId);
     }
 
     private async Task CancelTargeting()
     {
         if (currentTargetingInteraction == null) return;
-        var interaction = currentTargetingInteraction;
-        var id = interaction.InteractionId;
+        var id = currentTargetingInteraction.InteractionId;
 
-        // Call it off first (it can't resolve on a refunded attack), then refund what locking in
-        // charged (and the parry mode it ended). A refund that can't be stored stays owed (the
-        // error shown) and is retried by the next targeting action. If the exchange resolved
-        // first, the attack stands: show the result
-        await TargetingManager.CancelAsync(id, "Cancelled by attacker");
-        if (IsResolved(interaction))
+        // Called off; the exchange gives back what locking in charged (and the parry mode it
+        // ended), now or, if it can't be saved yet, later. If it resolved first, the attack stands:
+        // show the result
+        ExchangeStepResult? result = null;
+        await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
+            result = await Exchange.CancelAsync(id, "Cancelled by attacker"));
+        if (result is not { Done: true })
         {
             RefreshCurrentInteraction(id);
             return;
         }
-        lockIns.Cancelled(id);
-        await RefundOwedAsync(id);
+        if (result.Message != null)
+            errorMessage = result.Message;
         showTargetingModal = false;
         currentTargetingInteraction = null;
     }
@@ -431,11 +304,8 @@ public partial class Play
     /// <summary>
     /// The page is going away (the back button or a link: enhanced navigation leaves the page)
     /// with our own attack not yet resolved: call it off, so its defender isn't left waiting on
-    /// an attack nobody can finish, then give back what locking it in charged. The page is gone,
-    /// so it cancels first (nobody could retry a refused refund here) and doesn't throw. When the
-    /// whole circuit closes (tab closed, page reloaded, back to a page loaded as a new document)
-    /// its services are disposed before this runs: the attack is still called off, but the
-    /// refund can't be stored.
+    /// an attack nobody can finish. The exchange gives back what locking it in charged, with or
+    /// without this page (also when the whole circuit is closing). Doesn't throw.
     /// </summary>
     private async Task CallOffOwnAttackOnLeaveAsync()
     {
@@ -444,17 +314,12 @@ public partial class Play
             return;
         try
         {
-            await TargetingManager.CancelAsync(interaction.InteractionId, $"{interaction.AttackerName} left the attack");
-            if (!IsResolved(interaction))
-            {
-                lockIns.Cancelled(interaction.InteractionId);
-                await RefundOwedAsync(interaction.InteractionId);
-            }
+            await Exchange.CancelAsync(interaction.InteractionId, $"{interaction.AttackerName} left the attack");
         }
         catch
         {
-            // The circuit is closing (the tab closed or reloaded): its services are gone, so the
-            // attack is called off but the refund can't be stored; nothing to show the error on
+            // The circuit is closing: nothing to show the error on (a refund that failed stays
+            // owed with the exchange, which retries it)
         }
     }
 
@@ -472,27 +337,32 @@ public partial class Play
     private async Task AcceptTargetingDamage()
     {
         if (currentTargetingInteraction == null) return;
-        await TargetingManager.AcceptDamageAsync(currentTargetingInteraction.InteractionId);
+        var interaction = currentTargetingInteraction;
 
-        // Apply damage (pending pools) and on-hit effects if we're the defender
+        // Damage (pending pools) and on-hit effects, applied once to our character as stored, if
+        // we're the defender; then the attacker is told
+        AcceptedHit? hit = null;
         if (!isTargetingAttacker && character != null)
         {
-            var outcome = await CombatService.ApplyHitAsync(character, currentTargetingInteraction);
-            // A miss can still have broken (or tested) concentration
-            if (!outcome.Applied && outcome.ConcentrationNote != null)
+            if (!await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
+                    hit = await Exchange.ApplyHitAsync(interaction.InteractionId)))
             {
-                await SaveCharacterAsync();
-                AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
+                StateHasChanged();
+                return;
             }
+        }
+        await TargetingManager.AcceptDamageAsync(interaction.InteractionId);
+
+        if (hit?.Outcome is { } outcome)
+        {
+            // A miss can still have broken (or tested) concentration
+            if (outcome.ConcentrationNote != null)
+                AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
             if (outcome.Applied)
             {
-                await SaveCharacterAsync();
-                if (outcome.ConcentrationNote != null)
-                    AddLogEntry(outcome.ConcentrationNote, ActivityCategory.Combat);
-
                 AddLogEntry($"Took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
-                    (outcome.Wounds > 0 ? $" and {currentTargetingInteraction.Resolution?.DescribeWounds()}" : "") +
-                    $" from {currentTargetingInteraction.AttackerName}", ActivityCategory.Combat);
+                    (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
+                    $" from {interaction.AttackerName}", ActivityCategory.Combat);
                 if (outcome.DurabilityChanges.Count > 0)
                     AddLogEntry($"Armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", ActivityCategory.Combat);
                 if (outcome.EffectsApplied.Count > 0)

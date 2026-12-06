@@ -7,9 +7,8 @@ namespace Threa.Client.Components.Pages.GamePlay;
 
 /// <summary>
 /// The GM as defender: player attacks on the table's NPCs arrive here, and the GM defends in the
-/// targeting modal (paying, refunding and applying the hit to the NPC as stored, through
-/// <see cref="TargetedDefenseService"/>; what was paid and is owed back is kept in a
-/// <see cref="DefenseLockInLedger"/>).
+/// targeting modal. Paying, refunding and applying the hit to the NPC as stored are the exchange's
+/// (<see cref="ExchangePayments"/>, through <see cref="TargetedExchange"/>).
 /// </summary>
 public partial class GmTable
 {
@@ -18,13 +17,12 @@ public partial class GmTable
     private bool showNpcTargetingModal;
     private GameMechanics.CharacterEdit? targetedNpc;
 
-    // The NPC defenses this page paid for, each refunded once: when the lock-in is edited, or the
-    // attacker calls the exchange off before it resolves. One lock-in or edit at a time per exchange
-    private readonly DefenseLockInLedger npcDefenses = new();
+    // The exchanges this page locked an NPC's defense in, to unlock when the page goes away
+    private readonly HashSet<Guid> npcLockIns = [];
 
-    // Exchanges whose hit was applied, so Accept Damage applies it once
-    private readonly HashSet<Guid> npcHitsApplied = [];
-    private readonly HashSet<Guid> npcHitsApplying = [];
+    /// <summary>This page's lock-in or edit of an NPC defense is running (its button waits).</summary>
+    private bool IsNpcTargetingBusy => npcTargetingBusy;
+    private bool npcTargetingBusy;
 
     // Changed when applying a hit fails, so the targeting modal is rebuilt with Accept Damage offered again
     private int npcTargetingModalVersion;
@@ -62,12 +60,9 @@ public partial class GmTable
     {
         if (_disposed || table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(async () =>
+        _ = InvokeAsync(() =>
         {
-            // The confirmed defense's payment was spent on the exchange; an earlier one whose
-            // refund failed is still owed
-            npcDefenses.Resolved(e.InteractionId);
-            await RefundOwedNpcDefensesAsync(e.InteractionId);
+            // The confirmed defense's payment was spent on the exchange
             EndPendingRequest(e.InteractionId);
             StateHasChanged();
         });
@@ -77,12 +72,10 @@ public partial class GmTable
     {
         if (_disposed || table == null || e.TableId != table.Id) return;
 
-        _ = InvokeAsync(async () =>
+        _ = InvokeAsync(() =>
         {
-            // The attacker called it off: give back what the NPC's defense was charged (a lock-in
-            // still being saved refunds itself when it finds the exchange called off)
-            npcDefenses.Cancelled(e.InteractionId);
-            await RefundOwedNpcDefensesAsync(e.InteractionId);
+            // The attacker called it off: the exchange gives back what the NPC's defense was
+            // charged (its character update reloads the list)
             EndPendingRequest(e.InteractionId);
             StateHasChanged();
         });
@@ -144,7 +137,7 @@ public partial class GmTable
     {
         if (currentNpcTargetingInteraction == null) return;
         // A lock-in or edit being saved confirms the defense it started with: no changes meanwhile
-        if (npcDefenses.IsBusy(currentNpcTargetingInteraction.InteractionId)) return;
+        if (npcTargetingBusy) return;
         await TargetingManager.UpdateDefenderDataAsync(currentNpcTargetingInteraction.InteractionId, data);
     }
 
@@ -163,212 +156,105 @@ public partial class GmTable
     {
         // The modal can be closed while this runs: work on the exchange it started with
         var interaction = currentNpcTargetingInteraction;
-        if (interaction?.DefenderData is not { } defense) return Task.CompletedTask;
-        return confirmed ? LockInNpcDefenseAsync(interaction, defense) : EditNpcDefenseAsync(interaction, defense);
+        if (interaction?.DefenderData is not { } defense || npcTargetingBusy) return Task.CompletedTask;
+        return OneAtATimeAsync(() => confirmed ? LockInNpcDefenseAsync(interaction, defense) : EditNpcDefenseAsync(interaction));
+    }
+
+    // One lock-in or edit at a time from this page: a second click while one runs is ignored
+    private async Task OneAtATimeAsync(Func<Task> step)
+    {
+        npcTargetingBusy = true;
+        try
+        {
+            await step();
+        }
+        finally
+        {
+            npcTargetingBusy = false;
+        }
     }
 
     /// <summary>
-    /// The NPC pays for the defense as stored now (round processing or an agent may have saved it
-    /// since the modal opened), in one unit of work, and its current armor, shield and skills go
-    /// to damage resolution. Then that same defense is confirmed.
+    /// The exchange pays for the NPC's defense on the NPC as stored now (round processing or an
+    /// agent may have saved it since the modal opened), in one unit of work, attaches its current
+    /// armor, shield and skills, and confirms that same defense (<see cref="ExchangePayments"/>).
+    /// A second click while it runs waits for it and finds the defense locked in.
     /// </summary>
     private async Task LockInNpcDefenseAsync(TargetingInteraction interaction, TargetingDefenderData defense)
     {
         var id = interaction.InteractionId;
-        // A second click (while this one is saved, or once it confirmed), or an exchange that has
-        // ended, does nothing
-        if (interaction.DefenderConfirmed || interaction.State is TargetingState.Resolved or TargetingState.Cancelled
-            || !npcDefenses.TryBeginLockIn(id))
-            return;
-        // Refunds still owed for exchanges that have ended get another try
-        await RetryOwedNpcDefensesAsync();
-
-        DefenseLockIn lockIn;
+        LockInResult result;
         try
         {
-            lockIn = await DefenseService.LockInAsync(interaction.DefenderId, defense);
+            result = await Exchange.LockInDefenseAsync(id, defense);
         }
         catch (Exception ex)
         {
-            npcDefenses.AbortLockIn(id);
             Logger.LogWarning(ex, "Locking in the defense of character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
             errorMessage = UserErrors.Describe(ex);
             await ReloadTargetedNpcAsync(interaction.DefenderId);
-            await UnconfirmQuietlyAsync(interaction, defense);
             return;
         }
-        KeepTargetedNpc(lockIn.Defender);
-        if (lockIn.Refusal != null)
-        {
-            npcDefenses.AbortLockIn(id);
-            errorMessage = lockIn.Refusal;
-            await UnconfirmQuietlyAsync(interaction, defense);
-            return;
-        }
-
-        if (!npcDefenses.EndLockIn(id, interaction.DefenderId, lockIn.Paid ? defense : null))
-        {
-            // Called off while the payment was being saved: give it back now
-            await RefundOwedNpcDefensesAsync(id);
-            return;
-        }
-        // Confirm the defense that was paid for and given the NPC's equipment (not whatever the
-        // exchange carries now)
-        try
-        {
-            await TargetingManager.UpdateDefenderDataAsync(id, defense, isConfirmed: true);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Confirming the defense of character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
-            errorMessage = UserErrors.Describe(ex);
-        }
-        var now = TargetingManager.GetInteraction(id) ?? interaction;
-        if (now.State == TargetingState.Cancelled)
-        {
-            // Called off before the confirmation landed (its message may not have arrived yet)
-            npcDefenses.Cancelled(id);
-            await RefundOwedNpcDefensesAsync(id);
-        }
-        else if (now.State != TargetingState.Resolved && !now.DefenderConfirmed && npcDefenses.TryBeginEdit(id))
-        {
-            // The confirmation didn't take: the payment is owed back
-            npcDefenses.EndEdit(id, unconfirmed: true);
-            await RefundOwedNpcDefensesAsync(id);
-        }
-    }
-
-    // Takes a refused or failed lock-in's defense back to unconfirmed (a failure here only logs)
-    private async Task UnconfirmQuietlyAsync(TargetingInteraction interaction, TargetingDefenderData defense)
-    {
-        try
-        {
-            await TargetingManager.UpdateDefenderDataAsync(interaction.InteractionId, defense, false);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Unconfirming the defense of character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
-        }
+        // The NPC as stored now (its AP and FAT limit the boosts)
+        await ReloadTargetedNpcAsync(interaction.DefenderId);
+        if (result.Confirmed)
+            npcLockIns.Add(id);
+        else if (result.Message != null)
+            errorMessage = result.Message;
+        RefreshNpcInteraction(id);
     }
 
     /// <summary>
-    /// Editing a locked-in defense: it's unconfirmed first, so it can't resolve on a refunded
-    /// payment, then what locking it in charged is given back. A failed refund stays owed (and is
-    /// tried again on the next edit, the cancel or the result).
+    /// Editing a locked-in defense: the exchange unconfirms it first, so it can't resolve on a
+    /// refunded payment, then gives back what locking it in charged (now, or later if it can't be
+    /// saved yet).
     /// </summary>
-    private async Task EditNpcDefenseAsync(TargetingInteraction interaction, TargetingDefenderData defense)
+    private async Task EditNpcDefenseAsync(TargetingInteraction interaction)
     {
         var id = interaction.InteractionId;
-        if (!npcDefenses.TryBeginEdit(id)) return;
         try
         {
-            await TargetingManager.UpdateDefenderDataAsync(id, defense, false);
+            var result = await Exchange.UnlockAsync(id, ExchangeSide.Defender);
+            if (result.Message != null)
+                errorMessage = result.Message;
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Unlocking the defense of character {CharacterId} failed at table {TableId}", interaction.DefenderId, TableId);
             errorMessage = UserErrors.Describe(ex);
         }
-        finally
-        {
-            // Owed when the defense is no longer confirmed (unless a resolution that got in first spent it)
-            var now = TargetingManager.GetInteraction(id) ?? interaction;
-            npcDefenses.EndEdit(id, unconfirmed: now.State != TargetingState.Resolved
-                && (now.State == TargetingState.Cancelled || !now.DefenderConfirmed));
-        }
-        await RefundOwedNpcDefensesAsync(id);
+        await ReloadTargetedNpcAsync(interaction.DefenderId);
+        RefreshNpcInteraction(id);
     }
 
-    // How often, and how far apart, a refund for an exchange that has ended is tried again at once
-    // (no edit, cancel or result will come for it to retry on)
-    private const int EndedRefundRetries = 2;
-    private static readonly TimeSpan EndedRefundRetryDelay = TimeSpan.FromSeconds(2);
-
-    // Gives back each payment the exchange owes, and the parry mode it ended, on the NPC as
-    // stored (the modal may be closed). A payment stays owed until its refund is saved; for an
-    // exchange that has ended, a failed refund is tried again at once (a few times), and later on
-    // the page's next lock-in or table update (RetryOwedNpcDefensesAsync).
-    private async Task RefundOwedNpcDefensesAsync(Guid interactionId, bool retryNow = true)
+    private void RefreshNpcInteraction(Guid id)
     {
-        for (int attempt = 0; ; attempt++)
-        {
-            Exception? failure = null;
-            int? defenderId = null;
-            foreach (var payment in npcDefenses.TakeOwed(interactionId))
-            {
-                try
-                {
-                    KeepTargetedNpc(await DefenseService.RefundAsync(payment.DefenderId, payment.Cost));
-                    npcDefenses.RefundSaved(interactionId, payment);
-                }
-                catch (Exception ex)
-                {
-                    npcDefenses.RefundFailed(interactionId, payment);
-                    Logger.LogWarning(ex, "Couldn't refund the defense of character {CharacterId} (attempt {Attempt})", payment.DefenderId, attempt + 1);
-                    failure = ex;
-                    defenderId = payment.DefenderId;
-                }
-            }
-            if (failure == null)
-            {
-                // The message about an owed refund goes once nothing is owed any more
-                if (owedRefundMessage != null && errorMessage == owedRefundMessage && npcDefenses.ExchangesOwing().Count == 0)
-                    errorMessage = owedRefundMessage = null;
-                return;
-            }
-
-            bool ended = npcDefenses.IsEnded(interactionId);
-            if (retryNow && ended && attempt < EndedRefundRetries && !_disposed)
-            {
-                await Task.Delay(EndedRefundRetryDelay);
-                continue;
-            }
-            errorMessage = owedRefundMessage = $"The defense's cost wasn't given back: {UserErrors.Describe(failure)}" +
-                " It will be tried again later.";
-            Logger.LogWarning("A defense refund for character {CharacterId} is still owed at table {TableId}", defenderId, TableId);
-            return;
-        }
-    }
-
-    // The error shown for a refund still owed (cleared once it's given back)
-    private string? owedRefundMessage;
-
-    // Tries again the refunds still owed (exchanges that ended while a refund failed). Cheap when
-    // nothing is owed; called on the page's lock-ins and table updates
-    private async Task RetryOwedNpcDefensesAsync()
-    {
-        foreach (var id in npcDefenses.ExchangesOwing())
-            await RefundOwedNpcDefensesAsync(id, retryNow: false);
+        if (currentNpcTargetingInteraction?.InteractionId == id && TargetingManager.GetInteraction(id) is { } now)
+            currentNpcTargetingInteraction = now;
     }
 
     /// <summary>
-    /// Best effort when the page goes away (the ledger is the page's): each open exchange whose
-    /// paid defense is confirmed is unconfirmed and refunded, and the refunds still owed are tried
-    /// again. An exchange the attacker cancels after the page has gone isn't seen here.
+    /// Best effort when the page goes away: the NPC defenses it locked in that are still open are
+    /// unlocked (the exchange refunds them), so no NPC stays committed to a defense nobody can
+    /// change. An exchange the attacker cancels after the page has gone is refunded by the
+    /// exchange too.
     /// </summary>
     private async Task ReleaseNpcDefensesAsync()
     {
-        foreach (var id in npcDefenses.OpenPaidExchanges())
+        foreach (var id in npcLockIns.ToList())
         {
-            var interaction = TargetingManager.GetInteraction(id);
-            if (interaction?.DefenderData is not { } defense || !npcDefenses.TryBeginEdit(id)) continue;
+            if (TargetingManager.GetInteraction(id) is not { DefenderConfirmed: true, State: not (TargetingState.Resolved or TargetingState.Cancelled) })
+                continue;
             try
             {
-                await TargetingManager.UpdateDefenderDataAsync(id, defense, false);
+                await Exchange.UnlockAsync(id, ExchangeSide.Defender);
             }
             catch (Exception ex)
             {
-                Logger.LogWarning(ex, "Unconfirming an NPC defense on leaving table {TableId} failed", TableId);
-            }
-            finally
-            {
-                var now = TargetingManager.GetInteraction(id) ?? interaction;
-                npcDefenses.EndEdit(id, unconfirmed: now.State != TargetingState.Resolved
-                    && (now.State == TargetingState.Cancelled || !now.DefenderConfirmed));
+                Logger.LogWarning(ex, "Unlocking an NPC defense on leaving table {TableId} failed", TableId);
             }
         }
-        foreach (var id in npcDefenses.ExchangesOwing())
-            await RefundOwedNpcDefensesAsync(id, retryNow: false);
+        npcLockIns.Clear();
     }
 
     // The NPC as just saved replaces the modal's copy (its AP and FAT limit the boosts)
@@ -414,16 +300,17 @@ public partial class GmTable
         var interaction = currentNpcTargetingInteraction;
         if (interaction == null) return;
         var id = interaction.InteractionId;
-        if (npcHitsApplied.Contains(id) || !npcHitsApplying.Add(id)) return;
 
-        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too. Applied
-        // to the NPC as stored now, in one unit of work, before the attacker is told it was accepted
+        // Damage goes into the pending pools; weapon/ammo on-hit effects apply to NPCs too. The
+        // exchange applies it once, to the NPC as stored now, in one unit of work, before the
+        // attacker is told it was accepted
         HitOutcome outcome;
         try
         {
-            var accepted = await DefenseService.ApplyHitAsync(interaction);
-            npcHitsApplied.Add(id);
-            KeepTargetedNpc(accepted.Defender);
+            var accepted = await Exchange.ApplyHitAsync(id);
+            if (accepted is null)
+                return; // Already applied (a second click)
+            await ReloadTargetedNpcAsync(interaction.DefenderId);
             outcome = accepted.Outcome;
         }
         catch (Exception ex)
@@ -435,10 +322,6 @@ public partial class GmTable
             npcTargetingModalVersion++;
             StateHasChanged();
             return;
-        }
-        finally
-        {
-            npcHitsApplying.Remove(id);
         }
 
         try

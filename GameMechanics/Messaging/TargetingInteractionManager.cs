@@ -26,6 +26,9 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     private readonly ILogger<TargetingInteractionManager> _logger;
     private readonly object _queueLock = new();
 
+    /// <inheritdoc />
+    public event EventHandler<TargetingChangedEventArgs>? InteractionChanged;
+
     public TargetingInteractionManager(
         ITimeEventPublisher publisher,
         IDiceRoller diceRoller,
@@ -176,6 +179,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         }
 
         bool bothConfirmed;
+        bool unconfirmed;
         lock (LockFor(interactionId))
         {
             if (IsFinished(interaction))
@@ -184,6 +188,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 return;
             }
 
+            unconfirmed = interaction.AttackerConfirmed && !isConfirmed;
             interaction.AttackerData = data;
             interaction.AttackerConfirmed = isConfirmed;
             interaction.UpdatedAt = DateTime.UtcNow;
@@ -196,6 +201,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         _logger.LogDebug("Updated attacker data for interaction {InteractionId}, Confirmed: {Confirmed}",
             interactionId, isConfirmed);
+        if (unconfirmed)
+            RaiseChanged(interaction, TargetingChange.AttackerUnconfirmed);
 
         var message = new TargetingUpdateMessage
         {
@@ -227,6 +234,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         }
 
         bool bothConfirmed;
+        bool unconfirmed;
         lock (LockFor(interactionId))
         {
             if (IsFinished(interaction))
@@ -235,6 +243,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 return;
             }
 
+            unconfirmed = interaction.DefenderConfirmed && !isConfirmed;
             interaction.DefenderData = data;
             interaction.DefenderConfirmed = isConfirmed;
             interaction.UpdatedAt = DateTime.UtcNow;
@@ -251,6 +260,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         _logger.LogDebug("Updated defender data for interaction {InteractionId}, Confirmed: {Confirmed}",
             interactionId, isConfirmed);
+        if (unconfirmed)
+            RaiseChanged(interaction, TargetingChange.DefenderUnconfirmed);
 
         var message = new TargetingUpdateMessage
         {
@@ -319,6 +330,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         _logger.LogInformation("Cancelled targeting interaction {InteractionId}: {Reason}",
             interactionId, reason ?? "No reason provided");
+        RaiseChanged(interaction, TargetingChange.Cancelled);
 
         // Clean up queues
         RemoveFromQueues(interaction);
@@ -393,6 +405,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         _logger.LogInformation("Resolved targeting interaction {InteractionId}: Hit={IsHit}, SV={SV}",
             interactionId, resolution.IsHit, resolution.SuccessValue);
+        RaiseChanged(interaction, TargetingChange.Resolved);
 
         // Clean up queues
         RemoveFromQueues(interaction);
@@ -451,6 +464,19 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             _interactions.TryRemove(interaction.InteractionId, out _);
             _interactionLocks.TryRemove(interaction.InteractionId, out _);
         });
+    }
+
+    // A handler's failure is logged, not passed on to whoever changed the exchange
+    private void RaiseChanged(TargetingInteraction interaction, TargetingChange change)
+    {
+        try
+        {
+            InteractionChanged?.Invoke(this, new TargetingChangedEventArgs(interaction, change));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Handling {Change} of targeting interaction {InteractionId} failed", change, interaction.InteractionId);
+        }
     }
 
     private object LockFor(Guid interactionId) => _interactionLocks.GetOrAdd(interactionId, _ => new object());

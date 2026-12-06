@@ -245,6 +245,28 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual(10, brigand.Fatigue.Value);
         Assert.IsTrue(CombatStanceBehavior.IsInParryMode(brigand), "A cancelled attack doesn't end parry mode");
     }
+
+    /// <summary>
+    /// Nobody defends within the exchange timeout: the attack is called off (it can't resolve
+    /// later on a refunded payment) and its cost given back.
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_NobodyDefendsInTime_CalledOffAndRefunded()
+    {
+        var s = await SetupAsync();
+        s.Actions.ExchangeTimeout = TimeSpan.FromMilliseconds(300);
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+        var result = await attack;
+
+        Assert.AreEqual("Cancelled", result.Outcome, result.Message);
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Refunded");
+        Assert.AreEqual(10, brigand.Fatigue.Value);
+    }
     [TestMethod]
     public async Task Attack_UnknownWeapon_RefusedWithTheWeaponList()
     {

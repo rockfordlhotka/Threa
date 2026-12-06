@@ -82,8 +82,6 @@ public partial class GmTable
             {
                 Logger.LogWarning(ex, "Handling a {Message} failed at table {TableId}", what, table?.Id);
             }
-            // NPC defense refunds still owed for exchanges that have ended get another try
-            await RetryOwedNpcDefensesAsync();
         });
     }
 
@@ -108,6 +106,11 @@ public partial class GmTable
             try
             {
                 await RefreshCharacterListAsync();
+                // The NPC defending in the targeting modal (a payment or refund of its exchange)
+                await ReloadTargetedNpcAsync(e.CharacterId);
+                // A refund that was owed is stored now
+                if (GameMechanics.Combat.ExchangePayments.IsRefund(e) && errorMessage == GameMechanics.Combat.ExchangePayments.RefundOwedMessage)
+                    errorMessage = null;
                 StateHasChanged();
             }
             catch (Exception ex)
@@ -183,8 +186,8 @@ public partial class GmTable
         {
             Logger.LogWarning(ex, "Unsubscribing from time events failed at table {TableId}", TableId);
         }
-        // The NPC defenses this page paid for are its own to refund: unlock and refund the open
-        // ones and retry what's owed (best effort; see GmTable.NpcTargeting.cs)
+        // The NPC defenses this page locked in and are still open are unlocked (the exchange
+        // refunds them; best effort, see GmTable.NpcTargeting.cs)
         try
         {
             await ReleaseNpcDefensesAsync();
