@@ -35,7 +35,7 @@
                 </tr>
                 <tr>
                     <td>Weapon Modifier:</td>
-                    <td class="fw-bold">+@(Weapon?.WeaponAVModifier ?? 0)</td>
+                    <td class="fw-bold">@Signed(Weapon?.WeaponAVModifier ?? 0)</td>
                 </tr>
                 @if (Setup.BoostValue > 0)
                 {
@@ -113,44 +113,37 @@
                             <td class="fw-bold">@(RangeModifiers.GetSizeModifier(Setup.TargetSize) >= 0 ? "+" : "")@RangeModifiers.GetSizeModifier(Setup.TargetSize)</td>
                         </tr>
                     }
-                    @if (Setup.TvAdjustment != 0)
+                    @if (Setup.DodgeAdjustment(Weapon) != 0)
                     {
                         <tr>
                             <td>Dodge Adjustment:</td>
-                            <td class="fw-bold">+@Setup.TvAdjustment</td>
+                            <td class="fw-bold">@Signed(Setup.DodgeAdjustment(Weapon))</td>
                         </tr>
                     }
-                    @if (Setup.FireMode == FireMode.Burst)
+                    @if (Setup.FireModeTVModifier(Weapon) != 0)
                     {
                         <tr>
-                            <td>Burst Fire:</td>
-                            <td class="fw-bold">+1</td>
-                        </tr>
-                    }
-                    @if (Setup.FireMode == FireMode.Suppression)
-                    {
-                        <tr>
-                            <td>Suppression Fire:</td>
-                            <td class="fw-bold">+3</td>
+                            <td>@(Setup.FireMode == FireMode.Burst ? "Burst Fire:" : "Suppression Fire:")</td>
+                            <td class="fw-bold">@Signed(Setup.FireModeTVModifier(Weapon))</td>
                         </tr>
                     }
                 }
                 <tr class="table-active">
                     <td><strong>Target Value (TV):</strong></td>
-                    <td><strong class="fs-5">@(IsAnonymousTarget ? Setup.AnonymousTVModifier : Setup.TV())</strong></td>
+                    <td><strong class="fs-5">@(IsAnonymousTarget ? Setup.AnonymousTVModifier : Setup.TV(Weapon))</strong></td>
                 </tr>
                 <tr>
                     <td colspan="2"><hr class="my-1" /></td>
                 </tr>
                 <tr>
                     <td>Base SV Modifier:</td>
-                    <td class="fw-bold">+@(Weapon?.BaseSV ?? 0)</td>
+                    <td class="fw-bold">@Signed(Weapon?.BaseSV ?? 0)</td>
                 </tr>
-                @if (Weapon?.AmmoDamageModifier != 0)
+                @if (Weapon is { AmmoDamageModifier: not 0 })
                 {
                     <tr>
                         <td>Ammo Modifier:</td>
-                        <td class="fw-bold">+@(Weapon?.AmmoDamageModifier ?? 0)</td>
+                        <td class="fw-bold">@Signed(Weapon.AmmoDamageModifier)</td>
                     </tr>
                 }
                 <tr>
@@ -215,4 +208,7 @@
 
     [Parameter]
     public EventCallback OnRoll { get; set; }
+
+    // A modifier with its sign: +2, -1, +0
+    private static string Signed(int value) => value.ToString("+0;-0;+0");
 }

@@ -23,6 +23,15 @@ public readonly record struct ActionCost(int AP, int FAT)
         costType == ActionCostType.TwoAP
             ? new ActionCost(2 + apBoost, fatBoost)
             : new ActionCost(1 + apBoost, 1 + fatBoost);
+
+    /// <summary>
+    /// The cost an action screen offers first: 1 AP + 1 FAT when the character has both, else
+    /// 2 AP when they have 2 AP, else 1 AP + 1 FAT (neither can be paid).
+    /// </summary>
+    public static ActionCostType DefaultType(int availableAP, int fatigue) =>
+        availableAP >= 1 && fatigue >= 1 ? ActionCostType.OneAPOneFat
+        : availableAP >= 2 ? ActionCostType.TwoAP
+        : ActionCostType.OneAPOneFat;
 }
 
 /// <summary>

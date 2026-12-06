@@ -27,7 +27,7 @@
         <!-- Attack Setup -->
         <div class="row">
             <div class="col-md-6">
-                <RangedWeaponCard Weapons="AvailableWeapons" @bind-SelectedIndex="selectedWeaponIndex" />
+                <RangedWeaponCard Weapons="AvailableWeapons" SelectedIndex="selectedWeaponIndex" SelectedIndexChanged="SelectWeapon" />
 
                 <RangedFireModeCard Weapon="GetSelectedWeapon()" Setup="setup" OnChanged="StateHasChanged" />
 
@@ -52,7 +52,9 @@
                         <strong>@(ActionCostStep + 1). Boost (Optional)</strong>
                     </div>
                     <div class="card-body">
-                        <BoostSelector AvailableAP="@setup.AvailableAPForBoost(Character?.ActionPoints.Available ?? 0)"
+                        @* A new cost type clears the boost (setup.SetCostType): a new card shows it cleared *@
+                        <BoostSelector @key="setup.CostType"
+                                       AvailableAP="@setup.AvailableAPForBoost(Character?.ActionPoints.Available ?? 0)"
                                        AvailableFAT="@setup.AvailableFATForBoost(Character?.Fatigue.Value ?? 0)"
                                        CostType="@setup.CostType"
                                        OnBoostChanged="OnBoostChanged"
@@ -74,7 +76,8 @@
         <div class="card">
             @if (isAnonymousTarget)
             {
-                <RangedAnonymousResult Result="attackResult!" TVModifier="setup.AnonymousTVModifier" />
+                <RangedAnonymousResult Result="attackResult!" TVModifier="setup.AnonymousTVModifier"
+                                       ExtraDamage="extraDamage" CriticalExtraDamage="criticalExtraDamage" />
             }
             else
             {
@@ -130,22 +133,40 @@
     // Setup state: the weapon, and the rest of the player's choices
     private int selectedWeaponIndex;
     private readonly RangedAttackSetup setup = new();
+    // The weapon the setup's fire mode was chosen for
+    private Guid? setupWeaponId;
 
     // Result state
     private bool hasRolled;
     private FirearmAttackResult? attackResult;
 
+    protected override void OnInitialized()
+    {
+        // The cost the Action Cost card starts with
+        setup.ResetCost(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
+    }
+
     protected override void OnParametersSet()
     {
-        // Set default fire mode based on weapon capabilities
-        // Note: AOE is not a fire mode - it's determined by weapon/ammo properties
+        // The host re-renders (e.g. after the save on Roll): keep the player's fire mode unless
+        // the weapon is a different one
+        SyncWeapon();
+    }
+
+    private void SelectWeapon(int index)
+    {
+        selectedWeaponIndex = index;
+        SyncWeapon();
+    }
+
+    // A fire mode the selected weapon supports (its first, the first time), when the weapon changes.
+    // Note: AOE is not a fire mode - it's determined by weapon/ammo properties
+    private void SyncWeapon()
+    {
         var weapon = GetSelectedWeapon();
-        if (weapon != null)
-        {
-            if (weapon.SupportsSingle) setup.FireMode = FireMode.Single;
-            else if (weapon.SupportsBurst) setup.FireMode = FireMode.Burst;
-            else if (weapon.SupportsSuppression) setup.FireMode = FireMode.Suppression;
-        }
+        if (weapon == null || weapon.ItemId == setupWeaponId) return;
+        setupWeaponId = weapon.ItemId;
+        setup.SelectWeapon(weapon);
     }
 
     private RangedWeaponInfo? GetSelectedWeapon()
@@ -245,12 +266,24 @@
 
         // Save character state
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+
+        // The rounds are fired with the roll, whether the player then takes Done, New Attack,
+        // Change Target or Cancel (COMBAT_SYSTEM.md "Fire Modes": they're used whether or not they hit).
+        // Done records the same count again, which changes nothing
+        if (Character != null && !attackResult.InsufficientAmmo && attackResult.AmmoConsumed > 0
+            && await CombatService.ConsumeAmmoAsync(Character.Id, weapon.ItemId, attackResult.AmmoRemaining) > 0)
+        {
+            // The next shot starts from what's left (the host's own copy of the weapon)
+            weapon.LoadedAmmo = attackResult.AmmoRemaining;
+        }
     }
 
     private void ResetAttack()
     {
         hasRolled = false;
         attackResult = null;
+        // The Action Cost and Boost cards start afresh: so do the cost and boost they set
+        setup.ResetCost(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
     }
 
     private async Task CompleteAttack()

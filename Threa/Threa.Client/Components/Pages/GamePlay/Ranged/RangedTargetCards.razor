@@ -27,7 +27,8 @@ else
         </div>
         <div class="card-body">
             <div class="d-flex flex-wrap gap-2">
-                @foreach (var range in Enum.GetValues<RangeCategory>())
+                @* Out of range can't be hit: not a range to shoot at *@
+                @foreach (var range in Enum.GetValues<RangeCategory>().Where(r => r != RangeCategory.OutOfRange))
                 {
                     <button class="btn @(Setup.Range == range ? "btn-primary" : "btn-outline-secondary")"
                             @onclick="() => SelectRange(range)">

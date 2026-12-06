@@ -118,6 +118,29 @@ public class RangedWeaponInfo
     /// </summary>
     public int SuppressiveRounds { get; set; } = 10;
 
+    /// <summary>Whether the weapon can fire in <paramref name="mode"/>.</summary>
+    public bool Supports(FireMode mode) => mode switch
+    {
+        FireMode.Single => SupportsSingle,
+        FireMode.Burst => SupportsBurst,
+        FireMode.Suppression => SupportsSuppression,
+        _ => false
+    };
+
+    /// <summary>
+    /// The fire mode to use with this weapon: <paramref name="preferred"/> if the weapon supports
+    /// it, else the first it supports (single, burst, suppression), else single.
+    /// </summary>
+    public FireMode FireModeOrDefault(FireMode preferred)
+    {
+        if (Supports(preferred)) return preferred;
+        foreach (var mode in new[] { FireMode.Single, FireMode.Burst, FireMode.Suppression })
+        {
+            if (Supports(mode)) return mode;
+        }
+        return FireMode.Single;
+    }
+
     // ========== AOE Properties (from weapon or loaded ammo) ==========
 
     /// <summary>

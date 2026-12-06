@@ -119,6 +119,15 @@ public class FirearmAttackRequest
     }
 
     /// <summary>
+    /// The TV the attack (its first round) is rolled against: <see cref="CalculateFinalTV"/> plus
+    /// the fire mode's modifier, none for an AOE attack (<see cref="RangedFire.AttackTVModifier"/>).
+    /// </summary>
+    public int CalculateTV()
+    {
+        return CalculateFinalTV() + RangedFire.AttackTVModifier(FireMode, IsAOEAttack);
+    }
+
+    /// <summary>
     /// Calculates the effective AV base (before dice roll).
     /// </summary>
     public int CalculateAVBase()
