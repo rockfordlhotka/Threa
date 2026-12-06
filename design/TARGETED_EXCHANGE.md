@@ -210,13 +210,10 @@ refund is made without the page.
 - An NPC defense whose attacker never locks in stays locked in (and paid): the attack can still
   resolve (at the latest when the round ends), and its hit lands then.
 - On an app restart, what was paid for an exchange still open stays spent (below).
-
-## Current behavior, open question
-
-- **End Combat and settled hits.** End Combat settles the open exchanges (a locked-in attack's hit
-  lands in the defender's pending pools), but no round processing runs at End Combat, so that
-  damage stays pending until the next time advance (End round, a time skip) applies it. Question
-  for Rocky: should End Combat apply the pending damage at once?
+- **End Combat and settled hits**: End Combat settles the open exchanges (a locked-in attack's hit
+  lands in the defender's pending pools) and runs no round processing, so that damage stays pending
+  until the next time advance (End round, a time skip) applies it. That is the design: pending pools
+  are processed when time changes, not when combat ends.
 
 ## An app restart
 
