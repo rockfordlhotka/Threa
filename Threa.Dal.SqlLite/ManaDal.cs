@@ -24,7 +24,7 @@ public class ManaDal : IManaDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM CharacterMana WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
+            var sql = "SELECT Id, Json FROM CharacterMana WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
@@ -32,8 +32,7 @@ public class ManaDal : IManaDal
             using var reader = await command.ExecuteReaderAsync();
             if (!reader.Read())
                 return null;
-            string json = reader.GetString(0);
-            return JsonSerializer.Deserialize<CharacterMana>(json);
+            return Read(reader);
         }
         catch (Exception ex)
         {
@@ -46,7 +45,7 @@ public class ManaDal : IManaDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM CharacterMana WHERE CharacterId = @CharacterId";
+            var sql = "SELECT Id, Json FROM CharacterMana WHERE CharacterId = @CharacterId";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@CharacterId", characterId);
@@ -54,8 +53,7 @@ public class ManaDal : IManaDal
             var pools = new List<CharacterMana>();
             while (reader.Read())
             {
-                string json = reader.GetString(0);
-                var pool = JsonSerializer.Deserialize<CharacterMana>(json);
+                var pool = Read(reader);
                 if (pool != null)
                     pools.Add(pool);
             }
@@ -72,39 +70,17 @@ public class ManaDal : IManaDal
         using var connection = _db.Open();
         try
         {
-            // Check if exists
-            var existing = await GetManaPoolAsync(manaPool.CharacterId, manaPool.MagicSchool);
-            string sql;
-
-            if (existing == null)
-            {
-                sql = @"INSERT INTO CharacterMana (CharacterId, MagicSchool, Json)
-                        VALUES (@CharacterId, @MagicSchool, @Json)";
-            }
-            else
-            {
-                manaPool.Id = existing.Id;
-                sql = @"UPDATE CharacterMana SET Json = @Json
-                        WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
-            }
-
+            // One pool per character and school: insert it, or replace the stored one. The
+            // row's id is the pool's id (reads set it from the row, not the JSON).
             using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText = @"INSERT INTO CharacterMana (CharacterId, MagicSchool, Json)
+                        VALUES (@CharacterId, @MagicSchool, @Json)
+                        ON CONFLICT(CharacterId, MagicSchool) DO UPDATE SET Json = excluded.Json
+                        RETURNING Id";
             command.Parameters.AddWithValue("@CharacterId", manaPool.CharacterId);
             command.Parameters.AddWithValue("@MagicSchool", (int)manaPool.MagicSchool);
             command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(manaPool));
-            await command.ExecuteNonQueryAsync();
-
-            if (existing == null)
-            {
-                using var idCommand = connection.CreateCommand();
-                idCommand.CommandText = "SELECT last_insert_rowid()";
-                long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
-                if (lastInsertId.HasValue)
-                {
-                    manaPool.Id = (int)lastInsertId.Value;
-                }
-            }
+            manaPool.Id = Convert.ToInt32(await command.ExecuteScalarAsync());
 
             return manaPool;
         }
@@ -116,20 +92,34 @@ public class ManaDal : IManaDal
 
     public async Task UpdateCurrentManaAsync(int characterId, MagicSchool school, int currentMana)
     {
+        using var connection = _db.Open();
         try
         {
-            var pool = await GetManaPoolAsync(characterId, school);
-            if (pool != null)
-            {
-                pool.CurrentMana = currentMana;
-                pool.LastUpdated = DateTime.UtcNow;
-                await SaveManaPoolAsync(pool);
-            }
+            // One statement: nothing can land between a read and a write. A missing pool
+            // matches nothing (quietly, as before).
+            using var command = connection.CreateCommand();
+            command.CommandText = @"UPDATE CharacterMana
+                        SET Json = json_set(Json, '$.CurrentMana', @CurrentMana, '$.LastUpdated', @LastUpdated)
+                        WHERE CharacterId = @CharacterId AND MagicSchool = @MagicSchool";
+            command.Parameters.AddWithValue("@CurrentMana", currentMana);
+            command.Parameters.AddWithValue("@LastUpdated", DateTime.UtcNow.ToString("O"));
+            command.Parameters.AddWithValue("@CharacterId", characterId);
+            command.Parameters.AddWithValue("@MagicSchool", (int)school);
+            await command.ExecuteNonQueryAsync();
         }
         catch (Exception ex)
         {
             throw new OperationFailedException($"Error updating current mana for character {characterId}", ex);
         }
+    }
+
+    /// <summary>A pool from a row read as (Id, Json): the id is the row's.</summary>
+    private static CharacterMana? Read(SqliteDataReader reader)
+    {
+        var pool = JsonSerializer.Deserialize<CharacterMana>(reader.GetString(1));
+        if (pool != null)
+            pool.Id = reader.GetInt32(0);
+        return pool;
     }
 
     public Task InitializeManaPoolsAsync(int characterId)

@@ -24,15 +24,14 @@ public class EffectDefinitionDal : IEffectDefinitionDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM EffectDefinitions";
+            var sql = "SELECT Id, Json FROM EffectDefinitions";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
             var definitions = new List<EffectDefinition>();
             while (reader.Read())
             {
-                string json = reader.GetString(0);
-                var definition = JsonSerializer.Deserialize<EffectDefinition>(json);
+                var definition = Read(reader);
                 if (definition != null && definition.IsActive)
                     definitions.Add(definition);
             }
@@ -55,15 +54,14 @@ public class EffectDefinitionDal : IEffectDefinitionDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM EffectDefinitions WHERE Id = @Id";
+            var sql = "SELECT Id, Json FROM EffectDefinitions WHERE Id = @Id";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
             if (!reader.Read())
                 throw new NotFoundException($"EffectDefinition {id}");
-            string json = reader.GetString(0);
-            var definition = JsonSerializer.Deserialize<EffectDefinition>(json);
+            var definition = Read(reader);
             if (definition == null)
                 throw new OperationFailedException($"EffectDefinition {id} deserialization failed");
             return definition;
@@ -83,21 +81,29 @@ public class EffectDefinitionDal : IEffectDefinitionDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json FROM EffectDefinitions WHERE Name = @Name COLLATE NOCASE";
+            var sql = "SELECT Id, Json FROM EffectDefinitions WHERE Name = @Name COLLATE NOCASE";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Name", name);
             using var reader = await command.ExecuteReaderAsync();
             if (!reader.Read())
                 return null;
-            string json = reader.GetString(0);
-            var definition = JsonSerializer.Deserialize<EffectDefinition>(json);
+            var definition = Read(reader);
             return definition?.IsActive == true ? definition : null;
         }
         catch (Exception ex)
         {
             throw new OperationFailedException("Error getting effect definition by name", ex);
         }
+    }
+
+    /// <summary>A definition from a row read as (Id, Json): the id is the row's.</summary>
+    private static EffectDefinition? Read(SqliteDataReader reader)
+    {
+        var definition = JsonSerializer.Deserialize<EffectDefinition>(reader.GetString(1));
+        if (definition != null)
+            definition.Id = reader.GetInt32(0);
+        return definition;
     }
 
     public async Task<List<EffectDefinition>> SearchDefinitionsAsync(string searchTerm)
@@ -119,37 +125,19 @@ public class EffectDefinitionDal : IEffectDefinitionDal
 
             if (definition.Id <= 0)
             {
-                // New definition - insert
-                sql = "INSERT INTO EffectDefinitions (Name, Json) VALUES (@Name, @Json)";
+                // New definition: the row's id is the definition's id. The JSON keeps the id
+                // it had (0); every read sets Id from the row.
+                sql = "INSERT INTO EffectDefinitions (Name, Json) VALUES (@Name, @Json) RETURNING Id";
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@Name", definition.Name);
                 command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(definition));
-                await command.ExecuteNonQueryAsync();
-
-                using var idCommand = connection.CreateCommand();
-                idCommand.CommandText = "SELECT last_insert_rowid()";
-                long? lastInsertId = (long?)await idCommand.ExecuteScalarAsync();
-                if (lastInsertId.HasValue)
-                {
-                    definition.Id = (int)lastInsertId.Value;
-                }
+                definition.Id = Convert.ToInt32(await command.ExecuteScalarAsync());
             }
             else
             {
-                // Check if exists
-                using var checkCommand = connection.CreateCommand();
-                checkCommand.CommandText = "SELECT COUNT(*) FROM EffectDefinitions WHERE Id = @Id";
-                checkCommand.Parameters.AddWithValue("@Id", definition.Id);
-                var exists = (long)(await checkCommand.ExecuteScalarAsync() ?? 0) > 0;
-
-                if (exists)
-                {
-                    sql = "UPDATE EffectDefinitions SET Name = @Name, Json = @Json WHERE Id = @Id";
-                }
-                else
-                {
-                    sql = "INSERT INTO EffectDefinitions (Id, Name, Json) VALUES (@Id, @Name, @Json)";
-                }
+                // A definition with an id is stored under it (an insert when no row has it yet)
+                sql = "INSERT INTO EffectDefinitions (Id, Name, Json) VALUES (@Id, @Name, @Json) " +
+                      "ON CONFLICT(Id) DO UPDATE SET Name = excluded.Name, Json = excluded.Json";
                 command.CommandText = sql;
                 command.Parameters.AddWithValue("@Id", definition.Id);
                 command.Parameters.AddWithValue("@Name", definition.Name);
