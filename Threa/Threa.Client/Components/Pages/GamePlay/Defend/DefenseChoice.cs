@@ -46,13 +46,14 @@ public sealed record DefenseChoice(
         _ => "Unknown"
     };
 
+    // The current Dodge AS (level 0 when not learned: attribute - 5), as a targeted defense uses
+    // (DefenseOptions)
     public int DodgeAS
     {
         get
         {
-            var dodgeSkill = Character?.Skills.FirstOrDefault(s =>
-                s.Name.Equals("Dodge", StringComparison.OrdinalIgnoreCase));
-            return dodgeSkill?.AbilityScore ?? 0;
+            if (Character == null) return 0;
+            return SkillLookup.Resolve(Character, "Dodge", SkillDefinitions)?.AbilityScore ?? 0;
         }
     }
 
@@ -86,7 +87,10 @@ public sealed record DefenseChoice(
     // is an action (costs AP), not to passive defense
     public int EffectiveAS => BaseAS + Boost + (RequiresCost ? MultiActionPenalty : 0);
 
-    public int PassiveTV => DodgeAS - 1;
+    public int PassiveTV => LocalDefense.PassiveTV(DodgeAS);
+
+    /// <summary>The TV the attack is against with a shield block: the passive TV (the block makes the shield absorb).</summary>
+    public int ShieldBlockAttackTV => LocalDefense.ShieldBlockTV(DodgeAS);
 
     public int AvailableAPForBoost
     {
@@ -133,32 +137,28 @@ public sealed record DefenseChoice(
         }
     }
 
-    public bool CanAct
-    {
-        get
-        {
-            if (Character == null) return false;
-            return Character.ActionPoints.CanPay(CostType, BoostAPCost, BoostFATCost) &&
-                   !Character.IsPassedOut;
-        }
-    }
+    // Whether the character can pay for the chosen active defense with its boost (CanPay includes
+    // CharacterEdit.CanAct: not dead or passed out, FAT above 0, VIT above 1)
+    public bool CanAct => Character?.ActionPoints.CanPay(CostType, BoostAPCost, BoostFATCost) == true;
 
     /// <summary>
-    /// Checks if the character has enough resources to perform any active defense.
-    /// This is used to disable active defense options in the UI when the character
-    /// doesn't have enough AP/FAT, while still allowing passive defense.
+    /// Whether the character can take an active defense at all (an action: 1 AP + 1 FAT, or
+    /// 2 AP, and <see cref="CharacterEdit.CanAct"/>). Disables the active defenses in the UI;
+    /// passive defense stays.
     /// </summary>
-    public bool CanPerformActiveDefense
-    {
-        get
-        {
-            if (Character == null) return false;
-            // Need at least 1 AP and 1 FAT (for 1AP+1FAT cost) OR 2 AP (for 2AP cost)
-            return !Character.IsPassedOut &&
-                   ((Character.ActionPoints.Available >= 1 && Character.Fatigue.Value >= 1) ||
-                    Character.ActionPoints.Available >= 2);
-        }
-    }
+    public bool CanPerformActiveDefense =>
+        Character != null &&
+        (Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) || Character.ActionPoints.CanPay(ActionCostType.TwoAP));
+
+    /// <summary>The character is dead: no defense, any attack hits (<see cref="LocalDefense.Hit"/>).</summary>
+    public bool IsDefenseless => Character?.IsDead == true;
+
+    /// <summary>Why the character can't act (<see cref="CharacterEdit.CannotActReason"/>), or null.</summary>
+    public string? CannotActReason => Character?.CannotActReason;
+
+    /// <summary>Why the active defenses are disabled: the character can't act, or can't pay.</summary>
+    public string ActiveDefenseUnavailableText =>
+        CannotActReason is { } reason ? $"{reason}: passive defense only." : "Requires AP and FAT to perform active defense.";
 
     public bool CanDefend
     {
@@ -167,7 +167,10 @@ public sealed record DefenseChoice(
             if (Character == null) return false;
             if (Type == DefenseTypeOption.Parry && IsInParryMode)
                 return Character.ActionPoints.CanPay(BoostCost);
-            if (!RequiresCost) return !Character.IsPassedOut;
+            // Passive defense needs no action: a character who can't act (passed out, FAT 0,
+            // VIT 1) still defends passively (GAME_RULES_SPECIFICATION.md "Passing out and coming
+            // to"); the dead take it as defenseless (IsDefenseless: any attack hits)
+            if (!RequiresCost) return true;
             return CanAct;
         }
     }

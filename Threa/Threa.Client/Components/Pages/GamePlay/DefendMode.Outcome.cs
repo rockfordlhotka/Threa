@@ -1,5 +1,6 @@
 using GameMechanics.Combat;
 using GameMechanics.Effects.Behaviors;
+using Threa.Client.Components.Pages.GamePlay.Defend;
 
 namespace Threa.Client.Components.Pages.GamePlay;
 
@@ -9,27 +10,36 @@ namespace Threa.Client.Components.Pages.GamePlay;
 /// </summary>
 public partial class DefendMode
 {
+    // A ranged hit: the SV the attacker reports. After a shield block (the result card) its
+    // result goes with the hit, so the shield absorbs as it does against a targeted ranged attack
+    private ShieldBlockCheck? RolledShieldBlock => hasRolled ? defenseResult?.ShieldBlock : null;
+
     private async Task TakeRangedDamage()
     {
-        if (!attack.RangedSV.HasValue || attack.RangedSV.Value < 0) return;
+        if (attack.RangedSV is not int rangedSV ||
+            LocalDefense.RangedHit(rangedSV, RolledShieldBlock) is not { } hit) return;
 
-        // Log the ranged hit
-        var message = $"{Character?.Name} takes ranged damage: SV {attack.RangedSV}";
+        // Log the ranged hit (with the defense, when one was rolled)
+        var message = $"{Character?.Name} takes ranged damage: SV {hit.SV}";
+        if (hasRolled && defenseResult != null)
+            message = $"{DefenseMessage(defenseResult)}. {message}";
         if (attack.IsCalledShot)
         {
             message += $" [Called Shot: {attack.CalledShotLocation}]";
         }
+        if (hasRolled && concentrationNote != null)
+            message += $". {concentrationNote}";
 
         await OnDefenseComplete.InvokeAsync(message);
 
         // Transition to damage resolution with the ranged SV
         var hitData = new DefenseHitData
         {
-            SV = attack.RangedSV.Value,
+            SV = hit.SV,
             DamageType = null, // Will be set in DamageResolution
             DamageClass = null, // Will be set in DamageResolution
-            ShieldBlockSuccess = null,
-            ShieldBlockRV = null,
+            ShieldBlockSuccess = hit.ShieldBlockSucceeded,
+            ShieldBlockRV = hit.ShieldBlockRV,
             CalledShotLocation = attack.IsCalledShot ? attack.CalledShotLocation : null
         };
 
@@ -40,6 +50,22 @@ public partial class DefendMode
     {
         if (defenseResult == null) return;
 
+        // A hit is never finished here: an AV (or ranged SV) typed on the result card can land
+        // just as Done is clicked, before the card shows Resolve Damage. Go on with the hit instead.
+        if (attack.IsRanged)
+        {
+            if (attack.RangedSV is int rangedSV && LocalDefense.RangedHit(rangedSV) != null)
+            {
+                await TakeRangedDamage();
+                return;
+            }
+        }
+        else if (defenseResult.Hit(attack.AttackerAV) != null)
+        {
+            await ProceedToDamageResolution();
+            return;
+        }
+
         // Passive defense while concentrating: the check against the attacker's AV (no damage
         // here; a hit taken to damage resolution makes the check there, with the damage)
         if (defenseResult.IsPassive && attack.AttackerAV.HasValue && Character != null &&
@@ -49,42 +75,37 @@ public partial class DefendMode
             Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
         }
 
-        string message;
-        if (defenseResult.IsShieldBlock)
-        {
-            message = $"{Character?.Name} attempts Shield Block: {(defenseResult.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {defenseResult.EffectiveAS + defenseResult.DiceRoll} vs TV {CombatChecks.ShieldBlockTV})";
-        }
-        else if (defenseResult.IsPassive)
-        {
-            message = $"{Character?.Name} uses passive defense: TV {defenseResult.TV}";
-        }
-        else
-        {
-            message = $"{Character?.Name} {defenseResult.DefenseTypeName}: TV {defenseResult.TV} (rolled {(defenseResult.DiceRoll >= 0 ? "+" : "")}{defenseResult.DiceRoll})";
-        }
-
-        if (!defenseResult.IsShieldBlock && attack.AttackerAV.HasValue)
-        {
-            var sv = attack.AttackerAV.Value - defenseResult.TV;
-            message += sv >= 0 ? $" - HIT (SV {sv})" : " - MISSED";
-        }
+        var message = DefenseMessage(defenseResult);
+        if (attack.IsRanged && attack.RangedSV.HasValue)
+            message += " - ranged attack MISSED";
+        else if (!attack.IsRanged && attack.AttackerAV.HasValue)
+            message += " - MISSED";
         if (concentrationNote != null)
             message += $". {concentrationNote}";
 
         await OnDefenseComplete.InvokeAsync(message);
     }
 
+    // The defense for the log, without the attack's outcome
+    private string DefenseMessage(DefenseResultData result)
+    {
+        if (result.IsShieldBlock)
+            return $"{Character?.Name} attempts Shield Block: {(result.ShieldBlockSuccess ? "SUCCESS" : "FAILED")} (rolled {result.EffectiveAS + result.DiceRoll} vs TV {CombatChecks.ShieldBlockTV}), passive TV {result.TV}";
+        if (result.IsDefenseless)
+            return $"{Character?.Name} is dead and can't defend: TV {result.TV}, any attack hits";
+        if (result.IsPassive)
+            return $"{Character?.Name} uses passive defense: TV {result.TV}";
+        return $"{Character?.Name} {result.DefenseTypeName}: TV {result.TV} (rolled {(result.DiceRoll >= 0 ? "+" : "")}{result.DiceRoll})";
+    }
+
     private async Task ProceedToDamageResolution()
     {
-        if (defenseResult == null || !attack.AttackerAV.HasValue) return;
-
-        var sv = attack.AttackerAV.Value - defenseResult.TV;
-        if (sv < 0) return; // Not actually hit
+        if (defenseResult == null) return;
+        // Not actually hit (or no AV)
+        if (defenseResult.Hit(attack.AttackerAV) is not { } hit) return;
 
         // Log the defense result first
-        var message = defenseResult.IsPassive
-            ? $"{Character?.Name} uses passive defense: TV {defenseResult.TV} - HIT (SV {sv})"
-            : $"{Character?.Name} {defenseResult.DefenseTypeName}: TV {defenseResult.TV} (rolled {(defenseResult.DiceRoll >= 0 ? "+" : "")}{defenseResult.DiceRoll}) - HIT (SV {sv})";
+        var message = $"{DefenseMessage(defenseResult)} - HIT (SV {hit.SV})";
 
         if (attack.IsCalledShot)
         {
@@ -95,19 +116,20 @@ public partial class DefendMode
 
         await OnDefenseComplete.InvokeAsync(message);
 
-        // Transition to damage resolution
+        // Transition to damage resolution; a shield block's result goes with the hit, so the
+        // shield absorbs on a success (and damage resolution doesn't offer the block again)
         var hitData = new DefenseHitData
         {
-            SV = sv,
+            SV = hit.SV,
             DamageType = null, // Will be set in DamageResolution
             DamageClass = null, // Will be set in DamageResolution
-            ShieldBlockSuccess = defenseResult.IsShieldBlock ? defenseResult.ShieldBlockSuccess : null,
-            ShieldBlockRV = defenseResult.IsShieldBlock ? (defenseResult.EffectiveAS + defenseResult.DiceRoll - CombatChecks.ShieldBlockTV) : null,
+            ShieldBlockSuccess = hit.ShieldBlockSucceeded,
+            ShieldBlockRV = hit.ShieldBlockRV,
             CalledShotLocation = attack.IsCalledShot ? attack.CalledShotLocation : null,
             // A concentrating defender's passive defense: damage resolution checks concentration
             // against the attacker's AV, with the damage dealt as a penalty
             ConcentrationCheckAV = defenseResult.IsPassive && Character != null &&
-                ConcentrationBehavior.IsConcentrating(Character) ? attack.AttackerAV.Value : null
+                ConcentrationBehavior.IsConcentrating(Character) ? attack.AttackerAV : null
         };
 
         await OnHit.InvokeAsync(hitData);

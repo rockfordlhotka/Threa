@@ -37,6 +37,10 @@
                         <td><strong>Effective AS:</strong></td>
                         <td><strong class="fs-5">@(Choice.ShieldSkillAS + Choice.Boost + Choice.MultiActionPenalty)</strong></td>
                     </tr>
+                    <tr>
+                        <td>Your TV vs the attack:</td>
+                        <td class="fw-bold">@Choice.ShieldBlockAttackTV (passive)</td>
+                    </tr>
                 }
                 else if (Choice.Type == DefenseTypeOption.Passive)
                 {
@@ -48,6 +52,12 @@
                         <td><strong>Passive TV:</strong></td>
                         <td><strong class="fs-5">@Choice.PassiveTV</strong></td>
                     </tr>
+                    @if (Choice.IsDefenseless)
+                    {
+                        <tr class="table-danger">
+                            <td colspan="2"><strong>Defenseless (dead):</strong> any attack hits, at SV = AV - TV (at least 0).</td>
+                        </tr>
+                    }
                 }
                 else if (Choice.Type == DefenseTypeOption.EnterParry)
                 {

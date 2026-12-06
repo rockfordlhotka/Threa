@@ -51,6 +51,10 @@
                                     </strong>
                                 </td>
                             </tr>
+                            <tr class="table-primary">
+                                <td><strong>Your TV (passive):</strong></td>
+                                <td><strong class="fs-4">@Result.TV</strong></td>
+                            </tr>
                         }
                         else if (!Result.IsPassive)
                         {
@@ -80,58 +84,134 @@
                 </table>
             </div>
             <div class="col-md-6">
-                @if (!Result.IsShieldBlock && AttackerAV.HasValue)
+                @* The attack stays editable after the roll (the AV or the ranged SV can be entered or
+                   corrected here), so a hit and a shield block's result go on to damage resolution
+                   without making (and paying for) the defense again *@
+                <div class="btn-group btn-group-sm mb-2" role="group">
+                    <button type="button" id="resultMelee" class="btn @(Attack.IsRanged ? "btn-outline-secondary" : "btn-secondary")"
+                            @onclick="() => Attack.SetRanged(false)">Melee (AV)</button>
+                    <button type="button" id="resultRanged" class="btn @(Attack.IsRanged ? "btn-secondary" : "btn-outline-secondary")"
+                            @onclick="() => Attack.SetRanged(true)">Ranged (SV)</button>
+                </div>
+                @if (Attack.IsRanged)
                 {
-                    var sv = AttackerAV.Value - Result.TV;
-                    var isHit = sv >= 0;
-                    <h5>Attack Resolution</h5>
-                    <table class="table table-sm">
-                        <tbody>
-                            <tr>
-                                <td>Attacker's AV:</td>
-                                <td>@AttackerAV</td>
-                            </tr>
-                            <tr>
-                                <td>Your TV:</td>
-                                <td>@Result.TV</td>
-                            </tr>
-                            <tr class="@(isHit ? "table-danger" : "table-success")">
-                                <td><strong>Success Value (SV):</strong></td>
-                                <td><strong>@sv</strong></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                    <div class="alert @(isHit ? "alert-danger" : "alert-success")">
-                        @if (isHit)
-                        {
-                            <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
-                            <br />
-                            <small>SV @sv determines damage. Proceed to damage resolution.</small>
-                        }
-                        else
-                        {
-                            <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
-                            <br />
-                            <small>The attacker's AV was not high enough.</small>
-                        }
+                    <div class="input-group mb-2">
+                        <span class="input-group-text">Attack's SV</span>
+                        <input type="number" class="form-control" id="resultRangedSV" placeholder="Enter the attack's SV"
+                               @bind="Attack.RangedSV" @bind:event="oninput" />
                     </div>
+                    @if (Attack.RangedSV.HasValue)
+                    {
+                        var rangedHit = RangedHit;
+                        <div class="alert @(rangedHit != null ? "alert-danger" : "alert-success")">
+                            @if (rangedHit is { } hit)
+                            {
+                                <strong><i class="bi bi-exclamation-triangle"></i> Hit by a ranged attack!</strong>
+                                <br />
+                                <small>
+                                    SV @hit.SV (from the attacker's screen) determines damage.
+                                    @if (Result.ShieldBlockSuccess)
+                                    {
+                                        <text>Your shield absorbs first.</text>
+                                    }
+                                </small>
+                            }
+                            else
+                            {
+                                <strong><i class="bi bi-shield-check"></i> The ranged attack missed!</strong>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-info">
+                            <small>Enter the SV the attacker's screen shows for a hit.</small>
+                        </div>
+                    }
                 }
-                else if (!Result.IsShieldBlock)
+                else
                 {
-                    <div class="alert alert-info">
-                        <strong>Your TV: @Result.TV</strong>
-                        <br />
-                        <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
+                    <div class="input-group mb-2">
+                        <span class="input-group-text">Attacker's AV</span>
+                        <input type="number" class="form-control" id="resultAttackerAV" placeholder="Enter the attacker's AV"
+                               @bind="Attack.AttackerAV" @bind:event="oninput" />
                     </div>
+                    @if (Attack.AttackerAV.HasValue)
+                    {
+                        var isHit = Hit != null;
+                        var sv = Hit?.SV ?? Attack.AttackerAV.Value - Result.TV;
+                        <h5>Attack Resolution</h5>
+                        <table class="table table-sm">
+                            <tbody>
+                                <tr>
+                                    <td>Attacker's AV:</td>
+                                    <td>@Attack.AttackerAV</td>
+                                </tr>
+                                <tr>
+                                    <td>Your TV:</td>
+                                    <td>@Result.TV</td>
+                                </tr>
+                                <tr class="@(isHit ? "table-danger" : "table-success")">
+                                    <td><strong>Success Value (SV):</strong></td>
+                                    <td><strong>@sv</strong></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="alert @(isHit ? "alert-danger" : "alert-success")">
+                            @if (isHit)
+                            {
+                                <strong><i class="bi bi-exclamation-triangle"></i> You were hit!</strong>
+                                <br />
+                                <small>
+                                    SV @sv determines damage. Proceed to damage resolution.
+                                    @if (Result.IsDefenseless)
+                                    {
+                                        <text>Defenseless (dead): any attack hits, at SV 0 or more.</text>
+                                    }
+                                    @if (Result.ShieldBlockSuccess)
+                                    {
+                                        <text>Your shield absorbs first.</text>
+                                    }
+                                </small>
+                            }
+                            else
+                            {
+                                <strong><i class="bi bi-shield-check"></i> Attack missed!</strong>
+                                <br />
+                                <small>The attacker's AV was not high enough.</small>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-info">
+                            <strong>Your TV: @Result.TV</strong>
+                            <br />
+                            @if (Result.IsDefenseless)
+                            {
+                                <small>Defenseless (dead): any attack hits, at SV = AV - TV (at least 0).</small>
+                            }
+                            else
+                            {
+                                <small>Tell the attacker your TV. If their AV ≥ your TV, you are hit.</small>
+                            }
+                        </div>
+                    }
                 }
             </div>
         </div>
     </div>
     <div class="card-footer d-flex gap-2">
-        @if (!Result.IsShieldBlock && AttackerAV.HasValue && (AttackerAV.Value - Result.TV) >= 0)
+        @if (Attack.IsRanged && RangedHit is { } rangedHitNow)
+        {
+            <button class="btn btn-danger btn-lg" @onclick="OnTakeRangedDamage">
+                <i class="bi bi-lightning-charge"></i> Take Ranged Damage (SV @rangedHitNow.SV)
+            </button>
+        }
+        else if (!Attack.IsRanged && Hit is { } hitNow)
         {
             <button class="btn btn-danger btn-lg" @onclick="OnResolveDamage">
-                <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @(AttackerAV.Value - Result.TV))
+                <i class="bi bi-lightning-charge"></i> Resolve Damage (SV @hitNow.SV)
             </button>
         }
         else
@@ -150,30 +230,47 @@
     [Parameter, EditorRequired]
     public DefenseResultData Result { get; set; } = null!;
 
-    /// <summary>The attacker's AV, when the defender entered it (melee).</summary>
-    [Parameter]
-    public int? AttackerAV { get; set; }
+    /// <summary>
+    /// The attack as the defender knows it (shared with the Defend screen's attack info panel):
+    /// the melee AV or the ranged SV, editable here after the roll.
+    /// </summary>
+    [Parameter, EditorRequired]
+    public AttackInfo Attack { get; set; } = null!;
 
-    /// <summary>Hit: go on to damage resolution.</summary>
+    /// <summary>Melee hit: go on to damage resolution (with a shield block's result, so the shield absorbs).</summary>
     [Parameter]
     public EventCallback OnResolveDamage { get; set; }
 
-    /// <summary>Not hit (or no AV, or a shield block): log the defense and finish.</summary>
+    /// <summary>Ranged hit: go on to damage resolution at the attack's SV (with a shield block's result).</summary>
+    [Parameter]
+    public EventCallback OnTakeRangedDamage { get; set; }
+
+    /// <summary>Not hit (or no AV/SV): log the defense and finish.</summary>
     [Parameter]
     public EventCallback OnDone { get; set; }
 
     [Parameter]
     public EventCallback OnNewDefense { get; set; }
 
+    // The melee hit to resolve, or null on a miss or with no AV (a shield block's result goes with it)
+    private GameMechanics.Combat.LocalDefenseHit? Hit => Attack.IsRanged ? null : Result.Hit(Attack.AttackerAV);
+
+    // The ranged hit at the reported SV, or null on a miss or with no SV
+    private GameMechanics.Combat.LocalDefenseHit? RangedHit =>
+        Attack.IsRanged && Attack.RangedSV is int sv ? GameMechanics.Combat.LocalDefense.RangedHit(sv, Result.ShieldBlock) : null;
+
+    // Whether the attack is known (an AV, or a ranged SV)
+    private bool AttackKnown => Attack.IsRanged ? Attack.RangedSV.HasValue : Attack.AttackerAV.HasValue;
+
+    private bool IsHit => (Attack.IsRanged ? RangedHit : Hit) != null;
+
     private string HeaderClass
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "bg-success" : "bg-danger";
-            if (!AttackerAV.HasValue) return "bg-info";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "bg-danger" : "bg-success";
+            if (!AttackKnown)
+                return !Result.IsShieldBlock ? "bg-info" : Result.ShieldBlockSuccess ? "bg-success" : "bg-danger";
+            return IsHit ? "bg-danger" : "bg-success";
         }
     }
 
@@ -181,11 +278,9 @@
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
-            if (!AttackerAV.HasValue) return "bi-shield";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "bi-exclamation-triangle" : "bi-shield-check";
+            if (!AttackKnown)
+                return !Result.IsShieldBlock ? "bi-shield" : Result.ShieldBlockSuccess ? "bi-shield-check" : "bi-shield-x";
+            return IsHit ? "bi-exclamation-triangle" : "bi-shield-check";
         }
     }
 
@@ -193,11 +288,11 @@
     {
         get
         {
-            if (Result.IsShieldBlock)
-                return Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
-            if (!AttackerAV.HasValue) return $"Defense: TV {Result.TV}";
-            var sv = AttackerAV.Value - Result.TV;
-            return sv >= 0 ? "You Were Hit!" : "Attack Avoided!";
+            string block = Result.ShieldBlockSuccess ? "Shield Block Success!" : "Shield Block Failed";
+            if (!AttackKnown)
+                return Result.IsShieldBlock ? block : $"Defense: TV {Result.TV}";
+            string attack = !IsHit ? "Attack Avoided!" : Result.IsDefenseless ? "You Were Hit! (defenseless)" : "You Were Hit!";
+            return Result.IsShieldBlock ? $"{block} {attack}" : attack;
         }
     }
 }
