@@ -189,10 +189,14 @@ If the character has a shield equipped:
 Shield Skill AS + 4dF+ vs TV 8
 ```
 
+A shield block is **a defense of its own**, chosen instead of a dodge or parry (not added to one;
+Rocky 2026-12-06). The block doesn't set the TV against the attack: the attack is against the
+defender's **passive TV** (Dodge AS - 1), and the block decides whether the shield absorbs.
+
 - On success, shield absorbs damage based on its absorption rating
-- Can defend any hit location
+- Can defend any hit location, against melee and ranged attacks
 - Shield durability reduced by absorbed SV
-- Can be used in addition to dodge/parry for layered defense
+- A defenseless (dead) defender gets no shield block
 
 ### Passive Defense
 
@@ -467,7 +471,8 @@ See [Ranged Weapons (Sci-Fi)](RANGED_WEAPONS_SCIFI.md) for modern/futuristic wea
 
 When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 
-1. **Shield Defense** (if equipped and action available)
+1. **Shield Defense** (only when the defender chose a shield block as their defense, see Active
+   Defense: Shield Block; not after a dodge, parry or passive defense)
    - Shield Skill AS + 4dF+ vs TV 8
    - Success: Shield absorbs SV based on damage type rating
    - Shield durability reduced by absorbed SV
