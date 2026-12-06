@@ -474,7 +474,7 @@
                     <tbody>
                         @if (Character?.Wallet != null)
                         {
-                            @foreach (var entry in Character.Wallet)
+                            @foreach (var entry in Character.CurrentWallet)
                             {
                                 var denom = playProvider.Denominations.FirstOrDefault(d => d.Code == entry.CurrencyCode);
                                 <tr>

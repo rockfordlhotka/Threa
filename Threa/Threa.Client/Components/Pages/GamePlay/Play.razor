@@ -546,13 +546,6 @@ protected override async Task OnInitializedAsync()
                     if (table != null)
                     {
                         await JS.InvokeVoidAsync("threaTheme.apply", table.Theme ?? "fantasy");
-
-                        // Sync character setting with table theme (rebuilds wallet if needed)
-                        if (character != null && !string.IsNullOrEmpty(table.Theme) && character.Setting != table.Theme)
-                        {
-                            character.Setting = table.Theme;
-                            await SaveCharacterAsync();
-                        }
                     }
                 }
                 catch (Exception ex)
@@ -864,8 +857,17 @@ private async Task LoadTableCharactersAsync()
                 if (e.UpdateType == "ThemeChanged" && !string.IsNullOrEmpty(e.Theme))
                 {
                     await JS.InvokeVoidAsync("threaTheme.apply", e.Theme);
-                    // Update local table state
+                    // Update local table state, and the character (its setting changed with the table)
                     table = await tablePortal.FetchAsync(table.Id);
+                    await _saveGate.WaitAsync();
+                    try
+                    {
+                        await ReloadCharacterCoreAsync();
+                    }
+                    finally
+                    {
+                        _saveGate.Release();
+                    }
                     // Ensure active tab is valid for the new theme (e.g., Magic not available in sci-fi)
                     EnsureValidActiveTab();
                 }

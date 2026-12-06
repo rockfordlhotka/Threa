@@ -131,6 +131,7 @@ public class JoinRequestProcessor : CommandBase<JoinRequestProcessor>
                 {
                     await tableDal.AddCharacterToTableAsync(tableCharacter);
                     await CharacterChronicle.RecordFirstPlayedAsync(characterDal, request.CharacterId, table);
+                    await TableSetting.AlignCharacterAsync(characterDal, request.CharacterId, table);
 
                     // Update request status
                     request.Status = JoinRequestStatus.Approved;

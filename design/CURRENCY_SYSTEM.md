@@ -70,6 +70,18 @@ This is important for:
 - Realistic transactions
 - Player convenience
 
+## Settings and the Table's Theme
+
+The coins above are the fantasy setting's; the sci-fi setting has its own currencies (Imperial
+Credits and others). A character's setting is its table's theme: it takes the theme when it joins
+a table, and when the GM switches the table between fantasy and sci-fi (the theme selector on the
+GM table) every character at it changes setting with it.
+
+**Switching loses no money.** A wallet keeps every currency the character has had: switching to
+sci-fi adds the sci-fi currencies at zero next to the fantasy coins, and the character sheet shows
+and uses only the current setting's. Switching back shows the fantasy coins again, as they were.
+There is no exchange between the two.
+
 ## Character Sheet Integration
 
 The character sheet assistant should:

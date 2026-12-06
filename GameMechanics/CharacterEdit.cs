@@ -617,22 +617,37 @@ namespace GameMechanics
         var oldSetting = GetProperty(SettingProperty);
         SetProperty(SettingProperty, value);
         if (value != oldSetting)
-          RebuildWalletForSetting(value);
+          AddWalletCurrenciesFor(value);
       }
     }
 
     /// <summary>
-    /// Rebuilds the wallet entries when the character's setting changes.
-    /// Replaces current wallet with empty entries for the new setting's currencies.
+    /// When the setting changes, the wallet gains the new setting's currencies (at zero) and
+    /// keeps the old ones with their amounts: a table switched to sci-fi and back gives the
+    /// fantasy coins back. Pages show the current setting's (<see cref="CurrentWallet"/>).
     /// </summary>
-    private void RebuildWalletForSetting(string setting)
+    private void AddWalletCurrenciesFor(string setting)
     {
-      // The portal is a service: after a clone (every save clones) the field is empty, so
-      // resolve it from the application context
-      var portal = _walletPortal ?? ApplicationContext?.GetRequiredService<IChildDataPortal<WalletEditList>>();
-      if (portal == null) return;
-      Wallet = portal.CreateChild(setting);
+      // The portals are services: after a clone (every save clones) the field is empty, so
+      // resolve them from the application context
+      var walletPortal = _walletPortal ?? ApplicationContext?.GetRequiredService<IChildDataPortal<WalletEditList>>();
+      if (walletPortal == null) return;
+      var wallet = GetProperty(WalletProperty);
+      if (wallet == null)
+      {
+        Wallet = walletPortal.CreateChild(setting);
+        return;
+      }
+      var entryPortal = ApplicationContext?.GetRequiredService<IChildDataPortal<WalletEntryEdit>>();
+      if (entryPortal != null)
+        wallet.AddMissing(setting, entryPortal);
     }
+
+    /// <summary>
+    /// The wallet entries of the character's current setting's currencies (the wallet also keeps
+    /// another setting's money, from a table that was switched). Pages show and change these.
+    /// </summary>
+    public IReadOnlyList<WalletEntryEdit> CurrentWallet => Wallet?.ForSetting(Setting) ?? [];
 
     #region State that must survive a clone
 
@@ -927,7 +942,7 @@ namespace GameMechanics
       get
       {
         var provider = CurrencyProviderFactory.GetProvider(Setting);
-        var entries = Wallet.Select(e => new WalletEntry { CurrencyCode = e.CurrencyCode, Amount = e.Amount });
+        var entries = CurrentWallet.Select(e => new WalletEntry { CurrencyCode = e.CurrencyCode, Amount = e.Amount });
         return provider.CalculateBaseValue(entries);
       }
     }
@@ -1304,6 +1319,7 @@ namespace GameMechanics
         nameof(SkillDefinitions),
         nameof(Version),
         nameof(TotalBaseValue),
+        nameof(CurrentWallet),
         nameof(Threa.Dal.Dto.Character.ActionPointAvailable),
       nameof(Threa.Dal.Dto.Character.ActionPointLocked),
       nameof(Threa.Dal.Dto.Character.ActionPointSpent),
@@ -1404,6 +1420,9 @@ namespace GameMechanics
         else
           Wallet = walletPortal.CreateChild(existing.Setting);
 #pragma warning restore CS0612
+        // The current setting's currencies are always there (at zero if new): a character whose
+        // table was switched keeps its old money too (CurrentWallet shows the current setting's)
+        Wallet.AddMissing(existing.Setting, ApplicationContext.GetRequiredService<IChildDataPortal<WalletEntryEdit>>());
       }
       BusinessRules.CheckRules();
 
