@@ -38,11 +38,16 @@ public record SkillCheckContext(
             return For(own);
         var chip = character.GetChipGrantedSkills()
             .FirstOrDefault(g => g.SkillName.Equals(nameOrId, System.StringComparison.OrdinalIgnoreCase));
-        return chip == null
-            ? null
-            : new SkillCheckContext(chip.SkillName, chip.PrimaryAttribute,
-                SkillLookup.GetChipSkillAbilityScore(character, chip), IsChipSkill: true);
+        return chip == null ? null : ForChip(character, chip);
     }
+
+    /// <summary>
+    /// A skill a loaded chip grants the character (who hasn't learned it), at the chip's level
+    /// (<see cref="SkillLookup.GetChipSkillAbilityScore"/>). A chip carries no concentration settings.
+    /// </summary>
+    public static SkillCheckContext ForChip(CharacterEdit character, Items.GrantedSkillInfo granted) =>
+        new(granted.SkillName, granted.PrimaryAttribute,
+            SkillLookup.GetChipSkillAbilityScore(character, granted), IsChipSkill: true);
 
     /// <summary>
     /// The skill named <paramref name="name"/> for a check anyone can make: the character's own or a

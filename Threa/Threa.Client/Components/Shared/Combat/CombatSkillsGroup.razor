@@ -20,7 +20,7 @@
             }
             @foreach (var granted in CombatView.ChipOnlySkills(Character))
             {
-                var chipCtx = GameMechanics.SkillCheckContext.Find(Character!, granted.SkillName)!;
+                var chipCtx = GameMechanics.SkillCheckContext.ForChip(Character!, granted);
                 var chipAS = chipCtx.AbilityScore;
                 <button class="btn combat-tile combat-tile-skills @(!CanAct ? "combat-tile-dimmed" : "")"
                         @onclick="() => OnSkill.InvokeAsync(chipCtx)"

@@ -63,10 +63,14 @@ public static class CombatView
         };
     }
 
-    /// <summary>Skills a loaded chip grants that the character hasn't learned.</summary>
+    /// <summary>
+    /// Skills a loaded chip grants that the character hasn't learned, other than the standard skills
+    /// (their own tiles already use the chip, <see cref="StandardSkills.CheckContexts"/>).
+    /// </summary>
     public static IEnumerable<GrantedSkillInfo> ChipOnlySkills(CharacterEdit? character) =>
         (character?.GetChipGrantedSkills() ?? Enumerable.Empty<GrantedSkillInfo>())
-            .Where(g => !(character?.Skills?.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)) ?? false));
+            .Where(g => !(character?.Skills?.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)) ?? false))
+            .Where(g => !StandardSkills.All.Any(s => s.Name.Equals(g.SkillName, StringComparison.OrdinalIgnoreCase)));
 
     // ---------- Acting, defending, resting ----------
 

@@ -75,11 +75,8 @@
         if (!string.IsNullOrWhiteSpace(searchFilter))
             chipOnly = chipOnly.Where(g => g.SkillName.Contains(searchFilter, StringComparison.OrdinalIgnoreCase));
 
-        var chipContexts = chipOnly.Select(g => new GameMechanics.SkillCheckContext(
-            Name: g.SkillName,
-            PrimaryAttribute: g.PrimaryAttribute,
-            AbilityScore: GameMechanics.SkillLookup.GetChipSkillAbilityScore(Character!, g),
-            IsChipSkill: true));
+        var chipContexts = chipOnly.Select(g => GameMechanics.SkillCheckContext.ForChip(Character!, g));
+
 
         return nativeContexts
             .Concat(chipContexts)

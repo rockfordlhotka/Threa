@@ -76,6 +76,9 @@ This folder contains the game rules and design specifications for the Threa tabl
 7. **Influence (PHY)** - Physical beauty and attractiveness
 8. **Bearing (SOC)** - Social standing and presence
 
+Each attribute has a standard skill of the same name, using that attribute, except Dodge (DEX/ITT)
+and Drive (WIL/END), which average two (`data/standard-skills.tsv`).
+
 ### Health Pools
 
 - **Fatigue (FAT)**: `(END × 2) - 5` - Stamina/exhaustion

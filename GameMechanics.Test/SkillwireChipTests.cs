@@ -327,6 +327,19 @@ public class SkillwireChipTests : TestBase
   }
 
   [TestMethod]
+  public void ForChip_GrantedSkill_ChipLevelAsChipSkill()
+  {
+    var provider = InitServices();
+    var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+    character.SetChipItems(BuildItemsWithChip(skillwireEquipped: true, chipPrimaryAttr: "INT", skillName: "Hacking", chipLevel: 3));
+    var granted = character.GetChipGrantedSkills().Single();
+
+    var context = SkillCheckContext.ForChip(character, granted);
+
+    Assert.AreEqual(new SkillCheckContext("Hacking", "INT", SkillEdit.GetAttributeBase(character, "INT") + 3 - 5, IsChipSkill: true), context);
+  }
+
+  [TestMethod]
   public void StandardSkillsCheckContexts_UnlearnedSkillOnAChip_ChipSkill()
   {
     var provider = InitServices();
