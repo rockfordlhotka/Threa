@@ -471,7 +471,8 @@ See [Ranged Weapons (Sci-Fi)](RANGED_WEAPONS_SCIFI.md) for modern/futuristic wea
 
 When an attack succeeds (SV ≥ 0), damage is absorbed in order:
 
-1. **Shield Defense** (if equipped and action available)
+1. **Shield Defense** (only when the defender chose a shield block as their defense, see Active
+   Defense: Shield Block; not after a dodge, parry or passive defense)
    - Shield Skill AS + 4dF+ vs TV 8
    - Success: Shield absorbs SV based on damage type rating
    - Shield durability reduced by absorbed SV

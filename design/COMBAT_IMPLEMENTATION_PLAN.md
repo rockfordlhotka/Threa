@@ -65,7 +65,7 @@ The following systems provide the foundation for combat:
 - ✅ **Active Dodge**: Dodge AS + 4dF+ (costs action)
 - ✅ **Active Parry**: Weapon AS + 4dF+ (costs action to enter mode)
 - ✅ **Parry Mode**: Free defenses until broken by non-parry action
-- ✅ **Shield Block**: Shield AS + 4dF+ vs TV 8 (free action, like Physicality bonus)
+- ✅ **Shield Block**: Shield AS + 4dF+ vs TV 8 (historical: planned as a free add-on; the rule now is an active defense of its own, 1 AP + 1 FAT, see COMBAT_SYSTEM.md "Active Defense: Shield Block")
 - ✅ Parry cannot be used against ranged attacks
 - ✅ Combat state tracking per character (actions, parry mode)
 - ✅ CombatStateManager for multi-combatant encounters
@@ -74,7 +74,7 @@ The following systems provide the foundation for combat:
 **Integration with AttackResolver**:
 - `DefenseResolver.Resolve()` returns `DefenseResult` with calculated TV
 - `AttackResolver.ResolveWithTV()` accepts explicit TV from defense
-- `ResolveWithShield()` combines primary defense with optional shield block
+- `ResolveWithShield()` combines primary defense with optional shield block (older resolvers, not wired into the app; the live rule has no layering)
 
 **Tests**: 29 additional tests (84 total combat tests)
 
