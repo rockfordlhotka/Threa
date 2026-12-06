@@ -1,0 +1,150 @@
+@* Steps 3-6 of the ranged attack: an anonymous target's TV, or the range, the target's and
+   attacker's conditions and the defender's dodge result *@
+@using GameMechanics.Combat
+
+@if (IsAnonymousTarget)
+{
+    <!-- Simplified TV Input for Anonymous Target -->
+    <div class="card mb-3">
+        <div class="card-header">
+            <strong>3. Target Value (TV)</strong>
+        </div>
+        <div class="card-body">
+            <div class="input-group">
+                <span class="input-group-text">Total TV Modifier</span>
+                <input type="number" class="form-control" @bind="Setup.AnonymousTVModifier" @bind:after="Changed" />
+            </div>
+            <small class="text-muted">Enter total TV modifier (range, cover, conditions, etc.)</small>
+        </div>
+    </div>
+}
+else
+{
+    <!-- Range -->
+    <div class="card mb-3">
+        <div class="card-header">
+            <strong>3. Range</strong>
+        </div>
+        <div class="card-body">
+            <div class="d-flex flex-wrap gap-2">
+                @foreach (var range in Enum.GetValues<RangeCategory>())
+                {
+                    <button class="btn @(Setup.Range == range ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SelectRange(range)">
+                        @range
+                        <span class="badge bg-dark">TV @RangeModifiers.GetBaseTV(range)</span>
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Target Conditions -->
+    <div class="card mb-3">
+        <div class="card-header">
+            <strong>4. Target Conditions</strong>
+        </div>
+        <div class="card-body">
+            <div class="row g-2">
+                <div class="col-6">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="targetMoving" @bind="Setup.TargetIsMoving" @bind:after="Changed">
+                        <label class="form-check-label" for="targetMoving">
+                            Moving <span class="badge bg-secondary">+2 TV</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="col-6">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="targetProne" @bind="Setup.TargetIsProne" @bind:after="Changed">
+                        <label class="form-check-label" for="targetProne">
+                            Prone <span class="badge bg-secondary">+2 TV</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="col-6">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="targetCrouching" @bind="Setup.TargetIsCrouching" @bind:after="Changed">
+                        <label class="form-check-label" for="targetCrouching">
+                            Crouching <span class="badge bg-secondary">+2 TV</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="col-6">
+                    <label class="form-label small mb-1">Cover:</label>
+                    <select class="form-select form-select-sm" @bind="Setup.TargetCover" @bind:after="Changed">
+                        <option value="@CoverType.None">None</option>
+                        <option value="@CoverType.Half">Half (+1 TV)</option>
+                        <option value="@CoverType.ThreeQuarters">3/4 (+2 TV)</option>
+                        <option value="@CoverType.Full">Full (+4 TV)</option>
+                    </select>
+                </div>
+                <div class="col-6">
+                    <label class="form-label small mb-1">Size:</label>
+                    <select class="form-select form-select-sm" @bind="Setup.TargetSize" @bind:after="Changed">
+                        <option value="@TargetSize.Tiny">Tiny (-4 TV)</option>
+                        <option value="@TargetSize.Small">Small (-2 TV)</option>
+                        <option value="@TargetSize.Normal">Normal</option>
+                        <option value="@TargetSize.Large">Large (+2 TV)</option>
+                        <option value="@TargetSize.Huge">Huge (+4 TV)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Attacker Conditions -->
+    <div class="card mb-3">
+        <div class="card-header">
+            <strong>5. Attacker Conditions</strong>
+        </div>
+        <div class="card-body">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="attackerMoving" @bind="Setup.AttackerIsMoving" @bind:after="Changed">
+                <label class="form-check-label" for="attackerMoving">
+                    Moving <span class="badge bg-danger">-2 AV</span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- TV Adjustment (for dodgeable weapons or GM) -->
+    @if (Weapon?.IsDodgeable == true)
+    {
+        <div class="card mb-3">
+            <div class="card-header">
+                <strong>6. Defender's Dodge Result (Optional)</strong>
+            </div>
+            <div class="card-body">
+                <div class="input-group">
+                    <span class="input-group-text">TV Adjustment</span>
+                    <input type="number" class="form-control" @bind="Setup.TvAdjustment" @bind:after="Changed" placeholder="0">
+                </div>
+                <small class="text-muted">Enter the defender's dodge roll result to add to TV.</small>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter]
+    public RangedWeaponInfo? Weapon { get; set; }
+
+    [Parameter, EditorRequired]
+    public RangedAttackSetup Setup { get; set; } = default!;
+
+    [Parameter]
+    public bool IsAnonymousTarget { get; set; }
+
+    /// <summary>A choice changed.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private Task Changed() => OnChanged.InvokeAsync();
+
+    private Task SelectRange(RangeCategory range)
+    {
+        Setup.Range = range;
+        return Changed();
+    }
+}

@@ -1,0 +1,71 @@
+@* A rolled ranged attack at an anonymous target: the result card's header and body (AV against the entered TV) *@
+@using GameMechanics.Combat
+
+<div class="card-header @(SV >= 0 ? "bg-success" : "bg-secondary") text-white">
+    <strong>
+        @if (Result.InsufficientAmmo)
+        {
+            <i class="bi bi-exclamation-circle"></i> <text>Insufficient Ammo!</text>
+        }
+        else if (SV >= 0)
+        {
+            <i class="bi bi-check-circle"></i> <text>Hit!</text>
+        }
+        else
+        {
+            <i class="bi bi-x-circle"></i> <text>Miss</text>
+        }
+    </strong>
+</div>
+<div class="card-body">
+    @if (Result.InsufficientAmmo)
+    {
+        <div class="alert alert-danger">
+            @Result.Description
+        </div>
+    }
+    else
+    {
+        <table class="table table-sm">
+            <tbody>
+                <tr>
+                    <td>AV Base:</td>
+                    <td class="fw-bold">@Result.AVBase</td>
+                </tr>
+                <tr>
+                    <td>Dice Roll (4dF+):</td>
+                    <td class="fw-bold @(Result.DiceRoll >= 0 ? "text-success" : "text-danger")">
+                        @(Result.DiceRoll >= 0 ? "+" : "")@Result.DiceRoll
+                    </td>
+                </tr>
+                <tr class="table-primary">
+                    <td><strong>Attack Value (AV):</strong></td>
+                    <td><strong class="fs-4">@Result.AV</strong></td>
+                </tr>
+                <tr>
+                    <td colspan="2"><hr class="my-1" /></td>
+                </tr>
+                <tr>
+                    <td>TV Modifier:</td>
+                    <td class="fw-bold">@TVModifier</td>
+                </tr>
+                <tr class="@(SV >= 0 ? "table-success" : "table-danger")">
+                    <td><strong>Success Value (SV):</strong></td>
+                    <td><strong class="fs-3">@SV</strong></td>
+                </tr>
+            </tbody>
+        </table>
+        <RangedAmmoUsed Result="Result" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public FirearmAttackResult Result { get; set; } = default!;
+
+    /// <summary>The TV the player entered for the anonymous target.</summary>
+    [Parameter]
+    public int TVModifier { get; set; }
+
+    private int SV => Result.AV - TVModifier;
+}
