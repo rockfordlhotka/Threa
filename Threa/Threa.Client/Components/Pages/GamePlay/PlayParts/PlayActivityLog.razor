@@ -1,0 +1,25 @@
+@* The Play page's activity log under the tabs: the last ten entries, newest first *@
+
+<div class="activity-log mt-3 activity-log-container">
+    <h6>Activity Log</h6>
+    @if (Entries.Count == 0)
+    {
+        <p class="text-muted">No recent activity.</p>
+    }
+    else
+    {
+        @foreach (var entry in Entries.TakeLast(10).Reverse())
+        {
+            <div class="small @PlayView.ActivityClass(entry.Category)">
+                <span class="text-muted">[@entry.Timestamp.ToString("HH:mm:ss")]</span>
+                <strong>@entry.Source:</strong> @entry.Message
+            </div>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The page's log (the same list the page appends to).</summary>
+    [Parameter, EditorRequired]
+    public List<Play.ActivityLogEntry> Entries { get; set; } = [];
+}

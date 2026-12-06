@@ -1,0 +1,24 @@
+@* The Play page's tab buttons *@
+
+<div class="tab-buttons">
+    @foreach (var tabName in TabNames)
+    {
+        <button class="tab-link @(ActiveTab == tabName ? "active" : "")"
+                @onclick="() => OnSelect.InvokeAsync(tabName)">
+            @tabName
+        </button>
+    }
+</div>
+
+@code {
+    /// <summary>The tabs this table's theme shows.</summary>
+    [Parameter, EditorRequired]
+    public string[] TabNames { get; set; } = [];
+
+    [Parameter]
+    public string ActiveTab { get; set; } = "";
+
+    /// <summary>A tab was picked.</summary>
+    [Parameter]
+    public EventCallback<string> OnSelect { get; set; }
+}
