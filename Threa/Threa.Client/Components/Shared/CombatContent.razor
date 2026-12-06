@@ -51,6 +51,8 @@
                                     OnSkillCheck="() => StartSkillCheckWithSkill(null)" />
 
                 <CombatDefenseGroup CanActivelyDefend="CombatView.CanActivelyDefend(Character)"
+                                    CannotActReason="@Character?.CannotActReason"
+                                    IsDead="@(Character?.IsDead == true)"
                                     ActiveStance="@CombatView.ActiveStance(Character)"
                                     HasParryWeapon="hasParryWeapon"
                                     HasShieldEquipped="hasShieldEquipped"
@@ -116,6 +118,7 @@
                           InitialDamageClass="pendingDamageClass"
                           InitialShieldBlockSuccess="pendingShieldBlockSuccess"
                           InitialShieldBlockRV="pendingShieldBlockRV"
+                          DefenseAlreadyTaken="pendingFromDefense"
                           InitialCalledShotLocation="pendingCalledShotLocation"
                           ConcentrationCheckAV="pendingConcentrationCheckAV"
                           EquippedItems="equippedItems"
@@ -281,6 +284,8 @@
     private int? pendingDamageClass;
     private bool? pendingShieldBlockSuccess;
     private int? pendingShieldBlockRV;
+    // The hit comes from the Defend screen: the defense was taken there (a shield block is its own defense)
+    private bool pendingFromDefense;
     private HitLocation? pendingCalledShotLocation;
     private int? pendingConcentrationCheckAV;
 
@@ -435,6 +440,7 @@
         pendingShieldBlockRV = hitData.ShieldBlockRV;
         pendingCalledShotLocation = hitData.CalledShotLocation;
         pendingConcentrationCheckAV = hitData.ConcentrationCheckAV;
+        pendingFromDefense = true;
         combatMode = CombatMode.TakeDamage;
         StateHasChanged();
     }
@@ -448,6 +454,7 @@
         pendingShieldBlockRV = null;
         pendingCalledShotLocation = null;
         pendingConcentrationCheckAV = null;
+        pendingFromDefense = false;
     }
 
     private void OnMeleeWeaponChanged(MeleeWeaponInfo weapon)

@@ -1,5 +1,6 @@
 using GameMechanics.Batch;
 using GameMechanics.Messaging;
+using Microsoft.Extensions.Logging;
 using Threa.Client.Components.Shared;
 using Threa.Services;
 
@@ -21,28 +22,37 @@ public partial class GmTable
     // Selection state for batch operations
     private HashSet<int> selectedCharacterIds = new();
 
+    // Changed on each open and close of the picker: a load that finishes after it was closed or
+    // reopened is ignored
+    private int templateLoad;
+
     private async Task ShowTemplateSelector()
     {
+        // Loaded on each open: the table's theme may have changed, and templates may have been
+        // created since (null shows the picker's spinner)
+        var load = ++templateLoad;
+        availableTemplates = null;
         showTemplateSelector = true;
-        if (availableTemplates == null)
+        try
         {
-            try
-            {
-                var list = await templateListPortal.FetchAsync();
-                // Filter templates by the table's theme so fantasy tables only show fantasy templates
-                var theme = table?.Theme ?? "fantasy";
-                availableTemplates = list.Where(t => t.Setting == theme);
-            }
-            catch (Exception ex)
-            {
-                errorMessage = $"Failed to load templates: {ex.Message}";
-                showTemplateSelector = false;
-            }
+            var list = await templateListPortal.FetchAsync();
+            if (load != templateLoad) return;
+            // Filter templates by the table's theme so fantasy tables only show fantasy templates
+            var theme = table?.Theme ?? "fantasy";
+            availableTemplates = list.Where(t => t.Setting == theme).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading NPC templates failed at table {TableId}", TableId);
+            if (load != templateLoad) return;
+            errorMessage = $"Failed to load templates: {UserErrors.Describe(ex)}";
+            showTemplateSelector = false;
         }
     }
 
     private void CloseTemplateSelector()
     {
+        templateLoad++;
         showTemplateSelector = false;
     }
 
@@ -94,7 +104,8 @@ public partial class GmTable
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error spawning NPC: {ex.Message}";
+            Logger.LogWarning(ex, "Spawning an NPC failed at table {TableId}", TableId);
+            errorMessage = $"Error spawning NPC: {UserErrors.Describe(ex)}";
         }
     }
 

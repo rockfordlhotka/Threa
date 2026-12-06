@@ -82,6 +82,8 @@ public partial class GmTable
             {
                 Logger.LogWarning(ex, "Handling a {Message} failed at table {TableId}", what, table?.Id);
             }
+            // NPC defense refunds still owed for exchanges that have ended get another try
+            await RetryOwedNpcDefensesAsync();
         });
     }
 
@@ -159,13 +161,38 @@ public partial class GmTable
         });
     }
 
-    public async void Dispose()
+    public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
 
-        activityLogSubscription?.Dispose();
-        await UnsubscribeFromTimeEventsAsync();
+        // A failure here must not reach the circuit: the page is going away either way
+        try
+        {
+            activityLogSubscription?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Ending the activity log subscription failed at table {TableId}", TableId);
+        }
+        try
+        {
+            await UnsubscribeFromTimeEventsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Unsubscribing from time events failed at table {TableId}", TableId);
+        }
+        // The NPC defenses this page paid for are its own to refund: unlock and refund the open
+        // ones and retry what's owed (best effort; see GmTable.NpcTargeting.cs)
+        try
+        {
+            await ReleaseNpcDefensesAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Releasing NPC defenses failed at table {TableId}", TableId);
+        }
         // Note: TimeEventPublisher is a singleton service, do not dispose
     }
 }

@@ -453,7 +453,7 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 - Defender rolls: **Dodge AS + 4dF+** = TV
 - An active defense costs the standard action cost, **1 AP + 1 FAT (or 2 AP)**. A passive defense costs nothing (see [Defense Options](COMBAT_SYSTEM.md#defense-options))
-- If the attack succeeds (AV ≥ TV), armor and shields may still absorb damage
+- If the attack succeeds (AV ≥ TV), armor still absorbs damage (a shield only when the defense was a shield block)
 
 **Parry**: A character can parry with their melee weapon's skill (its current AS) instead of Dodge, in one of two ways (see [Active Defense: Parry](COMBAT_SYSTEM.md#active-defense-parry)):
 
@@ -534,8 +534,8 @@ After a successful melee or thrown weapon attack, a **Physicality (STR) skill ch
 
 When an attack succeeds (SV ≥ 0), damage is absorbed in the following order:
 
-1. **Shield Defense** (if equipped and location allows):
-   - Costs **1 FAT** per use
+1. **Shield Defense** (only when the defender chose a shield block as their defense: a shield block is a defense of its own, not added to a dodge or parry; see [Active Defense: Shield Block](COMBAT_SYSTEM.md#active-defense-shield-block)):
+   - Costs the standard action cost, **1 AP + 1 FAT (or 2 AP)**, as the defense
    - Shield skill check: **Shield Skill AS + 4dF+** vs **TV 8**
    - On success, shield absorbs SV based on its absorption rating for the damage type
    - Shield durability reduced by absorbed SV

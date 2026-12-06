@@ -215,8 +215,18 @@ Triggered when user clicks "DEFEND" button. Replaces the main content area.
 **Defense Types**:
 - **Dodge**: Use Dodge skill (DEX-based) to generate TV
 - **Parry**: Use equipped weapon's skill to generate TV instead of Dodge (requires weapon equipped)
-- **Shield Block**: Use Shield skill to block (requires shield equipped)
+- **Shield Block**: Use Shield skill to block (requires shield equipped): Shield AS + 4dF+ vs TV 8. The block doesn't set the TV: the attack is against the passive TV, and on a success the shield absorbs (as in a targeted exchange)
 - **Passive**: No roll, TV = Dodge AS - 1 (for when out of resources or choosing not to actively defend)
+
+Dodge (and so the passive TV) uses the Dodge skill's current AS, at level 0 (attribute - 5) when the
+character hasn't learned it. A character who can't act (passed out, FAT 0, VIT 1: `CharacterEdit.CanAct`)
+defends passively only: the Defend tile stays open (its tooltip says passive defense only) and the
+active defenses are disabled with the reason. The dead are defenseless, as in a targeted exchange:
+the passive TV stands, but any attack hits at SV = AV - TV, at least 0 (`LocalDefense.Hit`). The
+stance picks the default defense (passive when the character can't act) and follows what the
+character can take until the user chooses a defense on the screen; that choice stays until it is
+rolled or the character or stance changes. A shield block's TV against the attack is read before the
+block is paid (paying FAT can lower the Dodge AS).
 
 **Note**: Parry is NOT a "mode" - it's simply choosing to use your weapon skill for defense instead of Dodge. All active defenses (Dodge, Parry, Shield Block) cost the same: 1 AP + 1 FAT (or 2 AP).
 
@@ -253,9 +263,17 @@ Triggered when user clicks "DEFEND" button. Replaces the main content area.
 
 **Defense Result**:
 - Roll 4dF+ and display result
-- Calculate TV = AS + 4dF+ result (or passive TV if no roll)
+- Calculate TV = AS + 4dF+ result (or passive TV if no roll; a shield block: the passive TV, with the block's result)
 - Display final TV prominently
 - Log to Activity: "[Character] defends with [Method]. TV: [value]"
+- With the attacker's AV entered and a hit (SV = AV - TV ≥ 0), Resolve Damage goes on to damage
+  resolution with the SV; a shield block's result (success or failure, with its RV) goes with it, so
+  the shield absorbs on a success and the block isn't offered again (`LocalDefense.Hit`). The result
+  card keeps the attack editable (the melee AV, or the ranged SV from the attacker's screen), so it can
+  be entered or corrected after the roll without making (and paying for) the defense again; a hit is
+  never finished with Done (it goes on to damage resolution). A shield blocks ranged attacks too: a
+  ranged SV entered after a shield block carries the block's result (`LocalDefense.RangedHit`). After
+  a roll, New Defense starts again from the stance's default
 
 ##### Armor/Damage Resolution (Post-Defense)
 

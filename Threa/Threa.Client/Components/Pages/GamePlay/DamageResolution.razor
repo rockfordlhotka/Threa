@@ -442,6 +442,13 @@
 [Parameter] public int? InitialDamageClass { get; set; }
 [Parameter] public bool? InitialShieldBlockSuccess { get; set; }
 [Parameter] public int? InitialShieldBlockRV { get; set; }
+/// <summary>
+/// The hit comes from the Defend screen, where the defense was already chosen. A shield block is a
+/// defense of its own (COMBAT_SYSTEM.md "Active Defense: Shield Block"), so after a dodge, parry or
+/// passive defense none is offered here; after a shield block its result is carried in
+/// <see cref="InitialShieldBlockSuccess"/>.
+/// </summary>
+[Parameter] public bool DefenseAlreadyTaken { get; set; }
 [Parameter] public HitLocation? InitialCalledShotLocation { get; set; }
 /// <summary>The attacker's AV, when a concentrating defender used passive defense (the check is made here, with the damage as a penalty).</summary>
 [Parameter] public int? ConcentrationCheckAV { get; set; }
@@ -499,18 +506,7 @@
         if (InitialDamageType.HasValue) selectedDamageType = InitialDamageType.Value;
         if (InitialDamageClass.HasValue) selectedDamageClass = InitialDamageClass.Value;
 
-        // If shield block already happened in DefendMode
-        if (InitialShieldBlockSuccess.HasValue)
-        {
-            shieldBlockUsed = true;
-            shieldBlockResult = new ShieldBlockResultData
-            {
-                Success = InitialShieldBlockSuccess.Value,
-                Roll = (InitialShieldBlockRV ?? 0) + CombatChecks.ShieldBlockTV,
-                RV = InitialShieldBlockRV ?? 0
-            };
-        }
-
+        SetInitialShieldBlock();
         LoadEquippedArmor();
     }
 
@@ -687,8 +683,32 @@
         resolutionPhase = ResolutionPhase.Input;
         result = null;
         extraResults = [];
-        shieldBlockUsed = false;
+        SetInitialShieldBlock();
+    }
+
+    /// <summary>
+    /// The shield block as the screen starts: a block made on the Defend screen is carried (not offered
+    /// again); after another defense there none is offered (a shield block is a defense of its own);
+    /// otherwise it can be attempted here.
+    /// </summary>
+    private void SetInitialShieldBlock()
+    {
         shieldBlockResult = null;
+        shieldBlockUsed = false;
+        if (InitialShieldBlockSuccess.HasValue)
+        {
+            shieldBlockUsed = true;
+            shieldBlockResult = new ShieldBlockResultData
+            {
+                Success = InitialShieldBlockSuccess.Value,
+                Roll = (InitialShieldBlockRV ?? 0) + CombatChecks.ShieldBlockTV,
+                RV = InitialShieldBlockRV ?? 0
+            };
+        }
+        else if (DefenseAlreadyTaken)
+        {
+            shieldBlockUsed = true;
+        }
     }
 
     private class ShieldBlockResultData

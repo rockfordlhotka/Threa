@@ -330,6 +330,33 @@ public class TargetedArmorTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(true, 60, 90, 60, 60, DisplayName = "Above the maximum: the maximum")]
+    [DataRow(true, 60, -5, 0, 60, DisplayName = "Below 0: 0")]
+    [DataRow(true, 60, null, 60, 60, DisplayName = "Unset: the maximum")]
+    [DataRow(true, null, 4, 4, 10, DisplayName = "No maximum on the template: 10")]
+    [DataRow(false, 50, 30, 0, 0, DisplayName = "No durability: none")]
+    public void Durability_ItemAndTemplate_CurrentWithinZeroToMax(bool hasDurability, int? max, int? current, int expectedCurrent, int expectedMax)
+    {
+        var template = new ItemTemplate { Name = "Plate", ItemType = ItemType.Armor, ArmorAbsorption = """{"Cutting": 5}""", HasDurability = hasDurability, MaxDurability = max };
+        var item = Equipped(template, EquipmentSlot.Chest);
+        item.CurrentDurability = current;
+
+        Assert.AreEqual((expectedCurrent, expectedMax), DefenderEquipment.Durability(item, template));
+        var armor = DefenderEquipment.GetArmor([item]).Single();
+        Assert.AreEqual((expectedCurrent, expectedMax), (armor.CurrentDurability, armor.MaxDurability), "Combat reads it the same way");
+    }
+
+    [TestMethod]
+    public void GetShield_CurrentAboveMax_ClampedToMax()
+    {
+        var template = new ItemTemplate { Name = "Buckler", ItemType = ItemType.Shield, ArmorAbsorption = """{"Bashing": 3}""", HasDurability = true, MaxDurability = 40 };
+        var item = Equipped(template, EquipmentSlot.OffHand);
+        item.CurrentDurability = 55;
+
+        Assert.AreEqual(40, DefenderEquipment.GetShield([item])!.CurrentDurability);
+    }
+
+    [TestMethod]
     public void GetArmorAndShield_MixedItems_SplitsShieldFromArmorAndSkipsNonArmor()
     {
         var shieldTemplate = new ItemTemplate { Name = "Buckler", ItemType = ItemType.Shield, ArmorAbsorption = """{"Bashing": 3}""", HasDurability = true, MaxDurability = 40 };

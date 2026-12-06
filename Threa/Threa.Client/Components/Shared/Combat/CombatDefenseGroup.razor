@@ -7,10 +7,12 @@
     </div>
     <div class="card-body">
         <div class="d-flex flex-wrap gap-2">
+            @* Always open: a character who can't take an active defense still defends passively
+               (GAME_RULES_SPECIFICATION.md "Passing out and coming to"), and the dead are
+               defenseless (the hit still goes to damage resolution from there) *@
             <button class="btn combat-tile combat-tile-defense @(CanActivelyDefend ? "" : "combat-tile-dimmed")"
                     @onclick="OnDefend"
-                    disabled="@(!CanActivelyDefend)"
-                    title="@(CanActivelyDefend ? "Defend against an attack" : "Passive defense only (no AP for active defense)")">
+                    title="@DefendTooltip">
                 <i class="bi bi-shield-shaded"></i>
                 <span>Defend</span>
             </button>
@@ -54,6 +56,20 @@
     /// <summary>An active defense can be paid (<see cref="CombatView.CanActivelyDefend"/>).</summary>
     [Parameter]
     public bool CanActivelyDefend { get; set; }
+
+    /// <summary>Why the character can't act (<c>CharacterEdit.CannotActReason</c>), or null.</summary>
+    [Parameter]
+    public string? CannotActReason { get; set; }
+
+    /// <summary>The character is dead: defenseless, any attack hits.</summary>
+    [Parameter]
+    public bool IsDead { get; set; }
+
+    private string DefendTooltip =>
+        CanActivelyDefend ? "Defend against an attack" :
+        IsDead ? $"{CannotActReason}: defenseless, any attack hits" :
+        CannotActReason != null ? $"{CannotActReason}: passive defense only" :
+        "Passive defense only (not enough AP and FAT for an active defense)";
 
     /// <summary>The active stance chip (<see cref="CombatView.ActiveStance"/>).</summary>
     [Parameter]

@@ -270,7 +270,7 @@ Create damage resolution interface (after successful attack).
 - [x] SV input field (accepts SV from defense or GM for falls/spells)
 - [x] Damage type selection (Bashing, Cutting, Piercing, Projectile, Energy)
 - [x] Damage class selection (1-4)
-- [x] Shield block option (if equipped, layered defense)
+- [x] Shield block option (if equipped; its own defense, the attack against the passive TV)
   - [x] Shield skill check vs TV 8
   - [x] Shield absorption calculation
   - [x] Durability tracking
@@ -558,7 +558,7 @@ Update documentation.
 | Question | Resolution |
 |----------|------------|
 | **Parry Mode** | Parry Mode IS a mode - implemented as a CombatStance Effect. Costs 1 AP + 1 FAT to enter, then parries are FREE. Ends on non-parry action. |
-| **Shield Block** | Rolls Shield AS + 4dF+ vs fixed TV 8 (not against attacker's AV). Can layer with other defenses. |
+| **Shield Block** | Rolls Shield AS + 4dF+ vs fixed TV 8 (not against attacker's AV). Its own defense, not added to a dodge or parry: the attack is against the passive TV, and a success makes the shield absorb. |
 | **Multi-Action Penalty** | -1 AS penalty for all actions after the first in a round. Tracked in ActionPoints.ActionsTakenThisRound. |
 | **Boost Value** | 1 AP = +1 AS, 1 FAT = +1 AS (equal value, not FAT/2). |
 | **Physicality Negative Results** | Create temporary Debuff Effects when roll fails. Duration and penalty from CombatResultTables. |
@@ -577,7 +577,7 @@ Update documentation.
 | Pending pool bar | Split from center, damage left (red), healing right (green) |
 | Skill display | Compact rows with name, AS, dice button |
 | Parry Mode | Creates CombatStance Effect on enter; FREE parries while active; ends on non-parry action |
-| Shield Block | Rolls vs fixed TV 8; can layer with other defenses; uses Shield ItemType |
+| Shield Block | Rolls vs fixed TV 8; its own defense (attack vs passive TV); uses Shield ItemType |
 | Boost calculation | 1 AP = +1 AS, 1 FAT = +1 AS (equal value) |
 | Multi-action penalty | -1 AS after first action per round; tracked in ActionPoints |
 | Physicality debuffs | Negative results create Debuff Effects with duration from combat table |
