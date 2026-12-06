@@ -46,6 +46,14 @@ if (document.readyState === 'loading') {
 
 // Initialize Bootstrap tooltips on dynamically rendered elements
 window.initializeTooltips = function() {
+    if (typeof bootstrap === 'undefined' || !bootstrap.Tooltip) return;
+
+    // A tooltip whose element a render removed while it was showing stays in the body:
+    // drop those first (every live one is disposed and made again below)
+    document.querySelectorAll('body > .tooltip').forEach(function(tip) {
+        tip.remove();
+    });
+
     // Dispose existing tooltips to prevent duplicates
     var existingTooltips = document.querySelectorAll('[data-bs-toggle="tooltip"]');
     existingTooltips.forEach(function(el) {

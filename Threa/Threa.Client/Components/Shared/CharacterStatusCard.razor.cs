@@ -52,13 +52,19 @@ public class CharacterStatusCardBase : ComponentBase
         };
     }
 
-    protected string WoundTooltipHtml => string.IsNullOrEmpty(Character.WoundSummary)
-        ? "No wounds"
-        : Character.WoundSummary.Replace(", ", "<br/>");
+    protected string WoundTooltipHtml => TooltipLines(Character.WoundSummary, "No wounds");
 
-    protected string EffectTooltipHtml => string.IsNullOrEmpty(Character.EffectSummary)
-        ? "No active effects"
-        : Character.EffectSummary.Replace(", ", "<br/>");
+    protected string EffectTooltipHtml => TooltipLines(Character.EffectSummary, "No active effects");
+
+    /// <summary>
+    /// A comma-separated summary as one line per entry for an HTML tooltip (data-bs-html).
+    /// Each entry is encoded: names come from GMs and players, and Bootstrap renders the
+    /// tooltip as HTML.
+    /// </summary>
+    internal static string TooltipLines(string? summary, string whenEmpty) =>
+        string.IsNullOrEmpty(summary)
+            ? whenEmpty
+            : string.Join("<br/>", summary.Split(", ").Select(System.Net.WebUtility.HtmlEncode));
 
     protected async Task HandleCheckboxClick()
     {
