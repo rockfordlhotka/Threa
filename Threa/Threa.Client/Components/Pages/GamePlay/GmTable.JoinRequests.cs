@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using GameMechanics.Messaging;
+using Microsoft.Extensions.Logging;
+using Threa.Services;
 
 namespace Threa.Client.Components.Pages.GamePlay;
 
@@ -57,27 +59,31 @@ public partial class GmTable
 
         try
         {
-            var gameMasterId = GetCurrentUserId();
-            var result = await processorPortal.ExecuteAsync(requestId, approve, gameMasterId);
-
-            if (result.Success)
+            bool done;
+            try
             {
-                AddLogEntry($"{(approve ? "Approved" : "Denied")} join request for {result.CharacterName}", ActivityCategory.Player);
+                var gameMasterId = GetCurrentUserId();
+                var result = await processorPortal.ExecuteAsync(requestId, approve, gameMasterId);
+                done = result.Success;
+                if (done)
+                    AddLogEntry($"{(approve ? "Approved" : "Denied")} join request for {result.CharacterName}", ActivityCategory.Player);
+                else
+                    errorMessage = result.ErrorMessage;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Processing join request {RequestId} failed at table {TableId}", requestId, TableId);
+                errorMessage = $"Failed to {(approve ? "approve" : "deny")}: {UserErrors.Describe(ex)}";
+                done = false;
+            }
+
+            // Done: reloading what the page shows can't make it look failed (neither reload throws)
+            if (done)
+            {
                 await LoadPendingRequests();
                 if (approve)
-                {
-                    var charList = await characterListPortal.FetchAsync(TableId);
-                    tableCharacters = charList.AsEnumerable();
-                }
+                    await RefreshCharacterListAsync();
             }
-            else
-            {
-                errorMessage = result.ErrorMessage;
-            }
-        }
-        catch (Exception ex)
-        {
-            errorMessage = $"Failed to {(approve ? "approve" : "deny")}: {ex.Message}";
         }
         finally
         {
