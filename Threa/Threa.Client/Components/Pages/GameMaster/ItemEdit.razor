@@ -9,7 +9,6 @@
 @using GameMechanics.Reference
 @using Threa.Dal.Dto
 @using Microsoft.AspNetCore.Authorization
-@using System.Text.Json
 
 @inject IDataPortal<ItemTemplateEdit> itemPortal
 @inject IDataPortal<SkillNameList> skillListPortal
@@ -1009,14 +1008,14 @@ else
     private const string FireModeBurst = "Burst";
     private const string FireModeSuppression = "Suppression";
 
-    // Helper classes for JSON properties
-    private RangedWeaponPropsEditor rangedProps = new();
-    private ArmorAbsorptionEditor armorAbsorption = new();
-    private WeaponDamageEditor weaponDamage = new();
-    private WeaponDamageEditor rangedWeaponDamage = new();
-    private AmmoPropsEditor ammoProps = new();
-    private WeaponDamageEditor ammoDamage = new();
-    private AmmoContainerPropsEditor ammoContainerProps = new();
+    // The template's JSON settings, as the types combat reads them (ItemTemplateEdit.Get*/Set*)
+    private RangedWeaponProperties rangedProps = new();
+    private DamageTypeValues armorAbsorption = new();
+    private DamageTypeValues weaponDamage = new();
+    private DamageTypeValues rangedWeaponDamage = new();
+    private AmmunitionProperties ammoProps = new();
+    private DamageTypeValues ammoDamage = new();
+    private AmmoContainerProperties ammoContainerProps = new();
 
     // Computed properties for section visibility
     private bool ShowEquipmentSection => vm.Model?.ItemType is ItemType.Weapon or ItemType.Armor
@@ -1057,124 +1056,17 @@ else
     {
         if (vm.Model == null) return;
 
-        // Load ranged weapon properties from CustomProperties
-        if (!string.IsNullOrWhiteSpace(vm.Model.CustomProperties))
-        {
-            try
-            {
-                var props = JsonSerializer.Deserialize<RangedWeaponPropsEditor>(vm.Model.CustomProperties);
-                if (props != null && props.IsRangedWeapon)
-                {
-                    rangedProps = props;
+        var ranged = vm.Model.GetRangedSettings();
+        rangedProps = ranged ?? new();
+        rangedWeaponDamage = ranged?.GetDamageValues() ?? new();
 
-                    // Backward compatibility: if RangedSkill is empty but RelatedSkill has a value,
-                    // use RelatedSkill as the ranged skill (old data format)
-                    if (string.IsNullOrWhiteSpace(rangedProps.RangedSkill) && !string.IsNullOrWhiteSpace(vm.Model.RelatedSkill))
-                    {
-                        rangedProps.RangedSkill = vm.Model.RelatedSkill;
-                    }
+        var ammo = vm.Model.GetAmmoSettings();
+        ammoProps = ammo ?? new();
+        ammoDamage = ammo?.GetDamageValues() ?? new();
 
-                    // Load per-type ranged weapon damage modifiers
-                    if (props.DamageModifiers != null && props.DamageModifiers.Count > 0)
-                    {
-                        rangedWeaponDamage = new WeaponDamageEditor();
-                        if (props.DamageModifiers.TryGetValue("Bashing", out var b)) rangedWeaponDamage.Bashing = b;
-                        if (props.DamageModifiers.TryGetValue("Cutting", out var c)) rangedWeaponDamage.Cutting = c;
-                        if (props.DamageModifiers.TryGetValue("Piercing", out var pi)) rangedWeaponDamage.Piercing = pi;
-                        if (props.DamageModifiers.TryGetValue("Projectile", out var pr)) rangedWeaponDamage.Projectile = pr;
-                        if (props.DamageModifiers.TryGetValue("Energy", out var e)) rangedWeaponDamage.Energy = e;
-                    }
-                    else if (props.BaseSVModifier != 0)
-                    {
-                        // Legacy: put the single modifier into Projectile
-                        rangedWeaponDamage = new WeaponDamageEditor { Projectile = props.BaseSVModifier };
-                    }
-                }
-            }
-            catch { }
-
-            // Try loading ammo properties
-            try
-            {
-                var props = JsonSerializer.Deserialize<AmmoPropsEditor>(vm.Model.CustomProperties);
-                if (props != null && !string.IsNullOrEmpty(props.AmmoType))
-                {
-                    ammoProps = props;
-
-                    // Load per-type ammo damage modifiers
-                    if (props.DamageModifiers != null && props.DamageModifiers.Count > 0)
-                    {
-                        ammoDamage = new WeaponDamageEditor();
-                        if (props.DamageModifiers.TryGetValue("Bashing", out var b)) ammoDamage.Bashing = b;
-                        if (props.DamageModifiers.TryGetValue("Cutting", out var c)) ammoDamage.Cutting = c;
-                        if (props.DamageModifiers.TryGetValue("Piercing", out var pi)) ammoDamage.Piercing = pi;
-                        if (props.DamageModifiers.TryGetValue("Projectile", out var pr)) ammoDamage.Projectile = pr;
-                        if (props.DamageModifiers.TryGetValue("Energy", out var e)) ammoDamage.Energy = e;
-                    }
-                    else if (props.DamageModifier != 0)
-                    {
-                        // Legacy: put the single modifier into Projectile
-                        ammoDamage = new WeaponDamageEditor { Projectile = props.DamageModifier };
-                    }
-                }
-            }
-            catch { }
-
-            // Try loading ammo container properties
-            try
-            {
-                var props = JsonSerializer.Deserialize<AmmoContainerPropsEditor>(vm.Model.CustomProperties);
-                if (props != null && props.IsAmmoContainer)
-                {
-                    ammoContainerProps = props;
-                }
-            }
-            catch { }
-        }
-
-        // Load armor absorption
-        if (!string.IsNullOrWhiteSpace(vm.Model.ArmorAbsorption))
-        {
-            try
-            {
-                var abs = JsonSerializer.Deserialize<ArmorAbsorptionEditor>(vm.Model.ArmorAbsorption);
-                if (abs != null)
-                {
-                    armorAbsorption = abs;
-                }
-            }
-            catch { }
-        }
-
-        // Load weapon damage profile
-        if (!string.IsNullOrWhiteSpace(vm.Model.WeaponDamage))
-        {
-            try
-            {
-                var dmg = JsonSerializer.Deserialize<WeaponDamageEditor>(vm.Model.WeaponDamage);
-                if (dmg != null)
-                {
-                    weaponDamage = dmg;
-                }
-            }
-            catch { }
-        }
-        else if (!string.IsNullOrWhiteSpace(vm.Model.DamageType) || vm.Model.SVModifier != 0)
-        {
-            // Migrate legacy single-type data into the editor
-            weaponDamage = new WeaponDamageEditor();
-            if (Enum.TryParse<DamageType>(vm.Model.DamageType, true, out var dt))
-            {
-                switch (dt)
-                {
-                    case DamageType.Bashing: weaponDamage.Bashing = vm.Model.SVModifier; break;
-                    case DamageType.Cutting: weaponDamage.Cutting = vm.Model.SVModifier; break;
-                    case DamageType.Piercing: weaponDamage.Piercing = vm.Model.SVModifier; break;
-                    case DamageType.Projectile: weaponDamage.Projectile = vm.Model.SVModifier; break;
-                    case DamageType.Energy: weaponDamage.Energy = vm.Model.SVModifier; break;
-                }
-            }
-        }
+        ammoContainerProps = vm.Model.GetAmmoContainerSettings() ?? new();
+        armorAbsorption = vm.Model.GetArmorAbsorption();
+        weaponDamage = vm.Model.GetWeaponDamage();
     }
 
     private void OnItemTypeChanged()
@@ -1262,14 +1154,8 @@ else
         // Initialize ranged properties when switching to a ranged weapon type
         if (IsRangedWeaponType && !rangedProps.IsRangedWeapon)
         {
-            rangedProps = new RangedWeaponPropsEditor
-            {
-                IsRangedWeapon = true,
-                FireModes = new List<string> { "Single" },
-                ReloadType = "Magazine",
-                BurstSize = 3,
-                SuppressiveRounds = 10
-            };
+            // Single fire, magazine, burst 3, suppression 10
+            rangedProps = new RangedWeaponProperties { IsRangedWeapon = true };
             UpdateCustomProperties();
         }
         StateHasChanged();
@@ -1332,95 +1218,28 @@ else
         if (vm.Model == null) return;
 
         if (IsRangedWeaponType)
-        {
-            rangedProps.IsRangedWeapon = true;
-            vm.Model.CustomProperties = JsonSerializer.Serialize(rangedProps, new JsonSerializerOptions
-            {
-                WriteIndented = false,
-                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-            });
-        }
+            vm.Model.SetRangedSettings(rangedProps);
     }
 
-    private void UpdateArmorAbsorption()
-    {
-        if (vm.Model == null) return;
-        vm.Model.ArmorAbsorption = JsonSerializer.Serialize(armorAbsorption, new JsonSerializerOptions { WriteIndented = false });
-    }
+    private void UpdateArmorAbsorption() => vm.Model?.SetArmorAbsorption(armorAbsorption);
 
-    private void UpdateWeaponDamage()
-    {
-        if (vm.Model == null) return;
-        vm.Model.WeaponDamage = JsonSerializer.Serialize(weaponDamage, new JsonSerializerOptions { WriteIndented = false });
-        // Also update legacy fields for backwards compat
-        var profile = GameMechanics.Combat.WeaponDamageProfile.FromJson(vm.Model.WeaponDamage);
-        if (profile != null && profile.HasDamage)
-        {
-            vm.Model.DamageType = profile.PrimaryDamageType.ToString();
-            vm.Model.SVModifier = profile.PrimarySVModifier;
-        }
-        else
-        {
-            vm.Model.DamageType = string.Empty;
-            vm.Model.SVModifier = 0;
-        }
-    }
+    private void UpdateWeaponDamage() => vm.Model?.SetWeaponDamage(weaponDamage);
 
-    private void UpdateAmmoProperties()
-    {
-        if (vm.Model == null) return;
-        vm.Model.CustomProperties = JsonSerializer.Serialize(ammoProps, new JsonSerializerOptions
-        {
-            WriteIndented = false,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-    }
+    private void UpdateAmmoProperties() => vm.Model?.SetAmmoSettings(ammoProps);
 
     private void UpdateRangedWeaponDamageModifiers()
     {
-        var modifiers = new Dictionary<string, int>();
-        if (rangedWeaponDamage.Bashing != 0) modifiers["Bashing"] = rangedWeaponDamage.Bashing;
-        if (rangedWeaponDamage.Cutting != 0) modifiers["Cutting"] = rangedWeaponDamage.Cutting;
-        if (rangedWeaponDamage.Piercing != 0) modifiers["Piercing"] = rangedWeaponDamage.Piercing;
-        if (rangedWeaponDamage.Projectile != 0) modifiers["Projectile"] = rangedWeaponDamage.Projectile;
-        if (rangedWeaponDamage.Energy != 0) modifiers["Energy"] = rangedWeaponDamage.Energy;
-
-        rangedProps.DamageModifiers = modifiers.Count > 0 ? modifiers : null;
-        // Also update legacy BaseSVModifier for backwards compat (max of all)
-        rangedProps.BaseSVModifier = Math.Max(0, new[] {
-            rangedWeaponDamage.Bashing, rangedWeaponDamage.Cutting,
-            rangedWeaponDamage.Piercing, rangedWeaponDamage.Projectile,
-            rangedWeaponDamage.Energy
-        }.Max());
+        rangedProps.SetDamage(rangedWeaponDamage);
         UpdateCustomProperties();
     }
 
     private void UpdateAmmoDamageModifiers()
     {
-        // Store per-type ammo damage modifiers into the ammo props
-        var modifiers = new Dictionary<string, int>();
-        if (ammoDamage.Bashing != 0) modifiers["Bashing"] = ammoDamage.Bashing;
-        if (ammoDamage.Cutting != 0) modifiers["Cutting"] = ammoDamage.Cutting;
-        if (ammoDamage.Piercing != 0) modifiers["Piercing"] = ammoDamage.Piercing;
-        if (ammoDamage.Projectile != 0) modifiers["Projectile"] = ammoDamage.Projectile;
-        if (ammoDamage.Energy != 0) modifiers["Energy"] = ammoDamage.Energy;
-
-        ammoProps.DamageModifiers = modifiers.Count > 0 ? modifiers : null;
-        // Also update legacy DamageModifier for backwards compat (sum of all)
-        ammoProps.DamageModifier = ammoDamage.Bashing + ammoDamage.Cutting + ammoDamage.Piercing + ammoDamage.Projectile + ammoDamage.Energy;
+        ammoProps.SetDamage(ammoDamage);
         UpdateAmmoProperties();
     }
 
-    private void UpdateAmmoContainerProperties()
-    {
-        if (vm.Model == null) return;
-        ammoContainerProps.IsAmmoContainer = true;
-        vm.Model.CustomProperties = JsonSerializer.Serialize(ammoContainerProps, new JsonSerializerOptions
-        {
-            WriteIndented = false,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-    }
+    private void UpdateAmmoContainerProperties() => vm.Model?.SetAmmoContainerSettings(ammoContainerProps);
 
     private async Task SaveData()
     {
@@ -1471,147 +1290,5 @@ else
         {
             AddTag();
         }
-    }
-
-    // Helper classes for editing JSON properties
-    // NOTE: Property names must match the [JsonPropertyName] attributes in RangedWeaponProperties
-    private class RangedWeaponPropsEditor
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("isRangedWeapon")]
-        public bool IsRangedWeapon { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("isThrown")]
-        public bool IsThrown { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("rangedSkill")]
-        public string? RangedSkill { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("ammoType")]
-        public string? AmmoType { get; set; } = "";
-
-        [System.Text.Json.Serialization.JsonPropertyName("capacity")]
-        public int Capacity { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("chamberCapacity")]
-        public int ChamberCapacity { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("shortRange")]
-        public int ShortRange { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("mediumRange")]
-        public int MediumRange { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("longRange")]
-        public int LongRange { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("extremeRange")]
-        public int ExtremeRange { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("accuracyModifier")]
-        public int AccuracyModifier { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("baseSVModifier")]
-        public int BaseSVModifier { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("damageModifiers")]
-        public Dictionary<string, int>? DamageModifiers { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("fireModes")]
-        public List<string> FireModes { get; set; } = new() { "Single" };
-
-        [System.Text.Json.Serialization.JsonPropertyName("burstSize")]
-        public int BurstSize { get; set; } = 3;
-
-        [System.Text.Json.Serialization.JsonPropertyName("suppressiveRounds")]
-        public int SuppressiveRounds { get; set; } = 10;
-
-        [System.Text.Json.Serialization.JsonPropertyName("reloadType")]
-        public string ReloadType { get; set; } = "Magazine";
-
-        [System.Text.Json.Serialization.JsonPropertyName("acceptsLooseAmmo")]
-        public bool AcceptsLooseAmmo { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("isDodgeable")]
-        public bool IsDodgeable { get; set; }
-
-        // Inherent AOE properties (for grenades, rockets, etc.)
-        [System.Text.Json.Serialization.JsonPropertyName("isInherentAOE")]
-        public bool IsInherentAOE { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("defaultBlastRadius")]
-        public int DefaultBlastRadius { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("defaultBlastFalloff")]
-        public string? DefaultBlastFalloff { get; set; }
-    }
-
-    private class ArmorAbsorptionEditor
-    {
-        public int Bashing { get; set; }
-        public int Cutting { get; set; }
-        public int Piercing { get; set; }
-        public int Projectile { get; set; }
-        public int Energy { get; set; }
-    }
-
-    private class WeaponDamageEditor
-    {
-        public int Bashing { get; set; }
-        public int Cutting { get; set; }
-        public int Piercing { get; set; }
-        public int Projectile { get; set; }
-        public int Energy { get; set; }
-    }
-
-    private class AmmoPropsEditor
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("ammoType")]
-        public string AmmoType { get; set; } = "";
-
-        [System.Text.Json.Serialization.JsonPropertyName("damageModifier")]
-        public int DamageModifier { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("damageModifiers")]
-        public Dictionary<string, int>? DamageModifiers { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("accuracyModifier")]
-        public int AccuracyModifier { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("specialEffect")]
-        public string? SpecialEffect { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("isLooseAmmo")]
-        public bool IsLooseAmmo { get; set; } = true;
-
-        // AOE properties (for explosive ammo)
-        [System.Text.Json.Serialization.JsonPropertyName("isAOE")]
-        public bool IsAOE { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("blastRadius")]
-        public int BlastRadius { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("blastFalloff")]
-        public string? BlastFalloff { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("directHitBonus")]
-        public int DirectHitBonus { get; set; }
-    }
-
-    private class AmmoContainerPropsEditor
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("isAmmoContainer")]
-        public bool IsAmmoContainer { get; set; } = true;
-
-        [System.Text.Json.Serialization.JsonPropertyName("ammoType")]
-        public string AmmoType { get; set; } = "";
-
-        [System.Text.Json.Serialization.JsonPropertyName("capacity")]
-        public int Capacity { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("containerType")]
-        public string ContainerType { get; set; } = "Magazine";
-
-        [System.Text.Json.Serialization.JsonPropertyName("allowedAmmoTypes")]
-        public string? AllowedAmmoTypes { get; set; }
     }
 }

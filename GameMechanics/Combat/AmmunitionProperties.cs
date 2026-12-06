@@ -201,8 +201,24 @@ public class AmmunitionProperties
     }
 
     /// <summary>
+    /// The SV modifier per damage type, as the item editor shows them: the per-type modifiers,
+    /// else the one legacy modifier as Projectile (the same reading as <see cref="GetWeaponDamageProfile"/>).
+    /// </summary>
+    public DamageTypeValues GetDamageValues() => DamageTypeValues.From(GetWeaponDamageProfile());
+
+    /// <summary>
+    /// Sets the per-type SV modifiers, and <see cref="DamageModifier"/> to their sum: a ranged hit's SV
+    /// adds that one number for the loaded round (<c>AttackOptions</c>, <c>WeaponReloadService</c>).
+    /// </summary>
+    public void SetDamage(DamageTypeValues damage)
+    {
+        DamageModifiers = damage.ToNonZeroDictionary();
+        DamageModifier = damage.Sum;
+    }
+
+    /// <summary>
     /// Deserializes from JSON string.
-    /// Returns the properties if this represents ammunition (IsAmmunition is true, 
+    /// Returns the properties if this represents ammunition (IsAmmunition is true,
     /// or if AmmoType is specified which implies it's ammunition).
     /// </summary>
     public static AmmunitionProperties? FromJson(string? json)

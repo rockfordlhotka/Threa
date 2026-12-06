@@ -160,6 +160,7 @@ private async Task FetchAsync(int id, [Inject] ICharacterDal dal, ...) { ... }
 
 - **Nullable enabled** project-wide
 - **DTOs** in `Threa.Dal.Dto` are simple POCOs; business objects in `GameMechanics` contain rules
+- **Item template JSON settings** (`WeaponDamage`, `ArmorAbsorption`, `CustomProperties`) are read and written as the types combat reads them, through `ItemTemplateEdit` (`Get`/`SetWeaponDamage`, `Get`/`SetArmorAbsorption`, `Get`/`SetRangedSettings`, `Get`/`SetAmmoSettings`, `Get`/`SetAmmoContainerSettings`; per-type values as `DamageTypeValues`, `RangedWeaponProperties`/`AmmunitionProperties.GetDamageValues`/`SetDamage`). A page never has its own copy of a settings class: a copy drops the fields it doesn't know when it saves
 - **Pages show errors through `UserErrors`** (`UserErrors.Describe(ex)`, `UserErrors.For(vm)`), never `ex.ToString()` or raw database messages
 - **Test naming**: `MethodName_Scenario_ExpectedResult`
 - **Use `[DataRow]`** for parameterized tests on result tables
