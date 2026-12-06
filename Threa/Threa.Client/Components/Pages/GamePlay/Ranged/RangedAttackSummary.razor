@@ -44,7 +44,7 @@
                         <td class="fw-bold text-success">+@Setup.BoostValue</td>
                     </tr>
                 }
-                @if (Setup.AttackerIsMoving)
+                @if (Setup.MovingPenaltyApplies(IsAnonymousTarget))
                 {
                     <tr>
                         <td>Moving Penalty:</td>
@@ -60,7 +60,7 @@
                 }
                 <tr class="table-active">
                     <td><strong>AV Base:</strong></td>
-                    <td><strong class="fs-5">@Setup.AVBase(Weapon, MultiActionPenalty)</strong></td>
+                    <td><strong class="fs-5">@Setup.AVBase(Weapon, MultiActionPenalty, IsAnonymousTarget)</strong></td>
                 </tr>
                 <tr>
                     <td colspan="2"><hr class="my-1" /></td>

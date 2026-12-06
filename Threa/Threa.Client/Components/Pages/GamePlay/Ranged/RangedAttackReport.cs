@@ -31,7 +31,9 @@ public static class RangedAttackReport
         {
             // The roll's RV against the entered TV (the damage SV is the defender's to work out)
             var rv = attackResult.AV - anonymousTVModifier;
-            message = $"{characterName} fires {weaponName} vs anonymous target ({attackResult.FireMode}): AV {attackResult.AV}, TV {anonymousTVModifier}, RV {rv}";
+            // An AOE attack isn't a fire mode (its result keeps the default Single)
+            var mode = attackResult.IsAOE ? "AOE" : attackResult.FireMode.ToString();
+            message = $"{characterName} fires {weaponName} vs anonymous target ({mode}): AV {attackResult.AV}, TV {anonymousTVModifier}, RV {rv}";
             message += $" ({attackResult.AmmoConsumed} ammo used, {attackResult.AmmoRemaining} remaining)";
         }
         else

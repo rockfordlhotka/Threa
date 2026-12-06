@@ -57,14 +57,13 @@ public sealed class RangedAttackSetup
 
     /// <summary>
     /// The player chose <paramref name="weapon"/> (or it's the first one shown): keep the fire mode
-    /// if it can fire in it, else its first mode; a dodge result only counts for a dodgeable weapon.
+    /// if it can fire in it, else its first mode. A dodge result entered is kept for when a
+    /// dodgeable weapon is chosen again; it only counts for one (<see cref="DodgeAdjustment"/>).
     /// </summary>
     public void SelectWeapon(RangedWeaponInfo? weapon)
     {
         if (weapon == null) return;
         FireMode = weapon.FireModeOrDefault(FireMode);
-        if (!weapon.IsDodgeable)
-            TvAdjustment = 0;
     }
 
     public void SetBoostCost((int Boost, int APCost, int FATCost) cost)
@@ -88,14 +87,18 @@ public sealed class RangedAttackSetup
         return Math.Max(0, fatigue - baseCost);
     }
 
-    public int AVBase(RangedWeaponInfo? weapon, int multiActionPenalty)
+    /// <summary>
+    /// The AV before the dice, as the resolver works it out: skill AS, weapon modifier, the
+    /// multiple-action penalty and boost, and a moving attacker's penalty (a shot at a target only).
+    /// </summary>
+    public int AVBase(RangedWeaponInfo? weapon, int multiActionPenalty, bool anonymousTarget)
     {
         if (weapon == null) return 0;
-
-        int av = weapon.SkillAS + weapon.WeaponAVModifier + multiActionPenalty + BoostValue;
-        if (AttackerIsMoving) av -= 2;
-        return av;
+        return Request(weapon, weapon.SkillAS + multiActionPenalty + BoostValue, anonymousTarget).CalculateAVBase();
     }
+
+    /// <summary>Whether the moving attacker's penalty applies: to a shot at a target, not an anonymous one.</summary>
+    public bool MovingPenaltyApplies(bool anonymousTarget) => AttackerIsMoving && !anonymousTarget;
 
     /// <summary>
     /// The TV a shot at a target is rolled against (its first round), as the resolver works it out:
@@ -103,7 +106,7 @@ public sealed class RangedAttackSetup
     /// </summary>
     public int TV(RangedWeaponInfo? weapon)
     {
-        var request = new FirearmAttackRequest();
+        var request = new FirearmAttackRequest { FireMode = FireMode };
         if (weapon != null)
             request = Request(weapon, attackerSkillAS: 0, anonymousTarget: false);
         else

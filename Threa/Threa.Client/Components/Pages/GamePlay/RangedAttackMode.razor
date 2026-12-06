@@ -137,6 +137,7 @@
     private Guid? setupWeaponId;
 
     // Result state
+    private bool rolling;
     private bool hasRolled;
     private FirearmAttackResult? attackResult;
 
@@ -207,7 +208,7 @@
 
     private bool CanAttack()
     {
-        if (Character == null || GetSelectedWeapon() == null) return false;
+        if (rolling || Character == null || GetSelectedWeapon() == null) return false;
         if (!setup.HasEnoughAmmo(GetSelectedWeapon())) return false;
 
         return Character.ActionPoints.CanPay(setup.CostType, setup.BoostAPCost, setup.BoostFATCost) &&
@@ -260,22 +261,49 @@
 
         // Resolve attack
         var resolver = new FirearmAttackResolver(DiceRoller);
-        attackResult = resolver.Resolve(request);
+        var result = resolver.Resolve(request);
 
-        hasRolled = true;
-
-        // Save character state
-        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
-
-        // The rounds are fired with the roll, whether the player then takes Done, New Attack,
-        // Change Target or Cancel (COMBAT_SYSTEM.md "Fire Modes": they're used whether or not they hit).
-        // Done records the same count again, which changes nothing
-        if (Character != null && !attackResult.InsufficientAmmo && attackResult.AmmoConsumed > 0
-            && await CombatService.ConsumeAmmoAsync(Character.Id, weapon.ItemId, attackResult.AmmoRemaining) > 0)
+        // The result (and Done) shows only once the shot is paid for and its rounds recorded, so
+        // nothing else records them meanwhile; no second roll while this one is saved
+        rolling = true;
+        try
         {
-            // The next shot starts from what's left (the host's own copy of the weapon)
-            weapon.LoadedAmmo = attackResult.AmmoRemaining;
+            // Save character state. A refused save (the owner shows why and reloads the character)
+            // paid nothing: the shot wasn't taken, so no rounds are used and no result is shown
+            if (!await SavePaymentAsync())
+                return;
+
+            // The rounds are fired with the roll, whether the player then takes Done, New Attack,
+            // Change Target or Cancel (COMBAT_SYSTEM.md "Fire Modes": they're used whether or not they hit).
+            // Done (CombatContent) records the same remaining count again after this, which changes nothing
+            if (Character != null && !result.InsufficientAmmo && result.AmmoConsumed > 0
+                && await CombatService.ConsumeAmmoAsync(Character.Id, weapon.ItemId, result.AmmoRemaining) > 0)
+            {
+                // The next shot starts from what's left (the host's own copy of the weapon)
+                weapon.LoadedAmmo = result.AmmoRemaining;
+            }
+
+            attackResult = result;
+            hasRolled = true;
         }
+        finally
+        {
+            rolling = false;
+        }
+    }
+
+    // Saves the paid character through its owner: false when the save was refused (the owner says
+    // why and has the current copy, which is the one to keep)
+    private async Task<bool> SavePaymentAsync()
+    {
+        if (Owner == null)
+        {
+            Character = await Character!.SaveAsync();
+            return true;
+        }
+        var saved = await Owner.SaveCharacterAsync(Character!);
+        Character = saved ?? Owner.CurrentCharacter ?? Character;
+        return saved != null;
     }
 
     private void ResetAttack()
