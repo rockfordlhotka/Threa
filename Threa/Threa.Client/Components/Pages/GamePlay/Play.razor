@@ -148,6 +148,7 @@ else
                 <div class="modal-content">
                     <TargetingModal Interaction="@currentTargetingInteraction"
                                     IsAttacker="@isTargetingAttacker"
+                                    IsBusy="@IsTargetingBusy"
                                     maxAPBoost="@GetTargetingMaxAPBoost()"
                                     maxFATBoost="@GetTargetingMaxFATBoost()"
                                     DefenderOptions="@GetDefenderDefenseOptions()"
@@ -344,11 +345,11 @@ private async Task LoadTableCharactersAsync()
         DialogService.OnOpen -= OnDialogOpened;
         DialogService.OnClose -= OnDialogClosed;
 
-        // An attack of ours left open would block its defender: call it off and refund it
-        await CallOffOwnAttackOnLeaveAsync();
-
         activityLogSubscription?.Dispose();
         await UnsubscribeFromTimeEvents();
+
+        // An attack of ours left open would block its defender: call it off and refund it
+        await CallOffOwnAttackOnLeaveAsync();
     }
 
     /// <summary>

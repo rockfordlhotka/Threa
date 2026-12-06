@@ -45,7 +45,7 @@ public partial class Play
             // stays on screen with the error)
             if (showTargetingModal && isTargetingAttacker &&
                 currentTargetingInteraction is { State: not (TargetingState.Resolved or TargetingState.Cancelled) })
-                _ = InvokeAsync(async () => { await CancelTargeting(); StateHasChanged(); });
+                _ = InvokeAsync(CancelTargetingOnLeaveAsync);
             else if (showTargetingModal && isTargetingAttacker)
                 CloseTargetingModal();
             else
@@ -56,6 +56,23 @@ public partial class Play
             _ = InvokeAsync(StateHasChanged);
         }
         return ValueTask.CompletedTask;
+    }
+
+    // Runs outside an event handler (nothing would see an exception): show it on the error line
+    private async Task CancelTargetingOnLeaveAsync()
+    {
+        try
+        {
+            await CancelTargeting();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            StateHasChanged();
+        }
     }
 
     private void OnDialogOpened(string? title, Type type, Dictionary<string, object?> parameters, DialogOptions options)
