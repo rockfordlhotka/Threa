@@ -198,7 +198,9 @@
 
     <!-- Right: Carried Items Grid -->
     <div class="col-md-7">
-        <div class="card" style="@(openMenuItemId != null ? "position: relative; z-index: 10;" : "")">
+        @* While a tile's menu is open the card drops the sci-fi theme's clip-path (angled corners),
+           which cut off a menu reaching past the card's edge *@
+        <div class="card" style="@(openMenuItemId != null ? "position: relative; z-index: 10; clip-path: none;" : "")">
             <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
                 <strong>Inventory</strong>
                 <button class="btn btn-sm btn-light" @onclick="OpenAddItemModal" disabled="@(isProcessing || showAddQuantityPrompt)">
@@ -356,6 +358,10 @@
                                             {
                                                 <span class="text-muted small ms-1">(@ContentsOf(inside).Count inside)</span>
                                             }
+                                            @if (loadedMagazineIds.Contains(inside.Id))
+                                            {
+                                                <span class="badge bg-secondary ms-1">loaded in a weapon</span>
+                                            }
                                         </td>
                                         <td class="text-end text-nowrap">
                                             @if (HoldsItems(inside))
@@ -364,10 +370,13 @@
                                                     <i class="bi bi-box-arrow-in-down-right"></i>
                                                 </button>
                                             }
-                                            <button class="btn btn-sm btn-outline-primary py-0" @onclick="() => TakeOut(inside)"
-                                                    disabled="@isProcessing" title="Take it out into the inventory">
-                                                <i class="bi bi-box-arrow-up"></i>
-                                            </button>
+                                            @if (!loadedMagazineIds.Contains(inside.Id))
+                                            {
+                                                <button class="btn btn-sm btn-outline-primary py-0" @onclick="() => TakeOut(inside)"
+                                                        disabled="@isProcessing" title="Take it out into the inventory">
+                                                    <i class="bi bi-box-arrow-up"></i>
+                                                </button>
+                                            }
                                             <button class="btn btn-sm btn-outline-danger py-0" @onclick="() => RemoveItem(inside)"
                                                     disabled="@isProcessing" title="Remove">
                                                 <i class="bi bi-trash"></i>
@@ -879,6 +888,18 @@
         var template = templates?.GetValueOrDefault(item.ItemTemplateId);
         var needsConfirmation = item.IsEquipped || (template?.Rarity >= ItemRarity.Rare);
 
+        // A bag goes with everything in it (deleting it alone would spill its contents into the inventory)
+        var inside = HoldsItems(item) ? ContainerRules.AllContents(item, items ?? []) : [];
+        if (inside.Count > 0)
+        {
+            var confirmedAll = await DialogService.Confirm(
+                $"Remove {GetItemName(item)} and the {inside.Count} item(s) inside it? To keep them, take them out first.",
+                "Remove a Container",
+                new ConfirmOptions { OkButtonText = "Remove All", CancelButtonText = "Cancel" });
+            if (confirmedAll != true) return;
+            needsConfirmation = false;
+        }
+
         if (needsConfirmation)
         {
             var confirmed = await DialogService.Confirm(
@@ -902,8 +923,27 @@
                 ShowFeedback($"Cannot remove: {blockReason}", "alert-warning", "bi-exclamation-triangle");
                 return;
             }
+            // Nothing is removed unless everything inside can be (a curse on something in the bag)
+            foreach (var content in inside)
+            {
+                if (itemManagementService.GetDropBlockReason(character, content.Id) is { } contentBlock)
+                {
+                    ShowFeedback($"Cannot remove {GetItemName(content)} inside it: {contentBlock}", "alert-warning", "bi-exclamation-triangle");
+                    return;
+                }
+            }
 
-            var result = await RunWithCharacterAsync(c => itemManagementService.RemoveItemFromInventoryAsync(c, item.Id));
+            // What's inside first, deepest first, then the item; stops at the first refusal (a curse)
+            var result = await RunWithCharacterAsync(async c =>
+            {
+                foreach (var content in inside)
+                {
+                    var removed = await itemManagementService.RemoveItemFromInventoryAsync(c, content.Id);
+                    if (!removed.Success)
+                        return GameMechanics.Items.ItemOperationResult.Failed($"{GetItemName(content)}: {removed.ErrorMessage}");
+                }
+                return await itemManagementService.RemoveItemFromInventoryAsync(c, item.Id);
+            });
 
             if (result.Success)
             {
@@ -913,15 +953,18 @@
                     UpdateType = CharacterUpdateType.InventoryChanged,
                     CampaignId = TableId.ToString(),
                     SourceId = "GM",
-                    Description = $"Removed {GetItemName(item)}"
+                    Description = inside.Count > 0 ? $"Removed {GetItemName(item)} and what was in it" : $"Removed {GetItemName(item)}"
                 });
 
-                ShowFeedback($"Removed {GetItemName(item)}", "alert-success", "bi-check-circle");
+                ShowFeedback(inside.Count > 0 ? $"Removed {GetItemName(item)} and the {inside.Count} item(s) in it" : $"Removed {GetItemName(item)}",
+                    "alert-success", "bi-check-circle");
                 await LoadItemsAsync();
             }
             else
             {
                 ShowFeedback(result.ErrorMessage!, "alert-danger", "bi-exclamation-circle");
+                if (inside.Count > 0)
+                    await LoadItemsAsync(); // some of the contents may be gone already
             }
         }
         catch (Exception ex)
