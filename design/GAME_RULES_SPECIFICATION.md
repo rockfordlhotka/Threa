@@ -637,6 +637,7 @@ After rolling damage dice, convert the total to FAT/VIT damage:
 - Every 3 seconds, half the pending damage is applied to current health values
 - Multiple attacks can accumulate in pending pools before being applied
 - This creates realistic "bleeding out" or gradual injury effects
+- **This is how simultaneous actions are simulated** (Rocky 2026-12-06): the damage and healing a round's actions deal go into the characters' pending pools and are applied when time changes (the end of the round, a time skip), never at the moment an attack resolves. So the order in which attacks are made or resolved within a round doesn't change the outcome: a character hit this round still acts and defends this round without that damage counting against them yet. (Action costs are different: AP and FAT spent on an action come off at once, see [Paying for an Action](ACTION_POINTS.md#paying-for-an-action).) Don't apply damage or healing directly to current FAT/VIT; ending combat doesn't apply the pools either, the next time change does
 
 **Healing System**: Works through the same pending pool mechanism.
 
