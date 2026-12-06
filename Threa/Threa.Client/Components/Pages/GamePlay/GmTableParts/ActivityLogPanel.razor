@@ -1,0 +1,29 @@
+@* The GM table's activity log: the latest 20 entries, newest first *@
+
+<div class="card">
+    <div class="card-header">
+        <strong>Activity Log</strong>
+    </div>
+    <div class="card-body" style="max-height: 250px; overflow-y: auto;">
+        @if (Entries.Count == 0)
+        {
+            <p class="text-muted small">No activity yet.</p>
+        }
+        else
+        {
+            @foreach (var entry in Entries.TakeLast(20).Reverse())
+            {
+                <div class="small mb-1 @GmTableDisplay.ActivityClass(entry.Category)">
+                    <span class="text-muted">[@entry.Timestamp.ToString("HH:mm:ss")]</span>
+                    <strong>@entry.Source:</strong> @entry.Message
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The log the page keeps (oldest first).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ActivityLogEntry> Entries { get; set; } = [];
+}

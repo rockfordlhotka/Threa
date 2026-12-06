@@ -1,0 +1,32 @@
+@* The GM's announcement to every player at the table (sent to the activity log) *@
+
+<div class="card mb-3">
+    <div class="card-header">
+        <strong>Send Announcement</strong>
+    </div>
+    <div class="card-body">
+        <div class="input-group">
+            <input type="text" class="form-control" @bind="announcementText"
+                   placeholder="Message to all players..." />
+            <button class="btn btn-primary" @onclick="Send"
+                    disabled="@(string.IsNullOrWhiteSpace(announcementText))">
+                Send
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>Send the announcement's text (never blank).</summary>
+    [Parameter]
+    public EventCallback<string> OnSend { get; set; }
+
+    private string announcementText = "";
+
+    private async Task Send()
+    {
+        if (string.IsNullOrWhiteSpace(announcementText)) return;
+        await OnSend.InvokeAsync(announcementText);
+        announcementText = "";
+    }
+}
