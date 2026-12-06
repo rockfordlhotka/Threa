@@ -62,9 +62,8 @@
                     {
                         var skillInfo = GetSkillInfo(skill);
                         var skillDescription = GetSkillDescription(skill);
-                        var trainedCost = skill.Level < 10 ? GetXPCostToNextLevel(skill, trained: true) : 0;
-                        var untrainedCost = skill.Level < 10 ? GetXPCostToNextLevel(skill, trained: false) : 0;
-                        var isNewSkill = IsNewSkill(skill);
+                        var trainedCost = GameMechanics.SkillAdvancement.NextLevelCost(skill, trained: true);
+                        var untrainedCost = GameMechanics.SkillAdvancement.NextLevelCost(skill, trained: false);
                         var chipBonus = Character!.GetChipSkillLevelBonus(skill.Name, skill.Level);
                         <tr title="@skillDescription">
                             <td>@skill.Name</td>
@@ -79,7 +78,7 @@
                             <td>@skill.Bonus</td>
                             <td><strong>@skill.AbilityScore</strong></td>
                             <td>
-                                @if (skill.Level < 10)
+                                @if (trainedCost != null)
                                 {
                                     <span class="text-success" title="Trained cost">@trainedCost</span>
                                     <span class="text-muted mx-1">/</span>
@@ -91,10 +90,10 @@
                                 }
                             </td>
                             <td>
-                                @if (skill.Level < 10)
+                                @if (trainedCost != null)
                                 {
                                     <div class="btn-group btn-group-sm" role="group">
-                                        @if (Character!.XPBanked >= trainedCost)
+                                        @if (GameMechanics.SkillAdvancement.RaiseRefusal(Character!, skill, trained: true) == null)
                                         {
                                             <button class="btn btn-outline-success"
                                                     title="Level up using trained cost"
@@ -102,7 +101,7 @@
                                                 <i class="bi bi-arrow-up-circle"></i> @trainedCost
                                             </button>
                                         }
-                                        @if (Character!.XPBanked >= untrainedCost)
+                                        @if (GameMechanics.SkillAdvancement.RaiseRefusal(Character!, skill, trained: false) == null)
                                         {
                                             <button class="btn btn-outline-warning"
                                                     title="Level up using untrained cost"
@@ -112,7 +111,7 @@
                                         }
                                     </div>
                                 }
-                                @if (isNewSkill && CanRemoveSkill(skill))
+                                @if (GameMechanics.SkillAdvancement.CanRemove(Character!, skill))
                                 {
                                     <button class="btn btn-sm btn-outline-danger ms-2"
                                             title="Remove this newly added skill"
@@ -201,8 +200,6 @@
     private string? errorMessage;
     private GameMechanics.Reference.SkillList? allSkills;
 
-    // Track which skills were newly added in this session (to allow removal)
-    private HashSet<string> newlyAddedSkills = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -243,53 +240,10 @@
         return skills.OrderBy(s => s.Name);
     }
 
-    private int GetXPCostToNextLevel(GameMechanics.SkillEdit skill, bool trained)
-    {
-        var skillInfo = GetSkillInfo(skill);
-        if (skillInfo == null)
-        {
-            // Default to difficulty 5 if not found
-            return GameMechanics.SkillCost.GetLevelUpCost(skill.Level, 5);
-        }
-
-        var difficulty = trained ? skillInfo.Trained : skillInfo.Untrained;
-        return GameMechanics.SkillCost.GetLevelUpCost(skill.Level, difficulty);
-    }
-
-    private bool IsNewSkill(GameMechanics.SkillEdit skill)
-    {
-        // A skill is "new" if it was added in this session
-        return newlyAddedSkills.Contains(skill.Name);
-    }
-
-    private bool CanRemoveSkill(GameMechanics.SkillEdit skill)
-    {
-        // Can only remove skills that were added in this session
-        return newlyAddedSkills.Contains(skill.Name);
-    }
-
     private void IncreaseSkillLevel(GameMechanics.SkillEdit skill, bool trained)
     {
-        errorMessage = null;
-
-        if (skill.Level >= 10)
-        {
-            errorMessage = "Skill is already at maximum level.";
-            return;
-        }
-
-        var xpCost = GetXPCostToNextLevel(skill, trained);
-
-        if (Character!.XPBanked < xpCost)
-        {
-            errorMessage = $"Not enough XP. Need {xpCost} XP but only have {Character.XPBanked} XP.";
-            return;
-        }
-
-        // Spend XP and increase level
-        Character.SpendXP(xpCost);
-        skill.Level++;
-        skill.XPSpent += xpCost;
+        errorMessage = GameMechanics.SkillAdvancement.Raise(Character!, skill, trained);
+        if (errorMessage != null) return;
 
         _ = OnCharacterChanged.InvokeAsync();
         StateHasChanged();
@@ -320,10 +274,6 @@
                 foreach (var skillIdentifier in selectedSkillIdentifiers)
                 {
                     await Character.Skills.AddSkillAsync(skillIdentifier, skillListPortal, skillPortal);
-                    
-                    // Track this as a newly added skill
-                    var skillName = skillIdentifier.Split(':').Last();
-                    newlyAddedSkills.Add(skillName);
                 }
                 
                 await OnCharacterChanged.InvokeAsync();
@@ -331,7 +281,7 @@
             }
             catch (Exception ex)
             {
-                errorMessage = $"Error adding skills: {ex.Message}";
+                errorMessage = $"Error adding skills: {Threa.Services.UserErrors.Describe(ex)}";
             }
         }
     }
@@ -340,23 +290,8 @@
     {
         errorMessage = null;
 
-        if (!CanRemoveSkill(skill))
-        {
-            errorMessage = "Can only remove skills that were added in this session.";
-            return;
-        }
-
-        // Refund all XP spent on this skill
-        if (skill.XPSpent > 0)
-        {
-            Character!.RefundXP(skill.XPSpent);
-        }
-
-        // Remove from tracking
-        newlyAddedSkills.Remove(skill.Name);
-
-        // Remove the skill
-        Character!.Skills.Remove(skill);
+        errorMessage = GameMechanics.SkillAdvancement.Remove(Character!, skill);
+        if (errorMessage != null) return;
 
         _ = OnCharacterChanged.InvokeAsync();
         StateHasChanged();

@@ -453,7 +453,7 @@ public class ItemManagementService
           return ItemOperationResult.Failed("That container doesn't belong to this character.");
 
         var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
-        if (!(containerTemplate.IsContainer || containerTemplate.ItemType is ItemType.Container or ItemType.AmmoContainer))
+        if (!ContainerRules.IsContainer(containerTemplate))
           return ItemOperationResult.Failed($"{containerItem.CustomName ?? containerTemplate.Name} isn't a container.");
         if (await IsInsideAsync(containerItem, itemId))
           return ItemOperationResult.Failed("An item can't go inside itself or something it holds.");

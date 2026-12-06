@@ -573,7 +573,11 @@ namespace GameMechanics
     public bool IsNpc
     {
       get => GetProperty(IsNpcProperty);
-      set => SetProperty(IsNpcProperty, value);
+      set
+      {
+        SetProperty(IsNpcProperty, value);
+        AttributeList?.RecheckRules(); // the creation range is for player characters
+      }
     }
 
     public static readonly PropertyInfo<bool> IsTemplateProperty = RegisterProperty<bool>(nameof(IsTemplate));
@@ -581,7 +585,11 @@ namespace GameMechanics
     public bool IsTemplate
     {
       get => GetProperty(IsTemplateProperty);
-      set => SetProperty(IsTemplateProperty, value);
+      set
+      {
+        SetProperty(IsTemplateProperty, value);
+        AttributeList?.RecheckRules();
+      }
     }
 
     public static readonly PropertyInfo<bool> VisibleToPlayersProperty = RegisterProperty<bool>(nameof(VisibleToPlayers));
@@ -804,6 +812,7 @@ namespace GameMechanics
       if (!IsPlayable)
       {
         IsPlayable = true;
+        AttributeList?.RecheckRules(); // the creation range no longer applies
       }
     }
 
@@ -1361,7 +1370,9 @@ namespace GameMechanics
         var skillDefMap = skillDefs.ToDictionary(s => s.Id);
         foreach (var skill in Skills)
         {
-          if (skillDefMap.TryGetValue(skill.Id, out var def))
+          // By id, else by name (a skill stored under an id its definition no longer has)
+          if (skillDefMap.TryGetValue(skill.Id, out var def)
+              || (def = skillDefs.FirstOrDefault(s => string.Equals(s.Name, skill.Name, StringComparison.OrdinalIgnoreCase))) != null)
             skill.SyncConcentrationFromDefinition(def);
         }
         _skillDefinitions = skillDefs;

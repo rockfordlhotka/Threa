@@ -65,11 +65,60 @@ namespace GameMechanics
       BusinessRules.CheckRules();
     }
 
+    /// <summary>The character this attribute belongs to (null while it isn't in one).</summary>
+    private CharacterEdit? Character => (Parent as AttributeEditList)?.Parent as CharacterEdit;
+
+    /// <summary>Re-runs this attribute's rules (they read the character's flags).</summary>
+    internal void RecheckRules() => BusinessRules.CheckRules(BaseValueProperty);
+
+    /// <summary>
+    /// Whether the character is still being created (not yet activated, <see cref="CharacterEdit.Activate"/>).
+    /// </summary>
+    public bool InCreation => Character?.IsPlayable != true;
+
+    /// <summary>
+    /// Whether the caller can change the base value: during creation, or a game master or
+    /// administrator at any time (the GM's character sheet). Once a character is activated its
+    /// player can't change its attributes.
+    /// </summary>
+    public bool IsBaseValueEditable => InCreation || Security.ThreaPrincipal.IsStaff(ApplicationContext?.User);
+
+    public override bool CanWriteProperty(Csla.Core.IPropertyInfo property)
+    {
+      if (property == BaseValueProperty && !IsBaseValueEditable)
+        return false;
+      return base.CanWriteProperty(property);
+    }
+
     protected override void AddBusinessRules()
     {
       base.AddBusinessRules();
       // Recalculate Value when BaseValue changes
       BusinessRules.AddRule(new RecalculateValue());
+      BusinessRules.AddRule(new CreationRange());
+    }
+
+    /// <summary>
+    /// While a player character is being created a base value stays within what the dice can roll
+    /// (<see cref="GameRules.MinAttributeBase"/>-<see cref="GameRules.MaxAttributeBase"/>). NPCs and
+    /// templates are the GM's and can go beyond it (a monster's STR 18).
+    /// </summary>
+    private class CreationRange : Csla.Rules.BusinessRule
+    {
+      public CreationRange() : base(BaseValueProperty)
+      {
+        InputProperties.Add(BaseValueProperty);
+      }
+
+      protected override void Execute(Csla.Rules.IRuleContext context)
+      {
+        var target = (AttributeEdit)context.Target;
+        if (!target.InCreation || target.Character?.IsNpc == true)
+          return;
+        if (target.BaseValue < GameRules.MinAttributeBase || target.BaseValue > GameRules.MaxAttributeBase)
+          context.AddErrorResult(
+            $"{target.Name} must be between {GameRules.MinAttributeBase} and {GameRules.MaxAttributeBase}.");
+      }
     }
 
     private class RecalculateValue : Csla.Rules.BusinessRule

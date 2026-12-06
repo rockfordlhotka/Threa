@@ -3,6 +3,7 @@
 @inject IDataPortal<GameMechanics.Items.ItemTemplateCatalog> templateCatalogPortal
 
 @using GameMechanics.Combat
+@using GameMechanics.Items
 @using Threa.Dal.Dto
 
 @implements IDisposable
@@ -784,24 +785,18 @@ else
         debounceTimer?.Dispose();
     }
     
-    /// <summary>
-    /// Calculate carrying capacity based on STR using exponential formula.
-    /// Formula: 50 lbs * (1.15 ^ (STR - 10))
-    /// </summary>
     private decimal CalculateCarryingCapacity()
     {
-        // Default to STR 10 if character or attribute not available
-        var str = vm?.Model?.GetAttribute("STR") ?? 10;
-        return 50m * (decimal)Math.Pow(1.15, str - 10);
+        return vm?.Model == null ? 0 : ContainerRules.CarryingCapacity(vm.Model);
     }
 
     /// <summary>
-    /// Calculate total weight of all inventory items (including equipped and container contents).
+    /// The weight carried: every item, with containers' weight reduction applied to what they hold.
     /// </summary>
     private decimal CalculateTotalWeight()
     {
         if (allItems == null) return 0;
-        return allItems.Sum(i => (decimal)(i.Template?.Weight ?? 0) * i.StackSize);
+        return ContainerRules.CarriedWeight(allItems, id => allItems.FirstOrDefault(i => i.ItemTemplateId == id)?.Template);
     }
 
     private string FormatCurrency(int copperValue)

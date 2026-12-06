@@ -433,6 +433,22 @@
                     <i class="bi bi-capsule"></i> Use
                 </button>
             }
+            @if (selectedItem != null && !(InCombat && selectedItem.IsEquipped))
+            {
+                var destinations = PutInDestinations(selectedItem);
+                @if (destinations.Count > 0)
+                {
+                    <select @key="putInAttempt" class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
+                            title="Put the selected item in a bag (bags inside bags too)"
+                            @onchange="PutSelectedItemIn">
+                        <option value="">Put in...</option>
+                        @foreach (var destination in destinations)
+                        {
+                            <option value="@destination.Id">@ContainerPath(destination)</option>
+                        }
+                    </select>
+                }
+            }
             @if (selectedItem != null)
             {
                 <span class="ms-3 text-muted">
@@ -551,21 +567,31 @@
             <div class="card">
                 <div class="card-header bg-info text-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <strong>@GetItemName(selectedContainer)</strong>
+                        <span>
+                            @if (ParentOf(selectedContainer) is { } parentContainer)
+                            {
+                                <button type="button" class="btn btn-sm btn-light py-0 me-2"
+                                        title="Up to @GetItemName(parentContainer)"
+                                        @onclick="() => OpenContainerPanel(parentContainer)">
+                                    <i class="bi bi-arrow-up"></i>
+                                </button>
+                            }
+                            <strong>@ContainerPath(selectedContainer)</strong>
+                        </span>
                         <button type="button" class="btn-close btn-close-white" @onclick="CloseContainerPanel"></button>
                     </div>
                     @{ var capacity = GetContainerCapacity(selectedContainer); }
                     <div class="small mt-1">
-                        @if (capacity.MaxWeight < decimal.MaxValue)
+                        @if (capacity.MaxWeight.HasValue)
                         {
                             <span class="@(capacity.WeightPercent >= 100 ? "text-warning" : "")">
-                                Weight: @capacity.CurrentWeight.ToString("0.#")/@capacity.MaxWeight.ToString("0.#") lbs
+                                Weight: @capacity.CurrentWeight.ToString("0.#")/@capacity.MaxWeight.Value.ToString("0.#") lbs
                             </span>
                         }
-                        @if (capacity.MaxVolume < decimal.MaxValue)
+                        @if (capacity.MaxVolume.HasValue)
                         {
                             <span class="ms-2 @(capacity.VolumePercent >= 100 ? "text-warning" : "")">
-                                Volume: @capacity.CurrentVolume.ToString("0.#")/@capacity.MaxVolume.ToString("0.#")
+                                Volume: @capacity.CurrentVolume.ToString("0.#")/@capacity.MaxVolume.Value.ToString("0.#")
                             </span>
                         }
                         @if (capacity.IsOverCapacity)
@@ -604,6 +630,14 @@
                             @onclick="RemoveFromContainer">
                         Remove to Inventory
                     </button>
+                    @if (selectedContainerItem != null && GetTemplate(selectedContainerItem.ItemTemplateId) is { } openTemplate
+                         && ContainerRules.HoldsItems(openTemplate))
+                    {
+                        var bag = selectedContainerItem;
+                        <button class="btn btn-outline-secondary btn-sm ms-2" @onclick="() => OpenContainerPanel(bag)">
+                            <i class="bi bi-box-arrow-in-down-right"></i> Open
+                        </button>
+                    }
                 </div>
             </div>
         }
@@ -797,18 +831,6 @@
     };
 
     private record SlotCategory(string Name, EquipmentSlot[] Slots);
-
-    private record ContainerCapacity
-    {
-        public decimal CurrentWeight { get; init; }
-        public decimal MaxWeight { get; init; }
-        public decimal CurrentVolume { get; init; }
-        public decimal MaxVolume { get; init; }
-        public decimal WeightPercent { get; init; }
-        public decimal VolumePercent { get; init; }
-        public decimal FillPercent => Math.Max(WeightPercent, VolumePercent);
-        public bool IsOverCapacity { get; init; }
-    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -1306,54 +1328,32 @@
     private bool IsContainerItem(CharacterItem item)
     {
         var template = GetTemplate(item.ItemTemplateId);
-        if (template == null) return false;
-        return template.IsContainer || template.ItemType == ItemType.Container || template.ItemType == ItemType.AmmoContainer;
+        return template != null && ContainerRules.IsContainer(template);
     }
 
-    private ContainerCapacity GetContainerCapacity(CharacterItem container)
+    private ContainerLoad GetContainerCapacity(CharacterItem container)
     {
-        var template = GetTemplate(container.ItemTemplateId);
-        if (template == null || !IsContainerItem(container))
-            return new ContainerCapacity();
+        return ContainerRules.Load(container, inventoryItems ?? [], GetTemplate);
+    }
 
-        var contents = GetContainerContents(container.Id);
+    private CharacterItem? ParentOf(CharacterItem item) =>
+        item.ContainerItemId is { } parent ? inventoryItems?.FirstOrDefault(i => i.Id == parent) : null;
 
-        decimal currentWeight = 0;
-        decimal currentVolume = 0;
+    /// <summary>"Backpack > Pouch": the container with the ones it's inside.</summary>
+    private string ContainerPath(CharacterItem container) =>
+        string.Join(" › ", ContainerRules.ContainersAbove(container, inventoryItems ?? []).Append(container).Select(GetItemName));
 
-        foreach (var item in contents)
-        {
-            var itemTemplate = GetTemplate(item.ItemTemplateId);
-            if (itemTemplate == null) continue;
+    private IReadOnlyList<CharacterItem> PutInDestinations(CharacterItem item) =>
+        ContainerRules.Destinations(item, inventoryItems ?? [], GetTemplate);
 
-            currentWeight += itemTemplate.Weight * item.StackSize;
-            currentVolume += itemTemplate.Volume * item.StackSize;
-        }
+    // Changed after each "Put in..." attempt so the dropdown is rebuilt showing "Put in..." again
+    private int putInAttempt;
 
-        // Apply magical weight reduction (e.g., Bag of Holding has < 1.0)
-        currentWeight *= template.ContainerWeightReduction;
-
-        var maxWeight = template.ContainerMaxWeight ?? decimal.MaxValue;
-        var maxVolume = template.ContainerMaxVolume ?? decimal.MaxValue;
-
-        var weightPercent = maxWeight < decimal.MaxValue && maxWeight > 0
-            ? (currentWeight / maxWeight) * 100
-            : 0;
-        var volumePercent = maxVolume < decimal.MaxValue && maxVolume > 0
-            ? (currentVolume / maxVolume) * 100
-            : 0;
-
-        return new ContainerCapacity
-        {
-            CurrentWeight = currentWeight,
-            MaxWeight = maxWeight,
-            CurrentVolume = currentVolume,
-            MaxVolume = maxVolume,
-            WeightPercent = weightPercent,
-            VolumePercent = volumePercent,
-            IsOverCapacity = (maxWeight < decimal.MaxValue && currentWeight > maxWeight) ||
-                             (maxVolume < decimal.MaxValue && currentVolume > maxVolume)
-        };
+    private async Task PutSelectedItemIn(ChangeEventArgs e)
+    {
+        if (selectedItem != null && Guid.TryParse(e.Value?.ToString(), out var containerId))
+            await MoveToContainer(selectedItem.Id, containerId);
+        putInAttempt++;
     }
 
     private string GetContainerFillClass(CharacterItem item)
@@ -1373,10 +1373,10 @@
         var capacity = GetContainerCapacity(container);
         var parts = new List<string>();
 
-        if (capacity.MaxWeight < decimal.MaxValue)
-            parts.Add($"{capacity.CurrentWeight:0.#}/{capacity.MaxWeight:0.#} lbs");
-        if (capacity.MaxVolume < decimal.MaxValue)
-            parts.Add($"{capacity.CurrentVolume:0.#}/{capacity.MaxVolume:0.#} vol");
+        if (capacity.MaxWeight is { } maxWeight)
+            parts.Add($"{capacity.CurrentWeight:0.#}/{maxWeight:0.#} lbs");
+        if (capacity.MaxVolume is { } maxVolume)
+            parts.Add($"{capacity.CurrentVolume:0.#}/{maxVolume:0.#} vol");
 
         return string.Join(" | ", parts);
     }
@@ -1505,76 +1505,14 @@
     private string? ValidateContainerTypeRestriction(CharacterItem item, CharacterItem container)
     {
         var containerTemplate = GetTemplate(container.ItemTemplateId);
-        if (string.IsNullOrEmpty(containerTemplate?.ContainerAllowedTypes))
-            return null; // No restrictions
-
         var itemTemplate = GetTemplate(item.ItemTemplateId);
-        if (itemTemplate == null) return null;
-
-        var allowedTypes = containerTemplate.ContainerAllowedTypes
-            .Split(',')
-            .Select(t => t.Trim())
-            .ToList();
-
-        if (!allowedTypes.Contains(itemTemplate.ItemType.ToString()))
-        {
-            return $"This container is designed for {containerTemplate.ContainerAllowedTypes}. " +
-                   $"Placing {itemTemplate.ItemType} items may not be ideal.";
-        }
-
-        return null;
+        if (containerTemplate == null || itemTemplate == null) return null;
+        return ContainerRules.TypeWarning(containerTemplate, itemTemplate);
     }
 
     private string? CheckCapacityWarning(CharacterItem item, CharacterItem container)
     {
-        var containerTemplate = GetTemplate(container.ItemTemplateId);
-        var itemTemplate = GetTemplate(item.ItemTemplateId);
-        if (containerTemplate == null || itemTemplate == null) return null;
-
-        var capacity = GetContainerCapacity(container);
-        var itemWeight = itemTemplate.Weight * item.StackSize * containerTemplate.ContainerWeightReduction;
-        var itemVolume = itemTemplate.Volume * item.StackSize;
-
-        var newWeight = capacity.CurrentWeight + itemWeight;
-        var newVolume = capacity.CurrentVolume + itemVolume;
-
-        var warnings = new List<string>();
-
-        if (capacity.MaxWeight < decimal.MaxValue && newWeight > capacity.MaxWeight)
-            warnings.Add($"weight ({newWeight:0.#}/{capacity.MaxWeight:0.#} lbs)");
-
-        if (capacity.MaxVolume < decimal.MaxValue && newVolume > capacity.MaxVolume)
-            warnings.Add($"volume ({newVolume:0.#}/{capacity.MaxVolume:0.#})");
-
-        if (warnings.Any())
-            return $"This will exceed container {string.Join(" and ", warnings)}.";
-
-        return null;
-    }
-
-    private string? ValidateNesting(CharacterItem item, CharacterItem container)
-    {
-        // Check if target container is itself inside another container (BLOCKS placement)
-        if (container.ContainerItemId.HasValue)
-        {
-            return "Cannot place items in a container that is inside another container. " +
-                   "Remove the container from its parent first.";
-        }
-
-        // If item being moved is a container with contents, block placement (BLOCKS)
-        // Empty containers CAN be nested (one level) per CONTEXT.md
-        if (IsContainerItem(item))
-        {
-            var nestedContents = GetContainerContents(item.Id);
-            if (nestedContents.Any())
-            {
-                return "Cannot place a container with items inside another container. " +
-                       "Empty the container first.";
-            }
-            // Empty container - allowed to nest (one level only)
-        }
-
-        return null; // Nesting is valid
+        return ContainerRules.CapacityWarning(item, container, inventoryItems ?? [], GetTemplate, GetItemName);
     }
 
     private async Task MoveToContainer(Guid itemId, Guid containerId)
@@ -1600,14 +1538,6 @@
             if (InCombat && item.IsEquipped)
             {
                 errorMessage = $"Unequip {GetItemName(item)} first: in combat that's its own action.";
-                return;
-            }
-
-            // Check nesting (BLOCKING - returns error, does not proceed)
-            var nestingError = ValidateNesting(item, container);
-            if (nestingError != null)
-            {
-                errorMessage = nestingError;
                 return;
             }
 
@@ -1651,7 +1581,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error moving item: {ex.Message}";
+            errorMessage = $"Error moving item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1702,7 +1632,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error removing item: {ex.Message}";
+            errorMessage = $"Error removing item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1764,7 +1694,7 @@
             // Check if this is a container with contents
             if (IsContainerItem(selectedItem))
             {
-                var contents = GetContainerContents(selectedItem.Id);
+                var contents = ContainerRules.AllContents(selectedItem, inventoryItems ?? []).ToList();
                 if (contents.Any())
                 {
                     await ConfirmDropContainerWithContents(selectedItem, contents);
@@ -1796,7 +1726,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error dropping item: {ex.Message}";
+            errorMessage = $"Error dropping item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -1825,19 +1755,25 @@
         {
             if (action == "drop")
             {
-                // Drop container with all contents
-                // First drop all contents
+                // Drop the container with everything in it: contents come deepest first, so a
+                // bag inside goes after what it holds (deleting a bag moves what's left in it out)
                 foreach (var item in contents)
                 {
-                    await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
+                    var removed = await itemService.RemoveItemFromInventoryAsync(Character!, item.Id);
+                    if (!removed.Success)
+                    {
+                        errorMessage = $"{GetItemName(item)}: {removed.ErrorMessage}";
+                        await LoadItemsAsync();
+                        return;
+                    }
                 }
                 // Then drop the container
                 await DropItem(container.Id);
             }
             else if (action == "empty")
             {
-                // Move all contents out of container
-                foreach (var item in contents)
+                // Move what's directly inside out (a bag comes out with what it holds)
+                foreach (var item in contents.Where(c => c.ContainerItemId == container.Id))
                 {
                     await itemService.MoveToContainerAsync(Character!, item.Id, null);
                 }

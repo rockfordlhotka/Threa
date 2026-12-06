@@ -54,6 +54,24 @@ Skill Bonus = Skill Level - 5
 
 **Game Balance Note**: Skills are not intended to progress significantly beyond level 10. Progression becomes prohibitively expensive after level 5 to maintain balanced gameplay.
 
+### Trained and Untrained Costs
+
+Each skill definition has two difficulties: **Trained** (the character has had training: a teacher,
+a school, a manual) and **Untrained** (learning by doing). During play the player picks which cost
+they pay for each level; character creation always charges the trained cost. Levels are bought up to
+10 with XP; a skill at 10 shows MAX.
+
+### Spending, Lowering and Removing (code: `GameMechanics/SkillAdvancement.cs`)
+
+- **Buying a level** takes its cost from banked XP and adds it to the skill's XP spent. Refused
+  without enough banked XP or at level 10.
+- **Lowering a level** is only for character creation (before the character is activated) and never
+  below the level the skill had when the character was loaded; it refunds that level's trained cost.
+- **Removing a skill** is only for a skill added since the character was loaded (never one it was
+  loaded with, such as the core attribute skills) and refunds all the XP spent on it.
+- **NPC templates** set skill levels directly (0-10) without spending XP; their XP spent is the
+  trained cost of those levels, so a template shows what the NPC is worth.
+
 ### Suggested Difficulty Ratings by Category
 
 | Skill Category | Difficulty Range | Typical |

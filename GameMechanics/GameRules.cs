@@ -26,4 +26,18 @@ public static class GameRules
 
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
+
+    /// <summary>
+    /// The lowest base value a player can give an attribute during creation (10 + 4dF rolls 6-14).
+    /// </summary>
+    public const int MinAttributeBase = 6;
+
+    /// <summary>The highest base value a player can give an attribute during creation.</summary>
+    public const int MaxAttributeBase = 14;
+
+    /// <summary>The highest level a skill can be raised to with XP (SKILL_PROGRESSION.md).</summary>
+    public const int MaxSkillLevel = 10;
+
+    /// <summary>The XP difficulty (1-14) used for a skill whose definition wasn't loaded.</summary>
+    public const int DefaultSkillDifficulty = 5;
 }

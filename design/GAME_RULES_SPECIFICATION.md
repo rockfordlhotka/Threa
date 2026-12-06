@@ -210,6 +210,14 @@ During character creation:
 4. **Starting Skills**: Core attribute skills are set to their calculated attribute values
 5. **Skill Point Allocation**: Player receives bonus skill points to distribute among learned skills
 
+Adjusting attributes:
+
+- During creation the player may move points between attributes: the total of the base values stays
+  what was rolled, and each base value stays within 6-14 (what 10 + 4dF can roll). NPCs and NPC
+  templates are the GM's and may go beyond that range (a monster's STR 18).
+- Once the character is activated, its player can't change or reroll its attributes. A game master
+  or administrator still can (the GM's character sheet), without the creation range or the fixed total.
+
 ---
 
 ## Skill System
@@ -769,10 +777,22 @@ Shields follow the same property structure as armor with these distinctions:
   - Quivers: only arrows and bolts
   - Spell component pouches: only spell components
   - General bags/backpacks: any item type
-- Containers can be nested (bags within bags, with cumulative restrictions)
-- Container weight = container's own weight + weight of all contained items
-- **Magical containers** can reduce effective weight/volume via reduction multipliers
-  - Example: Bag of Holding with 0.1 weight reduction makes items weigh only 10% of normal
+- Containers nest to any depth: a backpack can hold a bag, which can hold a pouch, and a bag goes
+  into another with what it holds. The only refusal is a loop (a bag into itself or into something
+  inside it)
+- A magazine, quiver or other ammo container holds its rounds as a count, not as items, so a loaded
+  magazine goes into a bag or backpack like any other item (rounds go into it only by reloading)
+- Container weight = container's own weight + the weight of what it holds, each held item with
+  whatever is inside it, times the container's weight reduction
+- Limits are cumulative: a container's weight limit counts everything inside the bags it holds (after
+  their reductions). A bag inside another takes up its own volume, whatever it holds
+- Going over a container's weight or volume limit (at any level), or putting an item in a container
+  meant for other item types, is a warning, not a refusal
+- **Magical containers** reduce the weight of what they hold via a reduction multiplier, bags inside
+  them included
+  - Example: a Bag of Holding with 0.1 weight reduction makes everything in it weigh 10% of normal;
+    with 0 its contents weigh nothing and the bag weighs only its own weight. A large volume limit
+    with a small item volume makes it hold more than its size
 
 ### Equipment Slots
 

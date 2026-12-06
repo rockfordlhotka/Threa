@@ -90,8 +90,7 @@ else
         <tbody>
             @foreach (var skill in manaSkills)
             {
-                var xpCostToNextLevel = skill.Level < 10 ? GetXPCostToNextLevel(skill) : 0;
-                var isNewSkill = IsNewSkill(skill);
+                var xpCostToNextLevel = GameMechanics.SkillAdvancement.NextLevelCost(skill);
                 <tr>
                     <td>@skill.Name</td>
                     <td>@skill.PrimaryAttribute</td>
@@ -106,7 +105,7 @@ else
                         </td>
                     }
                     <td>
-                        @if (skill.Level < 10)
+                        @if (xpCostToNextLevel != null)
                         {
                             @xpCostToNextLevel
                         }
@@ -116,22 +115,29 @@ else
                         }
                     </td>
                     <td>
-                        @if (skill.Level < 10 && vm.Model.XPBanked >= xpCostToNextLevel)
+                        @if (GameMechanics.SkillAdvancement.RaiseRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-success" @onclick="() => IncreaseSkillLevel(skill)">
                                 Level Up (@xpCostToNextLevel XP)
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level > 0)
+                        @if (GameMechanics.SkillAdvancement.LowerRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-warning" @onclick="() => DecreaseSkillLevel(skill)">
                                 Decrease
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level == 0)
+                        @if (!vm.Model.IsPlayable && GameMechanics.SkillAdvancement.CanRemove(vm.Model, skill))
                         {
                             <button class="btn btn-sm btn-danger" @onclick="() => RemoveSkill(skill)">
-                                Remove
+                                @if (skill.XPSpent > 0)
+                                {
+                                    <text>Remove (+@skill.XPSpent XP)</text>
+                                }
+                                else
+                                {
+                                    <text>Remove</text>
+                                }
                             </button>
                         }
                     </td>
@@ -163,8 +169,7 @@ else
         <tbody>
             @foreach (var skill in spellSkills)
             {
-                var xpCostToNextLevel = skill.Level < 10 ? GetXPCostToNextLevel(skill) : 0;
-                var isNewSkill = IsNewSkill(skill);
+                var xpCostToNextLevel = GameMechanics.SkillAdvancement.NextLevelCost(skill);
                 <tr>
                     <td>@skill.Name</td>
                     <td>@skill.PrimaryAttribute</td>
@@ -178,7 +183,7 @@ else
                         </td>
                     }
                     <td>
-                        @if (skill.Level < 10)
+                        @if (xpCostToNextLevel != null)
                         {
                             @xpCostToNextLevel
                         }
@@ -188,22 +193,29 @@ else
                         }
                     </td>
                     <td>
-                        @if (skill.Level < 10 && vm.Model.XPBanked >= xpCostToNextLevel)
+                        @if (GameMechanics.SkillAdvancement.RaiseRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-success" @onclick="() => IncreaseSkillLevel(skill)">
                                 Level Up (@xpCostToNextLevel XP)
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level > 0)
+                        @if (GameMechanics.SkillAdvancement.LowerRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-warning" @onclick="() => DecreaseSkillLevel(skill)">
                                 Decrease
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level == 0)
+                        @if (!vm.Model.IsPlayable && GameMechanics.SkillAdvancement.CanRemove(vm.Model, skill))
                         {
                             <button class="btn btn-sm btn-danger" @onclick="() => RemoveSkill(skill)">
-                                Remove
+                                @if (skill.XPSpent > 0)
+                                {
+                                    <text>Remove (+@skill.XPSpent XP)</text>
+                                }
+                                else
+                                {
+                                    <text>Remove</text>
+                                }
                             </button>
                         }
                     </td>
@@ -235,8 +247,7 @@ else
         <tbody>
             @foreach (var skill in metaMagicSkills)
             {
-                var xpCostToNextLevel = skill.Level < 10 ? GetXPCostToNextLevel(skill) : 0;
-                var isNewSkill = IsNewSkill(skill);
+                var xpCostToNextLevel = GameMechanics.SkillAdvancement.NextLevelCost(skill);
                 <tr>
                     <td>@skill.Name</td>
                     <td>@skill.PrimaryAttribute</td>
@@ -250,7 +261,7 @@ else
                         </td>
                     }
                     <td>
-                        @if (skill.Level < 10)
+                        @if (xpCostToNextLevel != null)
                         {
                             @xpCostToNextLevel
                         }
@@ -260,22 +271,29 @@ else
                         }
                     </td>
                     <td>
-                        @if (skill.Level < 10 && vm.Model.XPBanked >= xpCostToNextLevel)
+                        @if (GameMechanics.SkillAdvancement.RaiseRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-success" @onclick="() => IncreaseSkillLevel(skill)">
                                 Level Up (@xpCostToNextLevel XP)
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level > 0)
+                        @if (GameMechanics.SkillAdvancement.LowerRefusal(vm.Model, skill) == null)
                         {
                             <button class="btn btn-sm btn-warning" @onclick="() => DecreaseSkillLevel(skill)">
                                 Decrease
                             </button>
                         }
-                        @if (!vm.Model.IsPlayable && isNewSkill && skill.Level == 0)
+                        @if (!vm.Model.IsPlayable && GameMechanics.SkillAdvancement.CanRemove(vm.Model, skill))
                         {
                             <button class="btn btn-sm btn-danger" @onclick="() => RemoveSkill(skill)">
-                                Remove
+                                @if (skill.XPSpent > 0)
+                                {
+                                    <text>Remove (+@skill.XPSpent XP)</text>
+                                }
+                                else
+                                {
+                                    <text>Remove</text>
+                                }
                             </button>
                         }
                     </td>
@@ -320,7 +338,6 @@ else
     private string? selectedSkillId;
     private string? errorMessage;
     private string? initError;
-    private Dictionary<string, int> originalSkillLevels = new Dictionary<string, int>();
 
     protected override async Task OnInitializedAsync()
     {
@@ -330,15 +347,6 @@ else
             {
                 // Load all skills
                 allSkills = await skillListPortal.FetchAsync();
-                
-                // Track original skill levels to know which are "new"
-                foreach (var skill in vm.Model.Skills)
-                {
-                    if (!originalSkillLevels.ContainsKey(skill.Name))
-                    {
-                        originalSkillLevels[skill.Name] = skill.Level;
-                    }
-                }
                 
                 UpdateAvailableMagicSkills();
             }
@@ -388,76 +396,15 @@ else
         return skill.Name.Contains("Meta", StringComparison.OrdinalIgnoreCase);
     }
 
-    private int GetXPCostToNextLevel(GameMechanics.SkillEdit skill)
-    {
-        // Find the skill info to get the difficulty (Trained value)
-        var skillInfo = allSkills?.FirstOrDefault(s => s.Name == skill.Name);
-        if (skillInfo == null)
-        {
-            // Default to difficulty 5 if not found
-            return GameMechanics.SkillCost.GetLevelUpCost(skill.Level, 5);
-        }
-        
-        // Use Trained as the difficulty level
-        var difficulty = skillInfo.Trained;
-        return GameMechanics.SkillCost.GetLevelUpCost(skill.Level, difficulty);
-    }
-
-    private bool IsNewSkill(GameMechanics.SkillEdit skill)
-    {
-        // A skill is "new" if it wasn't in the original list or its level has increased
-        if (!originalSkillLevels.ContainsKey(skill.Name))
-        {
-            return true;
-        }
-        return skill.Level > originalSkillLevels[skill.Name];
-    }
-
     private void IncreaseSkillLevel(GameMechanics.SkillEdit skill)
     {
-        errorMessage = null;
-        
-        if (skill.Level >= 10)
-        {
-            errorMessage = "Skill is already at maximum level.";
-            return;
-        }
-
-        var xpCost = GetXPCostToNextLevel(skill);
-        
-        if (vm!.Model!.XPBanked < xpCost)
-        {
-            errorMessage = $"Not enough XP. Need {xpCost} XP but only have {vm.Model.XPBanked} XP.";
-            return;
-        }
-
-        // Spend XP and increase level
-        vm.Model.SpendXP(xpCost);
-        skill.Level++;
-        skill.XPSpent += xpCost;
-        
+        errorMessage = GameMechanics.SkillAdvancement.Raise(vm!.Model!, skill);
         StateHasChanged();
     }
 
     private void DecreaseSkillLevel(GameMechanics.SkillEdit skill)
     {
-        errorMessage = null;
-        
-        // Check if this is a new level increase
-        var originalLevel = originalSkillLevels.ContainsKey(skill.Name) ? originalSkillLevels[skill.Name] : 0;
-        
-        if (skill.Level <= originalLevel)
-        {
-            errorMessage = "Cannot reduce skill level below its original value.";
-            return;
-        }
-
-        // Refund XP and decrease level
-        skill.Level--;
-        var xpRefund = GetXPCostToNextLevel(skill);
-        vm!.Model!.RefundXP(xpRefund);
-        skill.XPSpent -= xpRefund;
-        
+        errorMessage = GameMechanics.SkillAdvancement.Lower(vm!.Model!, skill);
         StateHasChanged();
     }
 
@@ -499,30 +446,12 @@ else
 
     private void RemoveSkill(GameMechanics.SkillEdit skill)
     {
-        errorMessage = null;
-        
-        // Check if this is a new skill (not in original list)
-        var originalLevel = originalSkillLevels.ContainsKey(skill.Name) ? originalSkillLevels[skill.Name] : -1;
-        
-        if (originalLevel >= 0)
+        errorMessage = GameMechanics.SkillAdvancement.Remove(vm!.Model!, skill);
+        if (errorMessage == null)
         {
-            errorMessage = "Cannot remove existing skills. You can only remove newly added skills.";
-            return;
+            UpdateAvailableMagicSkills();
+            selectedSkillId = null;
         }
-
-        // Refund all XP spent on this skill
-        for (int i = 0; i < skill.Level; i++)
-        {
-            var tempSkillInfo = allSkills?.FirstOrDefault(s => s.Name == skill.Name);
-            var difficulty = tempSkillInfo?.Trained ?? 5;
-            vm!.Model!.RefundXP(GameMechanics.SkillCost.GetLevelUpCost(i, difficulty));
-        }
-
-        // Remove the skill
-        vm!.Model!.Skills.Remove(skill);
-        
-        UpdateAvailableMagicSkills();
-        selectedSkillId = null;
         StateHasChanged();
     }
 }
