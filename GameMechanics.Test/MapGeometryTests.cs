@@ -72,6 +72,11 @@ public class MapGeometryTests
   public void RangeValue_NotANumber_IsZero()
   {
     Assert.AreEqual(0, MapRange.RangeValue(double.NaN));
+  }
+
+  [TestMethod]
+  public void RangeValue_Infinite_ClampsToMax()
+  {
     Assert.AreEqual(int.MaxValue, MapRange.RangeValue(double.PositiveInfinity));
   }
 
@@ -243,6 +248,18 @@ public class MapGeometryTests
   }
 
   [TestMethod]
+  public void Suggest_LowWallAlongsideTarget_NoCover()
+  {
+    // A low wall at the target's side, past its near edge (9.5 m): rays to the side samples cross it.
+    var lowWall = Wall(9.6, 0.35, 9.6, 2) with { IsObject = true, Sight = WallRestriction.None, Cover = CoverType.Half };
+    var attacker = Token(0, 0);
+    var target = Token(10, 0);
+    var exposure = MapGeometry.Exposure(attacker, target, new[] { lowWall });
+    Assert.AreEqual(0, exposure.ObjectWallsCrossed.Count);
+    Assert.AreEqual(CoverType.None, MapCover.Suggest(exposure, attacker, target));
+  }
+
+  [TestMethod]
   public void Suggest_BothNextToLowWall_NoCover()
   {
     var lowWall = Wall(5, -2, 5, 2) with { IsObject = true, Sight = WallRestriction.None, Cover = CoverType.Half };
@@ -272,6 +289,7 @@ public class MapGeometryTests
     var check = MapGeometry.PathBlocked(new[] { P(0, 0), P(3, 0), P(3, 4) }, Array.Empty<MapWall>());
     Assert.IsFalse(check.Blocked);
     Assert.AreEqual(P(3, 4), check.Reachable);
+    Assert.AreEqual(1, check.SegmentIndex);
     Assert.AreEqual(7.0, check.ReachableMeters, 1e-9);
   }
 

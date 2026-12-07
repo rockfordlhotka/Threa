@@ -112,7 +112,7 @@ public static class MapGeometry
     /// the middle of the viewer's footprint to <paramref name="samples"/> points spread across the
     /// target as the viewer sees it (its width at right angles to the line between them), the
     /// fraction that arrive past the sight walls, and the object walls with a cover value they
-    /// cross on the way (arriving or not). See <see cref="MapCover.Suggest"/>.
+    /// cross on the way (arriving or not) before the target's near edge. See <see cref="MapCover.Suggest"/>.
     /// </summary>
     public static MapExposure Exposure(
         MapFootprint viewer, MapFootprint target, IEnumerable<MapWall> walls, int samples = DefaultExposureSamples)
@@ -127,6 +127,9 @@ public static class MapGeometry
         var across = new MapPoint(-direction.Y, direction.X);
         // Keep the outermost samples just inside the footprint's edge.
         var spread = target.Radius * 0.9;
+        // An object counts only where it stands between the viewer and the target's near edge,
+        // not alongside the target.
+        var nearEdge = Math.Max(0, origin.DistanceTo(target.Center) - target.Radius);
 
         var arrived = 0;
         var crossed = new List<MapWall>();
@@ -142,7 +145,8 @@ public static class MapGeometry
                 if (crossed.Contains(wall))
                     continue;
                 if (SegmentIntersection(origin, point, wall.A, wall.B) is { } hit
-                    && hit.T > Epsilon && hit.T <= reach + Epsilon && hit.T < 1 - Epsilon)
+                    && hit.T > Epsilon && hit.T <= reach + Epsilon && hit.T < 1 - Epsilon
+                    && hit.T * origin.DistanceTo(point) <= nearEdge + 1e-6)
                     crossed.Add(wall);
             }
         }
@@ -189,7 +193,7 @@ public static class MapGeometry
             }
             travelled += length;
         }
-        return new MapPathCheck(false, null, path[^1], path.Count - 1, travelled);
+        return new MapPathCheck(false, null, path[^1], Math.Max(0, path.Count - 2), travelled);
     }
 
     /// <summary>
