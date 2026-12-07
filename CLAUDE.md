@@ -115,6 +115,7 @@ Core design documents in `design/`:
 | `NPC_AGENT_MCP.md` | MCP endpoint for AI agents running NPCs: agent keys, tools, staged plan |
 | `TARGETED_EXCHANGE.md` | Who pays and refunds a targeted exchange's sides, retries, what pages do |
 | `BATTLE_MAP.md` | **Proposal, not built**: 2D map, tokens, vision, range/cover/movement from positions, staged plan |
+| `CALLED_ROLLS.md` | **Proposal, not built**: the GM calls for a roll, players answer in a modal with boosts, results to the GM and the logs, staged plan |
 
 ## Build & Test Commands
 
