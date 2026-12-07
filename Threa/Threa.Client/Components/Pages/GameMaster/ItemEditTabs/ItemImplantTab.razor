@@ -28,7 +28,8 @@
                 <select @bind="Item.WeaponType" @bind:after="() => OnWeaponTypeChanged.InvokeAsync()" class="form-control">
                     @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
                     {
-                        @if (wtype != WeaponType.None)
+                        @* No thrown implant (an implant isn't thrown away); one stored as Thrown still shows *@
+                        @if (wtype != WeaponType.None && (wtype != WeaponType.Thrown || Item.WeaponType == WeaponType.Thrown))
                         {
                             <option value="@wtype">@wtype</option>
                         }
