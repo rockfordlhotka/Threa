@@ -1,0 +1,461 @@
+# Battle Map
+
+**Status: proposal.** Nothing here is built. Points marked **Decided** are Rocky's; those marked
+**Open**, and the [Rules gaps](#rules-gaps), need his answer before the stage that depends on them.
+
+A two-dimensional surface for a table: the GM loads a map image, places tokens for characters, NPCs
+and things, and the game knows where everything is. From positions the game works out distance and
+range, line of sight, cover, and movement, and feeds them into the combat that already exists. The
+GM hides and reveals parts of the map; each player sees only what their character can see.
+
+## Principles
+
+1. **The map states facts; the rules decide what they mean.** The map answers "how far", "can A see
+   B", "what is between them", "how far has A moved this round". Turning those into an AV or TV
+   modifier stays in the existing rules code (`RangeModifiers`, `AttackChoices`, `DefenseChoices`).
+2. **The server is the authority.** Positions, walls, visibility and triggers are computed in
+   GameMechanics, in C#, once. The browser draws what it is sent. A player's browser is never sent
+   anything the character can't see (hidden tokens, GM layers, secret doors, trap regions).
+3. **The GM stays in charge**, as with NPC proposals and round phases: the map fills in and warns;
+   the GM can override a range or cover, move any token anywhere, and confirms triggers by default.
+4. **The map is optional.** A table without an active scene plays exactly as it does today.
+5. **Conform to existing formats on the way in and out**, with an internal model that is a superset
+   of them (see [Formats](#formats)).
+
+## What exists today
+
+| Area | Today | With a map |
+|------|-------|-----------|
+| Range | The attacker picks a `RangeCategory` (`AttackChoices.Range`, medium by default) | Filled in from the distance and the weapon's Short Range |
+| Cover, posture | The defender declares `Cover`, `IsMoving`, `IsProne`, `IsCrouching` (`DefenseChoices`) | Cover and moving are filled in; prone and crouching stay declared (or become token states) |
+| Attacker moving | `AttackChoices.IsMoving` (-2 AV), declared | Filled in from movement this round |
+| Movement | MOVEMENT.md rules; `Movement`, `SprintResolver` are test-only, nothing on the live path charges for a sprint | Measured per round; sprint paid through `CombatService` |
+| NPC hidden | `Character.VisibleToPlayers`, `NpcVisibilitySetter` | The same flag hides the token |
+| Area effects | Caller lists the targets (`AreaEffectResolver`, suppression: "the GM applies that SV to the targets in the area") | A template on the map lists who is in the area |
+| Locations | `SpellLocation` / `LocationEffect`: named, narrative (magic isn't wired up) | A location can be a region on the map |
+| Push to pages | `InMemoryMessageBus` (Rx), pages reload on `CharacterUpdateMessage` etc. | A `MapUpdateMessage` stream per table |
+| Images | `Images` table holds strings; characters carry an `ImageUrl` | Map images need real binary storage (below) |
+| Client script | `theme.js` only; no JS build | One canvas module (below) |
+
+There are no rules yet for light and darkness (COMBAT_SYSTEM.md only names Range 10 "maximum
+visibility", and the Darkness and Fog Cloud spells "limit vision"). See [Rules gaps](#rules-gaps).
+
+## Formats
+
+There is one real interchange format for battle maps, and one data model worth mirroring.
+
+### Universal VTT (import first, export later)
+
+`.dd2vtt` (Dungeondraft, Dungeon Alchemist), `.uvtt` (Arkenforge), `.df2vtt` (DungeonFog): the
+same format under three extensions, one JSON file holding the image and its geometry
+([spec](https://arkenforge.com/universal-vtt-files/)). Imported natively by Roll20 (since July
+2026), Fantasy Grounds Unity, MapTool and Let's Role (`.dd2vtt`), and by the standard modules for
+Foundry (Universal Battlemap Importer) and Owlbear Rodeo. It is the format to conform to.
+
+Reading it, as the existing importers do:
+
+- All coordinates are in grid squares; pixels are `(point - map_origin) * pixels_per_grid`.
+- Colors are 8 hex digits, alpha first (`AARRGGBB`), no `#`.
+- `image` is base64 PNG or WebP (sometimes JPEG: sniff the bytes).
+- Don't gate on `format` (0.2 and later are in use; the spec names no current value). Ignore
+  unknown keys (tools add their own).
+- A closed portal is a door; an open one is treated as a window (blocks movement, not sight).
+  No importer uses `freestanding`.
+- Every section but the image and `resolution` may be missing or empty. **Inkarnate** (Rocky's
+  main map tool) added `.dd2vtt` export on 2026-11-27 (Base, Creator and Studio plans) with "your
+  map image and wall data"; its announcement says nothing of doors or lights. A real export
+  (Chirfa level 1, 2026-12-06) has `"format": 1`, a 40 × 40 grid at 100 px, a 4000 × 4000 WebP
+  (6 MB), `ambient_light` `ffffffff`, and **empty** `line_of_sight`, `objects_line_of_sight`,
+  `portals` and `lights`: walls are there only if they were drawn in Inkarnate. So for Rocky's
+  maps the import gives the image and an exact grid, and Threa's own wall, door and light editor
+  is the main way geometry gets made, not a fallback. An import into an existing map **merges**:
+  re-importing a newer export replaces the image and the imported walls and keeps what was added
+  in Threa (doors, lights, regions, layers).
+
+| Universal VTT | Meaning | Threa |
+|---------------|---------|-------|
+| `resolution.map_size`, `pixels_per_grid`, `map_origin` | Size in grid squares; image scale | The map's grid; coordinates are kept in grid squares, as the file has them |
+| `image` | Base64 image | A stored map image |
+| `line_of_sight` | Polylines, in grid squares | Walls: block movement, sight and light |
+| `objects_line_of_sight` | Outlines of objects (pillars, furniture) | Walls flagged as objects: block sight and light; GM chooses whether they also block movement or count as low cover |
+| `portals` (`bounds`, `closed`, `freestanding`) | Doors and windows | Doors, with open/closed state |
+| `lights` (`position`, `range`, `intensity`, `color`, `shadows`) | Light sources | Lights |
+| `environment.ambient_light`, `baked_lighting` | Scene darkness; whether lights are already painted in | Ambient light; baked lighting means lights light the scene for vision but aren't drawn again |
+
+The file has no tokens, regions, layers or hidden flags: those are added in Threa.
+
+### Foundry VTT scene JSON (import second)
+
+Foundry's scene export is the richest widely used description of walls, doors, lights and regions.
+It isn't an open standard, but its concepts are what GMs and map packs assume, so the internal
+model follows it where Universal VTT is silent:
+
+- A wall restricts **movement, sight, light and sound separately** (`move`, `sight`, `light`,
+  `sound`): sight, light and sound are none 0 / limited 10 / normal 20 (plus proximity 30 and
+  distance 40, read as normal); movement is none or normal only. A wall can be one-way (`dir`);
+  `door` is none 0 / door 1 / secret 2 and `ds` closed 0 / open 1 / locked 2. Coordinates (`c`)
+  are pixels, converted with the scene's `grid.size`.
+- A "limited" sight wall (Foundry's terrain wall) is seen over once: Threa's low cover.
+- **Regions** (v12 on) have shapes (rectangle, circle, ellipse, polygon; more in v14), react to
+  events (`tokenEnter`, `tokenExit`, `tokenTurnStart`/`End`, `tokenRoundStart`/`End`, ...) and
+  carry behaviors (teleport, modify movement cost, adjust darkness, pause; apply an effect in
+  v14). Threa's regions and triggers use the same vocabulary.
+
+A scene is exported from Foundry's UI (right-click, Export Data); Dungeon Alchemist also writes
+this JSON. It references its image by path (`background.src`; to be confirmed on a real export),
+so the GM uploads the image alongside it. Only geometry, doors, lights and region shapes are
+imported; Foundry behaviors, tokens and module data are ignored (reported in an import summary).
+Foundry v14 is current; its `levels` are ignored.
+
+### Not formats
+
+Roll20 has no export. Fantasy Grounds and MapTool have their own campaign files that nobody uses
+for exchange. Maps made for those tools are reached through Universal VTT or as a plain image. A
+plain image (PNG, JPEG, WebP) with a grid the GM lines up by hand is always supported.
+
+Let's Role caps an import at 16 MB, 500 walls, 250 lights and 200 doors, a useful sign of what
+real maps hold; Threa's own limits should be well above that.
+
+## Model
+
+### Coordinates and scale
+
+- Positions are continuous (`double`), in **grid squares** from the map's top-left, as Universal
+  VTT has them. A map has `MetersPerSquare` (default 1.5, the usual 5 ft square). Everything the
+  rules see is in meters.
+- The grid is a drawing and snapping aid: square, or none. Hex is left for later (neither import
+  format's common maps need it).
+- Tokens have an `Elevation` in meters from the start (flying, a balcony), used in distance only.
+  Multi-level maps are separate scenes joined by teleport regions (stairs), not levels in one scene.
+
+### Map (the GM's library)
+
+A reusable map, owned by a GM: `Maps` table, one JSON document per row plus its images.
+
+```
+Map
+  Id, OwnerPlayerId, Name, Version
+  Grid        { Kind: Square|None, WidthSquares, HeightSquares, PixelsPerSquare, OffsetX/Y, MetersPerSquare }
+  AmbientLight (0 dark .. 1 daylight), BakedLighting
+  Layers[]    { Id, Name, Kind, VisibleToPlayers, Order }
+  Images[]    { Id, LayerId, ImageId, X, Y, Width, Height, Rotation }      // background and overlays
+  Walls[]     { Id, LayerId, A, B, Move, Sight, Light, Direction, Door, IsObject, Cover }
+  Lights[]    { Id, LayerId, Position, BrightRadius, DimRadius, Color, Angle, Rotation, BlockedByWalls, On }
+  Regions[]   { Id, LayerId, Name, Shape (polygon|circle|rect), Triggers[], Terrain, Notes }
+  Notes[]     { Id, LayerId, Position, Text }                               // GM pins
+```
+
+- `Move`/`Sight`/`Light`: `None`, `Limited`, `Normal`. `Door`: `None`, `Door`, `Secret`.
+  `Cover`: what an object wall gives a target behind it (`None`, `Half`, `ThreeQuarters`).
+- Everything belongs to a layer.
+
+### Layers
+
+| Kind | Holds | Players |
+|------|-------|---------|
+| Background | The map image | Always (under fog) |
+| Overlay | Extra art: a roof, a collapsed bridge, the room behind the secret door | When the layer is visible |
+| Objects | Item and prop tokens | When visible |
+| Tokens | Characters and NPCs | When seen |
+| Walls, Lights, Regions | Geometry | Never drawn; their effect is |
+| GM | Notes, pins, anything | Never sent |
+
+The GM adds as many Overlay / Objects / GM layers as needed and names them ("Ambush", "Secret
+room", "After the explosion"). **Reveal** is flipping a layer's `VisibleToPlayers`: its art, tokens,
+walls, lights and regions come into (or go out of) play together. A roof layer that hides a
+building, then is hidden when the party enters, is the same mechanism in reverse. Single elements
+can also be hidden on their own.
+
+### Scene (a map in play at a table)
+
+Activating a map at a table makes a **scene**: a snapshot of the map's document plus live state.
+Editing the library map later doesn't change a running scene; the GM edits the scene directly
+(same editor). A table has many scenes and one **active** scene (`GameTable.ActiveSceneId`).
+
+| Table | Row | Why its own row |
+|-------|-----|-----------------|
+| `Scenes` | The snapshot, layer visibility, door states, trigger state, `Version` | GM edits; concurrency as tables have it |
+| `SceneTokens` | One per token | Moves are frequent single-row writes; no whole-scene save, no conflicts between two players moving |
+| `SceneExploration` | One per scene and character | What that character has seen (fog memory) and where it last saw each token |
+| `MapImages` | Binary image, content type, hash | See below |
+
+### Tokens
+
+```
+Token
+  Id, SceneId, LayerId, Kind: Character | Object
+  CharacterId?            // PCs and NPCs are both Characters (IsNpc)
+  ItemTemplateId?, Name, ImageId?    // Object tokens: loot, a torch on the floor, a barricade
+  X, Y, Elevation, Rotation
+  SizeMeters              // footprint diameter; 1.0 for a human
+  Hidden                  // Object tokens; a Character token follows Character.VisibleToPlayers
+  Light?                  // a carried or placed light: radii, color
+  MovedThisRound          // meters, and the path, for the movement rules
+```
+
+- A character has at most one token per scene. Joining a table doesn't place one; the GM places
+  the party (a "place party here" tool) or drags from the character panels.
+- Token art is the character's `ImageUrl` (portrait in a ring) unless a top-down image is set.
+- Vision (how far, in what light) belongs to the character, not the token: see Rules gaps.
+
+### Images
+
+Map images are 2-30 MB; the `Images` table's string column isn't for that.
+
+**Decided (Rocky 2026-12-06): image bytes are BLOBs in the database.** A `MapImages` table with a
+BLOB column in the same SQLite database, read and written as streams, capped (e.g. 8192 px a
+side, 30 MB), keyed by hash so re-imports don't duplicate. One file still backs up and restores
+the whole game (`k8s/db-pull.sh`). `IMapImageDal` deals in streams and ids only, so a Postgres
+DAL (`bytea` / large objects) would fit behind it unchanged. Images are served by an authorized endpoint
+(`GET /maps/images/{id}`: the map's GM, or a member of a table with a scene that uses it) with
+long cache headers.
+
+## Geometry (GameMechanics/Map)
+
+Pure, static, deterministic code with no I/O, tested like the resolvers. Inputs are segments,
+points and circles in meters.
+
+| Query | Result | Used by |
+|-------|--------|---------|
+| `Distance(a, b)` | Meters between two tokens' **edges** (centers minus half sizes, with elevation) | Range, reach, movement |
+| `Visibility(origin, walls, maxRadius)` | The visibility polygon (angular sweep over wall endpoints) | Sight, each light's reach |
+| `HasLineOfSight(a, b)` | Whether any part of b's footprint is visible from a | Targeting, token visibility |
+| `Exposure(a, b)` | Fraction of sample rays from a to b's footprint that arrive, and which object walls they crossed | Cover |
+| `PathBlocked(path, walls)` | First wall or closed door a path crosses; the furthest reachable point | Movement, door bumping |
+| `LightAt(point)` | Bright / dim / dark, from ambient light and the lights that reach the point | Vision; lighting rules when they exist |
+| `TokensIn(shape)` | Tokens whose footprint overlaps a circle, cone or polygon | Area effects, regions |
+| `PathLength(path, regions)` | Meters, and which terrain it crossed | Movement cost |
+
+Scale is small (tens of tokens, hundreds to a few thousand wall segments), so the sweep needs no
+spatial index at first.
+
+## Vision and fog of war
+
+For each player character token, the server computes:
+
+1. **Sight polygon**: `Visibility` from the token against walls and closed doors with `Sight`.
+2. **Lit area**: ambient light, plus each light's own visibility polygon (walls with `Light`).
+3. **Visible now** = sight polygon ∩ (lit area ∪ whatever the character sees without light).
+4. **Explored** = everything ever visible, kept per character in `SceneExploration` as a coarse
+   bitmask (a quarter square per bit): cheap to union, bounded in size.
+5. **Last seen**: when a token that was visible stops being visible (it moved out of sight, or
+   the viewer did), the viewer keeps a marker where it was last seen, with the game time. The
+   marker goes when the token is seen again, or when the viewer sees that spot and the token
+   isn't there. Kept per character with the exploration.
+
+A player's view is then: visible now (map, visible tokens, open/closed doors); explored (map
+dimmed, with last-seen markers drawn as ghosts, no live tokens); the rest black. A token's real
+position is sent only while it is in "visible now" and not hidden, so **sneaking works**: an NPC
+that slips out of sight is known only by where it was. The same holds the other way round for NPC
+agents (`get_surroundings` gives an NPC last-seen positions, not the truth).
+
+**Decided (Rocky 2026-12-06): shared or per-character, the GM switches.** A scene has a
+`VisionMode`:
+
+- **Shared** (the default, right outside rounds): every player sees what any player character at
+  the table sees, has explored, or last saw.
+- **PerCharacter** (for rounds, "when time and details matter", or a split party): each player
+  sees only their own character's.
+
+The GM switches at any time from the map toolbar, and Start Combat offers the switch. Exploration
+and last-seen are **always recorded per character**; Shared is the union of the party's (the most
+recent last-seen wins), so switching either way loses nothing and nothing has to be recomputed.
+
+- The GM sees everything, with fog drawn as a tint, and can **view as** any character.
+- The GM can reveal or re-hide areas by hand (a brush), and reset exploration.
+- **The background image itself is sent whole.** Fog is drawn over it in the browser, so a player
+  who digs in the browser's tools can see the unexplored map art (not tokens, not GM layers, not
+  secret-door art on a hidden overlay). Every VTT accepts this; cropping the image server-side per
+  player is possible later if it matters.
+
+## Using positions in the rules
+
+A scoped `MapQueries` service (GameMechanics) answers for the table's active scene; when there is
+no scene or a token is missing it answers "unknown" and everything behaves as today.
+
+### Range and reach
+
+- `Distance` → Range value (Distance = Range², so Range = √meters) → for a ranged weapon the
+  `RangeCategory` from its Short Range → `AttackChoices.Range`, filled in when `AttackOptions`
+  builds the attack.
+- Beyond Extreme: the attack is refused with a message (RANGED_WEAPONS_SCIFI.md notes the
+  Extreme-range limit as not implemented; the map makes it implementable).
+- Melee needs the target within reach (Range 1, plus the weapon's reach if weapons gain one).
+- **Decided (Rocky 2026-12-06): round up.** A distance past a range value's meters is the next
+  range value (17 m is past a bow's Short Range of 4 = 16 m). `Movement.MetersToRange` rounds
+  down today; weapon range gets its own conversion, and COMBAT_SYSTEM.md says so.
+- **The scale is the documents'** (Rocky 2026-12-06): Distance = Range², as COMBAT_SYSTEM.md and
+  MOVEMENT.md have it (1 m, 4 m, 9 m, 16 m ...; a pistol's Short Range is 4 = 16 m). So the range
+  value of a distance is √meters rounded up.
+- **Decided (Rocky 2026-12-06): refuse, with a GM override.** No line of sight, out of reach and
+  beyond Extreme are **refusals** for players and agents, with a GM "allow anyway" on the GM table
+  (the map can be wrong or behind the fiction). Range category and cover are **filled in** and
+  shown; the GM can change them.
+
+### Cover
+
+`Exposure(attacker, target)` gives the suggested `CoverType`:
+
+- Rays stopped by `Sight: Normal` walls (a corner, a doorway): none arrive → no line of sight (Full);
+  under about a quarter arrive → ThreeQuarters; under about three quarters → Half; else None.
+- Rays that cross an object wall with a `Cover` value give at least that cover when the target is
+  next to the object and the attacker isn't (the usual low-wall rule).
+- The result fills in the defender's `Cover` for the exchange, ranged attacks only as the rules
+  have it. The thresholds are tuning values, set in one place.
+
+### Movement
+
+- A move is a path (the drag's waypoints). The server checks it against `Move` walls and closed
+  doors, stops it at the first one, measures it, and records it on the token.
+- Out of combat: free, unmetered.
+- In combat, per MOVEMENT.md: up to 4 m in a round is free positioning; a move that takes the
+  round's total past 4 m asks to pay a **Sprint** (1 AP + 1 FAT or 2 AP, up to 9 m, an action);
+  past 9 m is the full-round sprint (up to 25 m, no other action). This needs a live
+  `CombatService.Sprint` (today's `SprintResolver` is test-only), with the map as its first caller.
+  The Play page should offer the same sprint without a map.
+- Difficult terrain is a region property; MOVEMENT.md's "-1 Range category" applies to the move's
+  limit when the path crosses it.
+- A character who has moved this round has `IsMoving` filled in on attack and defense.
+- Leaving an opponent's reach is noted in the activity log for the GM ("may allow an opportunity
+  attack, GM discretion"), nothing more.
+- The GM moves any token without checks or cost (and can undo a player's move). Round end
+  (`TableTimeService`) clears `MovedThisRound`.
+- **Decided (Rocky 2026-12-06):** a player moves their own token at any time, as acting outside
+  your phase isn't blocked today; the GM can lock token movement for the scene.
+
+### Area effects and locations
+
+A circle / cone / line template the GM or attacker places gives `TokensIn(shape)`: the targets for
+a grenade (3 m), suppression, and later area spells. A `SpellLocation` can point at a region, which
+is how environmental spells get a place once magic is wired up.
+
+### Regions and triggers
+
+A region is a shape with zero or more triggers:
+
+- **When**: a token enters; a token leaves; a token ends its round inside; the GM fires it by hand.
+- **Then**, any of: tell the GM (always); stop the token at the edge; show a message to the table
+  or the player; reveal or hide a layer; apply an effect template to the token's character
+  (through the existing `EffectSetter` path); open, close or lock a door; switch a light; move the
+  token (a pit, a teleporter, stairs to another scene).
+
+Filters: player characters only, NPCs only, once only, armed/disarmed.
+
+A **trap** is a region on a GM layer: enter → stop the token → the GM gets a prompt (in the same
+card style as NPC proposals) showing what it would do. Recommended default is **GM confirms**;
+"automatic" is a per-trigger setting. Triggers never roll for a player: a trap that calls for a
+check tells the GM, who calls for it.
+
+Regions also carry passive properties: difficult terrain, darkness or light, "obscured" (fog
+cloud). Checks (does this trap get noticed?) are the GM's until there's a perception rule.
+
+### NPC agents (MCP)
+
+Agents can't look at a picture, so they get the facts for one NPC at a time:
+
+- `get_surroundings(npc)`: every token the NPC can see with distance, range value, bearing, cover
+  from the NPC, whether it's in reach; doors and exits it can see; its movement left this round.
+- `move(npc, to | toward target, distance)`: a proposal like any other action; the server finds the
+  path (straight line, then around walls).
+- `attack` gains nothing new: range and cover are filled in server-side.
+
+## Client
+
+**Decided (Rocky 2026-12-06): a GPU renderer, with room for spell and explosion effects.** The
+map is drawn with **PixiJS** (WebGL / WebGPU; what Foundry draws with): a scene graph of
+containers that maps onto the layers, sprites for tokens and art, masks and blend modes for fog
+and light, filters and shaders for glow, blur and distortion, and particle emitters. It is
+vendored as one pinned ES module under `wwwroot/js/map/` and loaded by Threa's own module, so
+there is still no JS build step. Panning, zooming and dragging happen entirely in the browser;
+Blazor hears only finished gestures.
+
+**Effects** are a layer above the tokens, driven by the server like everything else:
+
+- An effect is a named, data-described animation (`fireball`, `explosion`, `muzzle-flash`,
+  `heal`, `beam`): particles, a sprite sequence or a shader, with a duration. The set lives in
+  the module and grows without touching the server.
+- The server publishes `MapEffectMessage { Effect, From?, To?, Radius?, Color? }` when something
+  that has one happens: a resolved exchange (a shot from attacker to target, hit or miss), an
+  area template going off, an effect template applied, a trap. A viewer is sent it only if they
+  can see where it happens.
+- Which effect goes with what is data on the thing: an item template (a weapon or ammo's shot and
+  impact), a spell definition, an effect template, a region trigger. Nothing is hard-coded by name.
+- Lasting effects (a wall of fire, a fog cloud, a burning torch) are a region or a light with a
+  looping effect attached, so they persist for late joiners and end with the region.
+- A "reduce motion" setting on the client turns animations into a brief static marker.
+
+- `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
+  `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
+  module (`setScene`, `moveToken`, `setFog`, `setDoors`...).
+- The module calls back for finished gestures only: `MoveToken(id, path)`, `ToggleDoor(id)`,
+  `Ping(x, y)`, `PickTarget(id)`, GM edits. Nothing per mouse-move crosses the circuit.
+- Where it shows: a **Map** tab on the Play page; a map panel on the GM table; and a full-window
+  route for a second monitor or a table-facing screen (party view, no controls).
+- Tools for everyone: ruler (meters and Range value), ping. For the GM: token placement, layer
+  list with reveal toggles, wall / door / light / region editors, fog brush, view-as.
+- Clicking a token offers the existing actions: attack opens the targeting exchange with that
+  target; the GM's click opens the character modal.
+
+## Server shape
+
+Following the repo's rules (changes through business objects and commands, authorization in them,
+read-modify-write in one unit of work):
+
+| Piece | Kind | Who |
+|-------|------|-----|
+| `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
+| `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
+| `TokenPlacer`, `TokenRemover` | commands | The table's GM |
+| `TokenMover` | command | The token's player (rules apply) or the GM (free) |
+| `DoorSetter`, `LayerRevealer`, `TriggerResolver`, `FogEditor` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
+| `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
+| `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
+
+`SceneVisibility` caches each scene's computed polygons in memory and recomputes on a token move,
+door change or layer reveal.
+
+## Rules gaps
+
+The map makes these questions unavoidable. None is answered here; each is Rocky's, and until
+answered the map reports the fact and applies nothing.
+
+1. **Light and darkness.** What does dim light or darkness do to an attack, to noticing things?
+   Do species see in the dark, and how far? (Vision radius and "sees without light" would live on
+   species / effects, e.g. a Darkvision effect, an implant.)
+2. **Cover from people.** Does a character between attacker and target give cover? Does firing
+   into melee risk the friend?
+3. **Token size.** Footprint by species; do Large targets (-1 TV in `TargetSize`) take more room?
+4. **Reach.** Do polearms reach Range 2? COMBAT_SYSTEM.md calls Range 2 "extended melee".
+5. **Prone and crouching** as token states the character sets (an action?) rather than
+   per-exchange declarations.
+6. **Noticing hidden things**: secret doors, traps, hidden NPCs within sight. GM reveals by hand
+   until there's a rule.
+7. **Facing.** Assumed not to matter (no flanking or rear arcs in the rules).
+
+## Stages
+
+One PR each; each leaves the app working.
+
+1. **Geometry**: `GameMechanics/Map` queries and their tests. No UI, no storage.
+2. **Maps**: storage and migrations, image upload and endpoint, the GM's map list, grid and scale
+   setup on a plain image.
+3. **Scenes and tokens**: activate a scene at a table; the canvas module; place, drag and remove
+   tokens; everyone sees everything; ruler and ping; live updates.
+4. **Universal VTT import, walls and doors**: importer; wall/door editor; moves stop at walls;
+   doors open and close.
+5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
+   switch, hidden tokens, view-as, the fog brush.
+6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
+7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
+   map; area templates.
+8. **Movement**: `CombatService.Sprint`, per-round metering, terrain, moving flags.
+9. **Regions and triggers**: traps, GM prompts, automatic triggers.
+10. **NPC agents**: `get_surroundings`, `move`.
+11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect
+    templates and triggers; a first set (shot, impact, explosion, heal).
+12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
+    (a lit torch in hand), spell locations on regions, per-player image cropping.
+
+Stages 1-3 give a usable shared map; 4-6 make it a VTT; 7-10 are what the other VTTs don't do,
+because they don't know the rules.
