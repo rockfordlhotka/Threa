@@ -19,6 +19,7 @@
 @inject IDataPortal<JoinRequestSubmitter> submitterPortal
 @inject IDataPortal<JoinRequestList> joinRequestListPortal
 @inject IDataPortal<JoinRequestCanceller> cancellerPortal
+@inject ILogger<BrowseCampaigns> Logger
 
 <PageTitle>Browse Campaigns</PageTitle>
 
@@ -269,7 +270,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load characters: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load characters");
+            errorMessage = $"Failed to load characters: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -305,7 +307,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load campaigns: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load campaigns");
+            errorMessage = $"Failed to load campaigns: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -342,7 +345,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to submit request: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to submit request");
+            errorMessage = $"Failed to submit request: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -374,7 +378,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to cancel request: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to cancel request");
+            errorMessage = $"Failed to cancel request: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

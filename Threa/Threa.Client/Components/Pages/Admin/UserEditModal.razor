@@ -6,6 +6,7 @@
 @inject ViewModel<AdminUserEdit> vm
 @inject DialogService DialogService
 @inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILogger<UserEditModal> Logger
 
 <div class="p-3">
     @if (vm.Model == null)
@@ -155,7 +156,8 @@
         }
         catch (Csla.DataPortalException ex) when (ex.BusinessException != null)
         {
-            errorMessage = ex.BusinessException.Message;
+            Logger.LogWarning(ex, "Saving the user failed");
+            errorMessage = Threa.Services.UserErrors.Describe(ex);
         }
         catch (Csla.Rules.ValidationException)
         {
@@ -167,7 +169,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = ex.Message;
+            Logger.LogWarning(ex, "Saving the user failed");
+            errorMessage = Threa.Services.UserErrors.Describe(ex);
         }
         finally
         {
