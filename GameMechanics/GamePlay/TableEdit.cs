@@ -361,9 +361,12 @@ public class TableEdit : BusinessBase<TableEdit>
     }
 
     [Delete]
-    private async Task DeleteAsync(Guid id, [Inject] ITableDal dal)
+    private async Task DeleteAsync(Guid id, [Inject] ITableDal dal,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
         await dal.DeleteTableAsync(id);
+        // Its scenes went with it: open map views take theirs down
+        mapUpdates?.Publish(new GameMechanics.Messaging.MapUpdateMessage { TableId = id, Kind = GameMechanics.Messaging.MapUpdateKind.SceneDeactivated });
     }
 
     private void MapFromDto(GameTable dto)

@@ -170,7 +170,6 @@
     private bool busy;
     private string? message;
     private bool messageIsError;
-    private int? lastSceneId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -206,12 +205,9 @@
     private async Task ViewChangedAsync(SceneView? changed)
     {
         view = changed;
-        // A scene put up, taken down or deleted (here or by another GM page)
-        if (changed?.SceneId != lastSceneId)
-        {
-            lastSceneId = changed?.SceneId;
-            await LoadScenesAsync();
-        }
+        // Every fetch of the view follows a change at the table (a scene put up, taken down or
+        // deleted, tokens placed or removed), so the scenes and their token counts are refetched too
+        await LoadScenesAsync();
         StateHasChanged();
     }
 

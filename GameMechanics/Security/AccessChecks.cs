@@ -199,6 +199,9 @@ public static class AccessChecks
         var user = applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
+        // A table's NPC agent is a member of its table (it has no player id)
+        if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
+            return (await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id)).SceneTableIds.Contains(agentTable);
         if (ThreaPrincipal.PlayerId(user) is not { } me)
             return false;
         if (image.UploadedByPlayerId == me)

@@ -691,6 +691,98 @@ public class MapSceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task TableCharacterAttacher_PcMovesToAnotherTable_ItsTokenGoesAndTheOldTableIsTold()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.BobPc, 2.5, 2.5);
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var bob = await characterDal.GetCharacterAsync(w.BobPc);
+        bob.IsPlayable = true;
+        await characterDal.SaveCharacterAsync(bob);
+        var other = await TableDal.SaveTableAsync(new GameTable { Id = Guid.NewGuid(), Name = "Other", GameMasterId = OtherGm, CreatedAt = DateTime.UtcNow });
+
+        SignInAsPlayer(Bob);
+        var updates = await CollectUpdatesAsync(w.TableId, async () =>
+        {
+            var attacher = await Portal<TableCharacterAttacher>().ExecuteAsync(w.BobPc, other.Id, Bob);
+            Assert.IsTrue(attacher.Success, attacher.ErrorMessage);
+        });
+
+        Assert.IsEmpty(await SceneDal.GetTokensAsync(sceneId));
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokensChanged));
+    }
+
+    [TestMethod]
+    public async Task CharacterEditDelete_CharacterOnAMap_TheTableIsTold()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.VisibleNpc, 2.5, 2.5);
+
+        var updates = await CollectUpdatesAsync(w.TableId, () => Portal<CharacterEdit>().DeleteAsync(w.VisibleNpc));
+
+        Assert.IsEmpty(await SceneDal.GetTokensAsync(sceneId));
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokensChanged));
+    }
+
+    [TestMethod]
+    public async Task TableEditDelete_TableWithAScene_MapViewsAreTold()
+    {
+        var w = await SetupAsync();
+        await ActivateAsync(w);
+
+        var updates = await CollectUpdatesAsync(w.TableId, () => Portal<TableEdit>().DeleteAsync(w.TableId));
+
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.SceneDeactivated));
+    }
+
+    [TestMethod]
+    public async Task TokenMover_SceneNotUp_RefusesPlayersNotTheGm()
+    {
+        var w = await SetupAsync();
+        var first = await ActivateAsync(w);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.AlicePc, 2.5, 2.5);
+        var aliceToken = await TokenOfAsync(first, w.AlicePc);
+        await ActivateAsync(w); // another scene is up now
+
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(SceneMessages.SceneNotUp,
+            await RefusedAsync(() => Portal<TokenMover>().ExecuteAsync(w.TableId, aliceToken, 4.5, 4.5)));
+        SignInAsGm();
+        await Portal<TokenMover>().ExecuteAsync(w.TableId, aliceToken, 4.5, 4.5);
+        Assert.AreEqual(4.5, (await SceneDal.GetTokenAsync(aliceToken))!.X);
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_SceneImage_TheTablesAgentMaySeeItAnotherTablesMayNot()
+    {
+        var w = await SetupAsync();
+        await ActivateAsync(w);
+        var images = Services!.GetRequiredService<MapImageService>();
+
+        SignInAsAgent(w.TableId);
+        await using (var read = await images.ReadAsync(w.ImageId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status);
+        SignInAsAgent(Guid.NewGuid());
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, (await images.ReadAsync(w.ImageId)).Status);
+    }
+
+    [TestMethod]
+    public async Task DeleteAsync_ImageUsedByMapAndScene_ItsUsesGoWithIt()
+    {
+        var w = await SetupAsync();
+        await ActivateAsync(w);
+        var imageDal = Services!.GetRequiredService<IMapImageDal>();
+
+        await imageDal.DeleteAsync(w.ImageId);
+
+        var uses = await imageDal.GetUsesAsync(w.ImageId);
+        Assert.IsEmpty(uses.MapOwnerIds);
+        Assert.IsEmpty(uses.SceneTableIds);
+    }
+
+    [TestMethod]
     public async Task SceneDeleter_ActiveScene_TableHasNoneAndTokensGo()
     {
         var w = await SetupAsync();

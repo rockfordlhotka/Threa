@@ -164,12 +164,18 @@ public class MapImageDal : IMapImageDal
 
     public async Task DeleteAsync(int id)
     {
-        using var connection = _db.Open();
         try
         {
-            using var command = connection.CreateCommand("DELETE FROM MapImages WHERE Id = @Id");
-            command.Parameters.AddWithValue("@Id", id);
-            await command.ExecuteNonQueryAsync();
+            // Its entries in the image index go with it
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand(@"
+                    DELETE FROM MapImageUses WHERE ImageId = @Id;
+                    DELETE FROM MapImages WHERE Id = @Id;");
+                command.Parameters.AddWithValue("@Id", id);
+                await command.ExecuteNonQueryAsync();
+            });
         }
         catch (Exception ex)
         {

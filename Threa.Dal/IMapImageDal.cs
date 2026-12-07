@@ -34,7 +34,7 @@ public interface IMapImageDal
     /// </summary>
     Task<Stream?> OpenReadAsync(int id);
 
-    /// <summary>Deletes an image. Nothing checks whether a map uses it.</summary>
+    /// <summary>Deletes an image and its entries in the uses index. Nothing checks whether a map uses it.</summary>
     Task DeleteAsync(int id);
 
     /// <summary>

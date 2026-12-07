@@ -491,7 +491,8 @@ Blazor hears only finished gestures.
   `ISceneDal`; `SceneDto`, `SceneTokenDto` (read with its character's name, owner, NPC flag,
   `VisibleToPlayers` and portrait, joined, not stored) in `Threa.Dal/Dto/SceneDto.cs`.
 - Deletes cascade: a table takes its scenes, their tokens and image uses; a character its tokens;
-  leaving a table (or being archived) takes the character's tokens on that table's scenes.
+  leaving a table (or being archived, or joining another) takes the character's tokens on that
+  table's scenes; deleting an image takes its image uses.
 - Commands (`GameMechanics/Map/SceneCommands.cs`), each one unit of work, then a
   `MapUpdateMessage`: `SceneActivator` (table GM: `FromMap` snapshots a map the GM may manage into a
   new scene and puts it up, `Scene` puts one of the table's scenes up again, `None` takes the map
@@ -500,7 +501,8 @@ Blazor hears only finished gestures.
   squares first, off the map and occupied squares skipped; placing a character already on the
   scene moves it), `TokenRemover`, `TokenLockSetter` (the scene's `TokensLocked`), `TokenMover`
   (`TokenMoveRule`: the table's GM any token, a player their own PC's; locked movement refuses
-  players with a message, not the GM; free movement, the token's middle kept within the map),
+  players with a message, not the GM; a player moves tokens only on the active scene, so its lock
+  covers every move; free movement, the token's middle kept within the map),
   `MapPinger` (any table member; nothing stored).
 - `SceneView` is fetched **for a viewer**: the table's members only (`TableAccess.Member`,
   `AccessChecks.IsTableMemberAsync`: its GM, an administrator, a player with a character there, its
@@ -512,7 +514,8 @@ Blazor hears only finished gestures.
   save's unit of work) and new scenes, and filled from the existing maps by migration 10, so the
   access check reads an index instead of scanning every document (`IMapImageDal.GetUsesAsync`;
   `GetOwnersOfMapsUsingImageAsync` is gone). `AccessChecks.CanReadMapImageAsync` adds the members
-  of a table with a scene that places the image; putting an image on a map stays narrower
+  of a table with a scene that places the image (the table's NPC agent too, by its table); putting
+  an image on a map stays narrower
   (`CanUseMapImageAsync`: uploader or owner of a map with it), so seeing an image at someone's
   table doesn't let a GM copy it into their own library.
 - Live updates: `IMapUpdateService` (`GameMechanics/Messaging/MapMessages.cs`; in memory over the
@@ -520,8 +523,11 @@ Blazor hears only finished gestures.
   `LockChanged`: each map view fetches its own `SceneView` again. `TokenMoved` carries the stored
   position and is applied only to a token that viewer was already sent (a hidden NPC's move never
   reaches a player's browser). `Ping` carries the point and who pinged. `NpcVisibilitySetter`,
-  `NpcArchiver`, `TableCharacterDetacher` and the batch visibility and dismiss actions publish
-  `TokensChanged` too, so revealing an NPC puts its token on the players' maps.
+  `NpcArchiver`/`NpcRestorer`, `TableCharacterDetacher`, `TableCharacterAttacher` (the table left),
+  deleting a character (`CharacterEdit`) and the batch visibility and dismiss actions publish
+  `TokensChanged` too, so revealing an NPC puts its token on the players' maps and a token that left
+  goes; deleting a table publishes `SceneDeactivated`. A map view's first fetch goes through the
+  same one-at-a-time reload as updates, and pushes to the canvas whichever finishes last.
 - Client: PixiJS 8.23.0 vendored unchanged as `wwwroot/js/map/pixi-8.23.0.min.mjs` (the version in
   the name; README next to it), loaded by `wwwroot/js/map/threa-map.js`, which `MapView.razor`
   imports. Containers per layer (board, background, grid, tokens, ruler, pings); tokens are discs

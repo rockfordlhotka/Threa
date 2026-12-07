@@ -65,8 +65,11 @@ public class NpcRestorer : CommandBase<NpcRestorer>
 
     /// <summary>Restores archived NPC <paramref name="characterId"/> to table <paramref name="tableId"/>.</summary>
     [Execute]
-    private Task ExecuteAsync(int characterId, Guid tableId, [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
-        unitOfWork.RunAsync(async () =>
+    private async Task ExecuteAsync(int characterId, Guid tableId, [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+    {
+        Guid? leftTableId = null;
+        await unitOfWork.RunAsync(async () =>
         {
             var character = await characterDal.GetCharacterAsync(characterId);
             if (!character.IsNpc || !character.IsArchived)
@@ -80,7 +83,11 @@ public class NpcRestorer : CommandBase<NpcRestorer>
 
             // A character is at one table at most
             if (await tableDal.GetTableForCharacterAsync(characterId) is { } current)
+            {
+                // Its tokens on that table's scenes go with it
                 await tableDal.RemoveCharacterFromTableAsync(current.Id, characterId);
+                leftTableId = current.Id;
+            }
             await tableDal.AddCharacterToTableAsync(new Threa.Dal.Dto.TableCharacter
             {
                 TableId = tableId,
@@ -93,6 +100,9 @@ public class NpcRestorer : CommandBase<NpcRestorer>
             // The table's theme is its setting (currencies, calendar)
             await TableSetting.AlignCharacterAsync(characterDal, characterId, table);
         });
+        if (leftTableId is { } left)
+            GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, left);
+    }
 }
 
 /// <summary>The game master's private notes on a character at their table. Its game master (or an administrator) only.</summary>

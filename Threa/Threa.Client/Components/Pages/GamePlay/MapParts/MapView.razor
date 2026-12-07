@@ -115,7 +115,10 @@
         if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
             return;
         subscription = MapUpdates.Subscribe(TableId, OnMapUpdate);
-        await LoadViewAsync();
+        // Through the single-flight reload, which also pushes the view to the canvas: the canvas
+        // may already exist when the fetch finishes (and an update arriving meanwhile queues
+        // another fetch instead of racing this one)
+        await ReloadAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

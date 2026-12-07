@@ -23,6 +23,7 @@ public static class SceneMessages
     public const string SceneNotAtTable = "That scene isn't at this table.";
     public const string TokenGone = "That token is no longer on the map.";
     public const string TokensLocked = "The GM has locked token movement.";
+    public const string SceneNotUp = "That map isn't up at the table now.";
     public const string NoParty = "There are no player characters at this table to place.";
 }
 
@@ -328,7 +329,8 @@ public class TokenRemover : CommandBase<TokenRemover>
 
 /// <summary>
 /// Moves a token (design/BATTLE_MAP.md "Movement": a player moves their own token at any time, the
-/// game master any token; the GM can lock token movement for the scene, which refuses players).
+/// game master any token; the GM can lock token movement for the scene, which refuses players). A
+/// player moves tokens only on the table's active scene (so its lock covers every move they make).
 /// Stage 3: free movement, no walls or costs; the token is kept on the map. <see cref="X"/> and
 /// <see cref="Y"/> are where it ended up.
 /// </summary>
@@ -358,7 +360,7 @@ public class TokenMover : CommandBase<TokenMover>
     /// <summary>Moves token <paramref name="tokenId"/>'s middle to (<paramref name="x"/>, <paramref name="y"/>), in squares.</summary>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, Guid tokenId, double x, double y,
-        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
@@ -377,6 +379,9 @@ public class TokenMover : CommandBase<TokenMover>
             }
             if (scene.TableId != tableId)
                 throw new InvalidOperationException(SceneMessages.TokenGone);
+            // A player moves tokens on the map that's up (whose lock is the one that counts)
+            if (!isGm && (await tableDal.GetTableAsync(tableId)).ActiveSceneId != scene.Id)
+                throw new InvalidOperationException(SceneMessages.SceneNotUp);
             if (scene.TokensLocked && !isGm)
                 throw new InvalidOperationException(SceneMessages.TokensLocked);
             var (cx, cy) = SceneCommand.Clamp(scene, x, y);

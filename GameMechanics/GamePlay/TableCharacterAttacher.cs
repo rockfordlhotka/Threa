@@ -49,7 +49,8 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
         int playerId,
         [Inject] ITableDal tableDal,
         [Inject] ICharacterDal characterDal,
-        [Inject] IUnitOfWork unitOfWork)
+        [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
         try
         {
@@ -90,14 +91,16 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
             }
 
             // Move to the new table and record a first join in the chronicle, all or nothing
+            Guid? leftTableId = null;
             await unitOfWork.RunAsync(async () =>
             {
                 // Check if character is already attached to another table
                 var existingTable = await tableDal.GetTableForCharacterAsync(characterId);
                 if (existingTable != null)
                 {
-                    // Remove from existing table first
+                    // Remove from existing table first (its tokens there go with it)
                     await tableDal.RemoveCharacterFromTableAsync(existingTable.Id, characterId);
+                    leftTableId = existingTable.Id;
                 }
 
                 // Attach to the new table
@@ -118,6 +121,9 @@ public class TableCharacterAttacher : CommandBase<TableCharacterAttacher>
 
             LoadProperty(SuccessProperty, true);
             LoadProperty(TableNameProperty, table.Name);
+            // The table it left (even this one, re-joined): its token there is gone from the map views
+            if (leftTableId is { } left)
+                GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, left);
         }
         catch (Exception ex)
         {
