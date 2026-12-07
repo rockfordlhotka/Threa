@@ -284,8 +284,12 @@ drug boosts FAT, then costs VIT when it wears off.
   template's type, name, description, duration, modifiers and its own next effect are copied in,
   so changing or deleting the template later doesn't change effects already set up.
 - Where it's set: the GM's effect form (on a character, and saved with a template) and the item
-  effect dialog (an item's effect, e.g. a consumable drug's On Use effect). Code sets it with
-  `EffectRecord.NextEffect` (`NextEffect` in `Threa.Dal.Dto`).
+  effect dialog (an item's timed effect: a consumable drug's On Use effect, or, Rocky 2026-12-06,
+  the timed effect an attack puts on the target or the attacker: a weapon's, a loaded round's, or
+  an equipped item's or buff's On Attack With / On Critical effect, e.g. a venom that leaves the
+  target weakened when it wears off). Code sets it with `EffectRecord.NextEffect` (`NextEffect` in
+  `Threa.Dal.Dto`); an attack's effect carries it in `AttackEffectGrant.NextEffect` until the hit
+  puts the effect on someone.
 
 ---
 
