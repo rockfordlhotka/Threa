@@ -40,6 +40,24 @@ internal static class MapWallScript
             hiddenFromPlayers = o.HiddenFromPlayers
         }).ToArray();
 
+    /// <summary>The GM's document lights (stage 12), as the canvas module (threa-map.js setLights) takes them: squares, rotation clockwise from up.</summary>
+    public static object[] LightsForCanvas(IEnumerable<MapLightInfo>? lights) =>
+        (lights ?? []).Select(l => (object)new
+        {
+            id = l.Id,
+            name = l.Label,
+            x = l.X,
+            y = l.Y,
+            brightRadius = l.BrightRadius,
+            dimRadius = l.DimRadius,
+            color = l.Color,
+            angle = l.Angle,
+            rotation = l.Rotation,
+            on = l.On,
+            flicker = l.Flicker,
+            inPlay = l.InPlay
+        }).ToArray();
+
     /// <summary>The GM's notes, as the canvas module (threa-map.js setNotes) takes them.</summary>
     public static object[] NotesForCanvas(IEnumerable<MapNoteInfo>? notes) =>
         (notes ?? []).Select(n => (object)new { id = n.Id, x = n.X, y = n.Y, text = n.Text, inPlay = n.InPlay }).ToArray();

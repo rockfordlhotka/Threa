@@ -41,6 +41,13 @@ public interface ISceneDal
     /// </summary>
     Task SetDoorStateAsync(int sceneId, Guid wallId, MapDoorState state);
 
+    /// <summary>
+    /// Turns one of a scene's document lights on or off (one field, in place, as a door's state; the
+    /// scene's version stays). Throws <see cref="NotFoundException"/> when the scene or a light with
+    /// that id isn't there.
+    /// </summary>
+    Task SetLightOnAsync(int sceneId, Guid lightId, bool on);
+
     /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetTokensLockedAsync(int sceneId, bool locked);
 
@@ -67,8 +74,8 @@ public interface ISceneDal
     Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token);
 
     /// <summary>
-    /// Changes a token's name, image, size, hidden flag, layer, item template and light (not its
-    /// position, scene, kind, character or round movement); records its image in the image index.
+    /// Changes a token's name, image, size, hidden flag, layer, item template, light and rotation (not
+    /// its position, scene, kind, character or round movement); records its image in the image index.
     /// Throws <see cref="NotFoundException"/> for no such token.
     /// </summary>
     Task UpdateTokenAsync(SceneTokenDto token);

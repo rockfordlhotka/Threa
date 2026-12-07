@@ -35,10 +35,10 @@ public partial class MapView
 
     private bool CanEditRegions => EditRegions && view?.IsGameMaster == true && HasScene;
 
-    /// <summary>The tools this viewer gets: everyone's, and the wall, fog, region and layer (stage 6) tools for the GM where they edit.</summary>
+    /// <summary>The tools this viewer gets: everyone's, and the wall, fog, region, layer (stage 6) and light (stage 12) tools for the GM where they edit.</summary>
     private IEnumerable<(string Tool, string Icon, string Label)> ToolList =>
         Tools.Concat(CanEditWalls ? WallTools : []).Concat(CanEditFog ? FogTools : []).Concat(CanEditRegions ? RegionTools : [])
-            .Concat(CanEditWalls ? LayerTools : []);
+            .Concat(CanEditWalls ? LayerTools : []).Concat(CanEditLights ? LightTools : []);
 
     private List<MapRegionDto> regions = [];
     private List<MapLayerDto> regionLayers = [];
@@ -51,7 +51,7 @@ public partial class MapView
 
     private IReadOnlyList<(Guid Id, string Label)> SceneDoors =>
         (view?.Walls ?? Enumerable.Empty<MapWallInfo>()).Where(w => w.IsDoor)
-            .Select(w => (w.Id, $"{(w.Kind == WallKind.SecretDoor ? "Secret door" : "Door")} at ({MapMovement.M((w.AX + w.BX) / 2)}, {MapMovement.M((w.AY + w.BY) / 2)})"))
+            .Select(w => (w.Id, $"{MapWallChanges.DoorName(w.Kind)} at ({MapMovement.M((w.AX + w.BX) / 2)}, {MapMovement.M((w.AY + w.BY) / 2)})"))
             .ToList();
 
     // Whether the regions held are the stored ones of regionSceneId (fetched again only when they

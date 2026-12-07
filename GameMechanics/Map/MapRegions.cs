@@ -193,6 +193,8 @@ public static class MapRegionChanges
         EffectName = t.EffectTemplateId is > 0 ? Text(t.EffectName, MaxNameLength) : null,
         DoorId = t.DoorId is { } door && doc.Walls.Any(w => w.Id == door && w.Door != MapDoorKind.None) ? door : null,
         DoorState = Enum.IsDefined(t.DoorState) ? t.DoorState : MapDoorState.Closed,
+        LightId = t.LightId is { } light && doc.Lights.Any(l => l.Id == light) ? light : null,
+        LightOn = t.LightOn,
         MoveToRegionId = t.MoveToRegionId is { } to && doc.Regions.Any(r => r.Id == to) ? to : null,
         MoveToPoint = t.MoveToPoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y) ? OnMap(doc, p.X, p.Y) : null,
         GmNote = Text(t.GmNote, MaxTextLength)
@@ -483,7 +485,7 @@ public static class RegionTriggers
     /// <summary>Whether a trigger does anything beyond telling the GM (and stopping the token, which happens at once).</summary>
     public static bool HasActions(MapRegionTriggerDto t) =>
         !string.IsNullOrWhiteSpace(t.Message) || t.RevealLayerId != null || t.HideLayerId != null
-        || t.EffectTemplateId != null || t.DoorId != null || t.MoveToRegionId != null || t.MoveToPoint != null;
+        || t.EffectTemplateId != null || t.DoorId != null || t.LightId != null || t.MoveToRegionId != null || t.MoveToPoint != null;
 
     /// <summary>What a trigger would do, one phrase each ("put Prone on Alia"), for the GM's prompt.</summary>
     public static List<string> Describe(MapDocumentDto doc, MapRegionTriggerDto t, string tokenName)
@@ -499,8 +501,10 @@ public static class RegionTriggers
             parts.Add($"hide the layer {LayerName(hide)}");
         if (t.EffectTemplateId != null)
             parts.Add($"put {(string.IsNullOrWhiteSpace(t.EffectName) ? "an effect" : t.EffectName)} on {who}");
-        if (t.DoorId != null)
-            parts.Add(t.DoorState switch { MapDoorState.Open => "open the door", MapDoorState.Locked => "lock the door", _ => "close the door" });
+        if (t.DoorId is { } doorId)
+            parts.Add(MapWallChanges.DoorPhrase(doc.Walls.FirstOrDefault(w => w.Id == doorId)?.Door ?? MapDoorKind.Door, t.DoorState));
+        if (t.LightId is { } lightId)
+            parts.Add($"turn the light {(doc.Lights.FirstOrDefault(l => l.Id == lightId) is { } light ? MapLightInfo.LabelOf(light) : "(gone)")} {(t.LightOn ? "on" : "off")}");
         if (t.MoveToRegionId is { } to)
             parts.Add($"move {who} to {(doc.Regions.FirstOrDefault(r => r.Id == to)?.Name is { Length: > 0 } rn ? rn : "another region")}");
         else if (t.MoveToPoint is { } p)

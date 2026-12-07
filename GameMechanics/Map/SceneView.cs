@@ -264,6 +264,17 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(NotesProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<MapLightInfo>?> MapLightsProperty = RegisterProperty<IReadOnlyList<MapLightInfo>?>(nameof(MapLights));
+    /// <summary>
+    /// The scene's document lights with their settings, on or off, for the GM's Light tool (stage 12;
+    /// the GM's own view only: everyone else gets only the glows of <see cref="Lights"/>).
+    /// </summary>
+    public IReadOnlyList<MapLightInfo>? MapLights
+    {
+        get => GetProperty(MapLightsProperty);
+        private set => LoadProperty(MapLightsProperty, value);
+    }
+
     /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
     public const int ViewAsParty = 0;
 
@@ -317,6 +328,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         Overlays = [];
         Layers = [];
         Notes = [];
+        MapLights = [];
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false, new MapDocumentDto());
@@ -348,6 +360,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         {
             Layers = MapLayerViews.Layers(scene.Document, tokens);
             Notes = MapLayerViews.Notes(scene.Document);
+            MapLights = MapLightInfo.For(scene.Document);
         }
         if (isAgent && !isGm)
         {
@@ -674,9 +687,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
             ItemTemplateId = token.ItemTemplateId;
             ImageId = token.ImageId;
             Hidden = token.Hidden;
-            Light = token.Light is { } light
-                ? new SceneTokenLightDto { BrightRadius = light.BrightRadius, DimRadius = light.DimRadius, Color = light.Color }
-                : null;
+            Light = token.Light?.Copy();
         }
     }
 

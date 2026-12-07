@@ -51,10 +51,14 @@ public enum DoorKind
     Door,
 
     /// <summary>A door the players don't know is there until it is found.</summary>
-    Secret
+    Secret,
+
+    /// <summary>A shuttered window (stage 12): opened and closed as a door is, but it stops movement
+    /// either way; open, it lets sight and light through.</summary>
+    Shutter
 }
 
-/// <summary>A door's state. An open door restricts nothing; closed and locked doors are walls.</summary>
+/// <summary>A door's state. An open door restricts nothing (open shutters still stop movement); closed and locked doors are walls.</summary>
 public enum DoorState
 {
     Closed,
@@ -86,10 +90,11 @@ public sealed record MapWall(MapPoint A, MapPoint B)
     public bool IsOpenDoor => Door != DoorKind.None && DoorState == DoorState.Open;
 
     /// <summary>How much this wall restricts <paramref name="sense"/> as it stands now: an open door
-    /// restricts nothing, and movement is either stopped or not.</summary>
+    /// restricts nothing (open shutters let sight and light through, not movement), and movement is
+    /// either stopped or not.</summary>
     public WallRestriction RestrictionFor(WallSense sense)
     {
-        if (IsOpenDoor)
+        if (IsOpenDoor && !(Door == DoorKind.Shutter && sense == WallSense.Move))
             return WallRestriction.None;
         var restriction = sense switch
         {

@@ -1,0 +1,211 @@
+@* The GM's Light tool (design/BATTLE_MAP.md "Placing and switching map lights (stage 12)"), under a map
+   canvas in its 'light-edit' tool: the settings a new light gets where the GM clicks, the selected
+   light's settings (applied or deleted through the page's command: MapLightEditor for a library map,
+   SceneLightEditor for a scene), and the list of lights, each switched on or off at the table
+   (LightSetter) or picked to edit. Moving and aiming happen on the canvas. Radii are in squares. *@
+
+@using GameMechanics.Map
+@using Threa.Dal.Dto
+
+<div class="border rounded p-2 mb-2 small" data-testid="light-editor">
+    <div class="d-flex flex-wrap align-items-end gap-2">
+        <span class="fw-semibold">New light</span>
+        <label class="mb-0">
+            <span class="d-block item-meta">Kind</span>
+            <select class="form-select form-select-sm w-auto" value="@preset" @onchange="SetPreset" data-testid="light-preset">
+                @foreach (var p in Presets)
+                {
+                    <option value="@p.Name">@p.Name</option>
+                }
+                <option value="Custom">Custom</option>
+            </select>
+        </label>
+        @LightFields(NewLight, "light-new")
+        <span class="item-meta">
+            Click the map to place one. Drag a light to move it; drag the handle at the end of a cone's line to aim it.
+            Lights are never drawn for players: what they light is.
+        </span>
+    </div>
+
+    @if (Selected is { } light)
+    {
+        <div class="d-flex flex-wrap align-items-end gap-2 mt-2 pt-2 border-top" data-testid="light-selected">
+            <label class="mb-0">
+                <span class="d-block item-meta">Name (yours only)</span>
+                <input class="form-control form-control-sm" style="width: 9em" maxlength="@MapLightChanges.MaxNameLength" @bind="light.Name" placeholder="(none)" data-testid="light-name" />
+            </label>
+            @LightFields(light, "light")
+            <label class="mb-0">
+                <span class="d-block item-meta">Layer</span>
+                <select class="form-select form-select-sm w-auto" value="@light.LayerId" @onchange="e => light.LayerId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : light.LayerId" data-testid="light-layer">
+                    @foreach (var layer in (Layers ?? []).Where(l => MapLayers.HoldsLights(l.Kind)).Reverse())
+                    {
+                        <option value="@layer.Id">@layer.Name@(layer.InPlay ? "" : " (hidden: lights nothing until revealed)")</option>
+                    }
+                </select>
+            </label>
+            <div class="form-check mb-1">
+                <input id="light-on" type="checkbox" class="form-check-input" @bind="light.On" data-testid="light-on" />
+                <label class="form-check-label" for="light-on">On</label>
+            </div>
+            <div class="d-flex gap-1">
+                <button type="button" class="btn btn-sm btn-primary" disabled="@Busy" @onclick="() => OnApply.InvokeAsync(light)" data-testid="light-apply">Apply</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Busy" @onclick="() => OnDelete.InvokeAsync(light.Id)" data-testid="light-delete">Delete</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnClose">Close</button>
+            </div>
+            @if (light.Imported)
+            {
+                <span class="badge bg-secondary" title="A re-import of the map file replaces it; a light at the same place keeps its name, cone, on/off and flicker">From the map file</span>
+            }
+        </div>
+    }
+
+    @if (Lights is { Count: > 0 } lights)
+    {
+        <ul class="list-group list-group-flush mt-2" data-testid="light-list">
+            @foreach (var l in lights)
+            {
+                <li class="list-group-item px-1 py-1 d-flex flex-wrap align-items-center gap-1 @(l.Id == Selected?.Id ? "list-group-item-warning" : "")"
+                    data-testid="light-row" data-light-name="@l.Label">
+                    <span style="display:inline-block;width:.9em;height:.9em;border-radius:50%;background:@l.Color;opacity:@(l.On ? "1" : ".3")" class="border"></span>
+                    <span class="fw-semibold">@l.Label</span>
+                    <span class="item-meta">@MapMovement.M(l.BrightRadius)/@MapMovement.M(l.DimRadius) sq@(l.Angle < 360 ? $", {MapMovement.M(l.Angle)}° cone" : "")@(l.Flicker ? ", flickers" : "")</span>
+                    @if (!l.InPlay)
+                    {
+                        <span class="badge bg-secondary">layer hidden</span>
+                    }
+                    <span class="ms-auto btn-group btn-group-sm">
+                        <button type="button" class="btn @(l.On ? "btn-warning" : "btn-outline-secondary") py-0" disabled="@Busy"
+                                @onclick="() => OnSwitch.InvokeAsync((l.Id, !l.On))" data-testid="light-switch"
+                                title="@(ForScene ? "Switch it at the table (players see what it lights)" : "Switch it on the map")">
+                            <i class="bi @(l.On ? "bi-lightbulb-fill" : "bi-lightbulb")"></i> @(l.On ? "On" : "Off")
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary py-0" @onclick="() => OnPick.InvokeAsync(l.Id)" title="Change it" data-testid="light-pick"><i class="bi bi-pencil"></i></button>
+                    </span>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    /// <summary>The document's lights (the GM's view).</summary>
+    [Parameter] public IReadOnlyList<MapLightInfo>? Lights { get; set; }
+
+    /// <summary>The document's layers (a light goes on the Lights layer or one that comes and goes).</summary>
+    [Parameter] public IReadOnlyList<MapLayerInfo>? Layers { get; set; }
+
+    /// <summary>The selected light's settings: a copy the panel changes until Apply.</summary>
+    [Parameter] public MapLightDto? Selected { get; set; }
+
+    [Parameter] public EventCallback<MapLightDto> OnApply { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>A light switched on or off from the list.</summary>
+    [Parameter] public EventCallback<(Guid Id, bool On)> OnSwitch { get; set; }
+
+    /// <summary>A light picked from the list to edit.</summary>
+    [Parameter] public EventCallback<Guid> OnPick { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Editing a scene at a table (players are there), not a library map.</summary>
+    [Parameter] public bool ForScene { get; set; }
+
+    /// <summary>The settings a new light gets: a preset the GM can change before clicking the map.</summary>
+    public MapLightDto NewLight { get; private set; } = Preset(Presets[0]);
+
+    private string preset = Presets[0].Name;
+
+    // Common lights, radii in squares (1.5 m each on most maps)
+    private sealed record LightPreset(string Name, double Bright, double Dim, string Color, double Angle, bool Flicker);
+
+    private static readonly LightPreset[] Presets =
+    [
+        new("Torch", 2, 4, "#FFB45A", 360, true),
+        new("Brazier", 3, 6, "#FF9A3C", 360, true),
+        new("Lantern", 3, 6, "#FFD27F", 360, false),
+        new("Lamp post", 4, 8, "#FFF2CC", 360, false),
+        new("Spotlight", 8, 16, "#FFFFFF", 45, false)
+    ];
+
+    private static MapLightDto Preset(LightPreset p) => new()
+    {
+        BrightRadius = p.Bright,
+        DimRadius = p.Dim,
+        Color = p.Color,
+        Angle = p.Angle,
+        Flicker = p.Flicker,
+        BlockedByWalls = true,
+        On = true
+    };
+
+    private void SetPreset(ChangeEventArgs e)
+    {
+        preset = e.Value?.ToString() ?? "Custom";
+        if (Presets.FirstOrDefault(p => p.Name == preset) is { } p)
+            NewLight = Preset(p);
+    }
+
+    /// <summary>A new light with the panel's settings at (x, y) squares, for the page's Add.</summary>
+    public MapLightDto NewLightAt(double x, double y) => new()
+    {
+        Name = NewLight.Name,
+        BrightRadius = NewLight.BrightRadius,
+        DimRadius = NewLight.DimRadius,
+        Color = NewLight.Color,
+        Angle = NewLight.Angle,
+        Rotation = NewLight.Rotation,
+        BlockedByWalls = NewLight.BlockedByWalls,
+        On = true,
+        Flicker = NewLight.Flicker,
+        Position = new MapPointDto { X = x, Y = y }
+    };
+    // The settings every light has: radii, color, cone, walls, flicker
+    private RenderFragment LightFields(MapLightDto light, string id) => __builder =>
+    {
+        <label class="mb-0">
+            <span class="d-block item-meta">Bright (squares)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="@MapLightChanges.MaxRadius" step="0.5"
+                   @bind="light.BrightRadius" @bind:after="() => Custom(light)" data-testid="@($"{id}-bright")" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">Dim (squares)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="@MapLightChanges.MaxRadius" step="0.5"
+                   @bind="light.DimRadius" @bind:after="() => Custom(light)" data-testid="@($"{id}-dim")" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">Color</span>
+            <input type="color" class="form-control form-control-sm form-control-color" @bind="light.Color" @bind:after="() => Custom(light)" data-testid="@($"{id}-color")" />
+        </label>
+        <label class="mb-0" title="360 lights all round; less makes a cone, aimed on the map">
+            <span class="d-block item-meta">Cone (°)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="360" step="5"
+                   @bind="light.Angle" @bind:after="() => Custom(light)" data-testid="@($"{id}-angle")" />
+        </label>
+        @if (light.Angle < 360)
+        {
+            <label class="mb-0" title="Degrees clockwise from up; or drag the cone's handle on the map">
+                <span class="d-block item-meta">Pointing (°)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="359" step="15"
+                       @bind="light.Rotation" data-testid="@($"{id}-rotation")" />
+            </label>
+        }
+        <div class="form-check mb-1" title="Walls and closed doors that stop light stop it (off: it shines through everything)">
+            <input id="@($"{id}-walls")" type="checkbox" class="form-check-input" @bind="light.BlockedByWalls" data-testid="@($"{id}-walls")" />
+            <label class="form-check-label" for="@($"{id}-walls")">Walls stop it</label>
+        </div>
+        <div class="form-check mb-1" title="Drawn flickering, as fire (the light it gives doesn't change)">
+            <input id="@($"{id}-flicker")" type="checkbox" class="form-check-input" @bind="light.Flicker" @bind:after="() => Custom(light)" data-testid="@($"{id}-flicker")" />
+            <label class="form-check-label" for="@($"{id}-flicker")">Flickers</label>
+        </div>
+    };
+
+    // A new light's setting changed by hand: no longer the preset
+    private void Custom(MapLightDto light)
+    {
+        if (ReferenceEquals(light, NewLight))
+            preset = "Custom";
+    }
+}

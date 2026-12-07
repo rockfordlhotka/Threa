@@ -179,6 +179,18 @@ public static class UniversalVtt
         foreach (var old in document.Walls.Where(w => w.Imported))
             previous.TryAdd(EndsKey(old.A, old.B), old);
         var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
+        // A re-imported light where the file put an imported one before (stage 12) keeps its id (a trigger
+        // names it) and what the GM set on it: where it is now (moved), name, cone, on/off, flicker, layer
+        // (several at one place are matched in the order they were imported)
+        var previousLights = new Dictionary<(long, long), Queue<MapLightDto>>();
+        foreach (var old in document.Lights.Where(l => l.Imported))
+        {
+            var key = PointKey(old.ImportedAt ?? old.Position);
+            if (!previousLights.TryGetValue(key, out var queue))
+                previousLights[key] = queue = new Queue<MapLightDto>();
+            queue.Enqueue(old);
+        }
+        var replacedLightIds = document.Lights.Where(l => l.Imported).Select(l => l.Id).ToHashSet();
         var replacedLights = document.Lights.RemoveAll(l => l.Imported);
 
         var hasGeometry = file.Walls.Count + file.ObjectWalls.Count + file.Portals.Count > 0;
@@ -216,7 +228,7 @@ public static class UniversalVtt
         {
             if (light.Range <= 0)
                 continue;
-            document.Lights.Add(new MapLightDto
+            var added = new MapLightDto
             {
                 Id = Guid.NewGuid(),
                 LayerId = lightLayer!.Id,
@@ -227,8 +239,26 @@ public static class UniversalVtt
                 Color = CssColor(light.Color) ?? "#FFFFFF",
                 BlockedByWalls = light.Shadows,
                 Imported = true
-            });
+            };
+            added.ImportedAt = new MapPointDto { X = added.Position.X, Y = added.Position.Y };
+            if (previousLights.TryGetValue(PointKey(added.Position), out var matches) && matches.TryDequeue(out var old))
+            {
+                added.Id = old.Id;
+                added.Position = new MapPointDto { X = old.Position.X, Y = old.Position.Y };
+                added.Name = old.Name;
+                added.Angle = old.Angle;
+                added.Rotation = old.Rotation;
+                added.On = old.On;
+                added.Flicker = old.Flicker;
+                if (document.Layers.Any(l => l.Id == old.LayerId))
+                    added.LayerId = old.LayerId;
+            }
+            document.Lights.Add(added);
         }
+        // Region triggers stop naming the imported lights the file no longer has (as deleting one does)
+        replacedLightIds.ExceptWith(document.Lights.Select(l => l.Id));
+        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.LightId is { } id && replacedLightIds.Contains(id)))
+            trigger.LightId = null;
 
         return new UniversalVttImportSummary(walls, objects, doors, windows, document.Lights.Count(l => l.Imported),
             merged, replacedWalls, replacedLights);
@@ -267,6 +297,9 @@ public static class UniversalVtt
         var q = (X: (long)Math.Round(b.X * 1000), Y: (long)Math.Round(b.Y * 1000));
         return p.X < q.X || (p.X == q.X && p.Y <= q.Y) ? (p.X, p.Y, q.X, q.Y) : (q.X, q.Y, p.X, p.Y);
     }
+
+    // A point to a thousandth of a square
+    private static (long, long) PointKey(MapPointDto p) => ((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000));
 
     // Copies the GM's settings from the imported wall that had these ends before (once)
     private static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), MapWallDto> previous)

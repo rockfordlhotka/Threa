@@ -49,6 +49,8 @@ const WALL_COLORS = {
     wall: 0xf2f2f2,
     object: 0xffa726,
     window: 0x4dd0e1,
+    frosted: 0xd7f3f7,   // stage 12: lets light through, not sight
+    shutter: 0x7e9aa6,   // stage 12: a shuttered window's shutters
     door: 0xa1887f,
     locked: 0xe53935,
     secret: 0xce93d8,
@@ -56,6 +58,9 @@ const WALL_COLORS = {
     draft: 0x76ff03
 };
 const WALL_HIT_PX = 8; // how near (screen pixels) a click must be to pick a wall or door
+const LIGHT_HIT_PX = 12; // how near (screen pixels) a click must be to a light's marker or cone handle (stage 12)
+/** What opens and closes: a door, a secret door, a shuttered window's shutters (stage 12). */
+const isDoorKind = kind => kind === 'Door' || kind === 'SecretDoor' || kind === 'ShutteredWindow';
 const NOTE_COLOR = 0xffd166;
 const HIDDEN_ART_COLOR = 0xb07cff; // the frame of art players aren't shown (the GM's view)
 const NOTE_HIT_PX = 14; // how near (screen pixels) a click must be to a note's pin
@@ -186,6 +191,9 @@ class ThreaMap {
         this.selectedOverlayId = null;
         this.selectedNoteId = null;
         this.placeMode = 'pick';      // the layer tool: 'pick', or a mode in which a click places something
+        this.mapLights = [];           // stage 12, the GM's lights as sent: { id, name, x, y, brightRadius, dimRadius, color, angle, rotation, on, flicker, inPlay }
+        this.editLights = false;       // the GM's Light tool
+        this.selectedLightId = null;
     }
 
     async init() {
@@ -268,6 +276,8 @@ class ThreaMap {
         this.drawWalls();
         this.drawNotes();
         this.drawVision();
+        // Stage 12: lights sent before the scene was are drawn now
+        this.drawLightMarkers();
         if (key !== this.sceneKey) {
             this.sceneKey = key;
             this.clearRuler();
@@ -833,6 +843,8 @@ class ThreaMap {
             this.wallRedraw = null;
             if (this.destroyed) return;
             this.drawWalls();
+            // Stage 12: the Light tool's markers keep their size on screen
+            this.drawLightMarkers();
             // Stage 6: the frames around art (picked, or hidden from players) keep their width on screen too
             if (this.overlays.some(o => o.hiddenFromPlayers || o.id === this.selectedOverlayId)) this.drawOverlays();
         }, 120);
@@ -905,8 +917,9 @@ class ThreaMap {
             this.drawRuler();
             return;
         }
-        // Regions (stage 9): the GM's region tools
+        // Regions (stage 9): the GM's region tools; lights (stage 12): the GM's Light tool
         if (this.regionPointerDown(at, e, global)) return;
+        if (this.lightPointerDown(at, e, global)) return;
         if (this.editWalls && this.tool === 'wall-draw') {
             this.addWallPoint(at, e.shiftKey);
             return;
@@ -963,7 +976,7 @@ class ThreaMap {
             return;
         }
         // A door under the pointer is clicked if the press doesn't become a pan
-        const door = this.tool === 'select' ? this.wallAt(at, w => w.kind === 'Door' || w.kind === 'SecretDoor') : null;
+        const door = this.tool === 'select' ? this.wallAt(at, w => isDoorKind(w.kind)) : null;
         this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, door: door ? door.id : null };
     }
 
@@ -990,6 +1003,7 @@ class ThreaMap {
             this.drawDraft();
         }
         if (this.regionPointerMove(e)) return;
+        if (this.lightPointerMove(e)) return;
         const g = this.gesture;
         if (!g) return;
         const global = { x: e.global.x, y: e.global.y };
@@ -1040,6 +1054,10 @@ class ThreaMap {
             this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
         if (this.gesture && this.gesture.kind === 'region') {
             this.regionPointerUp();
+            return;
+        }
+        if (this.gesture && (this.gesture.kind === 'light' || this.gesture.placeLight)) {
+            this.lightPointerUp();
             return;
         }
         if (this.gesture && this.gesture.kind === 'brush') {
@@ -1280,19 +1298,21 @@ class ThreaMap {
             g.alpha = alpha;
             // Outlines first, so lines that meet look joined
             for (const w of walls) {
-                if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
+                if (isDoorKind(w.kind)) continue;
                 g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE);
             }
             g.stroke({ width: 6 * s, color: WALL_COLORS.outline, alpha: 0.7, cap: 'round' });
             for (const w of walls) {
-                if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
-                const color = w.kind === 'Object' ? WALL_COLORS.object : w.kind === 'Window' ? WALL_COLORS.window : WALL_COLORS.wall;
+                if (isDoorKind(w.kind)) continue;
+                const color = w.kind === 'Object' ? WALL_COLORS.object : w.kind === 'Window' ? WALL_COLORS.window
+                    : w.kind === 'FrostedWindow' ? WALL_COLORS.frosted : WALL_COLORS.wall;
                 g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE)
-                    .stroke({ width: (w.kind === 'Window' ? 2.5 : 3.5) * s, color, cap: 'round' });
+                    .stroke({ width: (w.kind === 'Window' || w.kind === 'FrostedWindow' ? 2.5 : 3.5) * s, color, cap: 'round' });
                 if (w.direction && w.direction !== 'Both') this.drawOneWay(g, w, s, color);
             }
             for (const w of walls) {
-                if (w.kind === 'Door' || w.kind === 'SecretDoor') this.drawDoor(g, w, s);
+                if (w.kind === 'ShutteredWindow') this.drawShutters(g, w, s);
+                else if (isDoorKind(w.kind)) this.drawDoor(g, w, s);
             }
             layer.addChild(g);
         }
@@ -1329,6 +1349,37 @@ class ThreaMap {
         }
         g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 10 * s, color: WALL_COLORS.outline, alpha: 0.8 });
         g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 7 * s, color });
+        if (w.doorState === 'Locked') g.circle((ax + bx) / 2, (ay + by) / 2, 4 * s).fill({ color: 0xffffff });
+    }
+
+    // A shuttered window (stage 12): the window's line; closed, the shutters over it as a slatted bar;
+    // open, folded back at both ends; barred (locked): red with a dot
+    drawShutters(g, w, s) {
+        const ax = w.ax * BASE, ay = w.ay * BASE, bx = w.bx * BASE, by = w.by * BASE;
+        const dx = bx - ax, dy = by - ay;
+        const length = Math.hypot(dx, dy) || 1;
+        const ux = dx / length, uy = dy / length;
+        const color = w.doorState === 'Locked' ? WALL_COLORS.locked : WALL_COLORS.shutter;
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 6 * s, color: WALL_COLORS.outline, alpha: 0.7, cap: 'round' });
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 2.5 * s, color: WALL_COLORS.window, cap: 'round' });
+        if (w.doorState === 'Open') {
+            // Each leaf swung out from its end, a third of the window long
+            const leaf = length / 3, nx = -uy, ny = ux;
+            g.moveTo(ax, ay).lineTo(ax + (nx * 0.8 + ux * 0.6) * leaf, ay + (ny * 0.8 + uy * 0.6) * leaf)
+                .moveTo(bx, by).lineTo(bx + (nx * 0.8 - ux * 0.6) * leaf, by + (ny * 0.8 - uy * 0.6) * leaf)
+                .stroke({ width: 4 * s, color, cap: 'round' });
+            return;
+        }
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 8 * s, color: WALL_COLORS.outline, alpha: 0.8 });
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 5.5 * s, color });
+        // Slats across the bar
+        const slats = Math.max(2, Math.floor(length / (8 * s)));
+        const tx = -uy * 3 * s, ty = ux * 3 * s;
+        for (let i = 1; i < slats; i++) {
+            const px = ax + dx * i / slats, py = ay + dy * i / slats;
+            g.moveTo(px - tx, py - ty).lineTo(px + tx, py + ty);
+        }
+        g.stroke({ width: 1 * s, color: WALL_COLORS.outline, alpha: 0.6 });
         if (w.doorState === 'Locked') g.circle((ax + bx) / 2, (ay + by) / 2, 4 * s).fill({ color: 0xffffff });
     }
 
@@ -1884,6 +1935,190 @@ class ThreaMap {
         return true;
     }
 
+    // ----- Lights (stage 12) -----
+    // The GM's Light tool: each document light is a marker (its color; hollow when off, faded when its
+    // layer is out of play), a cone's line ends in a handle. A click on the map places a light
+    // (LightPlaced), a marker is picked (LightClicked) or dragged (LightMoved), a handle dragged aims the
+    // cone (LightAimed, degrees clockwise from up; 15° steps, Shift for any). Drawn in the tool only.
+
+    /** The GM's document lights: [{ id, name, x, y, brightRadius, dimRadius, color, angle, rotation, on, flicker, inPlay }] (squares). */
+    setLights(lights) {
+        if (this.destroyed || !this.app) return;
+        this.mapLights = (lights || []).map(l => ({ ...l }));
+        if (this.selectedLightId && !this.mapLights.some(l => l.id === this.selectedLightId)) this.selectedLightId = null;
+        // A light being dragged keeps where the drag has it: the gesture follows the new copy
+        const g = this.gesture;
+        if (g && g.kind === 'light') {
+            const fresh = this.mapLights.find(l => l.id === g.light.id);
+            if (fresh) {
+                if (g.moved) {
+                    fresh.x = g.light.x;
+                    fresh.y = g.light.y;
+                    fresh.rotation = g.light.rotation;
+                }
+                g.light = fresh;
+            } else {
+                this.gesture = null;
+            }
+        }
+        this.drawLightMarkers();
+    }
+
+    /** { editLights, selectedLightId }: the GM's Light tool and the light picked. */
+    setLightOptions(options) {
+        if (!options || this.destroyed || !this.app) return;
+        if ('editLights' in options) this.editLights = !!options.editLights;
+        if ('selectedLightId' in options) this.selectedLightId = options.selectedLightId || null;
+        this.drawLightMarkers();
+    }
+
+    /** The lights the Light tool shows (for browser tests). */
+    shownLights() {
+        return this.editLights ? this.mapLights.map(l => ({ ...l })) : [];
+    }
+
+    /** The glows drawn now (for browser tests): { x, y, dimRadius, flicker }. */
+    shownGlows() {
+        return ((this.vision && this.vision.lights) || []).map(l => ({ x: l.x, y: l.y, dimRadius: l.dimRadius, flicker: !!l.flicker }));
+    }
+
+    /** Where a light's marker (or, with `handle`, its cone's handle) is on the canvas, in CSS pixels (for browser tests). */
+    screenPointOfLight(id, handle) {
+        const l = this.mapLights.find(x => x.id === id);
+        if (!l || !this.world) return null;
+        const p = handle ? this.lightHandle(l) : { x: l.x, y: l.y };
+        const g = this.world.toGlobal({ x: p.x * BASE, y: p.y * BASE });
+        return { x: g.x, y: g.y };
+    }
+
+    // The end of a cone's aiming line (squares): a short way along where it points
+    lightHandle(l) {
+        const a = ((l.rotation || 0) - 90) * Math.PI / 180;
+        const d = Math.min(3, Math.max(1.2, l.brightRadius || 0));
+        return { x: l.x + Math.cos(a) * d, y: l.y + Math.sin(a) * d };
+    }
+
+    // The marker or cone handle under a screen point: { light, handle }
+    lightAt(global) {
+        if (!this.world) return null;
+        const px = LIGHT_HIT_PX / (BASE * this.world.scale.x);
+        const at = this.toSquares(global);
+        let best = null, bestDistance = px;
+        for (const l of this.mapLights) {
+            if (l.angle < 360) {
+                const h = this.lightHandle(l);
+                const d = Math.hypot(at.x - h.x, at.y - h.y);
+                if (d <= bestDistance) { best = { light: l, handle: true }; bestDistance = d; }
+            }
+            const d = Math.hypot(at.x - l.x, at.y - l.y);
+            if (d <= bestDistance) { best = { light: l, handle: false }; bestDistance = d; }
+        }
+        return best;
+    }
+
+    ensureLightLayer() {
+        if (this.lightMarkers) return this.lightMarkers;
+        // Over the tokens and notes, under the editor's draft and the ruler
+        this.lightMarkers = new Container();
+        this.world.addChildAt(this.lightMarkers, this.world.getChildIndex(this.layers.editor));
+        return this.lightMarkers;
+    }
+
+    drawLightMarkers() {
+        if (!this.world) return;
+        const layer = this.ensureLightLayer();
+        layer.removeChildren().forEach(c => c.destroy());
+        if (!this.scene || !this.editLights) return;
+        const s = 1 / this.world.scale.x;
+        const r = 9 * s;
+        const g = new Graphics();
+        const selected = this.mapLights.find(l => l.id === this.selectedLightId);
+        if (selected) {
+            // Its reach: dim and bright radii, and a cone's wedge
+            const cx = selected.x * BASE, cy = selected.y * BASE;
+            const dim = Math.max(selected.dimRadius, selected.brightRadius) * BASE;
+            if (selected.angle < 360) {
+                const a = ((selected.rotation || 0) - 90) * Math.PI / 180, half = selected.angle / 2 * Math.PI / 180;
+                g.moveTo(cx, cy).arc(cx, cy, dim, a - half, a + half).closePath().fill({ color: WALL_COLORS.selected, alpha: 0.08 })
+                    .stroke({ width: 1.5 * s, color: WALL_COLORS.selected, alpha: 0.8 });
+            } else {
+                g.circle(cx, cy, dim).stroke({ width: 1.5 * s, color: WALL_COLORS.selected, alpha: 0.8 });
+            }
+            if (selected.brightRadius > 0) g.circle(cx, cy, selected.brightRadius * BASE).stroke({ width: 1 * s, color: WALL_COLORS.selected, alpha: 0.5 });
+        }
+        for (const l of this.mapLights) {
+            const cx = l.x * BASE, cy = l.y * BASE;
+            const color = parseColor(l.color, 0xffffff);
+            const alpha = l.inPlay === false ? 0.45 : 1;
+            if (l.angle < 360) {
+                const h = this.lightHandle(l);
+                g.moveTo(cx, cy).lineTo(h.x * BASE, h.y * BASE).stroke({ width: 2 * s, color: 0x000000, alpha: 0.6 * alpha });
+                g.circle(h.x * BASE, h.y * BASE, 5 * s).fill({ color: WALL_COLORS.selected, alpha }).stroke({ width: 1.5 * s, color: 0x000000, alpha });
+            }
+            g.circle(cx, cy, r + 2 * s).fill({ color: 0x000000, alpha: 0.55 * alpha });
+            if (l.on) g.circle(cx, cy, r).fill({ color, alpha });
+            g.circle(cx, cy, r).stroke({ width: 2 * s, color: l.id === this.selectedLightId ? WALL_COLORS.selected : (l.on ? 0xffffff : color), alpha });
+            // A bulb's base, so it reads as a light, not a token
+            g.rect(cx - r * 0.35, cy + r * 0.45, r * 0.7, r * 0.35).fill({ color: 0x000000, alpha: 0.6 * alpha });
+        }
+        layer.addChild(g);
+    }
+
+    // A press with the Light tool: true when it was the tool's
+    lightPointerDown(at, e, global) {
+        if (!this.editLights || this.tool !== 'light-edit') return false;
+        const hit = this.lightAt(global);
+        if (hit) {
+            this.gesture = { kind: 'light', light: hit.light, aim: hit.handle, start: global, moved: false, offset: { x: hit.light.x - at.x, y: hit.light.y - at.y } };
+            return true;
+        }
+        // The empty map: a click places a light, a drag pans
+        this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, placeLight: at };
+        return true;
+    }
+
+    // Dragging a light or its handle: true when it was
+    lightPointerMove(e) {
+        const g = this.gesture;
+        if (!g || g.kind !== 'light') return false;
+        const global = { x: e.global.x, y: e.global.y };
+        if (!g.moved && Math.hypot(global.x - g.start.x, global.y - g.start.y) < DRAG_THRESHOLD) return true;
+        g.moved = true;
+        const at = this.toSquares(global);
+        const l = g.light;
+        if (g.aim) {
+            let deg = Math.atan2(at.y - l.y, at.x - l.x) * 180 / Math.PI + 90;
+            if (!e.shiftKey) deg = Math.round(deg / 15) * 15;
+            l.rotation = ((deg % 360) + 360) % 360;
+        } else {
+            const p = this.snapPoint({ x: at.x + g.offset.x, y: at.y + g.offset.y }, e.shiftKey);
+            l.x = p.x;
+            l.y = p.y;
+        }
+        this.drawLightMarkers();
+        return true;
+    }
+
+    lightPointerUp() {
+        const g = this.gesture;
+        this.gesture = null;
+        if (!g) return;
+        if (g.kind === 'pan') {
+            if (!g.moved) this.dotnet?.invokeMethodAsync('LightPlaced', g.placeLight.x, g.placeLight.y).catch(() => { });
+            return;
+        }
+        const l = g.light;
+        if (!g.moved) {
+            this.selectedLightId = l.id;
+            this.drawLightMarkers();
+            this.dotnet?.invokeMethodAsync('LightClicked', l.id).catch(() => { });
+        } else if (g.aim) {
+            this.dotnet?.invokeMethodAsync('LightAimed', l.id, l.rotation).catch(() => { });
+        } else {
+            this.dotnet?.invokeMethodAsync('LightMoved', l.id, l.x, l.y).catch(() => { });
+        }
+    }
+
     // ----- Effects (stage 11) -----
     // Named, transient animations the server sends (MapEffectMessage, already filtered for this
     // viewer): drawn with Graphics on a layer over the tokens, each for its duration, then gone.
@@ -2276,12 +2511,17 @@ class ThreaMap {
     }
 
     // Lights as soft glows: a radial gradient out to the dim radius (brighter inside the bright
-    // radius), added onto the art; a cone light's cut to its wedge
+    // radius), added onto the art; a cone light's cut to its wedge. Fire flickers (stage 12, cosmetic:
+    // its glow's strength and size waver a little; still with reduced motion)
     drawLights() {
         const layer = this.layers.lights;
         layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        this.flickering = [];
         const lights = this.vision && this.vision.lights;
-        if (!lights || lights.length === 0 || !this.scene) return;
+        if (!lights || lights.length === 0 || !this.scene) {
+            this.stopFlicker();
+            return;
+        }
         for (const light of lights) {
             const color = String(light.color || '#ffffff').replace('#', '').substring(0, 6);
             const dim = Math.max(light.dimRadius, light.brightRadius);
@@ -2303,7 +2543,31 @@ class ThreaMap {
                 sprite.mask = wedge;
             }
             layer.addChild(glow);
+            if (light.flicker) this.flickering.push({ sprite, size: sprite.width, seed: Math.random() * 1000 });
         }
+        if (this.flickering.length && !reducedMotion()) this.startFlicker();
+        else this.stopFlicker();
+    }
+
+    startFlicker() {
+        if (this.flickerTick || !this.app) return;
+        this.flickerTick = () => {
+            if (this.destroyed) return;
+            const t = performance.now() / 1000;
+            for (const f of this.flickering || []) {
+                if (f.sprite.destroyed) continue;
+                // A few unrelated sines: an uneven, fire-like waver
+                const n = Math.sin(t * 7.3 + f.seed) * 0.5 + Math.sin(t * 13.1 + f.seed * 1.7) * 0.3 + Math.sin(t * 23.7 + f.seed * 2.3) * 0.2;
+                f.sprite.alpha = 0.86 + 0.14 * n;
+                f.sprite.width = f.sprite.height = f.size * (1 + 0.035 * n);
+            }
+        };
+        this.app.ticker.add(this.flickerTick);
+    }
+
+    stopFlicker() {
+        if (this.flickerTick && this.app?.ticker) this.app.ticker.remove(this.flickerTick);
+        this.flickerTick = null;
     }
 
     // One gradient texture per color and bright/dim ratio, kept for the map's life

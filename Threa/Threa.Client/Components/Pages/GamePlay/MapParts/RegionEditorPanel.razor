@@ -178,7 +178,27 @@
                                     <select class="form-select form-select-sm" @bind="t.DoorState">
                                         <option value="@MapDoorState.Open">Open</option>
                                         <option value="@MapDoorState.Closed">Close</option>
-                                        <option value="@MapDoorState.Locked">Lock</option>
+                                        <option value="@MapDoorState.Locked">Lock (shutters: bar)</option>
+                                    </select>
+                                }
+                            </div>
+                        </div>
+                        @* Stage 12: turn a light on or off (the table's log doesn't name it) *@
+                        <div>
+                            <label class="form-label mb-0">Light</label>
+                            <div class="input-group input-group-sm">
+                                <select class="form-select form-select-sm" value="@(t.LightId?.ToString() ?? "")" @onchange="e => t.LightId = ParseGuid(e)" data-testid="trigger-light">
+                                    <option value="">None</option>
+                                    @foreach (var (id, label) in Lights)
+                                    {
+                                        <option value="@id">@label</option>
+                                    }
+                                </select>
+                                @if (t.LightId != null)
+                                {
+                                    <select class="form-select form-select-sm" value="@(t.LightOn ? "on" : "off")" @onchange="e => SetLightOn(t, e)" data-testid="trigger-light-on">
+                                        <option value="on">Turn on</option>
+                                        <option value="off">Turn off</option>
                                     </select>
                                 }
                             </div>
@@ -281,6 +301,11 @@
 
     /// <summary>The map's doors (a trigger can open, close or lock one).</summary>
     [Parameter] public IReadOnlyList<(Guid Id, string Label)> Doors { get; set; } = [];
+
+    /// <summary>The map's lights (a trigger can turn one on or off; stage 12).</summary>
+    [Parameter] public IReadOnlyList<(Guid Id, string Label)> Lights { get; set; } = [];
+
+    private static void SetLightOn(MapRegionTriggerDto trigger, ChangeEventArgs e) => trigger.LightOn = e.Value?.ToString() != "off";
 
     /// <summary>The selected region: a copy the panel changes until Apply.</summary>
     [Parameter] public MapRegionDto? Selected { get; set; }

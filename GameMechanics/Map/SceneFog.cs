@@ -67,7 +67,11 @@ public sealed record SceneLastSeen(Guid TokenId, string Name, string Kind, bool 
 
 /// <summary>A light drawn as a glow (squares; rotation as the geometry has it, 0 = right, clockwise).</summary>
 public sealed record SceneLightGlow(double X, double Y, double BrightRadius, double DimRadius, string Color,
-    double AngleDegrees, double RotationDegrees);
+    double AngleDegrees, double RotationDegrees)
+{
+    /// <summary>Fire: drawn flickering (stage 12, cosmetic).</summary>
+    public bool Flicker { get; init; }
+}
 
 /// <summary>A player character on the scene, for the GM's view-as and fog brush choices.</summary>
 public sealed record SceneCharacterChoice(int CharacterId, string Name);
@@ -135,7 +139,7 @@ public static class SceneFogs
         var lights = all ? vision.Light.Lights : RelevantLights(vision, Eyes(vision, characterIds).ToList(), false);
         return lights.Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
             l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
-            l.Light.AngleDegrees, l.Light.RotationDegrees)).ToList();
+            l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
     }
 
     /// <summary>"just now", "2 rounds ago", "5 minutes ago"... for <paramref name="seconds"/> of game time.</summary>

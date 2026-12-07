@@ -502,12 +502,13 @@ public sealed class SceneVisibility
     private static string GeometryKey(SceneDto scene) =>
         string.Create(CultureInfo.InvariantCulture, $"{scene.Id}|{scene.Version}|{scene.UpdatedAt.Ticks}");
 
-    // The lights tokens carry (stage 6: a torch on the floor), where they are: moving one relights the scene
+    // The lights tokens carry (stage 6: a torch on the floor), where they are and where they point
+    // (stage 12: a cone aimed by the token's rotation): moving or turning one relights the scene
     private static string LitTokensKey(MapDocumentDto doc, IReadOnlyList<SceneTokenDto> tokens)
     {
         var key = new StringBuilder();
         foreach (var t in tokens.Where(t => MapLightField.TokenLight(doc, t) != null).OrderBy(t => t.Id))
-            key.Append(CultureInfo.InvariantCulture, $"|L{t.Id:N},{t.X:R},{t.Y:R},{t.Light!.BrightRadius:R},{t.Light.DimRadius:R},{t.Light.Color}");
+            key.Append(CultureInfo.InvariantCulture, $"|L{t.Id:N},{t.X:R},{t.Y:R},{t.Light!.BrightRadius:R},{t.Light.DimRadius:R},{t.Light.Color},{t.Light.Angle:R},{t.Rotation:R},{t.Light.Flicker}");
         return key.ToString();
     }
 

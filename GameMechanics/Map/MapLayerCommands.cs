@@ -217,13 +217,14 @@ public static class MapLayerChanges
                 // What is on it goes with it
                 var goneWalls = doc.Walls.Where(w => w.LayerId == layer.Id).Select(w => w.Id).ToHashSet();
                 var goneRegions = doc.Regions.Where(r => r.LayerId == layer.Id).Select(r => r.Id).ToHashSet();
+                var goneLights = doc.Lights.Where(l => l.LayerId == layer.Id).Select(l => l.Id).ToHashSet();
                 var removed = doc.Images.RemoveAll(i => i.LayerId == layer.Id)
                     + doc.Walls.RemoveAll(w => w.LayerId == layer.Id)
                     + doc.Lights.RemoveAll(l => l.LayerId == layer.Id)
                     + doc.Regions.RemoveAll(r => r.LayerId == layer.Id)
                     + doc.Notes.RemoveAll(n => n.LayerId == layer.Id);
                 doc.Layers.Remove(layer);
-                // And the other regions' triggers stop pointing at it, its doors and its regions
+                // And the other regions' triggers stop pointing at it, its doors, lights and regions
                 foreach (var trigger in doc.Regions.SelectMany(r => r.Triggers))
                 {
                     if (trigger.RevealLayerId == layer.Id)
@@ -232,6 +233,8 @@ public static class MapLayerChanges
                         trigger.HideLayerId = null;
                     if (trigger.DoorId is { } door && goneWalls.Contains(door))
                         trigger.DoorId = null;
+                    if (trigger.LightId is { } light && goneLights.Contains(light))
+                        trigger.LightId = null;
                     if (trigger.MoveToRegionId is { } to && goneRegions.Contains(to))
                         trigger.MoveToRegionId = null;
                 }
