@@ -439,27 +439,30 @@ public sealed class SceneTriggers
 
         // Layers (stage 6): revealed or hidden as the GM's LayerRevealer does it (SceneLayerReveal), so
         // its art, objects, walls, lights and regions come into or go out of play together
-        if (trigger.RevealLayerId != null || trigger.HideLayerId != null)
+        // Each on its own, so a layer that can't be changed doesn't stop the other; one that isn't an
+        // overlay or object layer (MapLayers.CanReveal), or is gone, is a failure the GM is told of
+        foreach (var (id, visible) in new[] { (trigger.RevealLayerId, true), (trigger.HideLayerId, false) })
+        {
+            if (id is not { } layerId)
+                continue;
             await Part(async () =>
             {
-                var names = await _unitOfWork.RunAsync(async () =>
+                var name = await _unitOfWork.RunAsync(async () =>
                 {
                     var stored = await _sceneDal.GetSceneAsync(sceneId);
-                    var changed = new List<string>();
-                    foreach (var (id, visible) in new[] { (trigger.RevealLayerId, true), (trigger.HideLayerId, false) })
-                    {
-                        // Only an overlay or object layer is revealed and hidden (MapLayers.CanReveal)
-                        if (id is { } layerId && MapLayers.Find(stored.Document, layerId) is { } layer && MapLayers.CanReveal(layer.Kind)
-                            && await SceneLayerReveal.SetVisibleAsync(_sceneDal, sceneId, layerId, visible))
-                            changed.Add($"{(visible ? "revealed" : "hid")} the layer {layer.Name}");
-                    }
-                    return changed;
+                    var layer = MapLayers.Find(stored.Document, layerId)
+                        ?? throw new InvalidOperationException(LayerMessages.LayerGone);
+                    if (!MapLayers.CanReveal(layer.Kind))
+                        throw new InvalidOperationException(LayerMessages.NotForTriggers);
+                    return await SceneLayerReveal.SetVisibleAsync(_sceneDal, sceneId, layerId, visible) ? layer.Name : null;
                 });
-                if (names.Count > 0)
-                    SceneCommand.Publish(_updates, SceneLayerReveal.Message(tableId, sceneId));
+                if (name == null)
+                    return null;
+                SceneCommand.Publish(_updates, SceneLayerReveal.Message(tableId, sceneId));
                 // A layer's name can give the map away: the GM's only
-                return names.Count == 0 ? null : new TriggerOutcome(string.Join("; ", names), null);
-            }, "the layer wasn't changed");
+                return new TriggerOutcome($"{(visible ? "revealed" : "hid")} the layer {name}", null);
+            }, visible ? "the layer wasn't revealed" : "the layer wasn't hidden");
+        }
 
         // The door, in place as DoorSetter sets it: checked and set in one unit of work
         if (trigger.DoorId is { } doorId)

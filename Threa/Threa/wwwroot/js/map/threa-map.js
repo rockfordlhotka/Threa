@@ -178,6 +178,7 @@ class ThreaMap {
         this.editLayers = false;       // the GM's layer tool
         this.selectedOverlayId = null;
         this.selectedNoteId = null;
+        this.placeMode = 'pick';      // the layer tool: 'pick', or a mode in which a click places something
     }
 
     async init() {
@@ -692,14 +693,16 @@ class ThreaMap {
             return;
         }
         if (this.editLayers && this.tool === 'layer-edit') {
-            // Stage 6: a note's pin or a picture is dragged (or picked, without a drag); a click on
-            // the empty map places what the page has ready there (PlaceAt)
-            const note = this.noteAt(global);
+            // Stage 6: picking (the page's 'pick' mode), a note's pin or a picture is dragged (or picked,
+            // without a drag); otherwise, or on the empty map, a click places what the page has ready
+            // there (PlaceAt): a note or picture goes on top of a roof as anywhere else
+            const picking = !this.placeMode || this.placeMode === 'pick';
+            const note = picking ? this.noteAt(global) : null;
             if (note) {
                 this.gesture = { kind: 'note', note, start: global, moved: false, to: { x: note.x, y: note.y } };
                 return;
             }
-            const overlay = this.overlayAt(at);
+            const overlay = picking ? this.overlayAt(at) : null;
             if (overlay) {
                 this.gesture = {
                     kind: 'overlay', overlay, start: global, moved: false,
@@ -1128,12 +1131,14 @@ class ThreaMap {
         this.drawNotes();
     }
 
-    /** { editLayers, selectedOverlayId, selectedNoteId }: the GM's layer tool and what it has picked. */
+    /** { editLayers, selectedOverlayId, selectedNoteId, placeMode }: the GM's layer tool, what it has picked and what a click does. */
     setLayerOptions(options) {
         if (!options || this.destroyed || !this.app) return;
         if ('editLayers' in options) this.editLayers = !!options.editLayers;
         if ('selectedOverlayId' in options) this.selectedOverlayId = options.selectedOverlayId || null;
         if ('selectedNoteId' in options) this.selectedNoteId = options.selectedNoteId || null;
+        // What a click does in the layer tool: 'pick' (drag and pick art and notes) or a place mode
+        if ('placeMode' in options) this.placeMode = options.placeMode || 'pick';
         this.drawOverlays();
         this.drawNotes();
     }

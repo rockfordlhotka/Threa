@@ -73,7 +73,7 @@
     {
         @* Stage 6: the map's layers, pictures and the GM's notes *@
         <MapLayerPanel @ref="layerPanel" Layers="view.Layers" Overlays="view.Overlays" Notes="view.Notes" Busy="busy"
-                       Apply="ApplyLayerChangeAsync" @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode"
+                       Apply="ApplyLayerChangeAsync" @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode" @bind-PlaceMode:after="PushLayerOptionsAsync"
                        @bind-SelectedOverlayId="selectedOverlayId" @bind-SelectedOverlayId:after="PushLayerOptionsAsync"
                        @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync" />
     }
@@ -394,7 +394,8 @@
             {
                 editLayers = editing,
                 selectedOverlayId = editing ? selectedOverlayId : null,
-                selectedNoteId = editing ? selectedNoteId : null
+                selectedNoteId = editing ? selectedNoteId : null,
+                placeMode
             });
         }
         catch (JSDisconnectedException)

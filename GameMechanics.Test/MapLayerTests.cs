@@ -557,6 +557,95 @@ public class MapLayerTests : TestBase
         Assert.AreEqual(LayerMessages.SceneGone, ex.Message);
     }
 
+    // A rectangle region at (5, 0)-(7, 10) on the scene with one trigger, written straight into the
+    // document (as an older or imported one could be, past the editor's checks)
+    private async Task<(Guid Region, Guid Trigger)> StoreRegionAsync(World w, MapRegionTriggerDto trigger)
+    {
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        var region = new MapRegionDto
+        {
+            Id = Guid.NewGuid(), LayerId = Guid.Empty, Name = "Band", Shape = MapRegionShape.Rectangle,
+            Points = [new MapPointDto { X = 5, Y = 0 }, new MapPointDto { X = 7, Y = 10 }],
+            Triggers = [trigger]
+        };
+        scene.Document.Regions.Add(region);
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        return (region.Id, trigger.Id);
+    }
+
+    [TestMethod]
+    public async Task TriggerFirer_HidesALayerThatCantBeHidden_TellsTheGm()
+    {
+        var w = await SetupAsync();
+        var background = (await DocAsync(w)).Layers.Single(l => l.Kind == MapLayerKind.Background).Id;
+        var roof = await AddLayerAsync(w, MapLayerKind.Overlay, "Roof");
+        var (region, trigger) = await StoreRegionAsync(w, new MapRegionTriggerDto
+        {
+            Id = Guid.NewGuid(), When = MapTriggerWhen.Manual, Armed = true, HideLayerId = background, RevealLayerId = roof
+        });
+
+        var fired = await Portal<TriggerFirer>().ExecuteAsync(w.TableId, region, trigger);
+
+        StringAssert.Contains(fired.Done, LayerMessages.NotForTriggers);
+        StringAssert.Contains(fired.Done, "revealed the layer Roof", "the other layer is still done");
+        Assert.IsTrue((await DocAsync(w)).Layers.Single(l => l.Id == background).VisibleToPlayers, "the background stays");
+    }
+
+    [TestMethod]
+    public async Task SceneRegionEditor_TriggerOnALayerThatCantBeRevealed_DropsIt()
+    {
+        var w = await SetupAsync();
+        var doc = await DocAsync(w);
+        var background = doc.Layers.Single(l => l.Kind == MapLayerKind.Background).Id;
+        var roof = await AddLayerAsync(w, MapLayerKind.Overlay, "Roof");
+        var id = (await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionShape.Circle, new[] { 5.0, 5 }, 2.0)).RegionId;
+        var region = (await DocAsync(w)).Regions.Single(r => r.Id == id);
+        region.Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.Manual, HideLayerId = background, RevealLayerId = roof }];
+
+        await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionJson.Serialize(region));
+
+        var stored = (await DocAsync(w)).Regions.Single(r => r.Id == id).Triggers.Single();
+        Assert.IsNull(stored.HideLayerId, "the background isn't revealed or hidden");
+        Assert.AreEqual(roof, stored.RevealLayerId);
+    }
+
+    [TestMethod]
+    public async Task SceneLayerEditor_DeleteLayer_ClearsTriggersPointingAtItAndPublishesRegions()
+    {
+        var w = await SetupAsync();
+        var vault = await AddLayerAsync(w, MapLayerKind.Overlay, "Vault");
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 9.0, 4, 9, 5 }, WallKind.Door, vault);
+        var door = (await DocAsync(w)).Walls.Single().Id;
+        await StoreRegionAsync(w, new MapRegionTriggerDto
+        {
+            Id = Guid.NewGuid(), When = MapTriggerWhen.Manual, RevealLayerId = vault, HideLayerId = vault, DoorId = door
+        });
+        var received = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, received.Add))
+            await SceneChangeAsync(w, MapLayerChange.DeleteLayer(vault));
+
+        var trigger = (await DocAsync(w)).Regions.Single().Triggers.Single();
+        Assert.IsNull(trigger.RevealLayerId);
+        Assert.IsNull(trigger.HideLayerId);
+        Assert.IsNull(trigger.DoorId, "its door went with the layer");
+        Assert.IsTrue(received.Any(m => m.Kind == MapUpdateKind.RegionsChanged), "the GM's region editor fetches again");
+    }
+
+    [TestMethod]
+    public void NpcMaySee_ObjectOnAHiddenOrGmLayer_No()
+    {
+        var doc = new MapDocumentDto();
+        var hidden = new MapLayerDto { Id = Guid.NewGuid(), Kind = MapLayerKind.Objects, VisibleToPlayers = false };
+        var gm = new MapLayerDto { Id = Guid.NewGuid(), Kind = MapLayerKind.Gm, VisibleToPlayers = false };
+        var shown = new MapLayerDto { Id = Guid.NewGuid(), Kind = MapLayerKind.Objects, VisibleToPlayers = true };
+        doc.Layers.AddRange([hidden, gm, shown]);
+        SceneTokenDto Object(Guid layer) => new() { Id = Guid.NewGuid(), Kind = SceneTokenKind.Object, Name = "Crate", LayerId = layer };
+
+        Assert.IsFalse(SceneVisibility.NpcMaySee(Object(hidden.Id), doc), "out of play for everybody");
+        Assert.IsFalse(SceneVisibility.NpcMaySee(Object(gm.Id), doc));
+        Assert.IsTrue(SceneVisibility.NpcMaySee(Object(shown.Id), doc));
+    }
+
     [TestMethod]
     public void PlanMove_RegionOnAHiddenLayer_DoesntTriggerUntilRevealed()
     {

@@ -223,7 +223,10 @@ can also be hidden on their own.
   call `SceneLayerReveal.SetVisibleAsync(sceneDal, sceneId, layerId, visible)` inside their unit of work
   (no authorization there: the trigger's caller has been authorized) and publish
   `SceneLayerReveal.Message(tableId, sceneId)`. A reveal saves the scene's document, so its version
-  moves and vision is computed again.
+  moves and vision is computed again. A trigger can only name an overlay or object layer (the region
+  editor drops any other; one stored before that fails and the GM is told "That layer can't be
+  revealed or hidden"), and deleting a layer clears the triggers that named it, its doors or its
+  regions (`MapUpdateKind.RegionsChanged` too).
 - **Pictures** on Overlay, Objects and GM layers (`AddImage`, `UpdateImage`, `RemoveImage`; up to 200
   placements): an image the GM may put on a map (`CanUseMapImageAsync`), at its own size (pixels over the
   map's pixels per square) unless sized; position, size, rotation and layer change; the background stays

@@ -311,35 +311,10 @@ public class SceneDal : ISceneDal
 
     public async Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token)
     {
-        using var connection = _db.Open();
         try
         {
-            if (token.Id == Guid.Empty)
-                token.Id = Guid.NewGuid();
-            using var command = connection.CreateCommand(@"
-                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint,
-                    LayerId, ItemTemplateId, Light)
-                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint,
-                    @LayerId, @ItemTemplateId, @Light)");
-            AddObjectParameters(command, token);
-            command.Parameters.AddWithValue("@Id", token.Id.ToString());
-            command.Parameters.AddWithValue("@SceneId", token.SceneId);
-            command.Parameters.AddWithValue("@Kind", (int)token.Kind);
-            command.Parameters.AddWithValue("@CharacterId", (object?)token.CharacterId ?? DBNull.Value);
-            command.Parameters.AddWithValue("@Name", token.Name ?? string.Empty);
-            command.Parameters.AddWithValue("@ImageId", (object?)token.ImageId ?? DBNull.Value);
-            command.Parameters.AddWithValue("@X", token.X);
-            command.Parameters.AddWithValue("@Y", token.Y);
-            command.Parameters.AddWithValue("@Elevation", token.Elevation);
-            command.Parameters.AddWithValue("@Rotation", token.Rotation);
-            command.Parameters.AddWithValue("@SizeMeters", token.SizeMeters);
-            command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
-            command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
-            command.Parameters.AddWithValue("@RoundSprint", (int)token.RoundSprint);
-            await command.ExecuteNonQueryAsync();
-            if (token.ImageId != null)
-                await IndexTokenImagesAsync(connection, token.SceneId);
-            return token;
+            // The token and its image's entry in the index, together
+            return await _db.RunAsync(() => InsertTokenAsync(token));
         }
         // Only the one-token-per-character-per-scene index (IX_SceneTokens_SceneCharacter); any
         // other constraint failure is an OperationFailedException like every other error
@@ -352,6 +327,37 @@ public class SceneDal : ISceneDal
         {
             throw new OperationFailedException("Error adding the token", ex);
         }
+    }
+
+    private async Task<SceneTokenDto> InsertTokenAsync(SceneTokenDto token)
+    {
+        using var connection = _db.Open();
+        if (token.Id == Guid.Empty)
+            token.Id = Guid.NewGuid();
+        using var command = connection.CreateCommand(@"
+            INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint,
+                LayerId, ItemTemplateId, Light)
+            VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint,
+                @LayerId, @ItemTemplateId, @Light)");
+        AddObjectParameters(command, token);
+        command.Parameters.AddWithValue("@Id", token.Id.ToString());
+        command.Parameters.AddWithValue("@SceneId", token.SceneId);
+        command.Parameters.AddWithValue("@Kind", (int)token.Kind);
+        command.Parameters.AddWithValue("@CharacterId", (object?)token.CharacterId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Name", token.Name ?? string.Empty);
+        command.Parameters.AddWithValue("@ImageId", (object?)token.ImageId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@X", token.X);
+        command.Parameters.AddWithValue("@Y", token.Y);
+        command.Parameters.AddWithValue("@Elevation", token.Elevation);
+        command.Parameters.AddWithValue("@Rotation", token.Rotation);
+        command.Parameters.AddWithValue("@SizeMeters", token.SizeMeters);
+        command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
+        command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
+        command.Parameters.AddWithValue("@RoundSprint", (int)token.RoundSprint);
+        await command.ExecuteNonQueryAsync();
+        if (token.ImageId != null)
+            await IndexTokenImagesAsync(connection, token.SceneId);
+        return token;
     }
 
     public async Task UpdateTokenAsync(SceneTokenDto token)

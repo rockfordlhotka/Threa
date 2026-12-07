@@ -24,6 +24,7 @@ public static class LayerMessages
 {
     public const string LayerGone = "That layer is no longer there.";
     public const string SceneGone = "That map is no longer at the table.";
+    public const string NotForTriggers = "That layer can't be revealed or hidden: only overlay and object layers are.";
     public const string ImageGone = "That picture is no longer on the map.";
     public const string NoteGone = "That note is no longer there.";
     public const string NotAddable = "Only overlay, object and GM layers can be added: the others are part of every map.";
@@ -214,12 +215,26 @@ public static class MapLayerChanges
                 if (!MapLayers.CanAdd(layer.Kind))
                     throw new InvalidOperationException(LayerMessages.NotDeletable);
                 // What is on it goes with it
+                var goneWalls = doc.Walls.Where(w => w.LayerId == layer.Id).Select(w => w.Id).ToHashSet();
+                var goneRegions = doc.Regions.Where(r => r.LayerId == layer.Id).Select(r => r.Id).ToHashSet();
                 var removed = doc.Images.RemoveAll(i => i.LayerId == layer.Id)
                     + doc.Walls.RemoveAll(w => w.LayerId == layer.Id)
                     + doc.Lights.RemoveAll(l => l.LayerId == layer.Id)
                     + doc.Regions.RemoveAll(r => r.LayerId == layer.Id)
                     + doc.Notes.RemoveAll(n => n.LayerId == layer.Id);
                 doc.Layers.Remove(layer);
+                // And the other regions' triggers stop pointing at it, its doors and its regions
+                foreach (var trigger in doc.Regions.SelectMany(r => r.Triggers))
+                {
+                    if (trigger.RevealLayerId == layer.Id)
+                        trigger.RevealLayerId = null;
+                    if (trigger.HideLayerId == layer.Id)
+                        trigger.HideLayerId = null;
+                    if (trigger.DoorId is { } door && goneWalls.Contains(door))
+                        trigger.DoorId = null;
+                    if (trigger.MoveToRegionId is { } to && goneRegions.Contains(to))
+                        trigger.MoveToRegionId = null;
+                }
                 return (1 + removed, layer.Id);
             }
             case MapLayerChangeKind.MoveLayer:
@@ -500,9 +515,11 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
     {
         ArgumentNullException.ThrowIfNull(change);
         var forPlayers = false;
+        var regionsChanged = false;
         (Changed, Id) = await unitOfWork.RunAsync(async () =>
         {
             forPlayers = false;
+            regionsChanged = false;
             SceneDto scene;
             try
             {
@@ -516,11 +533,14 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
             await MapLayerChanges.PrepareImageAsync(scene.Document, change, imageDal, applicationContext);
             var before = MapLayerChanges.PlayersPart(scene.Document);
+            var regionsBefore = MapRegionJson.SerializeList(scene.Document.Regions);
             var result = MapLayerChanges.Apply(scene.Document, change);
             if (result.Changed == 0)
                 return result;
             await sceneDal.SaveSceneDocumentAsync(scene);
             forPlayers = before != MapLayerChanges.PlayersPart(scene.Document);
+            // A deleted layer's regions, and triggers that pointed at it (stage 9's editor reads them)
+            regionsChanged = regionsBefore != MapRegionJson.SerializeList(scene.Document.Regions);
             // The object tokens on a deleted layer go with it
             if (change.Kind == MapLayerChangeKind.DeleteLayer)
             {
@@ -537,6 +557,8 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
         // a hidden layer's art or a rename doesn't); otherwise the GM's own view reloads itself
         if (Published)
             SceneCommand.Publish(updates, SceneLayerReveal.Message(tableId, sceneId));
+        if (Changed > 0 && regionsChanged)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = sceneId });
     }
 
     public static readonly PropertyInfo<bool> PublishedProperty = RegisterProperty<bool>(nameof(Published));

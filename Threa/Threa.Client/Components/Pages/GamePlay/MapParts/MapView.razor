@@ -260,7 +260,7 @@
         @* Stage 6: the layer list, pictures, the GM's notes and object tokens *@
         <MapLayerPanel @ref="layerPanel" Layers="view.Layers" Overlays="view.Overlays" Notes="view.Notes" ForScene="true" Busy="wallBusy"
                        Apply="ApplyLayerChangeAsync" Reveal="RevealLayerAsync"
-                       @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode"
+                       @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode" @bind-PlaceMode:after="PushLayerOptionsAsync"
                        @bind-SelectedOverlayId="selectedOverlayId" @bind-SelectedOverlayId:after="PushLayerOptionsAsync"
                        @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync">
             <ObjectsContent>
@@ -747,6 +747,13 @@
                     case MapUpdateKind.TriggerMessage:
                         await OnRegionUpdateAsync(message);
                         break;
+                    case MapUpdateKind.LayersChanged:
+                        // Stage 6: the view, and the GM's regions (a trigger editor's layers) fetched again
+                        notice = null;
+                        await ReloadAsync();
+                        if (CanEditRegions)
+                            await PushRegionsAsync(fetch: true);
+                        break;
                     default:
                         // A stopped move is old news once the scene or its walls change
                         notice = null;
@@ -1102,7 +1109,8 @@
             {
                 editLayers = editing,
                 selectedOverlayId = editing ? selectedOverlayId : null,
-                selectedNoteId = editing ? selectedNoteId : null
+                selectedNoteId = editing ? selectedNoteId : null,
+                placeMode
             });
         }
         catch (JSDisconnectedException)
@@ -1135,6 +1143,9 @@
         try
         {
             await command();
+            // The layers the region editor offers changed with it
+            if (CanEditRegions)
+                await PushRegionsAsync(fetch: true);
             return null;
         }
         catch (Exception ex)

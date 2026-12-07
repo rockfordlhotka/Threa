@@ -186,8 +186,9 @@ public static class MapRegionChanges
         StopToken = t.StopToken,
         Message = Text(t.Message, MaxTextLength),
         MessageTo = Enum.IsDefined(t.MessageTo) ? t.MessageTo : MapTriggerMessageTo.Table,
-        RevealLayerId = t.RevealLayerId is { } reveal && doc.Layers.Any(l => l.Id == reveal) ? reveal : null,
-        HideLayerId = t.HideLayerId is { } hide && doc.Layers.Any(l => l.Id == hide) ? hide : null,
+        // Only an overlay or object layer is revealed and hidden (stage 6, MapLayers.CanReveal)
+        RevealLayerId = t.RevealLayerId is { } reveal && doc.Layers.Any(l => l.Id == reveal && MapLayers.CanReveal(l.Kind)) ? reveal : null,
+        HideLayerId = t.HideLayerId is { } hide && doc.Layers.Any(l => l.Id == hide && MapLayers.CanReveal(l.Kind)) ? hide : null,
         EffectTemplateId = t.EffectTemplateId is > 0 ? t.EffectTemplateId : null,
         EffectName = t.EffectTemplateId is > 0 ? Text(t.EffectName, MaxNameLength) : null,
         DoorId = t.DoorId is { } door && doc.Walls.Any(w => w.Id == door && w.Door != MapDoorKind.None) ? door : null,
