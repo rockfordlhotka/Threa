@@ -258,8 +258,8 @@
         }
         else
         {
-            // Show as rounds (3 seconds per round)
-            healingTimeValue = (int)(seconds / 3);
+            // Show as rounds
+            healingTimeValue = (int)(seconds / GameMechanics.GameRules.SecondsPerRound);
             healingTimeUnit = "rounds";
         }
     }
@@ -271,11 +271,12 @@
 
         return healingTimeUnit switch
         {
-            "rounds" => healingTimeValue * 3,
-            "minutes" => healingTimeValue * 60,
-            "hours" => healingTimeValue * 3600,
-            "days" => healingTimeValue * 86400,
-            "weeks" => healingTimeValue * 7 * 86400,
+            // In long: a long time in weeks or days overflows an int (and would heal at once)
+            "rounds" => healingTimeValue * (long)GameMechanics.GameRules.SecondsPerRound,
+            "minutes" => healingTimeValue * 60L,
+            "hours" => healingTimeValue * 3600L,
+            "days" => healingTimeValue * 86400L,
+            "weeks" => healingTimeValue * 7L * 86400,
             _ => null
         };
     }
