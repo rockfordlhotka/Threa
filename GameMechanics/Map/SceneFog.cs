@@ -28,6 +28,23 @@ public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows,
     // The explored and lit bits, decoded on first use (not serialized: private fields)
     private byte[]? _bits;
     private byte[]? _litBits;
+    private byte[]? _wholeBits;
+
+    /// <summary>
+    /// Of <see cref="LitNow"/>, the cells not lit by a light (stage 15): lit by the ambient light (a lit
+    /// scene with magical darkness on it) or seen by an eye's darkvision, base64 in the mask's shape. The
+    /// canvas cuts the rest to the glows' circles for a soft edge; these it draws whole. Null: none.
+    /// </summary>
+    public string? LitWhole { get; init; }
+
+    /// <summary>Whether the cell holding (x, y) squares is in <see cref="LitWhole"/>.</summary>
+    public bool IsLitWhole(double x, double y)
+    {
+        if (LitWhole == null)
+            return false;
+        _wholeBits ??= Convert.FromBase64String(LitWhole);
+        return Bit(_wholeBits, x, y);
+    }
 
     /// <summary>Whether the cell holding (x, y) squares is lit and in an eye's sight now (all lit: in sight is enough).</summary>
     public bool IsLitNow(double x, double y)
@@ -94,13 +111,26 @@ public static class SceneFogs
         var allLit = vision.Light.AllLit || MapVision.Darkness == DarknessRule.IgnoreLight;
         // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight);
         // stage 15: and what each eye's darkvision sees, never magical darkness (unless a sense pierces it)
-        string? litNow = null;
+        string? litNow = null, litWhole = null;
         if (!allLit)
         {
             var cells = vision.Shape.Empty();
             foreach (var eye in eyes)
                 cells.UnionWith(eye.SeesLit);
             litNow = cells.ToBase64();
+            // What isn't lit by a light is drawn whole, not cut to the glows' circles: everything when the
+            // ambient light lights the scene (it isn't all lit only because of magical darkness), else
+            // what darkvision sees
+            if (vision.Light.Ambient >= LightLevel.Dim)
+                litWhole = litNow;
+            else
+            {
+                var whole = vision.Shape.Empty();
+                foreach (var eye in eyes.Where(e => e.SeesBySense != null))
+                    whole.UnionWith(eye.SeesBySense!);
+                if (whole.Any)
+                    litWhole = whole.ToBase64();
+            }
         }
 
         var lastSeen = new List<SceneLastSeen>();
@@ -121,7 +151,10 @@ public static class SceneFogs
         return new SceneFog(tint, explored.CellSize, explored.Columns, explored.Rows, explored.ToBase64(),
             eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.DrawnSight, mps),
                 MapVision.SeesWithoutLightMeters / mps)).ToList(),
-            allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList());
+            allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            LitWhole = litWhole
+        };
     }
 
     /// <summary>
@@ -158,9 +191,10 @@ public static class SceneFogs
         characterIds.Distinct().Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]);
 
     // The lights whose area meets what one of the eyes has in sight (the GM: all of them), so a
-    // player isn't sent lights in rooms they can't see
+    // player isn't sent lights in rooms they can't see (stage 15: the polygon it's drawn with, which for
+    // senses that pierce magical darkness goes through it)
     private static IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> RelevantLights(SceneVision vision, IReadOnlyList<SceneEye> eyes, bool all) =>
-        vision.Light.Lights.Where(l => all || eyes.Any(e => Overlap(l.Area, e.Sight)));
+        vision.Light.Lights.Where(l => all || eyes.Any(e => Overlap(l.Area, e.DrawnSight)));
 
     /// <summary>Whether two polygons overlap: one holds a corner of the other, or their edges cross.</summary>
     public static bool Overlap(IReadOnlyList<MapPoint> a, IReadOnlyList<MapPoint> b)

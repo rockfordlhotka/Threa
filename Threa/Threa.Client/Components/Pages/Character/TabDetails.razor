@@ -1,4 +1,4 @@
-﻿@using GameMechanics
+@using GameMechanics
 @using GameMechanics.Reference
 @inject IDataPortal<SpeciesList> speciesListPortal
 
@@ -70,7 +70,9 @@
         <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Weight)" />
         <TextInputRow Property="vm.GetPropertyInfo<long?>(() => vm.Model.Birthdate)" />
         <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.DamageClass)" />
-        @* Stage 15 (battle map): thermal sight sees every character in the dark unless it's cold *@
+        @* Stage 15 (battle map): thermal sight sees every character in the dark unless it's cold (the GM's to set) *@
+        @if (vm.Model.CanEditIsCold())
+        {
         <tr>
             <td>Cold</td>
             <td>
@@ -80,6 +82,7 @@
                 </div>
             </td>
         </tr>
+        }
         <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.ImageUrl)" />
         <LabelRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPTotal)" />
         <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPBanked)" />

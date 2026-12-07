@@ -893,7 +893,9 @@ those outside see in: no rule needed, the geometry does it.
   `EffectVisionFields` (Shared): "Changes sight", presets (Darkness 4.5 m, Invisibility, Low-light vision,
   Darkvision 18 m, Thermal sight, See invisible) or custom, "Its senses see into magical darkness".
 - **The cold flag**: `Character.IsCold` / `CharacterEdit.IsCold` (default false: every character is warm),
-  on the character's Details tab and the NPC template editor; copied to spawned NPCs and new templates.
+  on the character's Details tab (for staff only: `CharacterEdit.CanWriteProperty` refuses it to players,
+  `CanEditIsCold`) and the NPC template editor; copied to spawned NPCs, new templates and cloned templates.
+  Ticking "Changes sight" in the forms starts with nothing set (Custom), not a preset.
 - **Templates** (migration 16, `AddSightTemplates`, each unless a template of that name exists, system):
   Darkness (Spell Effect, 10 minutes, 4.5 m), Invisibility and See invisible (Spell Effects, 10 minutes),
   Low-light vision, Darkvision (18 m) and Thermal sight (Buffs, permanent: a species', an implant's).
@@ -938,7 +940,12 @@ those outside see in: no rule needed, the geometry does it.
   computed only for a viewer with piercing senses on a scene with darkness; darkvision adds a distance test
   per cell of the polygon fill.
 - **What players get**: `SceneFogs` sends `LitNow` as the union of the eyes' `SeesLit` (so darkvision's area
-  is drawn as seen; thermal sight shows creatures, not cells) and each eye's `DrawnSight`; the tokens are the
+  is drawn as seen; thermal sight shows creatures, not cells) and each eye's `DrawnSight`; `SceneFog.LitWhole`
+  holds the part of `LitNow` not lit by a light (all of it when the ambient light lights the scene, else what
+  darkvision sees), which the canvas draws whole while it cuts the rest to the glows' circles (review round
+  1: a darkvision character with a torch, or a daylit scene with darkness and a lantern, was fogged outside
+  the light's circle); glows are sent for lights whose area meets an eye's drawn polygon (through darkness
+  for piercing senses); the tokens are the
   eyes' `Sees` as before, so an invisible character, or one in or behind darkness, isn't sent; a token shown
   only because it is sensed has `SceneTokenInfo.OnlySensed` (drawn faded). The GM's view marks an invisible
   token (`IsInvisible`: faded on the canvas, "(invisible)" in the token list). View-as uses the character's

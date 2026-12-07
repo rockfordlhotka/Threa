@@ -618,6 +618,16 @@ namespace GameMechanics
       set => SetProperty(IsColdProperty, value);
     }
 
+    /// <summary>Whether the caller may set <see cref="IsCold"/>: a game master or administrator (a player can't make their own character invisible to thermal sight).</summary>
+    public bool CanEditIsCold() => Security.ThreaPrincipal.IsStaff(ApplicationContext?.User);
+
+    public override bool CanWriteProperty(Csla.Core.IPropertyInfo property)
+    {
+      if (property == IsColdProperty && !CanEditIsCold())
+        return false;
+      return base.CanWriteProperty(property);
+    }
+
     public static readonly PropertyInfo<bool> IsArchivedProperty = RegisterProperty<bool>(nameof(IsArchived));
     [Display(Name = "Is Archived")]
     public bool IsArchived

@@ -639,6 +639,67 @@ public class MapDarknessTests : TestBase
         Assert.IsTrue(asAlia.Fog!.IsLitNow(5.25, 5.25));
     }
 
+    // ----- What the canvas draws whole (review round 1) -----
+
+    [TestMethod]
+    public async Task SceneView_DarkvisionWithATorch_DarkvisionCellsAreDrawnWhole()
+    {
+        var w = await SetupAsync(0);
+        await EffectAsync(w, w.AlicePc, new EffectVisionDto { DarkvisionMeters = 18 }, "Darkvision", Torchlight);
+
+        var view = await ViewAsync(w, Alice);
+
+        Assert.AreEqual(1, view.Lights!.Count, "her torch glows");
+        Assert.IsTrue(view.Fog!.IsLitNow(8.25, 5.25), "8.6 m away, past the torch: seen by darkvision");
+        Assert.IsTrue(view.Fog.IsLitWhole(8.25, 5.25), "so it isn't cut to the torch's circle");
+    }
+
+    [TestMethod]
+    public async Task SceneView_DaylightWithDarknessAndALantern_LitCellsAreDrawnWhole()
+    {
+        var w = await SetupAsync(1);
+        await DarknessRegionAsync(w, 15, 0, 17, 10);
+        await EffectAsync(w, w.AlicePc, null, "Lantern", Torchlight);
+
+        var view = await ViewAsync(w, Alice);
+
+        Assert.AreEqual(1, view.Lights!.Count);
+        Assert.IsFalse(view.Fog!.AllLit, "darkness on the map: lit cells are sent");
+        Assert.IsTrue(view.Fog.IsLitWhole(12.25, 5.25), "daylight far from the lantern isn't cut to its circle");
+        Assert.AreEqual(view.Fog.LitNow, view.Fog.LitWhole, "all of it is the ambient light's");
+    }
+
+    [TestMethod]
+    public async Task SceneView_SensesPierceDarkness_LightsBeyondItAreSent()
+    {
+        var w = await SetupAsync(0);
+        await DarknessRegionAsync(w, 3.5, 0, 4.5, 10);
+        await EffectAsync(w, w.Guard, null, "Torch", Torchlight);
+        await EffectAsync(w, w.AlicePc, new EffectVisionDto { DarkvisionMeters = 18 }, "Darkvision");
+        Assert.AreEqual(0, (await ViewAsync(w, Alice)).Lights!.Count, "the band hides his torch from her");
+
+        await EffectAsync(w, w.AlicePc, new EffectVisionDto { DarkvisionMeters = 18, PiercesDarkness = true }, "Devil's sight");
+
+        var view = await ViewAsync(w, Alice);
+        Assert.AreEqual(1, view.Lights!.Count, "her sight goes through the darkness: his torch's glow is sent");
+        Assert.IsTrue(Names(view).Contains("Guard"));
+    }
+
+    [TestMethod]
+    public async Task IsCold_PlayerOnTheirOwnCharacter_CantSetIt()
+    {
+        var w = await SetupAsync(1);
+        SignIn(Alice, Roles.Player);
+        var mine = await Portal<CharacterEdit>().FetchAsync(w.AlicePc);
+
+        Assert.IsFalse(mine.CanEditIsCold());
+        Assert.IsFalse(mine.CanWriteProperty(CharacterEdit.IsColdProperty));
+        Assert.Throws<Csla.Security.SecurityException>(() => mine.IsCold = true);
+        SignInAsGm();
+        var asGm = await Portal<CharacterEdit>().FetchAsync(w.AlicePc);
+        Assert.IsTrue(asGm.CanWriteProperty(CharacterEdit.IsColdProperty), "the GM can");
+    }
+
     // ----- NPC sight -----
 
     [TestMethod]

@@ -66,7 +66,7 @@ public sealed class SceneEye
 {
     internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees,
         FogMask? seenOnTheWay = null, FogMask? seesLit = null, IReadOnlySet<Guid>? sensed = null, MapSenses? senses = null,
-        IReadOnlyList<MapPoint>? piercingSight = null)
+        IReadOnlyList<MapPoint>? piercingSight = null, FogMask? seesBySense = null)
     {
         SeenOnTheWay = seenOnTheWay;
         CharacterId = characterId;
@@ -79,6 +79,7 @@ public sealed class SceneEye
         Sensed = sensed ?? new HashSet<Guid>();
         Senses = senses ?? MapSenses.None;
         PiercingSight = piercingSight;
+        SeesBySense = seesBySense;
     }
 
     public int CharacterId { get; }
@@ -102,6 +103,9 @@ public sealed class SceneEye
 
     /// <summary>The cells it sees by light or a sense (stage 15): <see cref="VisibleNow"/> without those it only senses near it.</summary>
     public FogMask SeesLit { get; }
+
+    /// <summary>Of <see cref="SeesLit"/>, the cells its darkvision sees (null: none): drawn whole, not cut to the lights' glows.</summary>
+    public FogMask? SeesBySense { get; }
 
     /// <summary>The tokens it sees now or senses near it (only tokens players may see; not its own): what it is shown.</summary>
     public IReadOnlySet<Guid> Sees { get; }
@@ -490,7 +494,8 @@ public sealed class SceneVisibility
         var realNear = pierces ? entry.RealWalls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList() : null;
         var visible = entry.Shape!.Empty();
         var seesLit = entry.Shape.Empty();
-        MapVision.FillVisible(visible, seesLit, center, polygon, mps, entry.LitCells, senses, entry.DarkCells, piercingPolygon);
+        var seesBySense = senses.AnyDarkvisionMeters > 0 ? entry.Shape.Empty() : null;
+        MapVision.FillVisible(visible, seesLit, center, polygon, mps, entry.LitCells, senses, entry.DarkCells, piercingPolygon, seesBySense);
         var sees = new HashSet<Guid>();
         var sensed = new HashSet<Guid>();
         foreach (var t in tokens)
@@ -504,7 +509,7 @@ public sealed class SceneVisibility
             if (sighting == MapSighting.Sensed)
                 sensed.Add(t.Id);
         }
-        return new SceneEye(characterId, token.Id, center, polygon, visible, sees, onTheWay, seesLit, sensed, senses, piercingPolygon);
+        return new SceneEye(characterId, token.Id, center, polygon, visible, sees, onTheWay, seesLit, sensed, senses, piercingPolygon, seesBySense);
     }
 
     private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)

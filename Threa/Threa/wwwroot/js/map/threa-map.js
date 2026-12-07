@@ -2339,6 +2339,14 @@ class ThreaMap {
         };
     }
 
+    /** How opaque the drawn fog is at (x, y) squares, 0 (clear) to 255 (black); null without fog (for browser tests). */
+    fogAlphaAt(x, y) {
+        if (!this.fogCanvas || !(this.vision && this.vision.fog)) return null;
+        const px = Math.floor(x * this.fogPps), py = Math.floor(y * this.fogPps);
+        if (px < 0 || py < 0 || px >= this.fogCanvas.width || py >= this.fogCanvas.height) return null;
+        return this.fogCanvas.getContext('2d').getImageData(px, py, 1, 1).data[3];
+    }
+
     /** Whether the cell holding (x, y) squares is explored in the fog this viewer was sent. */
     isExplored(x, y) {
         const fog = this.vision && this.vision.fog;
@@ -2427,6 +2435,21 @@ class ThreaMap {
                     fctx.closePath();
                 }
                 fctx.fill();
+                // Stage 15: cells not lit by a light (the ambient light around magical darkness, what
+                // darkvision sees) are drawn whole, not cut to the glows
+                if (fog.litWhole) {
+                    const wholeCells = document.createElement('canvas');
+                    wholeCells.width = cells.width;
+                    wholeCells.height = cells.height;
+                    const wctx = wholeCells.getContext('2d');
+                    const wholeImage = wctx.createImageData(cells.width, cells.height);
+                    const wholeBits = atob(fog.litWhole);
+                    for (let i = 0; i < fog.columns * fog.rows; i++)
+                        if ((wholeBits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) wholeImage.data[i * 4 + 3] = 255;
+                    wctx.putImageData(wholeImage, 0, 0);
+                    fctx.globalCompositeOperation = 'source-over';
+                    fctx.drawImage(wholeCells, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
+                }
             }
             litCanvas = full;
         }
@@ -2459,6 +2482,8 @@ class ThreaMap {
         sprite.width = w * BASE;
         sprite.height = h * BASE;
         layer.addChild(sprite);
+        this.fogCanvas = canvas;
+        this.fogPps = pps;
         // Beyond the grid (a background larger than it)
         const far = 2000 * BASE;
         const frame = new Graphics()

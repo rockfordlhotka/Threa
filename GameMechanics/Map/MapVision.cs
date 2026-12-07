@@ -145,7 +145,7 @@ public static class MapVision
     /// </summary>
     public static void FillVisible(FogMask mask, MapPoint eye, IReadOnlyList<MapPoint> sight, double metersPerSquare,
         FogMask? lit, DarknessRule darkness = Darkness) =>
-        FillVisible(mask, null, eye, sight, metersPerSquare, lit, MapSenses.None, null, null, darkness);
+        FillVisible(mask, null, eye, sight, metersPerSquare, lit, MapSenses.None, null, null, darkness: darkness);
 
     /// <summary>
     /// The cells a viewer with <paramref name="senses"/> sees now (stage 15): cells whose middle is in
@@ -155,10 +155,12 @@ public static class MapVision
     /// <paramref name="eye"/>; and with darkvision that pierces magical darkness, the cells within it in
     /// <paramref name="piercingSight"/> (the sight polygon without the darkness's edges). Thermal sight
     /// sees creatures, not cells. <paramref name="seesLit"/> (null: not wanted) gets the cells it sees by
-    /// light or a sense, not those it only senses near it.
+    /// light or a sense, not those it only senses near it; <paramref name="seesBySense"/> (null: not wanted)
+    /// the cells its darkvision sees (the fog draws them whole, not cut to the lights' glows).
     /// </summary>
     public static void FillVisible(FogMask mask, FogMask? seesLit, MapPoint eye, IReadOnlyList<MapPoint> sight, double metersPerSquare,
-        FogMask? lit, MapSenses senses, FogMask? darkCells, IReadOnlyList<MapPoint>? piercingSight, DarknessRule darkness = Darkness)
+        FogMask? lit, MapSenses senses, FogMask? darkCells, IReadOnlyList<MapPoint>? piercingSight, FogMask? seesBySense = null,
+        DarknessRule darkness = Darkness)
     {
         var squares = sight.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
         var near = SeesWithoutLightMeters / metersPerSquare + MapGeometry.Epsilon;
@@ -167,11 +169,13 @@ public static class MapVision
         mask.FillPolygon(squares, (c, r, x, y) =>
         {
             var from = new MapPoint(x, y).DistanceTo(eyeSquares);
-            if (darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r]
-                || senses.AnyDarkvisionMeters > 0 && from <= darkvision && darkCells?[c, r] != true)
+            var bySense = senses.AnyDarkvisionMeters > 0 && from <= darkvision && darkCells?[c, r] != true;
+            if (darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r] || bySense)
             {
                 if (seesLit != null)
                     seesLit[c, r] = true;
+                if (bySense && seesBySense != null)
+                    seesBySense[c, r] = true;
                 return true;
             }
             return from <= near;
@@ -185,6 +189,8 @@ public static class MapVision
                     return false;
                 if (seesLit != null)
                     seesLit[c, r] = true;
+                if (seesBySense != null)
+                    seesBySense[c, r] = true;
                 return true;
             });
         }

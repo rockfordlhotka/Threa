@@ -99,8 +99,10 @@
         var on = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
         if (on)
         {
-            preset = EffectVision.Presets[0].Name;
-            Value = EffectVision.Presets[0].Vision.Copy();
+            // Nothing set: the GM picks a preset or ticks what it does (starting from Darkness would make
+            // a darkness zone of an effect meant for darkvision)
+            preset = "Custom";
+            Value = new EffectVisionDto();
         }
         else
         {
