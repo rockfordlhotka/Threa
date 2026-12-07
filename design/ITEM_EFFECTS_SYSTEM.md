@@ -30,6 +30,8 @@ The item page's Effects tab lists each effect with **When** and **What it does**
 - **When used**: "Gives the user" modifiers and how long they last.
 - **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit) **or on the attacker** (a self-buff or life-steal: how long, its modifiers; `appliesToAttacker` in its state). An effect goes to one of them; for both, add two effects.
 
+A **timed** effect (used, picked up, or an attack's on the target or the attacker) can have a **next effect** ("When it ends, then ..."), picked from an effect template: it starts on the same character when the effect runs its course, not when it's removed (EFFECTS_SYSTEM.md "When an Effect Ends: the Next Effect"). Rocky 2026-12-06: an attack's effect carries its next effect too, whether it comes from the weapon, the loaded round, or the attacker's equipped items or buffs (`AttackEffectGrant.NextEffect`, put on the effect record when the hit applies it). An effect that lasts until removed, an attack's that puts nothing on anyone, and a worn or carried item's effect have none.
+
 An effect made here is the **Item Effect** kind: its modifiers, extra damage and curse removal difficulty are its `ItemEffectState` (BehaviorState), which only that kind's behavior reads. An effect from a template of another kind keeps that template's own settings. Cancel puts an edited effect back as it was.
 
 ### Item Possession vs Equipment

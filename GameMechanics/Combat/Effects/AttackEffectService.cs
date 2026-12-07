@@ -490,7 +490,8 @@ public class AttackEffectService
             AppliesToAttacker = appliesToAttacker,
             IconName = effectDef.IconName,
             ArmorRule = effectDef.ArmorRule,
-            EffectDamageClass = effectDef.EffectDamageClass
+            EffectDamageClass = effectDef.EffectDamageClass,
+            NextEffect = effectDef.NextEffect
         };
     }
 
@@ -525,6 +526,8 @@ public class AttackEffectService
 
             effect.Description = grant.Description;
             effect.Source = sourceName;
+            // What starts on them when it runs its course (EffectList.End), as an On Use effect's does
+            effect.NextEffect = grant.NextEffect;
 
             return target.Effects.AddEffect(effect);
         }

@@ -105,6 +105,13 @@
                                        Placeholder="Until removed" />
                     </div>
                 </div>
+                @if (Effect.DurationRounds.HasValue)
+                {
+                    @* What starts on the target (or the attacker) when it runs its course (a venom's after-effect) *@
+                    <div class="mb-3">
+                        <Threa.Client.Components.Shared.NextEffectPicker @bind-Value="Effect.NextEffect" />
+                    </div>
+                }
                 @if (_isItemEffect)
                 {
                     <RadzenLabel Text="@($"Gives the {EffectWho}")" />
@@ -287,7 +294,7 @@
 
     private string Summary => ItemEffectSummary.WhatItDoes(Effect.Trigger, Effect.Name, Effect.EffectType,
         Effect.DurationRounds, Effect.BehaviorState, Effect.IsCursed, Effect.IsToggleable, Effect.ToggleApCost)
-        + (Effect.NextEffect is { } next ? $"; when it ends: {GameMechanics.Effects.NextEffectText.Describe(next)}" : "");
+        + (KeepsNextEffect && Effect.NextEffect is { } next ? $"; when it ends: {GameMechanics.Effects.NextEffectText.Describe(next)}" : "");
 
     /// <summary>Writes the settings back to the effect (none when there's nothing to keep).</summary>
     private void StateChanged()
@@ -319,12 +326,23 @@
         }
         if (trigger is ItemEffectTrigger.WhileEquipped or ItemEffectTrigger.WhilePossessed)
             Effect.DurationRounds = null;   // lasts while equipped or carried
-        if (trigger is not (ItemEffectTrigger.OnUse or ItemEffectTrigger.OnPickup))
-            Effect.NextEffect = null;       // only a used or picked-up item's timed effect runs its course
+        if (!CanFollow(trigger))
+            Effect.NextEffect = null;       // a worn or carried item's effect never runs its course
         if (trigger != ItemEffectTrigger.WhileEquipped)
             Effect.IsToggleable = false;
         StateChanged();
     }
+
+    /// <summary>
+    /// Whether an effect with this trigger can run its course, so have a next effect: a used or
+    /// picked-up item's timed effect, or the timed effect an attack puts on the target or the attacker.
+    /// </summary>
+    private static bool CanFollow(ItemEffectTrigger trigger) =>
+        trigger is ItemEffectTrigger.OnUse or ItemEffectTrigger.OnPickup || ItemEffectSummary.IsAttack(trigger);
+
+    /// <summary>Whether the effect as set now keeps a next effect: it can run its course and is timed (an attack's put on someone).</summary>
+    private bool KeepsNextEffect => CanFollow(Effect.Trigger) && Effect.DurationRounds.HasValue
+        && (!ItemEffectSummary.IsAttack(Effect.Trigger) || _targetEffect);
 
     private void BonusChanged(int bonus)
     {
@@ -357,6 +375,7 @@
             // Nothing left on the target: extra damage only
             _state.Modifiers.Clear();
             Effect.DurationRounds = null;
+            Effect.NextEffect = null;
             StateChanged();
         }
     }
@@ -384,8 +403,9 @@
             return;
         }
         StateChanged();
-        // Nothing follows an effect that lasts until removed: it never runs its course
-        if (!Effect.DurationRounds.HasValue)
+        // Nothing follows an effect that never runs its course: one that lasts until removed, a worn
+        // or carried item's, or an attack's that puts nothing on anyone
+        if (!KeepsNextEffect)
             Effect.NextEffect = null;
         DialogService.Close(true);
     }

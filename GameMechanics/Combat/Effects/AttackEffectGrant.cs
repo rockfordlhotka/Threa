@@ -111,6 +111,15 @@ public class AttackEffectGrant
     public int EffectDamageClass { get; set; } = 0;
 
     /// <summary>
+    /// The effect that starts on whoever this effect was put on (the target, or the attacker) when
+    /// it runs its course: the item effect's <see cref="ItemEffectDefinition.NextEffect"/>
+    /// (design/EFFECTS_SYSTEM.md "When an Effect Ends: the Next Effect"). Null: nothing follows.
+    /// Kept in the JSON too, so a buff's or a round's on-hit effect keeps it.
+    /// </summary>
+    [JsonPropertyName("nextEffect")]
+    public NextEffect? NextEffect { get; set; }
+
+    /// <summary>
     /// Nothing to put on a character: no name, or no duration and nothing to give but bonus damage
     /// (no behavior state, or one holding only the bonus damage). Bonus damage is resolved with the
     /// hit (AttackEffectService.BonusDamageFor); such an effect record would stay on the target for good.
