@@ -48,6 +48,14 @@ public sealed record MapTargetFacts
     /// (<see cref="MapQueries.MeleeReach"/>).</summary>
     public double MeleeReachMeters { get; init; }
 
+    /// <summary>The attacker's token has moved this round (in combat; stage 8): "moving" is filled in
+    /// on the attack (<see cref="TargetingAttackerData.WithMap"/>).</summary>
+    public bool AttackerMoving { get; init; }
+
+    /// <summary>The target's token has moved this round (in combat; stage 8): "moving" is filled in
+    /// on the defense (<see cref="MapTargeting.DefenderMoving"/>).</summary>
+    public bool TargetMoving { get; init; }
+
     /// <summary>"12.5 m (Range 4), in sight, half cover", for screens and agents; empty when unknown.</summary>
     public string Describe()
     {
@@ -161,7 +169,12 @@ public sealed class MapQueries
             if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target)))
             {
                 var to = scene.Footprint(target);
-                result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters));
+                // A token moved this round only in combat (round end and combat's end clear it)
+                result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters)) with
+                {
+                    AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
+                    TargetMoving = MapMovement.IsMoving(target.MovedThisRound)
+                };
             }
         }
         return result;

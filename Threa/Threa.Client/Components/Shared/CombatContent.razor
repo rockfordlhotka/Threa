@@ -16,6 +16,7 @@
 @inject IDataPortal<ItemTemplateCatalog> TemplateCatalogPortal
 @inject GameMechanics.Combat.CombatService CombatService
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
+@inject IDataPortal<GameMechanics.Map.TokenSprintRecorder> SprintRecorderPortal
 @inject GameMechanics.Map.MapQueries MapQueries
 @inject Microsoft.Extensions.Logging.ILogger<CombatContent> Logger
 
@@ -704,6 +705,19 @@
             if (outcome.ConcentrationNote is { } note)
                 LogActivity(note, ActivityCategory.Combat);
             LogActivity(outcome.Describe(Character.Name), ActivityCategory.Combat);
+            // The battle map's round limit rises with it, if the character has a token on the
+            // table's map (design/BATTLE_MAP.md "Built (stage 8)"); the sprint itself is paid
+            if (Table != null)
+            {
+                try
+                {
+                    await SprintRecorderPortal.ExecuteAsync(Character.Id, Table.Id, outcome.Kind);
+                }
+                catch (Exception ex)
+                {
+                    LogActivity($"The map didn't record the sprint: {Threa.Services.UserErrors.Describe(ex)}", ActivityCategory.Combat);
+                }
+            }
         }
 
         combatMode = CombatMode.Default;

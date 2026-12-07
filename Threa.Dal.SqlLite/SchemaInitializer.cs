@@ -30,7 +30,8 @@ internal static class SchemaInitializer
         new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
         new(9, "Battle maps: the GMs' map library and map images", CreateMapTables),
         new(10, "Battle maps: scenes at tables, their tokens, and which maps and scenes use each image", CreateSceneTables),
-        new(11, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
+        new(11, "Battle maps: the sprint a token's character took this round, and difficult terrain crossed", AddTokenRoundSprint),
+        new(12, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -417,6 +418,17 @@ internal static class SchemaInitializer
             CREATE INDEX IF NOT EXISTS IX_SceneExploration_CharacterId ON SceneExploration(CharacterId);");
         if (!ColumnExists(connection, transaction, "Scenes", "VisionMode"))
             Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisionMode INTEGER NOT NULL DEFAULT 0");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 8)": the sprint a token's character took this round
+    // (0 none, 1 a sprint action, 2 a full-round sprint) and whether it crossed difficult terrain
+    // this round, next to MovedThisRound; round end clears them
+    private static void AddTokenRoundSprint(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "RoundSprint"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundSprint INTEGER NOT NULL DEFAULT 0");
+        if (!ColumnExists(connection, transaction, "SceneTokens", "RoundDifficultTerrain"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundDifficultTerrain INTEGER NOT NULL DEFAULT 0");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

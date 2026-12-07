@@ -13,7 +13,10 @@ public class SceneDal : ISceneDal
         t.Id, t.SceneId, t.Kind, t.CharacterId, t.Name, t.ImageId, t.X, t.Y, t.Elevation, t.Rotation,
         t.SizeMeters, t.Hidden, t.MovedThisRound,
         c.Id, c.PlayerId, json_extract(c.Json, '$.Name'), json_extract(c.Json, '$.IsNpc'),
-        json_extract(c.Json, '$.VisibleToPlayers'), json_extract(c.Json, '$.ImageUrl')
+        json_extract(c.Json, '$.VisibleToPlayers'), json_extract(c.Json, '$.ImageUrl'),
+        t.RoundSprint, t.RoundDifficultTerrain,
+        json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
+        json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue')
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     private readonly SqliteDatabase _db;
@@ -312,8 +315,8 @@ public class SceneDal : ISceneDal
             if (token.Id == Guid.Empty)
                 token.Id = Guid.NewGuid();
             using var command = connection.CreateCommand(@"
-                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound)
-                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound)");
+                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint)
+                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint)");
             command.Parameters.AddWithValue("@Id", token.Id.ToString());
             command.Parameters.AddWithValue("@SceneId", token.SceneId);
             command.Parameters.AddWithValue("@Kind", (int)token.Kind);
@@ -327,6 +330,7 @@ public class SceneDal : ISceneDal
             command.Parameters.AddWithValue("@SizeMeters", token.SizeMeters);
             command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
             command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
+            command.Parameters.AddWithValue("@RoundSprint", (int)token.RoundSprint);
             await command.ExecuteNonQueryAsync();
             return token;
         }
@@ -380,6 +384,69 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetRoundMovementAsync(Guid id, double movedThisRound, TokenRoundSprint sprint, bool difficultTerrain = false)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(
+                "UPDATE SceneTokens SET MovedThisRound = @Moved, RoundSprint = @Sprint, RoundDifficultTerrain = @Difficult WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Moved", movedThisRound);
+            command.Parameters.AddWithValue("@Sprint", (int)sprint);
+            command.Parameters.AddWithValue("@Difficult", difficultTerrain ? 1 : 0);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error recording the token's movement", ex);
+        }
+    }
+
+    public async Task RaiseRoundSprintAsync(Guid id, TokenRoundSprint sprint)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET RoundSprint = MAX(RoundSprint, @Sprint) WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Sprint", (int)sprint);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error recording the token's sprint", ex);
+        }
+    }
+
+    public async Task<int> ClearRoundMovementAsync(Guid tableId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                UPDATE SceneTokens SET MovedThisRound = 0, RoundSprint = 0, RoundDifficultTerrain = 0
+                WHERE (MovedThisRound <> 0 OR RoundSprint <> 0 OR RoundDifficultTerrain <> 0)
+                  AND SceneId IN (SELECT Id FROM Scenes WHERE TableId = @TableId)");
+            command.Parameters.AddWithValue("@TableId", tableId.ToString());
+            return await command.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error clearing the round's movement", ex);
+        }
+    }
+
     /// <summary>A token from a row of <see cref="TokenColumns"/>.</summary>
     private static SceneTokenDto ReadToken(SqliteDataReader reader) => new()
     {
@@ -403,7 +470,14 @@ public class SceneDal : ISceneDal
             IsNpc = !reader.IsDBNull(16) && reader.GetInt64(16) != 0,
             // Older rows may not have it: visible, as the DTO's default
             VisibleToPlayers = reader.IsDBNull(17) || reader.GetInt64(17) != 0,
-            ImageUrl = reader.IsDBNull(18) ? string.Empty : reader.GetString(18)
-        }
+            ImageUrl = reader.IsDBNull(18) ? string.Empty : reader.GetString(18),
+            Disposition = reader.IsDBNull(21) ? NpcDisposition.Hostile : (NpcDisposition)reader.GetInt32(21),
+            IsDead = !reader.IsDBNull(22) && reader.GetInt64(22) != 0,
+            IsPassedOut = !reader.IsDBNull(23) && reader.GetInt64(23) != 0,
+            FatValue = reader.IsDBNull(24) ? 0 : reader.GetInt32(24),
+            VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25)
+        },
+        RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
+        RoundDifficultTerrain = reader.GetInt64(20) != 0
     };
 }

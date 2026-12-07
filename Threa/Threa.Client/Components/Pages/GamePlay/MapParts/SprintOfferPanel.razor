@@ -1,0 +1,77 @@
+@* The map's sprint offer (design/BATTLE_MAP.md "Built (stage 8)"): a player's move in combat went
+   past what the round allows; this says why and offers the sprint that would allow it (paid and
+   moved in one go by TokenMover), or says why the character can't take it. *@
+@using GameMechanics.Combat
+@using Threa.Dal.Dto
+
+<div class="card border-warning mb-2" data-testid="map-sprint-offer">
+    <div class="card-body py-2 px-3 small">
+        <div class="mb-2" data-testid="map-move-refused">@Message</div>
+        @if (Offer != TokenRoundSprint.None && string.IsNullOrEmpty(OfferRefusal))
+        {
+            <div class="fw-semibold mb-1">
+                @(Offer == TokenRoundSprint.FullRound
+                    ? "Full-round sprint (1 AP + 1 FAT, or 2 AP; no other action this round) and move?"
+                    : "Sprint (1 AP + 1 FAT, or 2 AP) and move?")
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <div class="form-check form-check-inline m-0">
+                    <input class="form-check-input" type="radio" name="map-sprint-cost" id="map-sprint-cost-fat"
+                           checked="@(costType == ActionCostType.OneAPOneFat)" @onchange="() => costType = ActionCostType.OneAPOneFat" />
+                    <label class="form-check-label" for="map-sprint-cost-fat">1 AP + 1 FAT</label>
+                </div>
+                <div class="form-check form-check-inline m-0">
+                    <input class="form-check-input" type="radio" name="map-sprint-cost" id="map-sprint-cost-ap"
+                           checked="@(costType == ActionCostType.TwoAP)" @onchange="() => costType = ActionCostType.TwoAP" />
+                    <label class="form-check-label" for="map-sprint-cost-ap">2 AP</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-success" disabled="@Busy" @onclick="Confirm" data-testid="map-sprint-confirm">
+                    <i class="bi bi-person-walking"></i> @(Offer == TokenRoundSprint.FullRound ? "Sprint all round" : "Sprint") and move
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="OnCancel" data-testid="map-sprint-cancel">Cancel</button>
+            </div>
+        }
+        else
+        {
+            @if (!string.IsNullOrEmpty(OfferRefusal))
+            {
+                <div class="text-muted mb-1">@OfferRefusal</div>
+            }
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnCancel" data-testid="map-sprint-cancel">OK</button>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Why the move wasn't made.</summary>
+    [Parameter, EditorRequired]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>The sprint that would allow it (None: none would).</summary>
+    [Parameter]
+    public TokenRoundSprint Offer { get; set; }
+
+    /// <summary>Why the character can't take that sprint now, or empty.</summary>
+    [Parameter]
+    public string? OfferRefusal { get; set; }
+
+    /// <summary>The cost to offer first.</summary>
+    [Parameter]
+    public ActionCostType DefaultCostType { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Sprint, paying this way, and move.</summary>
+    [Parameter]
+    public EventCallback<ActionCostType> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private ActionCostType costType;
+
+    protected override void OnInitialized() => costType = DefaultCostType;
+
+    private Task Confirm() => OnConfirm.InvokeAsync(costType);
+}
