@@ -14,13 +14,14 @@ public static class EffectBehaviorFactory
     { EffectType.Condition, new Behaviors.ConditionBehavior() },
     { EffectType.Poison, new Behaviors.PoisonBehavior() },
     { EffectType.Buff, new Behaviors.SpellBuffBehavior() },
-    { EffectType.SpellEffect, new Behaviors.DrugBehavior() }, // Using SpellEffect for drugs temporarily
+    { EffectType.Drug, new Behaviors.DrugBehavior() },
     { EffectType.ItemEffect, new Behaviors.ItemEffectBehavior() },
     { EffectType.CombatStance, new Behaviors.CombatStanceBehavior() },
     { EffectType.Debuff, new Behaviors.DebuffBehavior() },
     { EffectType.Concentration, new Behaviors.ConcentrationBehavior() },
     // Generic behavior for types that use EffectState modifiers
     { EffectType.Disease, new Behaviors.GenericEffectBehavior() },
+    { EffectType.SpellEffect, new Behaviors.GenericEffectBehavior() },
     { EffectType.ObjectEffect, new Behaviors.GenericEffectBehavior() },
     { EffectType.Environmental, new Behaviors.GenericEffectBehavior() }
   };

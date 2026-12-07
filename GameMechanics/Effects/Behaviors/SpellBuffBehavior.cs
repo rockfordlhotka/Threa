@@ -494,11 +494,11 @@ public class SpellBuffBehavior : IEffectBehavior
 
     state.ElapsedRounds++;
 
-    // Check for expiration
+    // Check for expiration: running its course is completing (OnExpire, and its next effect starts)
     if (state.ElapsedRounds >= state.TotalDurationRounds)
     {
       effect.BehaviorState = state.Serialize();
-      return EffectTickResult.ExpireEarly("Spell buff has expired");
+      return EffectTickResult.CompleteEarly("Spell buff has expired");
     }
 
     // Handle healing over time

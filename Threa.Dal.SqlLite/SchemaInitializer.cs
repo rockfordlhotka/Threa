@@ -27,6 +27,7 @@ internal static class SchemaInitializer
         new(5, "Hash stored secret answers", HashSecretAnswers),
         new(6, "Medical skills in the Medical category, with their treatment times", MedicalSkillTreatmentTimes),
         new(7, "Characters at a table take its theme as their setting", AlignSettingsWithTables),
+        new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -291,6 +292,14 @@ internal static class SchemaInitializer
             DELETE FROM JoinRequests
                 WHERE CharacterId NOT IN (SELECT Id FROM Characters)
                    OR TableId NOT IN (SELECT Id FROM GameTables);");
+    }
+
+    // An effect can set off another when it ends (design/EFFECTS_SYSTEM.md "When an Effect Ends"); a
+    // template keeps its next effect as JSON (NextEffect). Null for every existing template.
+    private static void AddTemplateNextEffect(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "EffectTemplates", "NextEffectJson"))
+            Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN NextEffectJson TEXT");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

@@ -53,65 +53,51 @@ public enum DrugCategory
 }
 
 /// <summary>
-/// Defines the type of crash/withdrawal effect when a drug expires.
+/// Builds a drug's crash: the next effect that starts when the drug wears off (not when an
+/// antidote neutralizes it). A crash is an ordinary Debuff, so nothing about it is drug-only:
+/// the round after the drug ends it deals its FAT/VIT damage once (with the AS penalty), and a
+/// lingering crash then keeps the AS penalty for a while (a second effect, chained after it).
+/// See design/EFFECTS_SYSTEM.md "When an Effect Ends: the Next Effect".
 /// </summary>
-public enum CrashType
+public static class DrugCrash
 {
   /// <summary>
-  /// No crash effect.
+  /// A crash of <paramref name="drugName"/>: <paramref name="fatigueDamage"/> FAT and
+  /// <paramref name="vitalityDamage"/> VIT once, with <paramref name="asPenalty"/> to every AS;
+  /// with <paramref name="lingeringRounds"/> above 0 the AS penalty then lasts that many rounds more.
   /// </summary>
-  None,
+  public static NextEffect Create(string drugName, string description, int fatigueDamage, int vitalityDamage,
+    int asPenalty = 0, int lingeringRounds = 0)
+  {
+    NextEffect? lingering = null;
+    if (lingeringRounds > 0 && asPenalty != 0)
+    {
+      lingering = new NextEffect
+      {
+        EffectType = EffectType.Debuff,
+        Name = $"{drugName} Comedown",
+        Description = description,
+        DurationSeconds = (long)lingeringRounds * GameRules.SecondsPerRound,
+        BehaviorState = new EffectState { ASModifier = asPenalty }.Serialize()
+      };
+    }
 
-  /// <summary>
-  /// Instant damage on expiration.
-  /// </summary>
-  InstantDamage,
-
-  /// <summary>
-  /// Creates a lingering debuff effect.
-  /// </summary>
-  LingeringDebuff,
-
-  /// <summary>
-  /// Creates a light wound.
-  /// </summary>
-  Wound
-}
-
-/// <summary>
-/// Configuration for crash/withdrawal effects.
-/// </summary>
-public class CrashEffect
-{
-  /// <summary>
-  /// Type of crash effect.
-  /// </summary>
-  public CrashType Type { get; set; } = CrashType.None;
-
-  /// <summary>
-  /// Fatigue damage on crash (for InstantDamage or LingeringDebuff).
-  /// </summary>
-  public int FatigueDamage { get; set; }
-
-  /// <summary>
-  /// Vitality damage on crash (for InstantDamage or LingeringDebuff).
-  /// </summary>
-  public int VitalityDamage { get; set; }
-
-  /// <summary>
-  /// Duration of lingering debuff in rounds.
-  /// </summary>
-  public int DebuffDurationRounds { get; set; } = 60;
-
-  /// <summary>
-  /// AS penalty during crash debuff.
-  /// </summary>
-  public int ASPenalty { get; set; }
-
-  /// <summary>
-  /// Description of the crash effect.
-  /// </summary>
-  public string Description { get; set; } = string.Empty;
+    return new NextEffect
+    {
+      EffectType = EffectType.Debuff,
+      Name = $"{drugName} Crash",
+      Description = description,
+      // One round: it ticks once, the round after the drug wore off
+      DurationSeconds = GameRules.SecondsPerRound,
+      BehaviorState = new EffectState
+      {
+        ASModifier = asPenalty != 0 ? asPenalty : null,
+        FatDamagePerTick = fatigueDamage > 0 ? fatigueDamage : null,
+        VitDamagePerTick = vitalityDamage > 0 ? vitalityDamage : null
+      }.Serialize(),
+      Then = lingering
+    };
+  }
 }
 
 /// <summary>
@@ -232,9 +218,10 @@ public class DrugState
   public OverdoseEffect? Overdose { get; set; }
 
   /// <summary>
-  /// Configuration for crash/withdrawal effects.
+  /// The crash: the effect that starts when the drug wears off (<see cref="DrugCrash"/>).
+  /// <see cref="DrugBehavior.ApplyDrug"/> makes it the drug effect's next effect.
   /// </summary>
-  public CrashEffect? Crash { get; set; }
+  public NextEffect? Crash { get; set; }
 
   /// <summary>
   /// Interactions with other drugs/categories.
@@ -304,13 +291,7 @@ public class DrugState
           Value = asBonus
         }
       ],
-      Crash = new CrashEffect
-      {
-        Type = CrashType.InstantDamage,
-        FatigueDamage = asBonus * 2,
-        ASPenalty = -asBonus,
-        Description = "Stimulant crash"
-      },
+      Crash = DrugCrash.Create(name, "Stimulant crash", fatigueDamage: asBonus * 2, vitalityDamage: 0, asPenalty: -asBonus),
       Overdose = new OverdoseEffect
       {
         FatigueDamage = 5,
@@ -352,14 +333,8 @@ public class DrugState
           Value = painReduction // Counteracts wound penalties
         }
       ],
-      Crash = new CrashEffect
-      {
-        Type = CrashType.LingeringDebuff,
-        FatigueDamage = 3,
-        ASPenalty = -2,
-        DebuffDurationRounds = 30,
-        Description = "Sedative wearing off - grogginess"
-      },
+      Crash = DrugCrash.Create(name, "Sedative wearing off - grogginess", fatigueDamage: 3, vitalityDamage: 0,
+        asPenalty: -2, lingeringRounds: 30),
       Overdose = new OverdoseEffect
       {
         FatigueDamage = 10,
@@ -402,13 +377,7 @@ public class DrugState
         new BuffModifier { Type = BuffModifierType.Attribute, Target = "STR", Value = strBonus },
         new BuffModifier { Type = BuffModifierType.Attribute, Target = "DEX", Value = dexBonus }
       ],
-      Crash = new CrashEffect
-      {
-        Type = CrashType.Wound,
-        FatigueDamage = 5,
-        VitalityDamage = 3,
-        Description = "Combat drug crash - muscle tears"
-      },
+      Crash = DrugCrash.Create(name, "Combat drug crash - muscle tears", fatigueDamage: 5, vitalityDamage: 3),
       Overdose = new OverdoseEffect
       {
         FatigueDamage = 8,
@@ -486,14 +455,8 @@ public class DrugState
         new BuffModifier { Type = BuffModifierType.Attribute, Target = "ITT", Value = ittBonus },
         new BuffModifier { Type = BuffModifierType.AbilityScoreSkill, Target = "Awareness", Value = awarenessBonus }
       ],
-      Crash = new CrashEffect
-      {
-        Type = CrashType.LingeringDebuff,
-        FatigueDamage = 2,
-        ASPenalty = -3,
-        DebuffDurationRounds = 60,
-        Description = "Coming down - confusion and fatigue"
-      },
+      Crash = DrugCrash.Create(name, "Coming down - confusion and fatigue", fatigueDamage: 2, vitalityDamage: 0,
+        asPenalty: -3, lingeringRounds: 60),
       Overdose = new OverdoseEffect
       {
         FatigueDamage = 4,
@@ -598,11 +561,30 @@ public class AdverseReactionState
 /// </summary>
 public class DrugBehavior : IEffectBehavior
 {
-  public EffectType EffectType => EffectType.SpellEffect; // Using SpellEffect for drugs (could add Drug type later)
+  public EffectType EffectType => EffectType.Drug;
+
+  /// <summary>
+  /// A drug the GM made (the effect form, an item's effect) is an ordinary effect: its
+  /// <see cref="EffectState"/> modifiers and per-round damage/healing.
+  /// </summary>
+  private static readonly GenericEffectBehavior Ordinary = new();
+
+  /// <summary>
+  /// Whether <paramref name="effect"/> is a drug made in code (<see cref="ApplyDrug"/>, a
+  /// <see cref="DrugState"/> with doses and overdose) rather than one the GM made.
+  /// </summary>
+  public static bool IsDrugState(EffectRecord effect) => IsDrugState(DrugState.Deserialize(effect.BehaviorState));
+
+  private static bool IsDrugState(DrugState state) => state.Tags.Contains(DrugTag);
+
+  /// <summary>The tag that marks a <see cref="DrugState"/>.</summary>
+  public const string DrugTag = "Drug";
 
   public EffectAddResult OnAdding(EffectRecord effect, CharacterEdit character)
   {
     var newState = DrugState.Deserialize(effect.BehaviorState);
+    if (!IsDrugState(newState))
+      return Ordinary.OnAdding(effect, character);
 
     // Check for drug interactions first
     var interactionResult = CheckInteractions(newState, character);
@@ -623,6 +605,12 @@ public class DrugBehavior : IEffectBehavior
       // Increase dose count
       existingState.CurrentDoses++;
       existingState.ElapsedRounds = 0; // Refresh duration
+      // The effect's own expiry is what counts: the new dose runs the full length from now
+      if (existingDrug.CreatedAtEpochSeconds is long created && existingDrug.ExpiresAtEpochSeconds is long expires)
+      {
+        existingDrug.CreatedAtEpochSeconds = character.CurrentGameTimeSeconds;
+        existingDrug.ExpiresAtEpochSeconds = character.CurrentGameTimeSeconds + (expires - created);
+      }
 
       // Check for overdose
       if (existingState.IsOverSafeLimit && !existingState.IsOverdosed)
@@ -701,6 +689,8 @@ public class DrugBehavior : IEffectBehavior
   public EffectTickResult OnTick(EffectRecord effect, CharacterEdit character)
   {
     var state = DrugState.Deserialize(effect.BehaviorState);
+    if (!IsDrugState(state))
+      return Ordinary.OnTick(effect, character);
 
     // Note: We don't increment ElapsedRounds here - EffectList.EndOfRound handles that
     // We also don't check for expiration here - let IsExpired handle natural expiration
@@ -741,51 +731,23 @@ public class DrugBehavior : IEffectBehavior
 
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
-    var state = DrugState.Deserialize(effect.BehaviorState);
-
-    // Apply crash effects
-    if (state.Crash != null && state.Crash.Type != CrashType.None)
-    {
-      ApplyCrashEffect(state, character);
-    }
-  }
-
-  private void ApplyCrashEffect(DrugState state, CharacterEdit character)
-  {
-    var crash = state.Crash!;
-
-    switch (crash.Type)
-    {
-      case CrashType.InstantDamage:
-        character.Fatigue.PendingDamage += crash.FatigueDamage;
-        character.Vitality.PendingDamage += crash.VitalityDamage;
-        break;
-
-      case CrashType.LingeringDebuff:
-        // Note: We can't create a new effect here without the portal
-        // The crash damage is applied immediately as a compromise
-        // A proper implementation would need the effect portal passed in
-        character.Fatigue.PendingDamage += crash.FatigueDamage;
-        character.Vitality.PendingDamage += crash.VitalityDamage;
-        // The AS penalty would need a separate crash debuff effect
-        break;
-
-      case CrashType.Wound:
-        character.Fatigue.PendingDamage += crash.FatigueDamage;
-        character.Vitality.PendingDamage += crash.VitalityDamage;
-        // Wound would be created via VIT overflow mechanics
-        break;
-    }
+    // The crash is the effect's next effect: EffectList starts it when the drug wears off
   }
 
   public void OnRemove(EffectRecord effect, CharacterEdit character)
   {
-    // Drug was neutralized with antidote - no crash effects
+    // Drug was neutralized with antidote (or removed): removed effects set off no next effect, so no crash
   }
 
   public IEnumerable<EffectModifier> GetAttributeModifiers(EffectRecord effect, string attributeName, int baseValue)
   {
     var state = DrugState.Deserialize(effect.BehaviorState);
+    if (!IsDrugState(state))
+    {
+      foreach (var modifier in Ordinary.GetAttributeModifiers(effect, attributeName, baseValue))
+        yield return modifier;
+      yield break;
+    }
 
     // Don't apply positive modifiers if overdosed
     if (state.IsOverdosed)
@@ -812,6 +774,12 @@ public class DrugBehavior : IEffectBehavior
   public IEnumerable<EffectModifier> GetAbilityScoreModifiers(EffectRecord effect, string skillName, string attributeName, int currentAS)
   {
     var state = DrugState.Deserialize(effect.BehaviorState);
+    if (!IsDrugState(state))
+    {
+      foreach (var modifier in Ordinary.GetAbilityScoreModifiers(effect, skillName, attributeName, currentAS))
+        yield return modifier;
+      yield break;
+    }
 
     // If overdosed, apply penalty instead of bonus
     if (state.IsOverdosed && state.Overdose != null)
@@ -854,7 +822,7 @@ public class DrugBehavior : IEffectBehavior
   {
     var state = DrugState.Deserialize(effect.BehaviorState);
 
-    if (state.IsOverdosed)
+    if (!IsDrugState(state) || state.IsOverdosed)
       yield break;
 
     foreach (var mod in state.Modifiers)
@@ -891,16 +859,25 @@ public class DrugBehavior : IEffectBehavior
     DrugState drugState,
     Csla.IChildDataPortal<EffectRecord> effectPortal)
   {
-    var effect = effectPortal.CreateChild(
-      EffectType.SpellEffect, // Using SpellEffect type for drugs
-      drugState.DrugName,
-      null,
-      drugState.TotalDurationRounds,
-      drugState.Serialize());
+    // Mark as a drug made in code (doses, overdose) via tag in the state
+    if (!drugState.Tags.Contains(DrugTag))
+      drugState.Tags.Add(DrugTag);
 
-    // Mark as drug type via tag in the state
-    drugState.Tags.Add("Drug");
-    effect.BehaviorState = drugState.Serialize();
+    // The crash is the effect's next effect (it starts when the drug wears off), not drug state
+    var crash = drugState.Crash;
+    drugState.Crash = null;
+    var stateJson = drugState.Serialize();
+    drugState.Crash = crash;
+
+    // Timed from the character's clock (the effect isn't in the list yet, so it can't see it)
+    var effect = effectPortal.CreateChild(
+      EffectType.Drug,
+      drugState.DrugName,
+      (string?)null,
+      drugState.TotalDurationRounds > 0 ? drugState.TotalDurationRounds * (long)GameRules.SecondsPerRound : (long?)null,
+      stateJson,
+      character.CurrentGameTimeSeconds);
+    effect.NextEffect = crash;
 
     var behavior = new DrugBehavior();
     var addResult = behavior.OnAdding(effect, character);
@@ -1020,12 +997,11 @@ public class DrugBehavior : IEffectBehavior
   private static EffectRecord? FindExistingDrug(CharacterEdit character, string drugName)
   {
     return character.Effects
-      .Where(e => e.IsActive)
+      .Where(e => e.IsActive && e.EffectType == EffectType.Drug)
       .FirstOrDefault(e =>
       {
         var state = DrugState.Deserialize(e.BehaviorState);
-        return state.DrugName.Equals(drugName, StringComparison.OrdinalIgnoreCase) &&
-               state.Tags.Contains("Drug");
+        return state.DrugName.Equals(drugName, StringComparison.OrdinalIgnoreCase) && IsDrugState(state);
       });
   }
 
@@ -1035,9 +1011,9 @@ public class DrugBehavior : IEffectBehavior
   public static IEnumerable<(string Name, DrugState State)> GetActiveDrugs(CharacterEdit character)
   {
     return character.Effects
-      .Where(e => e.IsActive)
+      .Where(e => e.IsActive && e.EffectType == EffectType.Drug)
       .Select(e => (e.Name, DrugState.Deserialize(e.BehaviorState)))
-      .Where(x => x.Item2.Tags.Contains("Drug"));
+      .Where(x => IsDrugState(x.Item2));
   }
 
   /// <summary>

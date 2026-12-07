@@ -194,6 +194,27 @@ public class EffectRecord : BusinessBase<EffectRecord>
     set => SetProperty(SourceCasterIdProperty, value);
   }
 
+  public static readonly PropertyInfo<string?> NextEffectJsonProperty = RegisterProperty<string?>(nameof(NextEffectJson));
+  /// <summary>
+  /// <see cref="NextEffect"/> as stored (JSON), so it survives the clone on save.
+  /// </summary>
+  public string? NextEffectJson
+  {
+    get => GetProperty(NextEffectJsonProperty);
+    private set => SetProperty(NextEffectJsonProperty, value);
+  }
+
+  /// <summary>
+  /// The effect that starts on the character when this one ends by running its course (its
+  /// duration runs out, or its behavior completes it); not when it is removed early. Null:
+  /// nothing follows. See design/EFFECTS_SYSTEM.md "When an Effect Ends: the Next Effect".
+  /// </summary>
+  public NextEffect? NextEffect
+  {
+    get => Threa.Dal.Dto.NextEffect.FromJson(NextEffectJson);
+    set => NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(value);
+  }
+
   #endregion
 
   #region Computed Properties
@@ -390,6 +411,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       ItemEffectTrigger = definition.Trigger;
       IsCursed = definition.IsCursed;
       Source = definition.Name;
+      NextEffect = definition.NextEffect;
 
       // Set up epoch-based expiration if duration specified
       var character = Parent?.Parent as CharacterEdit;
@@ -435,6 +457,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       ItemEffectTrigger = definition.Trigger;
       IsCursed = definition.IsCursed;
       Source = definition.Name;
+      NextEffect = definition.NextEffect;
       CreatedAtEpochSeconds = currentGameTimeSeconds;
       if (definition.DurationRounds is { } rounds)
         ExpiresAtEpochSeconds = currentGameTimeSeconds + (long)rounds * GameRules.SecondsPerRound;
@@ -470,6 +493,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
       // Concentration linking properties
       SourceEffectId = dto.SourceEffectId;
       SourceCasterId = dto.SourceCasterId;
+
+      NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
     }
   }
 
@@ -520,6 +545,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
       // Concentration linking properties
       dto.SourceEffectId = SourceEffectId;
       dto.SourceCasterId = SourceCasterId;
+
+      dto.NextEffect = NextEffect;
     }
   }
 
@@ -546,6 +573,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       EffectType.Buff => 30,
       EffectType.Debuff => 40,
       EffectType.SpellEffect => 50,
+      EffectType.Drug => 55,
       EffectType.ObjectEffect => 60,
       EffectType.Environmental => 70,
       EffectType.ItemEffect => 80,

@@ -132,9 +132,13 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     }
 
-    /// <summary>Makes <paramref name="command"/> insert <paramref name="template"/>.</summary>
+    /// <summary>
+    /// Makes <paramref name="command"/> insert <paramref name="template"/>. Its next effect goes in
+    /// only when it has one: migration 2 seeds templates before migration 8 adds that column.
+    /// </summary>
     internal static void PrepareInsert(SqliteCommand command, EffectTemplateDto template, bool withId)
     {
+        var nextEffectJson = NextEffect.ToJson(template.NextEffect);
         command.CommandText = withId
             ? @"
             INSERT INTO EffectTemplates
@@ -152,6 +156,13 @@ public class EffectTemplateDal : IEffectTemplateDal
             (@Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
              @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
             RETURNING Id";
+        if (nextEffectJson != null)
+        {
+            command.CommandText = command.CommandText
+                .Replace(" UpdatedAt)", " UpdatedAt, NextEffectJson)")
+                .Replace("@UpdatedAt)", "@UpdatedAt, @NextEffectJson)");
+            command.Parameters.AddWithValue("@NextEffectJson", nextEffectJson);
+        }
 
         if (withId)
             command.Parameters.AddWithValue("@Id", template.Id);
@@ -313,7 +324,8 @@ public class EffectTemplateDal : IEffectTemplateDal
                             Tags = @Tags,
                             IsSystem = @IsSystem,
                             IsActive = @IsActive,
-                            UpdatedAt = @UpdatedAt
+                            UpdatedAt = @UpdatedAt,
+                            NextEffectJson = @NextEffectJson
                         WHERE Id = @Id
                     ";
 
@@ -332,6 +344,7 @@ public class EffectTemplateDal : IEffectTemplateDal
                     command.Parameters.AddWithValue("@IsSystem", template.IsSystem ? 1 : 0);
                     command.Parameters.AddWithValue("@IsActive", template.IsActive ? 1 : 0);
                     command.Parameters.AddWithValue("@UpdatedAt", template.UpdatedAt?.ToString("o") ?? (object)DBNull.Value);
+                    command.Parameters.AddWithValue("@NextEffectJson", NextEffect.ToJson(template.NextEffect) ?? (object)DBNull.Value);
 
                     await command.ExecuteNonQueryAsync();
                 }
@@ -399,7 +412,8 @@ public class EffectTemplateDal : IEffectTemplateDal
             IsSystem = reader.GetInt32(reader.GetOrdinal("IsSystem")) == 1,
             IsActive = reader.GetInt32(reader.GetOrdinal("IsActive")) == 1,
             CreatedAt = DateTime.Parse(reader.GetString(reader.GetOrdinal("CreatedAt"))),
-            UpdatedAt = reader.IsDBNull(reader.GetOrdinal("UpdatedAt")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("UpdatedAt")))
+            UpdatedAt = reader.IsDBNull(reader.GetOrdinal("UpdatedAt")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("UpdatedAt"))),
+            NextEffect = reader.IsDBNull(reader.GetOrdinal("NextEffectJson")) ? null : NextEffect.FromJson(reader.GetString(reader.GetOrdinal("NextEffectJson")))
         };
     }
 }

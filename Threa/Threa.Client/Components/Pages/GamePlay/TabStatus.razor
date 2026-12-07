@@ -407,6 +407,10 @@
                                             {
                                                 <div class="mb-1">@effect.Description</div>
                                             }
+                                            @if (effect.NextEffect is { } next)
+                                            {
+                                                <div class="text-muted next-effect-line">When it ends: @GameMechanics.Effects.NextEffectText.Describe(next)</div>
+                                            }
                                             @if (!string.IsNullOrEmpty(effect.Location))
                                             {
                                                 <div class="text-muted">Location: @FormatLocation(effect.Location)</div>
@@ -778,6 +782,7 @@
         EffectType.Disease => 3,
         EffectType.Buff => 4,
         EffectType.SpellEffect => 5,
+        EffectType.Drug => 5,
         EffectType.ItemEffect => 6,
         _ => 99
     };
@@ -790,6 +795,7 @@
         EffectType.Buff => "Buffs",
         EffectType.Debuff => "Debuffs",
         EffectType.SpellEffect => "Spell Effects",
+        EffectType.Drug => "Drugs",
         EffectType.ItemEffect => "Item Effects",
         EffectType.Environmental => "Environmental",
         _ => "Other Effects"
@@ -803,6 +809,7 @@
         EffectType.Buff => "bi-arrow-up-circle",
         EffectType.Debuff => "bi-arrow-down-circle",
         EffectType.SpellEffect => "bi-magic",
+        EffectType.Drug => "bi-capsule",
         EffectType.ItemEffect => "bi-gem",
         EffectType.Environmental => "bi-cloud",
         _ => "bi-question-diamond"
@@ -814,6 +821,7 @@
         EffectType.Debuff or EffectType.Poison or EffectType.Disease => "bg-danger bg-opacity-10",
         EffectType.Condition => "bg-purple bg-opacity-10",
         EffectType.SpellEffect => "bg-primary bg-opacity-10",
+        EffectType.Drug => "bg-warning bg-opacity-10",
         EffectType.Concentration => "bg-info bg-opacity-10",
         _ => "bg-light text-dark"
     };
@@ -825,6 +833,7 @@
         EffectType.Disease => "#6f42c1",
         EffectType.Condition => "#ffc107",
         EffectType.SpellEffect => "#0d6efd",
+        EffectType.Drug => "#fd7e14",
         EffectType.ItemEffect => "#20c997",
         _ => "#6c757d"
     };

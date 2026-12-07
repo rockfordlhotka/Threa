@@ -164,6 +164,13 @@
                                        Placeholder="Until removed" />
                     </div>
                 </div>
+                @if (Effect.DurationRounds.HasValue)
+                {
+                    @* What starts on the user when it runs its course (a drug's crash) *@
+                    <div class="mt-3">
+                        <Threa.Client.Components.Shared.NextEffectPicker @bind-Value="Effect.NextEffect" />
+                    </div>
+                }
             }
         </RadzenFieldset>
 
@@ -279,7 +286,8 @@
     };
 
     private string Summary => ItemEffectSummary.WhatItDoes(Effect.Trigger, Effect.Name, Effect.EffectType,
-        Effect.DurationRounds, Effect.BehaviorState, Effect.IsCursed, Effect.IsToggleable, Effect.ToggleApCost);
+        Effect.DurationRounds, Effect.BehaviorState, Effect.IsCursed, Effect.IsToggleable, Effect.ToggleApCost)
+        + (Effect.NextEffect is { } next ? $"; when it ends: {GameMechanics.Effects.NextEffectText.Describe(next)}" : "");
 
     /// <summary>Writes the settings back to the effect (none when there's nothing to keep).</summary>
     private void StateChanged()
@@ -311,6 +319,8 @@
         }
         if (trigger is ItemEffectTrigger.WhileEquipped or ItemEffectTrigger.WhilePossessed)
             Effect.DurationRounds = null;   // lasts while equipped or carried
+        if (trigger is not (ItemEffectTrigger.OnUse or ItemEffectTrigger.OnPickup))
+            Effect.NextEffect = null;       // only a used or picked-up item's timed effect runs its course
         if (trigger != ItemEffectTrigger.WhileEquipped)
             Effect.IsToggleable = false;
         StateChanged();
@@ -374,6 +384,9 @@
             return;
         }
         StateChanged();
+        // Nothing follows an effect that lasts until removed: it never runs its course
+        if (!Effect.DurationRounds.HasValue)
+            Effect.NextEffect = null;
         DialogService.Close(true);
     }
 
@@ -397,6 +410,7 @@
                 DefaultDurationValue = Effect.DurationRounds,
                 DurationType = Effect.DurationRounds.HasValue ? DurationType.Rounds : DurationType.Permanent,
                 StateJson = Effect.BehaviorState,
+                NextEffect = Effect.DurationRounds.HasValue ? Effect.NextEffect : null,
                 Tags = "",
                 IsSystem = false,
                 IsActive = true,

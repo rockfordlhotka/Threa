@@ -140,6 +140,26 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
         set => SetProperty(EffectDamageClassProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> NextEffectJsonProperty = RegisterProperty<string?>(nameof(NextEffectJson));
+    /// <summary>
+    /// <see cref="NextEffect"/> as stored (JSON), so it survives the clone and the dialog's undo.
+    /// </summary>
+    public string? NextEffectJson
+    {
+        get => GetProperty(NextEffectJsonProperty);
+        private set => SetProperty(NextEffectJsonProperty, value);
+    }
+
+    /// <summary>
+    /// The effect that starts on the character when this effect ends by running its course
+    /// (e.g. a drug's crash); null: nothing follows. See design/EFFECTS_SYSTEM.md "When an Effect Ends".
+    /// </summary>
+    public NextEffect? NextEffect
+    {
+        get => Threa.Dal.Dto.NextEffect.FromJson(NextEffectJson);
+        set => NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(value);
+    }
+
     /// <summary>
     /// Gets the display name for the trigger type.
     /// </summary>
@@ -270,6 +290,7 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             ToggleApCost = dto.ToggleApCost;
             ArmorRule = dto.ArmorRule;
             EffectDamageClass = dto.EffectDamageClass;
+            NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
         }
         BusinessRules.CheckRules();
     }
@@ -298,7 +319,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             IsToggleable = IsToggleable,
             ToggleApCost = ToggleApCost,
             ArmorRule = ArmorRule,
-            EffectDamageClass = EffectDamageClass
+            EffectDamageClass = EffectDamageClass,
+            NextEffect = NextEffect
         };
     }
 

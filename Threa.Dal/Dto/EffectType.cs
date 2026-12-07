@@ -38,7 +38,7 @@ public enum EffectType
     Debuff = 5,
 
     /// <summary>
-    /// Magical effect from a spell.
+    /// Magical effect from a spell: an ordinary effect (modifiers, per-round damage/healing).
     /// </summary>
     SpellEffect = 6,
 
@@ -67,5 +67,11 @@ public enum EffectType
     /// Concentration effect for long-running actions (reloading, rituals, etc.).
     /// Progress tracked per round, can be interrupted.
     /// </summary>
-    Concentration = 11
+    Concentration = 11,
+
+    /// <summary>
+    /// A drug, potion or stimulant. One made in code (<c>DrugState</c>) has doses, overdose and
+    /// interactions; one the GM makes is an ordinary effect. Its crash is its next effect.
+    /// </summary>
+    Drug = 12
 }

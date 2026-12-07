@@ -41,6 +41,7 @@ public static class PlayView
         Threa.Dal.Dto.EffectType.Disease => "var(--color-accent-secondary)",
         Threa.Dal.Dto.EffectType.Condition => "var(--color-accent-gold)",
         Threa.Dal.Dto.EffectType.SpellEffect => "var(--color-accent-blue)",
+        Threa.Dal.Dto.EffectType.Drug => "var(--color-accent-orange, #fd7e14)",
         Threa.Dal.Dto.EffectType.ItemEffect => "var(--color-accent-primary)",
         _ => "var(--color-text-primary)"
     };
