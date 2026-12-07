@@ -669,6 +669,12 @@ public class CombatService
             ? refusal
             : $"Sprint: up to {Sprinting.SprintMeters} m as an action, or {Sprinting.FullRoundMeters} m taking the whole round";
 
+    /// <summary>Why the character can't take a sprint action at the cost a screen offers first
+    /// (<see cref="ActionCost.DefaultType"/>), or null.</summary>
+    public static string? SprintRefusalAtDefaultCost(CharacterEdit character) =>
+        SprintRefusal(character, SprintKind.Sprint,
+            ActionCost.For(ActionCost.DefaultType(character.ActionPoints.Available, character.Fatigue.Value)));
+
     /// <summary>
     /// Sprints, as the Play page's Sprint does (MOVEMENT.md): an action paid with
     /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode.

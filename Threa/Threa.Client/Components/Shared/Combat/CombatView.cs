@@ -110,8 +110,7 @@ public static class CombatView
 
     /// <summary>Whether the character can take a sprint (an action) now, at the cost the screen offers first.</summary>
     public static bool CanSprint(CharacterEdit? character) =>
-        character != null && CombatService.SprintRefusal(character, SprintKind.Sprint,
-            GameMechanics.Combat.ActionCost.For(GameMechanics.Combat.ActionCost.DefaultType(character.ActionPoints.Available, character.Fatigue.Value))) == null;
+        character != null && CombatService.SprintRefusalAtDefaultCost(character) == null;
 
     public static bool CanRest(CharacterEdit? character) =>
         character != null && CombatService.RestRefusal(character, 1) == null;

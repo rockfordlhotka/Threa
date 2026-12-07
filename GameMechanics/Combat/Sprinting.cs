@@ -29,9 +29,6 @@ public static class Sprinting
 
     /// <summary>How far <paramref name="kind"/> lets the character move this round.</summary>
     public static int Meters(SprintKind kind) => kind == SprintKind.FullRound ? FullRoundMeters : SprintMeters;
-
-    /// <summary>The sprint's name, as screens and the activity log show it.</summary>
-    public static string Describe(SprintKind kind) => kind == SprintKind.FullRound ? "full-round sprint" : "sprint";
 }
 
 /// <summary>What <see cref="CombatService.Sprint"/> did.</summary>
