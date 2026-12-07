@@ -638,7 +638,6 @@
                         {
                             if (view.Fog.Tint && map != null && message.TokenId is { } seenId && shownTokens.Contains(seenId))
                                 await map.InvokeVoidAsync("moveToken", seenId, message.X, message.Y);
-                            notice = null;
                             await ReloadAsync();
                             break;
                         }
@@ -727,11 +726,25 @@
     [JSInvokable]
     public async Task FogBrushed(double[] points, double radius)
     {
-        if (!CanEditFog || points == null || points.Length < 2)
-            return;
         var kind = brushMode;
         var target = brushTarget;
-        await RunWallCommandAsync(() => fogPortal.ExecuteAsync(TableId, target, kind, points, radius), "The fog wasn't changed");
+        // Done: the fog comes back with the update and replaces the stroke; not done: the stroke goes
+        if (!CanEditFog || points == null || points.Length < 2
+            || !await RunWallCommandAsync(() => fogPortal.ExecuteAsync(TableId, target, kind, points, radius), "The fog wasn't changed"))
+            await ClearBrushAsync();
+    }
+
+    private async Task ClearBrushAsync()
+    {
+        try
+        {
+            if (map != null)
+                await map.InvokeVoidAsync("clearBrush");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
     }
 
     private async Task ResetExplorationAsync()

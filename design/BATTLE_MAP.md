@@ -401,15 +401,24 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   mode, any party character's: every player character on the scene and every one with a record of
   it), plus their own tokens, never a token players may not see; the **doors** whose cells they have
   seen (explored or seen now); their `Fog` (`SceneFog`: the explored mask in base64, each eye's sight
-  polygon and darkness radius, whether all is lit, the lit areas of the lights that reach what the
-  eyes see, and the last-seen markers, the most recent one per token across the party in Shared
-  mode, not for tokens shown); and `Lights` (glows) only for those lights. The **GM** gets everything
+  polygon and darkness radius, whether all is lit, otherwise `LitNow`: the cells lit and in an eye's
+  sight now, a mask, so nothing about lit places out of sight is sent, and the last-seen markers, the most recent one per token across the party in Shared
+  mode, not for tokens shown); and `Lights` (glows) only for the lights whose area meets an eye's
+  sight polygon (a corner inside the other, or crossing edges). The **GM** gets everything
   plus the party's fog with `Tint` set (no markers), all the lights and `Party` (the player characters
   on the scene). The table's **agent** keeps the GM-like view without fog (stage 10 gives NPCs their
   own sight). **View-as**: `SceneView` fetched with a second criterion, a character id or
   `SceneView.ViewAsParty` (0), the GM only (`SceneViewRule`): exactly what that character sees on its
   own (whatever the mode), or the party's view, as a player would get it (hidden NPCs left out).
   `BakedLighting`: the lights light for vision and aren't sent as glows.
+- **Attack facts follow sight** (`MapQueries.GetFactsAsync`): for a caller who doesn't see everything
+  (a player; not the GM, an administrator or the agent), a target the attacker's character doesn't
+  see now (or, with Shared vision, that no party character sees) gets `MapTargetFacts.Unseen`: known,
+  `CanSee` false, no distance, range, line of sight or cover ("can't see it"). `MapTargeting.Refusal`
+  refuses it ("You can't see Guard."), so the Actions tab's target list and the Play page's map card
+  show only that; the GM's facts are the map's, so the GM table's character modal can still allow an
+  attack the map refuses. A target the party sees but the attacker doesn't is the map's usual "no
+  line of sight".
 - Commands (`GameMechanics/Map/VisionCommands.cs`, the table's GM, on the active scene):
   `VisionModeSetter` and `FogEditor` (reveal or hide the cells within a radius of a brush stroke, up to
   50 squares and 2000 points, for one character or `FogEditor.Party`; or reset: forget explored area
@@ -417,7 +426,8 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   back on the next view (hiding it is undone at once).
 - Client: `threa-map.js` `setVision({ fog, lights })` draws the fog as one texture from an offscreen
   canvas a few pixels a square: the explored mask scaled up smoothly (soft edges), then each eye's
-  sight polygon cut out where it is lit (the light areas, its darkness circle, or all of it); black
+  sight polygon cut out where it is lit (the `LitNow` cells scaled up smoothly, its darkness circle,
+  or all of it); black
   where unexplored, 60 % where explored, clear where seen; the GM's tint is 45 % / 18 %; outside the
   grid counts as unexplored. Markers are faded, dashed tokens with the name and "2 rounds ago". Lights
   are radial-gradient glows added onto the art (a cone light's cut to its wedge). Nothing animates
@@ -435,9 +445,11 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 - A player's view is black until their character (or, shared, the party) has a token on the scene.
 - Known limits: a player hears that some token moved (their view fetches again) even when they see
   no change; a light counts as reaching what they see when its area and an eye's sight polygon
-  overlap (a corner inside the other, or crossing edges); the lit-area polygons of lights they see are sent whole (they show the shape of the
-  room the light is in, which the art shows anyway); a light's polygon is cut to the straight pieces
-  of its reach, so a point at the very edge of its radius may read as dark.
+  overlap (a corner inside the other, or crossing edges), and its glow (position, radii, colour) is
+  then sent whole, though the fog covers what of it they don't see; lit areas are sent as half-square
+  cells (the canvas cuts their outer edge to the glows' circles, so only shadow edges cast inside
+  sight are soft, and with baked lighting, which sends no glows, the outer edge too); a light's polygon is cut
+  to the straight pieces of its reach, so a point at the very edge of its radius may read as dark.
 
 ## Using positions in the rules
 

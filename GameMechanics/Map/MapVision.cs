@@ -106,9 +106,6 @@ public static class MapVision
         mask.FillPolygon(squares, (c, r, x, y) =>
             darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r]
             || new MapPoint(x, y).DistanceTo(eyeSquares) <= near + MapGeometry.Epsilon);
-        // The darkness disk itself, where the polygon's cells missed it (a token right by a wall)
-        if (darkness == DarknessRule.SeeOnlyNearby)
-            mask.FillCircle(eyeSquares, near, (c, r, x, y) => MapGeometry.InPolygon(squares, new MapPoint(x, y)));
     }
 
     /// <summary>
@@ -383,6 +380,15 @@ public sealed class FogMask
 
     /// <summary>How many cells are set.</summary>
     public int Count => _bits.Sum(b => System.Numerics.BitOperations.PopCount(b));
+
+    /// <summary>Clears every cell not set in <paramref name="other"/> (same shape).</summary>
+    public void IntersectWith(FogMask other)
+    {
+        if (other.Columns != Columns || other.Rows != Rows)
+            throw new ArgumentException("The masks have different shapes.", nameof(other));
+        for (var i = 0; i < _bits.Length; i++)
+            _bits[i] &= other._bits[i];
+    }
 
     /// <summary>Sets every cell set in <paramref name="other"/> (same shape); whether anything changed.</summary>
     public bool UnionWith(FogMask other)

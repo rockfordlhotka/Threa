@@ -78,6 +78,8 @@ public class FogEditor : CommandBase<FogEditor>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] ISceneExplorationDal explorationDal,
         [Inject] SceneVisibility visibility, [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
+        if (!Enum.IsDefined(kind))
+            throw new ArgumentOutOfRangeException(nameof(kind));
         if (kind != FogEditKind.Reset)
         {
             if (points == null || points.Length < 2 || points.Length % 2 != 0 || points.Length > MaxStrokePoints * 2

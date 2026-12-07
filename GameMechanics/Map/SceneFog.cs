@@ -19,16 +19,26 @@ namespace GameMechanics.Map;
 /// <param name="Explored">The explored cells, as <see cref="SceneExplorationDto.Mask"/> stores them, base64.</param>
 /// <param name="Eyes">Whose sight is clear now.</param>
 /// <param name="AllLit">The ambient light lights everything (or darkness doesn't limit sight).</param>
-/// <param name="LitAreas">The areas lights reach (flat x, y lists), where <see cref="AllLit"/> is false.</param>
+/// <param name="LitNow">Where <see cref="AllLit"/> is false: the cells lit that an eye has in sight now
+/// (the mask's shape, base64), so nothing about lit places out of sight is sent; null when all is lit.</param>
 /// <param name="LastSeen">Markers where tokens were last seen.</param>
 public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows, string Explored,
-    IReadOnlyList<SceneFogEye> Eyes, bool AllLit, IReadOnlyList<double[]> LitAreas, IReadOnlyList<SceneLastSeen> LastSeen)
+    IReadOnlyList<SceneFogEye> Eyes, bool AllLit, string? LitNow, IReadOnlyList<SceneLastSeen> LastSeen)
 {
-    // The explored bits, decoded on first use (not serialized: a private field)
+    // The explored and lit bits, decoded on first use (not serialized: private fields)
     private byte[]? _bits;
+    private byte[]? _litBits;
 
-    /// <summary>Whether the cell holding (x, y) squares is explored (for tests and server-side checks; the canvas reads the mask itself).</summary>
-    public bool IsExplored(double x, double y)
+    /// <summary>Whether the cell holding (x, y) squares is lit and in an eye's sight now (all lit: in sight is enough).</summary>
+    public bool IsLitNow(double x, double y)
+    {
+        if (LitNow == null)
+            return AllLit;
+        _litBits ??= Convert.FromBase64String(LitNow);
+        return Bit(_litBits, x, y);
+    }
+
+    private bool Bit(byte[] bits, double x, double y)
     {
         if (x < 0 || y < 0)
             return false;
@@ -36,8 +46,14 @@ public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows,
         if (c >= Columns || r >= Rows)
             return false;
         var i = r * Columns + c;
+        return i >> 3 < bits.Length && (bits[i >> 3] & (1 << (i & 7))) != 0;
+    }
+
+    /// <summary>Whether the cell holding (x, y) squares is explored (for tests and server-side checks; the canvas reads the mask itself).</summary>
+    public bool IsExplored(double x, double y)
+    {
         _bits ??= Convert.FromBase64String(Explored);
-        return i >> 3 < _bits.Length && (_bits[i >> 3] & (1 << (i & 7))) != 0;
+        return Bit(_bits, x, y);
     }
 }
 
@@ -45,7 +61,8 @@ public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows,
 public sealed record SceneFogEye(int CharacterId, double X, double Y, double[] Polygon, double DarkRadius);
 
 /// <summary>A token where a viewer last saw it (squares), with the game time and how long ago.</summary>
-public sealed record SceneLastSeen(Guid TokenId, string Name, SceneTokenKind Kind, bool IsNpc, double X, double Y,
+/// <param name="Kind">"Character" or "Object", as the canvas has tokens' kinds.</param>
+public sealed record SceneLastSeen(Guid TokenId, string Name, string Kind, bool IsNpc, double X, double Y,
     double SizeMeters, long GameTime, string Ago);
 
 /// <summary>A light drawn as a glow (squares; rotation as the geometry has it, 0 = right, clockwise).</summary>
@@ -71,7 +88,19 @@ public static class SceneFogs
             explored.UnionWith(vision.ExploredBy(id));
         var eyes = Eyes(vision, characterIds).ToList();
         var allLit = vision.Light.AllLit || MapVision.Darkness == DarknessRule.IgnoreLight;
-        var lit = allLit ? [] : RelevantLights(vision, eyes, tint).Select(l => Flat(l.Area, mps)).ToList();
+        // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight)
+        string? litNow = null;
+        if (!allLit)
+        {
+            var cells = vision.Shape.Empty();
+            foreach (var eye in eyes)
+            {
+                var inSight = eye.VisibleNow.Clone();
+                inSight.IntersectWith(vision.LitCells ?? vision.Shape.Empty());
+                cells.UnionWith(inSight);
+            }
+            litNow = cells.ToBase64();
+        }
 
         var lastSeen = new List<SceneLastSeen>();
         if (!tint)
@@ -84,14 +113,14 @@ public static class SceneFogs
                 if (seenNow.Contains(group.Key) || visibleTokens.Contains(group.Key) || !byId.TryGetValue(group.Key, out var token))
                     continue;
                 var latest = group.OrderByDescending(r => r.GameTime).First();
-                lastSeen.Add(new SceneLastSeen(token.Id, NameOf(token), token.Kind, token.Character?.IsNpc ?? false,
+                lastSeen.Add(new SceneLastSeen(token.Id, NameOf(token), token.Kind.ToString(), token.Character?.IsNpc ?? false,
                     latest.X, latest.Y, token.SizeMeters > 0 ? token.SizeMeters : MapFootprint.HumanSize, latest.GameTime, Ago(now - latest.GameTime)));
             }
         }
         return new SceneFog(tint, explored.CellSize, explored.Columns, explored.Rows, explored.ToBase64(),
             eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.Sight, mps),
                 MapVision.SeesWithoutLightMeters / mps)).ToList(),
-            allLit, lit, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList());
+            allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList());
     }
 
     /// <summary>

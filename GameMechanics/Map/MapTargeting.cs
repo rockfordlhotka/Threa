@@ -36,6 +36,9 @@ public static class MapTargeting
     {
         if (!facts.Known || actionType == TargetingActionType.Medical)
             return null;
+        // Stage 5: the attacker's side doesn't see it now (the facts say nothing else)
+        if (!facts.CanSee)
+            return $"You can't see {targetName}.";
         var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
         if (!facts.HasLineOfSight)
             return $"{targetName} can't be seen from here: the map shows no line of sight.";

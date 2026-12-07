@@ -405,7 +405,8 @@ public class MapVisionTests : TestBase
         }));
         var lit = await ViewAsync(Alice);
         Assert.IsTrue(Names(lit).Contains("Guard"), "a lantern by it");
-        Assert.AreEqual(1, lit.Fog!.LitAreas.Count);
+        Assert.IsTrue(lit.Fog!.IsLitNow(9.5, 5.5), "lit and in her sight");
+        Assert.IsFalse(lit.Fog.IsLitNow(3, 5.5), "dark where she stands (seen in the dark only nearby)");
         Assert.AreEqual(1, lit.Lights!.Count, "its glow");
         Assert.IsTrue(lit.Fog.IsExplored(9.5, 5.5));
         Assert.IsFalse(lit.Fog.IsExplored(13.5, 5.5), "dark beyond its reach");
@@ -427,7 +428,12 @@ public class MapVisionTests : TestBase
         var gm = await ViewAsync();
 
         Assert.AreEqual(0, alice.Lights!.Count);
-        Assert.AreEqual(0, alice.Fog!.LitAreas.Count);
+        Assert.IsFalse(alice.Fog!.IsLitNow(15, 5), "nothing of the lit room behind the wall is sent");
+        Assert.IsNotNull(alice.Fog.LitNow);
+        Assert.AreEqual(0, FogMask.FromStored(new SceneExplorationDto
+        {
+            Columns = alice.Fog.Columns, Rows = alice.Fog.Rows, CellSize = alice.Fog.CellSize, Mask = Convert.FromBase64String(alice.Fog.LitNow)
+        }, FogMask.For(20, 10))!.Count);
         Assert.AreEqual(1, gm.Lights!.Count);
     }
 
@@ -506,6 +512,66 @@ public class MapVisionTests : TestBase
         Assert.IsFalse(alice.Fog!.IsExplored(15, 8), "forgotten");
         Assert.IsTrue(alice.Fog.IsExplored(3, 5));
         Assert.IsTrue((await ViewAsync(Bob)).Fog!.IsExplored(15, 8), "Bob's is his");
+    }
+
+    [TestMethod]
+    public async Task FogEditor_UnknownKind_IsRefused()
+    {
+        var w = await SetupRoomsAsync();
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await Assert.ThrowsAsync<DataPortalException>(() =>
+            Portal<FogEditor>().ExecuteAsync(w.TableId, FogEditor.Party, (FogEditKind)42, new[] { 1.0, 1 }, 1.0));
+    }
+
+    // ----- What a player may learn through the attack facts -----
+
+    private MapQueries Queries => Services!.GetRequiredService<MapQueries>();
+
+    [TestMethod]
+    public async Task MapQueries_TargetHerCharacterDoesntSee_OnlyCantSee()
+    {
+        var w = await SetupRoomsAsync();
+        await SplitWithDoorAsync(w);
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await PlaceAsync(w, w.Guard, 9.5, 5.5);
+
+        SignInAsPlayer(Alice);
+        var facts = await Queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard);
+        SignInAsGm();
+        var gmFacts = await Queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard);
+
+        Assert.IsTrue(facts.Known);
+        Assert.IsFalse(facts.CanSee);
+        Assert.AreEqual((0.0, 0, Combat.CoverType.None), (facts.Meters, facts.RangeValue, facts.SuggestedCover), "no distance, no cover");
+        Assert.AreEqual("can't see it", facts.Describe());
+        Assert.AreEqual("You can't see Guard.", MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, "Guard"));
+        Assert.AreEqual("You can't see Guard.", MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts, "Guard"));
+        Assert.IsTrue(gmFacts.CanSee, "the GM's facts are the map's");
+        Assert.IsTrue(gmFacts.Meters > 0);
+    }
+
+    [TestMethod]
+    public async Task MapQueries_SharedAndPerCharacter_PartysSightOrHerOwn()
+    {
+        var w = await SetupRoomsAsync();
+        await SplitWithDoorAsync(w);
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await PlaceAsync(w, w.BobPc, 12.5, 5.5);
+        await PlaceAsync(w, w.Guard, 9.5, 2.5);
+
+        SignInAsPlayer(Alice);
+        var shared = await Queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard);
+        Assert.IsTrue(shared.CanSee, "Bob sees it: the party does");
+        Assert.IsFalse(shared.HasLineOfSight, "but not from her: the map's own refusal");
+        StringAssert.Contains(MapTargeting.Refusal(TargetingActionType.RangedAttack, shared, "Guard"), "no line of sight");
+
+        SignInAsGm();
+        await Portal<VisionModeSetter>().ExecuteAsync(w.TableId, SceneVisionMode.PerCharacter);
+        SignInAsPlayer(Alice);
+        Assert.IsFalse((await Queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard)).CanSee);
+        SignInAsPlayer(Bob);
+        var bobs = await Queries.GetFactsAsync(w.TableId, w.BobPc, w.Guard);
+        Assert.IsTrue(bobs.CanSee && bobs.HasLineOfSight && bobs.Meters > 0);
     }
 
     [TestMethod]

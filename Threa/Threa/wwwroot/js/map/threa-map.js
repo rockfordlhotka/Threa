@@ -1164,7 +1164,7 @@ class ThreaMap {
             tint: fog.tint,
             eyes: fog.eyes.length,
             allLit: fog.allLit,
-            litAreas: fog.litAreas.length,
+            litCells: fog.litNow ? [...atob(fog.litNow)].reduce((n, ch) => { let b = ch.charCodeAt(0), k = 0; while (b) { k += b & 1; b >>= 1; } return n + k; }, 0) : 0,
             lastSeen: fog.lastSeen.map(g => ({ ...g })),
             lights: (this.vision.lights || []).length,
             explored: (x, y) => this.isExplored(x, y)
@@ -1223,6 +1223,46 @@ class ThreaMap {
         ctx.imageSmoothingEnabled = true;
         ctx.drawImage(cells, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
 
+        // The lit cells in sight now (only those are sent), as a mask drawn the same way
+        let litCanvas = null;
+        if (!fog.allLit && fog.litNow) {
+            litCanvas = document.createElement('canvas');
+            litCanvas.width = cells.width;
+            litCanvas.height = cells.height;
+            const lctx = litCanvas.getContext('2d');
+            const litImage = lctx.createImageData(cells.width, cells.height);
+            const litBits = atob(fog.litNow);
+            for (let i = 0; i < fog.columns * fog.rows; i++)
+                if ((litBits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) litImage.data[i * 4 + 3] = 255;
+            lctx.putImageData(litImage, 0, 0);
+            // At full size, its outer edge cut to the glows' circles (or wedges) where they are sent
+            const full = document.createElement('canvas');
+            full.width = canvas.width;
+            full.height = canvas.height;
+            const fctx = full.getContext('2d');
+            fctx.imageSmoothingEnabled = true;
+            fctx.drawImage(litCanvas, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
+            const glows = (this.vision && this.vision.lights) || [];
+            if (glows.length > 0) {
+                fctx.globalCompositeOperation = 'destination-in';
+                fctx.beginPath();
+                for (const light of glows) {
+                    const cx = light.x * pps, cy = light.y * pps, r = Math.max(light.dimRadius, light.brightRadius) * pps;
+                    fctx.moveTo(cx, cy);
+                    if (light.angleDegrees < 360) {
+                        const a0 = (light.rotationDegrees - light.angleDegrees / 2) * Math.PI / 180;
+                        fctx.arc(cx, cy, r, a0, a0 + light.angleDegrees * Math.PI / 180);
+                    } else {
+                        fctx.moveTo(cx + r, cy);
+                        fctx.arc(cx, cy, r, 0, Math.PI * 2);
+                    }
+                    fctx.closePath();
+                }
+                fctx.fill();
+            }
+            litCanvas = full;
+        }
+
         ctx.globalCompositeOperation = 'destination-out';
         const path = flat => {
             ctx.beginPath();
@@ -1239,10 +1279,7 @@ class ThreaMap {
             if (fog.allLit) {
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
             } else {
-                for (const area of fog.litAreas || []) {
-                    path(area);
-                    ctx.fill();
-                }
+                if (litCanvas) ctx.drawImage(litCanvas, 0, 0);
                 ctx.beginPath();
                 ctx.arc(eye.x * pps, eye.y * pps, eye.darkRadius * pps, 0, Math.PI * 2);
                 ctx.fill();
