@@ -85,6 +85,8 @@ public static class ServiceCollectionExtensions
 
         // Battle map images: upload checks and the authorized image endpoint's reads
         services.AddScoped<Map.MapImageService>();
+        // ...and Universal VTT imports into the GM's maps
+        services.AddScoped<Map.MapImportService>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

@@ -1,0 +1,83 @@
+@* The combat content's Sprint screen: a sprint (an action, up to 9 m) or a full-round sprint (up to 25 m, nothing else this round), how to pay, then confirm or cancel *@
+@using GameMechanics.Combat
+
+<div class="card">
+    <div class="card-header">
+        <i class="bi bi-person-walking"></i> <strong>Sprint</strong>
+    </div>
+    <div class="card-body">
+        <p class="small text-muted mb-2">
+            Up to @Sprinting.FreeMeters m of moving about in a round is free. Further takes a sprint.
+        </p>
+        <div class="form-check mb-1">
+            <input class="form-check-input" type="radio" name="sprint-kind" id="sprint-kind-action"
+                   checked="@(kind == SprintKind.Sprint)" @onchange="() => kind = SprintKind.Sprint" />
+            <label class="form-check-label" for="sprint-kind-action">
+                <strong>Sprint</strong>: up to @Sprinting.SprintMeters m, an action. You can still act this round.
+            </label>
+        </div>
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="radio" name="sprint-kind" id="sprint-kind-full"
+                   checked="@(kind == SprintKind.FullRound)" @onchange="() => kind = SprintKind.FullRound" />
+            <label class="form-check-label" for="sprint-kind-full">
+                <strong>Full-round sprint</strong>: up to @Sprinting.FullRoundMeters m. Only before you act this
+                round; your other AP is held and you can't act again until the next round.
+            </label>
+        </div>
+        <div class="d-flex gap-3 mb-2">
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="sprint-cost" id="sprint-cost-fat"
+                       checked="@(costType == ActionCostType.OneAPOneFat)" @onchange="() => costType = ActionCostType.OneAPOneFat" />
+                <label class="form-check-label" for="sprint-cost-fat">1 AP + 1 FAT</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="sprint-cost" id="sprint-cost-ap"
+                       checked="@(costType == ActionCostType.TwoAP)" @onchange="() => costType = ActionCostType.TwoAP" />
+                <label class="form-check-label" for="sprint-cost-ap">2 AP</label>
+            </div>
+        </div>
+        @if (Character != null && GameMechanics.Effects.Behaviors.ConcentrationBehavior.IsConcentrating(Character))
+        {
+            <div class="alert alert-warning py-1 small">Sprinting ends your concentration.</div>
+        }
+        @if (Refusal is { } refusal)
+        {
+            <div class="alert alert-secondary py-1 small">@refusal</div>
+        }
+        <div class="d-flex justify-content-center gap-2">
+            <button class="btn btn-success" @onclick="Confirm" disabled="@(Refusal != null)">
+                <i class="bi bi-check"></i> Sprint
+            </button>
+            <button class="btn btn-outline-secondary" @onclick="OnCancel">
+                <i class="bi bi-x-lg"></i> Cancel
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+
+    /// <summary>Sprint this way, paying this cost (the owner pays through <c>CombatService.Sprint</c>).</summary>
+    [Parameter]
+    public EventCallback<(SprintKind Kind, ActionCost Cost)> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private SprintKind kind = SprintKind.Sprint;
+    private ActionCostType costType = ActionCostType.OneAPOneFat;
+
+    private ActionCost Cost => ActionCost.For(costType);
+
+    private string? Refusal => Character == null ? "No character." : CombatService.SprintRefusal(Character, kind, Cost);
+
+    protected override void OnInitialized()
+    {
+        if (Character != null)
+            costType = ActionCost.DefaultType(Character.ActionPoints.Available, Character.Fatigue.Value);
+    }
+
+    private Task Confirm() => OnConfirm.InvokeAsync((kind, Cost));
+}

@@ -85,6 +85,30 @@ Reading it, as the existing importers do:
 
 The file has no tokens, regions, layers or hidden flags: those are added in Threa.
 
+**Built (stage 4, the importer):** `UniversalVtt.ParseAsync` reads a file (up to 48 MB; unknown
+keys ignored; a data-URL image accepted) and `UniversalVtt.ApplyTo` puts it on a map's document;
+`MapImportService.ImportAsync` (game masters; their own map, or any for an administrator) uploads
+the image through `MapImageService` (same checks) and saves the map in one unit of work. The GM's
+Maps page imports a file as a new map (named from the box, else the file name); a map's setup page
+imports one into that map. Decisions:
+
+- The map origin is taken off every point, so the image's top-left is the grid's corner (offset 0)
+  and the background is placed at (0, 0) at the image's own size over `pixels_per_grid`.
+- Walls and lights from a file are marked `Imported`. Importing into a map replaces the image, the
+  grid and the imported walls, doors and lights; walls drawn in Threa, regions, notes, layers and the
+  meters per square are kept. A re-imported wall with the same two ends as an imported one keeps its
+  id and what the GM set on it (door kind and state, Move/Sight/Light, direction, cover): the GM's
+  edits win over the file's for that wall.
+- `line_of_sight` → walls (Normal for everything); `objects_line_of_sight` → object walls (Normal for
+  everything, no cover: the GM changes them in the editor); a closed portal → a closed door; an
+  open portal → a window (Move Normal, Sight and Light None). Walls go on a Walls layer and lights on
+  a Lights layer, made when the file has any.
+- A light's one `range` becomes dim out to the range and bright out to half of it; its color loses
+  the alpha (`#RRGGBB`); `shadows: false` → not blocked by walls. `intensity` is ignored.
+- `ambient_light` (AARRGGBB) → ambient level = the color's luminance × its alpha (`ffffffff` is 1).
+- Rocky's Inkarnate export (Chirfa level 1) imports as the image and a 40 × 40 grid at 100 px, with
+  no walls; the importer says so ("draw them in Threa").
+
 ### Foundry VTT scene JSON (import second)
 
 Foundry's scene export is the richest widely used description of walls, doors, lights and regions.
@@ -560,14 +584,15 @@ One PR each; each leaves the app working.
    scale setup on a plain image.
 3. **Scenes and tokens** (built): activate a scene at a table; the canvas module; place, drag and
    remove tokens; everyone sees everything; ruler and ping; live updates.
-4. **Universal VTT import, walls and doors**: importer; wall/door editor; moves stop at walls;
+4. **Universal VTT import, walls and doors**: importer (built); wall/door editor; moves stop at walls;
    doors open and close.
 5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
    switch, hidden tokens, view-as, the fog brush.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
    map; area templates.
-8. **Movement**: `CombatService.Sprint`, per-round metering, terrain, moving flags.
+8. **Movement**: `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
+   MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.
 11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect

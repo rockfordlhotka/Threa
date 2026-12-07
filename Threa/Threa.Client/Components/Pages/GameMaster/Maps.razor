@@ -9,6 +9,7 @@
 
 @inject IDataPortal<MapList> mapListPortal
 @inject IDataPortal<MapEdit> mapPortal
+@inject MapImportService importService
 @inject RenderModeProvider RenderModeProvider
 @inject NavigationManager NavigationManager
 
@@ -38,7 +39,16 @@
                 <i class="bi bi-plus-lg me-1"></i>New map
             </button>
         </form>
-    </div>
+        <div class="d-flex gap-2 align-items-center mt-2">
+            <label class="form-label mb-0 text-nowrap" for="import-map">Or import a map file</label>
+            <InputFile id="import-map" class="form-control form-control-sm" style="max-width: 24rem;"
+                       accept=".dd2vtt,.uvtt,.df2vtt" OnChange="ImportAsync" disabled="@busy" data-testid="import-map" />
+        </div>
+        <div class="form-text">
+            Universal VTT (.dd2vtt from Inkarnate, Dungeondraft or Dungeon Alchemist; .uvtt; .df2vtt): the image,
+            grid, walls, doors and lights. Name it with the box above, or it takes the file's name.
+        </div>
+   </div>
 </div>
 
 @if (maps == null)
@@ -157,6 +167,40 @@ else
         catch (Exception ex)
         {
             errorMessage = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // A Universal VTT file becomes a new map; then its setup page opens to check the grid
+    private async Task ImportAsync(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        errorMessage = null;
+        if (file.Size > UniversalVtt.MaxFileBytes)
+        {
+            errorMessage = MapImportService.TooLargeMessage;
+            return;
+        }
+        busy = true;
+        try
+        {
+            var name = string.IsNullOrWhiteSpace(newName) ? System.IO.Path.GetFileNameWithoutExtension(file.Name) : newName.Trim();
+            await using var stream = file.OpenReadStream(UniversalVtt.MaxFileBytes);
+            var result = await importService.ImportAsync(stream, null, name);
+            if (result.MapId is { } id)
+            {
+                newName = string.Empty;
+                NavigationManager.NavigateTo($"/gamemaster/maps/{id}?imported={Uri.EscapeDataString(result.Summary!.Describe())}");
+                return;
+            }
+            errorMessage = result.Error ?? UserErrors.Generic;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = UserErrors.Describe(ex) ?? UserErrors.Generic;
         }
         finally
         {
