@@ -708,7 +708,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         Y = token.Y;
         SizeMeters = token.SizeMeters > 0 ? token.SizeMeters : 1.0;
         Rotation = token.Rotation;
-        IsNpc =token.Character?.IsNpc ?? false;
+        IsNpc = token.Character?.IsNpc ?? false;
         HiddenFromPlayers = !SceneView.PlayersSee(token);
         IsMine = isMine;
         CanMove = canMove;

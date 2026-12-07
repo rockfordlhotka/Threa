@@ -257,6 +257,12 @@ public class MapLightDto
 
     /// <summary>Came from a map file (Universal VTT): a re-import replaces it.</summary>
     public bool Imported { get; set; }
+
+    /// <summary>
+    /// Where the map file put an imported light (squares; null for one drawn in Threa, or imported
+    /// before stage 12): a re-import finds the light it replaces by it, so one the GM moved keeps its id.
+    /// </summary>
+    public MapPointDto? ImportedAt { get; set; }
 }
 
 public enum MapRegionShape

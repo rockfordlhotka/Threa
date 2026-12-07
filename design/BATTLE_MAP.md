@@ -610,11 +610,12 @@ those outside see in: no rule needed, the geometry does it.
   (as deleting a layer clears those naming its lights). `SceneLightEditor` publishes
   `MapUpdateKind.VisionChanged` (every view fetches again; no new update kind), and `RegionsChanged`
   when it cleared a trigger.
-- **Imported lights** can be changed and stay `Imported`: a re-import still replaces only imported
-  lights, but a file light at the same place as an imported one keeps that one's id (a trigger names
-  it) and what the GM set on it: name, cone, rotation, on/off, flicker, layer (`UniversalVtt.ApplyTo`,
-  as re-imported walls keep the GM's settings by their ends). The radii, color and walls come from
-  the file again.
+- **Imported lights** can be changed (moved too) and stay `Imported`: a re-import still replaces only
+  imported lights, but a file light where the file put an imported one before (`MapLightDto.ImportedAt`,
+  the file's position, kept when the GM moves it) keeps that one's id (a trigger names it) and what the
+  GM set on it: where it is now, name, cone, rotation, on/off, flicker, layer (`UniversalVtt.ApplyTo`, as
+  re-imported walls keep the GM's settings by their ends). The radii, color and walls come from the
+  file again. Region triggers that named an imported light the file no longer has stop naming it.
 - **At the table**: `LightSetter` (the table's GM only, the active scene) switches a light on or off
   in place (`ISceneDal.SetLightOnAsync`, `json_set` on that light's `On`, as `DoorSetter` sets a door):
   the document's version stays (an editor holding the scene can still save) and `UpdatedAt` moves, so
@@ -652,7 +653,7 @@ those outside see in: no rule needed, the geometry does it.
   `threa-map.js` (`setLights`, `setLightOptions`; drawn only in the `light-edit` tool): a marker per
   light (its color, hollow when off, faded on a layer out of play; the picked one with its dim and
   bright circles or its cone's wedge), a cone's line ends in a handle; dragging a marker moves it
-  (`LightMoved`; free, Shift snaps to grid corners), dragging a handle aims the cone (`LightAimed`, in
+  (`LightMoved`; snapped as the wall tool's points are: to grid corners with snapping on, Shift the other way), dragging a handle aims the cone (`LightAimed`, in
   15° steps, Shift for any angle), a click picks (`LightClicked`), a click on the empty map places
   (`LightPlaced`). Flicker is cosmetic and on the client only: a flickering glow's strength (±14 %) and
   size (±3.5 %) waver with a few unrelated sines; still with `prefers-reduced-motion`. Shutters are drawn
@@ -662,7 +663,7 @@ those outside see in: no rule needed, the geometry does it.
 - Known limits: the Light tool edits the active scene only (as the wall tool); a light's on/off is
   switched from the list, not by clicking its marker; markers aren't drawn outside the Light tool.
 - Questions for Rocky (defaults taken): an imported light the GM changed stays imported (a re-import
-  replaces it, keeping the GM's settings for one at the same place); the preset radii; a move into
+  replaces it, keeping the GM's settings and position for the one the file puts in the same place); the preset radii; a move into
   shutters says "A wall is in the way."; only the GM switches map lights (a player's lamp is stage 14's).
 
 ### Facing (stage 13)

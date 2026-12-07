@@ -340,6 +340,45 @@ public class MapLightTests : TestBase
         Assert.AreEqual(2.0, again.BrightRadius, "the file's radii");
     }
 
+    [TestMethod]
+    public async Task Reimport_MovedImportedLight_KeepsItsIdAndPlace_GoneOneClearsTriggers()
+    {
+        var w = await SetupAsync();
+        var file = new UniversalVttMap
+        {
+            WidthSquares = 20, HeightSquares = 10, PixelsPerGrid = 100,
+            Lights = [new UvttLight(new UvttPoint(3, 3), 4, 1, "ffffcc66", true), new UvttLight(new UvttPoint(12, 6), 2, 1, "ffffffff", true)]
+        };
+        var map = await MapDal.GetMapAsync(w.MapId);
+        UniversalVtt.ApplyTo(map.Document, file, 1, 2000, 1000, merged: false);
+        await MapDal.SaveMapAsync(map);
+        var lights = (await MapDal.GetMapAsync(w.MapId)).Document.Lights;
+        var moved = lights.Single(l => l.Position.X == 3).Id;
+        var dropped = lights.Single(l => l.Position.X == 12).Id;
+        await Portal<MapLightEditor>().ExecuteAsync(w.MapId, MapLightChange.Move(moved, 5.5, 4.5));
+        map = await MapDal.GetMapAsync(w.MapId);
+        map.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(),
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), LightId = moved }, new MapRegionTriggerDto { Id = Guid.NewGuid(), LightId = dropped }]
+        });
+
+        // The file again, without the second light
+        UniversalVtt.ApplyTo(map.Document, new UniversalVttMap
+        {
+            WidthSquares = 20, HeightSquares = 10, PixelsPerGrid = 100,
+            Lights = [new UvttLight(new UvttPoint(3, 3), 4, 1, "ffffcc66", true)]
+        }, 1, 2000, 1000, merged: true);
+
+        var again = map.Document.Lights.Single();
+        Assert.AreEqual(moved, again.Id, "moved by the GM, still the file's light");
+        Assert.AreEqual((5.5, 4.5), (again.Position.X, again.Position.Y), "where the GM put it");
+        Assert.AreEqual((3.0, 3.0), (again.ImportedAt!.X, again.ImportedAt.Y));
+        var triggers = map.Document.Regions.Single().Triggers;
+        Assert.AreEqual(moved, triggers[0].LightId);
+        Assert.IsNull(triggers[1].LightId, "the file no longer has that light");
+    }
+
     // ----- SceneLightEditor and LightSetter -----
 
     [TestMethod]
@@ -458,6 +497,30 @@ public class MapLightTests : TestBase
         Assert.IsTrue((await SceneDocAsync(w)).Lights.Single().On);
         Assert.IsFalse(log.Any(m => m.Contains("light", StringComparison.OrdinalIgnoreCase) || m.Contains("Brazier")), string.Join(" | ", log));
         Assert.IsTrue(Names(await ViewAsync(w, Alice)).Contains("Guard"), "the players see what it lights");
+    }
+
+    [TestMethod]
+    public async Task Trigger_LightAlreadyAsItSays_ReportsNothing()
+    {
+        var w = await SetupAsync();
+        var lightId = await AddSceneLightAsync(w, Lamp(9.5, 4.5));
+        var regionId = (await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionShape.Rectangle, new[] { 3.0, 0, 4, 10 }, 0.0)).RegionId;
+        var region = (await SceneDocAsync(w)).Regions.Single(r => r.Id == regionId);
+        var triggerId = Guid.NewGuid();
+        region.Triggers = [new MapRegionTriggerDto { Id = triggerId, When = MapTriggerWhen.Manual, LightId = lightId, LightOn = true }];
+        await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionJson.Serialize(region));
+
+        List<MapUpdateMessage> updates = [];
+        TriggerFirer? fired = null;
+        updates = await CollectUpdatesAsync(w.TableId, async () => fired = await Portal<TriggerFirer>().ExecuteAsync(w.TableId, regionId, triggerId));
+
+        Assert.IsFalse((fired!.Done ?? string.Empty).Contains("light"), fired.Done);
+        Assert.IsFalse(updates.Any(u => u.Kind == MapUpdateKind.VisionChanged), "nothing changed");
+
+        await Portal<LightSetter>().ExecuteAsync(w.TableId, lightId, false);
+        fired = await Portal<TriggerFirer>().ExecuteAsync(w.TableId, regionId, triggerId);
+        StringAssert.Contains(fired.Done, "turned the light on");
+        Assert.IsTrue((await SceneDocAsync(w)).Lights.Single().On);
     }
 
     [TestMethod]

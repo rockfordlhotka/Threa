@@ -494,8 +494,10 @@ public sealed class SceneTriggers
                     await _sceneDal.SetLightOnAsync(sceneId, lightId, trigger.LightOn);
                     return true;
                 });
-                if (changed)
-                    SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
+                // Already as the trigger would have it: nothing done, nothing to report
+                if (!changed)
+                    return null;
+                SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
                 // A light can give the map away: the GM's only (the players see what it lights)
                 return new TriggerOutcome(trigger.LightOn ? "turned the light on" : "turned the light off", null);
             }, trigger.LightOn ? "the light wasn't turned on" : "the light wasn't turned off");

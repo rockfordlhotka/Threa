@@ -179,11 +179,12 @@ public static class UniversalVtt
         foreach (var old in document.Walls.Where(w => w.Imported))
             previous.TryAdd(EndsKey(old.A, old.B), old);
         var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
-        // A re-imported light where an imported one was (stage 12) keeps its id (a trigger names it) and
-        // what the GM set on it: name, cone, on/off, flicker, layer
+        // A re-imported light where the file put an imported one before (stage 12) keeps its id (a trigger
+        // names it) and what the GM set on it: where it is now (moved), name, cone, on/off, flicker, layer
         var previousLights = new Dictionary<(long, long), MapLightDto>();
         foreach (var old in document.Lights.Where(l => l.Imported))
-            previousLights.TryAdd(PointKey(old.Position), old);
+            previousLights.TryAdd(PointKey(old.ImportedAt ?? old.Position), old);
+        var replacedLightIds = document.Lights.Where(l => l.Imported).Select(l => l.Id).ToHashSet();
         var replacedLights = document.Lights.RemoveAll(l => l.Imported);
 
         var hasGeometry = file.Walls.Count + file.ObjectWalls.Count + file.Portals.Count > 0;
@@ -233,9 +234,11 @@ public static class UniversalVtt
                 BlockedByWalls = light.Shadows,
                 Imported = true
             };
+            added.ImportedAt = new MapPointDto { X = added.Position.X, Y = added.Position.Y };
             if (previousLights.Remove(PointKey(added.Position), out var old))
             {
                 added.Id = old.Id;
+                added.Position = new MapPointDto { X = old.Position.X, Y = old.Position.Y };
                 added.Name = old.Name;
                 added.Angle = old.Angle;
                 added.Rotation = old.Rotation;
@@ -246,6 +249,10 @@ public static class UniversalVtt
             }
             document.Lights.Add(added);
         }
+        // Region triggers stop naming the imported lights the file no longer has (as deleting one does)
+        replacedLightIds.ExceptWith(document.Lights.Select(l => l.Id));
+        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.LightId is { } id && replacedLightIds.Contains(id)))
+            trigger.LightId = null;
 
         return new UniversalVttImportSummary(walls, objects, doors, windows, document.Lights.Count(l => l.Imported),
             merged, replacedWalls, replacedLights);

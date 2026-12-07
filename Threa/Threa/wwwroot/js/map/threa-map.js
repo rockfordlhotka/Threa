@@ -269,6 +269,8 @@ class ThreaMap {
         this.drawWalls();
         this.drawNotes();
         this.drawVision();
+        // Stage 12: lights sent before the scene was are drawn now
+        this.drawLightMarkers();
         if (key !== this.sceneKey) {
             this.sceneKey = key;
             this.clearRuler();
@@ -615,6 +617,8 @@ class ThreaMap {
             this.wallRedraw = null;
             if (this.destroyed) return;
             this.drawWalls();
+            // Stage 12: the Light tool's markers keep their size on screen
+            this.drawLightMarkers();
             // Stage 6: the frames around art (picked, or hidden from players) keep their width on screen too
             if (this.overlays.some(o => o.hiddenFromPlayers || o.id === this.selectedOverlayId)) this.drawOverlays();
         }, 120);
@@ -1704,7 +1708,22 @@ class ThreaMap {
         if (this.destroyed || !this.app) return;
         this.mapLights = (lights || []).map(l => ({ ...l }));
         if (this.selectedLightId && !this.mapLights.some(l => l.id === this.selectedLightId)) this.selectedLightId = null;
-        if (!(this.gesture && this.gesture.kind === 'light')) this.drawLightMarkers();
+        // A light being dragged keeps where the drag has it: the gesture follows the new copy
+        const g = this.gesture;
+        if (g && g.kind === 'light') {
+            const fresh = this.mapLights.find(l => l.id === g.light.id);
+            if (fresh) {
+                if (g.moved) {
+                    fresh.x = g.light.x;
+                    fresh.y = g.light.y;
+                    fresh.rotation = g.light.rotation;
+                }
+                g.light = fresh;
+            } else {
+                this.gesture = null;
+            }
+        }
+        this.drawLightMarkers();
     }
 
     /** { editLights, selectedLightId }: the GM's Light tool and the light picked. */
@@ -1834,7 +1853,7 @@ class ThreaMap {
             if (!e.shiftKey) deg = Math.round(deg / 15) * 15;
             l.rotation = ((deg % 360) + 360) % 360;
         } else {
-            const p = this.snapPoint({ x: at.x + g.offset.x, y: at.y + g.offset.y }, !e.shiftKey);
+            const p = this.snapPoint({ x: at.x + g.offset.x, y: at.y + g.offset.y }, e.shiftKey);
             l.x = p.x;
             l.y = p.y;
         }
