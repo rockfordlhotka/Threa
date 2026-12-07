@@ -21,15 +21,18 @@ public class BatchActionService
     private readonly ITableDal _tableDal;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IMapUpdateService? _mapUpdates;
 
     public BatchActionService(
         IDataPortal<CharacterEdit> characterPortal,
         ITimeEventPublisher timeEventPublisher,
         ITableDal tableDal,
         IChildDataPortal<EffectRecord> effectPortal,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IMapUpdateService? mapUpdates = null)
     {
         _unitOfWork = unitOfWork;
+        _mapUpdates = mapUpdates;
         _characterPortal = characterPortal;
         _timeEventPublisher = timeEventPublisher;
         _tableDal = tableDal;
@@ -104,6 +107,8 @@ public class BatchActionService
                     EventType = TimeEventType.EndOfRound,
                     SourceId = "BatchActionService"
                 });
+            // Their tokens appear or disappear on the players' maps
+            _mapUpdates.CharactersChanged(request.TableId);
         }
 
         return result;
@@ -162,6 +167,8 @@ public class BatchActionService
                     EventType = TimeEventType.EndOfRound,
                     SourceId = "BatchActionService"
                 });
+            // Their tokens leave the map
+            _mapUpdates.CharactersChanged(request.TableId);
         }
 
         return result;

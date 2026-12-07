@@ -63,6 +63,14 @@ public class GameTable
     /// </summary>
     public DateTime? AgentKeyCreatedAt { get; set; }
 
+    /// <summary>
+    /// The table's active scene (design/BATTLE_MAP.md "Scene"), or null for none: the map is optional.
+    /// Its own column, not part of the JSON: set only by <see cref="ITableDal.SetActiveSceneAsync"/>,
+    /// so a table save from an older copy can't undo it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? ActiveSceneId { get; set; }
+
     // Connected characters (managed separately for efficiency)
     public List<TableCharacter> Characters { get; set; } = [];
 

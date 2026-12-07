@@ -1,0 +1,305 @@
+@* The GM table's battle map (design/BATTLE_MAP.md "Client"): put a map from the GM's library up
+   at the table (or an earlier scene, or none), place the party or a character, remove tokens,
+   lock token movement; the map itself is MapView. Every change is a command (SceneActivator,
+   TokenPlacer, TokenRemover, TokenLockSetter, SceneDeleter); the map views follow the updates. *@
+
+@using GameMechanics.Map
+@using Microsoft.Extensions.Logging
+@using Threa.Services
+
+@inject IDataPortal<MapList> mapListPortal
+@inject IDataPortal<SceneList> sceneListPortal
+@inject IDataPortal<SceneActivator> activatorPortal
+@inject IDataPortal<SceneDeleter> deleterPortal
+@inject IDataPortal<TokenPlacer> placerPortal
+@inject IDataPortal<TokenRemover> removerPortal
+@inject IDataPortal<TokenLockSetter> lockPortal
+@inject RenderModeProvider RenderModeProvider
+@inject ILogger<GmMapPanel> Logger
+
+<div class="card mb-3" data-testid="gm-map-panel">
+    <div class="card-header d-flex align-items-center gap-2">
+        <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none" @onclick="() => expanded = !expanded"
+                aria-expanded="@expanded" data-testid="gm-map-toggle">
+            <i class="bi @(expanded ? "bi-chevron-down" : "bi-chevron-right")"></i>
+            <strong><i class="bi bi-map"></i> Battle map</strong>
+        </button>
+        @if (view?.HasScene == true)
+        {
+            <span class="item-meta">@view.Name</span>
+        }
+        <a class="btn btn-sm btn-outline-secondary ms-auto" href="@($"/table/{TableId}/map")" target="_blank" rel="noopener"
+           title="The map alone, for a second screen">
+            <i class="bi bi-box-arrow-up-right"></i> Open in a window
+        </a>
+    </div>
+
+    @* Hidden, not removed, when collapsed: the map view (and its canvas) stays subscribed, so the
+       header's scene name stays current *@
+    @{
+        <div class="card-body @(expanded ? "" : "d-none")" data-testid="gm-map-body">
+            @if (message != null)
+            {
+                <div class="alert alert-@(messageIsError ? "danger" : "success") py-1 px-2 d-flex justify-content-between align-items-center" data-testid="gm-map-message">
+                    <span>@message</span>
+                    <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => message = null"></button>
+                </div>
+            }
+
+            <div class="row g-2 mb-2 align-items-end">
+                <div class="col-md-6">
+                    <label class="form-label small mb-1" for="gm-map-pick">Put up a map from your library</label>
+                    <div class="input-group input-group-sm">
+                        <select id="gm-map-pick" class="form-select" @bind="pickedMapId" data-testid="gm-map-pick">
+                            <option value="0">Choose a map...</option>
+                            @foreach (var m in maps)
+                            {
+                                <option value="@m.Id">@m.Name (@m.WidthSquares × @m.HeightSquares)</option>
+                            }
+                        </select>
+                        <button type="button" class="btn btn-primary" disabled="@(busy || pickedMapId == 0)" @onclick="PutUpMapAsync" data-testid="gm-map-activate">
+                            Put up
+                        </button>
+                    </div>
+                    @if (maps.Count == 0)
+                    {
+                        <div class="form-text">No maps yet: make one in <a href="/gamemaster/maps">Game Master → Maps</a>.</div>
+                    }
+                </div>
+                @if (view?.HasScene == true)
+                {
+                    <div class="col-md-6 d-flex gap-2 justify-content-md-end">
+                        <button type="button" class="btn btn-sm @(view.TokensLocked ? "btn-warning" : "btn-outline-secondary")" disabled="@busy"
+                                @onclick="ToggleLockAsync" data-testid="gm-map-lock"
+                                title="@(view.TokensLocked ? "Players can't move their tokens" : "Players move their own tokens")">
+                            <i class="bi @(view.TokensLocked ? "bi-lock-fill" : "bi-unlock")"></i>
+                            @(view.TokensLocked ? "Unlock tokens" : "Lock tokens")
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="TakeDownAsync" data-testid="gm-map-deactivate">
+                            <i class="bi bi-x-square"></i> Take the map down
+                        </button>
+                    </div>
+                }
+            </div>
+
+            @if (view?.HasScene == true)
+            {
+                <div class="row g-2 mb-2 align-items-end">
+                    <div class="col-md-6">
+                        <label class="form-label small mb-1" for="gm-map-place">Place a character (in the middle of the view)</label>
+                        <div class="input-group input-group-sm">
+                            <select id="gm-map-place" class="form-select" @bind="placeCharacterId" data-testid="gm-map-place-pick">
+                                <option value="0">Choose a character...</option>
+                                @foreach (var c in Characters ?? [])
+                                {
+                                    <option value="@c.CharacterId">@c.CharacterName@(c.IsNpc ? (c.VisibleToPlayers ? " (NPC)" : " (hidden NPC)") : "")@(OnMap(c.CharacterId) ? " - on the map" : "")</option>
+                                }
+                            </select>
+                            <button type="button" class="btn btn-outline-primary" disabled="@(busy || placeCharacterId == 0)" @onclick="PlaceCharacterAsync" data-testid="gm-map-place">
+                                Place
+                            </button>
+                        </div>
+                    </div>
+                    <div class="col-md-6 d-flex justify-content-md-end">
+                        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@busy" @onclick="PlacePartyAsync" data-testid="gm-map-place-party"
+                                title="Every player character at the table, around the middle of the view">
+                            <i class="bi bi-people"></i> Place the party here
+                        </button>
+                    </div>
+                </div>
+
+                @if (view.Tokens is { Count: > 0 } tokens)
+                {
+                    <div class="mb-2 d-flex flex-wrap gap-1" data-testid="gm-map-tokens">
+                        @foreach (var t in tokens)
+                        {
+                            <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? "bg-danger" : "bg-primary") d-inline-flex align-items-center gap-1">
+                                @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")
+                                <button type="button" class="btn-close btn-close-white" style="font-size: 0.55rem;" aria-label="Remove @t.Name from the map"
+                                        title="Remove from the map" disabled="@busy" @onclick="() => RemoveTokenAsync(t.Id)"></button>
+                            </span>
+                        }
+                    </div>
+                }
+            }
+
+            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" />
+
+            @if (scenes.Count > 0)
+            {
+                <details class="mt-2" data-testid="gm-map-scenes">
+                    <summary class="small">This table's scenes (@scenes.Count)</summary>
+                    <ul class="list-unstyled small mt-1 mb-0">
+                        @foreach (var s in scenes)
+                        {
+                            <li class="d-flex align-items-center gap-2 py-1">
+                                <span>@s.Name</span>
+                                <span class="item-meta">@s.CreatedAt.ToLocalTime().ToString("g"), @s.TokenCount token@(s.TokenCount == 1 ? "" : "s")</span>
+                                @if (s.IsActive)
+                                {
+                                    <span class="badge bg-success">Up now</span>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0" disabled="@busy" @onclick="() => PutUpSceneAsync(s.Id)">Put up again</button>
+                                }
+                                <button type="button" class="btn btn-sm btn-outline-danger py-0" disabled="@busy" @onclick="() => DeleteSceneAsync(s)">Delete</button>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TableId { get; set; }
+
+    /// <summary>The characters at the table, to place.</summary>
+    [Parameter]
+    public IEnumerable<GameMechanics.GamePlay.TableCharacterInfo>? Characters { get; set; }
+
+    private MapView? mapView;
+    private SceneView? view;
+    private List<MapInfo> maps = [];
+    private List<SceneInfo> scenes = [];
+    private int pickedMapId;
+    private int placeCharacterId;
+    private bool expanded = true;
+    private bool busy;
+    private string? message;
+    private bool messageIsError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        try
+        {
+            maps = (await mapListPortal.FetchAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the GM's maps failed");
+            Show($"Your maps couldn't be loaded: {UserErrors.Describe(ex)}", error: true);
+        }
+        await LoadScenesAsync();
+    }
+
+    private bool OnMap(int characterId) => view?.Tokens?.Any(t => t.CharacterId == characterId) == true;
+
+    private async Task LoadScenesAsync()
+    {
+        try
+        {
+            scenes = (await sceneListPortal.FetchAsync(TableId)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the scenes failed at table {TableId}", TableId);
+            scenes = [];
+        }
+    }
+
+    private async Task ViewChangedAsync(SceneView? changed)
+    {
+        view = changed;
+        // Every fetch of the view follows a change at the table (a scene put up, taken down or
+        // deleted, tokens placed or removed), so the scenes and their token counts are refetched too
+        await LoadScenesAsync();
+        StateHasChanged();
+    }
+
+    private void Show(string text, bool error)
+    {
+        message = text;
+        messageIsError = error;
+    }
+
+    /// <summary>Runs a map command; a refusal is shown. Returns whether it ran.</summary>
+    private async Task<bool> RunAsync(Func<Task> command, string failed)
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            await command();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "A map command failed at table {TableId}", TableId);
+            Show($"{failed}: {UserErrors.Describe(ex)}", error: true);
+            return false;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task PutUpMapAsync()
+    {
+        if (await RunAsync(() => activatorPortal.ExecuteAsync(TableId, SceneActivation.FromMap, pickedMapId), "The map wasn't put up"))
+        {
+            pickedMapId = 0;
+            await LoadScenesAsync();
+        }
+    }
+
+    private async Task PutUpSceneAsync(int sceneId)
+    {
+        if (await RunAsync(() => activatorPortal.ExecuteAsync(TableId, SceneActivation.Scene, sceneId), "The scene wasn't put up"))
+            await LoadScenesAsync();
+    }
+
+    private async Task TakeDownAsync()
+    {
+        if (await RunAsync(() => activatorPortal.ExecuteAsync(TableId, SceneActivation.None, 0), "The map wasn't taken down"))
+            await LoadScenesAsync();
+    }
+
+    private async Task DeleteSceneAsync(SceneInfo scene)
+    {
+        if (await RunAsync(() => deleterPortal.ExecuteAsync(TableId, scene.Id), "The scene wasn't deleted"))
+        {
+            Show($"Deleted the scene {scene.Name}.", error: false);
+            await LoadScenesAsync();
+        }
+    }
+
+    private Task ToggleLockAsync() =>
+        RunAsync(() => lockPortal.ExecuteAsync(TableId, !(view?.TokensLocked ?? false)), "Token movement wasn't changed");
+
+    private async Task<(double X, double Y)> PlacementPointAsync()
+    {
+        var center = mapView == null ? null : await mapView.GetViewCenterAsync();
+        if (center is { } c && view != null)
+        {
+            // The middle of the square under the middle of the view, on the map
+            var x = Math.Clamp(Math.Floor(c.X), 0, Math.Max(0, view.WidthSquares - 1)) + 0.5;
+            var y = Math.Clamp(Math.Floor(c.Y), 0, Math.Max(0, view.HeightSquares - 1)) + 0.5;
+            return (x, y);
+        }
+        return view == null ? (0.5, 0.5) : (view.WidthSquares / 2.0, view.HeightSquares / 2.0);
+    }
+
+    private async Task PlaceCharacterAsync()
+    {
+        var (x, y) = await PlacementPointAsync();
+        var id = placeCharacterId;
+        if (await RunAsync(() => placerPortal.ExecuteAsync(TableId, id, x, y), "The character wasn't placed"))
+            placeCharacterId = 0;
+    }
+
+    private async Task PlacePartyAsync()
+    {
+        var (x, y) = await PlacementPointAsync();
+        await RunAsync(() => placerPortal.ExecuteAsync(TableId, x, y), "The party wasn't placed");
+    }
+
+    private Task RemoveTokenAsync(Guid tokenId) =>
+        RunAsync(() => removerPortal.ExecuteAsync(TableId, tokenId), "The token wasn't removed");
+}

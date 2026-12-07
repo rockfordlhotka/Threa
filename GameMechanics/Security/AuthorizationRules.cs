@@ -12,7 +12,10 @@ public enum TableAccess
     /// <summary>Its GM, staff, a player with a character at it, or its NPC agent.</summary>
     Read,
     /// <summary>Its game master, or an administrator.</summary>
-    GameMaster
+    GameMaster,
+    /// <summary>Its game master, an administrator, a player with a character at it, or its NPC agent
+    /// (not other game masters: <see cref="AccessChecks.IsTableMemberAsync"/>).</summary>
+    Member
 }
 
 internal static class Criterion
@@ -201,9 +204,12 @@ public sealed class TableAccessRule : AuthorizationRuleAsync
         }
         else if (Criterion.TryGet<Guid>(context, _criteriaIndex, out var tableId))
         {
-            context.HasPermission = _access == TableAccess.GameMaster
-                ? await AccessChecks.IsTableGameMasterAsync(context.ApplicationContext, tableId)
-                : await AccessChecks.CanReadTableAsync(context.ApplicationContext, tableId);
+            context.HasPermission = _access switch
+            {
+                TableAccess.GameMaster => await AccessChecks.IsTableGameMasterAsync(context.ApplicationContext, tableId),
+                TableAccess.Member => await AccessChecks.IsTableMemberAsync(context.ApplicationContext, tableId),
+                _ => await AccessChecks.CanReadTableAsync(context.ApplicationContext, tableId)
+            };
         }
         else
         {
@@ -249,6 +255,29 @@ public sealed class MapAccessRule : AuthorizationRuleAsync
             context.HasPermission = await AccessChecks.CanManageMapAsync(context.ApplicationContext, mapId);
         else
             context.HasPermission = Criterion.IsTypeLevel(context) && ThreaPrincipal.IsStaff(user);
+    }
+}
+
+/// <summary>
+/// Moving a token (a table id criterion at 0, a token id at 1): the table's game master or an
+/// administrator, or the player whose character the token stands for
+/// (<see cref="AccessChecks.CanMoveTokenAsync"/>). Whether the GM has locked token movement is the
+/// command's to say (a refusal with a message), not this rule's.
+/// </summary>
+public sealed class TokenMoveRule : AuthorizationRuleAsync
+{
+    public TokenMoveRule(AuthorizationActions action) : base(action)
+    {
+        CacheResult = false;
+    }
+
+    protected override async Task ExecuteAsync(IAuthorizationContext context, CancellationToken ct)
+    {
+        var user = context.ApplicationContext.User;
+        if (Criterion.TryGet<Guid>(context, 0, out var tableId) && Criterion.TryGet<Guid>(context, 1, out var tokenId))
+            context.HasPermission = await AccessChecks.CanMoveTokenAsync(context.ApplicationContext, tableId, tokenId);
+        else
+            context.HasPermission = Criterion.IsTypeLevel(context) && CharacterAccessRule.IsSignedIn(user);
     }
 }
 

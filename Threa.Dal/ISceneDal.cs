@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Threa.Dal.Dto;
+
+namespace Threa.Dal;
+
+/// <summary>
+/// Scenes, maps in play at a table, and their tokens (design/BATTLE_MAP.md "Scene", "Tokens"). A
+/// scene is one row (its map document as JSON); each token is a row of its own, so moving one is a
+/// single-row write. Which scene is a table's active one is the table's
+/// (<see cref="ITableDal.SetActiveSceneAsync"/>).
+/// </summary>
+public interface ISceneDal
+{
+    /// <summary>
+    /// Inserts a new scene and records which map images its document places (for
+    /// <see cref="IMapImageDal.GetUsesAsync"/>). On return <paramref name="scene"/> carries its id
+    /// and version.
+    /// </summary>
+    Task<SceneDto> AddSceneAsync(SceneDto scene);
+
+    /// <summary>A scene; throws <see cref="NotFoundException"/> when there is none with that id.</summary>
+    Task<SceneDto> GetSceneAsync(int id);
+
+    /// <summary>A table's scenes, without their documents, newest first.</summary>
+    Task<List<SceneSummaryDto>> GetScenesByTableAsync(Guid tableId);
+
+    /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
+    Task SetTokensLockedAsync(int sceneId, bool locked);
+
+    /// <summary>
+    /// Deletes a scene with its tokens and image uses; a table it was active at has no active scene
+    /// afterwards. A missing scene does nothing.
+    /// </summary>
+    Task DeleteSceneAsync(int id);
+
+    /// <summary>A scene's tokens, each with its character as stored now.</summary>
+    Task<List<SceneTokenDto>> GetTokensAsync(int sceneId);
+
+    /// <summary>A token with its character, or null when there is none with that id.</summary>
+    Task<SceneTokenDto?> GetTokenAsync(Guid id);
+
+    /// <summary>
+    /// Inserts a token (a new <see cref="SceneTokenDto.Id"/> is given if it's empty). A second
+    /// token for the same character on the same scene throws <see cref="DuplicateKeyException"/>
+    /// (any other failure, a reused token id included, is an <see cref="OperationFailedException"/>).
+    /// </summary>
+    Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token);
+
+    /// <summary>Moves a token (its position only). Throws <see cref="NotFoundException"/> for no such token.</summary>
+    Task MoveTokenAsync(Guid id, double x, double y);
+
+    /// <summary>Deletes a token. A missing token does nothing.</summary>
+    Task RemoveTokenAsync(Guid id);
+}

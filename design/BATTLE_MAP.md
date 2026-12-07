@@ -260,14 +260,13 @@ long cache headers.
 - The endpoint (`Threa/Services/MapImageEndpoint.cs`) answers 401 signed out, 403 not allowed, 404
   missing; `Cache-Control: private, max-age=31536000, immutable`, ETag = the hash (304 on a match).
   Who may see an image: an administrator, the GM who uploaded it, the owner of a map that places it
-  (`AccessChecks.CanReadMapImageAsync`, where stage 3 adds members of a table with a scene using it).
+  (`AccessChecks.CanReadMapImageAsync`; stage 3 added members of a table with a scene using it).
 - Deleting a map keeps its images (another map or, later, a scene may use them). Images no map or
   scene uses (including uploads never saved to a map) are left in the database; a cleanup can
   come later.
 - Known costs, fine at today's scale: serving an image keeps a SQLite read open for the whole
-  download (WAL checkpoints wait for it), and "a map that places it" scans every map's JSON
-  (`GetOwnersOfMapsUsingImageAsync`). Stage 3 should keep a table of which maps and scenes use
-  which image rather than add another JSON scan.
+  download (WAL checkpoints wait for it). ("A map that places it" scanned every map's JSON until
+  stage 3's `MapImageUses` index.)
 - Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
   (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
   nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
@@ -479,6 +478,75 @@ Blazor hears only finished gestures.
 - Clicking a token offers the existing actions: attack opens the targeting exchange with that
   target; the GM's click opens the character modal.
 
+**Built (stage 3):**
+
+- Storage (migration 10): `Scenes` (Id, TableId, SourceMapId, Name, Json, TokensLocked, Version,
+  CreatedAt, UpdatedAt; by table): the Json is a snapshot of the library map's document
+  (`MapDocumentDto`), so editing or deleting the map later doesn't change the scene. `SceneTokens`:
+  one row per token, in columns (the Token block above without `LayerId`, `ItemTemplateId` and
+  `Light`, which later stages add), one per character per scene (a unique index); a move is one
+  `UPDATE`. A table's active scene is `GameTables.ActiveSceneId`, **a column of its own, not part of
+  the table's JSON**: table saves never write it, so a GM page holding an older table can't undo
+  an activation, and setting it (`ITableDal.SetActiveSceneAsync`) doesn't move the table's version.
+  `ISceneDal`; `SceneDto`, `SceneTokenDto` (read with its character's name, owner, NPC flag,
+  `VisibleToPlayers` and portrait, joined, not stored) in `Threa.Dal/Dto/SceneDto.cs`.
+- Deletes cascade: a table takes its scenes, their tokens and image uses; a character its tokens;
+  leaving a table (or being archived, or joining another) takes the character's tokens on that
+  table's scenes; deleting an image takes its image uses.
+- Commands (`GameMechanics/Map/SceneCommands.cs`), each one unit of work, then a
+  `MapUpdateMessage`: `SceneActivator` (table GM: `FromMap` snapshots a map the GM may manage into a
+  new scene and puts it up, `Scene` puts one of the table's scenes up again, `None` takes the map
+  down), `SceneDeleter`, `TokenPlacer` (table GM: one character in the free square nearest a point,
+  or the party, every PC at the table, spread around a point by `TokenLayout.Spread`: nearest
+  squares first, off the map and occupied squares skipped; placing a character already on the
+  scene moves it), `TokenRemover`, `TokenLockSetter` (the scene's `TokensLocked`), `TokenMover`
+  (`TokenMoveRule`: the table's GM any token, a player their own PC's; locked movement refuses
+  players with a message, not the GM; a player moves tokens only on the active scene, so its lock
+  covers every move; free movement, the token's middle kept within the map),
+  `MapPinger` (any table member; nothing stored).
+- `SceneView` is fetched **for a viewer**: the table's members only (`TableAccess.Member`,
+  `AccessChecks.IsTableMemberAsync`: its GM, an administrator, a player with a character there, its
+  NPC agent; not other GMs). A player's view leaves out NPCs whose `VisibleToPlayers` is false and
+  hidden object tokens; the GM's and the agent's have every token (flagged `HiddenFromPlayers`).
+  Each token says whether this viewer may move it (`CanMove`) and whether it's theirs (`IsMine`).
+  `SceneList`: the table's scenes, for its GM.
+- Images: `MapImageUses` (ImageId, MapId or SceneId) is kept by `MapDal.SaveMapAsync` (in the
+  save's unit of work) and new scenes, and filled from the existing maps by migration 10, so the
+  access check reads an index instead of scanning every document (`IMapImageDal.GetUsesAsync`;
+  `GetOwnersOfMapsUsingImageAsync` is gone). `AccessChecks.CanReadMapImageAsync` adds, for a table
+  with a scene that places the image: its GM and its NPC agent (every layer of every scene), and a
+  player at the table only while the image is on a layer visible to players on the table's
+  **active** scene (a GM layer's art, or a scene taken down, isn't theirs to download: ids are
+  sequential). Only that player check reads a scene document, the active one. A player's
+  `SceneView` takes the background only from a Background layer players see. Putting an image on a
+  map stays narrower (`CanUseMapImageAsync`: uploader or owner of a map with it), so seeing an
+  image at someone's table doesn't let a GM copy it into their own library.
+- Live updates: `IMapUpdateService` (`GameMechanics/Messaging/MapMessages.cs`; in memory over the
+  shared `InMemoryMessageBus`, per table). `SceneActivated`, `SceneDeactivated`, `TokensChanged`,
+  `LockChanged`: each map view fetches its own `SceneView` again. `TokenMoved` carries the stored
+  position and is applied only to a token that viewer was already sent (a hidden NPC's move never
+  reaches a player's browser). `Ping` carries the point and who pinged. `NpcVisibilitySetter`,
+  `NpcArchiver`/`NpcRestorer`, `TableCharacterDetacher`, `TableCharacterAttacher` (the table left),
+  deleting a character (`CharacterEdit`) and the batch visibility and dismiss actions publish
+  `TokensChanged` too, so revealing an NPC puts its token on the players' maps and a token that left
+  goes; deleting a table publishes `SceneDeactivated`. A map view's first fetch goes through the
+  same one-at-a-time reload as updates, and pushes to the canvas whichever finishes last.
+- Client: PixiJS 8.23.0 vendored unchanged as `wwwroot/js/map/pixi-8.23.0.min.mjs` (the version in
+  the name; README next to it), loaded by `wwwroot/js/map/threa-map.js`, which `MapView.razor`
+  imports. Containers per layer (board, background, grid, tokens, ruler, pings); tokens are discs
+  in a ring (gold: yours; blue: PCs; red: NPCs; faded: hidden from players) with the portrait
+  masked in, or initials. Pan (drag empty space or right-drag), wheel zoom, token drag (one
+  `MoveToken` call on drop; on a square grid the token settles in the middle of its square; a
+  refused move puts it back), ruler (meters and Range, `MapRange.RangeValue` mirrored), ping (Ping
+  tool or Alt+click). Nothing per mouse move crosses the circuit. `prefers-reduced-motion` turns
+  the ping animation into a static marker and token glides into jumps.
+- Where: a **Map** tab on the Play page (at a table only); a Battle map panel on the GM table
+  (put up a map from the library or an earlier scene, take it down, place a character or the party
+  in the middle of the view, remove tokens, lock tokens, delete scenes); `/table/{id}/map`, the map
+  alone for a second screen (no token dragging; ruler and ping), any table member.
+- A portrait from another site is drawn only if that site allows cross-origin use (CORS);
+  otherwise the token shows initials (WebGL can't draw an image the browser won't share).
+
 ## Server shape
 
 Following the repo's rules (changes through business objects and commands, authorization in them,
@@ -523,8 +591,8 @@ One PR each; each leaves the app working.
 1. **Geometry** (built): `GameMechanics/Map` queries and their tests. No UI, no storage.
 2. **Maps** (built): storage and migrations, image upload and endpoint, the GM's map list, grid and
    scale setup on a plain image.
-3. **Scenes and tokens**: activate a scene at a table; the canvas module; place, drag and remove
-   tokens; everyone sees everything; ruler and ping; live updates.
+3. **Scenes and tokens** (built): activate a scene at a table; the canvas module; place, drag and
+   remove tokens; everyone sees everything; ruler and ping; live updates.
 4. **Universal VTT import, walls and doors**: importer (built); wall/door editor; moves stop at walls;
    doors open and close.
 5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character

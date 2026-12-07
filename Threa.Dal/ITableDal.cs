@@ -102,6 +102,14 @@ public interface ITableDal
     Task UpdateCharacterConnectionStatusAsync(Guid tableId, int characterId, ConnectionStatus status, DateTime lastActivity);
 
     /// <summary>
+    /// Makes <paramref name="sceneId"/> the table's active scene, or leaves it with none (null). Its
+    /// own column, set in place: a save of the table (<see cref="SaveTableAsync"/>) never changes it,
+    /// and setting it doesn't change the table's version. Throws <see cref="NotFoundException"/>
+    /// when there is no such table.
+    /// </summary>
+    Task SetActiveSceneAsync(Guid tableId, int? sceneId);
+
+    /// <summary>
     /// Resets all character connection statuses to Disconnected.
     /// Called on application startup since no circuits exist yet.
     /// </summary>

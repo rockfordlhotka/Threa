@@ -165,7 +165,8 @@ public class MapImageService
     /// </summary>
     public async Task<MapImageRead> ReadAsync(int imageId)
     {
-        if (ThreaPrincipal.PlayerId(_applicationContext.User) == null)
+        var user = _applicationContext.User;
+        if (ThreaPrincipal.PlayerId(user) == null && ThreaPrincipal.AgentTableId(user) == null)
             return new MapImageRead(MapImageReadStatus.NotSignedIn);
         var info = await _dal.GetInfoAsync(imageId);
         if (info == null)

@@ -1595,9 +1595,14 @@ namespace GameMechanics
     }
 
     [Delete]
-    private async Task DeleteAsync(int id, [Inject] ICharacterDal dal)
+    private async Task DeleteAsync(int id, [Inject] ICharacterDal dal, [Inject] ITableDal tableDal,
+      [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
+      // The tables it's at: its tokens on their maps go with it
+      List<GameTable> tables = mapUpdates == null ? [] : await tableDal.GetTablesForCharacterAsync(id);
       await dal.DeleteCharacterAsync(id);
+      foreach (var table in tables)
+        GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, table.Id);
     }
 
     private class FatigueBase : PropertyRule
