@@ -229,7 +229,7 @@ else
         <div class="card-header"><strong><i class="bi bi-bricks"></i> Walls and doors</strong></div>
         <div class="card-body">
             <Threa.Client.Components.Pages.GamePlay.MapParts.LibraryMapCanvas @ref="wallCanvas" MapId="Id"
-                Disabled="@(vm.Model?.IsDirty ?? true)" OnChanged="WallsChangedAsync" />
+                Disabled="@(vm.Model?.IsDirty ?? false)" OnChanged="WallsChangedAsync" />
             <div class="form-text mt-2">
                 Walls drawn here go with the map into scenes made from it later; a scene already at a table keeps its own
                 (edit those on the GM table's map). Walls from a map file are replaced when it is imported again; walls drawn here are kept.

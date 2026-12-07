@@ -564,8 +564,10 @@ Blazor hears only finished gestures.
   `MapWallEditor`, the map's owner or an administrator), and the GM table's map panel on the active
   scene (`MapView` with `EditWalls`; `SceneWallEditor`, the table's GM). Each command reads, changes
   and saves the document in one unit of work with the version it read (`ISceneDal.SaveSceneDocumentAsync`
-  for a scene; the client sends a change, never a document, so a player's door and the GM's edit
-  don't conflict). A scene's edits don't touch its library map, nor the map's its scenes. The setup
+  for a scene; the client sends a change, never a document). An edit of a wall's settings sends
+  the door state it started from too, and changes the stored state only if the GM changed it, so
+  an edit picked before a player opened the door doesn't shut it again. A scene's edits don't
+  touch its library map, nor the map's its scenes. The setup
   page turns the wall tools off while the page's other settings have unsaved changes (the map's
   version moves with each wall edit) and fetches the map again after each.
 - What a viewer gets (`SceneView.Walls`, `MapWallList`): the GM, an administrator and the table's
@@ -580,9 +582,13 @@ Blazor hears only finished gestures.
   snapped to a square. The GM's moves aren't checked.
 - Doors (`DoorSetter`, any table member, the active scene): the GM sets any door, a secret one too,
   to open, closed or locked; a player opens or closes an ordinary unlocked door when one of their
-  tokens' edges is within `DoorSetter.ReachMeters` (1.5 m) of it; a secret door is "no longer
-  there" to a player, a locked one refuses ("The door is locked."), only the GM locks. A player's
-  click on a door toggles it; the GM's opens a menu (open, close, lock, and "Reveal to players" for
+  tokens can reach it (`DoorSetter.Reach`: its edge within `DoorSetter.ReachMeters`, 1.5 m, of the
+  door, and no other wall or closed door between its middle and the door), and not while the GM
+  has locked token movement; a secret door is "no longer there" to a player, a locked one refuses
+  ("The door is locked."), only the GM locks. The state is set in place
+  (`ISceneDal.SetDoorStateAsync`, `json_set` on that wall's entry) without moving the scene's
+  version, which is the editor's. A player's click on a door toggles it (not on the bare
+  `/table/{id}/map` screen); the GM's opens a menu (only where the GM edits walls) (open, close, lock, and "Reveal to players" for
   a secret door, which makes it an ordinary door: finding one is the GM's until there's a rule,
   Rules gap 6). Drawn: walls light grey, objects orange, windows cyan, doors a bar (open: the leaf
   swung on its first end), locked red with a dot, secret violet (the GM only).

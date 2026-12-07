@@ -45,6 +45,7 @@ public static class WallMessages
     public const string WallGone = "That wall is no longer there.";
     public const string NotADoor = "That isn't a door.";
     public const string TooFarFromDoor = "Your character is too far from the door.";
+    public const string DoorBehindWall = "Your character can't reach the door from there: something is in the way.";
     public const string NoTokenOnMap = "Your character isn't on the map.";
     public const string OnlyGmLocks = "Only the GM can lock or unlock doors.";
     public const string NoWallPoints = "A wall needs two different points.";
@@ -140,10 +141,14 @@ public static class MapWallChanges
 
     /// <summary>
     /// Sets wall <paramref name="settings"/>.Id's settings from <paramref name="settings"/>: Move,
-    /// Sight, Light, one-way direction, door kind and state, object and cover. Its ends, layer and
-    /// whether it was imported stay. Throws <see cref="InvalidOperationException"/> when it's gone.
+    /// Sight, Light, one-way direction, door kind, object and cover. Its ends, layer and whether it
+    /// was imported stay. The door's state changes only if the editor changed it: when
+    /// <paramref name="settings"/>' state is still <paramref name="stateEditStartedFrom"/> (what the
+    /// door was when the GM picked it), the stored state stays, so an edit doesn't undo a door
+    /// opened or closed meanwhile (a wall that isn't a door is Closed). Throws
+    /// <see cref="InvalidOperationException"/> when it's gone.
     /// </summary>
-    public static MapWallDto Update(MapDocumentDto doc, MapWallDto settings)
+    public static MapWallDto Update(MapDocumentDto doc, MapWallDto settings, MapDoorState stateEditStartedFrom)
     {
         var wall = doc.Walls.FirstOrDefault(w => w.Id == settings.Id)
             ?? throw new InvalidOperationException(WallMessages.WallGone);
@@ -152,7 +157,10 @@ public static class MapWallChanges
         wall.Light = Known(settings.Light);
         wall.Direction = Enum.IsDefined(settings.Direction) ? settings.Direction : MapWallDirection.Both;
         wall.Door = Enum.IsDefined(settings.Door) ? settings.Door : MapDoorKind.None;
-        wall.DoorState = wall.Door == MapDoorKind.None || !Enum.IsDefined(settings.DoorState) ? MapDoorState.Closed : settings.DoorState;
+        if (wall.Door == MapDoorKind.None)
+            wall.DoorState = MapDoorState.Closed;
+        else if (settings.DoorState != stateEditStartedFrom && Enum.IsDefined(settings.DoorState))
+            wall.DoorState = settings.DoorState;
         // A door isn't an object outline
         wall.IsObject = settings.IsObject && wall.Door == MapDoorKind.None;
         wall.Cover = wall.IsObject && Enum.IsDefined(settings.Cover) ? settings.Cover : MapWallCover.None;
@@ -232,10 +240,10 @@ public class MapWallEditor : CommandBase<MapWallEditor>
     private Task ExecuteAsync(int mapId, double[] points, WallKind kind, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
         ChangeAsync(mapId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, mapDal, unitOfWork);
 
-    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>).</summary>
+    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>; the door state only if the editor changed it from <paramref name="stateEditStartedFrom"/>).</summary>
     [Execute]
-    private Task ExecuteAsync(int mapId, MapWallDto settings, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
-        ChangeAsync(mapId, doc => { MapWallChanges.Update(doc, settings); return 1; }, mapDal, unitOfWork);
+    private Task ExecuteAsync(int mapId, MapWallDto settings, MapDoorState stateEditStartedFrom, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
+        ChangeAsync(mapId, doc => { MapWallChanges.Update(doc, settings, stateEditStartedFrom); return 1; }, mapDal, unitOfWork);
 
     /// <summary>Deletes a wall (one already gone does nothing).</summary>
     [Execute]
@@ -292,11 +300,11 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
         ChangeAsync(tableId, sceneId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, sceneDal, unitOfWork, updates);
 
-    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a door's state, a secret door revealed...</summary>
+    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a secret door revealed, a door's state only if the editor changed it from <paramref name="stateEditStartedFrom"/>...</summary>
     [Execute]
-    private Task ExecuteAsync(Guid tableId, int sceneId, MapWallDto settings,
+    private Task ExecuteAsync(Guid tableId, int sceneId, MapWallDto settings, MapDoorState stateEditStartedFrom,
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
-        ChangeAsync(tableId, sceneId, doc => { MapWallChanges.Update(doc, settings); return 1; }, sceneDal, unitOfWork, updates);
+        ChangeAsync(tableId, sceneId, doc => { MapWallChanges.Update(doc, settings, stateEditStartedFrom); return 1; }, sceneDal, unitOfWork, updates);
 
     /// <summary>Deletes a wall (one already gone does nothing).</summary>
     [Execute]
@@ -333,8 +341,9 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
 /// <summary>
 /// Opens, closes, locks or unlocks a door on the table's active scene (design/BATTLE_MAP.md "Server
 /// shape"). The table's game master sets any door (a secret one too) to any state. A player opens
-/// or closes an ordinary door that isn't locked when one of their tokens is within
-/// <see cref="ReachMeters"/> of it (the token's edge to the door). The state is the scene's own;
+/// or closes an ordinary door that isn't locked, while token movement isn't locked, when one of
+/// their tokens can reach it (<see cref="Reach"/>: its edge within <see cref="ReachMeters"/> and no
+/// wall in between). The state is the scene's own, set in place (<see cref="ISceneDal.SetDoorStateAsync"/>);
 /// the table's map views redraw.
 /// </summary>
 [Serializable]
@@ -386,20 +395,20 @@ public class DoorSetter : CommandBase<DoorSetter>
                     throw new InvalidOperationException(WallMessages.OnlyGmLocks);
                 if (door.DoorState == MapDoorState.Locked)
                     throw new InvalidOperationException(WallMessages.DoorLocked);
-                var mps = MapWallMapping.MetersPerSquare(scene.Document);
-                var wall = MapWallMapping.ToGeometry(door, mps);
+                // Doors are part of moving about: locked token movement holds them too
+                if (scene.TokensLocked)
+                    throw new InvalidOperationException(SceneMessages.TokensLocked);
                 var mine = (await sceneDal.GetTokensAsync(scene.Id)).Where(t => AccessChecks.IsOwnToken(user, t)).ToList();
                 if (mine.Count == 0)
                     throw new InvalidOperationException(WallMessages.NoTokenOnMap);
-                var near = mine.Any(t =>
-                    MapGeometry.DistanceToSegment(new MapPoint(t.X * mps, t.Y * mps), wall.A, wall.B) - Radius(t) <= ReachMeters + 1e-9);
-                if (!near)
-                    throw new InvalidOperationException(WallMessages.TooFarFromDoor);
+                var reach = mine.Select(t => Reach(scene.Document, door, t)).ToList();
+                if (!reach.Contains(DoorReach.Reachable))
+                    throw new InvalidOperationException(reach.Contains(DoorReach.Blocked) ? WallMessages.DoorBehindWall : WallMessages.TooFarFromDoor);
             }
             if (door.DoorState == state)
                 return (scene.Id, false);
-            door.DoorState = state;
-            await sceneDal.SaveSceneDocumentAsync(scene);
+            // One field in place (the document's version is for the editor's changes)
+            await sceneDal.SetDoorStateAsync(scene.Id, doorId, state);
             return (scene.Id, true);
         });
         State = state;
@@ -408,4 +417,40 @@ public class DoorSetter : CommandBase<DoorSetter>
     }
 
     private static double Radius(SceneTokenDto token) => (token.SizeMeters > 0 ? token.SizeMeters : 1.0) / 2;
+
+    /// <summary>Whether a token can reach a door: near enough, and nothing in the way.</summary>
+    public enum DoorReach
+    {
+        Reachable,
+
+        /// <summary>Near enough, but a wall (or another closed door) is between them.</summary>
+        Blocked,
+
+        TooFar
+    }
+
+    /// <summary>
+    /// Whether <paramref name="token"/> can reach <paramref name="door"/> in <paramref name="doc"/>:
+    /// the token's edge within <see cref="ReachMeters"/> of the door, and a straight line from its
+    /// middle to the door (the nearest point, kept off the door's ends where other walls meet it, or
+    /// the door's middle) crossing no other wall or closed door that stops movement.
+    /// </summary>
+    public static DoorReach Reach(MapDocumentDto doc, MapWallDto door, SceneTokenDto token)
+    {
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        var wall = MapWallMapping.ToGeometry(door, mps);
+        var middle = new MapPoint(token.X * mps, token.Y * mps);
+        if (MapGeometry.DistanceToSegment(middle, wall.A, wall.B) - Radius(token) > ReachMeters + 1e-9)
+            return DoorReach.TooFar;
+        var others = doc.Walls.Where(w => w.Id != door.Id).Select(w => MapWallMapping.ToGeometry(w, mps)).ToList();
+        var ab = wall.B - wall.A;
+        var lengthSquared = MapPoint.Dot(ab, ab);
+        var t = lengthSquared < 1e-12 ? 0.5 : Math.Clamp(MapPoint.Dot(middle - wall.A, ab) / lengthSquared, 0.1, 0.9);
+        foreach (var target in new[] { wall.A + ab * t, wall.A + ab * 0.5 })
+        {
+            if (!MapGeometry.PathBlocked([middle, target], others).Blocked)
+                return DoorReach.Reachable;
+        }
+        return DoorReach.Blocked;
+    }
 }

@@ -207,7 +207,7 @@ public class MapWallTests : TestBase
         settings.DoorState = MapDoorState.Locked;
         settings.Direction = MapWallDirection.Right;
         settings.A = new MapPointDto { X = 9, Y = 9 };
-        await Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings);
+        await Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings, MapDoorState.Closed);
 
         var changed = (await MapDal.GetMapAsync(w.MapId)).Document.Walls.Single();
         Assert.AreEqual((MapDoorKind.Secret, MapDoorState.Locked, MapWallDirection.Right), (changed.Door, changed.DoorState, changed.Direction));
@@ -218,7 +218,7 @@ public class MapWallTests : TestBase
         Assert.IsEmpty((await MapDal.GetMapAsync(w.MapId)).Document.Walls);
         // Gone already: nothing to do; changing it is refused
         Assert.AreEqual(0, (await Portal<MapWallEditor>().ExecuteAsync(w.MapId, stored.Id)).Changed);
-        Assert.AreEqual(WallMessages.WallGone, await RefusedAsync(() => Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings)));
+        Assert.AreEqual(WallMessages.WallGone, await RefusedAsync(() => Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings, MapDoorState.Closed)));
     }
 
     [TestMethod]
@@ -418,7 +418,7 @@ public class MapWallTests : TestBase
     }
 
     [TestMethod]
-    public async Task DoorSetter_ReachIsFromTheTokensEdge()
+    public async Task DoorSetter_TokenEdgeWithinReach_OpensFartherIsRefused()
     {
         var w = await SetupAsync();
         var sceneId = await ActivateAsync(w);
@@ -500,6 +500,91 @@ public class MapWallTests : TestBase
         Assert.AreEqual(version, (await SceneDal.GetSceneAsync(sceneId)).Version);
     }
 
+    [TestMethod]
+    public async Task DoorSetter_WallBetweenTokenAndDoor_IsRefused()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        var door = await DrawAsync(w, sceneId, WallKind.Door, 5, 2, 5, 3);
+        // A wall from the door's lower end, with the token below it: near the door, but behind the wall
+        await DrawAsync(w, sceneId, WallKind.Wall, 3, 3, 5, 3);
+        var aliceToken = await PlaceAliceAsync(w, sceneId, 4.5, 3.5);
+
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(WallMessages.DoorBehindWall,
+            await RefusedAsync(() => Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open)));
+
+        // On the door's side of the wall it opens
+        SignInAsGm();
+        await Portal<TokenMover>().ExecuteAsync(w.TableId, aliceToken, 4.5, 2.5);
+        SignInAsPlayer(Alice);
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+        Assert.AreEqual(MapDoorState.Open, (await SceneWallAsync(sceneId, door)).DoorState);
+    }
+
+    [TestMethod]
+    public async Task DoorSetter_TokensLocked_RefusesPlayersNotTheGm()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        var door = await DrawAsync(w, sceneId, WallKind.Door, 5, 2, 5, 3);
+        await PlaceAliceAsync(w, sceneId, 4.5, 2.5);
+        await Portal<TokenLockSetter>().ExecuteAsync(w.TableId, true);
+
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(SceneMessages.TokensLocked,
+            await RefusedAsync(() => Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open)));
+        SignInAsGm();
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+        Assert.AreEqual(MapDoorState.Open, (await SceneWallAsync(sceneId, door)).DoorState);
+    }
+
+    [TestMethod]
+    public async Task DoorSetter_DoorChanged_ThatFieldOnlyAndTheVersionStays()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        await DrawAsync(w, sceneId, WallKind.Wall, 1, 1, 2, 1);
+        var door = await DrawAsync(w, sceneId, WallKind.Door, 5, 2, 5, 3);
+        var before = await SceneDal.GetSceneAsync(sceneId);
+
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Locked);
+
+        var after = await SceneDal.GetSceneAsync(sceneId);
+        Assert.AreEqual(before.Version, after.Version, "a door doesn't make the GM's editor conflict");
+        Assert.AreEqual(MapDoorState.Locked, after.Document.Walls.Single(x => x.Id == door).DoorState);
+        Assert.AreEqual(before.Document.Walls.Count, after.Document.Walls.Count);
+        Assert.AreEqual(MapWallChanges.KindOf(before.Document.Walls[0]), MapWallChanges.KindOf(after.Document.Walls[0]));
+        await Assert.ThrowsAsync<NotFoundException>(() => SceneDal.SetDoorStateAsync(sceneId, Guid.NewGuid(), MapDoorState.Open));
+    }
+
+    [TestMethod]
+    public async Task SceneWallEditor_EditStartedBeforeAPlayerOpenedTheDoor_KeepsTheDoorOpen()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        var door = await DrawAsync(w, sceneId, WallKind.Door, 5, 2, 5, 3);
+        await PlaceAliceAsync(w, sceneId, 4.5, 2.5);
+        // The GM picks the door (closed) in the editor
+        var settings = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
+        var startedFrom = settings.DoorState;
+
+        SignInAsPlayer(Alice);
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+        SignInAsGm();
+        settings.Direction = MapWallDirection.Left;
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, startedFrom);
+
+        var stored = await SceneWallAsync(sceneId, door);
+        Assert.AreEqual(MapWallDirection.Left, stored.Direction);
+        Assert.AreEqual(MapDoorState.Open, stored.DoorState, "the GM didn't change the state, so the player's opening stays");
+
+        // A state the GM did change is applied
+        settings.DoorState = MapDoorState.Locked;
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, startedFrom);
+        Assert.AreEqual(MapDoorState.Locked, (await SceneWallAsync(sceneId, door)).DoorState);
+    }
+
     // ----- SceneView -----
 
     [TestMethod]
@@ -535,7 +620,7 @@ public class MapWallTests : TestBase
 
         var settings = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
         MapWallChanges.ApplyKind(settings, WallKind.Door);
-        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, settings.DoorState);
 
         SignInAsPlayer(Alice);
         Assert.AreEqual(secret, (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().Id);

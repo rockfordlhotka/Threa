@@ -34,6 +34,13 @@ public interface ISceneDal
     /// </summary>
     Task SaveSceneDocumentAsync(SceneDto scene);
 
+    /// <summary>
+    /// Sets one door's state in a scene's document (one field, in place; the scene's version, which
+    /// is for the editor's changes, stays). Throws <see cref="NotFoundException"/> when the scene or
+    /// a wall with that id isn't there.
+    /// </summary>
+    Task SetDoorStateAsync(int sceneId, Guid wallId, MapDoorState state);
+
     /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetTokensLockedAsync(int sceneId, bool locked);
 

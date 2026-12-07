@@ -169,6 +169,38 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetDoorStateAsync(int sceneId, Guid wallId, MapDoorState state)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // The wall's place in the Walls array, found in SQL, then that one field with json_set
+            using var command = connection.CreateCommand(@"
+                UPDATE Scenes SET
+                    Json = json_set(Json, '$.Walls[' || (
+                        SELECT w.key FROM json_each(Scenes.Json, '$.Walls') w
+                        WHERE json_extract(w.value, '$.Id') = @WallId LIMIT 1) || '].DoorState', @State),
+                    UpdatedAt = @Now
+                WHERE Id = @Id AND EXISTS (
+                    SELECT 1 FROM json_each(Scenes.Json, '$.Walls') w WHERE json_extract(w.value, '$.Id') = @WallId)");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            // As System.Text.Json writes them: a Guid lower case with dashes, an enum as its number
+            command.Parameters.AddWithValue("@WallId", wallId.ToString("D"));
+            command.Parameters.AddWithValue("@State", (int)state);
+            command.Parameters.AddWithValue("@Now", MapDal.WriteDate(DateTime.UtcNow));
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Door {wallId} on scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the door's state", ex);
+        }
+    }
+
     public async Task SetTokensLockedAsync(int sceneId, bool locked)
     {
         using var connection = _db.Open();

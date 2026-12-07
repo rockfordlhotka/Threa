@@ -90,6 +90,10 @@
     private WallKind drawKind = WallKind.Wall;
     private bool snap = true;
     private MapWallDto? selectedWall;
+    // Its door state when picked: the edit sends a state only if the GM changed it
+    private MapDoorState selectedStartState;
+    // The tool to go back to when the wall tools come back on
+    private string toolBeforeDisabled = "wall-draw";
     private bool busy;
     private bool disposed;
     private bool wasDisabled;
@@ -99,6 +103,9 @@
         if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
             return;
         await LoadAsync();
+        // The canvas may have started meanwhile (it pushed nothing without the map)
+        await PushAsync();
+        StateHasChanged();
     }
 
     protected override async Task OnParametersSetAsync()
@@ -108,7 +115,14 @@
         {
             wasDisabled = Disabled;
             if (Disabled && map != null && activeTool.StartsWith("wall"))
+            {
+                toolBeforeDisabled = activeTool;
                 await SetToolAsync("select");
+            }
+            else if (!Disabled && map != null && activeTool == "select")
+            {
+                await SetToolAsync(toolBeforeDisabled);
+            }
         }
     }
 
@@ -164,7 +178,10 @@
             error = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
         }
         if (selectedWall != null)
+        {
             selectedWall = view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id)?.ToSettings();
+            selectedStartState = selectedWall?.DoorState ?? MapDoorState.Closed;
+        }
     }
 
     private async Task PushAsync()
@@ -213,6 +230,7 @@
     public Task WallClicked(string? wallId)
     {
         selectedWall = Guid.TryParse(wallId, out var id) ? view?.Walls?.FirstOrDefault(w => w.Id == id)?.ToSettings() : null;
+        selectedStartState = selectedWall?.DoorState ?? MapDoorState.Closed;
         StateHasChanged();
         return Task.CompletedTask;
     }
@@ -228,8 +246,11 @@
     [JSInvokable]
     public Task Ping(double x, double y) => Task.CompletedTask;
 
-    private Task ApplyAsync(MapWallDto settings) =>
-        RunAsync(() => editorPortal.ExecuteAsync(MapId, settings), "The wall wasn't changed");
+    private Task ApplyAsync(MapWallDto settings)
+    {
+        var startedFrom = selectedStartState;
+        return RunAsync(() => editorPortal.ExecuteAsync(MapId, settings, startedFrom), "The wall wasn't changed");
+    }
 
     private async Task DeleteAsync(Guid wallId)
     {

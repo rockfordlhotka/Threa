@@ -156,6 +156,10 @@
     private WallKind drawKind = WallKind.Wall;
     private bool snap = true;
     private Threa.Dal.Dto.MapWallDto? selectedWall;
+    // Which scene it is on, and its door state when picked (the edit sends a state only if changed)
+    private int? selectedSceneId;
+    private Threa.Dal.Dto.MapDoorState selectedStartState;
+    private bool dropSelectionOnCanvas;
     private bool wallBusy;
     // The GM's door menu: which door, where on the canvas (CSS pixels)
     private (Guid Id, double X, double Y)? doorMenu;
@@ -288,7 +292,27 @@
         }
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
+        FollowSelectedWall();
         await OnViewChanged.InvokeAsync(view);
+    }
+
+    // The wall being edited after a fetch: dropped when it's gone or another scene is up (a new
+    // scene from the same map has the same wall ids); otherwise the GM's unapplied changes stay,
+    // and a door state the GM hasn't touched follows the stored one (a player opened it meanwhile)
+    private void FollowSelectedWall()
+    {
+        if (selectedWall == null)
+            return;
+        var stored = view?.SceneId == selectedSceneId ? view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id) : null;
+        if (stored == null)
+        {
+            selectedWall = null;
+            dropSelectionOnCanvas = true;
+            return;
+        }
+        if (selectedWall.DoorState == selectedStartState)
+            selectedWall.DoorState = stored.DoorState;
+        selectedStartState = stored.DoorState;
     }
 
     private async Task PushViewAsync()
@@ -305,6 +329,11 @@
                 return;
             }
             await map.InvokeVoidAsync("setEditOptions", new { editWalls = CanEditWalls, snap });
+            if (dropSelectionOnCanvas)
+            {
+                dropSelectionOnCanvas = false;
+                await map.InvokeVoidAsync("selectWall", (object?)null);
+            }
             await map.InvokeVoidAsync("setWalls", (object)MapWallScript.ForCanvas(view.Walls));
             await map.InvokeVoidAsync("setScene", new
             {
@@ -436,10 +465,16 @@
             return;
         if (view.IsGameMaster)
         {
+            // The GM's menu goes with the wall tools (the GM table), not the bare second screen
+            if (!EditWalls)
+                return;
             doorMenu = (id, x, y);
             StateHasChanged();
             return;
         }
+        // Players use doors where they move their tokens (not on the bare second screen)
+        if (!AllowDrag)
+            return;
         var state = door.DoorState == Threa.Dal.Dto.MapDoorState.Open ? Threa.Dal.Dto.MapDoorState.Closed : Threa.Dal.Dto.MapDoorState.Open;
         await SetDoorAsync(id, state);
     }
@@ -464,7 +499,7 @@
         doorMenu = null;
         var settings = door.ToSettings();
         MapWallChanges.ApplyKind(settings, WallKind.Door);
-        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, settings), "The door wasn't revealed");
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, settings, door.DoorState), "The door wasn't revealed");
     }
 
     /// <summary>The module: the GM drew a line (x0, y0, x1, y1, ... in squares) with the wall tool.</summary>
@@ -482,20 +517,23 @@
     public Task WallClicked(string? wallId)
     {
         selectedWall = Guid.TryParse(wallId, out var id) ? view?.Walls?.FirstOrDefault(w => w.Id == id)?.ToSettings() : null;
+        selectedSceneId = view?.SceneId;
+        selectedStartState = selectedWall?.DoorState ?? Threa.Dal.Dto.MapDoorState.Closed;
         StateHasChanged();
         return Task.CompletedTask;
     }
 
     private async Task ApplyWallAsync(Threa.Dal.Dto.MapWallDto settings)
     {
-        if (view?.SceneId is not { } sceneId)
+        if (selectedSceneId is not { } sceneId || selectedWall?.Id != settings.Id)
             return;
-        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, settings), "The wall wasn't changed");
+        var startedFrom = selectedStartState;
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, settings, startedFrom), "The wall wasn't changed");
     }
 
     private async Task DeleteWallAsync(Guid wallId)
     {
-        if (view?.SceneId is not { } sceneId)
+        if (selectedSceneId is not { } sceneId)
             return;
         if (await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, wallId), "The wall wasn't deleted"))
             await CloseWallAsync();

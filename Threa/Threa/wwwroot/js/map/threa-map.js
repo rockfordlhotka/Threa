@@ -363,6 +363,7 @@ class ThreaMap {
         this.destroyed = true;
         this.resizeObserver?.disconnect();
         window.removeEventListener('keydown', this.onKeyDown);
+        if (this.wallRedraw) clearTimeout(this.wallRedraw);
         if (this.host) delete this.host.threaMap;
         if (this.app) {
             this.app.canvas?.removeEventListener('wheel', this.onWheel);
@@ -540,9 +541,18 @@ class ThreaMap {
         const s = 1 / this.world.scale.x;
         for (const marker of this.layers.pings.children) marker.scale.set(s);
         if (this.ruler) this.drawRuler();
-        // Wall lines keep their width on screen
-        this.drawWalls();
+        // Wall lines keep their width on screen: redrawn once the zoom settles (a map can have
+        // thousands), the line being drawn at once
+        this.scheduleWallRedraw();
         this.drawDraft();
+    }
+
+    scheduleWallRedraw() {
+        if (this.wallRedraw) clearTimeout(this.wallRedraw);
+        this.wallRedraw = setTimeout(() => {
+            this.wallRedraw = null;
+            if (!this.destroyed) this.drawWalls();
+        }, 120);
     }
 
     updateCursor() {
