@@ -723,9 +723,19 @@ cloud). Checks (does this trap get noticed?) are the GM's until there's a percep
   saying all it did (dismissed with OK), unless its token is one players don't see (a hidden NPC):
   then the GM is asked instead, so nothing gives the NPC away. **The table's activity log never
   names a region and never carries a message meant for one player** (Rocky to confirm the wording):
-  it gets only what players could see happen, "Alia sets something off: Prone on Alia." (an effect,
-  a visible token moved; a door or layer is left out, as it could give a secret door or room away);
-  a message to the table is its own announcement; a failure goes to the GM's notice only. Doing a trigger reads it as
+  it gets only what the party could see happen, "Alia sets something off: Prone on Alia." (an
+  effect, a token moved; a door or layer is left out, as it could give a secret door or room away),
+  and names only tokens the party sees now (stage 5 vision: every party character's sight, the
+  party's own tokens; a goblin behind a wall isn't named, and when vision can't say, nobody is); a
+  message to the table is its own announcement; a failure (a round-end check that failed too) goes
+  to the GM's notice and the server log only. One firing is one trigger with all its tokens: three
+  tokens ending a round in a region make one prompt (or one run: the table's message, a door, a
+  layer once; the effect and move for each). The queue is kept in bounds: 50 a table (oldest
+  notices dropped first), notices expire after 2 hours and prompts after 24, a trigger's notices
+  are merged ("(2 times)"), and a scene's prompts go when the map is taken down or another put up,
+  the scene is deleted or the table is. Spending a once-only trigger tells the GM's region views
+  (`RegionsChanged`); the GM's map fetches regions only then, on another scene or after the GM's
+  own region commands. Doing a trigger reads it as
   stored now and does: the message (to the table: the activity log, as an announcement, and a
   banner on every map view; to the player: a banner on that player's map only; nothing for an NPC's
   token), the layers (the scene document's `VisibleToPlayers`, saved in a unit of work; until stage
@@ -733,7 +743,9 @@ cloud). Checks (does this trap get noticed?) are the GM's until there's a percep
   `DoorSetter` sets it), the effect (the template through `EffectSetter.ApplyTemplateAsync`, the GM
   effect command's own path: the template's type, name, state, duration and next effect, source
   "GM", the character's clock brought up to the table's; a `CharacterUpdateMessage` follows), and
-  the move (to a point or another region's middle, in a free square around it on a square grid; no
+  the move (to a point, or into another region: free squares inside it, nearest its middle first; a
+  concave polygon's middle is a point inside it, the sampled one farthest from its edges, when its
+  centroid falls outside; read and moved in one unit of work, as the door's check and set are; no
   triggers fire on the way). A part that fails says so and the rest goes on.
 - The GM's prompts: a **Map triggers** card at the top of the GM table's map panel (shown even when
   the map is collapsed), in the NPC proposals' style: "Adalet entered Pit trap (stopped at the edge):

@@ -706,7 +706,7 @@ public class MapRegionTests : TestBase
         await Time.AdvanceRoundsAsync(w.TableId);
 
         var prompt = Prompts.GetPending(w.TableId).Single();
-        Assert.AreEqual(w.AliceToken, prompt.TokenId);
+        CollectionAssert.AreEqual(new[] { w.AliceToken }, prompt.TokenIds.ToArray());
         Assert.AreEqual(MapTriggerWhen.TokenEndsRoundInside, prompt.When);
         StringAssert.Contains(prompt.Summary, "Alia ended the round in Pit trap");
     }
@@ -729,5 +729,135 @@ public class MapRegionTests : TestBase
         var prone = alia.Effects.Single(e => e.Name == "Prone");
         Assert.AreEqual(CharacterChronicle.TableTime(table), alia.CurrentGameTimeSeconds, "the trigger's effect doesn't put the character a round ahead");
         Assert.AreEqual(CharacterChronicle.TableTime(table), prone.CreatedAtEpochSeconds, "the effect starts at the table's time");
+    }
+
+    // ----- Second review -----
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Log_TokenThePartyDoesntSee_IsNotNamed(bool behindAWall)
+    {
+        var w = await SetupAsync();
+        SignInAsGm();
+        if (behindAWall)
+            await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 10.0, 0, 10, 10 }, WallKind.Wall);
+        var goblin = await PlaceAsync(w, w.Npc, 12.5, 6.5);
+        var id = (await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionShape.Rectangle, new[] { 14.0, 0, 16, 10 }, 0.0)).RegionId;
+        var region = await SceneRegionAsync(w, id);
+        var trigger = Trigger();
+        trigger.Automatic = true;
+        trigger.EffectTemplateId = w.ProneId;
+        trigger.EffectName = "Prone";
+        region.Triggers = [trigger];
+        await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionJson.Serialize(region));
+
+        SignInAsGm();
+        var log = await CollectLogAsync(w.TableId, () => Portal<TokenMover>().ExecuteAsync(w.TableId, goblin, 15.0, 6.5));
+
+        Assert.IsTrue((await CharacterAsync(w.Npc)).Effects.Any(e => e.Name == "Prone"));
+        if (behindAWall)
+            Assert.IsFalse(log.Any(m => m.Contains("Goblin")), string.Join(" | ", log));
+        else
+            CollectionAssert.Contains(log, "Goblin sets something off: Prone on Goblin.");
+        CollectionAssert.Contains(Prompts.GetPending(w.TableId).Single().Actions.ToList(), "put Prone on Goblin");
+    }
+
+    [TestMethod]
+    public async Task RoundEnd_ThreeTokensInside_OneFiringSceneWidePartsOnce()
+    {
+        var w = await SetupAsync();
+        var trigger = Trigger(MapTriggerWhen.TokenEndsRoundInside);
+        trigger.Automatic = true;
+        trigger.Message = "The floor shakes.";
+        trigger.EffectTemplateId = w.ProneId;
+        trigger.EffectName = "Prone";
+        var confirm = Trigger(MapTriggerWhen.TokenEndsRoundInside);
+        confirm.GmNote = "Everyone inside: Dodge check";
+        await BandAsync(w, trigger, confirm);
+        await PlaceAsync(w, w.BobPc, 6.5, 3.5);
+        await PlaceAsync(w, w.Npc, 5.5, 6.5);
+        await MoveAsAliceAsync(w, 5.5, 1.5);
+
+        SignInAsGm();
+        var log = await CollectLogAsync(w.TableId, () => Time.AdvanceRoundsAsync(w.TableId));
+
+        Assert.AreEqual(1, log.Count(m => m == "The floor shakes."), string.Join(" | ", log));
+        foreach (var id in new[] { w.AlicePc, w.BobPc, w.Npc })
+            Assert.AreEqual(1, (await CharacterAsync(id)).Effects.Count(e => e.Name == "Prone"));
+        var pending = Prompts.GetPending(w.TableId);
+        Assert.AreEqual(1, pending.Count(p => p.IsNotice), "one notice for the automatic trigger's firing");
+        var prompt = pending.Single(p => !p.IsNotice);
+        Assert.AreEqual(3, prompt.TokenIds.Count, "one prompt for the three tokens");
+    }
+
+    [TestMethod]
+    public async Task Notices_OfOneTrigger_AreMerged()
+    {
+        var w = await SetupAsync();
+        var trigger = Trigger();
+        trigger.Automatic = true;
+        trigger.Message = "Click.";
+        await BandAsync(w, trigger);
+
+        await MoveAsAliceAsync(w, 6, 2.5);
+        await MoveAsAliceAsync(w, 2.5, 2.5);
+        await MoveAsAliceAsync(w, 6, 2.5);
+
+        var notice = Prompts.GetPending(w.TableId).Single();
+        Assert.IsTrue(notice.IsNotice);
+        Assert.AreEqual(2, notice.Times);
+        Assert.AreEqual(2, notice.Actions.Count);
+    }
+
+    [TestMethod]
+    public async Task Prompts_GoWhenTheMapIsTakenDownOrTheSceneDeleted()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Trigger());
+        await MoveAsAliceAsync(w, 6, 2.5);
+        Assert.AreEqual(1, Prompts.GetPending(w.TableId).Count);
+
+        SignInAsGm();
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.None, 0);
+        Assert.AreEqual(0, Prompts.GetPending(w.TableId).Count);
+
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.Scene, w.SceneId);
+        await MoveAsAliceAsync(w, 2.5, 2.5);
+        await MoveAsAliceAsync(w, 6, 2.5);
+        Assert.AreEqual(1, Prompts.GetPending(w.TableId).Count);
+        SignInAsGm();
+        await Portal<SceneDeleter>().ExecuteAsync(w.TableId, w.SceneId);
+        Assert.AreEqual(0, Prompts.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Move_SpendingAOnceOnlyTrigger_TellsTheGmsRegionViews()
+    {
+        var w = await SetupAsync();
+        var once = Trigger();
+        once.OnceOnly = true;
+        await BandAsync(w, once);
+
+        var updates = await CollectUpdatesAsync(w.TableId, () => MoveAsAliceAsync(w, 6, 2.5));
+
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.RegionsChanged));
+    }
+
+    [TestMethod]
+    public void Middle_ConcavePolygon_IsInsideIt()
+    {
+        // A C: its centroid falls in the gap
+        var region = new MapRegionDto
+        {
+            Shape = MapRegionShape.Polygon,
+            Points = [new() { X = 0, Y = 0 }, new() { X = 6, Y = 0 }, new() { X = 6, Y = 1 }, new() { X = 1, Y = 1 },
+                new() { X = 1, Y = 5 }, new() { X = 6, Y = 5 }, new() { X = 6, Y = 6 }, new() { X = 0, Y = 6 }]
+        };
+        var doc = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 10, HeightSquares = 10 }, Regions = [region] };
+
+        var (x, y) = RegionTriggers.Middle(region);
+
+        Assert.IsTrue(RegionTriggers.Inside(doc, region, x, y), $"({x}, {y})");
     }
 }

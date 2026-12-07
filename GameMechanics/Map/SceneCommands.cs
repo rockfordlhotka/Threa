@@ -101,7 +101,8 @@ public class SceneActivator : CommandBase<SceneActivator>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, SceneActivation activation, int id,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates,
+        [Inject(AllowNull = true)] TriggerPromptQueue? prompts)
     {
         // A map must be one the GM may manage (their own; an administrator any)
         if (activation == SceneActivation.FromMap && !await AccessChecks.CanManageMapAsync(applicationContext, id))
@@ -147,6 +148,8 @@ public class SceneActivator : CommandBase<SceneActivator>
             Kind = SceneId == null ? MapUpdateKind.SceneDeactivated : MapUpdateKind.SceneActivated,
             SceneId = SceneId
         });
+        // Trigger prompts for a map that is no longer up are old news (stage 9)
+        prompts?.KeepOnlyScene(tableId, SceneId);
     }
 }
 
@@ -166,8 +169,10 @@ public class SceneDeleter : CommandBase<SceneDeleter>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, int sceneId,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache)
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache,
+        [Inject(AllowNull = true)] TriggerPromptQueue? prompts)
     {
+        prompts?.ClearScene(tableId, sceneId);
         var wasActive = await unitOfWork.RunAsync(async () =>
         {
             try
@@ -489,12 +494,14 @@ public class TokenMover : CommandBase<TokenMover>
         // Region triggers the move fired (stage 9), dispatched once it is saved
         var fired = RegionMovePlan.None;
         MapDocumentDto? firedIn = null;
+        var spent = false;
         var sceneId = await unitOfWork.RunAsync(async () =>
         {
             log.Clear();
             sprinted = null;
             fired = RegionMovePlan.None;
             firedIn = null;
+            spent = false;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
             SceneDto scene;
@@ -609,7 +616,10 @@ public class TokenMover : CommandBase<TokenMover>
             if (plan.Hits.Count > 0)
             {
                 if (RegionTriggers.MarkFired(plan.Hits))
+                {
                     await sceneDal.SaveSceneDocumentAsync(scene);
+                    spent = true;
+                }
                 fired = plan;
                 firedIn = scene.Document;
             }
@@ -629,6 +639,9 @@ public class TokenMover : CommandBase<TokenMover>
         if (activityLog != null)
             foreach (var (text, source) in log)
                 activityLog.Publish(tableId, text, source, ActivityCategory.Combat);
+        // A once-only trigger spent: the GM's region editor shows it
+        if (spent && sceneId is { } spentIn)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = spentIn });
         // The GM is asked about the triggers the move fired, or automatic ones are done (failures only log)
         if (sceneId is { } firedScene && triggers != null && firedIn != null && fired.Hits.Count > 0)
         {

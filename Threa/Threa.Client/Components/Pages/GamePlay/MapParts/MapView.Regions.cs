@@ -53,8 +53,15 @@ public partial class MapView
             .Select(w => (w.Id, $"{(w.Kind == WallKind.SecretDoor ? "Secret door" : "Door")} at ({MapMovement.M((w.AX + w.BX) / 2)}, {MapMovement.M((w.AY + w.BY) / 2)})"))
             .ToList();
 
-    /// <summary>Fetches the scene's regions (the GM's view where regions are edited) and draws them; anyone else gets none.</summary>
-    private async Task PushRegionsAsync()
+    // Whether the regions held are the stored ones of regionSceneId (fetched again only when they
+    // changed: RegionsChanged, another scene, the GM's own region commands)
+    private bool regionsLoaded;
+
+    /// <summary>
+    /// Draws the scene's regions (the GM's view where regions are edited; anyone else gets none),
+    /// fetching them first with <paramref name="fetch"/>, or when none are held for the scene shown.
+    /// </summary>
+    private async Task PushRegionsAsync(bool fetch = false)
     {
         if (map == null || disposed)
             return;
@@ -65,22 +72,28 @@ public partial class MapView
                 regions = [];
                 regionLayers = [];
                 selectedRegion = null;
+                regionsLoaded = false;
                 await map.InvokeVoidAsync("setRegionOptions", new { editRegions = false });
                 await map.InvokeVoidAsync("setRegions", (object)Array.Empty<object>());
                 return;
             }
-            try
+            if (fetch || !regionsLoaded || regionSceneId != view?.SceneId)
             {
-                var set = await RegionsPortal.FetchAsync(TableId);
-                regions = set.Regions();
-                regionLayers = set.Layers();
-                regionSceneId = set.SceneId;
-            }
-            catch (Exception ex)
-            {
-                Logger.LogWarning(ex, "Loading the regions failed at table {TableId}", TableId);
-                actionError = $"The regions couldn't be loaded: {UserErrors.Describe(ex)}";
-                regions = [];
+                try
+                {
+                    var set = await RegionsPortal.FetchAsync(TableId);
+                    regions = set.Regions();
+                    regionLayers = set.Layers();
+                    regionSceneId = set.SceneId;
+                    regionsLoaded = true;
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Loading the regions failed at table {TableId}", TableId);
+                    actionError = $"The regions couldn't be loaded: {UserErrors.Describe(ex)}";
+                    regions = [];
+                    regionsLoaded = false;
+                }
             }
             // The region being edited: dropped when it's gone (the GM's unapplied changes stay otherwise)
             if (selectedRegion != null && regions.All(r => r.Id != selectedRegion.Id))
@@ -113,7 +126,7 @@ public partial class MapView
                 // Only the GM's view has regions to fetch again
                 if (CanEditRegions)
                 {
-                    await PushRegionsAsync();
+                    await PushRegionsAsync(fetch: true);
                     StateHasChanged();
                 }
                 return true;
@@ -216,7 +229,7 @@ public partial class MapView
         try
         {
             await command();
-            await PushRegionsAsync();
+            await PushRegionsAsync(fetch: true);
             return true;
         }
         catch (Exception ex)

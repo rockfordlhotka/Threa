@@ -411,9 +411,43 @@ public static class RegionTriggers
             cx += (p[j].X + p[i].X) * cross;
             cy += (p[j].Y + p[i].Y) * cross;
         }
-        if (Math.Abs(area) < 1e-9)
-            return (p.Average(q => q.X), p.Average(q => q.Y));
-        return (cx / (3 * area), cy / (3 * area));
+        var centroid = Math.Abs(area) < 1e-9 ? (p.Average(q => q.X), p.Average(q => q.Y)) : (cx / (3 * area), cy / (3 * area));
+        // A concave polygon's centroid can lie outside it (an L, a C): then the sampled point inside
+        // it farthest from its edges
+        if (MapMovement.Shape(region, 1.0) is not MapPolygon shape || Inside(shape, new MapPoint(centroid.Item1, centroid.Item2)))
+            return centroid;
+        return DeepestPoint(shape) ?? centroid;
+    }
+
+    /// <summary>How many samples a side <see cref="DeepestPoint"/> takes.</summary>
+    private const int MiddleSamples = 24;
+
+    // The sample point inside the polygon farthest from its edges (an approximate pole of
+    // inaccessibility), or null when no sample is inside
+    private static (double X, double Y)? DeepestPoint(MapPolygon shape)
+    {
+        double x0 = shape.Points.Min(q => q.X), x1 = shape.Points.Max(q => q.X);
+        double y0 = shape.Points.Min(q => q.Y), y1 = shape.Points.Max(q => q.Y);
+        (double X, double Y)? best = null;
+        var bestDepth = double.MinValue;
+        for (var i = 0; i < MiddleSamples; i++)
+        {
+            for (var j = 0; j < MiddleSamples; j++)
+            {
+                var point = new MapPoint(x0 + (x1 - x0) * (i + 0.5) / MiddleSamples, y0 + (y1 - y0) * (j + 0.5) / MiddleSamples);
+                if (!Inside(shape, point))
+                    continue;
+                var depth = double.MaxValue;
+                for (int a = 0, b = shape.Points.Count - 1; a < shape.Points.Count; b = a++)
+                    depth = Math.Min(depth, MapGeometry.DistanceToSegment(point, shape.Points[b], shape.Points[a]));
+                if (depth > bestDepth)
+                {
+                    bestDepth = depth;
+                    best = (point.X, point.Y);
+                }
+            }
+        }
+        return best;
     }
 
     /// <summary>Whether a trigger does anything beyond telling the GM (and stopping the token, which happens at once).</summary>

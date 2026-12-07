@@ -15,22 +15,27 @@ namespace GameMechanics.Map;
 // Firing region triggers (design/BATTLE_MAP.md "Regions and triggers", "Built (stage 9)"): moves
 // (TokenMover) and round ends (TableTimeService) find the triggers that fire (RegionTriggers);
 // SceneTriggers then asks the GM (a TriggerPrompt in the TriggerPromptQueue, shown as a card on the GM
-// table's map panel) or, for an automatic trigger, does it at once and logs it. The GM answers a
-// prompt with TriggerResolver (apply or ignore) and fires a trigger by hand with TriggerFirer.
-// Triggers never roll: a trap that calls for a check tells the GM (the trigger's GM note).
+// table's map panel) or, for an automatic trigger, does it at once and tells the GM with a notice.
+// The GM answers a prompt with TriggerResolver (apply or ignore) and fires a trigger by hand with
+// TriggerFirer. Triggers never roll: a trap that calls for a check tells the GM (the trigger's GM
+// note). The table's activity log only gets what the party could see happen (TriggerOutcome).
 
-/// <summary>A trigger that fired and is waiting for the GM to apply it or ignore it (GM only: it can give a trap away).</summary>
-public sealed class TriggerPrompt
+/// <summary>
+/// A trigger that fired and is waiting for the GM to apply it or ignore it, or (<see cref="IsNotice"/>)
+/// what an automatic trigger did, for the GM to read. GM only: it can give a trap away.
+/// </summary>
+public sealed record TriggerPrompt
 {
-    public Guid Id { get; } = Guid.NewGuid();
+    public Guid Id { get; init; } = Guid.NewGuid();
     public required Guid TableId { get; init; }
     public required int SceneId { get; init; }
     public required Guid RegionId { get; init; }
     public required Guid TriggerId { get; init; }
 
-    /// <summary>The token that set it off (null: nobody).</summary>
-    public Guid? TokenId { get; init; }
+    /// <summary>The tokens that set it off, one firing (empty: nobody).</summary>
+    public IReadOnlyList<Guid> TokenIds { get; init; } = [];
 
+    /// <summary>Their names ("Alia, Borin").</summary>
     public required string TokenName { get; init; }
     public required string RegionName { get; init; }
     public required MapTriggerWhen When { get; init; }
@@ -38,7 +43,7 @@ public sealed class TriggerPrompt
     /// <summary>"Alia entered Pit trap (stopped at the edge)".</summary>
     public required string Summary { get; init; }
 
-    /// <summary>What Apply would do ("put Prone on Alia"); empty when it only tells the GM.</summary>
+    /// <summary>What Apply would do ("put Prone on Alia"), or what a notice's trigger did; empty when it only tells the GM.</summary>
     public required IReadOnlyList<string> Actions { get; init; }
 
     /// <summary>The trigger's note for the GM ("Dodge check TV 8 or fall: 2d6").</summary>
@@ -46,53 +51,94 @@ public sealed class TriggerPrompt
 
     /// <summary>
     /// Not a question: what an automatic trigger did (or why it couldn't), for the GM to read and
-    /// dismiss. <see cref="Actions"/> are what was done. The table's log only says what players
-    /// could see happen, never the region or a message to one player.
+    /// dismiss. <see cref="Actions"/> are what was done.
     /// </summary>
     public bool IsNotice { get; init; }
 
-    public DateTime CreatedAt { get; } = DateTime.UtcNow;
+    /// <summary>How many firings of the same trigger a notice stands for (they are merged).</summary>
+    public int Times { get; init; } = 1;
+
+    public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
 }
 
 /// <summary>
 /// One thing a trigger did: <see cref="ForGm"/> in full ("told Alia's player \"...\"", "revealed the
 /// layer Secret room"); <see cref="ForTable"/> what the table may read in its activity log (null:
-/// nothing: a message to one player, a layer or door that could give the map away, a failure).
+/// nothing: a message to one player, a layer or door that could give the map away, a token the
+/// party doesn't see, a failure).
 /// </summary>
 public sealed record TriggerOutcome(string ForGm, string? ForTable);
 
+/// <summary>What one firing of a trigger did, and whom the table may be told set it off (the tokens the party sees; empty: nobody).</summary>
+public sealed record TriggerRun(IReadOnlyList<TriggerOutcome> Done, string TableName);
+
 /// <summary>
-/// The trigger prompts waiting for each table's GM. In memory (a singleton), as NPC agents'
-/// proposals are: a server restart drops pending prompts (what fired was already logged for the GM's
-/// map panel only; nothing was applied).
+/// The trigger prompts and notices waiting for each table's GM. In memory (a singleton), as NPC
+/// agents' proposals are: a server restart drops them (nothing waiting was applied). Kept in bounds:
+/// at most <see cref="MaxPerTable"/> a table (the oldest notices go first), notices expire after
+/// <see cref="NoticeLifetime"/> and prompts after <see cref="PromptLifetime"/>; notices of the same
+/// trigger are merged; a scene's go when it's taken down or deleted, a table's with the table.
 /// </summary>
 public class TriggerPromptQueue
 {
+    public const int MaxPerTable = 50;
+    public const int MaxMergedActions = 20;
+    public static readonly TimeSpan NoticeLifetime = TimeSpan.FromHours(2);
+    public static readonly TimeSpan PromptLifetime = TimeSpan.FromHours(24);
+
     private readonly object _lock = new();
     private readonly Dictionary<Guid, TriggerPrompt> _pending = [];
 
     /// <summary>Raised (outside the lock) with the table id whenever a table's prompts change.</summary>
     public event Action<Guid>? Changed;
 
-    /// <summary>Adds a prompt; false (nothing added) when the same trigger already waits for the same token.</summary>
+    /// <summary>
+    /// Adds a prompt; false (nothing added) when the same trigger already waits for the same tokens.
+    /// A notice of a trigger that already has one waiting is merged into it.
+    /// </summary>
     internal bool Submit(TriggerPrompt prompt)
     {
         lock (_lock)
         {
-            if (!prompt.IsNotice && _pending.Values.Any(p => !p.IsNotice && p.TableId == prompt.TableId && p.SceneId == prompt.SceneId
-                && p.TriggerId == prompt.TriggerId && p.TokenId == prompt.TokenId))
-                return false;
+            ExpireLocked(prompt.TableId);
+            if (!prompt.IsNotice)
+            {
+                if (_pending.Values.Any(p => !p.IsNotice && p.TableId == prompt.TableId && p.SceneId == prompt.SceneId
+                    && p.TriggerId == prompt.TriggerId && p.TokenIds.OrderBy(i => i).SequenceEqual(prompt.TokenIds.OrderBy(i => i))))
+                    return false;
+            }
+            else if (prompt.TriggerId != Guid.Empty && _pending.Values.FirstOrDefault(p => p.IsNotice && p.TableId == prompt.TableId
+                && p.SceneId == prompt.SceneId && p.TriggerId == prompt.TriggerId) is { } earlier)
+            {
+                _pending.Remove(earlier.Id);
+                prompt = prompt with
+                {
+                    Actions = earlier.Actions.Concat(prompt.Actions).TakeLast(MaxMergedActions).ToList(),
+                    Times = earlier.Times + prompt.Times
+                };
+            }
+            var table = _pending.Values.Where(p => p.TableId == prompt.TableId).ToList();
+            while (table.Count >= MaxPerTable)
+            {
+                var drop = table.Where(p => p.IsNotice).OrderBy(p => p.CreatedAt).FirstOrDefault()
+                    ?? table.OrderBy(p => p.CreatedAt).First();
+                _pending.Remove(drop.Id);
+                table.Remove(drop);
+            }
             _pending[prompt.Id] = prompt;
         }
         Changed?.Invoke(prompt.TableId);
         return true;
     }
 
-    /// <summary>The table's prompts waiting for the GM, oldest first.</summary>
+    /// <summary>The table's prompts and notices waiting for the GM, oldest first.</summary>
     public IReadOnlyList<TriggerPrompt> GetPending(Guid tableId)
     {
         lock (_lock)
+        {
+            ExpireLocked(tableId);
             return _pending.Values.Where(p => p.TableId == tableId).OrderBy(p => p.CreatedAt).ToList();
+        }
     }
 
     public TriggerPrompt? Get(Guid promptId)
@@ -113,18 +159,52 @@ public class TriggerPromptQueue
         Changed?.Invoke(prompt.TableId);
         return prompt;
     }
+
+    /// <summary>Drops the table's prompts for any scene but <paramref name="activeSceneId"/> (null: all of them): the map changed.</summary>
+    public void KeepOnlyScene(Guid tableId, int? activeSceneId) =>
+        RemoveWhere(tableId, p => p.SceneId != activeSceneId);
+
+    /// <summary>Drops a deleted scene's prompts.</summary>
+    public void ClearScene(Guid tableId, int sceneId) => RemoveWhere(tableId, p => p.SceneId == sceneId);
+
+    /// <summary>Drops a deleted table's prompts.</summary>
+    public void ClearTable(Guid tableId) => RemoveWhere(tableId, _ => true);
+
+    private void RemoveWhere(Guid tableId, Func<TriggerPrompt, bool> drop)
+    {
+        bool removed;
+        lock (_lock)
+        {
+            var ids = _pending.Values.Where(p => p.TableId == tableId && drop(p)).Select(p => p.Id).ToList();
+            foreach (var id in ids)
+                _pending.Remove(id);
+            removed = ids.Count > 0;
+        }
+        if (removed)
+            Changed?.Invoke(tableId);
+    }
+
+    private void ExpireLocked(Guid tableId)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var old in _pending.Values.Where(p => p.TableId == tableId
+            && now - p.CreatedAt > (p.IsNotice ? NoticeLifetime : PromptLifetime)).Select(p => p.Id).ToList())
+            _pending.Remove(old);
+    }
 }
 
 /// <summary>
-/// Fires a scene's region triggers (design/BATTLE_MAP.md "Built (stage 9)"): a GM-confirmed trigger
-/// (the default) becomes a <see cref="TriggerPrompt"/>; an automatic one is done at once and logged,
-/// unless the token is one players don't see (a hidden NPC: logging it would give it away), which
-/// the GM is asked about instead. Doing a trigger: its message (to the table: the activity log and the
-/// map; to the token's player: their map), the layers it reveals or hides (the scene's
-/// <see cref="MapLayerDto.VisibleToPlayers"/>), the door it sets, the effect template it puts on the
-/// token's character (<see cref="EffectSetter"/>'s path), and where it moves the token (no triggers
-/// fire on the way). Called by the map's commands, which have checked who may (a player moving their
-/// own token, the GM), never by pages.
+/// Fires a scene's region triggers (design/BATTLE_MAP.md "Built (stage 9)"). The hits of one firing
+/// are grouped by trigger (several tokens ending a round in one region: one prompt, the scene-wide
+/// parts done once). A GM-confirmed trigger (the default) becomes a <see cref="TriggerPrompt"/>; an
+/// automatic one is done at once and the GM gets a notice, unless a token is one players aren't
+/// shown (a hidden NPC), which the GM is asked about instead. Doing a trigger: its message (to the
+/// table: the activity log and the map; to the token's player: their map), the layers it reveals or
+/// hides (the scene's <see cref="MapLayerDto.VisibleToPlayers"/>), the door it sets, the effect
+/// template it puts on the tokens' characters (<see cref="EffectSetter"/>'s path), and where it moves
+/// the tokens (no triggers fire on the way). The table's log names only tokens the party sees now
+/// (stage 5 vision), and never a region. Called by the map's commands, which have checked who may (a
+/// player moving their own token, the GM), never by pages.
 /// </summary>
 public sealed class SceneTriggers
 {
@@ -135,6 +215,7 @@ public sealed class SceneTriggers
     private readonly IDataPortal<CharacterEdit> _characterPortal;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly TriggerPromptQueue _prompts;
+    private readonly SceneVisibility? _visibility;
     private readonly IMapUpdateService? _updates;
     private readonly IActivityLogService? _activityLog;
     private readonly ITimeEventPublisher? _publisher;
@@ -145,8 +226,8 @@ public sealed class SceneTriggers
 
     public SceneTriggers(ITableDal tableDal, ISceneDal sceneDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal, TriggerPromptQueue prompts,
-        IMapUpdateService? updates = null, IActivityLogService? activityLog = null, ITimeEventPublisher? publisher = null,
-        ILogger<SceneTriggers>? logger = null)
+        SceneVisibility? visibility = null, IMapUpdateService? updates = null, IActivityLogService? activityLog = null,
+        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
@@ -155,6 +236,7 @@ public sealed class SceneTriggers
         _characterPortal = characterPortal;
         _effectPortal = effectPortal;
         _prompts = prompts;
+        _visibility = visibility;
         _updates = updates;
         _activityLog = activityLog;
         _publisher = publisher;
@@ -164,81 +246,140 @@ public sealed class SceneTriggers
     private static string NameOf(SceneTokenDto? token) =>
         token == null ? string.Empty : token.Character is { Name: { Length: > 0 } n } ? n : token.Name;
 
+    private static string Names(IEnumerable<SceneTokenDto> tokens) => string.Join(", ", tokens.Select(NameOf));
+
     /// <summary>
-    /// Asks the GM about, or does, each of <paramref name="hits"/> on scene <paramref name="sceneId"/>
-    /// (already marked fired, if once-only). <paramref name="stopped"/>: the triggers that stopped the
-    /// move (the prompt says so). A failure is logged and doesn't stop the others: the move or round
-    /// that fired them has happened.
+    /// Asks the GM about, or does, what fired on scene <paramref name="sceneId"/> (already marked
+    /// fired, if once-only): the hits of one trigger together, one prompt or one run.
+    /// <paramref name="stopped"/>: the triggers that stopped the move (the prompt says so). A failure
+    /// becomes a notice for the GM and doesn't stop the others: the move or round that fired them has
+    /// happened.
     /// </summary>
     internal async Task DispatchAsync(Guid tableId, int sceneId, MapDocumentDto doc, IReadOnlyList<RegionTriggerHit> hits, ISet<Guid>? stopped = null)
     {
-        foreach (var hit in hits)
+        foreach (var group in hits.GroupBy(h => (Region: h.Region.Id, Trigger: h.Trigger.Id)))
         {
-            var name = NameOf(hit.Token);
-            var what = $"{(name.Length > 0 ? name : "A token")} {RegionTriggers.Verb(hit.When)} {hit.Region.Name}"
-                + (stopped?.Contains(hit.Trigger.Id) == true ? " (stopped at the edge)" : "");
+            var first = group.First();
+            var tokens = group.Where(h => h.Token != null).Select(h => h.Token!).DistinctBy(t => t.Id).ToList();
+            var name = Names(tokens);
+            var what = $"{(name.Length > 0 ? name : "A token")} {RegionTriggers.Verb(first.When)} {first.Region.Name}"
+                + (stopped?.Contains(first.Trigger.Id) == true ? " (stopped at the edge)" : "");
             TriggerPrompt Prompt(string summary, IReadOnlyList<string> actions, bool notice) => new()
             {
                 TableId = tableId,
                 SceneId = sceneId,
-                RegionId = hit.Region.Id,
-                TriggerId = hit.Trigger.Id,
-                TokenId = hit.Token?.Id,
+                RegionId = first.Region.Id,
+                TriggerId = first.Trigger.Id,
+                TokenIds = tokens.Select(t => t.Id).ToList(),
                 TokenName = name,
-                RegionName = hit.Region.Name,
-                When = hit.When,
+                RegionName = first.Region.Name,
+                When = first.When,
                 Summary = summary,
                 Actions = actions,
-                GmNote = hit.Trigger.GmNote,
+                GmNote = first.Trigger.GmNote,
                 IsNotice = notice
             };
             try
             {
-                var visible = hit.Token == null || SceneView.PlayersSee(hit.Token);
-                if (hit.Trigger.Automatic && visible)
+                if (first.Trigger.Automatic && tokens.All(SceneView.PlayersSee))
                 {
-                    var done = await RunAsync(tableId, sceneId, hit.Region.Id, hit.Trigger.Id, hit.Token == null ? [] : [hit.Token.Id]);
-                    // The table reads what it could see happen; the GM's panel has the whole of it
-                    LogForTable(tableId, name, done);
-                    _prompts.Submit(Prompt($"{what} (automatic)", done.Select(d => d.ForGm).ToList(), notice: true));
+                    var run = await RunAsync(tableId, sceneId, first.Region.Id, first.Trigger.Id, tokens.Select(t => t.Id).ToList());
+                    // The table reads what it could see happen; the GM's notice has the whole of it
+                    LogForTable(tableId, run, named: true);
+                    _prompts.Submit(Prompt($"{what} (automatic)", run.Done.Select(d => d.ForGm).ToList(), notice: true));
                     continue;
                 }
-                _prompts.Submit(Prompt(what + (hit.Trigger.Automatic ? " (automatic, but players don't see the token)" : ""),
-                    RegionTriggers.Describe(doc, hit.Trigger, name), notice: false));
+                _prompts.Submit(Prompt(what + (first.Trigger.Automatic ? " (automatic, but players don't see a token)" : ""),
+                    RegionTriggers.Describe(doc, first.Trigger, name), notice: false));
             }
             catch (Exception ex)
             {
-                _logger?.LogWarning(ex, "Region trigger {TriggerId} at table {TableId} failed", hit.Trigger.Id, tableId);
+                _logger?.LogWarning(ex, "Region trigger {TriggerId} at table {TableId} failed", first.Trigger.Id, tableId);
                 _prompts.Submit(Prompt($"{what}: the trigger couldn't be carried out ({UserMessage(ex)})", [], notice: true));
             }
         }
     }
 
     /// <summary>
-    /// Logs for the whole table what a trigger did that players could see happen (an effect on a
-    /// character, a token moved), with no region named; nothing when there is none.
+    /// Logs for the whole table what a trigger did that the party could see happen (an effect on a
+    /// character they see, such a token moved), naming who set it off only when
+    /// <paramref name="named"/> and the party sees them, and never the region; nothing when there's
+    /// nothing to tell.
     /// </summary>
-    internal void LogForTable(Guid tableId, string tokenName, IReadOnlyList<TriggerOutcome> done)
+    internal void LogForTable(Guid tableId, TriggerRun run, bool named)
     {
-        var seen = done.Where(d => d.ForTable != null).Select(d => d.ForTable!).ToList();
+        var seen = run.Done.Where(d => d.ForTable != null).Select(d => d.ForTable!).ToList();
         if (seen.Count == 0)
             return;
-        var who = string.IsNullOrWhiteSpace(tokenName) ? "Something happens" : $"{tokenName} sets something off";
+        var who = named && run.TableName.Length > 0 ? $"{run.TableName} sets something off" : "Something happens";
         _activityLog?.Publish(tableId, $"{who}: {string.Join("; ", seen)}.", LogSource, ActivityCategory.General);
     }
 
+    /// <summary>A notice for the GM that something went wrong with the map's triggers (never the table's log).</summary>
+    internal void NoticeForGm(Guid tableId, int sceneId, string text) =>
+        _prompts.Submit(new TriggerPrompt
+        {
+            TableId = tableId,
+            SceneId = sceneId,
+            RegionId = Guid.Empty,
+            TriggerId = Guid.Empty,
+            TokenName = string.Empty,
+            RegionName = string.Empty,
+            When = MapTriggerWhen.Manual,
+            Summary = text,
+            Actions = [],
+            IsNotice = true
+        });
+
     private static string UserMessage(Exception ex) =>
         ex is InvalidOperationException ? ex.Message : (ex as DataPortalException)?.BusinessExceptionMessage ?? "something went wrong.";
+
+    /// <summary>
+    /// The tokens the party sees now (stage 5 vision: every party character's sight, and the party's
+    /// own tokens), among those players are shown at all. When vision can't say, nobody (the log then
+    /// names no one).
+    /// </summary>
+    private async Task<HashSet<Guid>> PartySeesAsync(Guid tableId, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
+    {
+        var seen = new HashSet<Guid>();
+        if (_visibility == null)
+        {
+            seen.UnionWith(tokens.Where(SceneView.PlayersSee).Select(t => t.Id));
+            return seen;
+        }
+        try
+        {
+            var now = CharacterChronicle.TableTime(await _tableDal.GetTableAsync(tableId));
+            var vision = await _visibility.GetAsync(scene, tokens, now);
+            foreach (var id in vision.Party)
+            {
+                if (vision.Eyes.TryGetValue(id, out var eye))
+                {
+                    seen.UnionWith(eye.Sees);
+                    seen.Add(eye.TokenId);
+                }
+            }
+            seen.UnionWith(tokens.Where(SceneVisibility.IsPartyToken).Select(t => t.Id));
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "What the party sees on scene {SceneId} couldn't be worked out for a trigger", scene.Id);
+            return [];
+        }
+        var shown = tokens.Where(SceneView.PlayersSee).Select(t => t.Id).ToHashSet();
+        seen.IntersectWith(shown);
+        return seen;
+    }
 
     /// <summary>
     /// Does trigger <paramref name="triggerId"/> of region <paramref name="regionId"/> on scene
     /// <paramref name="sceneId"/> as it is stored now, for <paramref name="tokenIds"/> (those still on
     /// the scene): what concerns the scene (the table's message, layers, the door) once, what
     /// concerns a token (its player's message, the effect, the move) for each. Returns what was done,
-    /// one phrase each; a part that fails says so and the rest goes on. Throws
+    /// one outcome each; a part that fails says so and the rest goes on. Throws
     /// <see cref="InvalidOperationException"/> when the region or trigger is gone.
     /// </summary>
-    internal async Task<List<TriggerOutcome>> RunAsync(Guid tableId, int sceneId, Guid regionId, Guid triggerId, IReadOnlyList<Guid> tokenIds)
+    internal async Task<TriggerRun> RunAsync(Guid tableId, int sceneId, Guid regionId, Guid triggerId, IReadOnlyList<Guid> tokenIds)
     {
         SceneDto scene;
         try
@@ -255,7 +396,10 @@ public sealed class SceneTriggers
             ?? throw new InvalidOperationException(RegionMessages.RegionGone);
         var trigger = region.Triggers.FirstOrDefault(t => t.Id == triggerId)
             ?? throw new InvalidOperationException(RegionMessages.TriggerGone);
-        var tokens = (await _sceneDal.GetTokensAsync(sceneId)).Where(t => tokenIds.Contains(t.Id)).ToList();
+        var all = await _sceneDal.GetTokensAsync(sceneId);
+        var tokens = all.Where(t => tokenIds.Contains(t.Id)).ToList();
+        // Who the party sees, before anything moves
+        var seen = await PartySeesAsync(tableId, scene, all);
         var done = new List<TriggerOutcome>();
 
         async Task Part(Func<Task<TriggerOutcome?>> part, string failed)
@@ -319,13 +463,17 @@ public sealed class SceneTriggers
                 return names.Count == 0 ? null : new TriggerOutcome(string.Join("; ", names), null);
             }, "the layer wasn't changed");
 
-        // The door, in place as DoorSetter sets it
+        // The door, in place as DoorSetter sets it: checked and set in one unit of work
         if (trigger.DoorId is { } doorId)
             await Part(async () =>
             {
-                var door = scene.Document.Walls.FirstOrDefault(w => w.Id == doorId && w.Door != MapDoorKind.None)
-                    ?? throw new InvalidOperationException(WallMessages.DoorGone);
-                await _sceneDal.SetDoorStateAsync(sceneId, doorId, trigger.DoorState);
+                await _unitOfWork.RunAsync(async () =>
+                {
+                    var stored = await _sceneDal.GetSceneAsync(sceneId);
+                    if (!stored.Document.Walls.Any(w => w.Id == doorId && w.Door != MapDoorKind.None))
+                        throw new InvalidOperationException(WallMessages.DoorGone);
+                    await _sceneDal.SetDoorStateAsync(sceneId, doorId, trigger.DoorState);
+                });
                 SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId });
                 // A door (a secret one) can give the map away: the GM's only
                 return new TriggerOutcome(trigger.DoorState switch { MapDoorState.Open => "opened the door", MapDoorState.Locked => "locked the door", _ => "closed the door" }, null);
@@ -344,42 +492,60 @@ public sealed class SceneTriggers
                         throw new InvalidOperationException("The effect template has been deleted.");
                     await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork);
                     await PublishCharacterAsync(tableId, characterId, template.Name);
-                    // On the character's sheet for all to see anyway
+                    // On the character's sheet anyway; named to the table only if the party sees them
                     return new TriggerOutcome($"put {template.Name} on {NameOf(token)}",
-                        SceneView.PlayersSee(token) ? $"{template.Name} on {NameOf(token)}" : null);
+                        seen.Contains(token.Id) ? $"{template.Name} on {NameOf(token)}" : null);
                 }, $"{template?.Name ?? trigger.EffectName ?? "The effect"} wasn't put on {NameOf(token)}");
             }
         }
 
-        // The move: to the middle of a region (or a point), each token in a free square around it
-        (double X, double Y)? to = trigger.MoveToRegionId is { } targetRegion
-            ? scene.Document.Regions.FirstOrDefault(r => r.Id == targetRegion) is { } target ? RegionTriggers.Middle(target) : null
-            : trigger.MoveToPoint is { } point ? (point.X, point.Y) : null;
+        // The move: into another region (free squares inside it, nearest its middle first) or to a point
+        var targetRegion = trigger.MoveToRegionId is { } targetId ? scene.Document.Regions.FirstOrDefault(r => r.Id == targetId) : null;
+        (double X, double Y)? to = targetRegion != null ? RegionTriggers.Middle(targetRegion)
+            : trigger.MoveToRegionId == null && trigger.MoveToPoint is { } point ? (point.X, point.Y) : null;
         if (to == null && trigger.MoveToRegionId != null && tokens.Count > 0)
             done.Add(new TriggerOutcome("the token wasn't moved (the region it goes to is gone)", null));
         if (to is { } destination && tokens.Count > 0)
             await Part(async () =>
             {
                 var (cx, cy) = SceneCommand.Clamp(scene, destination.X, destination.Y);
-                var all = await _sceneDal.GetTokensAsync(sceneId);
                 var moving = tokens.Select(t => t.Id).ToHashSet();
-                var spots = scene.Document.Grid.Kind == MapGridKind.Square
-                    ? TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count, scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares,
-                        all.Where(t => !moving.Contains(t.Id)).Select(t => new MapPoint(t.X, t.Y)))
-                    : [];
-                var moved = new List<string>();
-                for (var i = 0; i < tokens.Count; i++)
+                var grid = scene.Document.Grid;
+                // Read and moved in one unit of work, published after
+                var placed = await _unitOfWork.RunAsync(async () =>
                 {
-                    var (x, y) = i < spots.Count ? (spots[i].X, spots[i].Y) : (cx, cy);
-                    await _sceneDal.MoveTokenAsync(tokens[i].Id, x, y);
-                    SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokenMoved, SceneId = sceneId, TokenId = tokens[i].Id, X = x, Y = y });
-                    moved.Add(NameOf(tokens[i]));
-                }
-                var seen = tokens.Where(SceneView.PlayersSee).Select(NameOf).ToList();
-                return new TriggerOutcome($"moved {string.Join(", ", moved)}", seen.Count == 0 ? null : $"{string.Join(", ", seen)} moved");
+                    var current = await _sceneDal.GetTokensAsync(sceneId);
+                    var occupied = current.Where(t => !moving.Contains(t.Id)).Select(t => new MapPoint(t.X, t.Y)).ToList();
+                    List<MapPoint> spots = [];
+                    if (grid.Kind == MapGridKind.Square)
+                    {
+                        if (targetRegion != null)
+                        {
+                            var candidates = TokenLayout.Spread(new MapPoint(cx, cy), Math.Min(grid.WidthSquares * grid.HeightSquares, tokens.Count * 16 + 16),
+                                grid.WidthSquares, grid.HeightSquares, occupied);
+                            spots = candidates.Where(p => RegionTriggers.Inside(scene.Document, targetRegion, p.X, p.Y)).Take(tokens.Count).ToList();
+                        }
+                        else
+                        {
+                            spots = TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count, grid.WidthSquares, grid.HeightSquares, occupied);
+                        }
+                    }
+                    var result = new List<(Guid Id, double X, double Y)>();
+                    for (var i = 0; i < tokens.Count; i++)
+                    {
+                        var (x, y) = i < spots.Count ? (spots[i].X, spots[i].Y) : (cx, cy);
+                        await _sceneDal.MoveTokenAsync(tokens[i].Id, x, y);
+                        result.Add((tokens[i].Id, x, y));
+                    }
+                    return result;
+                });
+                foreach (var (id, x, y) in placed)
+                    SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokenMoved, SceneId = sceneId, TokenId = id, X = x, Y = y });
+                var named = tokens.Where(t => seen.Contains(t.Id)).ToList();
+                return new TriggerOutcome($"moved {Names(tokens)}", named.Count == 0 ? null : $"{Names(named)} moved");
             }, "the token wasn't moved");
 
-        return done;
+        return new TriggerRun(done, Names(tokens.Where(t => seen.Contains(t.Id))));
     }
 
     private async Task PublishCharacterAsync(Guid tableId, int characterId, string effectName)
@@ -406,35 +572,50 @@ public sealed class SceneTriggers
 
     /// <summary>
     /// A round ended at the table: the "ends the round inside" triggers of the active scene fire for
-    /// the tokens inside (once-only ones marked fired in the same unit of work), then are dispatched.
-    /// Returns how many fired.
+    /// the tokens inside (once-only ones marked fired in the same unit of work, and the GM's region
+    /// views told), then are dispatched, one firing per trigger. Never throws: a failure is logged and
+    /// becomes a notice for the GM. Returns how many triggers fired.
     /// </summary>
     internal async Task<int> FireRoundEndAsync(Guid tableId)
     {
-        var fired = await _unitOfWork.RunAsync(async () =>
+        int? sceneOf = null;
+        try
         {
-            if ((await _tableDal.GetTableAsync(tableId)).ActiveSceneId is not { } sceneId)
-                return null;
-            SceneDto scene;
-            try
+            var fired = await _unitOfWork.RunAsync(async () =>
             {
-                scene = await _sceneDal.GetSceneAsync(sceneId);
-            }
-            catch (NotFoundException)
-            {
-                return null;
-            }
-            if (!scene.Document.Regions.Any(r => r.Triggers.Any(t => t.When == MapTriggerWhen.TokenEndsRoundInside)))
-                return null;
-            var hits = RegionTriggers.RoundEnd(scene.Document, await _sceneDal.GetTokensAsync(sceneId));
-            if (RegionTriggers.MarkFired(hits))
-                await _sceneDal.SaveSceneDocumentAsync(scene);
-            return ((SceneDto Scene, List<RegionTriggerHit> Hits)?)(scene, hits);
-        });
-        if (fired is not { } f || f.Hits.Count == 0)
+                if ((await _tableDal.GetTableAsync(tableId)).ActiveSceneId is not { } sceneId)
+                    return null;
+                sceneOf = sceneId;
+                SceneDto scene;
+                try
+                {
+                    scene = await _sceneDal.GetSceneAsync(sceneId);
+                }
+                catch (NotFoundException)
+                {
+                    return null;
+                }
+                if (!scene.Document.Regions.Any(r => r.Triggers.Any(t => t.When == MapTriggerWhen.TokenEndsRoundInside)))
+                    return null;
+                var hits = RegionTriggers.RoundEnd(scene.Document, await _sceneDal.GetTokensAsync(sceneId));
+                var spent = RegionTriggers.MarkFired(hits);
+                if (spent)
+                    await _sceneDal.SaveSceneDocumentAsync(scene);
+                return ((SceneDto Scene, List<RegionTriggerHit> Hits, bool Spent)?)(scene, hits, spent);
+            });
+            if (fired is not { } f || f.Hits.Count == 0)
+                return 0;
+            if (f.Spent)
+                SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = f.Scene.Id });
+            await DispatchAsync(tableId, f.Scene.Id, f.Scene.Document, f.Hits);
+            return f.Hits.Select(h => h.Trigger.Id).Distinct().Count();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "The round-end map triggers at table {TableId} couldn't be checked", tableId);
+            NoticeForGm(tableId, sceneOf ?? 0, $"The map's round-end triggers couldn't be checked ({UserMessage(ex)}).");
             return 0;
-        await DispatchAsync(tableId, f.Scene.Id, f.Scene.Document, f.Hits);
-        return f.Hits.Count;
+        }
     }
 
     /// <summary>
@@ -442,7 +623,7 @@ public sealed class SceneTriggers
     /// trigger is for (none: what concerns the scene only), whether it is armed or has fired (the GM
     /// asked; it isn't marked fired). Returns what was done.
     /// </summary>
-    internal async Task<List<TriggerOutcome>> FireByHandAsync(Guid tableId, Guid regionId, Guid triggerId)
+    internal async Task<TriggerRun> FireByHandAsync(Guid tableId, Guid regionId, Guid triggerId)
     {
         var scene = await SceneCommand.ActiveSceneAsync(tableId, _tableDal, _sceneDal);
         var region = scene.Document.Regions.FirstOrDefault(r => r.Id == regionId)
@@ -458,9 +639,9 @@ public sealed class SceneTriggers
 
 /// <summary>
 /// The table's game master answers a trigger's prompt (design/BATTLE_MAP.md "Built (stage 9)"):
-/// <b>apply</b> does what the trigger says, as it is stored now, for the token that set it off;
+/// <b>apply</b> does what the trigger says, as it is stored now, for the tokens that set it off;
 /// <b>ignore</b> does nothing; a notice (what an automatic trigger did) is dismissed. Either way the
-/// prompt goes. The table's log gets only what players could see happen, without the region
+/// prompt goes. The table's log gets only what the party could see happen, without the region
 /// (<see cref="SceneTriggers.LogForTable"/>).
 /// </summary>
 [Serializable]
@@ -484,26 +665,23 @@ public class TriggerResolver : CommandBase<TriggerResolver>
 
     [Execute]
     private async Task ExecuteAsync(Guid tableId, Guid promptId, bool apply,
-        [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers, [Inject] ISceneDal sceneDal)
+        [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers)
     {
         if (prompts.Get(promptId) is not { } prompt || prompt.TableId != tableId || prompts.Take(promptId) == null)
             throw new InvalidOperationException(PromptGone);
         Done = string.Empty;
-        if (!apply)
+        if (!apply || prompt.IsNotice)
             return;
-        if (prompt.IsNotice)
-            return;
-        var done = await triggers.RunAsync(tableId, prompt.SceneId, prompt.RegionId, prompt.TriggerId, prompt.TokenId is { } id ? [id] : []);
-        Done = string.Join("; ", done.Select(d => d.ForGm));
-        var token = prompt.TokenId is { } tokenId ? await sceneDal.GetTokenAsync(tokenId) : null;
-        triggers.LogForTable(tableId, token != null && SceneView.PlayersSee(token) ? prompt.TokenName : string.Empty, done);
+        var run = await triggers.RunAsync(tableId, prompt.SceneId, prompt.RegionId, prompt.TriggerId, prompt.TokenIds);
+        Done = string.Join("; ", run.Done.Select(d => d.ForGm));
+        triggers.LogForTable(tableId, run, named: true);
     }
 }
 
 /// <summary>
 /// The table's game master fires a region's trigger by hand on the active scene (the region list):
-/// for the tokens inside it the trigger is for, armed or not. The table's log gets only what players
-/// could see happen, without the region (<see cref="SceneTriggers.LogForTable"/>).
+/// for the tokens inside it the trigger is for, armed or not. The table's log gets only what the
+/// party could see happen, without the region or who (<see cref="SceneTriggers.LogForTable"/>).
 /// </summary>
 [Serializable]
 public class TriggerFirer : CommandBase<TriggerFirer>
@@ -526,8 +704,8 @@ public class TriggerFirer : CommandBase<TriggerFirer>
     private async Task ExecuteAsync(Guid tableId, Guid regionId, Guid triggerId,
         [Inject] SceneTriggers triggers)
     {
-        var done = await triggers.FireByHandAsync(tableId, regionId, triggerId);
-        Done = string.Join("; ", done.Select(d => d.ForGm));
-        triggers.LogForTable(tableId, string.Empty, done);
+        var run = await triggers.FireByHandAsync(tableId, regionId, triggerId);
+        Done = string.Join("; ", run.Done.Select(d => d.ForGm));
+        triggers.LogForTable(tableId, run, named: false);
     }
 }

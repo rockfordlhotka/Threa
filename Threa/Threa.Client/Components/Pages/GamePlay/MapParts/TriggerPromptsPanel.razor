@@ -30,7 +30,7 @@
                      style="background: var(--color-bg-tertiary);" data-testid="trigger-prompt">
                     <div class="small">
                         <span class="badge @(p.IsNotice ? "bg-info text-dark" : "bg-secondary") me-1">@(p.IsNotice ? "Done" : WhenLabel(p.When))</span>
-                        @p.Summary@(p.Actions.Count > 0 ? ": " + string.Join("; ", p.Actions) + (p.IsNotice ? "." : "?") : ".")
+                        @p.Summary@(p.Times > 1 ? $" ({p.Times} times)" : "")@(p.Actions.Count > 0 ? ": " + string.Join("; ", p.Actions) + (p.IsNotice ? "." : "?") : ".")
                         @if (!string.IsNullOrWhiteSpace(p.GmNote))
                         {
                             <div class="item-meta"><i class="bi bi-journal-text me-1"></i>@p.GmNote</div>
