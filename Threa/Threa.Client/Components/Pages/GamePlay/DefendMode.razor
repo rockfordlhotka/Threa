@@ -74,7 +74,7 @@
                             <strong>@(choice.IsFreeParry ? "2. Boost (Optional, paid even in Parry Mode)" : "3. Boost (Optional)")</strong>
                         </div>
                         <div class="card-body">
-                            <BoostSelector AvailableAP="@choice.AvailableAPForBoost"
+                            <BoostSelector Value="@boostValue" AvailableAP="@choice.AvailableAPForBoost"
                                            AvailableFAT="@choice.AvailableFATForBoost"
                                            CostType="@costType"
                                            OnBoostChanged="OnBoostChanged"

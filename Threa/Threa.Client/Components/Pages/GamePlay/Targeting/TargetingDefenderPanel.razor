@@ -148,7 +148,7 @@
                     
                     <div class="mb-3">
                         <label class="form-label fw-bold">Defense Boost (Optional@(IsFreeParry ? "; paid even in Parry Mode" : ""))</label>
-                        <BoostSelector AvailableAP="@GetAvailableAPForBoost()"
+                        <BoostSelector Value="@defenseTVBoost" AvailableAP="@GetAvailableAPForBoost()"
                                        AvailableFAT="@GetAvailableFATForBoost()"
                                        CostType="@defenseCostType"
                                        IsReadOnly="@IsReadOnly"

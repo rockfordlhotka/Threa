@@ -53,7 +53,7 @@
                     </div>
                     <div class="card-body">
                         @* A new cost type clears the boost (setup.SetCostType): a new card shows it cleared *@
-                        <BoostSelector @key="setup.CostType"
+                        <BoostSelector @key="setup.CostType" Value="@setup.BoostValue"
                                        AvailableAP="@setup.AvailableAPForBoost(Character?.ActionPoints.Available ?? 0)"
                                        AvailableFAT="@setup.AvailableFATForBoost(Character?.Fatigue.Value ?? 0)"
                                        CostType="@setup.CostType"

@@ -35,6 +35,17 @@ public class BoostSelectorBase : ComponentBase
     /// </summary>
     [Parameter] public EventCallback<(int Boost, int APCost, int FATCost)> OnBoostCostChanged { get; set; }
 
+    /// <summary>
+    /// The boost the parent holds. When the parent changes it (e.g. clears it to 0 because the
+    /// defense or cost type changed), the selector shows the new value. Only a change of this
+    /// parameter is adopted: a render that passes the value it passed before leaves the
+    /// selector's own count alone (the parent may re-render between this selector's two
+    /// callbacks, before it has stored the new boost).
+    /// </summary>
+    [Parameter] public int? Value { get; set; }
+
+    private int? _lastValue;
+
     protected int Boost { get; set; }
 
     /// <summary>
@@ -57,13 +68,34 @@ public class BoostSelectorBase : ComponentBase
 
     protected override void OnParametersSet()
     {
+        var adopted = false;
+        if (Value.HasValue && Value != _lastValue)
+        {
+            Boost = Math.Max(0, Value.Value);
+            adopted = true;
+        }
+        _lastValue = Value;
+
         // Reset boost if it exceeds new max (e.g., cost type changed)
         if (Boost > MaxBoost)
         {
-            Boost = MaxBoost;
+            Boost = Math.Max(0, MaxBoost);
+            _ = NotifyBoostChanged();
+        }
+        else if (_lastReported == null || adopted)
+        {
+            // First render, or the page set the boost: the page already holds it
+            _lastReported = (Boost, APCost, FATCost);
+        }
+        else if (_lastReported != (Boost, APCost, FATCost))
+        {
+            // The same boost splits differently between AP and FAT now (the AP available for
+            // it changed, e.g. a new cost type): the page pays what it was last told
             _ = NotifyBoostChanged();
         }
     }
+
+    private (int Boost, int APCost, int FATCost)? _lastReported;
 
     protected async Task IncrementBoost()
     {
@@ -81,6 +113,7 @@ public class BoostSelectorBase : ComponentBase
 
     private async Task NotifyBoostChanged()
     {
+        _lastReported = (Boost, APCost, FATCost);
         await OnBoostChanged.InvokeAsync(Boost);
         await OnBoostCostChanged.InvokeAsync((Boost, APCost, FATCost));
     }
