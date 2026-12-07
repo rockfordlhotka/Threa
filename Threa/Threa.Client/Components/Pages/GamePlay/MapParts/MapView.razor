@@ -23,7 +23,7 @@
 <div class="threa-map" data-testid="map-view">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
-            @foreach (var (tool, icon, label) in CanEditWalls ? Tools.Concat(WallTools) : Tools)
+            @foreach (var (tool, icon, label) in ToolList)
             {
                 <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
                         title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
@@ -136,11 +136,26 @@
         </div>
     }
 
+    @if (triggerMessage != null)
+    {
+        <div class="alert alert-primary py-1 px-2 mb-2 d-flex justify-content-between align-items-center" data-testid="map-trigger-message">
+            <span><i class="bi bi-megaphone me-1"></i>@triggerMessage</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => triggerMessage = null"></button>
+        </div>
+    }
+
     @if (CanEditWalls && activeTool is "wall-draw" or "wall-select")
     {
         <WallEditorPanel Tool="@activeTool" @bind-DrawKind="drawKind" Snap="snap" SnapChanged="SetSnapAsync" OnFinish="FinishWallAsync"
                          Selected="selectedWall" OnApply="ApplyWallAsync" OnDelete="DeleteWallAsync" OnClose="CloseWallAsync"
                          Busy="wallBusy" ForScene="true" />
+    }
+    @if (CanEditRegions && activeTool is "region-draw" or "region-select")
+    {
+        <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
+                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="SceneDoors" Selected="selectedRegion"
+                           OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync" OnRearm="RearmRegionAsync"
+                           OnFire="FireTriggerAsync" OnClose="CloseRegionAsync" Busy="regionBusy" ForScene="true" />
     }
 
     @if (loaded && view?.HasScene != true)
@@ -333,6 +348,7 @@
                 return;
             }
             await PushViewAsync();
+            await PushRegionsAsync();
         }
         catch (JSDisconnectedException)
         {
@@ -362,6 +378,7 @@
                 reloadAgain = false;
                 await LoadViewAsync();
                 await PushViewAsync();
+                await PushRegionsAsync();
                 if (template != null)
                     await MarkTemplateTokensAsync();
             } while (reloadAgain && !disposed);
@@ -531,6 +548,10 @@
                     case MapUpdateKind.Ping:
                         if (map != null && message.SceneId == view?.SceneId)
                             await map.InvokeVoidAsync("ping", message.X, message.Y, message.By, message.ByPlayerId);
+                        break;
+                    case MapUpdateKind.RegionsChanged:
+                    case MapUpdateKind.TriggerMessage:
+                        await OnRegionUpdateAsync(message);
                         break;
                     default:
                         // A stopped move is old news once the scene or its walls change
@@ -776,6 +797,8 @@
         doorMenu = null;
         if (tool != "wall-select")
             await CloseWallAsync();
+        if (!tool.StartsWith("region"))
+            await CloseRegionAsync();
         if (map != null)
         {
             await map.InvokeVoidAsync("setTool", tool);

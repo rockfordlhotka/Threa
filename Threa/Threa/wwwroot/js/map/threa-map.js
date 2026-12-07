@@ -8,6 +8,9 @@
 // ordinary doors for a player). A click on a door calls DoorClicked; with editWalls on, the
 // 'wall-draw' tool collects a line (WallsDrawn, once it ends) and 'wall-select' picks a wall
 // (WallClicked).
+// Regions (stage 9): setRegions draws the GM's regions (players are never sent any); with
+// setRegionOptions({ editRegions }) the 'region-draw' tool draws one (RegionDrawn) and
+// 'region-select' picks one (RegionClicked).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -320,6 +323,7 @@ class ThreaMap {
         this.tool = tool;
         if (tool !== 'ruler') this.clearRuler();
         if (tool !== 'wall-draw') this.cancelWall();
+        if (tool !== 'region-draw') this.cancelRegion();
         this.updateCursor();
     }
 
@@ -564,7 +568,7 @@ class ThreaMap {
     updateCursor() {
         if (!this.app) return;
         this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' || this.tool === 'template'
-            ? 'crosshair' : 'default';
+            || this.tool === 'region-draw' ? 'crosshair' : 'default';
         for (const token of this.tokens.values())
             token.view.cursor = token.data.canMove && this.allowDrag && this.tool === 'select' ? 'grab' : this.app.canvas.style.cursor;
     }
@@ -622,6 +626,8 @@ class ThreaMap {
             this.drawRuler();
             return;
         }
+        // Regions (stage 9): the GM's region tools
+        if (this.regionPointerDown(at, e, global)) return;
         if (this.editWalls && this.tool === 'wall-draw') {
             this.addWallPoint(at, e.shiftKey);
             return;
@@ -670,6 +676,7 @@ class ThreaMap {
             this.drawing.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
             this.drawDraft();
         }
+        if (this.regionPointerMove(e)) return;
         const g = this.gesture;
         if (!g) return;
         const global = { x: e.global.x, y: e.global.y };
@@ -700,6 +707,10 @@ class ThreaMap {
         const clickedToken = !onDoorLine && press && press.token && press.token.data && !press.token.view.destroyed ? press.token : null;
         if (clickedToken)
             this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
+        if (this.gesture && this.gesture.kind === 'region') {
+            this.regionPointerUp();
+            return;
+        }
         if (this.gesture && this.gesture.kind === 'template') {
             const t = this.gesture;
             this.gesture = null;
@@ -851,6 +862,7 @@ class ThreaMap {
         if (this.destroyed) return;
         const target = e.target;
         if (target && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(target.tagName))) return;
+        if (this.regionKeyDown(e)) return;
         if (!this.drawing) return;
         if (e.key === 'Escape' || e.key === 'Enter') {
             e.preventDefault();
@@ -1095,5 +1107,278 @@ class ThreaMap {
         layer.addChild(marks);
         // For tests and the page: where the template is, in squares
         if (this.host) this.host.dataset.template = `${spec.kind} ${from.x.toFixed(2)},${from.y.toFixed(2)}`;
+    }
+
+    // ----- Regions (stage 9) -----
+    // The GM's regions (players are never sent any): drawn under the tokens, filled faintly, red when
+    // a trigger is armed, brown for difficult terrain. With editRegions on, the 'region-draw' tool
+    // draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
+    // out the radius) or a polygon (click its corners: a click on the first or last point, Enter or
+    // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
+    // radius) in squares; 'region-select' picks the smallest region under a click (RegionClicked).
+
+    /** The regions to draw: [{ id, name, shape, points: [{x, y}], radius, terrain, armed }] (squares). */
+    setRegions(regions) {
+        if (this.destroyed || !this.app) return;
+        this.regions = (regions || []).map(r => ({ ...r, points: (r.points || []).map(p => ({ x: p.x, y: p.y })) }));
+        if (this.selectedRegionId && !this.regions.some(r => r.id === this.selectedRegionId)) this.selectedRegionId = null;
+        this.drawRegions();
+    }
+
+    /** { editRegions, shape: 'Rectangle'|'Circle'|'Polygon' }: the GM's region tools. */
+    setRegionOptions(options) {
+        if (!options) return;
+        if ('editRegions' in options) this.editRegions = !!options.editRegions;
+        if ('shape' in options && options.shape !== this.regionShape) {
+            this.regionShape = options.shape;
+            this.cancelRegion();
+        }
+        if (!this.editRegions) this.cancelRegion();
+    }
+
+    /** Highlights a region (null for none). */
+    selectRegion(id) {
+        this.selectedRegionId = id || null;
+        this.drawRegions();
+    }
+
+    /** Ends the polygon being drawn: three corners or more go to .NET (RegionDrawn), fewer are dropped. */
+    finishRegion() {
+        const draft = this.regionDraft;
+        this.regionDraft = null;
+        this.drawRegionDraft();
+        if (!draft || draft.shape !== 'Polygon' || draft.points.length < 3) return;
+        const flat = [];
+        for (const p of draft.points) flat.push(p.x, p.y);
+        this.dotnet?.invokeMethodAsync('RegionDrawn', 'Polygon', flat, 0).catch(() => { });
+    }
+
+    /** Drops the region being drawn. */
+    cancelRegion() {
+        if (!this.regionDraft && !(this.gesture && this.gesture.kind === 'region')) return;
+        this.regionDraft = null;
+        if (this.gesture && this.gesture.kind === 'region') this.gesture = null;
+        this.drawRegionDraft();
+    }
+
+    /** The regions shown (for browser tests). */
+    shownRegions() {
+        return (this.regions || []).map(r => ({ ...r }));
+    }
+
+    /** Where a region's middle is on the canvas, in CSS pixels (for browser tests); null if not shown. */
+    screenPointOfRegion(id) {
+        const r = (this.regions || []).find(x => x.id === id);
+        if (!r || !this.world) return null;
+        const m = this.regionMiddle(r);
+        const p = this.world.toGlobal({ x: m.x * BASE, y: m.y * BASE });
+        return { x: p.x, y: p.y };
+    }
+
+    ensureRegionLayer() {
+        if (this.regionLayer) return this.regionLayer;
+        // Under the tokens, over the walls
+        this.regionLayer = new Container();
+        this.regionShapes = new Container();
+        this.regionDraftLayer = new Container();
+        this.regionLayer.addChild(this.regionShapes, this.regionDraftLayer);
+        this.world.addChildAt(this.regionLayer, this.world.getChildIndex(this.layers.tokens));
+        return this.regionLayer;
+    }
+
+    regionMiddle(r) {
+        const p = r.points || [];
+        if (p.length === 0) return { x: 0, y: 0 };
+        if (r.shape === 'Circle' || p.length === 1) return { x: p[0].x, y: p[0].y };
+        if (r.shape === 'Rectangle') return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+        let x = 0, y = 0;
+        for (const q of p) { x += q.x; y += q.y; }
+        return { x: x / p.length, y: y / p.length };
+    }
+
+    regionArea(r) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') return Math.PI * (r.radius || 0) * (r.radius || 0);
+        if (r.shape === 'Rectangle' && p.length >= 2) return Math.abs((p[1].x - p[0].x) * (p[1].y - p[0].y));
+        let sum = 0;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) sum += (p[j].x + p[i].x) * (p[j].y - p[i].y);
+        return Math.abs(sum / 2);
+    }
+
+    regionContains(r, at) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') return p.length > 0 && Math.hypot(at.x - p[0].x, at.y - p[0].y) <= (r.radius || 0);
+        if (r.shape === 'Rectangle') {
+            if (p.length < 2) return false;
+            return at.x >= Math.min(p[0].x, p[1].x) && at.x <= Math.max(p[0].x, p[1].x)
+                && at.y >= Math.min(p[0].y, p[1].y) && at.y <= Math.max(p[0].y, p[1].y);
+        }
+        let inside = false;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+            if ((p[i].y > at.y) !== (p[j].y > at.y) && at.x < (p[j].x - p[i].x) * (at.y - p[i].y) / (p[j].y - p[i].y) + p[i].x)
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    regionAt(at) {
+        let best = null;
+        for (const r of this.regions || []) {
+            if (!this.regionContains(r, at)) continue;
+            if (!best || this.regionArea(r) < this.regionArea(best)) best = r;
+        }
+        return best;
+    }
+
+    tracePath(g, r) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') {
+            if (p.length > 0) g.circle(p[0].x * BASE, p[0].y * BASE, (r.radius || 0) * BASE);
+        } else if (r.shape === 'Rectangle') {
+            if (p.length >= 2) g.rect(Math.min(p[0].x, p[1].x) * BASE, Math.min(p[0].y, p[1].y) * BASE,
+                Math.abs(p[1].x - p[0].x) * BASE, Math.abs(p[1].y - p[0].y) * BASE);
+        } else if (p.length >= 3) {
+            g.poly(p.flatMap(q => [q.x * BASE, q.y * BASE]));
+        }
+    }
+
+    drawRegions() {
+        if (!this.world) return;
+        const layer = this.ensureRegionLayer();
+        this.regionShapes.removeChildren().forEach(c => c.destroy());
+        if (!this.scene) return;
+        for (const r of this.regions || []) {
+            const color = r.armed > 0 ? 0xe53935 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            const selected = r.id === this.selectedRegionId;
+            const g = new Graphics();
+            this.tracePath(g, r);
+            g.fill({ color, alpha: selected ? 0.28 : 0.14 });
+            this.tracePath(g, r);
+            g.stroke({ width: (selected ? 0.08 : 0.04) * BASE, color: selected ? WALL_COLORS.selected : color, alpha: 0.9 });
+            const label = new Text({
+                text: r.name || '',
+                style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xffffff, stroke: { color: 0x000000, width: 3 } }
+            });
+            label.anchor.set(0.5);
+            const m = this.regionMiddle(r);
+            label.position.set(m.x * BASE, m.y * BASE);
+            this.regionShapes.addChild(g, label);
+        }
+        layer.visible = true;
+    }
+
+    // The region being drawn: a rectangle or circle being dragged, or a polygon's corners so far
+    drawRegionDraft() {
+        if (!this.world) return;
+        this.ensureRegionLayer();
+        this.regionDraftLayer.removeChildren().forEach(c => c.destroy());
+        if (!this.scene) return;
+        const s = 1 / this.world.scale.x;
+        const g = new Graphics();
+        const color = WALL_COLORS.draft;
+        const gesture = this.gesture && this.gesture.kind === 'region' ? this.gesture : null;
+        if (gesture && gesture.shape === 'Rectangle') {
+            const a = gesture.from, b = gesture.to;
+            g.rect(Math.min(a.x, b.x) * BASE, Math.min(a.y, b.y) * BASE, Math.abs(b.x - a.x) * BASE, Math.abs(b.y - a.y) * BASE)
+                .fill({ color, alpha: 0.15 }).stroke({ width: 3 * s, color });
+        } else if (gesture && gesture.shape === 'Circle') {
+            const r = Math.hypot(gesture.to.x - gesture.from.x, gesture.to.y - gesture.from.y);
+            g.circle(gesture.from.x * BASE, gesture.from.y * BASE, r * BASE).fill({ color, alpha: 0.15 }).stroke({ width: 3 * s, color });
+            g.circle(gesture.from.x * BASE, gesture.from.y * BASE, 4 * s).fill({ color });
+        } else if (this.regionDraft && this.regionDraft.points.length > 0) {
+            const pts = this.regionDraft.points;
+            g.moveTo(pts[0].x * BASE, pts[0].y * BASE);
+            for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x * BASE, pts[i].y * BASE);
+            const cursor = this.regionDraft.cursor;
+            if (cursor) g.lineTo(cursor.x * BASE, cursor.y * BASE);
+            g.stroke({ width: 3 * s, color, alpha: 0.9 });
+            for (const p of pts) g.circle(p.x * BASE, p.y * BASE, 4 * s).fill({ color });
+        }
+        this.regionDraftLayer.addChild(g);
+    }
+
+    // A press with a region tool: true when it was the region tool's
+    regionPointerDown(at, e, global) {
+        if (!this.editRegions || !this.tool || !this.tool.startsWith('region-')) return false;
+        if (this.tool === 'region-select') {
+            const region = this.regionAt(at);
+            this.selectRegion(region ? region.id : null);
+            this.dotnet?.invokeMethodAsync('RegionClicked', region ? region.id : null).catch(() => { });
+            if (!region) this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
+            return true;
+        }
+        if (this.tool !== 'region-draw') return false;
+        const p = this.snapPoint(at, e.shiftKey);
+        const shape = this.regionShape || 'Rectangle';
+        if (shape === 'Polygon') {
+            if (!this.regionDraft) this.regionDraft = { shape: 'Polygon', points: [], cursor: p };
+            const points = this.regionDraft.points;
+            const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+            if (points.length > 0 && same(points[points.length - 1], p)) {
+                this.finishRegion();
+                return true;
+            }
+            if (points.length > 2 && same(points[0], p)) {
+                this.finishRegion();
+                return true;
+            }
+            points.push(p);
+            this.regionDraft.cursor = p;
+            this.drawRegionDraft();
+            return true;
+        }
+        this.gesture = { kind: 'region', shape, from: p, to: p };
+        this.drawRegionDraft();
+        return true;
+    }
+
+    // Moving with a region tool: true when a rectangle or circle is being dragged
+    regionPointerMove(e) {
+        if (this.regionDraft && !this.gesture) {
+            this.regionDraft.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
+            this.drawRegionDraft();
+            return false;
+        }
+        if (!this.gesture || this.gesture.kind !== 'region') return false;
+        const at = this.toSquares({ x: e.global.x, y: e.global.y });
+        // A circle's radius follows the pointer; snapping makes it whole squares' worth of corners
+        this.gesture.to = this.gesture.shape === 'Circle' && !(this.snap !== !!e.shiftKey) ? at : this.snapPoint(at, e.shiftKey);
+        this.drawRegionDraft();
+        return true;
+    }
+
+    regionPointerUp() {
+        const g = this.gesture;
+        this.gesture = null;
+        this.drawRegionDraft();
+        if (!g) return;
+        if (g.shape === 'Rectangle') {
+            if (Math.abs(g.to.x - g.from.x) < 0.01 || Math.abs(g.to.y - g.from.y) < 0.01) return;
+            this.dotnet?.invokeMethodAsync('RegionDrawn', 'Rectangle', [g.from.x, g.from.y, g.to.x, g.to.y], 0).catch(() => { });
+        } else if (g.shape === 'Circle') {
+            const r = Math.round(Math.hypot(g.to.x - g.from.x, g.to.y - g.from.y) * 1000) / 1000;
+            if (r < 0.05) return;
+            this.dotnet?.invokeMethodAsync('RegionDrawn', 'Circle', [g.from.x, g.from.y], r).catch(() => { });
+        }
+    }
+
+    // Enter, Esc and Backspace while a polygon is drawn: true when it was the polygon's
+    regionKeyDown(e) {
+        if (!this.regionDraft) return false;
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            this.finishRegion();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.cancelRegion();
+        } else if (e.key === 'Backspace') {
+            e.preventDefault();
+            this.regionDraft.points.pop();
+            if (this.regionDraft.points.length === 0) this.regionDraft = null;
+            this.drawRegionDraft();
+        } else {
+            return false;
+        }
+        return true;
     }
 }

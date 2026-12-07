@@ -1,0 +1,118 @@
+@* Map triggers waiting for the GM (design/BATTLE_MAP.md "Built (stage 9)"), in the card style of
+   the NPC agents' proposals: "Alia entered Pit trap (stopped at the edge): put Prone on Alia" with
+   Apply / Ignore (TriggerResolver). GM only: a prompt gives a trap away. *@
+@using GameMechanics.Map
+@using Microsoft.Extensions.Logging
+@using Threa.Services
+@implements IDisposable
+@inject TriggerPromptQueue Queue
+@inject IDataPortal<TriggerResolver> resolverPortal
+@inject ILogger<TriggerPromptsPanel> Logger
+
+@if (pending.Count > 0 || error != null)
+{
+    <div class="card m-2 border-warning" data-testid="trigger-prompts">
+        <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center py-1">
+            <strong><i class="bi bi-exclamation-diamond me-1"></i>Map triggers</strong>
+            <span class="badge bg-dark">@pending.Count</span>
+        </div>
+        <div class="card-body py-2">
+            @if (error != null)
+            {
+                <div class="alert alert-warning py-1 px-2 mb-2 d-flex justify-content-between align-items-center">
+                    <span>@error</span>
+                    <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
+                </div>
+            }
+            @foreach (var p in pending)
+            {
+                <div class="d-flex justify-content-between align-items-center gap-2 mb-2 p-2 rounded npc-proposal"
+                     style="background: var(--color-bg-tertiary);" data-testid="trigger-prompt">
+                    <div class="small">
+                        <span class="badge bg-secondary me-1">@WhenLabel(p.When)</span>
+                        @p.Summary@(p.Actions.Count > 0 ? ": " + string.Join("; ", p.Actions) + "?" : ".")
+                        @if (!string.IsNullOrWhiteSpace(p.GmNote))
+                        {
+                            <div class="item-meta"><i class="bi bi-journal-text me-1"></i>@p.GmNote</div>
+                        }
+                    </div>
+                    <div class="d-flex gap-1 flex-shrink-0">
+                        @if (p.Actions.Count > 0)
+                        {
+                            <button class="btn btn-sm btn-success" title="Do what the trigger says" disabled="@busy"
+                                    @onclick="() => AnswerAsync(p, true)" data-testid="trigger-apply">
+                                <i class="bi bi-check-lg"></i> Apply
+                            </button>
+                            <button class="btn btn-sm btn-outline-danger" title="Do nothing" disabled="@busy"
+                                    @onclick="() => AnswerAsync(p, false)" data-testid="trigger-ignore">
+                                <i class="bi bi-x-lg"></i> Ignore
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-outline-secondary" title="Noted" disabled="@busy"
+                                    @onclick="() => AnswerAsync(p, false)" data-testid="trigger-dismiss">
+                                <i class="bi bi-check-lg"></i> OK
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    private IReadOnlyList<TriggerPrompt> pending = [];
+    private string? error;
+    private bool busy;
+
+    protected override void OnInitialized() => Queue.Changed += OnQueueChanged;
+
+    protected override void OnParametersSet() => pending = Queue.GetPending(TableId);
+
+    public void Dispose() => Queue.Changed -= OnQueueChanged;
+
+    private void OnQueueChanged(Guid tableId)
+    {
+        if (tableId != TableId) return;
+        _ = InvokeAsync(() =>
+        {
+            pending = Queue.GetPending(TableId);
+            StateHasChanged();
+        });
+    }
+
+    private async Task AnswerAsync(TriggerPrompt prompt, bool apply)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var result = await resolverPortal.ExecuteAsync(TableId, prompt.Id, apply);
+            // A part that couldn't be done says so in what was done
+            if (apply && result.Done?.Contains("wasn't") == true)
+                error = $"{prompt.RegionName}: {result.Done}.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Answering map trigger prompt {PromptId} failed at table {TableId}", prompt.Id, TableId);
+            error = $"The trigger wasn't {(apply ? "applied" : "dismissed")}: {UserErrors.Describe(ex)}";
+        }
+        finally
+        {
+            busy = false;
+            pending = Queue.GetPending(TableId);
+        }
+    }
+
+    private static string WhenLabel(Threa.Dal.Dto.MapTriggerWhen when) => when switch
+    {
+        Threa.Dal.Dto.MapTriggerWhen.TokenEnters => "Entered",
+        Threa.Dal.Dto.MapTriggerWhen.TokenLeaves => "Left",
+        Threa.Dal.Dto.MapTriggerWhen.TokenEndsRoundInside => "Round end",
+        _ => "Trigger"
+    };
+}

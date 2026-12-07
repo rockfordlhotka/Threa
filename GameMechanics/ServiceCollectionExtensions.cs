@@ -89,6 +89,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Map.MapImportService>();
         // ...and what the table's active scene says about an attack: distance, range, sight, cover
         services.AddScoped<Map.MapQueries>();
+        // ...and region triggers: firing them (moves, round ends), and the GM's prompts waiting per table
+        services.AddScoped<Map.SceneTriggers>();
+        services.AddSingleton<Map.TriggerPromptQueue>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

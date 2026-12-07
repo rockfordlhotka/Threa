@@ -264,6 +264,7 @@ public enum MapTerrain
 /// <summary>
 /// An area of the map. A polygon's <see cref="Points"/> are its corners; a rectangle's are two
 /// opposite corners; a circle's first point is its center, with <see cref="Radius"/> (squares).
+/// Regions are the GM's: players are never sent them, only their effects apply (stage 9).
 /// </summary>
 public class MapRegionDto
 {
@@ -278,11 +279,100 @@ public class MapRegionDto
     public List<MapRegionTriggerDto> Triggers { get; set; } = [];
 }
 
-/// <summary>A region's trigger: when and then (design/BATTLE_MAP.md "Regions and triggers"). A
-/// placeholder until stage 9 defines it.</summary>
+/// <summary>When a region's trigger fires (design/BATTLE_MAP.md "Regions and triggers").</summary>
+public enum MapTriggerWhen
+{
+    /// <summary>A token's middle crosses into the region.</summary>
+    TokenEnters = 0,
+
+    /// <summary>A token's middle crosses out of the region.</summary>
+    TokenLeaves = 1,
+
+    /// <summary>A round ends (the GM advances it) with a token's middle inside.</summary>
+    TokenEndsRoundInside = 2,
+
+    /// <summary>Only when the GM fires it by hand.</summary>
+    Manual = 3
+}
+
+/// <summary>Whose tokens fire a trigger.</summary>
+public enum MapTriggerWho
+{
+    Anyone = 0,
+    PcsOnly = 1,
+    NpcsOnly = 2
+}
+
+/// <summary>Who a trigger's message is shown to.</summary>
+public enum MapTriggerMessageTo
+{
+    /// <summary>Everyone at the table (and the activity log).</summary>
+    Table = 0,
+
+    /// <summary>The player of the token that fired it (on their map).</summary>
+    Player = 1
+}
+
+/// <summary>
+/// A region's trigger: when it fires, for whom, and what it does (design/BATTLE_MAP.md "Regions and
+/// triggers", "Built (stage 9)"). It always tells the GM: by default as a prompt the GM applies or
+/// ignores (<see cref="Automatic"/> false); an automatic one does what it says at once. A document
+/// stored before stage 9 has triggers with only an id: they read as armed, GM-confirmed, on entry,
+/// doing nothing but telling the GM.
+/// </summary>
 public class MapRegionTriggerDto
 {
     public Guid Id { get; set; }
+
+    public MapTriggerWhen When { get; set; }
+
+    /// <summary>Does what it says at once (and logs it) instead of asking the GM.</summary>
+    public bool Automatic { get; set; }
+
+    /// <summary>Off: it doesn't fire (the GM can still fire it by hand).</summary>
+    public bool Armed { get; set; } = true;
+
+    /// <summary>Fires once per scene; <see cref="Fired"/> says it has.</summary>
+    public bool OnceOnly { get; set; }
+
+    /// <summary>A scene's state: a <see cref="OnceOnly"/> trigger has fired (always false on a library map).</summary>
+    public bool Fired { get; set; }
+
+    public MapTriggerWho Who { get; set; }
+
+    /// <summary>Stops a token's move at the region's edge (a player's moves; the GM's go where they are dropped).</summary>
+    public bool StopToken { get; set; }
+
+    /// <summary>A message to show (none when empty).</summary>
+    public string? Message { get; set; }
+
+    public MapTriggerMessageTo MessageTo { get; set; }
+
+    /// <summary>A layer that becomes visible to players.</summary>
+    public Guid? RevealLayerId { get; set; }
+
+    /// <summary>A layer that is hidden from players.</summary>
+    public Guid? HideLayerId { get; set; }
+
+    /// <summary>An effect template put on the token's character (through the GM's effect command).</summary>
+    public int? EffectTemplateId { get; set; }
+
+    /// <summary>The template's name when it was chosen (for the prompt; the template is read when it's applied).</summary>
+    public string? EffectName { get; set; }
+
+    /// <summary>A door (a wall's id) set to <see cref="DoorState"/>.</summary>
+    public Guid? DoorId { get; set; }
+
+    public MapDoorState DoorState { get; set; }
+
+    /// <summary>Moves the token to the middle of this region (a pit, a teleporter)...</summary>
+    public Guid? MoveToRegionId { get; set; }
+
+    /// <summary>...or to this point (squares), when no region is given.</summary>
+    public MapPointDto? MoveToPoint { get; set; }
+
+    /// <summary>For the GM only, on the prompt: "Dodge check TV 8 or fall: 2d6".</summary>
+    public string? GmNote { get; set; }
 }
 
 /// <summary>A GM pin.</summary>

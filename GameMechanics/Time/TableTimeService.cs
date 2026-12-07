@@ -95,6 +95,7 @@ public class TableTimeService
     private readonly Combat.TargetedExchange _exchanges;
     private readonly Threa.Dal.ISceneDal _sceneDal;
     private readonly IMapUpdateService? _mapUpdates;
+    private readonly Map.SceneTriggers? _sceneTriggers;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -105,8 +106,10 @@ public class TableTimeService
         RoundPhaseTracker roundPhases,
         Combat.TargetedExchange exchanges,
         Threa.Dal.ISceneDal sceneDal,
-        IMapUpdateService? mapUpdates = null)
+        IMapUpdateService? mapUpdates = null,
+        Map.SceneTriggers? sceneTriggers = null)
     {
+        _sceneTriggers = sceneTriggers;
         _exchanges = exchanges;
         _sceneDal = sceneDal;
         _mapUpdates = mapUpdates;
@@ -231,6 +234,7 @@ public class TableTimeService
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId); // the next round starts a fresh timeline
         await ClearRoundMovementAsync(tableId, source); // ...and fresh movement on the map
+        await FireRoundEndTriggersAsync(tableId, source); // tokens that end it in a region (stage 9)
 
         log.AddRange(new List<string>
         {
@@ -436,6 +440,25 @@ public class TableTimeService
         catch (Exception ex)
         {
             Log(tableId, $"Map movement not reset: {ex.Message}", source, ActivityCategory.Combat);
+        }
+    }
+
+    /// <summary>
+    /// The round ended with tokens inside regions: their "ends the round inside" triggers fire on the
+    /// active scene (design/BATTLE_MAP.md "Built (stage 9)"), once per advance however many rounds it
+    /// is. A failure is logged, not thrown: the clock has already moved.
+    /// </summary>
+    private async Task FireRoundEndTriggersAsync(Guid tableId, string source)
+    {
+        if (_sceneTriggers == null)
+            return;
+        try
+        {
+            await _sceneTriggers.FireRoundEndAsync(tableId);
+        }
+        catch (Exception ex)
+        {
+            Log(tableId, $"Map triggers not checked: {ex.Message}", source, ActivityCategory.Combat);
         }
     }
 

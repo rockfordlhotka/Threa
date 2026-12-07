@@ -448,9 +448,10 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
+        [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, x, y, null, ActionCostType.OneAPOneFat,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
 
     /// <summary>
     /// A player's move in combat that takes the round past what it allows, with the sprint
@@ -465,23 +466,30 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
+        [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, x, y, sprint, costType,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
 
     private async Task MoveAsync(Guid tableId, Guid tokenId, double x, double y, SprintKind? sprint, ActionCostType costType,
         ITableDal tableDal, ISceneDal sceneDal, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
         IDataPortal<CharacterEdit> characterPortal, CombatService combat,
-        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger)
+        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger,
+        SceneTriggers? triggers)
     {
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
         // For the activity log, after the unit of work: the sprint taken, reaches left
         var log = new List<(string Text, string Source)>();
         int? sprinted = null;
+        // Region triggers the move fired (stage 9), dispatched once it is saved
+        var fired = RegionMovePlan.None;
+        MapDocumentDto? firedIn = null;
         var sceneId = await unitOfWork.RunAsync(async () =>
         {
             log.Clear();
             sprinted = null;
+            fired = RegionMovePlan.None;
+            firedIn = null;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
             SceneDto scene;
@@ -509,6 +517,15 @@ public class TokenMover : CommandBase<TokenMover>
                 var move = MapMoves.Check(scene.Document, [(token.X, token.Y), (cx, cy)]);
                 (cx, cy) = SceneCommand.Clamp(scene, move.X, move.Y);
                 BlockedReason = move.Reason ?? string.Empty;
+            }
+            // Regions (stage 9): the triggers the path fires; a stop trigger ends a player's move
+            // at the region's edge, before it is metered (the GM's moves go where they are dropped)
+            var plan = triggers == null ? RegionMovePlan.None
+                : RegionTriggers.PlanMove(scene.Document, token, token.X, token.Y, cx, cy, stops: !isGm);
+            if (plan.StopAt is { } stopAt)
+            {
+                (cx, cy) = SceneCommand.Clamp(scene, stopAt.X, stopAt.Y);
+                BlockedReason = RegionMessages.Stopped;
             }
 
             // In combat (stage 8): a player's move is metered against the round's allowance; the
@@ -583,6 +600,14 @@ public class TokenMover : CommandBase<TokenMover>
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
             X = cx;
             Y = cy;
+            // Once-only triggers are spent with the move, in its unit of work
+            if (plan.Hits.Count > 0)
+            {
+                if (RegionTriggers.MarkFired(plan.Hits))
+                    await sceneDal.SaveSceneDocumentAsync(scene);
+                fired = plan;
+                firedIn = scene.Document;
+            }
             return (int?)scene.Id;
         });
         // The move is saved: from here on nothing may fail the command
@@ -599,6 +624,20 @@ public class TokenMover : CommandBase<TokenMover>
         if (activityLog != null)
             foreach (var (text, source) in log)
                 activityLog.Publish(tableId, text, source, ActivityCategory.Combat);
+        // The GM is asked about the triggers the move fired, or automatic ones are done (failures only log)
+        if (sceneId is { } firedScene && triggers != null && firedIn != null && fired.Hits.Count > 0)
+        {
+            var stopped = fired.StopAt == null ? null
+                : fired.Hits.Where(h => h.Trigger.StopToken).Select(h => h.Trigger.Id).ToHashSet();
+            try
+            {
+                await triggers.DispatchAsync(tableId, firedScene, firedIn, fired.Hits, stopped);
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "Dispatching the map triggers of a move at table {TableId} failed", tableId);
+            }
+        }
         // The sprint changed the stored character: the pages showing it reload (a failure only
         // logs; the Play page that sprinted reloads through its owner anyway)
         if (sprinted is { } sprinter && publisher != null)
