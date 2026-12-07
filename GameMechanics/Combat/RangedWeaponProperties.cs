@@ -9,8 +9,22 @@ namespace GameMechanics.Combat;
 /// <summary>
 /// Strongly-typed properties for ranged weapons stored in ItemTemplate.CustomProperties.
 /// </summary>
-public class RangedWeaponProperties
+public class RangedWeaponProperties : Map.IMapEffectSettings
 {
+    // ========== Battle map effects (design/BATTLE_MAP.md "Effects"; null: the default) ==========
+
+    /// <summary>The map effect a shot plays from the attacker to the target (<see cref="Map.MapEffectNames"/>; null: shot).</summary>
+    [JsonPropertyName("shotEffect")]
+    public string? ShotEffect { get; set; }
+
+    /// <summary>The map effect a hit plays on the target (null: impact).</summary>
+    [JsonPropertyName("impactEffect")]
+    public string? ImpactEffect { get; set; }
+
+    /// <summary>The effects' color, CSS hex (null: the effect's own).</summary>
+    [JsonPropertyName("effectColor")]
+    public string? EffectColor { get; set; }
+
     /// <summary>Whether this item is a ranged weapon.</summary>
     [JsonPropertyName("isRangedWeapon")]
     public bool IsRangedWeapon { get; set; }

@@ -95,6 +95,8 @@ public static class ServiceCollectionExtensions
         // ...and region triggers: firing them (moves, round ends), and the GM's prompts waiting per table
         services.AddScoped<Map.SceneTriggers>();
         services.AddSingleton<Map.TriggerPromptQueue>();
+        // ...and the map effects of what happens at the table (stage 11: a resolved exchange's shot)
+        services.AddScoped<Map.MapEffectPublisher>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
