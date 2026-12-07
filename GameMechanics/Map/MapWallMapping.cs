@@ -6,19 +6,17 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Map;
 
 /// <summary>
-/// A map document's walls (stored in grid squares) as the geometry's <see cref="MapWall"/>s (in
-/// meters), for line of sight, cover and movement (design/BATTLE_MAP.md "Geometry").
+/// A stored map document's walls (grid squares, <see cref="MapWallDto"/>) as the geometry's walls
+/// (meters, <see cref="MapWall"/>), for <see cref="MapGeometry"/>: movement, sight, cover. Every wall
+/// of the document counts, whatever layer it is on (layers that take walls out of play are stage 6's).
 /// </summary>
 public static class MapWallMapping
 {
-    /// <summary>Every wall of a document, in meters. Every wall counts, whatever its layer.</summary>
-    public static IReadOnlyList<MapWall> ToGeometry(MapDocumentDto doc)
-    {
-        var mps = MetersPerSquare(doc);
-        return doc.Walls.Select(w => ToGeometry(w, mps)).ToList();
-    }
+    /// <summary>The document's walls in meters (squares × the grid's <see cref="MapGridDto.MetersPerSquare"/>).</summary>
+    public static IReadOnlyList<MapWall> ToGeometry(MapDocumentDto doc) =>
+        doc.Walls.Select(w => ToGeometry(w, MetersPerSquare(doc))).ToList();
 
-    /// <summary>One stored wall in meters.</summary>
+    /// <summary>One wall in meters.</summary>
     public static MapWall ToGeometry(MapWallDto wall, double metersPerSquare) =>
         new(new MapPoint(wall.A.X * metersPerSquare, wall.A.Y * metersPerSquare),
             new MapPoint(wall.B.X * metersPerSquare, wall.B.Y * metersPerSquare))
@@ -54,11 +52,11 @@ public static class MapWallMapping
             }
         };
 
-    /// <summary>The document's meters per square (1.5 when it isn't set).</summary>
+    /// <summary>The document's meters per square (1.5 when it has none set).</summary>
     public static double MetersPerSquare(MapDocumentDto doc) =>
         doc.Grid.MetersPerSquare > 0 ? doc.Grid.MetersPerSquare : 1.5;
 
-    private static WallRestriction Restriction(MapWallRestriction r) => r switch
+    private static WallRestriction Restriction(MapWallRestriction value) => value switch
     {
         MapWallRestriction.None => WallRestriction.None,
         MapWallRestriction.Limited => WallRestriction.Limited,

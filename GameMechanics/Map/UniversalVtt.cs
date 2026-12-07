@@ -288,10 +288,10 @@ public static class UniversalVtt
     private static int Squares(double size) => Math.Clamp((int)Math.Ceiling(Math.Round(size, 3)), 1, MapEdit.MaxSquares);
 
     private static int MinOrder(MapDocumentDto document) => document.Layers.Count == 0 ? 0 : document.Layers.Min(l => l.Order);
-    private static int MaxOrder(MapDocumentDto document) => document.Layers.Count == 0 ? 0 : document.Layers.Max(l => l.Order);
+    internal static int MaxOrder(MapDocumentDto document) => document.Layers.Count == 0 ? 0 : document.Layers.Max(l => l.Order);
 
     // The first layer of a kind, added if the map has none
-    private static MapLayerDto Layer(MapDocumentDto document, MapLayerKind kind, string name, bool visibleToPlayers, int orderIfNew)
+    internal static MapLayerDto Layer(MapDocumentDto document, MapLayerKind kind, string name, bool visibleToPlayers, int orderIfNew)
     {
         var layer = document.Layers.Where(l => l.Kind == kind).OrderBy(l => l.Order).FirstOrDefault();
         if (layer != null)

@@ -14,6 +14,8 @@
 @inject IDataPortal<SceneView> viewPortal
 @inject IDataPortal<TokenMover> moverPortal
 @inject IDataPortal<MapPinger> pingerPortal
+@inject IDataPortal<SceneWallEditor> wallEditorPortal
+@inject IDataPortal<DoorSetter> doorPortal
 @inject IMapUpdateService MapUpdates
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
@@ -21,7 +23,7 @@
 <div class="threa-map" data-testid="map-view">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
-            @foreach (var (tool, icon, label) in Tools)
+            @foreach (var (tool, icon, label) in CanEditWalls ? Tools.Concat(WallTools) : Tools)
             {
                 <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
                         title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
@@ -104,6 +106,20 @@
             <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="DismissErrors"></button>
         </div>
     }
+    @if (notice != null)
+    {
+        <div class="alert alert-info py-1 px-2 mb-2 d-flex justify-content-between align-items-center" data-testid="map-notice">
+            <span>@notice</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => notice = null"></button>
+        </div>
+    }
+
+    @if (CanEditWalls && activeTool is "wall-draw" or "wall-select")
+    {
+        <WallEditorPanel Tool="@activeTool" @bind-DrawKind="drawKind" Snap="snap" SnapChanged="SetSnapAsync" OnFinish="FinishWallAsync"
+                         Selected="selectedWall" OnApply="ApplyWallAsync" OnDelete="DeleteWallAsync" OnClose="CloseWallAsync"
+                         Busy="wallBusy" ForScene="true" />
+    }
 
     @if (loaded && view?.HasScene != true)
     {
@@ -115,8 +131,34 @@
     }
 
     @* Always rendered, so the canvas outlives a scene coming and going; hidden without one *@
-    <div @ref="host" class="threa-map-host @(HasScene ? "" : "d-none")" style="height: @Height;"
-         data-testid="map-canvas-host"></div>
+    <div class="position-relative">
+        <div @ref="host" class="threa-map-host @(HasScene ? "" : "d-none")" style="height: @Height;"
+             data-testid="map-canvas-host"></div>
+        @if (doorMenu is { } menu && view?.Walls?.FirstOrDefault(w => w.Id == menu.Id) is { } door)
+        {
+            @* The GM's door menu, where the door was clicked *@
+            <div class="card shadow position-absolute small" style="left: @Css(menu.X + 8)px; top: @Css(menu.Y + 8)px; z-index: 10;" data-testid="door-menu">
+                <div class="card-body p-2 d-flex flex-column gap-1">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <strong>@(door.Kind == WallKind.SecretDoor ? "Secret door" : "Door"): @door.DoorState.ToString().ToLowerInvariant()</strong>
+                        <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="() => doorMenu = null"></button>
+                    </div>
+                    @foreach (var (state, label) in DoorActions)
+                    {
+                        if (door.DoorState != state)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0" @onclick="() => SetDoorAsync(door.Id, state)" data-testid="door-@label.ToLowerInvariant()">@label</button>
+                        }
+                    }
+                    @if (door.Kind == WallKind.SecretDoor)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0" @onclick="() => RevealDoorAsync(door)" data-testid="door-reveal"
+                                title="Make it an ordinary door, which players see">Reveal to players</button>
+                    }
+                </div>
+            </div>
+        }
+    </div>
 </div>
 
 @code {
@@ -135,6 +177,10 @@
     /// <summary>The viewer's scene was fetched again (e.g. for the GM's token list).</summary>
     [Parameter]
     public EventCallback<SceneView?> OnViewChanged { get; set; }
+
+    /// <summary>The GM edits the scene's walls and doors here (the GM table's panel; not the second screen).</summary>
+    [Parameter]
+    public bool EditWalls { get; set; }
 
     private static readonly (string Tool, string Icon, string Label)[] Tools =
     [
@@ -158,6 +204,36 @@
     private int? templateSceneId;
     // Where each shown token is now, in squares (a TokenMoved update moves it without a fetch)
     private Dictionary<Guid, (double X, double Y)> tokenPositions = [];
+    private static readonly (string Tool, string Icon, string Label)[] WallTools =
+    [
+        ("wall-draw", "bi-pencil", "Draw walls"),
+        ("wall-select", "bi-bounding-box", "Edit walls")
+    ];
+
+    private static readonly (Threa.Dal.Dto.MapDoorState State, string Label)[] DoorActions =
+    [
+        (Threa.Dal.Dto.MapDoorState.Open, "Open"),
+        (Threa.Dal.Dto.MapDoorState.Closed, "Close"),
+        (Threa.Dal.Dto.MapDoorState.Locked, "Lock")
+    ];
+
+    private bool CanEditWalls => EditWalls && view?.IsGameMaster == true && HasScene;
+
+    // A move stopped short (a wall, a closed door): until dismissed or the next move
+    private string? notice;
+    // The GM's wall editor: what a drawn line becomes, snapping, the selected wall's settings (a copy)
+    private WallKind drawKind = WallKind.Wall;
+    private bool snap = true;
+    private Threa.Dal.Dto.MapWallDto? selectedWall;
+    // Which scene it is on, and its door state when picked (the edit sends a state only if changed)
+    private int? selectedSceneId;
+    private Threa.Dal.Dto.MapDoorState selectedStartState;
+    private bool dropSelectionOnCanvas;
+    private bool wallBusy;
+    // The GM's door menu: which door, where on the canvas (CSS pixels)
+    private (Guid Id, double X, double Y)? doorMenu;
+
+    private static string Css(double value) => value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
     private ElementReference host;
     private IJSObjectReference? module;
@@ -293,7 +369,27 @@
             await ClearTemplateAsync();
         else
             ListTemplateTokens();
+        FollowSelectedWall();
         await OnViewChanged.InvokeAsync(view);
+    }
+
+    // The wall being edited after a fetch: dropped when it's gone or another scene is up (a new
+    // scene from the same map has the same wall ids); otherwise the GM's unapplied changes stay,
+    // and a door state the GM hasn't touched follows the stored one (a player opened it meanwhile)
+    private void FollowSelectedWall()
+    {
+        if (selectedWall == null)
+            return;
+        var stored = view?.SceneId == selectedSceneId ? view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id) : null;
+        if (stored == null)
+        {
+            selectedWall = null;
+            dropSelectionOnCanvas = true;
+            return;
+        }
+        if (selectedWall.DoorState == selectedStartState)
+            selectedWall.DoorState = stored.DoorState;
+        selectedStartState = stored.DoorState;
     }
 
     private async Task PushViewAsync()
@@ -306,8 +402,16 @@
             {
                 await map.InvokeVoidAsync("setScene", (object?)null);
                 await map.InvokeVoidAsync("setTokens", (object)Array.Empty<object>());
+                await map.InvokeVoidAsync("setWalls", (object)Array.Empty<object>());
                 return;
             }
+            await map.InvokeVoidAsync("setEditOptions", new { editWalls = CanEditWalls, snap });
+            if (dropSelectionOnCanvas)
+            {
+                dropSelectionOnCanvas = false;
+                await map.InvokeVoidAsync("selectWall", (object?)null);
+            }
+            await map.InvokeVoidAsync("setWalls", (object)MapWallScript.ForCanvas(view.Walls));
             await map.InvokeVoidAsync("setScene", new
             {
                 sceneId = view.SceneId,
@@ -377,6 +481,8 @@
                             await map.InvokeVoidAsync("ping", message.X, message.Y, message.By, message.ByPlayerId);
                         break;
                     default:
+                        // A stopped move is old news once the scene or its walls change
+                        notice = null;
                         await ReloadAsync();
                         break;
                 }
@@ -404,10 +510,14 @@
     {
         if (!Guid.TryParse(tokenId, out var id))
             return;
+        notice = null;
         try
         {
-            await moverPortal.ExecuteAsync(TableId, id, x, y);
-            // Everyone's view (this one too) moves it to where it ended up, from the update
+            var mover = await moverPortal.ExecuteAsync(TableId, id, x, y);
+            // Everyone's view (this one too) moves it to where it ended up, from the update; a
+            // player's move stopped by a wall or closed door says why
+            notice = mover.Blocked ? mover.BlockedReason : null;
+            StateHasChanged();
         }
         catch (Exception ex)
         {
@@ -432,9 +542,138 @@
         }
     }
 
+    /// <summary>
+    /// The module: a door was clicked at (x, y) on the canvas (CSS pixels). A player opens or closes
+    /// it (<see cref="DoorSetter"/> says if they can't); the GM gets the door menu there.
+    /// </summary>
+    [JSInvokable]
+    public async Task DoorClicked(string doorId, double x, double y)
+    {
+        if (!Guid.TryParse(doorId, out var id) || view?.Walls?.FirstOrDefault(w => w.Id == id) is not { } door)
+            return;
+        if (view.IsGameMaster)
+        {
+            // The GM's menu goes with the wall tools (the GM table), not the bare second screen
+            if (!EditWalls)
+                return;
+            doorMenu = (id, x, y);
+            StateHasChanged();
+            return;
+        }
+        // Players use doors where they move their tokens (not on the bare second screen)
+        if (!AllowDrag)
+            return;
+        var state = door.DoorState == Threa.Dal.Dto.MapDoorState.Open ? Threa.Dal.Dto.MapDoorState.Closed : Threa.Dal.Dto.MapDoorState.Open;
+        await SetDoorAsync(id, state);
+    }
+
+    private async Task SetDoorAsync(Guid doorId, Threa.Dal.Dto.MapDoorState state)
+    {
+        doorMenu = null;
+        try
+        {
+            await doorPortal.ExecuteAsync(TableId, doorId, state);
+            // The map views redraw from the update
+        }
+        catch (Exception ex)
+        {
+            actionError = $"The door wasn't changed: {UserErrors.Describe(ex)}";
+            StateHasChanged();
+        }
+    }
+
+    private async Task RevealDoorAsync(MapWallInfo door)
+    {
+        doorMenu = null;
+        var settings = door.ToSettings();
+        MapWallChanges.Reveal(settings);
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, MapWallSettings.From(settings, door.DoorState)), "The door wasn't revealed");
+    }
+
+    /// <summary>The module: the GM drew a line (x0, y0, x1, y1, ... in squares) with the wall tool.</summary>
+    [JSInvokable]
+    public async Task WallsDrawn(double[] points)
+    {
+        if (!CanEditWalls || points == null || points.Length < 4)
+            return;
+        var kind = drawKind;
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, points, kind), "The walls weren't added");
+    }
+
+    /// <summary>The module: the GM picked a wall with the edit tool (null: none).</summary>
+    [JSInvokable]
+    public Task WallClicked(string? wallId)
+    {
+        selectedWall = Guid.TryParse(wallId, out var id) ? view?.Walls?.FirstOrDefault(w => w.Id == id)?.ToSettings() : null;
+        selectedSceneId = view?.SceneId;
+        selectedStartState = selectedWall?.DoorState ?? Threa.Dal.Dto.MapDoorState.Closed;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task ApplyWallAsync(Threa.Dal.Dto.MapWallDto settings)
+    {
+        if (selectedSceneId is not { } sceneId || selectedWall?.Id != settings.Id)
+            return;
+        var startedFrom = selectedStartState;
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, MapWallSettings.From(settings, startedFrom)), "The wall wasn't changed");
+    }
+
+    private async Task DeleteWallAsync(Guid wallId)
+    {
+        if (selectedSceneId is not { } sceneId)
+            return;
+        if (await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, wallId), "The wall wasn't deleted"))
+            await CloseWallAsync();
+    }
+
+    private async Task CloseWallAsync()
+    {
+        selectedWall = null;
+        if (map != null)
+            await map.InvokeVoidAsync("selectWall", (object?)null);
+    }
+
+    private async Task SetSnapAsync(bool value)
+    {
+        snap = value;
+        if (map != null)
+            await map.InvokeVoidAsync("setEditOptions", new { snap });
+    }
+
+    private async Task FinishWallAsync()
+    {
+        if (map != null)
+            await map.InvokeVoidAsync("finishWall");
+    }
+
+    /// <summary>Runs a wall or door command of the GM's; a refusal is shown. The map views redraw from its update.</summary>
+    private async Task<bool> RunWallCommandAsync(Func<Task> command, string failed)
+    {
+        wallBusy = true;
+        try
+        {
+            await command();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            actionError = $"{failed}: {UserErrors.Describe(ex)}";
+            return false;
+        }
+        finally
+        {
+            wallBusy = false;
+            StateHasChanged();
+        }
+    }
+
     private async Task SetToolAsync(string tool)
     {
         activeTool = tool;
+        doorMenu = null;
+        if (tool != "wall-select")
+            await CloseWallAsync();
         if (map != null)
         {
             await map.InvokeVoidAsync("setTool", tool);

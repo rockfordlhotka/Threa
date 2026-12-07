@@ -142,9 +142,21 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(TokensProperty, value);
     }
 
+    public static readonly PropertyInfo<MapWallList?> WallsProperty = RegisterProperty<MapWallList?>(nameof(Walls));
+    /// <summary>
+    /// The walls and doors this viewer is sent: every one for the GM and the agent; for a player
+    /// only the ordinary doors, a locked one shown as closed (<see cref="MapWallList"/>).
+    /// </summary>
+    public MapWallList? Walls
+    {
+        get => GetProperty(WallsProperty);
+        private set => LoadProperty(WallsProperty, value);
+    }
+
     [Fetch]
     private async Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
-        [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] ApplicationContext applicationContext)
+        [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
+        [Inject] ApplicationContext applicationContext)
     {
         var table = await tableDal.GetTableAsync(tableId);
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
@@ -170,8 +182,10 @@ public class SceneView : ReadOnlyBase<SceneView>
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false);
+            Walls = wallPortal.FetchChild(new List<MapWallDto>(), seesAll);
             return;
         }
+        Walls = wallPortal.FetchChild(scene.Document.Walls, seesAll);
 
         SceneId = scene.Id;
         var grid = scene.Document.Grid;

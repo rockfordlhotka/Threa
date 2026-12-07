@@ -21,7 +21,10 @@ public enum MapUpdateKind
     LockChanged,
 
     /// <summary>Someone pinged a point (transient: nothing is stored).</summary>
-    Ping
+    Ping,
+
+    /// <summary>The scene's walls or doors changed (the GM's editor, a door opened or closed): viewers fetch their view again.</summary>
+    WallsChanged
 }
 
 /// <summary>

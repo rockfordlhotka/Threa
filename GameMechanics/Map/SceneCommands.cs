@@ -13,8 +13,9 @@ namespace GameMechanics.Map;
 // The battle map at a table (design/BATTLE_MAP.md "Scene", "Tokens", "Server shape"): commands that
 // activate scenes and place, move and remove tokens, each a unit of work on the stored rows, then a
 // MapUpdateMessage for the table's map views (which fetch their own SceneView again, or move a
-// token they already show). Stage 3: everyone sees everything but hidden NPCs; movement is free
-// (no walls or costs), kept on the map.
+// token they already show). Stage 3: everyone sees everything but hidden NPCs; movement costs
+// nothing and is kept on the map. Stage 4: a player's move stops at walls and closed doors
+// (MapWallCommands.cs has the walls and doors).
 
 /// <summary>The refusals the map commands give, for the user.</summary>
 public static class SceneMessages
@@ -331,8 +332,10 @@ public class TokenRemover : CommandBase<TokenRemover>
 /// Moves a token (design/BATTLE_MAP.md "Movement": a player moves their own token at any time, the
 /// game master any token; the GM can lock token movement for the scene, which refuses players). A
 /// player moves tokens only on the table's active scene (so its lock covers every move they make).
-/// Stage 3: free movement, no walls or costs; the token is kept on the map. <see cref="X"/> and
-/// <see cref="Y"/> are where it ended up.
+/// A player's move stops <see cref="MapGeometry.WallStandoff"/> short of the first wall or closed
+/// door between where the token stands and the drop (<see cref="MapMoves.Check"/>; stage 4), with
+/// <see cref="BlockedReason"/> saying why; the GM's moves aren't checked. No costs yet; the token is
+/// kept on the map. <see cref="X"/> and <see cref="Y"/> are where it ended up.
 /// </summary>
 [Serializable]
 public class TokenMover : CommandBase<TokenMover>
@@ -356,6 +359,20 @@ public class TokenMover : CommandBase<TokenMover>
         get => ReadProperty(YProperty);
         private set => LoadProperty(YProperty, value);
     }
+
+    public static readonly PropertyInfo<string?> BlockedReasonProperty = RegisterProperty<string?>(nameof(BlockedReason));
+    /// <summary>
+    /// Why a player's move stopped short of where it was dropped (<see cref="WallMessages.WallInTheWay"/>,
+    /// <see cref="WallMessages.DoorClosed"/>); empty when it got there (see <see cref="Blocked"/>).
+    /// </summary>
+    public string? BlockedReason
+    {
+        get => ReadProperty(BlockedReasonProperty);
+        private set => LoadProperty(BlockedReasonProperty, value);
+    }
+
+    /// <summary>Whether a wall or closed door stopped the move short.</summary>
+    public bool Blocked => !string.IsNullOrEmpty(BlockedReason);
 
     /// <summary>Moves token <paramref name="tokenId"/>'s middle to (<paramref name="x"/>, <paramref name="y"/>), in squares.</summary>
     [Execute]
@@ -385,6 +402,14 @@ public class TokenMover : CommandBase<TokenMover>
             if (scene.TokensLocked && !isGm)
                 throw new InvalidOperationException(SceneMessages.TokensLocked);
             var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+            // A player's move stops at the first wall or closed door on the way (from where the
+            // token is stored to the drop); the GM moves tokens anywhere
+            if (!isGm)
+            {
+                var move = MapMoves.Check(scene.Document, [(token.X, token.Y), (cx, cy)]);
+                (cx, cy) = SceneCommand.Clamp(scene, move.X, move.Y);
+                BlockedReason = move.Reason ?? string.Empty;
+            }
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
             X = cx;
             Y = cy;
