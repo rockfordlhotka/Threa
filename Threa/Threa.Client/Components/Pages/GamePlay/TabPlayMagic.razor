@@ -181,9 +181,8 @@
         }
     }
 
-    private bool IsStandardSkill(string name) =>
-        new[] { "Physicality", "Dodge", "Drive", "Reasoning", "Awareness", "Focus", "Bearing" }
-            .Contains(name);
+    private static bool IsStandardSkill(string name) =>
+        GameMechanics.StandardSkills.All.Any(s => s.Name == name);
 
     private string GetSchoolColor(string skillName) =>
         skillName switch

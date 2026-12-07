@@ -81,8 +81,8 @@ and Drive (WIL/END), which average two (`data/standard-skills.tsv`).
 
 ### Health Pools
 
-- **Fatigue (FAT)**: `(END × 2) - 5` - Stamina/exhaustion
-- **Vitality (VIT)**: `(STR + END) - 5` - Life force
+- **Fatigue (FAT)**: `(END + WIL) - 5` - Stamina/exhaustion
+- **Vitality (VIT)**: `(STR × 2) - 5` - Life force
 
 ### Available Species
 
