@@ -279,6 +279,49 @@ public class TimeAdvancementService
     }
 
     /// <summary>
+    /// What skipping <paramref name="seconds"/> would do to the characters at the table: the skip
+    /// run on freshly loaded copies, exactly as <see cref="ProcessTimeSkipAsync"/> would run it, and
+    /// never saved (deferred actions of concentrations that would complete aren't carried out).
+    /// Lists who would die or pass out, and when (Rocky 2026-12-06).
+    /// </summary>
+    /// <param name="tableTimeBefore">The table's time now (characters' clocks are brought up to it first).</param>
+    public async Task<TimeSkipPreview> PreviewTimeSkipAsync(Guid tableId, long seconds, long tableTimeBefore)
+    {
+        if (seconds < GameRules.SecondsPerRound)
+            return TimeSkipPreview.None;
+
+        var warnings = new List<(long At, TimeSkipWarning Warning)>();
+        var notChecked = new List<string>();
+        foreach (var tc in await _tableDal.GetTableCharactersAsync(tableId))
+        {
+            CharacterEdit character;
+            try
+            {
+                character = await _characterPortal.FetchAsync(tc.CharacterId);
+            }
+            catch (Exception)
+            {
+                notChecked.Add($"character {tc.CharacterId}");
+                continue;
+            }
+            if (character.IsDead)
+                continue;
+
+            SyncGameTime(character, tableTimeBefore);
+            long start = character.CurrentGameTimeSeconds;
+            var advance = character.AdvanceTime(start + seconds, _effectPortal, _dice, stopForConcentration: false);
+            foreach (var warning in TimeSkipPreviewBuilder.For(character.Id, character.Name, advance, start))
+                warnings.Add((warning.AfterSeconds, warning));
+        }
+
+        return new TimeSkipPreview
+        {
+            Warnings = warnings.OrderBy(w => w.At).Select(w => w.Warning).ToList(),
+            NotChecked = notChecked
+        };
+    }
+
+    /// <summary>
     /// When combat starts or ends without another round passing: gives back AP locked by resting and starts
     /// the action count and spent AP over, for each character at the table that has any (no
     /// recovery: no time passes). One transaction, like the other batches.

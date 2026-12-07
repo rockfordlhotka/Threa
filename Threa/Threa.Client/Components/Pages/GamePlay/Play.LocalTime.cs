@@ -71,6 +71,21 @@ public partial class Play
     {
         if (table != null || localIsInCombat || seconds <= 0 || character == null) return;
 
+        // As the GM is at a table: told first who would die or pass out (here, the character)
+        GameMechanics.Time.TimeSkipPreview? preview = null;
+        Exception? checkError = null;
+        try
+        {
+            preview = GameMechanics.Time.TimeSkipPreview.ForCharacter(character, seconds, effectPortal);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Checking a local time skip failed for character {CharacterId}", character.Id);
+            checkError = ex;
+        }
+        if (!await Threa.Services.TimeSkipConfirmation.AskAsync(DialogService, preview, checkError) || character == null)
+            return;
+
         localTimeSeconds += seconds;
 
         // Map seconds to TimeEventType + count for ProcessTimeSkip
@@ -85,7 +100,9 @@ public partial class Play
         };
 
         // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration)
-        character.ProcessTimeSkip(skipUnit, skipCount, effectPortal);
+        var outcome = character.ProcessTimeSkip(skipUnit, skipCount, effectPortal);
+        foreach (var change in outcome.Describe(character.Name))
+            AddLogEntry(change, ActivityCategory.Health);
 
         string timeDesc = seconds switch
         {
