@@ -604,9 +604,10 @@ those outside see in: no rule needed, the geometry does it.
   read, as the wall editor does. A new light goes on the Lights layer (made if missing, hidden from
   players: lights are never drawn, what they light is), or on the layer the GM picks if it takes lights
   (`MapLayers.HoldsLights`: Lights, Overlay, Objects, GM; a lamp in the secret room lights only once
-  the room is revealed). An update changes the stored on/off only if the GM changed it in the edit
-  (`OnEditStartedFrom`, as a wall edit's door state), so an edit picked before the light was switched
-  at the table doesn't undo the switch. Deleting a light clears the region triggers that named it
+  the room is revealed). An update never moves a light (a drag's `Move` does), and changes the stored
+  on/off and rotation only if the GM changed them in the edit (`OnEditStartedFrom`,
+  `RotationEditStartedFrom`, as a wall edit's door state), so an edit picked before the light was
+  switched at the table, dragged or aimed doesn't undo it. Deleting a light clears the region triggers that named it
   (as deleting a layer clears those naming its lights). `SceneLightEditor` publishes
   `MapUpdateKind.VisionChanged` (every view fetches again; no new update kind), and `RegionsChanged`
   when it cleared a trigger.
@@ -615,7 +616,11 @@ those outside see in: no rule needed, the geometry does it.
   the file's position, kept when the GM moves it) keeps that one's id (a trigger names it) and what the
   GM set on it: where it is now, name, cone, rotation, on/off, flicker, layer (`UniversalVtt.ApplyTo`, as
   re-imported walls keep the GM's settings by their ends). The radii, color and walls come from the
-  file again. Region triggers that named an imported light the file no longer has stop naming it.
+  file again; several at one place are matched in the order they were imported, and one imported
+  before `ImportedAt` was kept gets it from where it stood when it is first moved. Region triggers that
+  named an imported light the file no longer has stop naming it. Shutters are worded as shutters
+  wherever the GM reads them: "bar the shutters" in a trigger's prompt, "opened the shutters" in its
+  notice, Open / Close / Bar in the door menu.
 - **At the table**: `LightSetter` (the table's GM only, the active scene) switches a light on or off
   in place (`ISceneDal.SetLightOnAsync`, `json_set` on that light's `On`, as `DoorSetter` sets a door):
   the document's version stays (an editor holding the scene can still save) and `UpdatedAt` moves, so

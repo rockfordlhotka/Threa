@@ -122,6 +122,30 @@ public static class MapWallChanges
         _ => "Door"
     };
 
+    /// <summary>What setting a door of <paramref name="kind"/> to <paramref name="state"/> is: "open the door", "bar the shutters".</summary>
+    public static string DoorPhrase(MapDoorKind kind, MapDoorState state) =>
+        $"{DoorVerb(kind, state)} the {(kind == MapDoorKind.Shutter ? "shutters" : "door")}";
+
+    /// <summary>What setting a door of <paramref name="kind"/> to <paramref name="state"/> did: "opened the door", "barred the shutters".</summary>
+    public static string DoorDone(MapDoorKind kind, MapDoorState state) =>
+        $"{DoorVerb(kind, state) switch { "open" => "opened", "close" => "closed", "lock" => "locked", _ => "barred" }} the {(kind == MapDoorKind.Shutter ? "shutters" : "door")}";
+
+    /// <summary>The verb for setting a door to a state: open, close, lock (shutters: bar).</summary>
+    public static string DoorVerb(MapDoorKind kind, MapDoorState state) => state switch
+    {
+        MapDoorState.Open => "open",
+        MapDoorState.Locked => kind == MapDoorKind.Shutter ? "bar" : "lock",
+        _ => "close"
+    };
+
+    /// <summary>A door's state as the GM reads it: "open", "closed", "locked" (shutters: "barred").</summary>
+    public static string DoorStateName(MapDoorKind kind, MapDoorState state) => state switch
+    {
+        MapDoorState.Open => "open",
+        MapDoorState.Locked => kind == MapDoorKind.Shutter ? "barred" : "locked",
+        _ => "closed"
+    };
+
     /// <summary>Whether players see and use a door of this kind (an ordinary door, or shutters).</summary>
     public static bool PlayersUse(MapDoorKind kind) => kind is MapDoorKind.Door or MapDoorKind.Shutter;
 

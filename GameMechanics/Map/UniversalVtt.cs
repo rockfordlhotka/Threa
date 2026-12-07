@@ -181,9 +181,15 @@ public static class UniversalVtt
         var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
         // A re-imported light where the file put an imported one before (stage 12) keeps its id (a trigger
         // names it) and what the GM set on it: where it is now (moved), name, cone, on/off, flicker, layer
-        var previousLights = new Dictionary<(long, long), MapLightDto>();
+        // (several at one place are matched in the order they were imported)
+        var previousLights = new Dictionary<(long, long), Queue<MapLightDto>>();
         foreach (var old in document.Lights.Where(l => l.Imported))
-            previousLights.TryAdd(PointKey(old.ImportedAt ?? old.Position), old);
+        {
+            var key = PointKey(old.ImportedAt ?? old.Position);
+            if (!previousLights.TryGetValue(key, out var queue))
+                previousLights[key] = queue = new Queue<MapLightDto>();
+            queue.Enqueue(old);
+        }
         var replacedLightIds = document.Lights.Where(l => l.Imported).Select(l => l.Id).ToHashSet();
         var replacedLights = document.Lights.RemoveAll(l => l.Imported);
 
@@ -235,7 +241,7 @@ public static class UniversalVtt
                 Imported = true
             };
             added.ImportedAt = new MapPointDto { X = added.Position.X, Y = added.Position.Y };
-            if (previousLights.Remove(PointKey(added.Position), out var old))
+            if (previousLights.TryGetValue(PointKey(added.Position), out var matches) && matches.TryDequeue(out var old))
             {
                 added.Id = old.Id;
                 added.Position = new MapPointDto { X = old.Position.X, Y = old.Position.Y };

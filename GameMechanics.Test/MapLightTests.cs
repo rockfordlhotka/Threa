@@ -228,17 +228,38 @@ public class MapLightTests : TestBase
         doc.Lights.Single().On = false;
         copy.DimRadius = 5;
 
-        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true));
+        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true, rotationEditStartedFrom: 0));
 
         Assert.AreEqual(5.0, doc.Lights.Single().DimRadius);
         Assert.IsFalse(doc.Lights.Single().On, "the edit didn't touch on/off: the switch stays");
 
         copy.On = false;
-        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true));
+        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true, rotationEditStartedFrom: 0));
         copy.On = true;
-        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: false));
+        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: false, rotationEditStartedFrom: 0));
         Assert.IsTrue(doc.Lights.Single().On, "the GM switched it in the edit");
         Assert.AreEqual(id, doc.Lights.Single().Id);
+    }
+
+    [TestMethod]
+    public void MapLightChanges_UpdateFromACopyReadBeforeADragOrAim_KeepsWhereItIsAndPoints()
+    {
+        var doc = new MapDocumentDto();
+        var (_, id, _) = MapLightChanges.Apply(doc, MapLightChange.Add(Lamp(2, 2)));
+        var copy = MapLightInfo.For(doc).Single().ToSettings();
+        // Dragged and aimed on the canvas after the GM picked it
+        MapLightChanges.Apply(doc, MapLightChange.Move(id, 8, 6));
+        MapLightChanges.Apply(doc, MapLightChange.Aim(id, 90));
+        copy.Name = "Brazier";
+
+        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true, rotationEditStartedFrom: 0));
+
+        var light = doc.Lights.Single();
+        Assert.AreEqual(("Brazier", 8.0, 6.0, 90.0), (light.Name, light.Position.X, light.Position.Y, light.Rotation));
+
+        copy.Rotation = 180;
+        MapLightChanges.Apply(doc, MapLightChange.Update(copy, onEditStartedFrom: true, rotationEditStartedFrom: 0));
+        Assert.AreEqual(180.0, doc.Lights.Single().Rotation, "the GM turned it in the edit");
     }
 
     [TestMethod]
@@ -297,7 +318,7 @@ public class MapLightTests : TestBase
         var settings = info.ToSettings();
         settings.Name = "Lantern";
         settings.Flicker = true;
-        await Portal<MapLightEditor>().ExecuteAsync(w.MapId, MapLightChange.Update(settings, info.On));
+        await Portal<MapLightEditor>().ExecuteAsync(w.MapId, MapLightChange.Update(settings, info.On, info.Rotation));
         var stored = (await MapDal.GetMapAsync(w.MapId)).Document.Lights.Single();
         Assert.AreEqual(("Lantern", true), (stored.Name, stored.Flicker));
 
@@ -328,7 +349,7 @@ public class MapLightTests : TestBase
         settings.Name = "Brazier";
         settings.Angle = 90;
         settings.On = false;
-        await Portal<MapLightEditor>().ExecuteAsync(w.MapId, MapLightChange.Update(settings, true));
+        await Portal<MapLightEditor>().ExecuteAsync(w.MapId, MapLightChange.Update(settings, true, imported.Rotation));
         var changed = (await MapDal.GetMapAsync(w.MapId)).Document.Lights.Single();
         Assert.IsTrue(changed.Imported, "a re-import still replaces it");
 
@@ -377,6 +398,60 @@ public class MapLightTests : TestBase
         var triggers = map.Document.Regions.Single().Triggers;
         Assert.AreEqual(moved, triggers[0].LightId);
         Assert.IsNull(triggers[1].LightId, "the file no longer has that light");
+    }
+
+    [TestMethod]
+    public void Reimport_LegacyImportedLightMoved_KeepsItsId()
+    {
+        var doc = new MapDocumentDto();
+        var file = new UniversalVttMap { WidthSquares = 20, HeightSquares = 10, PixelsPerGrid = 100, Lights = [new UvttLight(new UvttPoint(3, 3), 4, 1, "ffffcc66", true)] };
+        UniversalVtt.ApplyTo(doc, file, 1, 2000, 1000, merged: false);
+        var light = doc.Lights.Single();
+        // Imported before the file's position was kept
+        light.ImportedAt = null;
+
+        MapLightChanges.Apply(doc, MapLightChange.Move(light.Id, 9, 7));
+        Assert.AreEqual((3.0, 3.0), (light.ImportedAt!.X, light.ImportedAt.Y), "backfilled from where it was");
+        UniversalVtt.ApplyTo(doc, file, 1, 2000, 1000, merged: true);
+
+        var again = doc.Lights.Single();
+        Assert.AreEqual(light.Id, again.Id);
+        Assert.AreEqual((9.0, 7.0), (again.Position.X, again.Position.Y));
+    }
+
+    [TestMethod]
+    public void Reimport_TwoImportedLightsAtOnePlace_BothKeepTheirIds()
+    {
+        var doc = new MapDocumentDto();
+        var file = new UniversalVttMap
+        {
+            WidthSquares = 20, HeightSquares = 10, PixelsPerGrid = 100,
+            Lights = [new UvttLight(new UvttPoint(3, 3), 4, 1, "ffffcc66", true), new UvttLight(new UvttPoint(3, 3), 2, 1, "ff0000ff", true)]
+        };
+        UniversalVtt.ApplyTo(doc, file, 1, 2000, 1000, merged: false);
+        var ids = doc.Lights.Select(l => l.Id).ToList();
+        doc.Lights[1].Name = "Blue";
+
+        UniversalVtt.ApplyTo(doc, file, 1, 2000, 1000, merged: true);
+
+        CollectionAssert.AreEqual(ids, doc.Lights.Select(l => l.Id).ToList());
+        Assert.AreEqual("Blue", doc.Lights[1].Name);
+    }
+
+    [TestMethod]
+    public void Describe_ShuttersTrigger_WordedAsShutters()
+    {
+        var doc = new MapDocumentDto();
+        var shutters = new MapWallDto { Id = Guid.NewGuid() };
+        MapWallChanges.ApplyKind(shutters, WallKind.ShutteredWindow);
+        doc.Walls.Add(shutters);
+
+        var parts = RegionTriggers.Describe(doc, new MapRegionTriggerDto { DoorId = shutters.Id, DoorState = MapDoorState.Locked }, "Alia");
+
+        CollectionAssert.AreEqual(new[] { "bar the shutters" }, parts);
+        Assert.AreEqual("opened the shutters", MapWallChanges.DoorDone(MapDoorKind.Shutter, MapDoorState.Open));
+        Assert.AreEqual("locked the door", MapWallChanges.DoorDone(MapDoorKind.Door, MapDoorState.Locked));
+        Assert.AreEqual("barred", MapWallChanges.DoorStateName(MapDoorKind.Shutter, MapDoorState.Locked));
     }
 
     // ----- SceneLightEditor and LightSetter -----

@@ -468,16 +468,17 @@ public sealed class SceneTriggers
         if (trigger.DoorId is { } doorId)
             await Part(async () =>
             {
-                await _unitOfWork.RunAsync(async () =>
+                var kind = await _unitOfWork.RunAsync(async () =>
                 {
                     var stored = await _sceneDal.GetSceneAsync(sceneId);
-                    if (!stored.Document.Walls.Any(w => w.Id == doorId && w.Door != MapDoorKind.None))
-                        throw new InvalidOperationException(WallMessages.DoorGone);
+                    var door = stored.Document.Walls.FirstOrDefault(w => w.Id == doorId && w.Door != MapDoorKind.None)
+                        ?? throw new InvalidOperationException(WallMessages.DoorGone);
                     await _sceneDal.SetDoorStateAsync(sceneId, doorId, trigger.DoorState);
+                    return door.Door;
                 });
                 SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId });
                 // A door (a secret one) can give the map away: the GM's only
-                return new TriggerOutcome(trigger.DoorState switch { MapDoorState.Open => "opened the door", MapDoorState.Locked => "locked the door", _ => "closed the door" }, null);
+                return new TriggerOutcome(MapWallChanges.DoorDone(kind, trigger.DoorState), null);
             }, "the door wasn't changed");
 
         // The light (stage 12), in place as LightSetter switches it: checked and set in one unit of work

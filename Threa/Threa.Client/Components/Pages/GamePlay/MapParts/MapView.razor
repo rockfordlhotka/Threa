@@ -302,14 +302,16 @@
             <div class="card shadow position-absolute small" style="left: @Css(menu.X + 8)px; top: @Css(menu.Y + 8)px; z-index: 10;" data-testid="door-menu">
                 <div class="card-body p-2 d-flex flex-column gap-1">
                     <div class="d-flex justify-content-between align-items-center gap-2">
-                        <strong>@MapWallChanges.DoorName(door.Kind): @door.DoorState.ToString().ToLowerInvariant()</strong>
+                        <strong>@MapWallChanges.DoorName(door.Kind): @MapWallChanges.DoorStateName(MapWallChanges.DoorOf(door.Kind), door.DoorState)</strong>
                         <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="() => doorMenu = null"></button>
                     </div>
                     @foreach (var (state, label) in DoorActions)
                     {
                         if (door.DoorState != state)
                         {
-                            <button type="button" class="btn btn-sm btn-outline-primary py-0" @onclick="() => SetDoorAsync(door.Id, state)" data-testid="door-@label.ToLowerInvariant()">@label</button>
+                            @* Shutters are barred, not locked (stage 12); the test id stays the state's *@
+                            var verb = MapWallChanges.DoorVerb(MapWallChanges.DoorOf(door.Kind), state);
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0" @onclick="() => SetDoorAsync(door.Id, state)" data-testid="door-@label.ToLowerInvariant()">@(char.ToUpperInvariant(verb[0]) + verb[1..])</button>
                         }
                     }
                     @if (door.Kind == WallKind.SecretDoor)

@@ -34,7 +34,11 @@ public enum MapLightChangeKind
     /// <summary>A new light with the change's settings, where it says.</summary>
     Add,
 
-    /// <summary>A light's settings (its on/off only if the GM changed it: <see cref="MapLightChange.OnEditStartedFrom"/>).</summary>
+    /// <summary>
+    /// A light's settings: not where it is (<see cref="Move"/> owns that), and its on/off and rotation
+    /// only if the GM changed them in the edit (<see cref="MapLightChange.OnEditStartedFrom"/>,
+    /// <see cref="MapLightChange.RotationEditStartedFrom"/>).
+    /// </summary>
     Update,
 
     /// <summary>A light dragged to (<see cref="MapLightChange.X"/>, <see cref="MapLightChange.Y"/>).</summary>
@@ -77,17 +81,22 @@ public sealed class MapLightChange : IMobileObject
     /// on/off only if the GM changed it, so it doesn't undo a switch made meanwhile.</summary>
     public bool OnEditStartedFrom { get; set; } = true;
 
-    /// <summary>A new light with <paramref name="settings"/>' settings, at its position, on its layer (empty: the Lights layer).</summary>
-    public static MapLightChange Add(MapLightDto settings) => With(MapLightChangeKind.Add, settings, settings.On);
+    /// <summary>Where the light pointed when the GM picked it to edit: an update changes the stored
+    /// rotation only if the GM changed it, so it doesn't undo an aim made meanwhile (the cone's handle).</summary>
+    public double RotationEditStartedFrom { get; set; }
 
-    /// <summary>A light's settings from an edited copy, and whether it was on when the edit started.</summary>
-    public static MapLightChange Update(MapLightDto settings, bool onEditStartedFrom) => With(MapLightChangeKind.Update, settings, onEditStartedFrom);
+    /// <summary>A new light with <paramref name="settings"/>' settings, at its position, on its layer (empty: the Lights layer).</summary>
+    public static MapLightChange Add(MapLightDto settings) => With(MapLightChangeKind.Add, settings, settings.On, settings.Rotation);
+
+    /// <summary>A light's settings from an edited copy, and whether it was on and where it pointed when the edit started.</summary>
+    public static MapLightChange Update(MapLightDto settings, bool onEditStartedFrom, double rotationEditStartedFrom) =>
+        With(MapLightChangeKind.Update, settings, onEditStartedFrom, rotationEditStartedFrom);
 
     public static MapLightChange Move(Guid id, double x, double y) => new() { Kind = MapLightChangeKind.Move, Id = id, X = x, Y = y };
     public static MapLightChange Aim(Guid id, double rotation) => new() { Kind = MapLightChangeKind.Aim, Id = id, Rotation = rotation };
     public static MapLightChange Delete(Guid id) => new() { Kind = MapLightChangeKind.Delete, Id = id };
 
-    private static MapLightChange With(MapLightChangeKind kind, MapLightDto s, bool onEditStartedFrom) => new()
+    private static MapLightChange With(MapLightChangeKind kind, MapLightDto s, bool onEditStartedFrom, double rotationEditStartedFrom) => new()
     {
         Kind = kind,
         Id = s.Id,
@@ -103,7 +112,8 @@ public sealed class MapLightChange : IMobileObject
         BlockedByWalls = s.BlockedByWalls,
         On = s.On,
         Flicker = s.Flicker,
-        OnEditStartedFrom = onEditStartedFrom
+        OnEditStartedFrom = onEditStartedFrom,
+        RotationEditStartedFrom = rotationEditStartedFrom
     };
 
     public void GetState(SerializationInfo info)
@@ -123,6 +133,7 @@ public sealed class MapLightChange : IMobileObject
         info.AddValue(nameof(On), On);
         info.AddValue(nameof(Flicker), Flicker);
         info.AddValue(nameof(OnEditStartedFrom), OnEditStartedFrom);
+        info.AddValue(nameof(RotationEditStartedFrom), RotationEditStartedFrom);
     }
 
     public void SetState(SerializationInfo info)
@@ -142,6 +153,7 @@ public sealed class MapLightChange : IMobileObject
         On = info.GetValue<bool>(nameof(On));
         Flicker = info.GetValue<bool>(nameof(Flicker));
         OnEditStartedFrom = info.GetValue<bool>(nameof(OnEditStartedFrom));
+        RotationEditStartedFrom = info.GetValue<double>(nameof(RotationEditStartedFrom));
     }
 
     public void GetChildren(SerializationInfo info, MobileFormatter formatter)
@@ -189,7 +201,9 @@ public static partial class MapLightChanges
                     throw new InvalidOperationException(LightMessages.TooManyLights);
                 var layer = LayerFor(doc, change.LayerId == Guid.Empty ? null : change.LayerId, null);
                 var light = new MapLightDto { Id = Guid.NewGuid(), LayerId = layer.Id };
-                Set(doc, light, change);
+                Set(light, change);
+                light.Position = OnMap(doc, change.X, change.Y);
+                light.Rotation = Degrees(change.Rotation);
                 light.On = change.On;
                 doc.Lights.Add(light);
                 return (1, light.Id, false);
@@ -199,15 +213,22 @@ public static partial class MapLightChanges
                 var light = Find(doc, change.Id);
                 if (change.LayerId != Guid.Empty && change.LayerId != light.LayerId)
                     light.LayerId = LayerFor(doc, change.LayerId, light).Id;
-                Set(doc, light, change);
-                // Switched meanwhile (LightSetter, a trigger) and not by this edit: the switch stays
+                Set(light, change);
+                // Switched meanwhile (LightSetter, a trigger) or aimed (the handle) and not by this edit:
+                // that stays; where it is is Move's
                 if (change.On != change.OnEditStartedFrom)
                     light.On = change.On;
+                if (Degrees(change.Rotation) != Degrees(change.RotationEditStartedFrom))
+                    light.Rotation = Degrees(change.Rotation);
                 return (1, light.Id, false);
             }
             case MapLightChangeKind.Move:
             {
                 var light = Find(doc, change.Id);
+                // An imported light from before ImportedAt was kept: where the file put it is where it
+                // is now, so a re-import still finds it once it's moved
+                if (light.Imported && light.ImportedAt == null)
+                    light.ImportedAt = new MapPointDto { X = light.Position.X, Y = light.Position.Y };
                 light.Position = OnMap(doc, change.X, change.Y);
                 return (1, light.Id, false);
             }
@@ -258,17 +279,15 @@ public static partial class MapLightChanges
     [GeneratedRegex("^#[0-9A-Fa-f]{6}$")]
     private static partial Regex HexColor();
 
-    // Everything but its id, layer, on/off and import flag
-    private static void Set(MapDocumentDto doc, MapLightDto light, MapLightChange change)
+    // Everything but its id, layer, position, rotation, on/off and import flags
+    private static void Set(MapLightDto light, MapLightChange change)
     {
         var name = (change.Name ?? string.Empty).Trim();
         light.Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name;
-        light.Position = OnMap(doc, change.X, change.Y);
         light.BrightRadius = Radius(change.BrightRadius);
         light.DimRadius = Math.Max(light.BrightRadius, Radius(change.DimRadius));
         light.Color = Color(change.Color, light.Color is { Length: > 0 } c ? Color(c, "#FFFFFF") : "#FFFFFF");
         light.Angle = Cone(change.Angle);
-        light.Rotation = Degrees(change.Rotation);
         light.BlockedByWalls = change.BlockedByWalls;
         light.Flicker = change.Flicker;
     }

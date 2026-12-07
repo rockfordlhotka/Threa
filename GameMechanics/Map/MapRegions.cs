@@ -501,8 +501,8 @@ public static class RegionTriggers
             parts.Add($"hide the layer {LayerName(hide)}");
         if (t.EffectTemplateId != null)
             parts.Add($"put {(string.IsNullOrWhiteSpace(t.EffectName) ? "an effect" : t.EffectName)} on {who}");
-        if (t.DoorId != null)
-            parts.Add(t.DoorState switch { MapDoorState.Open => "open the door", MapDoorState.Locked => "lock the door", _ => "close the door" });
+        if (t.DoorId is { } doorId)
+            parts.Add(MapWallChanges.DoorPhrase(doc.Walls.FirstOrDefault(w => w.Id == doorId)?.Door ?? MapDoorKind.Door, t.DoorState));
         if (t.LightId is { } lightId)
             parts.Add($"turn the light {(doc.Lights.FirstOrDefault(l => l.Id == lightId) is { } light ? MapLightInfo.LabelOf(light) : "(gone)")} {(t.LightOn ? "on" : "off")}");
         if (t.MoveToRegionId is { } to)

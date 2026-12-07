@@ -21,6 +21,8 @@ public partial class LibraryMapCanvas
     // The light being edited (a copy: the GM's unapplied changes), and whether it was on when picked
     private MapLightDto? selectedLight;
     private bool selectedLightStartOn;
+    // ...and where it pointed (an edit sends a rotation only if the GM changed it)
+    private double selectedLightStartRotation;
 
     private IReadOnlyList<(Guid Id, string Label)> MapLights =>
         (view?.Lights ?? []).Select(l => (l.Id, l.Label)).ToList();
@@ -55,12 +57,16 @@ public partial class LibraryMapCanvas
         if (selectedLight.On == selectedLightStartOn)
             selectedLight.On = stored.On;
         selectedLightStartOn = stored.On;
+        if (selectedLight.Rotation == selectedLightStartRotation)
+            selectedLight.Rotation = stored.Rotation;
+        selectedLightStartRotation = stored.Rotation;
     }
 
     private async Task SelectLightAsync(Guid? id)
     {
         selectedLight = id is { } lightId ? view?.Lights?.FirstOrDefault(l => l.Id == lightId)?.ToSettings() : null;
         selectedLightStartOn = selectedLight?.On ?? true;
+        selectedLightStartRotation = selectedLight?.Rotation ?? 0;
         await PushLightsAsync();
         StateHasChanged();
     }
@@ -89,7 +95,12 @@ public partial class LibraryMapCanvas
     {
         if (Disabled || !Guid.TryParse(lightId, out var id)
             || !await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Move(id, x, y)), "The light wasn't moved"))
+        {
             await PushLightsAsync();
+            return;
+        }
+        if (selectedLight?.Id == id)
+            selectedLight.Position = new MapPointDto { X = x, Y = y };
     }
 
     /// <summary>The module: the GM aimed a light's cone (degrees clockwise from up).</summary>
@@ -101,7 +112,7 @@ public partial class LibraryMapCanvas
         if (await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Aim(id, rotation)), "The light wasn't aimed"))
         {
             if (selectedLight?.Id == id)
-                selectedLight.Rotation = MapLightChanges.Degrees(rotation);
+                selectedLight.Rotation = selectedLightStartRotation = MapLightChanges.Degrees(rotation);
         }
         else
         {
@@ -114,8 +125,12 @@ public partial class LibraryMapCanvas
         if (selectedLight?.Id != settings.Id)
             return;
         var startedOn = selectedLightStartOn;
-        if (await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Update(settings, startedOn)), "The light wasn't changed"))
+        var startedRotation = selectedLightStartRotation;
+        if (await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Update(settings, startedOn, startedRotation)), "The light wasn't changed"))
+        {
             selectedLightStartOn = settings.On;
+            selectedLightStartRotation = settings.Rotation;
+        }
     }
 
     private async Task DeleteLightAsync(Guid lightId)
@@ -131,6 +146,6 @@ public partial class LibraryMapCanvas
             return;
         var settings = stored.ToSettings();
         settings.On = change.On;
-        await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Update(settings, stored.On)), "The light wasn't switched");
+        await RunAsync(() => LightEditorPortal.ExecuteAsync(MapId, MapLightChange.Update(settings, stored.On, stored.Rotation)), "The light wasn't switched");
     }
 }

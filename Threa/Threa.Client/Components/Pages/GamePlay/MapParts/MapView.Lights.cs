@@ -31,6 +31,8 @@ public partial class MapView
     private MapLightDto? selectedLight;
     private int? selectedLightSceneId;
     private bool selectedLightStartOn;
+    // ...and where it pointed (an edit sends a rotation only if the GM changed it)
+    private double selectedLightStartRotation;
 
     private bool CanEditLights => CanEditWalls;
 
@@ -71,6 +73,9 @@ public partial class MapView
         if (selectedLight.On == selectedLightStartOn)
             selectedLight.On = stored.On;
         selectedLightStartOn = stored.On;
+        if (selectedLight.Rotation == selectedLightStartRotation)
+            selectedLight.Rotation = stored.Rotation;
+        selectedLightStartRotation = stored.Rotation;
     }
 
     private async Task SelectLightAsync(Guid? id)
@@ -78,6 +83,7 @@ public partial class MapView
         selectedLight = id is { } lightId ? view?.MapLights?.FirstOrDefault(l => l.Id == lightId)?.ToSettings() : null;
         selectedLightSceneId = view?.SceneId;
         selectedLightStartOn = selectedLight?.On ?? true;
+        selectedLightStartRotation = selectedLight?.Rotation ?? 0;
         await PushLightsAsync();
         StateHasChanged();
     }
@@ -111,7 +117,12 @@ public partial class MapView
     {
         if (!CanEditLights || view?.SceneId is not { } sceneId || !Guid.TryParse(lightId, out var id)
             || !await RunWallCommandAsync(() => LightEditorPortal.ExecuteAsync(TableId, sceneId, MapLightChange.Move(id, x, y)), "The light wasn't moved"))
+        {
             await PushLightsAsync();
+            return;
+        }
+        if (selectedLight?.Id == id)
+            selectedLight.Position = new MapPointDto { X = x, Y = y };
     }
 
     /// <summary>The module: the GM aimed a light's cone (degrees clockwise from up).</summary>
@@ -123,7 +134,7 @@ public partial class MapView
         if (await RunWallCommandAsync(() => LightEditorPortal.ExecuteAsync(TableId, sceneId, MapLightChange.Aim(id, rotation)), "The light wasn't aimed"))
         {
             if (selectedLight?.Id == id)
-                selectedLight.Rotation = MapLightChanges.Degrees(rotation);
+                selectedLight.Rotation = selectedLightStartRotation = MapLightChanges.Degrees(rotation);
         }
         else
         {
@@ -136,8 +147,12 @@ public partial class MapView
         if (selectedLightSceneId is not { } sceneId || selectedLight?.Id != settings.Id)
             return;
         var startedOn = selectedLightStartOn;
-        if (await RunWallCommandAsync(() => LightEditorPortal.ExecuteAsync(TableId, sceneId, MapLightChange.Update(settings, startedOn)), "The light wasn't changed"))
+        var startedRotation = selectedLightStartRotation;
+        if (await RunWallCommandAsync(() => LightEditorPortal.ExecuteAsync(TableId, sceneId, MapLightChange.Update(settings, startedOn, startedRotation)), "The light wasn't changed"))
+        {
             selectedLightStartOn = settings.On;
+            selectedLightStartRotation = settings.Rotation;
+        }
     }
 
     private async Task DeleteLightAsync(Guid lightId)
