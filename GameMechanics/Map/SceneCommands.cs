@@ -337,7 +337,7 @@ public class TokenRemover : CommandBase<TokenRemover>
 /// game master any token; the GM can lock token movement for the scene, which refuses players). A
 /// player moves tokens only on the table's active scene (so its lock covers every move they make).
 /// A player's move stops <see cref="MapGeometry.WallStandoff"/> short of the first wall or closed
-/// door between where the token stands and the drop (<see cref="MapMoves.Check"/>; stage 4), with
+/// door between where the token stands and the drop (<see cref="MapMoves.Walk"/>; stage 4), with
 /// <see cref="BlockedReason"/> saying why; the GM's moves aren't checked. The token is kept on the
 /// map. <see cref="X"/> and <see cref="Y"/> are where it ended up. In combat (stage 8, design/BATTLE_MAP.md
 /// "Built (stage 8)") a player's move is metered: its checked path's length is added to the token's
@@ -451,7 +451,7 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
-        MoveAsync(tableId, tokenId, x, y, null, ActionCostType.OneAPOneFat,
+        MoveAsync(tableId, tokenId, [new MapPoint(x, y)], null, ActionCostType.OneAPOneFat,
             tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
 
     /// <summary>
@@ -468,17 +468,45 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
-        MoveAsync(tableId, tokenId, x, y, sprint, costType,
+        MoveAsync(tableId, tokenId, [new MapPoint(x, y)], sprint, costType,
             tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
 
-    private async Task MoveAsync(Guid tableId, Guid tokenId, double x, double y, SprintKind? sprint, ActionCostType costType,
+    /// <summary>
+    /// Moves token <paramref name="tokenId"/> along <paramref name="path"/> (squares: the waypoints after
+    /// where it stands, the last one where it ends; stage 10, an NPC agent's move round walls), checked
+    /// and metered as a whole the way a straight move is; with <paramref name="sprint"/> as the overload
+    /// above. An NPC agent moves the table's NPCs this way, as a player moves their own token.
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, Guid tokenId, MapPoint[] path, SprintKind sprint, ActionCostType costType,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        MoveAsync(tableId, tokenId, path, sprint, costType,
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+
+    /// <summary>Moves token <paramref name="tokenId"/> along <paramref name="path"/> (squares), without a sprint.</summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, Guid tokenId, MapPoint[] path,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        MoveAsync(tableId, tokenId, path, null, ActionCostType.OneAPOneFat,
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+
+    private async Task MoveAsync(Guid tableId, Guid tokenId, IReadOnlyList<MapPoint> path, SprintKind? sprint, ActionCostType costType,
         ITableDal tableDal, ISceneDal sceneDal, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
         IDataPortal<CharacterEdit> characterPortal, CombatService combat,
         IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger)
     {
+        if (path == null || path.Count == 0)
+            throw new ArgumentException("A move needs somewhere to go.", nameof(path));
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
         // For the activity log, after the unit of work: the sprint taken, reaches left
         var log = new List<(string Text, string Source)>();
+        var logged = true;
         int? sprinted = null;
         var sceneId = await unitOfWork.RunAsync(async () =>
         {
@@ -486,6 +514,8 @@ public class TokenMover : CommandBase<TokenMover>
             sprinted = null;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
+            // The log is the table's: an NPC hidden from players (an NPC agent may move one) moves unlogged
+            logged = SceneView.PlayersSee(token);
             SceneDto scene;
             try
             {
@@ -503,13 +533,18 @@ public class TokenMover : CommandBase<TokenMover>
                 throw new InvalidOperationException(SceneMessages.SceneNotUp);
             if (scene.TokensLocked && !isGm)
                 throw new InvalidOperationException(SceneMessages.TokensLocked);
-            var (cx, cy) = SceneCommand.Clamp(scene, x, y);
-            // A player's move stops at the first wall or closed door on the way (from where the
-            // token is stored to the drop); the GM moves tokens anywhere
+            // The way: from where the token is stored through each waypoint (one: the drop), on the map
+            var way = new List<(double X, double Y)> { (token.X, token.Y) };
+            way.AddRange(path.Select(p => SceneCommand.Clamp(scene, p.X, p.Y)));
+            var (cx, cy) = way[^1];
+            // A player's move stops at the first wall or closed door on the way; the GM moves
+            // tokens anywhere
             if (!isGm)
             {
-                var move = MapMoves.Check(scene.Document, [(token.X, token.Y), (cx, cy)]);
-                (cx, cy) = SceneCommand.Clamp(scene, move.X, move.Y);
+                var move = MapMoves.Walk(scene.Document, way);
+                way = move.Walked;
+                (cx, cy) = SceneCommand.Clamp(scene, way[^1].X, way[^1].Y);
+                way[^1] = (cx, cy);
                 BlockedReason = move.Reason ?? string.Empty;
             }
 
@@ -529,7 +564,7 @@ public class TokenMover : CommandBase<TokenMover>
                 throw new InvalidOperationException($"{cannotAct}: the token can't be moved this round (the GM can move it).");
             if (recorded)
             {
-                var (meters, crosses) = MapMovement.Measure(scene.Document, [(token.X, token.Y), (cx, cy)]);
+                var (meters, crosses) = MapMovement.Measure(scene.Document, way);
                 // Difficult terrain crossed this round, by this move or an earlier one, lowers the
                 // limit for the whole round (splitting a move doesn't get round it)
                 roundDifficult |= crosses;
@@ -598,7 +633,7 @@ public class TokenMover : CommandBase<TokenMover>
                 X = X,
                 Y = Y
             });
-        if (activityLog != null)
+        if (activityLog != null && logged)
             foreach (var (text, source) in log)
                 activityLog.Publish(tableId, text, source, ActivityCategory.Combat);
         // The sprint changed the stored character: the pages showing it reload (a failure only

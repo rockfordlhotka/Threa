@@ -38,7 +38,7 @@ internal static class NpcAgentCallMode
         NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
         NpcAgentActionTools.UseSkill, NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentActionTools.Treat, NpcAgentActionTools.Equip, NpcAgentActionTools.Unequip,
-        NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem,
+        NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem, NpcAgentActionTools.Move,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

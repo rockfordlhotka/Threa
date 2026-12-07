@@ -165,6 +165,8 @@ public class NpcAgentActions
     private readonly IUnitOfWork _unitOfWork;
     private readonly TargetedExchange _exchange;
     private readonly Map.MapQueries _map;
+    private readonly Map.NpcMapQueries _npcMap;
+    private readonly IDataPortal<Map.TokenMover> _tokenMover;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -183,9 +185,13 @@ public class NpcAgentActions
         IActivityLogService activityLog,
         IUnitOfWork unitOfWork,
         TargetedExchange exchange,
-        Map.MapQueries map)
+        Map.MapQueries map,
+        Map.NpcMapQueries npcMap,
+        IDataPortal<Map.TokenMover> tokenMover)
     {
         _map = map;
+        _npcMap = npcMap;
+        _tokenMover = tokenMover;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -351,7 +357,6 @@ public class NpcAgentActions
             ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
         if (_targeting.GetActiveInteractionForAttacker(npcId) is { } busy)
             throw new AgentActionException($"{npc.Name} is already attacking {busy.DefenderName}; wait for that exchange to resolve.");
-
         var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
         choices ??= new AttackChoices();
         TargetingAttackerData attack;
@@ -373,6 +378,11 @@ public class NpcAgentActions
             fillMoving: choices.MovingFromMap && !choices.IsMoving);
         if (attack.IsRefusedByMap)
             throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+        // Stage 10: an NPC sees for itself, and can't target what it doesn't see (in the dark, say),
+        // as a player's character can't; only the GM can allow it, from the GM table
+        if (facts.Known && await _npcMap.SeesAsync(tableId, npcId, targetId) == false)
+            throw new AgentActionException(
+                $"{npc.Name} can't see {target.CharacterName} (get_surroundings lists what it sees). (The GM can allow it from the GM table.)");
 
         var cost = CombatService.GetAttackCost(attack);
         if (!attack.HasEnoughAmmo)
@@ -1399,6 +1409,138 @@ public class NpcAgentActions
         return result.Succeeded
             ? AgentActionResult.From(AgentActionOutcome.Done, doneMessage, proposal.Id)
             : AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but it can't be declared now: {result.Error}", proposal.Id);
+    }
+
+    #endregion
+
+    #region Battle map
+
+    /// <summary>
+    /// What the NPC sees around it on the table's battle map (design/BATTLE_MAP.md "Built (stage 10)"):
+    /// the tokens it sees now with distance, range value, bearing, cover and reach; where it last saw
+    /// the ones it lost sight of (not where they are); the doors it sees; its movement this round, with
+    /// whether it can take the next sprint. Without a map, or a token for it, says so.
+    /// </summary>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<Map.NpcSurroundings> GetSurroundingsAsync(Guid tableId, int npcId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var surroundings = await _npcMap.GetSurroundingsAsync(tableId, npcId, npc.Name);
+        if (surroundings.Movement is { NextSprint: { } next } movement && Enum.TryParse<SprintKind>(next, out var kind))
+            surroundings = surroundings with
+            {
+                Movement = movement with
+                {
+                    SprintRefusal = CombatService.SprintRefusal(npc, kind,
+                        ActionCost.For(ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value)))
+                }
+            };
+        return surroundings;
+    }
+
+    /// <summary>
+    /// Proposes that the NPC moves on the battle map, to a point or toward a character it sees (into
+    /// melee reach) or last saw (to where it saw it), waits for the GM, and on approval plans the way
+    /// again with fresh state (never with more of a sprint than the GM approved) and moves the token
+    /// through <see cref="Map.TokenMover"/> as the table's agent: checked against walls and closed doors
+    /// and, in combat, metered like a player's move; a sprint the move needs is paid by the NPC
+    /// (<see cref="CombatService.Sprint"/>, in the move's unit of work).
+    /// </summary>
+    /// <param name="costType">How a sprint is paid; null: 1 AP + 1 FAT when the NPC can, else 2 AP.</param>
+    /// <exception cref="AgentActionException">The move can't be proposed.</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> MoveAsync(Guid tableId, int npcId, Map.NpcMoveRequest request, ActionCostType? costType,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, request, costType);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Move,
+            TargetId = request.TowardCharacterId,
+            Summary = MoveSummary(npc.Name, plan, cost)
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        // The table may have moved on: plan again with fresh state, with no more of a sprint than approved
+        var approved = request with
+        {
+            Sprint = plan.Sprint switch
+            {
+                null => Map.NpcSprintPolicy.None,
+                SprintKind.Sprint => Map.NpcSprintPolicy.Sprint,
+                _ => Map.NpcSprintPolicy.FullRound
+            }
+        };
+        Map.TokenMover moved;
+        try
+        {
+            await RequireActiveTableAsync(tableId);
+            (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, approved, cost);
+            var waypoints = plan.Path.Skip(1).ToArray();
+            moved = plan.Sprint is { } sprint
+                ? await _tokenMover.ExecuteAsync(tableId, plan.TokenId, waypoints, sprint, cost)
+                : await _tokenMover.ExecuteAsync(tableId, plan.TokenId, waypoints);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the move can't be made now: {ex.Message}", proposal.Id);
+        }
+        catch (DataPortalException ex)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but the move can't be made now: {ex.BusinessExceptionMessage ?? ex.Message}", proposal.Id);
+        }
+        if (!moved.Moved)
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the move can't be made now: {moved.Refusal}", proposal.Id);
+
+        var done = $"{npc.Name} moved {plan.Destination}";
+        done += moved.Blocked
+            ? $", but stopped short: {moved.BlockedReason}"
+            : $" ({Map.MapMovement.M(plan.Meters)} m{(plan.EndsInReach ? ", now within reach" : "")})";
+        // Planned as TokenMover checks a move: a sprint in the plan was needed, so it was paid
+        if (plan.Sprint is { } taken)
+            done += taken == SprintKind.FullRound ? "; it took a full-round sprint" : "; it sprinted";
+        if (plan.InCombat && moved.LimitMeters > 0)
+            done += $". Moved {Map.MapMovement.M(moved.MovedThisRound)} of {moved.LimitMeters} m this round";
+        return AgentActionResult.From(AgentActionOutcome.Done, done + ".", proposal.Id);
+    }
+
+    private async Task<(CharacterEdit Npc, Map.NpcMovePlan Plan, ActionCostType Cost)> PlanMoveAsync(Guid tableId, int npcId,
+        Map.NpcMoveRequest request, ActionCostType? costType)
+    {
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        if (request.TowardCharacterId is { } targetId && characters.All(c => c.CharacterId != targetId))
+            throw new AgentActionException($"Character {targetId} isn't at this table.");
+        var cost = costType ?? ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value);
+        var plan = await _npcMap.PlanMoveAsync(tableId, npcId, npc.Name, request,
+            kind => CombatService.SprintRefusal(npc, kind, ActionCost.For(cost)));
+        if (plan.Refusal is { } refusal)
+            throw new AgentActionException(refusal);
+        return (npc, plan, cost);
+    }
+
+    /// <summary>"Goblin moves 6 m toward Alia (sprint: 1 AP + 1 FAT; into reach)", for the GM.</summary>
+    private static string MoveSummary(string name, Map.NpcMovePlan plan, ActionCostType cost)
+    {
+        var text = $"{name} moves {Map.MapMovement.M(plan.Meters)} m {plan.Destination}";
+        var notes = new List<string>();
+        if (plan.Sprint is { } sprint)
+            notes.Add($"{(sprint == SprintKind.FullRound ? "full-round sprint, no other action this round" : "sprint")}: {Describe(ActionCost.For(cost))}");
+        if (plan.AroundWalls)
+            notes.Add("around walls");
+        if (plan.EndsInReach)
+            notes.Add("into reach");
+        else if (plan.StopsShort)
+            notes.Add($"stops {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short" + (plan.SprintNote is { } why ? $": {why}" : ""));
+        return notes.Count > 0 ? $"{text} ({string.Join("; ", notes)})" : text;
     }
 
     #endregion

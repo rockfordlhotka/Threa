@@ -406,8 +406,8 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   mode, not for tokens shown); and `Lights` (glows) only for the lights whose area meets an eye's
   sight polygon (a corner inside the other, or crossing edges). The **GM** gets everything
   plus the party's fog with `Tint` set (no markers), all the lights and `Party` (the player characters
-  on the scene). The table's **agent** keeps the GM-like view without fog (stage 10 gives NPCs their
-  own sight). **View-as**: `SceneView` fetched with a second criterion, a character id or
+  on the scene). The table's **agent** keeps the GM-like view without fog (its NPCs see for
+  themselves through the MCP tools: "Built (stage 10)"). **View-as**: `SceneView` fetched with a second criterion, a character id or
   `SceneView.ViewAsParty` (0), the GM only (`SceneViewRule`): exactly what that character sees on its
   own (whatever the mode), or the party's view, as a player would get it (hidden NPCs left out).
   `BakedLighting`: the lights light for vision and aren't sent as glows.
@@ -681,6 +681,97 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   path (straight line, then around walls).
 - `attack` gains nothing new: range and cover are filled in server-side.
 
+**Built (stage 10): NPC agents on the map.**
+
+- **NPCs see for themselves** (`SceneVisibility.GetNpcSightAsync`): the same geometry as a player
+  character's (sight polygon, light, the darkness switch, `MapVision.Sees` for tokens), from the NPC
+  token's middle. An NPC sees every character token (NPCs hidden from players too: they are in the
+  fiction, only not shown to the players) and objects that aren't hidden. **Computed only when its
+  agent asks** (`get_surroundings`, `move`, `attack`) and the scene's state changed since the NPC's
+  last look (per NPC in `SceneVisionCache`; its sight polygon kept while it and the walls stay put), so
+  scenes cost nothing more for NPCs nobody asks about, and what players are sent is unchanged.
+  - Its explored cells and last-seen records are kept like a player character's, in
+    `SceneExploration` (migration 13: `IsNpc`), and kept apart: `ISceneExplorationDal.GetExplorationAsync`
+    gives the party's rows unless asked for the NPCs', so Shared vision, the GM's party fog, the fog
+    brush and view-as never see them. They go with their scene, table and character as the rest do.
+  - Because an NPC looks only when asked, **what happens between two looks isn't noticed** (a player
+    character who crosses its view and leaves between them was never seen), and a token it saw at its
+    last look and doesn't now was **last seen at that look** (the record is timed with each look that
+    sees it, and keeps that time when it's lost), not at the moment it's noticed missing. In combat the
+    agent looks every time an NPC decides, so this is close; a decision for Rocky if eager sight (every
+    NPC on every state change, as for the party) is wanted.
+  - No "seen on the way" for NPCs (a moving NPC looks from where it ends up).
+- **`get_surroundings(npc)`** (`NpcAgentActions.GetSurroundingsAsync` over `NpcMapQueries`; read only,
+  no proposal; `Threa/Mcp/NpcAgentActionTools.cs`): `NpcSurroundings` with each token it sees
+  (`NpcSeenToken`: character id, name, PlayerCharacter / Npc / Object, position in squares, meters edge to
+  edge, range value, bearing in degrees clockwise from north = up the map and compass point, the cover the
+  token has against the NPC's ranged attack (`MapCover.Suggest`, Full read as ThreeQuarters as the rules
+  count it), in melee reach (`MapQueries.MeleeReach`, with a line of sight), moving this round, down
+  (dead or passed out), hidden from players); `LastSeen` markers (`NpcLastSeenMarker`: the spot, its
+  distance and bearing, seconds and "2 rounds ago"), **never a lost token's true position**; the doors it
+  sees (`NpcVisibleDoor`: Door or Secret, Open / Closed / Locked as they are, its middle; a door is seen
+  when a point just either side of it is in the NPC's lit sight); its own position, the map's size and
+  meters per square, whether the GM locked tokens; in combat `Movement` (moved, the round's limit,
+  left, the sprint taken, difficult terrain, the next sprint, its limit and why the NPC can't take it,
+  `CombatService.SprintRefusal`). Without a map up, or a token for the NPC, `OnMap` is false with a
+  message ("play without positions"). The NPC agent's tools are its only way to the map: it gets no
+  `SceneView`.
+  - **No exits**: the map has no exit concept yet (a region that moves a token to another scene is
+    stage 9's); doors are what it gets. A question for Rocky: what an exit is (map edges? marked regions?).
+  - Secret doors are listed (as Secret) with their real state: NPCs are the GM's and may know their
+    home's doors; the agent decides what its NPC knows. A question for Rocky.
+- **`move(npc, toward | x,y, distance?, sprint?, payWith?)`** (`NpcAgentActions.MoveAsync`): a proposal
+  of kind `Move` (one waiting per NPC), "Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; into
+  reach)", "Goblin moves 3 m toward Alia (stops 12 m short: it doesn't sprint (sprint: none))", "...
+  to (5.5, 1.5) (around walls)", "... toward where it last saw Alia (2 rounds ago)".
+  - **The way** (`MapPathfinding`, pure, meters): a straight line when no wall or closed door that
+    stops movement is in the way (as `MapGeometry.PathBlocked` checks a player's move), else A* over
+    the middles of the grid's squares, eight ways, each step checked the same way (walls bucketed by
+    square so a step checks only walls near it), at most `MaxExpanded` (10 000) squares looked at, then
+    straightened (each point kept goes straight to the farthest point it can). Other tokens are no
+    obstacle (nothing checks moving through them anywhere); a point on another character's token is
+    refused. **Doors are never opened**: a way only through a closed (or locked, or secret) door is
+    refused as "a closed door is in the way (the GM opens doors)", found by searching again with every
+    door open; no way at all is "can't find a way there". An agent door tool is a later step.
+  - **Toward a character it sees**: the end is the nearest square (along the way) whose middle is
+    within melee reach of the target (`MapQueries.MeleeReach` on the grid, as attacks count it), from
+    which it has a line of sight to it, and that no other character's token stands in; already in
+    reach is refused. **Toward one it has lost sight of**: to the last-seen spot (it goes to look). One
+    it has never seen (or that isn't on the map) is refused without saying which: "doesn't see Alia and
+    hasn't seen it on this map".
+  - **Metering, as a player's** (stage 8): out of combat free; in combat the move must fit the round
+    (`MapMovement`, with difficult terrain on the way counted). When it doesn't fit, the proposal takes
+    the **lowest sprint that allows the whole way** (policy `sprint`: `"sprint"`, the default, only a
+    sprint action, 9 m; `"fullround"` also a full-round sprint, 25 m; `"none"`), paid with `payWith`
+    (default `ActionCost.DefaultType`: 1 AP + 1 FAT when the NPC has the FAT), if the NPC can pay
+    (`CombatService.SprintRefusal`); if none allows the whole way it takes the highest it may and
+    **stops short**: at the round's limit, or at `distance`, cut to the middle of a square within the
+    meters (`MapPathfinding.Cut`; else at the exact cut). The summary says how far short and why. A
+    full-round sprint is never taken unasked (it costs the NPC its round).
+  - **On approval** the way is planned again with fresh state (the target may have moved: "toward" is
+    toward where it is now), never with more of a sprint than the GM approved (approved without one:
+    policy none), and the token moves through **`TokenMover` as the table's agent**: a new `Execute`
+    taking the waypoints (`MapPoint[]`, squares; `MapMoves.Walk` checks a path of several legs as
+    `Check` checks one) and, when the plan needs it, the sprint and its cost. The agent is **not the GM**
+    there, so its NPC's move is checked against walls and **metered like a player's** (`MovedThisRound`,
+    the round's limit) and the sprint is paid by the NPC through `CombatService.Sprint` in the move's
+    unit of work, the moving flags follow and leaving an opponent's reach is logged; a move the GM makes
+    by hand stays free. The lock (`TokensLocked`) refuses the agent as it refuses players (the GM
+    unlocks; a question for Rocky: should an approved move pass the lock?), and an NPC that can't act
+    can't move in combat. `AccessChecks.CanMoveTokenAsync` lets the table's agent move NPC tokens of its
+    table's scenes (not player characters'). The move publishes `TokenMoved` as any move does. A move of
+    an NPC hidden from players isn't logged (`TokenMover` logs nothing for a token players don't see:
+    the log is the table's). A move that can't be made after approval ends `Failed`; one a wall stopped
+    short (the map changed in between) is `Done` with where it stopped.
+- **`attack`** uses the NPC's sight: a target it doesn't see now is refused before the GM sees anything
+  ("Goblin can't see Alia (get_surroundings lists what it sees). (The GM can allow it from the GM
+  table.)"), checked after stage 7's map refusals (a wall in the way still says "no line of sight";
+  this catches what's in line but unseen, in the dark); the agent itself still reads every character in
+  `get_table_state`. The tool's description now lists the map refusals.
+- Tests: `MapAgentTests` (sight, markers, doors, darkness, the way round walls, reach, sprint, the
+  round's limit, doors refusing, never-seen targets, the lock, rejection, the agent's `TokenMover`
+  rights, the unseen attack, `MapPathfinding`, bearings).
+
 ## Client
 
 **Decided (Rocky 2026-12-06): a GPU renderer, with room for spell and explosion effects.** The
@@ -845,11 +936,12 @@ read-modify-write in one unit of work):
 | `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
-| `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player (rules apply) or the GM (free); the recorder whoever may change the character |
+| `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player or, for an NPC's token, the table's NPC agent (rules apply), or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `DoorSetter`, `VisionModeSetter`, `FogEditor` (built), `LayerRevealer`, `TriggerResolver` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
+| `NpcMapQueries` (built) | service | `NpcAgentActions` (the table's NPC agent, or its GM): an NPC's sight, surroundings and moves |
 | `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
 
 `SceneVisibility` caches each scene's computed polygons in memory and recomputes on a token move,
@@ -893,7 +985,7 @@ One PR each; each leaves the app working.
 8. **Movement** (built): `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
    MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
-10. **NPC agents**: `get_surroundings`, `move`.
+10. **NPC agents** (built): NPCs' own sight, `get_surroundings`, `move`, attacks on what the NPC sees.
 11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect
     templates and triggers; a first set (shot, impact, explosion, heal).
 12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items

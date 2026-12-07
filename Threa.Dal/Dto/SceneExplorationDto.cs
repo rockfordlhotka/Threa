@@ -27,6 +27,12 @@ public class SceneExplorationDto
     public int SceneId { get; set; }
     public int CharacterId { get; set; }
 
+    /// <summary>
+    /// An NPC's row (design/BATTLE_MAP.md "Built (stage 10)": what an NPC agent's NPC has seen),
+    /// kept apart from the party's: a player's view, Shared vision and the fog brush never use it.
+    /// </summary>
+    public bool IsNpc { get; set; }
+
     /// <summary>Cells across.</summary>
     public int Columns { get; set; }
 

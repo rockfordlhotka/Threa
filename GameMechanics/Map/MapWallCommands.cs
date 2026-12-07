@@ -221,6 +221,25 @@ public static class MapMoves
         var reason = check.Wall?.Door == DoorKind.Door ? WallMessages.DoorClosed : WallMessages.WallInTheWay;
         return new MapMoveResult(check.Reachable.X / mps, check.Reachable.Y / mps, true, reason);
     }
+
+    /// <summary>
+    /// <see cref="Check"/> for a path of several legs (stage 10: an NPC agent's move round walls): the
+    /// part of <paramref name="path"/> (squares) walked, its points up to where the first wall or closed
+    /// door stops it (<see cref="MapGeometry.WallStandoff"/> short), and why it stopped (null: it didn't).
+    /// </summary>
+    public static (List<(double X, double Y)> Walked, string? Reason) Walk(MapDocumentDto doc, IReadOnlyList<(double X, double Y)> path)
+    {
+        if (path.Count < 2)
+            return (path.ToList(), null);
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        var meters = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
+        var check = MapGeometry.PathBlocked(meters, MapWallMapping.ToGeometry(doc));
+        if (!check.Blocked)
+            return (path.ToList(), null);
+        var walked = path.Take(check.SegmentIndex + 1).ToList();
+        walked.Add((check.Reachable.X / mps, check.Reachable.Y / mps));
+        return (walked, check.Wall?.Door == DoorKind.Door ? WallMessages.DoorClosed : WallMessages.WallInTheWay);
+    }
 }
 
 /// <summary>

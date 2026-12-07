@@ -1,0 +1,610 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Security;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+/// <summary>
+/// What an NPC sees around it on the table's battle map (design/BATTLE_MAP.md "NPC agents (MCP)",
+/// "Built (stage 10)"): the tokens it sees now, where it last saw the ones it lost sight of (never
+/// where they really are), the doors it sees and its movement this round. <see cref="OnMap"/> false
+/// (with <see cref="Message"/>) when there is no map up or the NPC has no token on it.
+/// </summary>
+public sealed record NpcSurroundings
+{
+    public bool OnMap { get; init; }
+
+    /// <summary>Why there's nothing else (no map, no token), or null.</summary>
+    public string? Message { get; init; }
+
+    public string? Scene { get; init; }
+
+    /// <summary>The table is in combat (movement is metered by the round).</summary>
+    public bool InCombat { get; init; }
+
+    /// <summary>The map's size in squares and a square's side in meters (positions are in squares, x right, y down; north is up).</summary>
+    public int WidthSquares { get; init; }
+    public int HeightSquares { get; init; }
+    public double MetersPerSquare { get; init; }
+
+    /// <summary>The NPC's token's middle, in squares.</summary>
+    public double X { get; init; }
+    public double Y { get; init; }
+
+    /// <summary>The GM has locked token movement: the NPC can't <c>move</c>.</summary>
+    public bool TokensLocked { get; init; }
+
+    /// <summary>Every token it sees now, nearest first.</summary>
+    public IReadOnlyList<NpcSeenToken> Sees { get; init; } = [];
+
+    /// <summary>Tokens it saw and has lost sight of: where it last saw each (not where they are now).</summary>
+    public IReadOnlyList<NpcLastSeenMarker> LastSeen { get; init; } = [];
+
+    /// <summary>Doors it sees, nearest first.</summary>
+    public IReadOnlyList<NpcVisibleDoor> Doors { get; init; } = [];
+
+    /// <summary>Its movement this round (in combat).</summary>
+    public NpcMovementLeft? Movement { get; init; }
+}
+
+/// <summary>
+/// A token an NPC sees. <c>Kind</c>: PlayerCharacter, Npc or Object. <c>Meters</c>: between the
+/// tokens' edges; <c>RangeValue</c>: √meters rounded up; <c>Bearing</c>: degrees clockwise from north
+/// (up), with <c>Compass</c>; <c>Cover</c>: the cover it has against the NPC's ranged attack (None,
+/// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
+/// moved this round; <c>Down</c>: dead or passed out.
+/// </summary>
+public sealed record NpcSeenToken(
+    int? CharacterId,
+    string Name,
+    string Kind,
+    double X,
+    double Y,
+    double Meters,
+    int RangeValue,
+    int Bearing,
+    string Compass,
+    string Cover,
+    bool InMeleeReach,
+    bool Moving,
+    bool Down,
+    bool HiddenFromPlayers);
+
+/// <summary>
+/// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
+/// squares, how far and which way from the NPC, and how long ago (game time).
+/// </summary>
+public sealed record NpcLastSeenMarker(
+    int? CharacterId,
+    string Name,
+    string Kind,
+    double X,
+    double Y,
+    double Meters,
+    int Bearing,
+    string Compass,
+    long SecondsAgo,
+    string Ago);
+
+/// <summary>A door an NPC sees: Door or Secret, Open, Closed or Locked, its middle in squares.</summary>
+public sealed record NpcVisibleDoor(string Id, string Kind, string State, double X, double Y, double Meters, int Bearing, string Compass);
+
+/// <summary>
+/// An NPC's movement this round (design/BATTLE_MAP.md "Built (stage 8)"): moved, the round's limit
+/// (the sprint taken, difficult terrain crossed), what's left; <c>NextSprint</c> (Sprint or FullRound)
+/// and the limit it would give (<c>SprintLimitMeters</c>), with why it can't be taken now (<c>SprintRefusal</c>).
+/// </summary>
+public sealed record NpcMovementLeft(
+    double MovedMeters,
+    int LimitMeters,
+    double LeftMeters,
+    string SprintTaken,
+    bool DifficultTerrain,
+    string? NextSprint,
+    int? SprintLimitMeters,
+    string? SprintRefusal = null);
+
+/// <summary>Which sprint an NPC's <c>move</c> may take when the move needs one.</summary>
+public enum NpcSprintPolicy
+{
+    /// <summary>A sprint action (9 m this round) when the move needs one (the default).</summary>
+    Sprint,
+
+    /// <summary>Never: the move stops where the round's movement ends.</summary>
+    None,
+
+    /// <summary>A sprint action, or a full-round sprint (25 m, no other action this round) when that won't do.</summary>
+    FullRound
+}
+
+/// <summary>An NPC agent's <c>move</c>: to a point (squares) or toward a character, at most <see cref="MaxMeters"/>.</summary>
+public sealed record NpcMoveRequest
+{
+    public double? ToX { get; init; }
+    public double? ToY { get; init; }
+    public int? TowardCharacterId { get; init; }
+    public double? MaxMeters { get; init; }
+    public NpcSprintPolicy Sprint { get; init; } = NpcSprintPolicy.Sprint;
+}
+
+/// <summary>
+/// The way an NPC would move (<see cref="NpcMapQueries.PlanMoveAsync"/>): <see cref="Refusal"/> when
+/// it can't; else the path in squares (its first point where the token stands), its meters, and the
+/// sprint it needs (null: none).
+/// </summary>
+public sealed record NpcMovePlan
+{
+    public string? Refusal { get; init; }
+    public Guid TokenId { get; init; }
+    public IReadOnlyList<MapPoint> Path { get; init; } = [];
+    public double Meters { get; init; }
+
+    /// <summary>The whole way's meters (to the point, or into the target's reach).</summary>
+    public double WantedMeters { get; init; }
+
+    public SprintKind? Sprint { get; init; }
+
+    /// <summary>It stops before the end: the round's movement or the meters asked for.</summary>
+    public bool StopsShort { get; init; }
+
+    /// <summary>"toward Alia", "to (12, 4)", "toward where it last saw Alia (2 rounds ago)".</summary>
+    public string Destination { get; init; } = "";
+
+    /// <summary>The way goes round walls (more than a straight line).</summary>
+    public bool AroundWalls => Path.Count > 2;
+
+    /// <summary>Toward a character it sees: it ends within melee reach.</summary>
+    public bool EndsInReach { get; init; }
+
+    /// <summary>Why a sprint the move needed isn't taken (the policy, or the NPC can't pay), or null.</summary>
+    public string? SprintNote { get; init; }
+
+    public bool InCombat { get; init; }
+}
+
+/// <summary>
+/// The battle map as an NPC agent's NPC knows it (design/BATTLE_MAP.md "Built (stage 10)"): what it
+/// sees (<see cref="SceneVisibility.GetNpcSightAsync"/>: computed when asked, its last-seen records kept
+/// per NPC), and the way it would move. Reads the table's active scene as stored; changes nothing but
+/// the NPC's own exploration row.
+/// </summary>
+/// <remarks>
+/// Like <see cref="MapQueries"/>, a service that checks who asks itself: only the table's NPC agent,
+/// its GM or an administrator (anyone else gets a <see cref="Csla.Security.SecurityException"/>);
+/// the caller has already checked that the character is one of the table's NPCs.
+/// </remarks>
+public sealed class NpcMapQueries
+{
+    private readonly ITableDal _tableDal;
+    private readonly ISceneDal _sceneDal;
+    private readonly ApplicationContext _applicationContext;
+    private readonly SceneVisibility _visibility;
+
+    public NpcMapQueries(ITableDal tableDal, ISceneDal sceneDal, ApplicationContext applicationContext, SceneVisibility visibility)
+    {
+        _tableDal = tableDal;
+        _sceneDal = sceneDal;
+        _applicationContext = applicationContext;
+        _visibility = visibility;
+    }
+
+    private sealed record Context(GameTable Table, SceneDto Scene, IReadOnlyList<SceneTokenDto> Tokens, double Mps, IReadOnlyList<MapWall> Walls)
+    {
+        public SceneTokenDto? TokenOf(int characterId) =>
+            Tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
+
+        public MapFootprint Footprint(SceneTokenDto token) => MapQueries.Footprint(token, Mps);
+
+        // Squares only on a square grid
+        public double GridMeters => Scene.Document.Grid.Kind == MapGridKind.Square ? Mps : 0;
+
+        public int Width => Scene.Document.Grid.WidthSquares;
+        public int Height => Scene.Document.Grid.HeightSquares;
+    }
+
+    private async Task RequireAgentOrGmAsync(Guid tableId)
+    {
+        if (ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId
+            || await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId))
+            return;
+        throw new Csla.Security.SecurityException("Only the table's NPC agent and GM can read what its NPCs see.");
+    }
+
+    private async Task<Context?> LoadAsync(Guid tableId)
+    {
+        try
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            if (table.ActiveSceneId is not { } sceneId)
+                return null;
+            var scene = await _sceneDal.GetSceneAsync(sceneId);
+            var tokens = await _sceneDal.GetTokensAsync(sceneId);
+            return new Context(table, scene, tokens, MapWallMapping.MetersPerSquare(scene.Document), MapWallMapping.ToGeometry(scene.Document));
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private Task<SceneNpcSight?> SightAsync(Context ctx, int npcId) =>
+        _visibility.GetNpcSightAsync(ctx.Scene, ctx.Tokens, CharacterChronicle.TableTime(ctx.Table), npcId);
+
+    /// <summary>What NPC <paramref name="npcId"/> (called <paramref name="npcName"/>) sees around it now.</summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<NpcSurroundings> GetSurroundingsAsync(Guid tableId, int npcId, string npcName)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx == null)
+            return new NpcSurroundings { Message = "There is no battle map up at this table: play without positions." };
+        if (ctx.TokenOf(npcId) is not { } me || await SightAsync(ctx, npcId) is not { } sight)
+            return new NpcSurroundings
+            {
+                Scene = ctx.Scene.Name,
+                InCombat = ctx.Table.IsInCombat,
+                Message = $"{npcName} has no token on the map \"{ctx.Scene.Name}\": the GM places it."
+            };
+
+        var mps = ctx.Mps;
+        var self = ctx.Footprint(me);
+        var now = CharacterChronicle.TableTime(ctx.Table);
+        var byId = ctx.Tokens.ToDictionary(t => t.Id);
+
+        var seen = new List<NpcSeenToken>();
+        foreach (var id in sight.Eye.Sees)
+        {
+            if (!byId.TryGetValue(id, out var t))
+                continue;
+            var to = ctx.Footprint(t);
+            var facts = MapQueries.Facts(self, to, ctx.Walls, MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, to.SizeMeters));
+            var bearing = Bearing(self.Center, to.Center);
+            seen.Add(new NpcSeenToken(
+                t.Kind == SceneTokenKind.Character ? t.CharacterId : null,
+                NameOf(t), KindOf(t), Round(t.X), Round(t.Y), Round(facts.Meters), facts.RangeValue, bearing, Compass(bearing),
+                (facts.SuggestedCover == CoverType.Full ? CoverType.ThreeQuarters : facts.SuggestedCover).ToString(),
+                facts.InMeleeReach && facts.HasLineOfSight,
+                ctx.Table.IsInCombat && MapMovement.IsMoving(t.MovedThisRound),
+                t.Character is { } c && (c.IsDead || c.IsPassedOut),
+                t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t)));
+        }
+
+        var markers = new List<NpcLastSeenMarker>();
+        foreach (var record in sight.LastSeen.Where(r => !r.Visible))
+        {
+            if (!byId.TryGetValue(record.TokenId, out var t))
+                continue;
+            var spot = new MapFootprint(new MapPoint(record.X * mps, record.Y * mps), ctx.Footprint(t).SizeMeters, t.Elevation);
+            var bearing = Bearing(self.Center, spot.Center);
+            var ago = Math.Max(0, now - record.GameTime);
+            markers.Add(new NpcLastSeenMarker(
+                t.Kind == SceneTokenKind.Character ? t.CharacterId : null,
+                NameOf(t), KindOf(t), Round(record.X), Round(record.Y), Round(MapGeometry.Distance(self, spot)), bearing, Compass(bearing),
+                ago, Ago(ago)));
+        }
+
+        var doors = new List<NpcVisibleDoor>();
+        foreach (var door in ctx.Walls.Where(w => w.Door != DoorKind.None))
+        {
+            if (!SeesDoor(sight.Eye, door, mps))
+                continue;
+            var middle = (door.A + door.B) * 0.5;
+            var bearing = Bearing(self.Center, middle);
+            doors.Add(new NpcVisibleDoor(door.Id, door.Door.ToString(), door.DoorState.ToString(),
+                Round(middle.X / mps), Round(middle.Y / mps), Round(Math.Max(0, self.Center.DistanceTo(middle) - self.Radius)), bearing, Compass(bearing)));
+        }
+
+        NpcMovementLeft? movement = null;
+        if (ctx.Table.IsInCombat)
+        {
+            var limit = MapMovement.LimitMeters(me.RoundSprint, me.RoundDifficultTerrain);
+            var next = me.RoundSprint switch
+            {
+                TokenRoundSprint.None => TokenRoundSprint.Sprint,
+                TokenRoundSprint.Sprint => TokenRoundSprint.FullRound,
+                _ => (TokenRoundSprint?)null
+            };
+            movement = new NpcMovementLeft(Round(me.MovedThisRound), limit, Round(Math.Max(0, limit - me.MovedThisRound)),
+                me.RoundSprint.ToString(), me.RoundDifficultTerrain, next?.ToString(),
+                next is { } n ? MapMovement.LimitMeters(n, me.RoundDifficultTerrain) : null);
+        }
+
+        return new NpcSurroundings
+        {
+            OnMap = true,
+            Scene = ctx.Scene.Name,
+            InCombat = ctx.Table.IsInCombat,
+            WidthSquares = ctx.Width,
+            HeightSquares = ctx.Height,
+            MetersPerSquare = mps,
+            X = Round(me.X),
+            Y = Round(me.Y),
+            TokensLocked = ctx.Scene.TokensLocked,
+            Sees = seen.OrderBy(s => s.Meters).ToList(),
+            LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
+            Doors = doors.OrderBy(d => d.Meters).ToList(),
+            Movement = movement
+        };
+    }
+
+    /// <summary>
+    /// Whether NPC <paramref name="npcId"/> sees character <paramref name="targetId"/>'s token now; null
+    /// when the map can't say (no map up, or either has no token).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<bool?> SeesAsync(Guid tableId, int npcId, int targetId)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx?.TokenOf(targetId) is not { } target || ctx.TokenOf(npcId) == null)
+            return null;
+        return (await SightAsync(ctx, npcId))?.Eye.Sees.Contains(target.Id);
+    }
+
+    /// <summary>
+    /// The way NPC <paramref name="npcId"/> would go for <paramref name="request"/> (design/BATTLE_MAP.md
+    /// "Built (stage 10)"): a straight line, else round walls and closed doors (<see cref="MapPathfinding"/>);
+    /// toward a character it sees, into melee reach (a free square it sees the target from); toward one
+    /// it has lost sight of, to where it last saw it. In combat the way stops where the round's movement
+    /// ends unless a sprint (<paramref name="request"/>'s policy, if <paramref name="sprintRefusal"/> says
+    /// the NPC can take it) allows more; at most <see cref="NpcMoveRequest.MaxMeters"/>.
+    /// </summary>
+    /// <param name="sprintRefusal">Why the NPC can't take a sprint now, or null when it can.</param>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<NpcMovePlan> PlanMoveAsync(Guid tableId, int npcId, string npcName, NpcMoveRequest request,
+        Func<SprintKind, string?> sprintRefusal)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx == null)
+            return new NpcMovePlan { Refusal = "There is no battle map up at this table." };
+        if (ctx.TokenOf(npcId) is not { } me)
+            return new NpcMovePlan { Refusal = $"{npcName} has no token on the map: the GM places it." };
+        if (ctx.Scene.TokensLocked)
+            return new NpcMovePlan { Refusal = SceneMessages.TokensLocked };
+        var inCombat = ctx.Table.IsInCombat;
+        if (inCombat && me.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
+            return new NpcMovePlan { Refusal = $"{cannotAct}: {npcName} can't move this round." };
+
+        var mps = ctx.Mps;
+        var self = ctx.Footprint(me);
+        MapPathGoal goal;
+        string destination;
+        var towardSeen = false;
+        MapFootprint targetAt = default;
+        if (request.TowardCharacterId is { } targetId)
+        {
+            if (targetId == npcId)
+                return new NpcMovePlan { Refusal = $"{npcName} can't move toward itself." };
+            var target = ctx.TokenOf(targetId);
+            var sight = await SightAsync(ctx, npcId);
+            var targetName = target != null ? NameOf(target) : $"character {targetId}";
+            if (target != null && sight != null && sight.Eye.Sees.Contains(target.Id))
+            {
+                targetAt = ctx.Footprint(target);
+                var reach = MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters);
+                var others = ctx.Tokens.Where(t => t.Id != me.Id && t.Id != target.Id && t.Kind == SceneTokenKind.Character)
+                    .Select(ctx.Footprint).ToList();
+                var walls = ctx.Walls;
+                var size = self;
+                var at = targetAt;
+                goal = new MapPathGoal
+                {
+                    Point = targetAt.Center,
+                    AcceptRadius = reach + self.Radius + targetAt.Radius + MapGeometry.Epsilon,
+                    Accept = p =>
+                    {
+                        var here = size with { Center = p };
+                        return MapQueries.InMeleeReach(MapGeometry.Distance(here, at), reach)
+                            && !others.Any(o => Math.Abs(o.Center.X - p.X) < mps / 2 && Math.Abs(o.Center.Y - p.Y) < mps / 2)
+                            && MapGeometry.HasLineOfSight(here, at, walls);
+                    }
+                };
+                if (goal.Accept(self.Center))
+                    return new NpcMovePlan { Refusal = $"{npcName} is already within reach of {targetName}." };
+                destination = $"toward {targetName}";
+                towardSeen = true;
+            }
+            else if (target != null && sight?.LastSeen.FirstOrDefault(r => r.TokenId == target.Id && !r.Visible) is { } marker)
+            {
+                var spot = new MapPoint(marker.X * mps, marker.Y * mps);
+                if (spot.DistanceTo(self.Center) < MapMovement.ToleranceMeters * 10)
+                    return new NpcMovePlan { Refusal = $"{npcName} is where it last saw {targetName}; it isn't there." };
+                goal = new MapPathGoal { Point = spot };
+                destination = $"toward where it last saw {targetName} ({Ago(Math.Max(0, CharacterChronicle.TableTime(ctx.Table) - marker.GameTime))})";
+            }
+            else
+            {
+                return new NpcMovePlan
+                {
+                    Refusal = $"{npcName} doesn't see {targetName} and hasn't seen it on this map (get_surroundings lists what it sees)."
+                };
+            }
+        }
+        else if (request.ToX is { } x && request.ToY is { } y)
+        {
+            var (cx, cy) = SceneCommand.Clamp(ctx.Scene, x, y);
+            var point = new MapPoint(cx * mps, cy * mps);
+            if (ctx.Tokens.FirstOrDefault(t => t.Id != me.Id && t.Kind == SceneTokenKind.Character
+                    && ctx.Footprint(t).Center.DistanceTo(point) < ctx.Footprint(t).Radius) is { } there)
+                return new NpcMovePlan { Refusal = $"{NameOf(there)} is there." };
+            goal = new MapPathGoal { Point = point };
+            destination = $"to ({M(cx)}, {M(cy)})";
+        }
+        else
+        {
+            return new NpcMovePlan { Refusal = "Say where to: a point (x and y, in squares) or a character to move toward." };
+        }
+        if (request.MaxMeters is <= 0)
+            return new NpcMovePlan { Refusal = "The distance to move must be more than 0 m." };
+
+        var path = MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height);
+        if (path == null)
+        {
+            // Would it get there with every door open? Then a closed door is in the way
+            var opened = ctx.Walls.Select(w => w.Door != DoorKind.None ? w with { DoorState = DoorState.Open } : w).ToList();
+            var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height) != null;
+            return new NpcMovePlan
+            {
+                Refusal = throughDoor
+                    ? $"{npcName} can't get there: a closed door is in the way (the GM opens doors)."
+                    : $"{npcName} can't find a way there: walls are in the way."
+            };
+        }
+
+        var squares = ToSquares(path, mps);
+        var (wanted, difficultWay) = MapMovement.Measure(ctx.Scene.Document, squares);
+        var budget = Math.Min(wanted, request.MaxMeters ?? wanted);
+        SprintKind? sprint = null;
+        string? sprintNote = null;
+        if (inCombat)
+        {
+            var difficult = me.RoundDifficultTerrain || difficultWay;
+            double Left(TokenRoundSprint s) => MapMovement.LimitMeters(s, difficult) - me.MovedThisRound;
+            if (budget > Left(me.RoundSprint) + MapMovement.ToleranceMeters)
+            {
+                var candidates = (request.Sprint switch
+                {
+                    NpcSprintPolicy.None => [],
+                    NpcSprintPolicy.FullRound => new[] { SprintKind.Sprint, SprintKind.FullRound },
+                    _ => [SprintKind.Sprint]
+                }).Where(k => MapMovement.From(k) > me.RoundSprint).ToList();
+                var payable = new List<SprintKind>();
+                foreach (var kind in candidates)
+                {
+                    if (sprintRefusal(kind) is { } refusal)
+                        sprintNote ??= refusal;
+                    else
+                        payable.Add(kind);
+                }
+                // The lowest sprint that allows the whole way; else the highest it can take, to get nearer
+                var fitting = payable.Where(k => budget <= Left(MapMovement.From(k)) + MapMovement.ToleranceMeters).ToList();
+                if (fitting.Count > 0)
+                    sprint = fitting[0];
+                else if (payable.Count > 0)
+                    sprint = payable[^1];
+                if (request.Sprint == NpcSprintPolicy.None)
+                    sprintNote = "it doesn't sprint (sprint: none)";
+                var allowance = sprint is { } taken ? MapMovement.From(taken) : me.RoundSprint;
+                var cut = budget > Left(allowance) + MapMovement.ToleranceMeters;
+                budget = Math.Min(budget, Left(allowance));
+                // Not asked for, but a full-round sprint would take it further: say so
+                if (cut && request.Sprint == NpcSprintPolicy.Sprint && allowance < TokenRoundSprint.FullRound
+                    && sprintRefusal(SprintKind.FullRound) == null)
+                    sprintNote = (sprintNote != null ? sprintNote + "; " : "") +
+                                 $"sprint \"fullround\" would allow {MapMovement.LimitMeters(TokenRoundSprint.FullRound, difficult)} m this round";
+                if (budget <= MapMovement.ToleranceMeters)
+                    return new NpcMovePlan
+                    {
+                        Refusal = $"{npcName} has no movement left this round ({M(me.MovedThisRound)} of " +
+                                  $"{MapMovement.LimitMeters(allowance, difficult)} m, {MapMovement.Allows(allowance)})" +
+                                  (sprintNote != null ? $"; {sprintNote}" : "") + "."
+                    };
+            }
+        }
+
+        var stopsShort = budget < wanted - MapMovement.ToleranceMeters;
+        if (stopsShort)
+        {
+            path = MapPathfinding.Cut(path, budget, ctx.Walls, mps, ctx.Width, ctx.Height);
+            squares = ToSquares(path, mps);
+        }
+        var (meters, difficultPart) = MapMovement.Measure(ctx.Scene.Document, squares);
+        if (meters <= MapMovement.ToleranceMeters)
+            return new NpcMovePlan { Refusal = $"{npcName} can't get any nearer from where it stands." };
+        // Cut short, it may not need the sprint after all (the move is checked as TokenMover checks it)
+        if (sprint != null && MapMovement.Check(npcName, me.MovedThisRound, meters, me.RoundSprint,
+                me.RoundDifficultTerrain || difficultPart).Allowed)
+            sprint = null;
+
+        var end = path[^1];
+        return new NpcMovePlan
+        {
+            TokenId = me.Id,
+            Path = squares.Select(p => new MapPoint(p.X, p.Y)).ToList(),
+            Meters = meters,
+            WantedMeters = wanted,
+            Sprint = sprint,
+            StopsShort = stopsShort,
+            Destination = destination,
+            EndsInReach = towardSeen && MapQueries.InMeleeReach(MapGeometry.Distance(self with { Center = end }, targetAt),
+                MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters)),
+            SprintNote = sprintNote,
+            InCombat = inCombat
+        };
+    }
+
+    private static List<(double X, double Y)> ToSquares(IReadOnlyList<MapPoint> path, double mps) =>
+        path.Select(p => (p.X / mps, p.Y / mps)).ToList();
+
+    // A door is seen when a point just either side of it, at its middle or a quarter from either end,
+    // is in the NPC's sight now (its cells seen: in sight and lit, or near enough in the dark)
+    private static bool SeesDoor(SceneEye eye, MapWall door, double mps)
+    {
+        var along = door.B - door.A;
+        if (along.Length < MapGeometry.Epsilon)
+            return false;
+        var normal = new MapPoint(-along.Y, along.X).Normalized() * (mps * 0.2);
+        foreach (var t in new[] { 0.5, 0.25, 0.75 })
+        {
+            var point = door.A + along * t;
+            foreach (var side in new[] { point + normal, point - normal })
+                if (eye.VisibleNow.AtSquares(side.X / mps, side.Y / mps) && eye.Sight.Count > 2 && MapGeometry.InPolygon(eye.Sight, side))
+                    return true;
+        }
+        return false;
+    }
+
+    private static string NameOf(SceneTokenDto t) =>
+        t.Character is { Name: { Length: > 0 } name } ? name : t.Name;
+
+    private static string KindOf(SceneTokenDto t) => t.Kind switch
+    {
+        SceneTokenKind.Character => t.Character is { IsNpc: true } ? "Npc" : "PlayerCharacter",
+        _ => "Object"
+    };
+
+    private static double Round(double value) => Math.Round(value, 1);
+
+    private static string M(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+
+    /// <summary>Degrees clockwise from north (up the map; y grows downwards), 0 to 359.</summary>
+    public static int Bearing(MapPoint origin, MapPoint to)
+    {
+        var d = to - origin;
+        if (d.Length < MapGeometry.Epsilon)
+            return 0;
+        var degrees = Math.Atan2(d.X, -d.Y) * 180 / Math.PI;
+        return (int)Math.Round((degrees + 360) % 360) % 360;
+    }
+
+    /// <summary>The compass point of a bearing: N, NE, E, SE, S, SW, W or NW.</summary>
+    public static string Compass(int bearing) =>
+        new[] { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }[(int)Math.Round(((bearing % 360) + 360) % 360 / 45.0) % 8];
+
+    /// <summary>"just now", "1 round ago", "5 rounds ago", "2 minutes ago", "3 hours ago".</summary>
+    public static string Ago(long seconds)
+    {
+        if (seconds < GameRules.SecondsPerRound)
+            return "just now";
+        if (seconds < GameRules.SecondsPerMinute)
+        {
+            var rounds = seconds / GameRules.SecondsPerRound;
+            return rounds == 1 ? "1 round ago" : $"{rounds} rounds ago";
+        }
+        if (seconds < 3600)
+        {
+            var minutes = seconds / GameRules.SecondsPerMinute;
+            return minutes == 1 ? "1 minute ago" : $"{minutes} minutes ago";
+        }
+        var hours = seconds / 3600;
+        return hours == 1 ? "1 hour ago" : $"{hours} hours ago";
+    }
+}

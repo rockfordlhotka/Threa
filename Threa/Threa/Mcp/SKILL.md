@@ -17,7 +17,7 @@ they can't edit a proposal, only approve or reject it.
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
 - **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`,
-  `use_skill`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+  `use_skill`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `move`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
 - **Costs:** an attack or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
@@ -41,7 +41,9 @@ they can't edit a proposal, only approve or reject it.
 | `get_pending_attacks` | Attacks on your NPCs that haven't resolved, with interaction ids for `defend`. |
 | `get_proposals` | Your proposals still waiting for the GM. |
 | `wait_for_npc_turn` | **Waits until an NPC has something to decide**, and says what. The heart of the loop below. |
-| `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. |
+| `get_surroundings` | With a battle map up: what one NPC sees **from its own eyes** (walls, closed doors and darkness hide things): each token it sees (character id, PC/NPC/object, position in squares, meters edge to edge, range value, bearing clockwise from north = up, the cover it has from the NPC, in melee reach, moving, down), `LastSeen` markers for tokens it lost sight of (where it last saw them and how long ago, **not** where they are now), the doors it sees, its own position and in combat its movement left this round. `OnMap: false` when there's no map or no token for it: play without positions. |
+| `move` | Propose moving an NPC on the battle map: `toward` a character (into melee reach if it sees it, else to where it last saw it) or to `x`,`y` (squares), at most `distance` m. The server finds the way round walls (never through closed doors). In combat 4 m a round are free; a move that needs more takes a sprint action (1 AP + 1 FAT, or 2 AP: 9 m this round) unless `sprint: "none"`; `sprint: "fullround"` allows a full-round sprint (25 m, no other action). Past that it stops short. Out of combat moving is free. |
+| `attack` | Propose an attack by an NPC on a character: weapon (name from `get_npc`, or `Punch`/`Kick`), cost, boosts, called shot, moving, range and fire mode for ranged weapons. With a map up, a target the NPC doesn't see, out of melee reach, out of range or without line of sight is refused before the GM sees it. |
 | `defend` | Propose an NPC's defense against an attack: `Passive` (free), `Dodge`, `Parry` (melee only, needs a melee weapon in hand) or `ShieldBlock` (needs a shield); cost, boosts, cover, prone/crouching/moving against ranged attacks. Leave the defense out and the NPC's stance picks it. |
 | `use_skill` | Propose a skill check (a skill from `get_npc`) or an attribute check (`STR`, `DEX`, `END`, `INT`, `ITT`, `WIL`, `PHY`, `SOC`) against a TV (8 = standard): sneaking, climbing, noticing, persuading. An action; the roll comes back in `Check` and is logged. |
 | `treat` | Propose medical treatment by an NPC with its medical skill (First-Aid, Nursing, Doctor...): on itself (the default), or on another character at the table (`targetId`). An action, vs TV 8; the SV gives the healing. A success starts the NPC's treatment concentration, and the patient is healed when it completes. Treatment takes many rounds (First aid 10, a doctor 40): it's mostly for after a fight. |
@@ -84,9 +86,14 @@ they can't edit a proposal, only approve or reject it.
 These are defaults; the GM's word (in their instructions to you, or a rejected proposal) wins.
 
 - **Play each NPC as the character it is.** Its disposition (`Hostile`, `Neutral`, …), description,
-  wounds and gear say how it behaves. There are no tools for moving, fleeing or talking yet: an
-  NPC that shouldn't fight on (badly wounded, outmatched, not hostile) simply doesn't attack, and
-  defends passively or not at all.
+  wounds and gear say how it behaves. With a battle map up an NPC can `move` (close in, fall back,
+  flee); there are no tools for talking yet: an NPC that shouldn't fight on (badly wounded,
+  outmatched, not hostile) doesn't attack, moves away, and defends passively or not at all.
+- **Look before you act on a map.** `get_surroundings` first: an NPC knows only what it sees and
+  what it last saw. A target behind a wall or round a corner can't be attacked; `move` toward it
+  (or toward where it was last seen) first. Moving and attacking in one round is fine: 4 m of
+  positioning is free, a sprint is an action of its own (−1 AS on the attack that follows), and a
+  ranged attack after moving counts as moving (−2 AV).
 - **Mind the pools.** AP pays for actions and defenses for the whole round, and FAT damage hurts.
   Don't spend an NPC's last AP buying back time if it then can't defend.
 - **Target what the NPC can see and reach.** Use `observe_character` for the gear and wounds
@@ -122,6 +129,14 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
 attack({ "npcId": 12, "targetId": 7, "weapon": "Arming sword" })
 attack({ "npcId": 13, "targetId": 7, "weapon": "Short bow", "range": "Short" })
 wait_for_npc_turn({ "cursor": "<from the last result>" })
+```
+
+**On the battle map: look, close in, strike** (propose the attack once the move is done)
+```json
+get_surroundings({ "npcId": 12 })
+move({ "npcId": 12, "toward": 7 })
+attack({ "npcId": 12, "targetId": 7, "weapon": "Arming sword" })
+move({ "npcId": 13, "x": 14.5, "y": 3.5, "sprint": "none" })
 ```
 
 **A player attacks an NPC**

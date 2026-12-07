@@ -92,6 +92,8 @@ public static class ServiceCollectionExtensions
         // ...and what the party sees on a scene (vision, fog, exploration; cached per scene in memory)
         services.AddSingleton<Map.SceneVisionCache>();
         services.AddScoped<Map.SceneVisibility>();
+        // ...and what an NPC agent's NPC sees and the way it would move (stage 10)
+        services.AddScoped<Map.NpcMapQueries>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

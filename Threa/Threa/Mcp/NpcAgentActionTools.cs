@@ -2,6 +2,7 @@ using System.ComponentModel;
 using GameMechanics;
 using GameMechanics.Agents;
 using GameMechanics.Combat;
+using GameMechanics.Map;
 using GameMechanics.Messaging;
 using GameMechanics.Time;
 using ModelContextProtocol;
@@ -37,6 +38,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Unequip = "unequip";
     public const string ToggleEffect = "toggle_effect";
     public const string UseItem = "use_item";
+    public const string Move = "move";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -50,7 +52,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Proposes an attack by one of your NPCs on a character at the table." + WaitsForGm +
                  " Once approved, the NPC pays (1 AP + 1 FAT, or 2 AP, plus boosts), the target defends, and the result " +
                  "comes back (hit or miss, SV, damage). Cancelling before it resolves calls the attack off and refunds it. " +
-                 "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon.")]
+                 "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon. " +
+                 "With a battle map up, the map decides first (get_surroundings shows it): an NPC can't attack a target it " +
+                 "doesn't see, nor one with no line of sight, beyond the weapon's Extreme range, or out of melee reach " +
+                 "(the call fails with the reason before the GM sees it; only the GM can allow those, from the GM table); " +
+                 "the range and the moving flag are filled in from the map.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
@@ -452,6 +458,78 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 _ => throw new McpException("action must be \"held\" or \"extra\".")
             };
             return actions.BuyForwardAsync(tableId, npcId, kind, ParseCost(payWith), cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = "get_surroundings", Title = "Get an NPC's surroundings on the battle map",
+        ReadOnly = true, Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("What one of your NPCs sees on the table's battle map, from its own eyes (walls, closed doors and darkness " +
+                 "hide things): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
+                 "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
+                 "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down); LastSeen: where it " +
+                 "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
+                 "Doors it sees (Open, Closed, Locked); its own position, the map's size in squares and meters per square; in " +
+                 "combat its Movement this round (moved, limit, left, the next sprint and whether it can take it). Without a " +
+                 "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
+                 "what the NPC remembers seeing.")]
+    public async Task<NpcSurroundings> GetSurroundingsAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId)
+    {
+        try
+        {
+            return await actions.GetSurroundingsAsync(TableIdOf(request), npcId);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+
+    [McpServerTool(Name = Move, Title = "Move on the battle map", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs moves on the battle map: to a point (x and y in squares, as get_surroundings " +
+                 "gives positions) or toward a character (toward: its id). Toward a character it sees, it stops within melee " +
+                 "reach, on a free square it sees the target from; toward one it has lost sight of, it goes to where it last saw " +
+                 "it; a character it hasn't seen can't be moved toward. The server finds the way: a straight line, else round " +
+                 "walls and closed doors (it never opens doors: a closed door in the way refuses the move). In combat the move " +
+                 "is metered as a player's: 4 m of free positioning a round; when the move needs more, a sprint action " +
+                 "(1 AP + 1 FAT, or 2 AP: up to 9 m this round) is part of the proposal, paid when it's made, unless the NPC " +
+                 "can't pay or you say sprint \"none\"; \"fullround\" also allows a full-round sprint (25 m, no other action this " +
+                 "round). Past what it may move, it stops short (the summary says so). Out of combat moves are free." + WaitsForGm +
+                 " Once approved the way is planned again with fresh state (never with more of a sprint than approved).")]
+    public async Task<AgentActionResult> MoveAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Move toward this character (its id): into melee reach if the NPC sees it, else to where it last saw it.")] int? toward = null,
+        [Description("Or move to this point: x in squares (with y).")] double? x = null,
+        [Description("Or move to this point: y in squares (with x).")] double? y = null,
+        [Description("Optional: at most this many meters.")] double? distance = null,
+        [Description("Optional sprint when the move needs one, in combat: \"sprint\" (the default: a sprint action), \"none\" " +
+                     "(stop where the round's movement ends) or \"fullround\" (a full-round sprint when a sprint action won't do).")]
+        string? sprint = null,
+        [Description(PayWithDescription + " For a sprint; default: AP+FAT when the NPC has the FAT, else 2AP.")] string? payWith = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            if (toward != null && (x != null || y != null))
+                throw new McpException("Give either toward or x and y, not both.");
+            if (toward == null && (x == null || y == null))
+                throw new McpException("Say where to: toward (a character id) or x and y (squares).");
+            if (x is { } px && !double.IsFinite(px) || y is { } py && !double.IsFinite(py) || distance is { } d && !double.IsFinite(d))
+                throw new McpException("x, y and distance must be numbers.");
+            var policy = sprint?.Trim().ToLowerInvariant() switch
+            {
+                null or "" or "sprint" or "auto" => NpcSprintPolicy.Sprint,
+                "none" or "no" => NpcSprintPolicy.None,
+                "fullround" or "full-round" or "full round" => NpcSprintPolicy.FullRound,
+                _ => throw new McpException("sprint must be \"sprint\", \"none\" or \"fullround\".")
+            };
+            var move = new NpcMoveRequest { ToX = x, ToY = y, TowardCharacterId = toward, MaxMeters = distance, Sprint = policy };
+            return actions.MoveAsync(tableId, npcId, move, string.IsNullOrWhiteSpace(payWith) ? null : ParseCost(payWith),
+                cancellationToken);
         });
     }
 
