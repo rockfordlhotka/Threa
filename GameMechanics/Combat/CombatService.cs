@@ -664,8 +664,7 @@ public class CombatService
     /// first, <see cref="ActionCost.DefaultType"/>), or what a sprint does.
     /// </summary>
     public static string SprintTitle(CharacterEdit character) =>
-        SprintRefusal(character, SprintKind.Sprint,
-            ActionCost.For(ActionCost.DefaultType(character.ActionPoints.Available, character.Fatigue.Value))) is { } refusal
+        SprintRefusalAtDefaultCost(character) is { } refusal
             ? refusal
             : $"Sprint: up to {Sprinting.SprintMeters} m as an action, or {Sprinting.FullRoundMeters} m taking the whole round";
 
