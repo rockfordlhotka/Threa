@@ -27,7 +27,14 @@ public enum MapUpdateKind
     WallsChanged,
 
     /// <summary>The scene's vision mode or what characters have explored changed (the GM's switch, fog brush or reset): viewers fetch their view again.</summary>
-    VisionChanged
+    VisionChanged,
+
+    /// <summary>The scene's regions or triggers changed (stage 9): the GM's views fetch them again (players aren't sent regions).</summary>
+    RegionsChanged,
+
+    /// <summary>A trigger's message (stage 9), <see cref="MapUpdateMessage.Text"/>: to the whole table, or with
+    /// <see cref="MapUpdateMessage.TokenId"/> to that token's player (and the GM).</summary>
+    TriggerMessage
 }
 
 /// <summary>
@@ -57,6 +64,9 @@ public sealed class MapUpdateMessage
 
     /// <summary>The pinging player's id (0 for an agent), so each player's pings get their own color.</summary>
     public int ByPlayerId { get; init; }
+
+    /// <summary>A trigger's message (<see cref="MapUpdateKind.TriggerMessage"/>).</summary>
+    public string? Text { get; init; }
 
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
 }

@@ -363,6 +363,33 @@ public class MapAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task Move_RoundAWallIntoAStopRegion_TriggerFires_StopsAtTheEdgeOnTheSecondLeg()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [Wall(3, 0, 3, 4)], (w.Goblin, 1.5, 1.5));
+        // A trap round the corner, on the way's second leg
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Pit trap", Shape = MapRegionShape.Rectangle,
+            Points = [new() { X = 4, Y = 0 }, new() { X = 7, Y = 3 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, StopToken = true }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+
+        StringAssert.Contains(summary, "around walls");
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, RegionMessages.Stopped);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        var stored = await SceneDal.GetSceneAsync(sceneId);
+        Assert.IsFalse(RegionTriggers.Inside(stored.Document, stored.Document.Regions[0], token.X, token.Y), "stopped at the edge");
+        Assert.IsTrue(token.X > 3, "past the wall, on the second leg");
+        StringAssert.Contains(Services!.GetRequiredService<TriggerPromptQueue>().GetPending(w.TableId).Single().Summary, "stopped at the edge");
+    }
+
+    [TestMethod]
     public async Task Move_OutOfAClosedRoom_ThroughALockedDoor_Refused()
     {
         var w = await SetupAsync();

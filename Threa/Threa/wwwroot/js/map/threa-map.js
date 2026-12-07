@@ -8,10 +8,15 @@
 // ordinary doors for a player). A click on a door calls DoorClicked; with editWalls on, the
 // 'wall-draw' tool collects a line (WallsDrawn, once it ends) and 'wall-select' picks a wall
 // (WallClicked).
+// Regions (stage 9): setRegions draws the GM's regions (players are never sent any); with
+// setRegionOptions({ editRegions }) the 'region-draw' tool draws one (RegionDrawn) and
+// 'region-select' picks one (RegionClicked).
 // Vision (stage 5): setVision draws the viewer's fog of war over the map (black where never
 // explored, dimmed where explored, clear where a character of theirs sees now; the GM's as a tint),
 // last-seen markers as ghosts, and the lights as glows. With editFog on, the 'fog-brush' tool paints
 // a stroke that goes to .NET once, when the press ends (FogBrushed).
+// Effects (stage 11): playEffect draws a named, transient animation (shot, impact, explosion...)
+// the server sent this viewer; nothing persists after it ends.
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -242,6 +247,7 @@ class ThreaMap {
             this.sceneKey = key;
             this.clearRuler();
             this.cancelWall();
+            this.cancelRegion();
             this.fit();
         }
     }
@@ -334,6 +340,7 @@ class ThreaMap {
         this.tool = tool;
         if (tool !== 'ruler') this.clearRuler();
         if (tool !== 'wall-draw') this.cancelWall();
+        if (tool !== 'region-draw') this.cancelRegion();
         if (tool !== 'fog-brush') this.clearBrush();
         this.updateCursor();
     }
@@ -532,11 +539,15 @@ class ThreaMap {
             return;
         }
         const fromX = view.position.x, fromY = view.position.y;
+        // A glide still going (to where an older update put it) stops: this one is where it is now
+        if (token.slide) {
+            this.app.ticker.remove(token.slide);
+            token.slide = null;
+        }
         if (Math.abs(fromX - px) < 0.5 && Math.abs(fromY - py) < 0.5) {
             view.position.set(px, py);
             return;
         }
-        if (token.slide) this.app.ticker.remove(token.slide);
         const start = performance.now();
         const duration = 180;
         token.slide = () => {
@@ -581,7 +592,7 @@ class ThreaMap {
     updateCursor() {
         if (!this.app) return;
         this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' || this.tool === 'template'
-            || this.tool === 'fog-brush' ? 'crosshair' : 'default';
+            || this.tool === 'region-draw' || this.tool === 'fog-brush' ? 'crosshair' : 'default';
         for (const token of this.tokens.values())
             token.view.cursor = token.data.canMove && this.allowDrag && this.tool === 'select' ? 'grab' : this.app.canvas.style.cursor;
     }
@@ -645,6 +656,8 @@ class ThreaMap {
             this.drawRuler();
             return;
         }
+        // Regions (stage 9): the GM's region tools
+        if (this.regionPointerDown(at, e, global)) return;
         if (this.editWalls && this.tool === 'wall-draw') {
             this.addWallPoint(at, e.shiftKey);
             return;
@@ -703,6 +716,7 @@ class ThreaMap {
             this.drawing.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
             this.drawDraft();
         }
+        if (this.regionPointerMove(e)) return;
         const g = this.gesture;
         if (!g) return;
         const global = { x: e.global.x, y: e.global.y };
@@ -733,6 +747,10 @@ class ThreaMap {
         const clickedToken = !onDoorLine && press && press.token && press.token.data && !press.token.view.destroyed ? press.token : null;
         if (clickedToken)
             this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
+        if (this.gesture && this.gesture.kind === 'region') {
+            this.regionPointerUp();
+            return;
+        }
         if (this.gesture && this.gesture.kind === 'brush') {
             this.gesture = null;
             const flat = [];
@@ -892,6 +910,7 @@ class ThreaMap {
         if (this.destroyed) return;
         const target = e.target;
         if (target && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(target.tagName))) return;
+        if (this.regionKeyDown(e)) return;
         if (!this.drawing) return;
         if (e.key === 'Escape' || e.key === 'Enter') {
             e.preventDefault();
@@ -1137,6 +1156,466 @@ class ThreaMap {
         // For tests and the page: where the template is, in squares
         if (this.host) this.host.dataset.template = `${spec.kind} ${from.x.toFixed(2)},${from.y.toFixed(2)}`;
     }
+
+    // ----- Regions (stage 9) -----
+    // The GM's regions (players are never sent any): drawn under the tokens, filled faintly, red when
+    // a trigger is armed, brown for difficult terrain. With editRegions on, the 'region-draw' tool
+    // draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
+    // out the radius) or a polygon (click its corners: a click on the first or last point, Enter or
+    // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
+    // radius) in squares; 'region-select' picks the smallest region under a click (RegionClicked).
+
+    /** The regions to draw: [{ id, name, shape, points: [{x, y}], radius, terrain, armed }] (squares). */
+    setRegions(regions) {
+        if (this.destroyed || !this.app) return;
+        this.regions = (regions || []).map(r => ({ ...r, points: (r.points || []).map(p => ({ x: p.x, y: p.y })) }));
+        if (this.selectedRegionId && !this.regions.some(r => r.id === this.selectedRegionId)) this.selectedRegionId = null;
+        this.drawRegions();
+    }
+
+    /** { editRegions, shape: 'Rectangle'|'Circle'|'Polygon' }: the GM's region tools. */
+    setRegionOptions(options) {
+        if (!options) return;
+        if ('editRegions' in options) this.editRegions = !!options.editRegions;
+        if ('shape' in options && options.shape !== this.regionShape) {
+            this.regionShape = options.shape;
+            this.cancelRegion();
+        }
+        if (!this.editRegions) this.cancelRegion();
+    }
+
+    /** Highlights a region (null for none). */
+    selectRegion(id) {
+        this.selectedRegionId = id || null;
+        this.drawRegions();
+    }
+
+    /** Ends the polygon being drawn: three corners or more go to .NET (RegionDrawn), fewer are dropped. */
+    finishRegion() {
+        const draft = this.regionDraft;
+        this.regionDraft = null;
+        this.drawRegionDraft();
+        if (!draft || draft.shape !== 'Polygon' || draft.points.length < 3) return;
+        const flat = [];
+        for (const p of draft.points) flat.push(p.x, p.y);
+        this.dotnet?.invokeMethodAsync('RegionDrawn', 'Polygon', flat, 0).catch(() => { });
+    }
+
+    /** Drops the region being drawn. */
+    cancelRegion() {
+        if (!this.regionDraft && !(this.gesture && this.gesture.kind === 'region')) return;
+        this.regionDraft = null;
+        if (this.gesture && this.gesture.kind === 'region') this.gesture = null;
+        this.drawRegionDraft();
+    }
+
+    /** The regions shown (for browser tests). */
+    shownRegions() {
+        return (this.regions || []).map(r => ({ ...r }));
+    }
+
+    /** Where a region's middle is on the canvas, in CSS pixels (for browser tests); null if not shown. */
+    screenPointOfRegion(id) {
+        const r = (this.regions || []).find(x => x.id === id);
+        if (!r || !this.world) return null;
+        const m = this.regionMiddle(r);
+        const p = this.world.toGlobal({ x: m.x * BASE, y: m.y * BASE });
+        return { x: p.x, y: p.y };
+    }
+
+    ensureRegionLayer() {
+        if (this.regionLayer) return this.regionLayer;
+        // Under the tokens, over the walls
+        this.regionLayer = new Container();
+        this.regionShapes = new Container();
+        this.regionDraftLayer = new Container();
+        this.regionLayer.addChild(this.regionShapes, this.regionDraftLayer);
+        this.world.addChildAt(this.regionLayer, this.world.getChildIndex(this.layers.tokens));
+        return this.regionLayer;
+    }
+
+    regionMiddle(r) {
+        const p = r.points || [];
+        if (p.length === 0) return { x: 0, y: 0 };
+        if (r.shape === 'Circle' || p.length === 1) return { x: p[0].x, y: p[0].y };
+        if (r.shape === 'Rectangle') return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+        let x = 0, y = 0;
+        for (const q of p) { x += q.x; y += q.y; }
+        return { x: x / p.length, y: y / p.length };
+    }
+
+    regionArea(r) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') return Math.PI * (r.radius || 0) * (r.radius || 0);
+        if (r.shape === 'Rectangle' && p.length >= 2) return Math.abs((p[1].x - p[0].x) * (p[1].y - p[0].y));
+        let sum = 0;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) sum += (p[j].x + p[i].x) * (p[j].y - p[i].y);
+        return Math.abs(sum / 2);
+    }
+
+    regionContains(r, at) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') return p.length > 0 && Math.hypot(at.x - p[0].x, at.y - p[0].y) <= (r.radius || 0);
+        if (r.shape === 'Rectangle') {
+            if (p.length < 2) return false;
+            return at.x >= Math.min(p[0].x, p[1].x) && at.x <= Math.max(p[0].x, p[1].x)
+                && at.y >= Math.min(p[0].y, p[1].y) && at.y <= Math.max(p[0].y, p[1].y);
+        }
+        let inside = false;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+            if ((p[i].y > at.y) !== (p[j].y > at.y) && at.x < (p[j].x - p[i].x) * (at.y - p[i].y) / (p[j].y - p[i].y) + p[i].x)
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    regionAt(at) {
+        let best = null;
+        for (const r of this.regions || []) {
+            if (!this.regionContains(r, at)) continue;
+            if (!best || this.regionArea(r) < this.regionArea(best)) best = r;
+        }
+        return best;
+    }
+
+    tracePath(g, r) {
+        const p = r.points || [];
+        if (r.shape === 'Circle') {
+            if (p.length > 0) g.circle(p[0].x * BASE, p[0].y * BASE, (r.radius || 0) * BASE);
+        } else if (r.shape === 'Rectangle') {
+            if (p.length >= 2) g.rect(Math.min(p[0].x, p[1].x) * BASE, Math.min(p[0].y, p[1].y) * BASE,
+                Math.abs(p[1].x - p[0].x) * BASE, Math.abs(p[1].y - p[0].y) * BASE);
+        } else if (p.length >= 3) {
+            g.poly(p.flatMap(q => [q.x * BASE, q.y * BASE]));
+        }
+    }
+
+    drawRegions() {
+        if (!this.world) return;
+        const layer = this.ensureRegionLayer();
+        this.regionShapes.removeChildren().forEach(c => c.destroy());
+        if (!this.scene) return;
+        for (const r of this.regions || []) {
+            const color = r.armed > 0 ? 0xe53935 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            const selected = r.id === this.selectedRegionId;
+            const g = new Graphics();
+            this.tracePath(g, r);
+            g.fill({ color, alpha: selected ? 0.28 : 0.14 });
+            this.tracePath(g, r);
+            g.stroke({ width: (selected ? 0.08 : 0.04) * BASE, color: selected ? WALL_COLORS.selected : color, alpha: 0.9 });
+            const label = new Text({
+                text: r.name || '',
+                style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xffffff, stroke: { color: 0x000000, width: 3 } }
+            });
+            label.anchor.set(0.5);
+            const m = this.regionMiddle(r);
+            label.position.set(m.x * BASE, m.y * BASE);
+            this.regionShapes.addChild(g, label);
+        }
+        layer.visible = true;
+    }
+
+    // The region being drawn: a rectangle or circle being dragged, or a polygon's corners so far
+    drawRegionDraft() {
+        if (!this.world) return;
+        this.ensureRegionLayer();
+        this.regionDraftLayer.removeChildren().forEach(c => c.destroy());
+        if (!this.scene) return;
+        const s = 1 / this.world.scale.x;
+        const g = new Graphics();
+        const color = WALL_COLORS.draft;
+        const gesture = this.gesture && this.gesture.kind === 'region' ? this.gesture : null;
+        if (gesture && gesture.shape === 'Rectangle') {
+            const a = gesture.from, b = gesture.to;
+            g.rect(Math.min(a.x, b.x) * BASE, Math.min(a.y, b.y) * BASE, Math.abs(b.x - a.x) * BASE, Math.abs(b.y - a.y) * BASE)
+                .fill({ color, alpha: 0.15 }).stroke({ width: 3 * s, color });
+        } else if (gesture && gesture.shape === 'Circle') {
+            const r = Math.hypot(gesture.to.x - gesture.from.x, gesture.to.y - gesture.from.y);
+            g.circle(gesture.from.x * BASE, gesture.from.y * BASE, r * BASE).fill({ color, alpha: 0.15 }).stroke({ width: 3 * s, color });
+            g.circle(gesture.from.x * BASE, gesture.from.y * BASE, 4 * s).fill({ color });
+        } else if (this.regionDraft && this.regionDraft.points.length > 0) {
+            const pts = this.regionDraft.points;
+            g.moveTo(pts[0].x * BASE, pts[0].y * BASE);
+            for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x * BASE, pts[i].y * BASE);
+            const cursor = this.regionDraft.cursor;
+            if (cursor) g.lineTo(cursor.x * BASE, cursor.y * BASE);
+            g.stroke({ width: 3 * s, color, alpha: 0.9 });
+            for (const p of pts) g.circle(p.x * BASE, p.y * BASE, 4 * s).fill({ color });
+        }
+        this.regionDraftLayer.addChild(g);
+    }
+
+    // A press with a region tool: true when it was the region tool's
+    regionPointerDown(at, e, global) {
+        if (!this.editRegions || !this.tool || !this.tool.startsWith('region-')) return false;
+        if (this.tool === 'region-select') {
+            const region = this.regionAt(at);
+            this.selectRegion(region ? region.id : null);
+            this.dotnet?.invokeMethodAsync('RegionClicked', region ? region.id : null).catch(() => { });
+            if (!region) this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
+            return true;
+        }
+        if (this.tool !== 'region-draw') return false;
+        const p = this.snapPoint(at, e.shiftKey);
+        const shape = this.regionShape || 'Rectangle';
+        if (shape === 'Polygon') {
+            if (!this.regionDraft) this.regionDraft = { shape: 'Polygon', points: [], cursor: p };
+            const points = this.regionDraft.points;
+            const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+            if (points.length > 0 && same(points[points.length - 1], p)) {
+                // The last corner again (a double click) ends a polygon that has an area; before
+                // that it's just a repeated click
+                if (points.length >= 3) this.finishRegion();
+                return true;
+            }
+            if (points.length > 2 && same(points[0], p)) {
+                this.finishRegion();
+                return true;
+            }
+            points.push(p);
+            this.regionDraft.cursor = p;
+            this.drawRegionDraft();
+            return true;
+        }
+        this.gesture = { kind: 'region', shape, from: p, to: p };
+        this.drawRegionDraft();
+        return true;
+    }
+
+    // Moving with a region tool: true when a rectangle or circle is being dragged
+    regionPointerMove(e) {
+        if (this.regionDraft && !this.gesture) {
+            this.regionDraft.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
+            this.drawRegionDraft();
+            return false;
+        }
+        if (!this.gesture || this.gesture.kind !== 'region') return false;
+        const at = this.toSquares({ x: e.global.x, y: e.global.y });
+        // A circle's radius follows the pointer; snapping makes it whole squares' worth of corners
+        this.gesture.to = this.gesture.shape === 'Circle' && !(this.snap !== !!e.shiftKey) ? at : this.snapPoint(at, e.shiftKey);
+        this.drawRegionDraft();
+        return true;
+    }
+
+    regionPointerUp() {
+        const g = this.gesture;
+        this.gesture = null;
+        this.drawRegionDraft();
+        if (!g) return;
+        if (g.shape === 'Rectangle') {
+            if (Math.abs(g.to.x - g.from.x) < 0.01 || Math.abs(g.to.y - g.from.y) < 0.01) return;
+            this.dotnet?.invokeMethodAsync('RegionDrawn', 'Rectangle', [g.from.x, g.from.y, g.to.x, g.to.y], 0).catch(() => { });
+        } else if (g.shape === 'Circle') {
+            const r = Math.round(Math.hypot(g.to.x - g.from.x, g.to.y - g.from.y) * 1000) / 1000;
+            if (r < 0.05) return;
+            this.dotnet?.invokeMethodAsync('RegionDrawn', 'Circle', [g.from.x, g.from.y], r).catch(() => { });
+        }
+    }
+
+    // Enter, Esc and Backspace while a polygon is drawn: true when it was the polygon's
+    regionKeyDown(e) {
+        if (!this.regionDraft) return false;
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            this.finishRegion();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.cancelRegion();
+        } else if (e.key === 'Backspace') {
+            e.preventDefault();
+            this.regionDraft.points.pop();
+            if (this.regionDraft.points.length === 0) this.regionDraft = null;
+            this.drawRegionDraft();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // ----- Effects (stage 11) -----
+    // Named, transient animations the server sends (MapEffectMessage, already filtered for this
+    // viewer): drawn with Graphics on a layer over the tokens, each for its duration, then gone.
+    // EFFECTS below is the set; a name it doesn't have gets a plain marker.
+
+    /**
+     * Plays an effect: { effect, from?: {x, y}, to?: {x, y} (squares), radius? (meters), color? ('#rrggbb') }.
+     * A hit's impact waits for a shot still flying to the same point. With reduced motion, a brief
+     * static marker instead.
+     */
+    playEffect(spec) {
+        if (this.destroyed || !this.app || !this.scene || !spec) return;
+        const name = String(spec.effect || '');
+        // Own names only ('constructor' and the like aren't effects)
+        const def = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : EFFECTS.generic;
+        const from = spec.from ? { x: spec.from.x * BASE, y: spec.from.y * BASE } : null;
+        const to = spec.to ? { x: spec.to.x * BASE, y: spec.to.y * BASE } : null;
+        const at = to || from;
+        if (!at) return;
+        const mps = this.scene.metersPerSquare > 0 ? this.scene.metersPerSquare : 1.5;
+        const fx = {
+            name, def, from, to, at,
+            radius: spec.radius > 0 ? spec.radius / mps * BASE : null,
+            color: parseColor(spec.color, def.color),
+            seed: Array.from({ length: 24 }, () => Math.random())
+        };
+        const layer = this.ensureEffectsLayer();
+        const g = new Graphics();
+        g.threaEffect = name;
+        layer.addChild(g);
+        this.effectLog = [...(this.effectLog || []).slice(-19), name];
+        if (this.host) this.host.dataset.lastEffect = name;
+
+        const reduced = reducedMotion();
+        if (reduced) {
+            // A brief static marker where it happens (a shot: a line to the target)
+            g.threaReduced = true;
+            if (def.travels && from && to) {
+                // A shot or beam: a still line to the target
+                const s = 1 / this.world.scale.x;
+                g.moveTo(from.x, from.y).lineTo(to.x, to.y).stroke({ width: Math.max(3 * s, BASE * 0.05), color: fx.color, alpha: 0.85 })
+                    .circle(to.x, to.y, Math.max(4 * s, BASE * 0.08)).fill({ color: fx.color });
+            } else {
+                this.drawEffectFrame(g, fx, def.still ?? 0.5);
+            }
+            setTimeout(() => { if (!g.destroyed) g.destroy(); }, Math.max(900, def.ms));
+            return;
+        }
+        // An impact on a point a shot is still flying to starts when it arrives
+        const now = performance.now();
+        let delay = 0;
+        if (!def.travels && to) {
+            for (const f of this.inFlight || [])
+                if (f.end > now && Math.abs(f.x - to.x) < 1 && Math.abs(f.y - to.y) < 1) delay = Math.max(delay, f.end - now);
+        }
+        if (def.travels && to) {
+            this.inFlight = (this.inFlight || []).filter(f => f.end > now);
+            this.inFlight.push({ x: to.x, y: to.y, end: now + def.ms });
+        }
+        const start = now + delay;
+        g.visible = delay <= 0;
+        const tick = () => {
+            if (g.destroyed || this.destroyed) {
+                this.app?.ticker?.remove(tick);
+                return;
+            }
+            const elapsed = performance.now() - start;
+            if (elapsed < 0) return;
+            if (elapsed >= def.ms) {
+                this.app.ticker.remove(tick);
+                g.destroy();
+                return;
+            }
+            g.visible = true;
+            this.drawEffectFrame(g, fx, elapsed / def.ms);
+        };
+        this.app.ticker.add(tick);
+    }
+
+    /** The effects on the map now (for browser tests): { name, reduced, visible } (an impact waiting for its shot isn't visible yet). */
+    shownEffects() {
+        if (!this.effectsLayer) return [];
+        return this.effectsLayer.children.map(c => ({ name: c.threaEffect, reduced: !!c.threaReduced, visible: c.visible }));
+    }
+
+    // The effects go over the tokens, templates and ruler, under the pings, for everyone; a fogged
+    // player's are masked to what they see now (maskEffects)
+    ensureEffectsLayer() {
+        if (!this.effectsRoot) {
+            this.effectsRoot = new Container();
+            this.effectsLayer = new Container();
+            this.effectsRoot.addChild(this.effectsLayer);
+        }
+        const pings = this.world.getChildIndex(this.layers.pings);
+        if (this.effectsRoot.parent !== this.world || this.world.getChildIndex(this.effectsRoot) !== pings - 1) {
+            // Not placed yet, or a layer made since (a template's) went in above it
+            if (this.effectsRoot.parent) this.effectsRoot.parent.removeChild(this.effectsRoot);
+            this.world.addChildAt(this.effectsRoot, this.world.getChildIndex(this.layers.pings));
+        }
+        this.maskEffects();
+        return this.effectsLayer;
+    }
+
+    // A fogged player sees an effect only where they see the map now: the effects are masked with
+    // the fog's "seen now" area (each eye's sight polygon, where it is lit or within its darkness
+    // radius, as drawFog clears it), so nothing draws over the fog while effects stay above the
+    // tokens. The GM's tint and views without fog aren't masked. Made again when the fog changes
+    maskEffects() {
+        const fog = this.vision && this.vision.fog;
+        const want = fog && !fog.tint && this.scene ? fog : null;
+        if (this.effectsMaskOf === want && (want === null || this.effectsMask)) return;
+        if (this.effectsMask) {
+            this.effectsLayer.mask = null;
+            this.effectsMask.destroy({ texture: true, textureSource: true });
+            this.effectsMask = null;
+        }
+        this.effectsMaskOf = want;
+        if (!want) return;
+
+        const w = Math.max(1, this.scene.widthSquares), h = Math.max(1, this.scene.heightSquares);
+        const pps = Math.max(4, Math.min(32, Math.floor(4096 / Math.max(w, h))));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(w * pps);
+        canvas.height = Math.ceil(h * pps);
+        const ctx = canvas.getContext('2d');
+        // The lit cells in sight now, scaled up as the fog draws them
+        let lit = null;
+        if (!want.allLit && want.litNow) {
+            const cells = document.createElement('canvas');
+            cells.width = Math.max(1, want.columns);
+            cells.height = Math.max(1, want.rows);
+            const cctx = cells.getContext('2d');
+            const image = cctx.createImageData(cells.width, cells.height);
+            const bits = atob(want.litNow);
+            for (let i = 0; i < want.columns * want.rows; i++)
+                if ((bits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) image.data[i * 4 + 3] = 255;
+            cctx.putImageData(image, 0, 0);
+            lit = cells;
+        }
+        ctx.fillStyle = '#ffffff';
+        for (const eye of want.eyes || []) {
+            ctx.save();
+            ctx.beginPath();
+            const flat = eye.polygon || [];
+            for (let i = 0; i + 1 < flat.length; i += 2) {
+                if (i === 0) ctx.moveTo(flat[i] * pps, flat[i + 1] * pps);
+                else ctx.lineTo(flat[i] * pps, flat[i + 1] * pps);
+            }
+            ctx.closePath();
+            ctx.clip();
+            if (want.allLit) {
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else {
+                if (lit) {
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.drawImage(lit, 0, 0, want.columns * want.cellSize * pps, want.rows * want.cellSize * pps);
+                }
+                ctx.beginPath();
+                ctx.arc(eye.x * pps, eye.y * pps, eye.darkRadius * pps, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+        const mask = new Sprite(Texture.from(canvas));
+        mask.width = w * BASE;
+        mask.height = h * BASE;
+        this.effectsRoot.addChildAt(mask, 0);
+        this.effectsLayer.mask = mask;
+        this.effectsMask = mask;
+    }
+
+    /** Whether the effects are masked to what the viewer sees now (for browser tests). */
+    effectsMasked() {
+        return !!(this.effectsLayer && this.effectsLayer.mask);
+    }
+
+    // One frame of an effect at t (0 to 1 through its duration)
+    drawEffectFrame(g, fx, t) {
+        g.clear();
+        const s = 1 / this.world.scale.x; // one screen pixel
+        const draw = fx.def.draw || EFFECTS.generic.draw;
+        draw(g, fx, Math.min(1, Math.max(0, t)), s);
+    }
+
     // ----- Vision (stage 5) -----
 
     /** The viewer's fog, last-seen markers and light glows: { fog, lights } (null: none, all clear). */
@@ -1415,3 +1894,154 @@ class ThreaMap {
         if (this.layers) this.layers.brush.removeChildren().forEach(c => c.destroy());
     }
 }
+
+/** '#rgb' / '#rrggbb' to a number; the fallback for anything else. */
+function parseColor(text, fallback) {
+    if (typeof text !== 'string') return fallback;
+    let hex = text.trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(hex)) hex = hex.split('').map(c => c + c).join('');
+    return /^[0-9a-f]{6}$/i.test(hex) ? parseInt(hex, 16) : fallback;
+}
+
+const ease = t => 1 - (1 - t) * (1 - t);
+
+/** A burst of sparks around (x, y) out to r, fading with t. */
+function sparks(g, fx, x, y, r, t, s, count) {
+    for (let i = 0; i < count; i++) {
+        const a = fx.seed[i % fx.seed.length] * Math.PI * 2 + i;
+        const reach = r * (0.5 + 0.5 * fx.seed[(i + 7) % fx.seed.length]) * ease(t);
+        const tail = reach * 0.6;
+        g.moveTo(x + Math.cos(a) * tail, y + Math.sin(a) * tail).lineTo(x + Math.cos(a) * reach, y + Math.sin(a) * reach);
+    }
+    g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 1 - t, cap: 'round' });
+}
+
+// The effects: duration (ms), default color, whether it travels to its end (an impact there
+// waits for it), how far through a reduced-motion marker is drawn (still), and a frame
+const EFFECTS = {
+    shot: {
+        ms: 380, color: 0xffd54f, travels: true,
+        draw(g, fx, t, s) {
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
+            const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+            const length = Math.hypot(dx, dy) || 1;
+            const head = Math.min(1, t * 1.15);
+            const tail = Math.max(0, head - Math.min(1, BASE * 1.2 / length));
+            const hx = fx.from.x + dx * head, hy = fx.from.y + dy * head;
+            // A faint line the whole way, and the bright tracer on it
+            g.moveTo(fx.from.x, fx.from.y).lineTo(fx.to.x, fx.to.y)
+                .stroke({ width: Math.max(1 * s, BASE * 0.02), color: fx.color, alpha: 0.25 * (1 - t) });
+            g.moveTo(fx.from.x + dx * tail, fx.from.y + dy * tail).lineTo(hx, hy)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(hx, hy, Math.max(3 * s, BASE * 0.07)).fill({ color: 0xffffff, alpha: 0.9 });
+            // The muzzle flash at the start
+            if (t < 0.3) EFFECTS['muzzle-flash'].draw(g, fx, t / 0.3, s);
+        }
+    },
+    beam: {
+        ms: 650, color: 0xff1744, travels: true,
+        draw(g, fx, t, s) {
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
+            const grow = Math.min(1, t * 4);
+            const x = fx.from.x + (fx.to.x - fx.from.x) * grow, y = fx.from.y + (fx.to.y - fx.from.y) * grow;
+            const alpha = t < 0.7 ? 1 : (1 - t) / 0.3;
+            const pulse = 1 + 0.25 * Math.sin(t * 40);
+            g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
+                .stroke({ width: Math.max(8 * s, BASE * 0.2) * pulse, color: fx.color, alpha: 0.35 * alpha, cap: 'round' });
+            g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: 0xffffff, alpha: 0.9 * alpha, cap: 'round' });
+        }
+    },
+    'muzzle-flash': {
+        ms: 200, color: 0xfff59d, still: 0.2,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const toward = fx.to && fx.from ? Math.atan2(fx.to.y - fx.from.y, fx.to.x - fx.from.x) : -Math.PI / 2;
+            const r = BASE * 0.45 * (1 - t * 0.5);
+            const points = [];
+            for (let i = 0; i < 10; i++) {
+                const a = toward + (i / 10) * Math.PI * 2;
+                const facing = Math.max(0, Math.cos(a - toward));
+                const len = (i % 2 === 0 ? r * (0.5 + facing) : r * 0.25);
+                points.push(p.x + Math.cos(a) * len, p.y + Math.sin(a) * len);
+            }
+            g.poly(points).fill({ color: fx.color, alpha: 0.9 * (1 - t) });
+            g.circle(p.x, p.y, r * 0.25).fill({ color: 0xffffff, alpha: 1 - t });
+        }
+    },
+    impact: {
+        ms: 700, color: 0xffab40, still: 0.35,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            const r = BASE * 0.55;
+            g.circle(p.x, p.y, r * (0.2 + 0.8 * ease(t))).fill({ color: fx.color, alpha: 0.45 * (1 - t) })
+                .stroke({ width: Math.max(2 * s, BASE * 0.05), color: 0xffffff, alpha: 0.8 * (1 - t) });
+            sparks(g, fx, p.x, p.y, r * 1.2, t, s, 10);
+        }
+    },
+    miss: {
+        ms: 700, color: 0xb0bec5, still: 0.4,
+        draw(g, fx, t, s) {
+            // Beside the target, past it on the shot's line
+            const p = fx.at;
+            let ox = 0.45, oy = -0.45;
+            if (fx.from && fx.to) {
+                const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y, l = Math.hypot(dx, dy) || 1;
+                ox = (dx / l) * 0.6 - (dy / l) * 0.35;
+                oy = (dy / l) * 0.6 + (dx / l) * 0.35;
+            }
+            const x = p.x + ox * BASE, y = p.y + oy * BASE;
+            for (let i = 0; i < 3; i++) {
+                const a = fx.seed[i] * Math.PI * 2;
+                g.circle(x + Math.cos(a) * BASE * 0.12 * ease(t), y + Math.sin(a) * BASE * 0.12 * ease(t) - BASE * 0.2 * t,
+                    BASE * (0.1 + 0.15 * ease(t))).fill({ color: fx.color, alpha: 0.6 * (1 - t) });
+            }
+            g.circle(x, y, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 1 - t });
+        }
+    },
+    explosion: {
+        ms: 1100, color: 0xff6d00, still: 0.45,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            const R = fx.radius || BASE;
+            const grow = ease(Math.min(1, t * 1.6));
+            // The flash fills the area, then fades; the ring runs out to the edge
+            g.circle(p.x, p.y, R * grow).fill({ color: fx.color, alpha: 0.4 * (1 - t) });
+            g.circle(p.x, p.y, R * grow * 0.55).fill({ color: 0xffeb3b, alpha: 0.5 * Math.max(0, 1 - t * 1.8) });
+            g.circle(p.x, p.y, R * grow).stroke({ width: Math.max(3 * s, R * 0.06), color: 0xffffff, alpha: 0.8 * (1 - t) });
+            sparks(g, fx, p.x, p.y, R * 1.05, t, s, 24);
+        }
+    },
+    heal: {
+        ms: 1300, color: 0x69f0ae, still: 0.3,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const r = BASE * 0.6;
+            const alpha = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
+            g.circle(p.x, p.y, r).fill({ color: fx.color, alpha: 0.25 * alpha })
+                .stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 0.8 * alpha });
+            // Little crosses rising from the token
+            for (let i = 0; i < 6; i++) {
+                const phase = (t * 1.4 + fx.seed[i]) % 1;
+                const x = p.x + (fx.seed[i + 6] - 0.5) * r * 1.4;
+                const y = p.y + r * 0.4 - phase * BASE * 1.1;
+                const k = BASE * 0.08;
+                g.moveTo(x - k, y).lineTo(x + k, y).moveTo(x, y - k).lineTo(x, y + k);
+            }
+            g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: 0xffffff, alpha: alpha, cap: 'round' });
+        }
+    },
+    generic: {
+        ms: 1200, color: 0xffffff, still: 0.5,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            for (let i = 0; i < 2; i++) {
+                const phase = (t * 1.5 + i / 2) % 1;
+                g.circle(p.x, p.y, BASE * (0.2 + phase * 0.6)).stroke({ width: Math.max(3 * s, BASE * 0.05), color: fx.color, alpha: 1 - phase });
+            }
+            g.circle(p.x, p.y, Math.max(4 * s, BASE * 0.06)).fill({ color: fx.color });
+        }
+    }
+};

@@ -1,4 +1,4 @@
-@* A library map's walls and doors on the canvas (design/BATTLE_MAP.md "Built (stage 4b)"), for its
+@* A library map's walls and doors (and, stage 9, regions: LibraryMapCanvas.Regions.cs) on the canvas (design/BATTLE_MAP.md "Built (stage 4b)"), for its
    setup page: the stored map (LibraryMapView) drawn by the canvas module, with the GM's wall tools.
    Every change is a MapWallEditor command on the stored map; scenes already made from it keep
    their own walls. *@
@@ -22,7 +22,7 @@
             @foreach (var (tool, icon, label) in Tools)
             {
                 <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
-                        title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(Disabled && tool.StartsWith("wall"))" data-testid="map-tool-@tool">
+                        title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(Disabled && IsEditTool(tool))" data-testid="map-tool-@tool">
                     <i class="bi @icon"></i> @label
                 </button>
             }
@@ -32,13 +32,13 @@
         </button>
         @if (view != null)
         {
-            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors</span>
+            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors, @regions.Count region@(regions.Count == 1 ? "" : "s")</span>
         }
     </div>
 
     @if (Disabled)
     {
-        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls.</div>
+        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls and regions.</div>
     }
     @if (error != null)
     {
@@ -52,6 +52,14 @@
     {
         <WallEditorPanel Tool="@activeTool" @bind-DrawKind="drawKind" Snap="snap" SnapChanged="SetSnapAsync" OnFinish="FinishWallAsync"
                          Selected="selectedWall" OnApply="ApplyAsync" OnDelete="DeleteAsync" OnClose="CloseWallAsync" Busy="busy" />
+    }
+
+    @if (!Disabled && activeTool is "region-draw" or "region-select")
+    {
+        <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
+                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="MapDoors" Selected="selectedRegion"
+                           OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync"
+                           OnClose="CloseRegionAsync" Busy="busy" />
     }
 
     <div @ref="host" class="threa-map-host" style="height: @Height;" data-testid="map-canvas-host"></div>
@@ -81,6 +89,8 @@
         ("select", "bi-arrows-move", "Pan"),
         ("wall-draw", "bi-pencil", "Draw walls"),
         ("wall-select", "bi-bounding-box", "Edit walls"),
+        ("region-draw", "bi-bounding-box-circles", "Draw regions"),
+        ("region-select", "bi-pentagon", "Regions"),
         ("ruler", "bi-rulers", "Ruler")
     ];
 
@@ -122,7 +132,7 @@
             wasDisabled = Disabled;
             if (Disabled)
             {
-                if (activeTool.StartsWith("wall"))
+                if (IsEditTool(activeTool))
                 {
                     toolBeforeDisabled = activeTool;
                     switchedByDisable = true;
@@ -187,6 +197,7 @@
             Logger.LogWarning(ex, "Loading map {MapId} for its wall editor failed", MapId);
             error = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
         }
+        await LoadRegionsAsync();
         if (selectedWall != null)
         {
             selectedWall = view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id)?.ToSettings();
@@ -218,6 +229,7 @@
             await map.InvokeVoidAsync("setEditOptions", new { editWalls = true, snap });
             await map.InvokeVoidAsync("setWalls", (object)MapWallScript.ForCanvas(view.Walls));
             await map.InvokeVoidAsync("selectWall", (object?)selectedWall?.Id.ToString());
+            await PushRegionsAsync();
         }
         catch (JSDisconnectedException)
         {
@@ -319,6 +331,8 @@
         activeTool = tool;
         if (tool != "wall-select")
             await CloseWallAsync();
+        if (!tool.StartsWith("region"))
+            await CloseRegionAsync();
         if (map != null)
             await map.InvokeVoidAsync("setTool", tool);
     }
