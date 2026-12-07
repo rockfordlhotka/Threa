@@ -132,7 +132,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
   `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), and the read tools `get_proposals`, `get_ammo` and `get_inventory`. Results are `AgentActionResult`:
+  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), `move` (stage 6), and the read tools `get_proposals`, `get_ammo`, `get_inventory` and `get_surroundings` (stage 6). Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -254,3 +254,21 @@ like a character"):
 - The guide for the NPC agent (a dedicated agent built on the RockBot framework) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
   wait, decide and propose, wait again) with what to do for each need, and defaults for playing
   the NPCs. The server's `initialize` instructions are its short version.
+
+### 6. The battle map (done)
+
+With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an NPC sees for itself:
+
+- **`get_surroundings`** (read only): what one NPC sees from its own token (walls, closed doors and
+  darkness hide things): each token with distance, range value, bearing, cover, melee reach, moving
+  and down; where it last saw tokens it lost sight of (never where they are now); the doors it sees;
+  its position and, in combat, its movement left this round and the next sprint. `OnMap` false without
+  a map or a token for the NPC: play as before.
+- **`move`** (a proposal of kind `Move`): `toward` a character (into melee reach if the NPC sees it, else
+  to where it last saw it) or to `x`,`y` in squares, at most `distance` m. The server finds the way round
+  walls (never through closed doors), and in combat meters it as a player's move: past 4 m a sprint
+  action is part of the proposal (`sprint`: `"sprint"` by default, `"none"`, or `"fullround"`), paid by
+  the NPC when the move is made; past what it may move it stops short. On approval it is planned again
+  and made through `TokenMover` as the agent (checked and metered, not the GM's free move).
+- **`attack`** refuses a target the NPC doesn't see, before the GM sees anything, as it refuses no line
+  of sight, out of range and out of reach (stage 7).

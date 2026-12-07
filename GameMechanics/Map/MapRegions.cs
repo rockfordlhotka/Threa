@@ -240,6 +240,9 @@ public sealed record RegionTriggerHit(MapRegionDto Region, MapRegionTriggerDto T
 public sealed record RegionMovePlan(IReadOnlyList<RegionTriggerHit> Hits, (double X, double Y)? StopAt)
 {
     public static RegionMovePlan None { get; } = new([], null);
+
+    /// <summary>When a stop trigger ends the move: the path walked, its points up to <see cref="StopAt"/> (squares).</summary>
+    public IReadOnlyList<(double X, double Y)>? Walked { get; init; }
 }
 
 /// <summary>
@@ -329,13 +332,22 @@ public static class RegionTriggers
     /// trigger ends it <see cref="StopStandoffMeters"/> short of the edge (never behind where it
     /// started), and nothing further along fires.
     /// </summary>
-    public static RegionMovePlan PlanMove(MapDocumentDto doc, SceneTokenDto token, double fromX, double fromY, double toX, double toY, bool stops)
+    public static RegionMovePlan PlanMove(MapDocumentDto doc, SceneTokenDto token, double fromX, double fromY, double toX, double toY, bool stops) =>
+        PlanMove(doc, token, [(fromX, fromY), (toX, toY)], stops);
+
+    /// <summary>
+    /// <see cref="PlanMove(MapDocumentDto, SceneTokenDto, double, double, double, double, bool)"/> along a
+    /// path of several legs (squares, from where the token stands; stage 10, an NPC agent's move round
+    /// walls): a stop ends it <see cref="StopStandoffMeters"/> short of the edge along the path, and
+    /// <see cref="RegionMovePlan.Walked"/> is the part walked.
+    /// </summary>
+    public static RegionMovePlan PlanMove(MapDocumentDto doc, SceneTokenDto token, IReadOnlyList<(double X, double Y)> path, bool stops)
     {
-        if (token.Kind != SceneTokenKind.Character || doc.Regions.Count == 0)
+        if (token.Kind != SceneTokenKind.Character || doc.Regions.Count == 0 || path.Count < 2)
             return RegionMovePlan.None;
         var hits = new List<RegionTriggerHit>();
         double? stopMeters = null;
-        foreach (var crossing in Crossings(doc, [(fromX, fromY), (toX, toY)]))
+        foreach (var crossing in Crossings(doc, path))
         {
             if (stopMeters is { } stop && crossing.Meters > stop + MapGeometry.Epsilon)
                 break;
@@ -351,10 +363,25 @@ public static class RegionTriggers
         }
         if (stopMeters is not { } meters)
             return new RegionMovePlan(hits, null);
+        // Walk the path to the stop (never behind where it started)
         var mps = MapWallMapping.MetersPerSquare(doc);
-        var total = Math.Sqrt((toX - fromX) * (toX - fromX) + (toY - fromY) * (toY - fromY)) * mps;
-        var fraction = total < MapGeometry.Epsilon ? 0 : Math.Max(0, meters - StopStandoffMeters) / total;
-        return new RegionMovePlan(hits, (fromX + (toX - fromX) * fraction, fromY + (toY - fromY) * fraction));
+        var left = Math.Max(0, meters - StopStandoffMeters);
+        var walked = new List<(double X, double Y)> { path[0] };
+        for (var i = 1; i < path.Count; i++)
+        {
+            var (ax, ay) = path[i - 1];
+            var (bx, by) = path[i];
+            var length = Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) * mps;
+            if (length >= left - MapGeometry.Epsilon)
+            {
+                var fraction = length < MapGeometry.Epsilon ? 0 : left / length;
+                walked.Add((ax + (bx - ax) * fraction, ay + (by - ay) * fraction));
+                break;
+            }
+            walked.Add(path[i]);
+            left -= length;
+        }
+        return new RegionMovePlan(hits, walked[^1]) { Walked = walked };
     }
 
     /// <summary>The triggers that fire for tokens inside regions when a round ends, each token once per trigger.</summary>

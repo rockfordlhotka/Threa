@@ -150,7 +150,8 @@ public static class AccessChecks
     /// <summary>
     /// Whether the caller may move token <paramref name="tokenId"/> at table <paramref name="tableId"/>:
     /// the table's game master or an administrator (any of its tokens), or the player whose
-    /// character it stands for (<see cref="IsOwnToken"/>), when it's on one of that table's scenes.
+    /// character it stands for (<see cref="IsOwnToken"/>), or the table's NPC agent for an NPC's token
+    /// (stage 10), when it's on one of that table's scenes.
     /// A token that doesn't exist (any more) is the table members' to be told so.
     /// </summary>
     public static async Task<bool> CanMoveTokenAsync(ApplicationContext applicationContext, Guid tableId, Guid tokenId)
@@ -160,7 +161,10 @@ public static class AccessChecks
         var token = await Dal<ISceneDal>(applicationContext).GetTokenAsync(tokenId);
         if (token == null)
             return await IsTableMemberAsync(applicationContext, tableId);
-        if (!IsOwnToken(applicationContext.User, token))
+        // Stage 10: the table's NPC agent moves its NPCs (a GM-approved move, checked and metered as a player's)
+        var agentsNpc = ThreaPrincipal.AgentTableId(applicationContext.User) == tableId
+            && token.Kind == Threa.Dal.Dto.SceneTokenKind.Character && token.Character is { IsNpc: true };
+        if (!agentsNpc && !IsOwnToken(applicationContext.User, token))
             return false;
         try
         {

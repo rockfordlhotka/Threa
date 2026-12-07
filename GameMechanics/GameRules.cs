@@ -12,6 +12,9 @@ public static class GameRules
     /// <summary>A minute: 60 seconds (20 rounds).</summary>
     public const int SecondsPerMinute = 60;
 
+    /// <summary>An hour: 3600 seconds.</summary>
+    public const int SecondsPerHour = 60 * SecondsPerMinute;
+
     /// <summary>A turn is 10 minutes.</summary>
     public const int SecondsPerTurn = 600;
 

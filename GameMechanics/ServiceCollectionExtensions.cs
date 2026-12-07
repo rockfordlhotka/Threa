@@ -92,6 +92,8 @@ public static class ServiceCollectionExtensions
         // ...and what the party sees on a scene (vision, fog, exploration; cached per scene in memory)
         services.AddSingleton<Map.SceneVisionCache>();
         services.AddScoped<Map.SceneVisibility>();
+        // ...and what an NPC agent's NPC sees and the way it would move (stage 10)
+        services.AddScoped<Map.NpcMapQueries>();
         // ...and region triggers: firing them (moves, round ends), and the GM's prompts waiting per table
         services.AddScoped<Map.SceneTriggers>();
         services.AddSingleton<Map.TriggerPromptQueue>();

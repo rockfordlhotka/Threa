@@ -62,6 +62,9 @@ public class FogEditor : CommandBase<FogEditor>
     /// <summary>The most points a stroke may have.</summary>
     public const int MaxStrokePoints = 2000;
 
+    /// <summary>The refusal for an NPC: what an NPC has seen is its own (design/BATTLE_MAP.md "Built (stage 10)").</summary>
+    public const string NpcsNotBrushed = "The fog brush is for the players' characters: an NPC sees for itself.";
+
     [ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
     {
@@ -76,7 +79,7 @@ public class FogEditor : CommandBase<FogEditor>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, FogEditKind kind, double[] points, double radius,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] ISceneExplorationDal explorationDal,
-        [Inject] SceneVisibility visibility, [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject] SceneVisibility visibility, [Inject] ICharacterDal characterDal, [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         if (!Enum.IsDefined(kind))
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -91,18 +94,19 @@ public class FogEditor : CommandBase<FogEditor>
         var stroke = new List<MapPoint>();
         for (var i = 0; points != null && i + 1 < points.Length; i += 2)
             stroke.Add(new MapPoint(points[i], points[i + 1]));
-        return RunAsync(tableId, characterId, kind, stroke, radius, tableDal, sceneDal, explorationDal, visibility, updates);
+        return RunAsync(tableId, characterId, kind, stroke, radius, tableDal, sceneDal, explorationDal, visibility, characterDal, updates);
     }
 
     /// <summary>Forgets what character <paramref name="characterId"/> (or <see cref="Party"/>) has seen of the active scene.</summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] ISceneExplorationDal explorationDal,
-        [Inject] SceneVisibility visibility, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
-        RunAsync(tableId, characterId, FogEditKind.Reset, [], 0, tableDal, sceneDal, explorationDal, visibility, updates);
+        [Inject] SceneVisibility visibility, [Inject] ICharacterDal characterDal, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
+        RunAsync(tableId, characterId, FogEditKind.Reset, [], 0, tableDal, sceneDal, explorationDal, visibility, characterDal, updates);
 
     private static async Task RunAsync(Guid tableId, int characterId, FogEditKind kind, IReadOnlyList<MapPoint> stroke, double radius,
-        ITableDal tableDal, ISceneDal sceneDal, ISceneExplorationDal explorationDal, SceneVisibility visibility, IMapUpdateService? updates)
+        ITableDal tableDal, ISceneDal sceneDal, ISceneExplorationDal explorationDal, SceneVisibility visibility, ICharacterDal characterDal,
+        IMapUpdateService? updates)
     {
         var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
         var tokens = await sceneDal.GetTokensAsync(scene.Id);
@@ -114,7 +118,12 @@ public class FogEditor : CommandBase<FogEditor>
             who = party;
         else if (party.Contains(characterId)
             || (await tableDal.GetTableCharactersAsync(tableId)).Any(tc => tc.CharacterId == characterId))
+        {
+            // The brush is the players' fog; an NPC's sight is its agent's (stage 10), never brushed
+            if (!party.Contains(characterId) && (await characterDal.GetCharacterAsync(characterId)).IsNpc)
+                throw new InvalidOperationException(NpcsNotBrushed);
             who = [characterId];
+        }
         else
             throw new InvalidOperationException(GamePlay.GmCharacterChange.NotAtTable);
         await visibility.EditAsync(scene, who, kind, stroke, radius);

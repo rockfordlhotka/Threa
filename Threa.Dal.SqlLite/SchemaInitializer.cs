@@ -32,6 +32,7 @@ internal static class SchemaInitializer
         new(10, "Battle maps: scenes at tables, their tokens, and which maps and scenes use each image", CreateSceneTables),
         new(11, "Battle maps: the sprint a token's character took this round, and difficult terrain crossed", AddTokenRoundSprint),
         new(12, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
+        new(13, "Battle maps: what NPCs have seen of a scene, kept apart from the party's", AddNpcExploration),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -418,6 +419,19 @@ internal static class SchemaInitializer
             CREATE INDEX IF NOT EXISTS IX_SceneExploration_CharacterId ON SceneExploration(CharacterId);");
         if (!ColumnExists(connection, transaction, "Scenes", "VisionMode"))
             Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisionMode INTEGER NOT NULL DEFAULT 0");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 10)": NPC agents' NPCs see too, and what they have seen is
+    // recorded per NPC like a player character's, flagged so the party's views never use it
+    private static void AddNpcExploration(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneExploration", "IsNpc"))
+            Execute(connection, transaction, "ALTER TABLE SceneExploration ADD COLUMN IsNpc INTEGER NOT NULL DEFAULT 0");
+        // Rows stage 5 made for NPCs (the GM's fog brush on an NPC) are NPC rows: a row's IsNpc never
+        // changes once written, so they would feed the party's Shared vision for good
+        Execute(connection, transaction, @"
+            UPDATE SceneExploration SET IsNpc = 1
+            WHERE IsNpc = 0 AND CharacterId IN (SELECT Id FROM Characters WHERE json_extract(Json, '$.IsNpc') = 1)");
     }
 
     // design/BATTLE_MAP.md "Built (stage 8)": the sprint a token's character took this round
