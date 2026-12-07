@@ -95,6 +95,7 @@ public class TableTimeService
     private readonly Combat.TargetedExchange _exchanges;
     private readonly Threa.Dal.ISceneDal _sceneDal;
     private readonly IMapUpdateService? _mapUpdates;
+    private readonly Map.SceneTriggers? _sceneTriggers;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -105,8 +106,10 @@ public class TableTimeService
         RoundPhaseTracker roundPhases,
         Combat.TargetedExchange exchanges,
         Threa.Dal.ISceneDal sceneDal,
-        IMapUpdateService? mapUpdates = null)
+        IMapUpdateService? mapUpdates = null,
+        Map.SceneTriggers? sceneTriggers = null)
     {
+        _sceneTriggers = sceneTriggers;
         _exchanges = exchanges;
         _sceneDal = sceneDal;
         _mapUpdates = mapUpdates;
@@ -241,6 +244,9 @@ public class TableTimeService
 
         var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
         log.AddRange(LogErrors(tableId, advancement, source));
+        // Tokens that ended the round in a region (stage 9): after the characters' round processing,
+        // so an effect a trigger puts on starts at the table's time, not a round ahead of it
+        await FireRoundEndTriggersAsync(tableId);
 
         await EnsureConnectedAsync();
 
@@ -439,6 +445,17 @@ public class TableTimeService
         }
     }
 
+    /// <summary>
+    /// The round ended with tokens inside regions: their "ends the round inside" triggers fire on the
+    /// active scene (design/BATTLE_MAP.md "Built (stage 9)"), once per advance however many rounds it
+    /// is. Never fails the advance: <see cref="Map.SceneTriggers.FireRoundEndAsync"/> logs a failure
+    /// and tells the GM (a notice on the map panel), never the table's log.
+    /// </summary>
+    private async Task FireRoundEndTriggersAsync(Guid tableId)
+    {
+        if (_sceneTriggers != null)
+            await _sceneTriggers.FireRoundEndAsync(tableId);
+    }
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)
     {
         await EnsureConnectedAsync();

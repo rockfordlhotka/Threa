@@ -2,7 +2,8 @@
    at the table (or an earlier scene, or none), place the party or a character, remove tokens,
    lock token movement; the map itself is MapView (with its wall and door tools, EditWalls). Every
    change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenLockSetter, SceneDeleter,
-   SceneWallEditor, DoorSetter); the map views follow the updates. *@
+   SceneWallEditor, DoorSetter, SceneRegionEditor, TriggerFirer; map triggers waiting for the GM are
+   TriggerPromptsPanel's, answered with TriggerResolver); the map views follow the updates. *@
 
 @using GameMechanics.Map
 @using Microsoft.Extensions.Logging
@@ -35,6 +36,9 @@
             <i class="bi bi-box-arrow-up-right"></i> Open in a window
         </a>
     </div>
+
+    @* Map triggers waiting for the GM (stage 9): shown even when the map is collapsed *@
+    <TriggerPromptsPanel TableId="TableId" />
 
     @* Hidden, not removed, when collapsed: the map view (and its canvas) stays subscribed, so the
        header's scene name stays current *@
@@ -135,7 +139,7 @@
                 }
             }
 
-            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" />
+            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" EditRegions="true" />
 
             @if (scenes.Count > 0)
             {

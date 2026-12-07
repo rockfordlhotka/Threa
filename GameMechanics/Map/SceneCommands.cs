@@ -101,7 +101,8 @@ public class SceneActivator : CommandBase<SceneActivator>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, SceneActivation activation, int id,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates,
+        [Inject(AllowNull = true)] TriggerPromptQueue? prompts)
     {
         // A map must be one the GM may manage (their own; an administrator any)
         if (activation == SceneActivation.FromMap && !await AccessChecks.CanManageMapAsync(applicationContext, id))
@@ -147,6 +148,8 @@ public class SceneActivator : CommandBase<SceneActivator>
             Kind = SceneId == null ? MapUpdateKind.SceneDeactivated : MapUpdateKind.SceneActivated,
             SceneId = SceneId
         });
+        // Trigger prompts for a map that is no longer up are old news (stage 9)
+        prompts?.KeepOnlyScene(tableId, SceneId);
     }
 }
 
@@ -166,8 +169,10 @@ public class SceneDeleter : CommandBase<SceneDeleter>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, int sceneId,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache)
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache,
+        [Inject(AllowNull = true)] TriggerPromptQueue? prompts)
     {
+        prompts?.ClearScene(tableId, sceneId);
         var wasActive = await unitOfWork.RunAsync(async () =>
         {
             try
@@ -344,6 +349,9 @@ public class TokenRemover : CommandBase<TokenRemover>
 /// <see cref="SceneTokenDto.MovedThisRound"/>, and a move that would take the round past what it
 /// allows (<see cref="MapMovement.Check"/>) isn't made (<see cref="Refusal"/>, with the sprint that
 /// would allow it in <see cref="SprintOffer"/>); leaving an opponent's reach is logged for the GM.
+/// Regions (stage 9): the move fires the enter and leave triggers along its path
+/// (<see cref="RegionTriggers.PlanMove"/>; <see cref="SceneTriggers"/> asks the GM or does them), and a
+/// player's move stops at a stop trigger's edge before it is metered.
 /// </summary>
 [Serializable]
 public class TokenMover : CommandBase<TokenMover>
@@ -450,9 +458,10 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
+        [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, x, y, null, ActionCostType.OneAPOneFat,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
 
     /// <summary>
     /// A player's move in combat that takes the round past what it allows, with the sprint
@@ -467,23 +476,32 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
+        [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, x, y, sprint, costType,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
 
     private async Task MoveAsync(Guid tableId, Guid tokenId, double x, double y, SprintKind? sprint, ActionCostType costType,
         ITableDal tableDal, ISceneDal sceneDal, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
         IDataPortal<CharacterEdit> characterPortal, CombatService combat,
-        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger)
+        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger,
+        SceneTriggers? triggers)
     {
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
         // For the activity log, after the unit of work: the sprint taken, reaches left
         var log = new List<(string Text, string Source)>();
         int? sprinted = null;
+        // Region triggers the move fired (stage 9), dispatched once it is saved
+        var fired = RegionMovePlan.None;
+        MapDocumentDto? firedIn = null;
+        var spent = false;
         var sceneId = await unitOfWork.RunAsync(async () =>
         {
             log.Clear();
             sprinted = null;
+            fired = RegionMovePlan.None;
+            firedIn = null;
+            spent = false;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
             SceneDto scene;
@@ -511,6 +529,15 @@ public class TokenMover : CommandBase<TokenMover>
                 var move = MapMoves.Check(scene.Document, [(token.X, token.Y), (cx, cy)]);
                 (cx, cy) = SceneCommand.Clamp(scene, move.X, move.Y);
                 BlockedReason = move.Reason ?? string.Empty;
+            }
+            // Regions (stage 9): the triggers the path fires; a stop trigger ends a player's move
+            // at the region's edge, before it is metered (the GM's moves go where they are dropped)
+            var plan = triggers == null ? RegionMovePlan.None
+                : RegionTriggers.PlanMove(scene.Document, token, token.X, token.Y, cx, cy, stops: !isGm);
+            if (plan.StopAt is { } stopAt)
+            {
+                (cx, cy) = SceneCommand.Clamp(scene, stopAt.X, stopAt.Y);
+                BlockedReason = RegionMessages.Stopped;
             }
 
             // In combat (stage 8): a player's move is metered against the round's allowance; the
@@ -585,6 +612,17 @@ public class TokenMover : CommandBase<TokenMover>
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
             X = cx;
             Y = cy;
+            // Once-only triggers are spent with the move, in its unit of work
+            if (plan.Hits.Count > 0)
+            {
+                if (RegionTriggers.MarkFired(plan.Hits))
+                {
+                    await sceneDal.SaveSceneDocumentAsync(scene);
+                    spent = true;
+                }
+                fired = plan;
+                firedIn = scene.Document;
+            }
             return (int?)scene.Id;
         });
         // The move is saved: from here on nothing may fail the command
@@ -601,6 +639,23 @@ public class TokenMover : CommandBase<TokenMover>
         if (activityLog != null)
             foreach (var (text, source) in log)
                 activityLog.Publish(tableId, text, source, ActivityCategory.Combat);
+        // A once-only trigger spent: the GM's region editor shows it
+        if (spent && sceneId is { } spentIn)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = spentIn });
+        // The GM is asked about the triggers the move fired, or automatic ones are done (failures only log)
+        if (sceneId is { } firedScene && triggers != null && firedIn != null && fired.Hits.Count > 0)
+        {
+            var stopped = fired.StopAt == null ? null
+                : fired.Hits.Where(h => h.Trigger.StopToken).Select(h => h.Trigger.Id).ToHashSet();
+            try
+            {
+                await triggers.DispatchAsync(tableId, firedScene, firedIn, fired.Hits, stopped);
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "Dispatching the map triggers of a move at table {TableId} failed", tableId);
+            }
+        }
         // The sprint changed the stored character: the pages showing it reload (a failure only
         // logs; the Play page that sprinted reloads through its owner anyway)
         if (sprinted is { } sprinter && publisher != null)

@@ -240,6 +240,22 @@ public class EffectSetter : CommandBase<EffectSetter>
         SetAsync(tableId, characterId, effectId, effectType, name, description, behaviorState, durationSeconds,
             changeDuration, changeNextEffect: true, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
 
+    /// <summary>
+    /// Puts a new effect made from <paramref name="template"/> (its type, name, description, state,
+    /// duration and next effect) on character <paramref name="characterId"/> at the table: what the
+    /// GM's effect form does with a template. For a battle map trigger the GM set up
+    /// (design/BATTLE_MAP.md "Built (stage 9)", <c>SceneTriggers</c>): the trigger's prompt is the GM's
+    /// to apply, an automatic trigger the GM made automatic, so the caller has checked who may.
+    /// </summary>
+    internal static Task ApplyTemplateAsync(Guid tableId, int characterId, EffectTemplateDto template,
+        IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
+        ITableDal tableDal, IUnitOfWork unitOfWork) =>
+        SetAsync(tableId, characterId, null, template.EffectType, template.Name, template.Description,
+            // The template's state as stored (as EffectTemplate.ToNextEffect takes it)
+            template.StateJson ?? new Effects.EffectState().Serialize(),
+            EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue), changeDuration: true,
+            changeNextEffect: true, NextEffect.ToJson(template.NextEffect), characterPortal, effectPortal, tableDal, unitOfWork);
+
     private static Task SetAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
         string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         bool changeNextEffect, string? nextEffectJson,
