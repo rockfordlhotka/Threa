@@ -284,12 +284,9 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
 - **Decided (Rocky 2026-12-06): round up.** A distance past a range value's meters is the next
   range value (17 m is past a bow's Short Range of 4 = 16 m). `Movement.MetersToRange` rounds
   down today; weapon range gets its own conversion, and COMBAT_SYSTEM.md says so.
-- **Open: the range scale itself.** COMBAT_SYSTEM.md and MOVEMENT.md say Distance = Range²
-  (1 m, 4 m, 9 m, 16 m ...; a pistol's Short Range is 4 = 16 m). Rocky described it on 2026-12-06
-  as exponential: Range 0 is touch (swords, spears), Range 1 is 16 m, 2 is 32 m, 3 is 64 m. Those
-  are different scales, and weapon Short Range values and the movement ranges depend on which
-  holds. The map works in meters and converts in one function, so it waits on this without
-  changing shape; the rules documents need to be settled first.
+- **The scale is the documents'** (Rocky 2026-12-06): Distance = Range², as COMBAT_SYSTEM.md and
+  MOVEMENT.md have it (1 m, 4 m, 9 m, 16 m ...; a pistol's Short Range is 4 = 16 m). So the range
+  value of a distance is √meters rounded up.
 - **Decided (Rocky 2026-12-06): refuse, with a GM override.** No line of sight, out of reach and
   beyond Extreme are **refusals** for players and agents, with a GM "allow anyway" on the GM table
   (the map can be wrong or behind the fiction). Range category and cover are **filled in** and
