@@ -72,6 +72,10 @@
     [Parameter]
     public EventCallback OnChanged { get; set; }
 
+    /// <summary>A wall command started (true) or finished (false): the page holds its other settings meanwhile.</summary>
+    [Parameter]
+    public EventCallback<bool> OnBusyChanged { get; set; }
+
     private static readonly (string Tool, string Icon, string Label)[] Tools =
     [
         ("select", "bi-arrows-move", "Pan"),
@@ -94,6 +98,7 @@
     private MapDoorState selectedStartState;
     // The tool to go back to when the wall tools come back on
     private string toolBeforeDisabled = "wall-draw";
+    private bool switchedByDisable;
     private bool busy;
     private bool disposed;
     private bool wasDisabled;
@@ -110,18 +115,25 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        // Leaving the wall tools when the page has unsaved changes
+        // Leaving the wall tools while the page has unsaved changes, and coming back to the one
+        // that was left (only if leaving them changed the tool)
         if (Disabled != wasDisabled)
         {
             wasDisabled = Disabled;
-            if (Disabled && map != null && activeTool.StartsWith("wall"))
+            if (Disabled)
             {
-                toolBeforeDisabled = activeTool;
-                await SetToolAsync("select");
+                if (activeTool.StartsWith("wall"))
+                {
+                    toolBeforeDisabled = activeTool;
+                    switchedByDisable = true;
+                    await SetToolAsync("select");
+                }
             }
-            else if (!Disabled && map != null && activeTool == "select")
+            else if (switchedByDisable)
             {
-                await SetToolAsync(toolBeforeDisabled);
+                switchedByDisable = false;
+                if (activeTool == "select")
+                    await SetToolAsync(toolBeforeDisabled);
             }
         }
     }
@@ -140,9 +152,7 @@
                 await DestroyMapAsync();
                 return;
             }
-            await map.InvokeVoidAsync("setTool", Disabled ? "select" : activeTool);
-            if (Disabled)
-                activeTool = "select";
+            await map.InvokeVoidAsync("setTool", activeTool);
             await PushAsync();
             StateHasChanged();
         }
@@ -249,33 +259,37 @@
     private Task ApplyAsync(MapWallDto settings)
     {
         var startedFrom = selectedStartState;
-        return RunAsync(() => editorPortal.ExecuteAsync(MapId, settings, startedFrom), "The wall wasn't changed");
+        return RunAsync(() => editorPortal.ExecuteAsync(MapId, MapWallSettings.From(settings, startedFrom)), "The wall wasn't changed");
     }
 
     private async Task DeleteAsync(Guid wallId)
     {
-        selectedWall = null;
-        await RunAsync(() => editorPortal.ExecuteAsync(MapId, wallId), "The wall wasn't deleted");
+        if (await RunAsync(() => editorPortal.ExecuteAsync(MapId, wallId), "The wall wasn't deleted"))
+            await CloseWallAsync();
     }
 
-    private async Task RunAsync(Func<Task> command, string failed)
+    private async Task<bool> RunAsync(Func<Task> command, string failed)
     {
         busy = true;
         error = null;
+        await OnBusyChanged.InvokeAsync(true);
         try
         {
             await command();
             await LoadAsync();
             await PushAsync();
             await OnChanged.InvokeAsync();
+            return true;
         }
         catch (Exception ex)
         {
             error = $"{failed}: {UserErrors.Describe(ex)}";
+            return false;
         }
         finally
         {
             busy = false;
+            await OnBusyChanged.InvokeAsync(false);
             StateHasChanged();
         }
     }

@@ -99,6 +99,16 @@ public static class MapWallChanges
     }
 
     /// <summary>
+    /// Reveals a secret door to the players: it becomes an ordinary door and keeps everything else
+    /// (Move, Sight, Light, one-way side, state). Anything that isn't a secret door is left as it is.
+    /// </summary>
+    public static void Reveal(MapWallDto wall)
+    {
+        if (wall.Door == MapDoorKind.Secret)
+            wall.Door = MapDoorKind.Door;
+    }
+
+    /// <summary>
     /// Adds a drawn line (<paramref name="points"/>: x0, y0, x1, y1, ... in squares) as walls of
     /// <paramref name="kind"/>, one per piece, on the document's Walls layer (made if it has none).
     /// Points are kept on the map; zero-length pieces are skipped. Not <see cref="MapWallDto.Imported"/>:
@@ -240,10 +250,10 @@ public class MapWallEditor : CommandBase<MapWallEditor>
     private Task ExecuteAsync(int mapId, double[] points, WallKind kind, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
         ChangeAsync(mapId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, mapDal, unitOfWork);
 
-    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>; the door state only if the editor changed it from <paramref name="stateEditStartedFrom"/>).</summary>
+    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>; the door state only if the editor changed it).</summary>
     [Execute]
-    private Task ExecuteAsync(int mapId, MapWallDto settings, MapDoorState stateEditStartedFrom, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
-        ChangeAsync(mapId, doc => { MapWallChanges.Update(doc, settings, stateEditStartedFrom); return 1; }, mapDal, unitOfWork);
+    private Task ExecuteAsync(int mapId, MapWallSettings settings, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
+        ChangeAsync(mapId, doc => { MapWallChanges.Update(doc, settings.ToWall(), settings.StateEditStartedFrom); return 1; }, mapDal, unitOfWork);
 
     /// <summary>Deletes a wall (one already gone does nothing).</summary>
     [Execute]
@@ -300,11 +310,11 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
         ChangeAsync(tableId, sceneId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, sceneDal, unitOfWork, updates);
 
-    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a secret door revealed, a door's state only if the editor changed it from <paramref name="stateEditStartedFrom"/>...</summary>
+    /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a secret door revealed, a door's state only if the editor changed it...</summary>
     [Execute]
-    private Task ExecuteAsync(Guid tableId, int sceneId, MapWallDto settings, MapDoorState stateEditStartedFrom,
+    private Task ExecuteAsync(Guid tableId, int sceneId, MapWallSettings settings,
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
-        ChangeAsync(tableId, sceneId, doc => { MapWallChanges.Update(doc, settings, stateEditStartedFrom); return 1; }, sceneDal, unitOfWork, updates);
+        ChangeAsync(tableId, sceneId, doc => { MapWallChanges.Update(doc, settings.ToWall(), settings.StateEditStartedFrom); return 1; }, sceneDal, unitOfWork, updates);
 
     /// <summary>Deletes a wall (one already gone does nothing).</summary>
     [Execute]

@@ -564,7 +564,7 @@ Blazor hears only finished gestures.
   `MapWallEditor`, the map's owner or an administrator), and the GM table's map panel on the active
   scene (`MapView` with `EditWalls`; `SceneWallEditor`, the table's GM). Each command reads, changes
   and saves the document in one unit of work with the version it read (`ISceneDal.SaveSceneDocumentAsync`
-  for a scene; the client sends a change, never a document). An edit of a wall's settings sends
+  for a scene; the client sends a change, never a document). An edit of a wall's settings (`MapWallSettings`) sends
   the door state it started from too, and changes the stored state only if the GM changed it, so
   an edit picked before a player opened the door doesn't shut it again. A scene's edits don't
   touch its library map, nor the map's its scenes. The setup
@@ -589,7 +589,8 @@ Blazor hears only finished gestures.
   (`ISceneDal.SetDoorStateAsync`, `json_set` on that wall's entry) without moving the scene's
   version, which is the editor's. A player's click on a door toggles it (not on the bare
   `/table/{id}/map` screen); the GM's opens a menu (only where the GM edits walls) (open, close, lock, and "Reveal to players" for
-  a secret door, which makes it an ordinary door: finding one is the GM's until there's a rule,
+  a secret door, which makes it an ordinary door and keeps its other settings and state,
+  `MapWallChanges.Reveal`: finding one is the GM's until there's a rule,
   Rules gap 6). Drawn: walls light grey, objects orange, windows cyan, doors a bar (open: the leaf
   swung on its first end), locked red with a dot, secret violet (the GM only).
 - Every change publishes `MapUpdateKind.WallsChanged`; each map view fetches its view again.

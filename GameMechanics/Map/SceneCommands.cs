@@ -363,16 +363,16 @@ public class TokenMover : CommandBase<TokenMover>
     public static readonly PropertyInfo<string?> BlockedReasonProperty = RegisterProperty<string?>(nameof(BlockedReason));
     /// <summary>
     /// Why a player's move stopped short of where it was dropped (<see cref="WallMessages.WallInTheWay"/>,
-    /// <see cref="WallMessages.DoorClosed"/>); null when it got there.
+    /// <see cref="WallMessages.DoorClosed"/>); empty when it got there (see <see cref="Blocked"/>).
     /// </summary>
     public string? BlockedReason
     {
-        get => ReadProperty(BlockedReasonProperty) is { Length: > 0 } reason ? reason : null;
+        get => ReadProperty(BlockedReasonProperty);
         private set => LoadProperty(BlockedReasonProperty, value);
     }
 
     /// <summary>Whether a wall or closed door stopped the move short.</summary>
-    public bool Blocked => BlockedReason != null;
+    public bool Blocked => !string.IsNullOrEmpty(BlockedReason);
 
     /// <summary>Moves token <paramref name="tokenId"/>'s middle to (<paramref name="x"/>, <paramref name="y"/>), in squares.</summary>
     [Execute]
@@ -408,7 +408,7 @@ public class TokenMover : CommandBase<TokenMover>
             {
                 var move = MapMoves.Check(scene.Document, [(token.X, token.Y), (cx, cy)]);
                 (cx, cy) = SceneCommand.Clamp(scene, move.X, move.Y);
-                BlockedReason = move.Reason;
+                BlockedReason = move.Reason ?? string.Empty;
             }
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
             X = cx;

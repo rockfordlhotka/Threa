@@ -395,6 +395,8 @@
                             await map.InvokeVoidAsync("ping", message.X, message.Y, message.By, message.ByPlayerId);
                         break;
                     default:
+                        // A stopped move is old news once the scene or its walls change
+                        notice = null;
                         await ReloadAsync();
                         break;
                 }
@@ -428,7 +430,7 @@
             var mover = await moverPortal.ExecuteAsync(TableId, id, x, y);
             // Everyone's view (this one too) moves it to where it ended up, from the update; a
             // player's move stopped by a wall or closed door says why
-            notice = mover.BlockedReason;
+            notice = mover.Blocked ? mover.BlockedReason : null;
             StateHasChanged();
         }
         catch (Exception ex)
@@ -498,8 +500,8 @@
     {
         doorMenu = null;
         var settings = door.ToSettings();
-        MapWallChanges.ApplyKind(settings, WallKind.Door);
-        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, settings, door.DoorState), "The door wasn't revealed");
+        MapWallChanges.Reveal(settings);
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, MapWallSettings.From(settings, door.DoorState)), "The door wasn't revealed");
     }
 
     /// <summary>The module: the GM drew a line (x0, y0, x1, y1, ... in squares) with the wall tool.</summary>
@@ -528,7 +530,7 @@
         if (selectedSceneId is not { } sceneId || selectedWall?.Id != settings.Id)
             return;
         var startedFrom = selectedStartState;
-        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, settings, startedFrom), "The wall wasn't changed");
+        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, sceneId, MapWallSettings.From(settings, startedFrom)), "The wall wasn't changed");
     }
 
     private async Task DeleteWallAsync(Guid wallId)

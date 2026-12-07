@@ -63,6 +63,8 @@
                 <label class="form-label mb-0" for="wall-move">Movement</label>
                 <select id="wall-move" class="form-select form-select-sm" @bind="wall.Move">
                     <option value="@MapWallRestriction.None">Passes</option>
+                    @* Movement treats Limited as Normal; listed so a stored Limited wall shows *@
+                    <option value="@MapWallRestriction.Limited">Stopped (limited)</option>
                     <option value="@MapWallRestriction.Normal">Stopped</option>
                 </select>
             </div>

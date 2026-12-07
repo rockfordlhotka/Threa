@@ -207,7 +207,7 @@ public class MapWallTests : TestBase
         settings.DoorState = MapDoorState.Locked;
         settings.Direction = MapWallDirection.Right;
         settings.A = new MapPointDto { X = 9, Y = 9 };
-        await Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings, MapDoorState.Closed);
+        await Portal<MapWallEditor>().ExecuteAsync(w.MapId, MapWallSettings.From(settings, MapDoorState.Closed));
 
         var changed = (await MapDal.GetMapAsync(w.MapId)).Document.Walls.Single();
         Assert.AreEqual((MapDoorKind.Secret, MapDoorState.Locked, MapWallDirection.Right), (changed.Door, changed.DoorState, changed.Direction));
@@ -218,7 +218,7 @@ public class MapWallTests : TestBase
         Assert.IsEmpty((await MapDal.GetMapAsync(w.MapId)).Document.Walls);
         // Gone already: nothing to do; changing it is refused
         Assert.AreEqual(0, (await Portal<MapWallEditor>().ExecuteAsync(w.MapId, stored.Id)).Changed);
-        Assert.AreEqual(WallMessages.WallGone, await RefusedAsync(() => Portal<MapWallEditor>().ExecuteAsync(w.MapId, settings, MapDoorState.Closed)));
+        Assert.AreEqual(WallMessages.WallGone, await RefusedAsync(() => Portal<MapWallEditor>().ExecuteAsync(w.MapId, MapWallSettings.From(settings, MapDoorState.Closed))));
     }
 
     [TestMethod]
@@ -361,7 +361,7 @@ public class MapWallTests : TestBase
         var moved = await Portal<TokenMover>().ExecuteAsync(w.TableId, aliceToken, 7.5, 2.5);
 
         Assert.IsFalse(moved.Blocked);
-        Assert.IsNull(moved.BlockedReason);
+        Assert.AreEqual(string.Empty, moved.BlockedReason);
         Assert.AreEqual((7.5, 2.5), (moved.X, moved.Y));
     }
 
@@ -573,7 +573,7 @@ public class MapWallTests : TestBase
         await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
         SignInAsGm();
         settings.Direction = MapWallDirection.Left;
-        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, startedFrom);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(settings, startedFrom));
 
         var stored = await SceneWallAsync(sceneId, door);
         Assert.AreEqual(MapWallDirection.Left, stored.Direction);
@@ -581,7 +581,7 @@ public class MapWallTests : TestBase
 
         // A state the GM did change is applied
         settings.DoorState = MapDoorState.Locked;
-        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, startedFrom);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(settings, startedFrom));
         Assert.AreEqual(MapDoorState.Locked, (await SceneWallAsync(sceneId, door)).DoorState);
     }
 
@@ -619,10 +619,43 @@ public class MapWallTests : TestBase
         var secret = await DrawAsync(w, sceneId, WallKind.SecretDoor, 7, 2, 7, 3);
 
         var settings = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
-        MapWallChanges.ApplyKind(settings, WallKind.Door);
-        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, settings, settings.DoorState);
+        MapWallChanges.Reveal(settings);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(settings, settings.DoorState));
 
         SignInAsPlayer(Alice);
         Assert.AreEqual(secret, (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().Id);
+    }
+
+    [TestMethod]
+    public async Task Reveal_SecretDoorWithItsOwnSettings_OnlyTheKindChanges()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        var secret = await DrawAsync(w, sceneId, WallKind.SecretDoor, 7, 2, 7, 3);
+        var edit = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
+        edit.Sight = MapWallRestriction.Limited;
+        edit.Light = MapWallRestriction.None;
+        edit.Direction = MapWallDirection.Left;
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(edit, MapDoorState.Closed));
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, secret, MapDoorState.Locked);
+
+        var settings = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
+        MapWallChanges.Reveal(settings);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(settings, MapDoorState.Locked));
+
+        var stored = await SceneWallAsync(sceneId, secret);
+        Assert.AreEqual(MapDoorKind.Door, stored.Door);
+        Assert.AreEqual((MapWallRestriction.Normal, MapWallRestriction.Limited, MapWallRestriction.None), (stored.Move, stored.Sight, stored.Light));
+        Assert.AreEqual((MapWallDirection.Left, MapDoorState.Locked), (stored.Direction, stored.DoorState));
+    }
+
+    [TestMethod]
+    public void Reveal_NotASecretDoor_LeftAsItIs()
+    {
+        var wall = new MapWallDto { Sight = MapWallRestriction.None, Light = MapWallRestriction.None };
+
+        MapWallChanges.Reveal(wall);
+
+        Assert.AreEqual(WallKind.Window, MapWallChanges.KindOf(wall));
     }
 }
