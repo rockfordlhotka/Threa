@@ -152,6 +152,31 @@ public class GmCharacterCommandTests : TestBase
     }
 
     [TestMethod]
+    public async Task WoundSetter_AddWithHealingZero_HealsOnlyWhenTheGmSays()
+    {
+        var w = await SetupAsync();
+
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Left Arm", "Moderate",
+            "sword cut", -2, 1, 0, (long?)0, true);
+
+        var wound = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.EffectType == EffectType.Wound);
+        Assert.IsNull(wound.ExpiresAtEpochSeconds, "0 = manual healing only, not the severity's usual time");
+        Assert.IsNull(WoundState.Deserialize(wound.BehaviorState).ExpiryTimeSeconds);
+    }
+
+    [TestMethod]
+    public async Task WoundSetter_AddWithNoHealingTime_HealsInTheSeveritysUsualTime()
+    {
+        var w = await SetupAsync();
+
+        await Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Left Arm", "Moderate",
+            "sword cut", -2, 1, 0, (long?)null, true);
+
+        var wound = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.EffectType == EffectType.Wound);
+        Assert.AreEqual(TableNow + WoundState.GetDefaultHealingTimeSeconds("Moderate"), wound.ExpiresAtEpochSeconds);
+    }
+
+    [TestMethod]
     public async Task WoundSetter_Edit_ChangesTheWound_RemovedMeanwhileRefused()
     {
         var w = await SetupAsync();

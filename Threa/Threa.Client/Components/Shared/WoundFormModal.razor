@@ -266,7 +266,8 @@
 
     private long? GetHealingTimeSeconds()
     {
-        if (healingTimeValue <= 0) return null;
+        // 0 is "manual healing only", as the form says; null would mean the severity's usual time
+        if (healingTimeValue <= 0) return 0;
 
         return healingTimeUnit switch
         {
