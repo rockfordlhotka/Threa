@@ -233,7 +233,7 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
-    public async Task ForExchangeAsync_WeaponAndLoadedRoundSettings_RoundWinsThenWeaponThenDefault()
+    public async Task ForExchangeAsync_AttackWithoutCarriedEffects_LooksUpRoundThenWeaponThenDefault()
     {
         var w = await SetupAsync();
         await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 8.5, 1.5));
@@ -261,6 +261,69 @@ public class MapEffectTests : TestBase
         Assert.AreEqual(GameRules.DefaultMetersPerSquare, effects[1].Radius, "An explosion with no blast radius set covers a square");
     }
 
+    [TestMethod]
+    public async Task ForExchangeAsync_AttackerHasNoToken_OnlyTheTargetsEffect()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, (w.Target, 8.5, 1.5));
+
+        var rangedHit = await Publisher.ForExchangeAsync(Resolved(w, Pistol(), hit: true));
+        var rangedMiss = await Publisher.ForExchangeAsync(Resolved(w, Pistol(), hit: false));
+        var meleeHit = await Publisher.ForExchangeAsync(Resolved(w, Sword(), hit: true));
+
+        CollectionAssert.AreEqual(new[] { MapEffectNames.Impact }, rangedHit.Select(e => e.Effect).ToArray(), "No shot without its start");
+        CollectionAssert.AreEqual(new[] { MapEffectNames.Miss }, rangedMiss.Select(e => e.Effect).ToArray());
+        Assert.IsNull(rangedMiss[0].From);
+        CollectionAssert.AreEqual(new[] { MapEffectNames.Impact }, meleeHit.Select(e => e.Effect).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ForExchangeAsync_CarriedEffects_UsedAsTakenWhenTheAttackWasBuilt()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 8.5, 1.5));
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack,
+            SkillAS = 12,
+            MapEffects = new MapShotEffects("beam", "explosion", "#00FF00", 4.5)
+        };
+
+        var effects = await Publisher.ForExchangeAsync(Resolved(w, attack, hit: true));
+
+        CollectionAssert.AreEqual(new[] { "beam", "explosion" }, effects.Select(e => e.Effect).ToArray());
+        Assert.IsTrue(effects.All(e => e.Color == "#00ff00"));
+        Assert.AreEqual(4.5, effects[1].Radius);
+    }
+
+    [TestMethod]
+    public void BuildRanged_LoadedRoundWithEffects_CarriesTheMapEffects()
+    {
+        InitServices();
+        var character = Characters.Create(42);
+        var blaster = new ItemTemplate
+        {
+            Id = 9201, Name = "Blaster", ItemType = ItemType.Weapon, WeaponType = WeaponType.Pistol,
+            EquipmentSlot = EquipmentSlot.MainHand, DamageClass = 1, DamageType = "Energy",
+            CustomProperties = new RangedWeaponProperties { IsRangedWeapon = true, AmmoType = "Cell", Capacity = 10, ShotEffect = "beam" }.ToJson()
+        };
+        var cell = new ItemTemplate
+        {
+            Id = 9202, Name = "Overcharged cell", ItemType = ItemType.Ammunition,
+            CustomProperties = new AmmunitionProperties { IsAmmunition = true, AmmoType = "Cell", IsAOE = true, BlastRadius = 3, EffectColor = "#4fc3f7" }.ToJson()
+        };
+        var items = new List<CharacterItem>
+        {
+            new() { Id = Guid.NewGuid(), ItemTemplateId = blaster.Id, Template = blaster, IsEquipped = true, EquippedSlot = EquipmentSlot.MainHand,
+                CustomProperties = "{\"loadedAmmo\":5,\"loadedAmmoType\":\"Cell\"}" }
+        };
+        var options = AttackOptions.ForCharacter(character, items, [blaster, cell]);
+
+        var attack = options.BuildRanged(options.RangedWeapons[0]).With(new AttackChoices());
+
+        Assert.AreEqual(new MapShotEffects("beam", MapEffectNames.Explosion, "#4fc3f7", 3), attack.MapEffects,
+            "The weapon's shot, the area round's explosion and color, its radius; kept through the panel's edits");
+    }
     // ----- Choosing and naming -----
 
     [TestMethod]
@@ -411,7 +474,7 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
-    public async Task ApplyHitAsync_HitApplied_ImpactPublishedOnce()
+    public async Task LockInDefenseAsync_ExchangeResolvesWithAHit_ImpactPublishedOnce()
     {
         // Attack 4dF+ = 0 against a passive defense: a hit (as ExchangePaymentsTests' sword)
         var w = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7));
@@ -427,20 +490,20 @@ public class MapEffectTests : TestBase
         await payments.LockInDefenseAsync(caller, interaction.InteractionId, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
         await payments.SettleAsync(interaction.InteractionId);
         var again = await payments.ApplyHitAsync(caller, interaction.InteractionId);
-        // Published apart from the exchange's gate: wait for it, and that nothing more comes
+        // Published apart from the exchange (at resolution): wait for it, and that nothing more comes
         await WaitUntilAsync(() => { lock (received) return received.Count > 0; });
         await Task.Delay(200);
 
         Assert.AreEqual(ResultStatus.AlreadyApplied, again.Status);
         lock (received)
         {
-            Assert.AreEqual(1, received.Count, "Once, when the hit was applied");
+            Assert.AreEqual(1, received.Count, "Once, when it resolved");
             Assert.AreEqual(MapEffectNames.Impact, received[0].Effect);
         }
     }
 
     [TestMethod]
-    public async Task ApplyHitAsync_PublishingFails_HitStillApplied()
+    public async Task LockInDefenseAsync_PublishingFails_HitStillApplied()
     {
         var w = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7), failingEffects: true);
         await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 2.5, 1.5));

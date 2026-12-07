@@ -726,30 +726,38 @@ Blazor hears only finished gestures.
   tint) and the agent's see every effect; the GM viewing as a character sees what that character
   would.
 - What publishes: `MapEffectPublisher` (scoped, `GameMechanics/Map/MapEffects.cs`). A targeted
-  exchange's effects are published by `ExchangePayments` right after its hit is applied (once per
-  exchange, in a scope of its own, started after the hit and not awaited under the exchange's lock;
-  any failure is logged, never the exchange's). On the table's
-  active scene, with the tokens concerned (none without a scene or a token): a ranged attack plays
-  its shot from the attacker to the target, then `impact` on the target on a hit (`explosion` with
-  the blast radius for an area weapon or round) or `miss` beside it; a melee hit `impact`; a
-  successful medical action `heal` on the patient. `PlayOnCharacterAsync(table, character, effect)`
-  is the hook for region triggers (stage 9) and effect templates.
+  exchange's effects are published by `ExchangePayments` when it **resolves** (the manager's
+  `Resolved` change, once per exchange, whatever happens to the hit's save, so a retried save
+  doesn't play them late; in a scope of its own, started and not awaited; any failure is logged,
+  never the exchange's). On the table's active scene, with the target's token (none without a
+  scene or that token): a ranged attack plays its shot from the attacker to the target (only when
+  the attacker has a token too), then `impact` on the target on a hit (`explosion` with the blast
+  radius for an area weapon or round) or `miss` beside it; a melee hit `impact`; a successful
+  medical action `heal` on the patient. A ranged attack's names are taken when the attack is built
+  (`AttackOptions`: `RangedWeaponInfo.MapEffects`, carried in `TargetingAttackerData.MapEffects`,
+  a `MapShotEffects` with the blast radius), from the round loaded then, as its damage modifier
+  is; an attack built without them gets them looked up when it resolves.
+  `PlayOnCharacterAsync(table, character, effect)` is the hook for region triggers (stage 9) and
+  effect templates.
 - Names are data: a ranged weapon's and a round's settings carry `shotEffect`, `impactEffect` and
   `effectColor` (`RangedWeaponProperties`, `AmmunitionProperties`, both `IMapEffectSettings`; JSON in
   `CustomProperties`, read and written through `ItemTemplateEdit` as before). The round's win over
   the weapon's, the weapon's over the defaults (`shot`, `impact`); `none` plays nothing
   (`MapEffectChoice.Ranged`). The item editor's ranged section and Ammunition tab have the fields
-  (`MapEffectFields.razor`: a dropdown of `MapEffectNames.Known`, and a hex color). Names and colors
-  are normalized on the server (`MapEffectNames.Normalize`, `NormalizeColor`: lower-case letters,
-  digits and dashes; `#rgb`/`#rrggbb`), so nothing else reaches the canvas.
+  (`MapEffectFields.razor`: a dropdown of `MapEffectNames.Known`, and a hex color; a color that
+  isn't one stays in the box with a message and isn't saved). Names and colors are normalized on
+  the server (`MapEffectNames.Normalize`, `NormalizeColor`: lower-case letters, digits and dashes;
+  `#rgb`/`#rrggbb`), so nothing else reaches the canvas.
 - The GM's **Play effect** on a placed area template (`MapEffectPlayer`, the table's GM): an
   `explosion` at a circle's middle with its radius, or halfway along a cone or line with half its
   length (`MapEffectPlayer.BlastOf`); every map at the table plays it. Templates stay the placing
   viewer's own; only the blast is shared.
-- Client (`threa-map.js` `playEffect`): a container made on first use; for a fogged player just
-  under the fog, so the fog covers an effect as it covers the map (a blast seen only at its edge
-  shows only there), otherwise (no fog, the GM's tint) over the tokens, templates and ruler, under
-  the pings. The set (`EFFECTS`): `shot` (a tracer with a muzzle flash), `beam`,
+- Client (`threa-map.js` `playEffect`): a container made on first use, over the tokens, templates
+  and ruler and under the pings for everyone. A fogged player's is masked to what they see now
+  (`maskEffects`: each eye's sight polygon, where lit or within its darkness radius, as the fog is
+  cleared), so nothing draws over the fog and a blast seen only at its edge shows only there; the
+  GM's tint and views without fog aren't masked. The set (`EFFECTS`, looked up by own name only):
+  `shot` (a tracer with a muzzle flash), `beam`,
   `muzzle-flash`, `impact` (a burst and sparks), `miss` (a puff past the target), `explosion` (a
   flash and ring out to the radius, sparks), `heal` (a glow and rising crosses); any other name a
   plain ringed marker; a shot or beam without its start draws nothing (the server never sends one).

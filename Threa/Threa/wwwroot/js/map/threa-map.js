@@ -1153,7 +1153,8 @@ class ThreaMap {
     playEffect(spec) {
         if (this.destroyed || !this.app || !this.scene || !spec) return;
         const name = String(spec.effect || '');
-        const def = EFFECTS[name] || EFFECTS.generic;
+        // Own names only ('constructor' and the like aren't effects)
+        const def = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : EFFECTS.generic;
         const from = spec.from ? { x: spec.from.x * BASE, y: spec.from.y * BASE } : null;
         const to = spec.to ? { x: spec.to.x * BASE, y: spec.to.y * BASE } : null;
         const at = to || from;
@@ -1224,16 +1225,95 @@ class ThreaMap {
         return this.effectsLayer.children.map(c => ({ name: c.threaEffect, reduced: !!c.threaReduced, visible: c.visible }));
     }
 
+    // The effects go over the tokens, templates and ruler, under the pings, for everyone; a fogged
+    // player's are masked to what they see now (maskEffects)
     ensureEffectsLayer() {
-        if (!this.effectsLayer) this.effectsLayer = new Container();
-        // A player's fog covers effects as it covers the map (a blast seen at its edge shows only
-        // there); without fog, or under the GM's tint, over the tokens, templates and ruler, under
-        // the pings. Placed again each time: the fog comes and goes with the viewer's view
-        const fog = this.vision && this.vision.fog;
-        const under = fog && !fog.tint ? this.layers.fog : this.layers.pings;
-        if (this.effectsLayer.parent) this.effectsLayer.parent.removeChild(this.effectsLayer);
-        this.world.addChildAt(this.effectsLayer, this.world.getChildIndex(under));
+        if (!this.effectsRoot) {
+            this.effectsRoot = new Container();
+            this.effectsLayer = new Container();
+            this.effectsRoot.addChild(this.effectsLayer);
+        }
+        const pings = this.world.getChildIndex(this.layers.pings);
+        if (this.effectsRoot.parent !== this.world || this.world.getChildIndex(this.effectsRoot) !== pings - 1) {
+            // Not placed yet, or a layer made since (a template's) went in above it
+            if (this.effectsRoot.parent) this.effectsRoot.parent.removeChild(this.effectsRoot);
+            this.world.addChildAt(this.effectsRoot, this.world.getChildIndex(this.layers.pings));
+        }
+        this.maskEffects();
         return this.effectsLayer;
+    }
+
+    // A fogged player sees an effect only where they see the map now: the effects are masked with
+    // the fog's "seen now" area (each eye's sight polygon, where it is lit or within its darkness
+    // radius, as drawFog clears it), so nothing draws over the fog while effects stay above the
+    // tokens. The GM's tint and views without fog aren't masked. Made again when the fog changes
+    maskEffects() {
+        const fog = this.vision && this.vision.fog;
+        const want = fog && !fog.tint && this.scene ? fog : null;
+        if (this.effectsMaskOf === want && (want === null || this.effectsMask)) return;
+        if (this.effectsMask) {
+            this.effectsLayer.mask = null;
+            this.effectsMask.destroy({ texture: true, textureSource: true });
+            this.effectsMask = null;
+        }
+        this.effectsMaskOf = want;
+        if (!want) return;
+
+        const w = Math.max(1, this.scene.widthSquares), h = Math.max(1, this.scene.heightSquares);
+        const pps = Math.max(4, Math.min(32, Math.floor(4096 / Math.max(w, h))));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(w * pps);
+        canvas.height = Math.ceil(h * pps);
+        const ctx = canvas.getContext('2d');
+        // The lit cells in sight now, scaled up as the fog draws them
+        let lit = null;
+        if (!want.allLit && want.litNow) {
+            const cells = document.createElement('canvas');
+            cells.width = Math.max(1, want.columns);
+            cells.height = Math.max(1, want.rows);
+            const cctx = cells.getContext('2d');
+            const image = cctx.createImageData(cells.width, cells.height);
+            const bits = atob(want.litNow);
+            for (let i = 0; i < want.columns * want.rows; i++)
+                if ((bits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) image.data[i * 4 + 3] = 255;
+            cctx.putImageData(image, 0, 0);
+            lit = cells;
+        }
+        ctx.fillStyle = '#ffffff';
+        for (const eye of want.eyes || []) {
+            ctx.save();
+            ctx.beginPath();
+            const flat = eye.polygon || [];
+            for (let i = 0; i + 1 < flat.length; i += 2) {
+                if (i === 0) ctx.moveTo(flat[i] * pps, flat[i + 1] * pps);
+                else ctx.lineTo(flat[i] * pps, flat[i + 1] * pps);
+            }
+            ctx.closePath();
+            ctx.clip();
+            if (want.allLit) {
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else {
+                if (lit) {
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.drawImage(lit, 0, 0, want.columns * want.cellSize * pps, want.rows * want.cellSize * pps);
+                }
+                ctx.beginPath();
+                ctx.arc(eye.x * pps, eye.y * pps, eye.darkRadius * pps, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+        const mask = new Sprite(Texture.from(canvas));
+        mask.width = w * BASE;
+        mask.height = h * BASE;
+        this.effectsRoot.addChildAt(mask, 0);
+        this.effectsLayer.mask = mask;
+        this.effectsMask = mask;
+    }
+
+    /** Whether the effects are masked to what the viewer sees now (for browser tests). */
+    effectsMasked() {
+        return !!(this.effectsLayer && this.effectsLayer.mask);
     }
 
     // One frame of an effect at t (0 to 1 through its duration)

@@ -30,13 +30,19 @@
     <td>Effect color</td>
     <td>
         <div class="d-flex align-items-center gap-2">
-            <input type="text" class="form-control" style="max-width: 10em" @bind="Settings.EffectColor" @bind:after="ColorChanged"
+            <input type="text" class="form-control @(colorInvalid ? "is-invalid" : "")" style="max-width: 10em" @bind="colorText" @bind:after="ColorChanged"
                    placeholder="(@ColorDefault)" data-testid="map-effect-color" />
             @if (MapEffectNames.NormalizeColor(Settings.EffectColor) is { } color)
             {
                 <span class="d-inline-block rounded border" style="width: 1.5em; height: 1.5em; background: @color"></span>
             }
         </div>
+        @if (colorInvalid)
+        {
+            <small class="text-danger d-block" data-testid="map-effect-color-invalid">
+                That isn't a hex color (#rgb or #rrggbb): it isn't saved@(Settings.EffectColor is { } kept ? $"; the color stays {kept}" : "").
+            </small>
+        }
         <small class="text-muted">A hex color such as #4fc3f7; empty for the effect's own</small>
     </td>
 </tr>
@@ -83,9 +89,43 @@
         return OnChanged.InvokeAsync();
     }
 
+    // The color box's text: what the GM typed, kept as typed when it isn't a color (the settings
+    // keep the last valid one, or none, so an invalid color is never saved)
+    private string? colorText;
+    private bool colorInvalid;
+    private IMapEffectSettings? shownSettings;
+
+    protected override void OnParametersSet()
+    {
+        // Another item's settings (the page loaded or reloaded): show its color
+        if (!ReferenceEquals(shownSettings, Settings))
+        {
+            shownSettings = Settings;
+            colorText = Settings.EffectColor;
+            colorInvalid = false;
+        }
+    }
+
     private Task ColorChanged()
     {
-        Settings.EffectColor = MapEffectNames.NormalizeColor(Settings.EffectColor);
+        if (string.IsNullOrWhiteSpace(colorText))
+        {
+            colorInvalid = false;
+            colorText = null;
+            Settings.EffectColor = null;
+        }
+        else if (MapEffectNames.NormalizeColor(colorText) is { } color)
+        {
+            colorInvalid = false;
+            colorText = color;
+            Settings.EffectColor = color;
+        }
+        else
+        {
+            // Kept in the box with a message; the settings don't change
+            colorInvalid = true;
+            return Task.CompletedTask;
+        }
         return OnChanged.InvokeAsync();
     }
 }

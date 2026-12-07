@@ -104,12 +104,33 @@ public static class MapEffectChoice
         return (shot, impact, color);
     }
 
+    /// <summary>
+    /// What a shot from a ranged weapon with <paramref name="weapon"/>'s settings, loaded with a
+    /// round with <paramref name="ammo"/>'s, plays on the map (<see cref="Ranged"/>), with the blast
+    /// radius of an area round or weapon (null: none set). <c>AttackOptions</c> takes it when it
+    /// builds the attack, as it takes the round's damage modifier.
+    /// </summary>
+    public static MapShotEffects ForWeapon(RangedWeaponProperties? weapon, AmmunitionProperties? ammo)
+    {
+        var area = ammo?.IsAOE == true || weapon?.IsInherentAOE == true;
+        var (shot, impact, color) = Ranged(weapon, ammo, area);
+        var radius = ammo?.BlastRadius > 0 ? ammo.BlastRadius : weapon?.DefaultBlastRadius > 0 ? weapon.DefaultBlastRadius : 0;
+        return new MapShotEffects(shot, impact, color, radius > 0 ? radius : null);
+    }
+
     private static string? Pick(string? first, string? second, string fallback)
     {
         var name = MapEffectNames.Normalize(first) ?? MapEffectNames.Normalize(second) ?? fallback;
         return name == MapEffectNames.None ? null : name;
     }
 }
+
+/// <summary>
+/// The map effects of a ranged attack, taken when the attack is built
+/// (<c>TargetingAttackerData.MapEffects</c>): the shot and impact names (null: none), the color and
+/// an area's blast radius in meters.
+/// </summary>
+public sealed record MapShotEffects(string? Shot, string? Impact, string? Color, double? BlastRadiusMeters);
 
 /// <summary>Who is sent a map effect: the one rule each map view applies for its viewer.</summary>
 public static class MapEffectVisibility
@@ -243,7 +264,9 @@ public sealed class MapEffectPublisher
     /// The effects of a resolved exchange, in the order they play: a ranged attack's shot from the
     /// attacker to the target (the round's or weapon's, <see cref="MapEffectChoice"/>), then its
     /// impact on a hit or a miss beside the target; a melee hit's impact; a medical success's heal
-    /// on the patient. None without an active scene or a token concerned.
+    /// on the patient. None without an active scene or the target's token; a shot also needs the
+    /// attacker's (without it, only the impact or miss plays). A ranged attack's names are the ones
+    /// <c>AttackOptions</c> took when it built the attack (<see cref="TargetingAttackerData.MapEffects"/>).
     /// </summary>
     public async Task<IReadOnlyList<MapEffectMessage>> ForExchangeAsync(TargetingInteraction interaction)
     {
@@ -275,18 +298,22 @@ public sealed class MapEffectPublisher
                     result.Add(Effect(MapEffectNames.Heal, target, null));
                 break;
             case TargetingActionType.RangedAttack:
-                if (attacker == null || target == null)
+                if (target == null)
                     break;
-                var (weapon, ammo) = await RangedSettingsAsync(attack);
-                var area = attack.IsAOE || ammo?.IsAOE == true || weapon?.IsInherentAOE == true;
-                var (shot, impact, color) = MapEffectChoice.Ranged(weapon, ammo, area);
-                if (shot != null)
+                // As taken when the attack was built (the round loaded then); looked up now only
+                // for an attack built without them
+                var effects = attack.MapEffects ?? await LookUpRangedEffectsAsync(attack);
+                var shot = Normalized(effects.Shot);
+                var impact = Normalized(effects.Impact);
+                var color = MapEffectNames.NormalizeColor(effects.Color);
+                // An attacker without a token: no shot, but the target's impact or miss still plays
+                if (shot != null && attacker != null)
                     result.Add(Effect(shot, attacker, target, color: color));
                 if (resolution.IsHit)
                 {
                     if (impact != null)
                     {
-                        double? radius = impact == MapEffectNames.Explosion ? BlastRadius(attack, weapon, ammo) : null;
+                        double? radius = impact == MapEffectNames.Explosion ? BlastRadius(attack, effects) : null;
                         result.Add(Effect(impact, null, target, radius, color));
                     }
                 }
@@ -296,7 +323,7 @@ public sealed class MapEffectPublisher
                 }
                 break;
             default:
-                if (resolution.IsHit && attacker != null && target != null)
+                if (resolution.IsHit && target != null)
                     result.Add(Effect(MapEffectNames.Impact, null, target));
                 break;
         }
@@ -326,14 +353,25 @@ public sealed class MapEffectPublisher
         return message;
     }
 
-    // An explosion's radius: the attack's blast radius, else the round's, else the weapon's; a
-    // square's worth when none is set
-    private static double BlastRadius(TargetingAttackerData attack, RangedWeaponProperties? weapon, AmmunitionProperties? ammo)
+    // A name as the canvas gets it, "none" as no effect
+    private static string? Normalized(string? name) =>
+        MapEffectNames.Normalize(name) is { } n && n != MapEffectNames.None ? n : null;
+
+    // An explosion's radius: the attack's blast radius, else the round's or weapon's; a square's
+    // worth when none is set
+    private static double BlastRadius(TargetingAttackerData attack, MapShotEffects effects) =>
+        attack.BlastRadius > 0 ? attack.BlastRadius
+        : effects.BlastRadiusMeters is > 0 and var r ? r
+        : GameRules.DefaultMetersPerSquare;
+
+    // An attack built without its map effects (by hand, or before they were carried): the
+    // weapon's settings and its loaded round's now, as AttackOptions would have taken them
+    private async Task<MapShotEffects> LookUpRangedEffectsAsync(TargetingAttackerData attack)
     {
-        var ammoRadius = ammo?.BlastRadius ?? 0;
-        var weaponRadius = weapon?.DefaultBlastRadius ?? 0;
-        int meters = attack.BlastRadius > 0 ? attack.BlastRadius : ammoRadius > 0 ? ammoRadius : weaponRadius;
-        return meters > 0 ? meters : GameRules.DefaultMetersPerSquare;
+        var (weapon, ammo) = await RangedSettingsAsync(attack);
+        var effects = MapEffectChoice.ForWeapon(weapon, ammo);
+        // An attack fired as an area one explodes, as the round or weapon would
+        return attack.IsAOE && effects.Impact == MapEffectNames.Impact ? effects with { Impact = MapEffectNames.Explosion } : effects;
     }
 
     // The weapon's ranged settings and its loaded round's (as AttackOptions finds the round: the

@@ -733,8 +733,6 @@ public sealed class ExchangePayments : IDisposable
         LogHit(interaction, outcome);
         if (outcome.Applied || outcome.ConcentrationNote != null)
             await PublishAsync(interaction.TableId, interaction.DefenderId, interactionId, "Hit applied");
-        // Once (this point is reached once per exchange), and not under the exchange's gate
-        _ = PublishMapEffectsAsync(interaction);
         return result;
     }
 
@@ -897,6 +895,10 @@ public sealed class ExchangePayments : IDisposable
             }
             owes = books.Owed.Count > 0 || ResultPending(books);
         }
+        // The battle map's effects, at resolution: once (the manager resolves an exchange once),
+        // whenever its hit is applied (a retried save doesn't play them late)
+        if (e.Change == TargetingChange.Resolved)
+            _ = PublishMapEffectsAsync(e.Interaction);
         // Refunds, and a resolved exchange's result (Rocky 2026-12-06: a hit lands whatever the
         // defender's page does), run apart from whoever made the change
         if (owes)
@@ -1180,8 +1182,8 @@ public sealed class ExchangePayments : IDisposable
     }
 
     // The resolved exchange's battle map effects (design/BATTLE_MAP.md "Built (stage 11)": the
-    // shot, the impact or miss, a heal), once its hit is applied. Read and published apart from
-    // the caller and its gate (started, not awaited: cosmetic); a failure only logs, never the exchange's
+    // shot, the impact or miss, a heal), when it resolves. Read and published apart from the caller
+    // and the exchange's gate (started, not awaited: cosmetic); a failure only logs, never the exchange's
     private async Task PublishMapEffectsAsync(TargetingInteraction interaction)
     {
         try
