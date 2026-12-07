@@ -40,6 +40,11 @@ Characters can adjust position up to **Range 2 (4 meters)** without spending an 
 
 This free movement can occur at any point during the character's turn.
 
+**Turning** to face another way is always free and isn't movement (Rocky 2026-12-07). Facing has no
+effect on attacks or defense (no flanking or rear arcs); it only says where a carried directional
+light (a flashlight) points. On the battle map a token is turned by hand, so a side-step keeps its
+facing.
+
 ### Sprint Action
 
 **Cost**: 1 AP + 1 FAT (or 2 AP)
