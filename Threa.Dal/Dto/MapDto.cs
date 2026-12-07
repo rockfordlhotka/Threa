@@ -216,6 +216,10 @@ public class MapWallDto
     public bool IsObject { get; set; }
 
     public MapWallCover Cover { get; set; }
+
+    /// <summary>Came from a map file (Universal VTT): a re-import replaces it; walls drawn in
+    /// Threa are kept.</summary>
+    public bool Imported { get; set; }
 }
 
 /// <summary>A light source. Radii are in grid squares.</summary>
@@ -238,6 +242,9 @@ public class MapLightDto
 
     public bool BlockedByWalls { get; set; } = true;
     public bool On { get; set; } = true;
+
+    /// <summary>Came from a map file (Universal VTT): a re-import replaces it.</summary>
+    public bool Imported { get; set; }
 }
 
 public enum MapRegionShape
