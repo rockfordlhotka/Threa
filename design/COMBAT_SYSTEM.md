@@ -293,6 +293,14 @@ a weapon: the range value is √meters rounded up, so 17 m is Range 5, past a Sh
 (Rocky 2026-12-06; `GameMechanics/Map/MapRange.RangeValue`). Movement (MOVEMENT.md) still rounds
 down.
 
+On the battle map (design/BATTLE_MAP.md "Built (stage 7)"), distances are between the tokens'
+edges. A melee attack reaches **Range 1** (1 m edge to edge); tokens in squares that touch,
+diagonals included, count as in reach (on a 1.5 m grid diagonal neighbours are 1.12 m apart, so
+reach has a 0.25 m tolerance). A target the map shows no line of sight to, a ranged target beyond
+the weapon's Extreme range and a melee target out of reach are **refused** for players and NPC
+agents; the GM can allow the attack anyway from the GM table (Rocky 2026-12-06). Reach weapons
+(Range 2, "extended melee") aren't modelled yet: every melee attack reaches Range 1.
+
 ### Weapon Range Categories
 
 Each ranged weapon has a **Short Range** value. Range categories are derived from this:
@@ -329,7 +337,9 @@ Each ranged weapon has a **Short Range** value. Range categories are derived fro
 **Cost**: 1 AP + 1 FAT (or 2 AP)
 
 1. Attacker declares target and weapon
-2. Determine range category based on distance to target
+2. Determine range category based on distance to target (with a battle map up, filled in from the
+   measured range value and the weapon's Short/Medium/Long/Extreme range values; the attacker can
+   change it)
 3. Apply range AV modifier to weapon skill
 4. Attacker rolls: **(Weapon Skill AS + Range Modifier) + 4dF+** = AV
 5. Defender determines TV (passive defense or active dodge)
@@ -376,6 +386,11 @@ mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifi
 | Small target | +1 |
 
 Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long range (-2 AV) = effective -2 AV and +2 TV
+
+Cover counts against ranged attacks only. With a battle map up, the map suggests the target's cover
+from how much of it the attacker can see (`MapCover.Suggest`: under three quarters exposed ½, under a
+quarter ¾, a low wall right in front of the target its own cover value); the defender (or the GM)
+starts from it and can change it.
 
 ### Prep Actions
 

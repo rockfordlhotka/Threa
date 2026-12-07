@@ -16,6 +16,7 @@
 @inject IDataPortal<ItemTemplateCatalog> TemplateCatalogPortal
 @inject GameMechanics.Combat.CombatService CombatService
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
+@inject GameMechanics.Map.MapQueries MapQueries
 
 @* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
    CombatOtherGroup, HealthPoolsCard, ArmorCard, CombatActivityFeed, RestPanel) and what they show
@@ -200,9 +201,27 @@
                 </h5>
             </div>
             <div class="card-body">
+                @if (mapRefusal != null)
+                {
+                    @* The battle map refuses the attack (design/BATTLE_MAP.md "Range and reach"): the
+                       GM can let it go ahead anyway; a player can't *@
+                    <div class="alert alert-warning py-2" data-testid="map-refusal">
+                        <i class="bi bi-map"></i> @mapRefusal
+                        @if (AllowMapOverride && refusedAttack != null)
+                        {
+                            <div class="mt-2 d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-warning" data-testid="map-allow-anyway" @onclick="AllowRefusedAttackAsync">
+                                    <i class="bi bi-unlock"></i> Allow anyway
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearMapRefusal">Pick another target</button>
+                            </div>
+                        }
+                    </div>
+                }
                 <TargetSelectionModal ActionType="@pendingTargetingActionType"
                                       AvailableTargets="@AvailableTargets"
                                       ExcludeCharacterId="@(Character?.Id ?? 0)"
+                                      MapFacts="targetMapFacts"
                                       OnTargetSelected="OnTargetSelected"
                                       OnCancel="ReturnToDefault" />
             </div>
@@ -237,6 +256,13 @@
 
     [Parameter]
     public EventCallback<(TargetingActionType ActionType, int TargetId, string TargetName, TargetingAttackerData AttackerData, List<MeleeWeaponInfo>? AvailableWeapons)> OnInitiateTargeting { get; set; }
+
+    /// <summary>
+    /// The GM runs this character (the GM table): an attack the battle map refuses (no line of sight,
+    /// out of range, out of reach) can be allowed anyway. A player's is refused.
+    /// </summary>
+    [Parameter]
+    public bool AllowMapOverride { get; set; }
 
     /// <summary>
     /// Activity log entries to display in the combat tab's activity feed.
@@ -296,6 +322,12 @@
 
     // Targeting state
     private TargetingActionType pendingTargetingActionType;
+    // The battle map: facts for each target, and an attack it refused (with its target) until the GM
+    // allows it or another target is picked
+    private IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>? targetMapFacts;
+    private string? mapRefusal;
+    private TargetingAttackerData? refusedAttack;
+    private TargetSelectionModal.TargetInfo? refusedTarget;
 
     protected override Task OnParametersSetAsync() => EnsureEquipmentCurrentAsync();
 
@@ -377,12 +409,34 @@
         combatMode = CombatMode.Rest;
     }
 
-    private void StartTargetedAttack(TargetingActionType actionType)
+    private async Task StartTargetedAttack(TargetingActionType actionType)
     {
         if (!CombatView.CanAct(Character)) return;
 
         pendingTargetingActionType = actionType;
+        ClearMapRefusal();
+        targetMapFacts = null;
         combatMode = CombatMode.SelectTarget;
+        // Distance, sight and cover to each target when the table has a map up
+        if (Table != null && Character != null && AvailableTargets != null)
+            targetMapFacts = await MapQueries.GetFactsAsync(Table.Id, Character.Id, AvailableTargets.Select(t => t.CharacterId));
+    }
+
+    private void ClearMapRefusal()
+    {
+        mapRefusal = null;
+        refusedAttack = null;
+        refusedTarget = null;
+    }
+
+    // The GM lets an attack the map refused go ahead
+    private async Task AllowRefusedAttackAsync()
+    {
+        if (!AllowMapOverride || refusedAttack == null || refusedTarget == null) return;
+        var attack = refusedAttack.AllowedByGm();
+        var target = refusedTarget;
+        ClearMapRefusal();
+        await InitiateAsync(target, attack);
     }
 
     // ================================
@@ -526,6 +580,26 @@
         // Build attacker data based on action type
         var attackerData = BuildAttackerData(pendingTargetingActionType);
 
+        // The battle map fills in the range and refuses what it rules out (the GM can allow it)
+        ClearMapRefusal();
+        if (Table != null && attackOptions != null)
+        {
+            var facts = await MapQueries.GetFactsAsync(Table.Id, Character.Id, target.CharacterId);
+            attackerData = attackOptions.WithMap(attackerData, facts, target.CharacterName);
+            if (attackerData.IsRefusedByMap)
+            {
+                mapRefusal = attackerData.MapRefusal;
+                refusedAttack = attackerData;
+                refusedTarget = target;
+                return;
+            }
+        }
+
+        await InitiateAsync(target, attackerData);
+    }
+
+    private async Task InitiateAsync(TargetSelectionModal.TargetInfo target, TargetingAttackerData attackerData)
+    {
         // Initiate targeting through parent
         if (OnInitiateTargeting.HasDelegate)
         {

@@ -87,6 +87,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Map.MapImageService>();
         // ...and Universal VTT imports into the GM's maps
         services.AddScoped<Map.MapImportService>();
+        // ...and what the table's active scene says about an attack: distance, range, sight, cover
+        services.AddScoped<Map.MapQueries>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

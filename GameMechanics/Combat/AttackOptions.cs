@@ -249,6 +249,31 @@ public sealed class AttackOptions
     }
 
     /// <summary>
+    /// The attack with what the battle map says about its target (design/BATTLE_MAP.md "Range and
+    /// reach"; <see cref="Map.MapTargeting"/>): a ranged attack's range category from the distance and
+    /// its weapon's range values (with <paramref name="fillRange"/>; an agent that named a range keeps
+    /// it), and why the map refuses it, if it does (no line of sight, beyond Extreme, melee out of
+    /// reach). Unchanged when the map doesn't know (no active scene, a token missing) or for a medical
+    /// action.
+    /// </summary>
+    public TargetingAttackerData WithMap(TargetingAttackerData attack, Map.MapTargetFacts? facts, string targetName,
+        bool fillRange = true)
+    {
+        if (facts is not { Known: true } || attack.ActionType == TargetingActionType.Medical)
+            return attack;
+        RangeCategory? category = null;
+        RangedWeaponInfo? weapon = null;
+        if (attack.ActionType == TargetingActionType.RangedAttack)
+        {
+            weapon = RangedWeapons.FirstOrDefault(w => w.ItemId == attack.WeaponItemId);
+            if (weapon != null)
+                category = Map.MapTargeting.RangeCategory(facts, weapon);
+        }
+        var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon);
+        return attack.WithMap(facts, category, refusal, fillRange);
+    }
+
+    /// <summary>
     /// A medical action (first aid, nursing) with the character's medical skill.
     /// </summary>
     public TargetingAttackerData BuildMedical() => new()

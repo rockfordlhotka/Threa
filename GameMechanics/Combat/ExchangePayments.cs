@@ -634,7 +634,12 @@ public sealed class ExchangePayments : IDisposable
                     var defender = await sp.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(live.DefenderId);
                     var options = await DefenseOptions.ForCharacterAsync(defender,
                         sp.GetRequiredService<Threa.Dal.ICharacterItemDal>(), sp.GetRequiredService<Threa.Dal.ISkillDal>());
-                    return options.Build(new DefenseChoices { DefenseType = DefenseType.Passive });
+                    // With the cover the map suggests against a ranged attack (design/BATTLE_MAP.md "Cover")
+                    return options.Build(new DefenseChoices
+                    {
+                        DefenseType = DefenseType.Passive,
+                        Cover = Map.MapTargeting.DefenderCover(live.AttackerData)
+                    });
                 });
             }
             catch (Exception ex) when (IsNotFound(ex))

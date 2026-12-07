@@ -124,7 +124,36 @@ else
         }
         else if (activeTab == "Map" && table != null)
         {
-            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" />
+            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" OnTokenClicked="OnMapTokenClickedAsync" />
+            @if (mapTarget != null)
+            {
+                @* A token clicked on the map: attack it through the same targeting as the Actions tab *@
+                <div class="card mt-2" data-testid="map-target-card">
+                    <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+                        <strong><i class="bi bi-crosshair text-danger"></i> @mapTarget.Name</strong>
+                        <span class="item-meta" data-testid="map-target-facts">@(mapTarget.Facts.Known ? mapTarget.Facts.Describe() : "Not on the map")</span>
+                        @foreach (var option in mapTarget.Attacks)
+                        {
+                            <button type="button" class="btn btn-sm @(option.Attack.IsRefusedByMap ? "btn-outline-secondary" : "btn-danger")"
+                                    disabled="@(option.Attack.IsRefusedByMap || !Threa.Client.Components.Shared.Combat.CombatView.CanAct(character) || mapTargetBusy)"
+                                    title="@option.Attack.MapRefusal"
+                                    data-testid="map-target-@option.Attack.ActionType"
+                                    @onclick="() => AttackMapTargetAsync(option.Attack.ActionType)">
+                                @option.Label
+                            </button>
+                        }
+                        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => mapTarget = null">Close</button>
+                    </div>
+                    @foreach (var refusal in mapTarget.Attacks.Where(a => a.Attack.IsRefusedByMap).Select(a => a.Attack.MapRefusal).Distinct())
+                    {
+                        <div class="card-footer py-1 small text-warning" data-testid="map-target-refusal"><i class="bi bi-map"></i> @refusal</div>
+                    }
+                    @if (mapTargetError != null)
+                    {
+                        <div class="card-footer py-1 small text-danger">@mapTargetError</div>
+                    }
+                </div>
+            }
         }
         else if (activeTab == "Skills")
         {

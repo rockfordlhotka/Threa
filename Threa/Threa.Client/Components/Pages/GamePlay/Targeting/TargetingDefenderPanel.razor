@@ -125,6 +125,12 @@
                                 <option value="@CoverType.Half">Half Cover (+1 TV)</option>
                                 <option value="@CoverType.ThreeQuarters">3/4 Cover (+2 TV)</option>
                             </select>
+                            @if (MapSuggestedCover is { } suggested)
+                            {
+                                <small class="@(cover == suggested ? "text-info" : "text-warning") d-block" data-testid="defense-map-cover">
+                                    <i class="bi bi-map"></i> The map suggests @Describe(suggested)@(cover == suggested ? "" : $"; changed to {Describe(cover)}")
+                                </small>
+                            }
                         </div>
                     </div>
                 }
@@ -215,6 +221,13 @@
     [Parameter]
     public TargetingDefenderData? InitialData { get; set; }
 
+    /// <summary>
+    /// The cover the battle map suggests against this ranged attack (<see cref="GameMechanics.Map.MapTargeting.DefenderCover"/>),
+    /// or null without a map: the starting cover, which the defender (or the GM) can change.
+    /// </summary>
+    [Parameter]
+    public CoverType? MapSuggestedCover { get; set; }
+
     [Parameter]
     public EventCallback<TargetingDefenderData> OnDataUpdated { get; set; }
 
@@ -244,6 +257,11 @@
             apBoost = InitialData.APBoost;
             fatBoost = InitialData.FATBoost;
             defenseCostType = InitialData.DefenseCostType;
+        }
+        else if (MapSuggestedCover is { } suggested)
+        {
+            // Until the defender sends their choices: the cover the battle map suggests
+            cover = suggested;
         }
 
         // The stance picks the defense (parry mode: Parry, Dodge Focus: Dodge, Block with Shield:
@@ -358,6 +376,13 @@
     // Why an active defense isn't offered: the defender can't act at all, or can't pay
     private string UnavailableReason =>
         !Options.CanAct ? "Can't act (passed out, FAT 0 or VIT 1): passive only" : "Not enough resources";
+
+    private static string Describe(CoverType c) => c switch
+    {
+        CoverType.Half => "half cover",
+        CoverType.ThreeQuarters => "3/4 cover",
+        _ => "no cover"
+    };
 
     // The attacker sees the defender's choices read-only, without the defender's options
     private bool Shown(bool available) => IsReadOnly || available;

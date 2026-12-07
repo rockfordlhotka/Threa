@@ -23,6 +23,18 @@
 
             <hr />
 
+            @if (InitialData?.Map is { Known: true } mapFacts)
+            {
+                @* What the battle map said when the attack was made (design/BATTLE_MAP.md "Range and reach") *@
+                <div class="alert @(InitialData.MapOverride ? "alert-warning" : "alert-secondary") py-1 px-2 small mb-3" data-testid="attack-map-facts">
+                    <i class="bi bi-map"></i> On the map: @mapFacts.Describe()
+                    @if (InitialData.MapOverride && InitialData.MapRefusal != null)
+                    {
+                        <div><i class="bi bi-unlock"></i> Allowed by the GM: @InitialData.MapRefusal</div>
+                    }
+                </div>
+            }
+
             @if (ActionType == TargetingActionType.MeleeAttack)
             {
                 <!-- Melee Weapon Selection -->
@@ -82,6 +94,14 @@
                         <option value="@RangeCategory.Long">Long (TV 10)</option>
                         <option value="@RangeCategory.Extreme">Extreme (TV 12)</option>
                     </select>
+                    @if (InitialData?.MapRangeCategory is { } mapRange)
+                    {
+                        var fromMap = mapRange == RangeCategory.OutOfRange ? RangeCategory.Extreme : mapRange;
+                        <small class="@(range == fromMap ? "text-info" : "text-warning") d-block" data-testid="attack-map-range">
+                            <i class="bi bi-map"></i>
+                            @(mapRange == RangeCategory.OutOfRange ? "Beyond Extreme on the map" : $"{mapRange} on the map")@(range == fromMap ? "" : $"; changed to {range}")
+                        </small>
+                    }
                 </div>
 
                 @if (ShowFireMode)
