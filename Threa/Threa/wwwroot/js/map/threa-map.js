@@ -536,11 +536,15 @@ class ThreaMap {
             return;
         }
         const fromX = view.position.x, fromY = view.position.y;
+        // A glide still going (to where an older update put it) stops: this one is where it is now
+        if (token.slide) {
+            this.app.ticker.remove(token.slide);
+            token.slide = null;
+        }
         if (Math.abs(fromX - px) < 0.5 && Math.abs(fromY - py) < 0.5) {
             view.position.set(px, py);
             return;
         }
-        if (token.slide) this.app.ticker.remove(token.slide);
         const start = performance.now();
         const duration = 180;
         token.slide = () => {

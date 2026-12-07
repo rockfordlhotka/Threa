@@ -344,6 +344,9 @@ public class TokenRemover : CommandBase<TokenRemover>
 /// <see cref="SceneTokenDto.MovedThisRound"/>, and a move that would take the round past what it
 /// allows (<see cref="MapMovement.Check"/>) isn't made (<see cref="Refusal"/>, with the sprint that
 /// would allow it in <see cref="SprintOffer"/>); leaving an opponent's reach is logged for the GM.
+/// Regions (stage 9): the move fires the enter and leave triggers along its path
+/// (<see cref="RegionTriggers.PlanMove"/>; <see cref="SceneTriggers"/> asks the GM or does them), and a
+/// player's move stops at a stop trigger's edge before it is metered.
 /// </summary>
 [Serializable]
 public class TokenMover : CommandBase<TokenMover>
