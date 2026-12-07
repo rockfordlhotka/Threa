@@ -596,6 +596,58 @@ those outside see in: no rule needed, the geometry does it.
 - Drawn as a small notch on the token's ring, for every token players see.
 - Facing does nothing in the rules; it only aims carried cones.
 
+**Built (stage 13): facing.**
+
+- **Storage**: no migration. `SceneTokens.Rotation` (stage 3) is the facing, degrees clockwise from
+  up the map (north), 0 to 360: the same way as a bearing and a document light's rotation.
+  `ISceneDal.TurnTokenAsync` sets that one column (as `MoveTokenAsync` sets the position); a move never
+  writes it, so **a move keeps the facing** (a player's, the GM's, an agent's).
+- **`MapFacing`** (`GameMechanics/Map/TokenTurner.cs`) is facing in one place: `Normalize` (to
+  [0, 360)), `Of(token)` (a token's facing), `ConeDirection(facing, relative)` (a carried cone's
+  direction in the geometry's convention, 0 = +X, so facing north is 270: **stage 14 aims a carried
+  light with `ConeDirection(MapFacing.Of(token), light's relative direction)`**), `Parse` (degrees or a
+  compass point, for agents) and `Whole`.
+- **`TokenTurner`** (`Execute(tableId, tokenId, degrees)`): the same rights as moving
+  (`TokenMoveRule`, `AccessChecks.CanMoveTokenAsync`): a player their own character's token, the GM any
+  token (an object token's rotation is its light direction, stage 12), the table's agent its NPCs'.
+  **Free**: no action, nothing paid, never metered, in combat or out. Refused (a message) while the GM
+  has locked tokens, for players and the agent, not the GM (Questions #1); a player turns only on the
+  active scene; in combat a character who can't act (dead, passed out: `MapMovement.CannotActReason`) isn't
+  turned by its player or agent, as it isn't moved (the GM can). Turning to the way it already faces
+  changes and publishes nothing (`Turned` false). Publishes `MapUpdateKind.TokenTurned` (the token and
+  its `Rotation`), applied by each view only to a token it was sent, without a fetch (facing changes
+  no one's sight); a token that carries a light (`SceneTokenDto.Light`) publishes `TokensChanged`
+  instead, so every view fetches its lights again once stage 12's cones follow rotation (that stage adds
+  rotation to `SceneVisibility`'s lit-token key).
+- **Read**: `SceneTokenInfo.Rotation` for every viewer (the canvas gets `rotation` on each token).
+- **Client** (`threa-map.js`, `MapView.Facing.cs`): every character token has a notch (a small
+  arrowhead in its ring color) on its ring, pointing the way it faces; object tokens don't (their light
+  shows its direction). Clicking a token the viewer may move (`CanMove`: the GM any, a player their own
+  while not locked; never on the bare `/table/{id}/map` screen) **selects** it; the selected token gets a
+  **turn handle** (a line and a knob out of the ring the way it faces): drag the knob round (whole
+  degrees; Shift snaps to 45°), and **Q / E** turn it 45° left / right (Shift+Q / Shift+E: 15°, to the
+  next multiple of the step), Escape lets go of it. Q / E were picked as the usual rotate keys in games;
+  they act only with a token selected, on a map that's on screen, and not while typing in a field or
+  drawing a wall or region. The turn goes to the server once (`TurnToken` on release; keys pressed in a
+  row as one turn after 0.3 s), never per mouse move; it's shown at once and put back if refused. A locked
+  map takes the handle away (the token can't move, so it can't turn) and gives it back when unlocked.
+  The hint under the toolbar says how.
+- **NPC agents** (`Threa/Mcp`): **`turn(npcId, facing | toward)`**: degrees or a compass point, or toward
+  a character (one it sees; where it last saw one it lost sight of; one it has never seen is refused
+  without saying where it is, as `move` does: `NpcMapQueries.PlanTurnAsync`). **Not a proposal**:
+  turning is free and does nothing in the rules, so `NpcAgentActions.TurnAsync` runs `TokenTurner` as the
+  agent at once (the lock and can't-act refusals apply; the GM sees it on the map and can turn it back).
+  **`move` takes an optional `facing`** (`NpcMoveRequest.Facing`): the proposal's summary says "then
+  faces E (90°)", and once the approved move is made the token turns (left out, the move keeps the
+  facing). **`get_surroundings`** gives the NPC's own `Facing` and `FacingCompass` and each character it
+  sees `Facing` / `FacingCompass` (null for objects). SKILL.md and the server instructions say so.
+- Tests: `MapFacingTests` (`MapFacing`, `TokenTurner` rights, lock, combat free and unmetered,
+  can't-act, another table's token, a lit token's update, moves keeping facing, the agent's `turn`,
+  `move` with and without a facing, `get_surroundings`' facings).
+- Decisions (Rocky to confirm): the agent's `turn` isn't a GM-approved proposal; a character who can't
+  act in combat isn't turned by its player or agent; the notch is on character tokens only; Q / E as the
+  keys.
+
 ### Carried lights: items and effects (stage 14)
 
 - A light is a setting of an **effect** (`EffectState.Light`: radii in meters, color, cone width,
@@ -1393,7 +1445,7 @@ One PR each; each leaves the app working.
 12. **Light editing and windows** ("Lighting"): the Light tool (library map and scene),
     `LightSetter`, trigger "turn a light on / off", cones on object tokens, frosted and shuttered
     windows.
-13. **Facing**: `TokenTurner`, the turn handle and keys, the facing notch, the agent's facing.
+13. **Facing** (built): `TokenTurner`, the turn handle and keys, the facing notch, the agent's facing.
 14. **Carried lights**: `EffectState.Light` and the effect form / item effect dialog fields, item
     lights through toggleable item effects, character tokens' lights from effects, hidden carriers'
     glow, fuel.

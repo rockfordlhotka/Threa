@@ -1,0 +1,43 @@
+using System;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Map;
+using GameMechanics.Messaging;
+using Microsoft.JSInterop;
+using Threa.Services;
+
+namespace Threa.Client.Components.Pages.GamePlay.MapParts;
+
+// Facing (design/BATTLE_MAP.md "Facing (stage 13)"): the canvas turns a token the viewer may move
+// (its turn handle, or Q / E) and calls TurnToken once the turn ends; TokenTurner stores it and every
+// view that was sent the token turns it (MapUpdateKind.TokenTurned, applied like TokenMoved).
+public partial class MapView
+{
+    [Microsoft.AspNetCore.Components.Inject] private IDataPortal<TokenTurner> TurnerPortal { get; set; } = default!;
+
+    /// <summary>The module: a token this viewer may move was turned to face <paramref name="degrees"/> (clockwise from north).</summary>
+    [JSInvokable]
+    public async Task TurnToken(string tokenId, double degrees)
+    {
+        if (!Guid.TryParse(tokenId, out var id))
+            return;
+        try
+        {
+            // Every view (this one too) turns it from the update
+            await TurnerPortal.ExecuteAsync(TableId, id, degrees);
+        }
+        catch (Exception ex)
+        {
+            actionError = $"The token wasn't turned: {UserErrors.Describe(ex)}";
+            // Back to the way it faces as stored
+            await ReloadAsync();
+        }
+    }
+
+    /// <summary>A token turned (stage 13): only a token this viewer was sent, on the scene it shows.</summary>
+    private async Task OnTokenTurnedAsync(MapUpdateMessage message)
+    {
+        if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
+            await map.InvokeVoidAsync("turnToken", tokenId, message.Rotation);
+    }
+}

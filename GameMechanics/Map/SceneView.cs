@@ -555,6 +555,15 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(SizeMetersProperty, value);
     }
 
+    public static readonly PropertyInfo<double> RotationProperty = RegisterProperty<double>(nameof(Rotation));
+    /// <summary>The token's rotation in degrees clockwise from up (north), 0 to 360: a character token's
+    /// facing (stage 13), an object token's light direction (stage 12).</summary>
+    public double Rotation
+    {
+        get => GetProperty(RotationProperty);
+        private set => LoadProperty(RotationProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     public bool IsNpc
     {
@@ -687,6 +696,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         X = token.X;
         Y = token.Y;
         SizeMeters = token.SizeMeters > 0 ? token.SizeMeters : 1.0;
+        Rotation = token.Rotation;
         IsNpc = token.Character?.IsNpc ?? false;
         HiddenFromPlayers = !SceneView.PlayersSee(token);
         IsMine = isMine;

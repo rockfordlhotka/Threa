@@ -76,6 +76,12 @@ public interface ISceneDal
     /// <summary>Moves a token (its position only). Throws <see cref="NotFoundException"/> for no such token.</summary>
     Task MoveTokenAsync(Guid id, double x, double y);
 
+    /// <summary>
+    /// Turns a token (its <see cref="SceneTokenDto.Rotation"/> only: a character token's facing,
+    /// design/BATTLE_MAP.md "Facing (stage 13)"). Throws <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task TurnTokenAsync(Guid id, double rotation);
+
     /// <summary>Deletes a token. A missing token does nothing.</summary>
     Task RemoveTokenAsync(Guid id);
 
