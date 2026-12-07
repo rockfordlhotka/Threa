@@ -211,6 +211,44 @@ DAL (`bytea` / large objects) would fit behind it unchanged. Images are served b
 (`GET /maps/images/{id}`: the map's GM, or a member of a table with a scene that uses it) with
 long cache headers.
 
+**Built (stage 2):**
+
+- Storage (migration 9): `Maps` (Id, OwnerPlayerId, Name, Json, Version, CreatedAt, UpdatedAt;
+  indexed by owner) holds the model above as one JSON document per row (`MapDto`, `MapDocumentDto`
+  and the element DTOs in `Threa.Dal/Dto/MapDto.cs`; coordinates and radii in grid squares,
+  colors CSS hex). `MapImages` (Id, Hash, ContentType, Width, Height, Length, Data BLOB,
+  UploadedByPlayerId, CreatedAt; unique per Hash and uploader). `IMapDal`, `IMapImageDal` (`AddOrGetAsync` by hash and uploader, `OpenReadAsync`
+  a stream that holds its connection until disposed; SQLite incremental blob I/O both ways).
+- The grid's `OffsetX`/`OffsetY` are **background image pixels** (where the grid's corner falls on
+  the image) and `PixelsPerSquare` is the image's scale; the background's placement on the
+  Background layer (`Images[]`, in squares) is derived from them on save. A new map has one
+  Background layer. `MapEdit` saves over the stored document, so the parts it doesn't carry yet
+  (walls, lights, regions, notes, other layers) survive; row version as tables have it.
+- Who: `MapEdit`/`MapList` are a game master's (`IsStaffRule` to create and list; fetch, save and
+  delete only the owner or an administrator: `MapAccessRule`, `MapEditRule`,
+  `AccessChecks.CanManageMap`). A map's background must be an image the GM may see.
+- Upload (`MapImageService.UploadAsync`, game masters only): the bytes go to a temporary file while
+  they are hashed and counted (refused past 30 MB), the type and size come from the header
+  (`MapImageHeader`: PNG IHDR, JPEG SOFn, WebP VP8/VP8L/VP8X; nothing else is accepted; refused past
+  8192 px a side), and an image the same GM already uploaded (same SHA-256) isn't stored again.
+  Another GM's copy of the same bytes is stored as their own row: an upload is what lets a GM use
+  an image, so sharing one row would lock the second GM out.
+- The endpoint (`Threa/Services/MapImageEndpoint.cs`) answers 401 signed out, 403 not allowed, 404
+  missing; `Cache-Control: private, max-age=31536000, immutable`, ETag = the hash (304 on a match).
+  Who may see an image: an administrator, the GM who uploaded it, the owner of a map that places it
+  (`AccessChecks.CanReadMapImageAsync`, where stage 3 adds members of a table with a scene using it).
+- Deleting a map keeps its images (another map or, later, a scene may use them). Images no map or
+  scene uses (including uploads never saved to a map) are left in the database; a cleanup can
+  come later.
+- Known costs, fine at today's scale: serving an image keeps a SQLite read open for the whole
+  download (WAL checkpoints wait for it), and "a map that places it" scans every map's JSON
+  (`GetOwnersOfMapsUsingImageAsync`). Stage 3 should keep a table of which maps and scenes use
+  which image rather than add another JSON scan.
+- Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
+  (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
+  nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
+  baked lighting).
+
 ## Geometry (GameMechanics/Map)
 
 Pure, static, deterministic code with no I/O, tested like the resolvers. Inputs are segments,
@@ -459,8 +497,8 @@ answered the map reports the fact and applies nothing.
 One PR each; each leaves the app working.
 
 1. **Geometry** (built): `GameMechanics/Map` queries and their tests. No UI, no storage.
-2. **Maps**: storage and migrations, image upload and endpoint, the GM's map list, grid and scale
-   setup on a plain image.
+2. **Maps** (built): storage and migrations, image upload and endpoint, the GM's map list, grid and
+   scale setup on a plain image.
 3. **Scenes and tokens**: activate a scene at a table; the canvas module; place, drag and remove
    tokens; everyone sees everything; ruler and ping; live updates.
 4. **Universal VTT import, walls and doors**: importer; wall/door editor; moves stop at walls;

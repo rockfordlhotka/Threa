@@ -28,6 +28,7 @@ internal static class SchemaInitializer
         new(6, "Medical skills in the Medical category, with their treatment times", MedicalSkillTreatmentTimes),
         new(7, "Characters at a table take its theme as their setting", AlignSettingsWithTables),
         new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
+        new(9, "Battle maps: the GMs' map library and map images", CreateMapTables),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -300,6 +301,39 @@ internal static class SchemaInitializer
     {
         if (!ColumnExists(connection, transaction, "EffectTemplates", "NextEffectJson"))
             Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN NextEffectJson TEXT");
+    }
+
+    // design/BATTLE_MAP.md "Map" and "Images": a map is one JSON document per row, with a row version
+    // as characters and tables have; image bytes are BLOBs here too (Rocky 2026-12-06), one row per
+    // distinct content (Hash) and uploader, so the one database file still backs up the whole game
+    // and a GM re-importing a map doesn't store it twice (per uploader: an upload is what lets a GM
+    // use an image, so another GM's copy of the same bytes is their own row)
+    private static void CreateMapTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS Maps (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                OwnerPlayerId INTEGER NOT NULL,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL,
+                Version INTEGER NOT NULL DEFAULT 1,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_Maps_OwnerPlayerId ON Maps(OwnerPlayerId);
+
+            CREATE TABLE IF NOT EXISTS MapImages (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                Hash TEXT NOT NULL,
+                ContentType TEXT NOT NULL,
+                Width INTEGER NOT NULL,
+                Height INTEGER NOT NULL,
+                Length INTEGER NOT NULL,
+                Data BLOB NOT NULL,
+                UploadedByPlayerId INTEGER NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_MapImages_Hash ON MapImages(Hash, UploadedByPlayerId);");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

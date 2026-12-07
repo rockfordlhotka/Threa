@@ -1,0 +1,348 @@
+@page "/gamemaster/maps/{Id:int}"
+@rendermode InteractiveServer
+
+@attribute [Authorize(Roles = "GameMaster,Administrator")]
+
+@using System.Globalization
+@using GameMechanics.Map
+@using Microsoft.AspNetCore.Authorization
+@using Threa.Dal.Dto
+@using Threa.Services
+
+@inject IDataPortal<MapEdit> mapPortal
+@inject ViewModel<MapEdit> vm
+@inject MapImageService imageService
+@inject RenderModeProvider RenderModeProvider
+
+<PageTitle>@(vm.Model?.Name ?? "Map")</PageTitle>
+
+<div class="info-box d-flex justify-content-between align-items-center">
+    <div>
+        <strong>Map: @(vm.Model?.Name ?? "...")</strong>
+        @if (vm.Model != null)
+        {
+            var (w, h) = vm.Model.SizeInMeters;
+            <span class="item-meta ms-3">@vm.Model.WidthSquares × @vm.Model.HeightSquares squares, @Format(w) × @Format(h) m</span>
+        }
+    </div>
+    <a href="/gamemaster/maps" class="btn btn-outline-secondary btn-sm">Back to Maps</a>
+</div>
+
+@if (!string.IsNullOrEmpty(UserErrors.For(vm)))
+{
+    <div class="alert alert-danger" data-testid="map-error">@UserErrors.For(vm)</div>
+}
+@if (message != null)
+{
+    <div class="alert alert-@(messageIsError ? "danger" : "success")" data-testid="map-message">@message</div>
+}
+
+@if (vm.Model == null)
+{
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="item-meta">@(loadFailed ? "This map couldn't be loaded." : "Loading map...")</div>
+        </div>
+    </div>
+}
+else
+{
+    var map = vm.Model;
+    <div class="row g-3">
+        <div class="col-lg-4">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="map-name">Name</label>
+                        <input id="map-name" type="text" class="form-control" maxlength="100" @bind="map.Name" @bind:event="oninput" />
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label" for="map-image">Background image</label>
+                        <InputFile id="map-image" class="form-control" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                                   OnChange="UploadAsync" disabled="@uploading" data-testid="map-image-input" />
+                        <div class="form-text">
+                            PNG, JPEG or WebP, up to @(MapImageService.MaxBytes / (1024 * 1024)) MB and @MapImageService.MaxPixelsPerSide pixels a side.
+                            @if (map.BackgroundImageId != null)
+                            {
+                                <br />@($"{map.BackgroundPixelWidth} × {map.BackgroundPixelHeight} px")
+                            }
+                        </div>
+                        @if (uploading)
+                        {
+                            <div class="item-meta mt-1">Uploading...</div>
+                        }
+                    </div>
+                    @if (map.BackgroundImageId != null)
+                    {
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="map.ClearBackgroundImage">Remove image</button>
+                    }
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="mb-2">
+                        <label class="form-label" for="grid-kind">Grid</label>
+                        <select id="grid-kind" class="form-select" @bind="map.GridKind">
+                            <option value="@MapGridKind.Square">Square</option>
+                            <option value="@MapGridKind.None">None (hidden)</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label" for="grid-pps">Pixels per square</label>
+                        <div class="input-group input-group-sm">
+                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -1)">-1</button>
+                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -0.1)">-.1</button>
+                            <input id="grid-pps" type="number" class="form-control" step="0.1" min="4"
+                                   @bind="map.PixelsPerSquare" @bind:after="GridMoved" data-testid="grid-pps" />
+                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 0.1)">+.1</button>
+                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 1)">+1</button>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label" for="grid-ox">Offset X (px)</label>
+                            <div class="input-group input-group-sm">
+                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, -1)">-</button>
+                                <input id="grid-ox" type="number" class="form-control" step="0.5"
+                                       @bind="map.OffsetX" @bind:after="GridMoved" data-testid="grid-offset-x" />
+                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, 1)">+</button>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label" for="grid-oy">Offset Y (px)</label>
+                            <div class="input-group input-group-sm">
+                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, -1)">-</button>
+                                <input id="grid-oy" type="number" class="form-control" step="0.5"
+                                       @bind="map.OffsetY" @bind:after="GridMoved" data-testid="grid-offset-y" />
+                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, 1)">+</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label" for="grid-w">Width (squares)</label>
+                            <input id="grid-w" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
+                                   @bind="map.WidthSquares" @bind:after="SizeEdited" data-testid="grid-width" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label" for="grid-h">Height (squares)</label>
+                            <input id="grid-h" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
+                                   @bind="map.HeightSquares" @bind:after="SizeEdited" data-testid="grid-height" />
+                        </div>
+                    </div>
+                    @if (map.BackgroundImageId != null)
+                    {
+                        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="FitToImage">Fit to image</button>
+                        <div class="form-text mb-2">Width and height follow the image as you change the scale or offset; set them by hand afterwards if the map is smaller.</div>
+                    }
+
+                    <div class="mb-2">
+                        <label class="form-label" for="grid-mps">Meters per square</label>
+                        <input id="grid-mps" type="number" class="form-control form-control-sm" step="0.1" min="0.1"
+                               @bind="map.MetersPerSquare" data-testid="grid-meters" />
+                        <div class="form-text">1.5 m is the usual 5 ft square.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-body">
+                    <label class="form-label" for="ambient">Ambient light: @Format(map.AmbientLight)</label>
+                    <input id="ambient" type="range" class="form-range" min="0" max="1" step="0.05" @bind="map.AmbientLight" @bind:event="oninput" />
+                    <div class="d-flex justify-content-between item-meta"><span>Dark</span><span>Daylight</span></div>
+                    <div class="form-check mt-2">
+                        <input id="baked" type="checkbox" class="form-check-input" @bind="map.BakedLighting" />
+                        <label class="form-check-label" for="baked">Lighting is painted into the image</label>
+                    </div>
+                </div>
+            </div>
+
+            <button type="button" class="btn btn-primary" @onclick="SaveAsync" disabled="@(!map.IsSavable || uploading)" data-testid="save-map">Save</button>
+            <button type="button" class="btn btn-outline-secondary ms-2" @onclick="ReloadAsync" disabled="@uploading">Discard changes</button>
+        </div>
+
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-body">
+                    @{
+                        var pps = map.PixelsPerSquare > 0 ? map.PixelsPerSquare : 100;
+                        var hasImage = map.BackgroundImageId != null && map.BackgroundPixelWidth > 0;
+                        var viewWidth = hasImage ? map.BackgroundPixelWidth : map.WidthSquares * pps;
+                        var viewHeight = hasImage ? map.BackgroundPixelHeight : map.HeightSquares * pps;
+                    }
+                    <div class="position-relative" style="max-width: 100%; @(hasImage ? "" : $"aspect-ratio: {Css(viewWidth)} / {Css(viewHeight)}; background: #555;")" data-testid="map-preview">
+                        @if (hasImage)
+                        {
+                            <img src="@MapImageService.UrlFor(map.BackgroundImageId!.Value)" alt="Map background"
+                                 style="display: block; width: 100%; height: auto;" data-testid="map-background" />
+                        }
+                        <svg viewBox="0 0 @Css(viewWidth) @Css(viewHeight)" preserveAspectRatio="none"
+                             style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;">
+                            @if (map.GridKind == MapGridKind.Square)
+                            {
+                                <defs>
+                                    <pattern id="map-grid" patternUnits="userSpaceOnUse"
+                                             x="@Css(map.OffsetX)" y="@Css(map.OffsetY)" width="@Css(pps)" height="@Css(pps)">
+                                        <path d="M @Css(pps) 0 L 0 0 0 @Css(pps)" fill="none" stroke="rgba(255, 64, 64, 0.9)"
+                                              stroke-width="1" vector-effect="non-scaling-stroke" />
+                                    </pattern>
+                                </defs>
+                                <rect x="@Css(map.OffsetX)" y="@Css(map.OffsetY)" width="@Css(map.WidthSquares * pps)" height="@Css(map.HeightSquares * pps)"
+                                      fill="url(#map-grid)" stroke="rgba(255, 64, 64, 0.9)" stroke-width="2" vector-effect="non-scaling-stroke" />
+                            }
+                            else
+                            {
+                                <rect x="@Css(map.OffsetX)" y="@Css(map.OffsetY)" width="@Css(map.WidthSquares * pps)" height="@Css(map.HeightSquares * pps)"
+                                      fill="none" stroke="rgba(255, 64, 64, 0.9)" stroke-dasharray="6 4" stroke-width="2" vector-effect="non-scaling-stroke" />
+                            }
+                        </svg>
+                    </div>
+                    <div class="form-text mt-2">
+                        Line the red grid up with the squares drawn on the image: set the pixels per square first, then the offset.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private bool uploading;
+    private bool loadFailed;
+    private string? message;
+    private bool messageIsError;
+
+    private enum Field { Pps, OffsetX, OffsetY }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        vm.ModelChanged += async () => await InvokeAsync(StateHasChanged);
+        vm.ModelPropertyChanged += async (s, a) => await InvokeAsync(StateHasChanged);
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        message = null;
+        await vm.RefreshAsync(async () => (MapEdit?)await mapPortal.FetchAsync(Id));
+        loadFailed = vm.Model == null;
+        sizeSetByHand = !(vm.Model?.SizeFitsImage ?? true);
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        var map = vm.Model;
+        if (map == null)
+            return;
+        message = null;
+        var file = e.File;
+        if (file.Size > MapImageService.MaxBytes)
+        {
+            ShowError(MapImageService.TooLargeMessage);
+            return;
+        }
+        uploading = true;
+        try
+        {
+            // Streamed from the browser to a temporary file on the server, then into the database
+            await using var stream = file.OpenReadStream(MapImageService.MaxBytes);
+            var result = await imageService.UploadAsync(stream);
+            if (result.Image is { } image)
+            {
+                map.SetBackgroundImage(image.Id, image.Width, image.Height);
+                sizeSetByHand = false;
+                message = result.AlreadyStored
+                    ? "That image was already stored; it's the background now. Save to keep it."
+                    : "Image uploaded. Line up the grid, then save.";
+                messageIsError = false;
+            }
+            else
+            {
+                ShowError(result.Error ?? UserErrors.Generic);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowError(UserErrors.Describe(ex) ?? UserErrors.Generic);
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+
+    private void Nudge(Field field, double by)
+    {
+        var map = vm.Model;
+        if (map == null)
+            return;
+        switch (field)
+        {
+            case Field.Pps:
+                map.PixelsPerSquare = Math.Round(Math.Max(4, map.PixelsPerSquare + by), 2);
+                break;
+            case Field.OffsetX:
+                map.OffsetX = Math.Round(map.OffsetX + by, 2);
+                break;
+            case Field.OffsetY:
+                map.OffsetY = Math.Round(map.OffsetY + by, 2);
+                break;
+        }
+        GridMoved();
+    }
+
+    // The map's size follows the image while the grid is being lined up, until the GM sets the
+    // size by hand (Fit to image hands it back to the image)
+    private bool sizeSetByHand;
+
+    private void GridMoved()
+    {
+        if (!sizeSetByHand)
+            vm.Model?.FitGridToImage();
+    }
+
+    private void SizeEdited() => sizeSetByHand = true;
+
+    private void FitToImage()
+    {
+        sizeSetByHand = false;
+        vm.Model?.FitGridToImage();
+    }
+
+    private async Task SaveAsync()
+    {
+        message = null;
+        await vm.SaveAsync();
+        if (vm.Exception == null)
+        {
+            message = "Saved.";
+            messageIsError = false;
+        }
+        else if (UserErrors.IsConcurrency(vm.Exception))
+        {
+            var why = UserErrors.Describe(vm.Exception);
+            await ReloadAsync();
+            ShowError(why ?? UserErrors.Generic);
+        }
+    }
+
+    private void ShowError(string text)
+    {
+        message = text;
+        messageIsError = true;
+    }
+
+    private static string Css(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string Format(double value) => value.ToString("0.##", CultureInfo.CurrentCulture);
+}
