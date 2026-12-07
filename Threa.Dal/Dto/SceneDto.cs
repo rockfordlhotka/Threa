@@ -31,6 +31,9 @@ public class SceneDto
 
     /// <summary>The map document (grid, layers, images, walls...), coordinates in grid squares.</summary>
     public MapDocumentDto Document { get; set; } = new();
+
+    /// <summary>Whose sight a player's view follows (its own column, like the token lock).</summary>
+    public SceneVisionMode VisionMode { get; set; }
 }
 
 /// <summary>A scene in a table's list of scenes: the row without its document.</summary>

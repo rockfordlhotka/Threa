@@ -30,6 +30,7 @@ internal static class SchemaInitializer
         new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
         new(9, "Battle maps: the GMs' map library and map images", CreateMapTables),
         new(10, "Battle maps: scenes at tables, their tokens, and which maps and scenes use each image", CreateSceneTables),
+        new(11, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -395,6 +396,27 @@ internal static class SchemaInitializer
 
         if (!ColumnExists(connection, transaction, "GameTables", "ActiveSceneId"))
             Execute(connection, transaction, "ALTER TABLE GameTables ADD COLUMN ActiveSceneId INTEGER");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 5)": one row per scene and character (a bitmask of the cells
+    // it has seen, and where it last saw each token), and whose sight a player's view follows
+    private static void CreateSceneExploration(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS SceneExploration (
+                SceneId INTEGER NOT NULL,
+                CharacterId INTEGER NOT NULL,
+                Columns INTEGER NOT NULL,
+                Rows INTEGER NOT NULL,
+                CellSize REAL NOT NULL,
+                Mask BLOB NOT NULL,
+                LastSeen TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                PRIMARY KEY (SceneId, CharacterId)
+            );
+            CREATE INDEX IF NOT EXISTS IX_SceneExploration_CharacterId ON SceneExploration(CharacterId);");
+        if (!ColumnExists(connection, transaction, "Scenes", "VisionMode"))
+            Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisionMode INTEGER NOT NULL DEFAULT 0");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

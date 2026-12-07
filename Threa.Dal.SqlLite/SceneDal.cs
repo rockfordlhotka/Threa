@@ -61,7 +61,7 @@ public class SceneDal : ISceneDal
         try
         {
             using var command = connection.CreateCommand(@"
-                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json
+                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode
                 FROM Scenes WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -77,7 +77,8 @@ public class SceneDal : ISceneDal
                 CreatedAt = MapDal.ReadDate(reader.GetString(5)),
                 UpdatedAt = MapDal.ReadDate(reader.GetString(6)),
                 TokensLocked = reader.GetInt64(7) != 0,
-                Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto()
+                Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto(),
+                VisionMode = (SceneVisionMode)reader.GetInt32(9)
             };
         }
         catch (NotFoundException)
@@ -223,6 +224,28 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetVisionModeAsync(int sceneId, SceneVisionMode mode)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // One field, in place; the scene's version is for its document
+            using var command = connection.CreateCommand("UPDATE Scenes SET VisionMode = @Mode WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@Mode", (int)mode);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the scene's vision mode", ex);
+        }
+    }
+
     public async Task DeleteSceneAsync(int id)
     {
         try
@@ -233,6 +256,7 @@ public class SceneDal : ISceneDal
                 using var command = connection.CreateCommand(@"
                     UPDATE GameTables SET ActiveSceneId = NULL WHERE ActiveSceneId = @Id;
                     DELETE FROM SceneTokens WHERE SceneId = @Id;
+                    DELETE FROM SceneExploration WHERE SceneId = @Id;
                     DELETE FROM MapImageUses WHERE SceneId = @Id;
                     DELETE FROM Scenes WHERE Id = @Id;");
                 command.Parameters.AddWithValue("@Id", id);

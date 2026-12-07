@@ -16,6 +16,11 @@ namespace GameMechanics.Map;
 /// out the tokens of NPCs hidden from players (<c>Character.VisibleToPlayers</c>) and hidden object
 /// tokens: the server never sends them. The table's GM (or an administrator) and its NPC agent see
 /// every token. <see cref="HasScene"/> is false when the table has no active scene.
+/// Stage 5 (design/BATTLE_MAP.md "Built (stage 5)"): a player is sent only the tokens their
+/// characters (or, with Shared vision, the party's) see now (<see cref="SceneVisibility"/>), the
+/// doors they have seen, their <see cref="Fog"/> with its last-seen markers, and the lights that
+/// light what they see; the GM gets everything with the party's fog as a tint, and can fetch the view
+/// as a character or the party (a second criterion: the GM only).
 /// </summary>
 [Serializable]
 public class SceneView : ReadOnlyBase<SceneView>
@@ -23,7 +28,30 @@ public class SceneView : ReadOnlyBase<SceneView>
     [ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
     {
-        Csla.Rules.BusinessRules.AddRule(typeof(SceneView), new TableAccessRule(Csla.Rules.AuthorizationActions.GetObject, TableAccess.Member, criteriaIndex: 0));
+        Csla.Rules.BusinessRules.AddRule(typeof(SceneView), new SceneViewRule());
+    }
+
+    /// <summary>
+    /// The table's members (<see cref="TableAccessRule"/>, <see cref="TableAccess.Member"/>); seeing it
+    /// as a character (a second criterion) only its game master or an administrator.
+    /// </summary>
+    private sealed class SceneViewRule : Csla.Rules.AuthorizationRuleAsync
+    {
+        private readonly TableAccessRule _member = new(Csla.Rules.AuthorizationActions.GetObject, TableAccess.Member, criteriaIndex: 0);
+
+        public SceneViewRule() : base(Csla.Rules.AuthorizationActions.GetObject)
+        {
+            CacheResult = false;
+        }
+
+        protected override async Task ExecuteAsync(Csla.Rules.IAuthorizationContext context, System.Threading.CancellationToken ct)
+        {
+            if (Criterion.TryGet<int>(context, 1, out _))
+                context.HasPermission = Criterion.TryGet<Guid>(context, 0, out var tableId)
+                    && await AccessChecks.IsTableGameMasterAsync(context.ApplicationContext, tableId);
+            else
+                await ((Csla.Rules.IAuthorizationRuleAsync)_member).ExecuteAsync(context, ct);
+        }
     }
 
     public static readonly PropertyInfo<Guid> TableIdProperty = RegisterProperty<Guid>(nameof(TableId));
@@ -153,15 +181,84 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(WallsProperty, value);
     }
 
-    [Fetch]
-    private async Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
-        [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
-        [Inject] ApplicationContext applicationContext)
+    public static readonly PropertyInfo<SceneVisionMode> VisionModeProperty = RegisterProperty<SceneVisionMode>(nameof(VisionMode));
+    /// <summary>Whose sight players' views follow: the party's (Shared) or each player's own characters'.</summary>
+    public SceneVisionMode VisionMode
     {
+        get => GetProperty(VisionModeProperty);
+        private set => LoadProperty(VisionModeProperty, value);
+    }
+
+    public static readonly PropertyInfo<int?> ViewingAsProperty = RegisterProperty<int?>(nameof(ViewingAs));
+    /// <summary>
+    /// The GM sees the scene as a player would: as this character (its own sight), or as the party
+    /// (<see cref="ViewAsParty"/>); null for the GM's own view.
+    /// </summary>
+    public int? ViewingAs
+    {
+        get => GetProperty(ViewingAsProperty);
+        private set => LoadProperty(ViewingAsProperty, value);
+    }
+
+    public static readonly PropertyInfo<SceneFog?> FogProperty = RegisterProperty<SceneFog?>(nameof(Fog));
+    /// <summary>
+    /// The viewer's fog of war (stage 5): a player's (what their characters, or the party, see and
+    /// have seen; the server sends no token outside it), the GM's tint (the party's), or null for the
+    /// table's agent (it sees everything, for now).
+    /// </summary>
+    public SceneFog? Fog
+    {
+        get => GetProperty(FogProperty);
+        private set => LoadProperty(FogProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<SceneLightGlow>?> LightsProperty = RegisterProperty<IReadOnlyList<SceneLightGlow>?>(nameof(Lights));
+    /// <summary>The lights to draw as glows (none with baked lighting; a player only those lighting what they see).</summary>
+    public IReadOnlyList<SceneLightGlow>? Lights
+    {
+        get => GetProperty(LightsProperty);
+        private set => LoadProperty(LightsProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<SceneCharacterChoice>?> PartyProperty = RegisterProperty<IReadOnlyList<SceneCharacterChoice>?>(nameof(Party));
+    /// <summary>The player characters on the scene (the GM's view only), for view-as and the fog brush.</summary>
+    public IReadOnlyList<SceneCharacterChoice>? Party
+    {
+        get => GetProperty(PartyProperty);
+        private set => LoadProperty(PartyProperty, value);
+    }
+
+    /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
+    public const int ViewAsParty = 0;
+
+    [Fetch]
+    private Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
+        [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
+        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext) =>
+        LoadAsync(tableId, null, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext);
+
+    /// <summary>The table's GM sees the scene as character <paramref name="viewAs"/> sees it, or as the party (<see cref="ViewAsParty"/>).</summary>
+    [Fetch]
+    private async Task FetchAsync(Guid tableId, int viewAs, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
+        [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
+        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext)
+    {
+        // The GM only (SceneViewRule)
+        await LoadAsync(tableId, viewAs, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext);
+    }
+
+    private async Task LoadAsync(Guid tableId, int? viewAs, ITableDal tableDal, ISceneDal sceneDal,
+        IChildDataPortal<SceneTokenList> tokenPortal, IChildDataPortal<MapWallList> wallPortal,
+        SceneVisibility visibility, ApplicationContext applicationContext)
+    {
+        Lights = [];
+        Party = [];
         var table = await tableDal.GetTableAsync(tableId);
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
         // The table's NPC agent runs its hidden NPCs too (it reads every character at its table)
-        var seesAll = isGm || ThreaPrincipal.AgentTableId(applicationContext.User) == tableId;
+        var isAgent = ThreaPrincipal.AgentTableId(applicationContext.User) == tableId;
+        // The GM seeing as a character sees what a player would
+        var seesAll = (isGm || isAgent) && viewAs == null;
 
         SceneDto? scene = null;
         if (table.ActiveSceneId is { } sceneId)
@@ -179,15 +276,16 @@ public class SceneView : ReadOnlyBase<SceneView>
         TableId = tableId;
         IsGameMaster = isGm;
         Name = scene?.Name ?? string.Empty;
+        ViewingAs = viewAs;
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false);
             Walls = wallPortal.FetchChild(new List<MapWallDto>(), seesAll);
             return;
         }
-        Walls = wallPortal.FetchChild(scene.Document.Walls, seesAll);
 
         SceneId = scene.Id;
+        VisionMode = scene.VisionMode;
         var grid = scene.Document.Grid;
         GridKind = grid.Kind;
         WidthSquares = grid.WidthSquares;
@@ -202,7 +300,80 @@ public class SceneView : ReadOnlyBase<SceneView>
             BackgroundWidth = background.Width;
             BackgroundHeight = background.Height;
         }
-        Tokens = tokenPortal.FetchChild(await sceneDal.GetTokensAsync(scene.Id), seesAll, isGm, scene.TokensLocked);
+        var tokens = await sceneDal.GetTokensAsync(scene.Id);
+        if (isAgent && !isGm)
+        {
+            // The agent keeps the GM-like view for now (stage 10 gives NPCs their own sight)
+            Tokens = tokenPortal.FetchChild(tokens, true, false, scene.TokensLocked);
+            Walls = wallPortal.FetchChild(scene.Document.Walls, true);
+            return;
+        }
+
+        // Vision (stage 5): what the party's characters see now, recorded as they see it
+        var now = CharacterChronicle.TableTime(table);
+        var vision = await visibility.GetAsync(scene, tokens, now);
+        if (isGm)
+        {
+            Party = tokens.Where(SceneVisibility.IsPartyToken)
+                .Select(t => new SceneCharacterChoice(t.CharacterId!.Value, t.Character is { Name.Length: > 0 } c ? c.Name : t.Name))
+                .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        if (seesAll)
+        {
+            // The GM: every token, every wall, and the party's fog as a tint
+            Tokens = tokenPortal.FetchChild(tokens, true, true, scene.TokensLocked);
+            Walls = wallPortal.FetchChild(scene.Document.Walls, true);
+            Fog = SceneFogs.For(vision, vision.Party, tokens, tokens.Select(t => t.Id).ToHashSet(), now, tint: true);
+            Lights = SceneFogs.Glows(vision, scene.Document, vision.Party, all: true);
+            return;
+        }
+
+        // A player (or the GM seeing as one): through their own characters' eyes, or the party's
+        List<int> own;
+        bool shared;
+        if (viewAs is { } asWho)
+        {
+            own = asWho == ViewAsParty ? [] : [asWho];
+            shared = asWho == ViewAsParty;
+        }
+        else
+        {
+            var me = ThreaPrincipal.PlayerId(applicationContext.User);
+            own = (await tableDal.GetTableCharactersAsync(tableId)).Where(tc => me != null && tc.PlayerId == me)
+                .Select(tc => tc.CharacterId).ToList();
+            shared = scene.VisionMode == SceneVisionMode.Shared;
+        }
+        var through = shared ? vision.Party : own;
+        var visible = through.Where(vision.Eyes.ContainsKey).SelectMany(id => vision.Eyes[id].Sees.Append(vision.Eyes[id].TokenId)).ToHashSet();
+        // Their own tokens, always
+        foreach (var t in tokens.Where(t => t.CharacterId is { } id && own.Contains(id) && SceneVisibility.IsPartyToken(t)))
+            visible.Add(t.Id);
+        var shown = tokens.Where(t => SceneView.PlayersSee(t) && visible.Contains(t.Id)).ToList();
+        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked);
+        Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
+        Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
+        // Doors where they have looked
+        var seen = vision.Shape.Empty();
+        foreach (var id in through)
+        {
+            seen.UnionWith(vision.ExploredBy(id));
+            if (vision.Eyes.TryGetValue(id, out var eye))
+                seen.UnionWith(eye.VisibleNow);
+        }
+        Walls = wallPortal.FetchChild(scene.Document.Walls.Where(w => SeenWall(seen, w)).ToList(), false);
+    }
+
+    // A wall any cell around its middle or ends has been seen in (walls run along cell edges)
+    private static bool SeenWall(FogMask seen, MapWallDto wall)
+    {
+        const double nudge = 0.05;
+        foreach (var (x, y) in new[] { (wall.A.X, wall.A.Y), (wall.B.X, wall.B.Y), ((wall.A.X + wall.B.X) / 2, (wall.A.Y + wall.B.Y) / 2) })
+        {
+            if (seen.AtSquares(x - nudge, y - nudge) || seen.AtSquares(x + nudge, y - nudge)
+                || seen.AtSquares(x - nudge, y + nudge) || seen.AtSquares(x + nudge, y + nudge))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The background image's placement: the first image on the lowest Background layer.</summary>

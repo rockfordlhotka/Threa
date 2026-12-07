@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+/// <summary>
+/// What each player character on a scene sees now (design/BATTLE_MAP.md "Vision and fog of war",
+/// "Server shape"), computed by <see cref="SceneVisibility"/> for one state of the scene (its walls,
+/// doors, lights and tokens).
+/// </summary>
+public sealed class SceneVision
+{
+    internal SceneVision(int sceneId, string stateKey, double metersPerSquare, FogMask shape, MapLightField light,
+        FogMask? litCells, IReadOnlyDictionary<int, SceneEye> eyes, Dictionary<int, SceneExplorationDto> exploration)
+    {
+        SceneId = sceneId;
+        StateKey = stateKey;
+        MetersPerSquare = metersPerSquare;
+        Shape = shape;
+        Light = light;
+        LitCells = litCells;
+        Eyes = eyes;
+        ExplorationRows = exploration;
+    }
+
+    public int SceneId { get; }
+    internal string StateKey { get; }
+    public double MetersPerSquare { get; }
+
+    /// <summary>The grid of cells masks use (empty).</summary>
+    public FogMask Shape { get; }
+
+    public MapLightField Light { get; }
+
+    /// <summary>The lit cells; null when the whole scene is lit.</summary>
+    public FogMask? LitCells { get; }
+
+    /// <summary>The player characters with a token on the scene, by character id.</summary>
+    public IReadOnlyDictionary<int, SceneEye> Eyes { get; }
+
+    // Each character's exploration as stored after this state was seen (changed only under the scene's lock)
+    internal Dictionary<int, SceneExplorationDto> ExplorationRows { get; }
+
+    /// <summary>The characters with a record of the scene or a token on it: the party, for Shared vision.</summary>
+    public IReadOnlyCollection<int> Party => Eyes.Keys.Union(ExplorationRows.Keys).ToList();
+
+    /// <summary>What a character has explored (empty when it has seen nothing).</summary>
+    public FogMask ExploredBy(int characterId) =>
+        ExplorationRows.TryGetValue(characterId, out var row) && FogMask.FromStored(row, Shape) is { } mask ? mask : Shape.Empty();
+
+    /// <summary>A character's last-seen records (none: empty).</summary>
+    public IReadOnlyList<SceneLastSeenDto> LastSeenBy(int characterId) =>
+        ExplorationRows.TryGetValue(characterId, out var row) ? row.LastSeen : [];
+}
+
+/// <summary>A player character's sight from its token (meters), and what it sees now.</summary>
+public sealed class SceneEye
+{
+    internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees)
+    {
+        CharacterId = characterId;
+        TokenId = tokenId;
+        Center = center;
+        Sight = sight;
+        VisibleNow = visibleNow;
+        Sees = sees;
+    }
+
+    public int CharacterId { get; }
+    public Guid TokenId { get; }
+    public MapPoint Center { get; }
+
+    /// <summary>The sight polygon (<see cref="MapVision.SightPolygon"/>).</summary>
+    public IReadOnlyList<MapPoint> Sight { get; }
+
+    /// <summary>The cells it sees now: in sight and lit, or near enough to see in the dark.</summary>
+    public FogMask VisibleNow { get; }
+
+    /// <summary>The tokens it sees now (only tokens players may see; not its own).</summary>
+    public IReadOnlySet<Guid> Sees { get; }
+}
+
+/// <summary>How the GM's fog brush changes what characters have explored.</summary>
+public enum FogEditKind
+{
+    /// <summary>Marks the area explored.</summary>
+    Reveal,
+
+    /// <summary>Marks the area unexplored again (what a character sees now comes back at once).</summary>
+    Hide,
+
+    /// <summary>Forgets everything the characters have seen of the scene: explored area and last-seen markers.</summary>
+    Reset
+}
+
+/// <summary>
+/// The scenes' computed vision, in memory (a singleton): each scene's last computed state, its walls
+/// and light field and the sight polygons of tokens that haven't moved, so viewers fetching the same
+/// state share one computation.
+/// </summary>
+public sealed class SceneVisionCache
+{
+    internal sealed class Entry
+    {
+        public readonly SemaphoreSlim Lock = new(1, 1);
+        public SceneVision? Current;
+        public string? GeometryKey;
+        public IReadOnlyList<MapWall> Walls = [];
+        public MapLightField? Light;
+        public FogMask? Shape;
+        public FogMask? LitCells;
+        public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> Sight = [];
+    }
+
+    private readonly ConcurrentDictionary<int, Entry> _entries = new();
+
+    internal Entry For(int sceneId) => _entries.GetOrAdd(sceneId, _ => new Entry());
+
+    /// <summary>Drops a scene's cached vision (it is computed again on the next view).</summary>
+    public void Forget(int sceneId) => _entries.TryRemove(sceneId, out _);
+}
+
+/// <summary>
+/// Computes what the player characters on a scene see (design/BATTLE_MAP.md "Server shape":
+/// <c>SceneVisibility</c>) and records it: each character's explored cells (a union, never less) and
+/// last-seen markers (<see cref="ISceneExplorationDal"/>). Computed when a viewer asks for the scene
+/// (<see cref="SceneView"/>) and its state has changed since (a token moved, a door, a wall, a light),
+/// so only scenes someone is looking at are computed; the result is shared by every viewer of that
+/// state (<see cref="SceneVisionCache"/>). Callers check who may see what; this sees for everyone.
+/// </summary>
+public sealed class SceneVisibility
+{
+    private readonly SceneVisionCache _cache;
+    private readonly ISceneExplorationDal _explorationDal;
+    private readonly IUnitOfWork _unitOfWork;
+
+    public SceneVisibility(SceneVisionCache cache, ISceneExplorationDal explorationDal, IUnitOfWork unitOfWork)
+    {
+        _cache = cache;
+        _explorationDal = explorationDal;
+        _unitOfWork = unitOfWork;
+    }
+
+    /// <summary>
+    /// The vision of <paramref name="scene"/> with <paramref name="tokens"/> where they stand, at game
+    /// time <paramref name="gameTime"/> (seconds; last-seen markers are timed with it). Records what
+    /// the characters see when the state is new. Don't call it inside a unit of work.
+    /// </summary>
+    public async Task<SceneVision> GetAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime)
+    {
+        var entry = _cache.For(scene.Id);
+        var key = StateKey(scene, tokens);
+        await entry.Lock.WaitAsync();
+        try
+        {
+            if (entry.Current is { } current && current.StateKey == key)
+                return current;
+            var vision = Compute(entry, scene, tokens, key);
+            await _unitOfWork.RunAsync(async () =>
+            {
+                var rows = (await _explorationDal.GetExplorationAsync(scene.Id)).ToDictionary(r => r.CharacterId);
+                var present = tokens.Where(SceneView.PlayersSee).Select(t => t.Id).ToHashSet();
+                foreach (var characterId in vision.Eyes.Keys.Union(rows.Keys).ToList())
+                {
+                    vision.Eyes.TryGetValue(characterId, out var eye);
+                    var isNew = !rows.TryGetValue(characterId, out var row);
+                    row ??= new SceneExplorationDto { SceneId = scene.Id, CharacterId = characterId };
+                    var mask = FogMask.FromStored(row, vision.Shape);
+                    var changed = isNew || mask == null;
+                    mask ??= vision.Shape.Empty();
+                    if (eye != null && mask.UnionWith(eye.VisibleNow))
+                        changed = true;
+                    var seen = eye == null
+                        ? new Dictionary<Guid, (double X, double Y)>()
+                        : tokens.Where(t => eye.Sees.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
+                    if (MapVision.UpdateLastSeen(row.LastSeen, seen, present, eye?.VisibleNow ?? vision.Shape, gameTime))
+                        changed = true;
+                    if (changed)
+                    {
+                        row.Columns = mask.Columns;
+                        row.Rows = mask.Rows;
+                        row.CellSize = mask.CellSize;
+                        row.Mask = mask.ToBytes();
+                        await _explorationDal.SaveExplorationAsync(row);
+                    }
+                    vision.ExplorationRows[characterId] = row;
+                }
+            });
+            entry.Current = vision;
+            return vision;
+        }
+        catch
+        {
+            // Computed again next time
+            entry.Current = null;
+            throw;
+        }
+        finally
+        {
+            entry.Lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// The GM's fog brush on <paramref name="scene"/>: reveals or hides the cells within
+    /// <paramref name="radius"/> squares of the <paramref name="stroke"/> (squares) for each of
+    /// <paramref name="characterIds"/>, or resets what they have seen. Don't call it inside a unit of work.
+    /// </summary>
+    public async Task EditAsync(SceneDto scene, IReadOnlyCollection<int> characterIds, FogEditKind kind,
+        IReadOnlyList<MapPoint> stroke, double radius)
+    {
+        var entry = _cache.For(scene.Id);
+        await entry.Lock.WaitAsync();
+        try
+        {
+            await _unitOfWork.RunAsync(async () =>
+            {
+                if (kind == FogEditKind.Reset)
+                {
+                    await _explorationDal.DeleteExplorationAsync(scene.Id, characterIds);
+                    return;
+                }
+                var shape = FogMask.For(scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares);
+                var rows = (await _explorationDal.GetExplorationAsync(scene.Id)).ToDictionary(r => r.CharacterId);
+                foreach (var characterId in characterIds.Distinct())
+                {
+                    var row = rows.GetValueOrDefault(characterId) ?? new SceneExplorationDto { SceneId = scene.Id, CharacterId = characterId };
+                    var mask = FogMask.FromStored(row, shape) ?? shape.Empty();
+                    mask.PaintStroke(stroke, radius, kind == FogEditKind.Reveal);
+                    row.Columns = mask.Columns;
+                    row.Rows = mask.Rows;
+                    row.CellSize = mask.CellSize;
+                    row.Mask = mask.ToBytes();
+                    await _explorationDal.SaveExplorationAsync(row);
+                }
+            });
+        }
+        finally
+        {
+            // What they see now is added back on the next view
+            entry.Current = null;
+            entry.Lock.Release();
+        }
+    }
+
+    private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)
+    {
+        var doc = scene.Document;
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        var geometryKey = GeometryKey(scene);
+        if (entry.GeometryKey != geometryKey || entry.Light == null || entry.Shape == null)
+        {
+            entry.Walls = MapWallMapping.ToGeometry(doc);
+            entry.Light = MapLightField.For(doc, entry.Walls);
+            entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
+            entry.LitCells = entry.Light.LitCells(entry.Shape, mps);
+            entry.Sight = [];
+            entry.GeometryKey = geometryKey;
+        }
+        var walls = entry.Walls;
+        var light = entry.Light;
+        var shape = entry.Shape;
+
+        var sight = new Dictionary<(Guid, double, double), IReadOnlyList<MapPoint>>();
+        var eyes = new Dictionary<int, SceneEye>();
+        foreach (var token in tokens.Where(IsPartyToken))
+        {
+            var center = new MapPoint(token.X * mps, token.Y * mps);
+            var sightKey = (token.Id, token.X, token.Y);
+            if (!entry.Sight.TryGetValue(sightKey, out var polygon))
+                polygon = MapVision.SightPolygon(center, walls);
+            sight[sightKey] = polygon;
+            // Walls out of sight range can't hide anything in it
+            var near = walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList();
+            var visible = shape.Empty();
+            MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
+            var sees = tokens
+                .Where(t => t.Id != token.Id && SceneView.PlayersSee(t)
+                    && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, light))
+                .Select(t => t.Id)
+                .ToHashSet();
+            eyes[token.CharacterId!.Value] = new SceneEye(token.CharacterId.Value, token.Id, center, polygon, visible, sees);
+        }
+        entry.Sight = sight;
+        return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []);
+    }
+
+    /// <summary>A player character's token (it has sight; an NPC's is stage 10's).</summary>
+    public static bool IsPartyToken(SceneTokenDto token) =>
+        token.Kind == SceneTokenKind.Character && token.CharacterId != null && token.Character is { IsNpc: false };
+
+    // What the walls, doors and lights are: the document's version (the editor) and its last change
+    // (a door's state is set in place without moving the version)
+    private static string GeometryKey(SceneDto scene) =>
+        string.Create(CultureInfo.InvariantCulture, $"{scene.Id}|{scene.Version}|{scene.UpdatedAt.Ticks}");
+
+    // The geometry and every token that counts for sight
+    private static string StateKey(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
+    {
+        var key = new StringBuilder(GeometryKey(scene));
+        foreach (var t in tokens.OrderBy(t => t.Id))
+            key.Append(CultureInfo.InvariantCulture, $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)}");
+        return key.ToString();
+    }
+}
