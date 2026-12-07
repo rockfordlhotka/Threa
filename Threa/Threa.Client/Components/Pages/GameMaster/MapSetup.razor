@@ -12,6 +12,8 @@
 @inject IDataPortal<MapEdit> mapPortal
 @inject ViewModel<MapEdit> vm
 @inject MapImageService imageService
+@inject MapImportService importService
+@inject NavigationManager Navigation
 @inject RenderModeProvider RenderModeProvider
 
 <PageTitle>@(vm.Model?.Name ?? "Map")</PageTitle>
@@ -77,6 +79,15 @@ else
                     {
                         <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="map.ClearBackgroundImage">Remove image</button>
                     }
+                    <div class="mt-3">
+                        <label class="form-label" for="reimport">Import a map file into this map</label>
+                        <InputFile id="reimport" class="form-control form-control-sm" accept=".dd2vtt,.uvtt,.df2vtt"
+                                   OnChange="ReimportAsync" disabled="@uploading" data-testid="reimport-map" />
+                        <div class="form-text">
+                            Universal VTT. Replaces the image, grid and the walls, doors and lights that came from a
+                            file before; what you added here is kept. Unsaved changes on this page are lost.
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -215,6 +226,10 @@ else
     [Parameter]
     public int Id { get; set; }
 
+    /// <summary>What an import just put on the map (from the map list's import).</summary>
+    [SupplyParameterFromQuery(Name = "imported")]
+    public string? Imported { get; set; }
+
     private bool uploading;
     private bool loadFailed;
     private string? message;
@@ -229,6 +244,49 @@ else
         vm.ModelChanged += async () => await InvokeAsync(StateHasChanged);
         vm.ModelPropertyChanged += async (s, a) => await InvokeAsync(StateHasChanged);
         await ReloadAsync();
+        if (!string.IsNullOrEmpty(Imported))
+        {
+            message = Imported;
+            messageIsError = false;
+            // Once: take it out of the address so a reload doesn't show it again
+            Navigation.NavigateTo($"/gamemaster/maps/{Id}", replace: true);
+        }
+    }
+
+    // Imports a Universal VTT file into this map, then reloads it
+    private async Task ReimportAsync(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        message = null;
+        if (file.Size > UniversalVtt.MaxFileBytes)
+        {
+            ShowError(MapImportService.TooLargeMessage);
+            return;
+        }
+        uploading = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(UniversalVtt.MaxFileBytes);
+            var result = await importService.ImportAsync(stream, Id, null);
+            if (result.Summary is { } summary)
+            {
+                await ReloadAsync();
+                message = summary.Describe();
+                messageIsError = false;
+            }
+            else
+            {
+                ShowError(result.Error ?? UserErrors.Generic);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowError(UserErrors.Describe(ex) ?? UserErrors.Generic);
+        }
+        finally
+        {
+            uploading = false;
+        }
     }
 
     private async Task ReloadAsync()
