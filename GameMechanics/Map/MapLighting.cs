@@ -32,6 +32,9 @@ public sealed record MapLight(MapPoint Position, double BrightRadius, double Dim
     /// <summary>The light's color as 6 hex digits (RRGGBB), for drawing only.</summary>
     public string? Color { get; init; }
 
+    /// <summary>Fire: drawn flickering (for drawing only; the light it gives doesn't change).</summary>
+    public bool Flicker { get; init; }
+
     /// <summary>How far the light reaches at all: the larger of the two radii.</summary>
     public double Reach => Math.Max(BrightRadius, DimRadius);
 }

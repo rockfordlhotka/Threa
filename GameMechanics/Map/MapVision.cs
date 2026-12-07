@@ -279,7 +279,8 @@ public sealed class MapLightField
             RotationDegrees = light.Rotation - 90,
             BlockedByWalls = light.BlockedByWalls,
             On = light.On,
-            Color = (light.Color ?? string.Empty).TrimStart('#') is { Length: >= 6 } hex ? hex[..6] : null
+            Color = (light.Color ?? string.Empty).TrimStart('#') is { Length: >= 6 } hex ? hex[..6] : null,
+            Flicker = light.Flicker
         };
 
     /// <summary>A scene document's light field (its walls and its lights in play, in meters).</summary>
@@ -299,8 +300,9 @@ public sealed class MapLightField
     }
 
     /// <summary>
-    /// The light a token carries, in meters, around its middle, stopped by walls that stop light;
-    /// null when it carries none (no radius) or players may not see it (<see cref="SceneView.PlayersSee(SceneTokenDto, MapDocumentDto)"/>).
+    /// The light a token carries, in meters, around its middle, stopped by walls that stop light, a
+    /// cone (stage 12) pointing where the token's rotation does; null when it carries none (no
+    /// radius) or players may not see it (<see cref="SceneView.PlayersSee(SceneTokenDto, MapDocumentDto)"/>).
     /// </summary>
     public static MapLight? TokenLight(MapDocumentDto doc, SceneTokenDto token)
     {
@@ -313,7 +315,11 @@ public sealed class MapLightField
             Position = new MapPointDto { X = token.X, Y = token.Y },
             BrightRadius = light.BrightRadius,
             DimRadius = Math.Max(light.BrightRadius, light.DimRadius),
-            Color = light.Color
+            Color = light.Color,
+            // The same light as a document's: a cone aimed by the token (its rotation, clockwise from up)
+            Angle = light.Angle,
+            Rotation = token.Rotation,
+            Flicker = light.Flicker
         }, mps);
     }
 }

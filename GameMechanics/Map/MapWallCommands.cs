@@ -32,7 +32,16 @@ public enum WallKind
     SecretDoor,
 
     /// <summary>Stops movement only: seen and lit through.</summary>
-    Window
+    Window,
+
+    /// <summary>Stops movement and sight; lets light through (stage 12).</summary>
+    FrostedWindow,
+
+    /// <summary>
+    /// A window with shutters (stage 12, <see cref="MapDoorKind.Shutter"/>): stops movement always; open,
+    /// sight and light pass; closed, they don't. Opened and closed as a door is (<see cref="DoorSetter"/>).
+    /// </summary>
+    ShutteredWindow
 }
 
 /// <summary>The refusals and notices of the wall and door commands, for the user.</summary>
@@ -41,6 +50,7 @@ public static class WallMessages
     public const string WallInTheWay = "A wall is in the way.";
     public const string DoorClosed = "The door is closed.";
     public const string DoorLocked = "The door is locked.";
+    public const string ShuttersBarred = "The shutters are barred.";
     public const string DoorGone = "That door is no longer there.";
     public const string WallGone = "That wall is no longer there.";
     public const string NotADoor = "That isn't a door.";
@@ -69,34 +79,51 @@ public static class MapWallChanges
     {
         { Door: MapDoorKind.Door } => WallKind.Door,
         { Door: MapDoorKind.Secret } => WallKind.SecretDoor,
+        { Door: MapDoorKind.Shutter } => WallKind.ShutteredWindow,
         { IsObject: true } => WallKind.Object,
         { Move: not MapWallRestriction.None, Sight: MapWallRestriction.None, Light: MapWallRestriction.None } => WallKind.Window,
+        { Move: not MapWallRestriction.None, Sight: not MapWallRestriction.None, Light: MapWallRestriction.None } => WallKind.FrostedWindow,
         _ => WallKind.Wall
     };
 
     /// <summary>
     /// Makes <paramref name="wall"/> a <paramref name="kind"/>: the kind's preset for Move, Sight,
     /// Light, door and object. A door keeps its state when it stays a door (a secret door revealed
-    /// as an ordinary one stays closed or locked); cover stays only on an object.
+    /// as an ordinary one stays closed or locked; a door made shutters too); cover stays only on an object.
     /// </summary>
     public static void ApplyKind(MapWallDto wall, WallKind kind)
     {
         var wasDoor = wall.Door != MapDoorKind.None;
         wall.Move = MapWallRestriction.Normal;
         wall.Sight = kind == WallKind.Window ? MapWallRestriction.None : MapWallRestriction.Normal;
-        wall.Light = kind == WallKind.Window ? MapWallRestriction.None : MapWallRestriction.Normal;
+        wall.Light = kind is WallKind.Window or WallKind.FrostedWindow ? MapWallRestriction.None : MapWallRestriction.Normal;
         wall.IsObject = kind == WallKind.Object;
-        wall.Door = kind switch
-        {
-            WallKind.Door => MapDoorKind.Door,
-            WallKind.SecretDoor => MapDoorKind.Secret,
-            _ => MapDoorKind.None
-        };
+        wall.Door = DoorOf(kind);
         if (wall.Door == MapDoorKind.None || !wasDoor)
             wall.DoorState = MapDoorState.Closed;
         if (!wall.IsObject)
             wall.Cover = MapWallCover.None;
     }
+
+    /// <summary>The door kind a wall kind is (<see cref="MapDoorKind.None"/> for a wall that isn't one).</summary>
+    public static MapDoorKind DoorOf(WallKind kind) => kind switch
+    {
+        WallKind.Door => MapDoorKind.Door,
+        WallKind.SecretDoor => MapDoorKind.Secret,
+        WallKind.ShutteredWindow => MapDoorKind.Shutter,
+        _ => MapDoorKind.None
+    };
+
+    /// <summary>What the GM calls a door of this kind: "Door", "Secret door", "Shutters".</summary>
+    public static string DoorName(WallKind kind) => kind switch
+    {
+        WallKind.SecretDoor => "Secret door",
+        WallKind.ShutteredWindow => "Shutters",
+        _ => "Door"
+    };
+
+    /// <summary>Whether players see and use a door of this kind (an ordinary door, or shutters).</summary>
+    public static bool PlayersUse(MapDoorKind kind) => kind is MapDoorKind.Door or MapDoorKind.Shutter;
 
     /// <summary>
     /// Reveals a secret door to the players: it becomes an ordinary door and keeps everything else
@@ -382,8 +409,9 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
 
 /// <summary>
 /// Opens, closes, locks or unlocks a door on the table's active scene (design/BATTLE_MAP.md "Server
-/// shape"). The table's game master sets any door (a secret one too) to any state. A player opens
-/// or closes an ordinary door that isn't locked, while token movement isn't locked, when one of
+/// shape"), or a shuttered window's shutters (stage 12: "locked" bars them). The table's game master
+/// sets any door (a secret one too) to any state. A player opens or closes an ordinary door, or
+/// shutters, that isn't locked, while token movement isn't locked, when one of
 /// their tokens can reach it (<see cref="Reach"/>: its edge within <see cref="ReachMeters"/> and no
 /// wall in between). The state is the scene's own, set in place (<see cref="ISceneDal.SetDoorStateAsync"/>);
 /// the table's map views redraw.
@@ -431,13 +459,14 @@ public class DoorSetter : CommandBase<DoorSetter>
             else
             {
                 // A secret door isn't there for players: the same answer as no door at all; nor is a
-                // door on a layer out of play or a GM layer (stage 6)
-                if (door == null || door.Door != MapDoorKind.Door || !MapLayers.DoorShownToPlayers(scene.Document, door.LayerId))
+                // door on a layer out of play or a GM layer (stage 6). Shutters (stage 12) are used as
+                // doors are
+                if (door == null || !MapWallChanges.PlayersUse(door.Door) || !MapLayers.DoorShownToPlayers(scene.Document, door.LayerId))
                     throw new InvalidOperationException(WallMessages.DoorGone);
                 if (state == MapDoorState.Locked)
                     throw new InvalidOperationException(WallMessages.OnlyGmLocks);
                 if (door.DoorState == MapDoorState.Locked)
-                    throw new InvalidOperationException(WallMessages.DoorLocked);
+                    throw new InvalidOperationException(door.Door == MapDoorKind.Shutter ? WallMessages.ShuttersBarred : WallMessages.DoorLocked);
                 // Doors are part of moving about: locked token movement holds them too
                 if (scene.TokensLocked)
                     throw new InvalidOperationException(SceneMessages.TokensLocked);

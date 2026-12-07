@@ -264,6 +264,17 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(NotesProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<MapLightInfo>?> MapLightsProperty = RegisterProperty<IReadOnlyList<MapLightInfo>?>(nameof(MapLights));
+    /// <summary>
+    /// The scene's document lights with their settings, on or off, for the GM's Light tool (stage 12;
+    /// the GM's own view only: everyone else gets only the glows of <see cref="Lights"/>).
+    /// </summary>
+    public IReadOnlyList<MapLightInfo>? MapLights
+    {
+        get => GetProperty(MapLightsProperty);
+        private set => LoadProperty(MapLightsProperty, value);
+    }
+
     /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
     public const int ViewAsParty = 0;
 
@@ -317,6 +328,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         Overlays = [];
         Layers = [];
         Notes = [];
+        MapLights = [];
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false, new MapDocumentDto());
@@ -348,6 +360,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         {
             Layers = MapLayerViews.Layers(scene.Document, tokens);
             Notes = MapLayerViews.Notes(scene.Document);
+            MapLights = MapLightInfo.For(scene.Document);
         }
         if (isAgent && !isGm)
         {
@@ -555,6 +568,15 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(SizeMetersProperty, value);
     }
 
+    public static readonly PropertyInfo<double> RotationProperty = RegisterProperty<double>(nameof(Rotation));
+    /// <summary>The token's rotation in degrees clockwise from up (north), 0 to 360: a character token's
+    /// facing (stage 13), an object token's light direction (stage 12).</summary>
+    public double Rotation
+    {
+        get => GetProperty(RotationProperty);
+        private set => LoadProperty(RotationProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     public bool IsNpc
     {
@@ -665,9 +687,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
             ItemTemplateId = token.ItemTemplateId;
             ImageId = token.ImageId;
             Hidden = token.Hidden;
-            Light = token.Light is { } light
-                ? new SceneTokenLightDto { BrightRadius = light.BrightRadius, DimRadius = light.DimRadius, Color = light.Color }
-                : null;
+            Light = token.Light?.Copy();
         }
     }
 
@@ -687,7 +707,8 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         X = token.X;
         Y = token.Y;
         SizeMeters = token.SizeMeters > 0 ? token.SizeMeters : 1.0;
-        IsNpc = token.Character?.IsNpc ?? false;
+        Rotation = token.Rotation;
+        IsNpc =token.Character?.IsNpc ?? false;
         HiddenFromPlayers = !SceneView.PlayersSee(token);
         IsMine = isMine;
         CanMove = canMove;

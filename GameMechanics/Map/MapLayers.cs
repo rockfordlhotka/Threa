@@ -44,6 +44,9 @@ public static class MapLayers
     /// <summary>The kinds drawn walls can go on (the Walls layer, or a layer that comes and goes: rubble, a secret room).</summary>
     public static bool HoldsWalls(MapLayerKind kind) => kind is MapLayerKind.Walls or MapLayerKind.Overlay or MapLayerKind.Objects or MapLayerKind.Gm;
 
+    /// <summary>The kinds the GM's lights can go on (stage 12: the Lights layer, or a layer that comes and goes: a lamp in the secret room).</summary>
+    public static bool HoldsLights(MapLayerKind kind) => kind is MapLayerKind.Lights or MapLayerKind.Overlay or MapLayerKind.Objects or MapLayerKind.Gm;
+
     /// <summary>The kinds object tokens can go on (a GM layer's are the GM's markers).</summary>
     public static bool HoldsObjects(MapLayerKind kind) => kind is MapLayerKind.Objects or MapLayerKind.Gm;
 

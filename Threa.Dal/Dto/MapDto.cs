@@ -178,7 +178,11 @@ public enum MapDoorKind
 {
     None = 0,
     Door = 1,
-    Secret = 2
+    Secret = 2,
+
+    /// <summary>A shuttered window (design/BATTLE_MAP.md "Windows (stage 12)"): opened and closed as a door
+    /// is, but it stops movement either way; open, sight and light pass.</summary>
+    Shutter = 3
 }
 
 public enum MapDoorState
@@ -222,11 +226,16 @@ public class MapWallDto
     public bool Imported { get; set; }
 }
 
-/// <summary>A light source. Radii are in grid squares.</summary>
+/// <summary>
+/// A light source (design/BATTLE_MAP.md "Lighting": one light, wherever it is). Radii are in grid squares.
+/// </summary>
 public class MapLightDto
 {
     public Guid Id { get; set; }
     public Guid LayerId { get; set; }
+
+    /// <summary>The GM's name for it ("Brazier"; the GM's only, never sent to players); empty for none.</summary>
+    public string Name { get; set; } = string.Empty;
     public MapPointDto Position { get; set; } = new();
     public double BrightRadius { get; set; }
     public double DimRadius { get; set; }
@@ -242,6 +251,9 @@ public class MapLightDto
 
     public bool BlockedByWalls { get; set; } = true;
     public bool On { get; set; } = true;
+
+    /// <summary>Fire: drawn flickering (cosmetic; the light it gives doesn't change).</summary>
+    public bool Flicker { get; set; }
 
     /// <summary>Came from a map file (Universal VTT): a re-import replaces it.</summary>
     public bool Imported { get; set; }
@@ -364,6 +376,11 @@ public class MapRegionTriggerDto
     public Guid? DoorId { get; set; }
 
     public MapDoorState DoorState { get; set; }
+
+    /// <summary>A light (a document light's id) turned on or off (<see cref="LightOn"/>; stage 12).</summary>
+    public Guid? LightId { get; set; }
+
+    public bool LightOn { get; set; } = true;
 
     /// <summary>Moves the token to the middle of this region (a pit, a teleporter)...</summary>
     public Guid? MoveToRegionId { get; set; }

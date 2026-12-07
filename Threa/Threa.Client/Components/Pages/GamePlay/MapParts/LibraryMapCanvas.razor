@@ -33,13 +33,13 @@
         </button>
         @if (view != null)
         {
-            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors, @regions.Count region@(regions.Count == 1 ? "" : "s")</span>
+            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors, @(view.Lights?.Count ?? 0) light@(view.Lights?.Count == 1 ? "" : "s"), @regions.Count region@(regions.Count == 1 ? "" : "s")</span>
         }
     </div>
 
     @if (Disabled)
     {
-        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls, regions and layers.</div>
+        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls, lights, regions and layers.</div>
     }
     @if (error != null)
     {
@@ -78,10 +78,17 @@
                        @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync" />
     }
 
+    @if (!Disabled && activeTool == "light-edit" && view != null)
+    {
+        @* Stage 12: the Light tool *@
+        <LightEditorPanel @ref="lightPanel" Lights="view.Lights" Layers="view.Layers" Selected="selectedLight" Busy="busy"
+                          OnApply="ApplyLightAsync" OnDelete="DeleteLightAsync" OnClose="CloseLightAsync" OnSwitch="SwitchLightAsync"
+                          OnPick="id => SelectLightAsync(id)" />
+    }
     @if (!Disabled && activeTool is "region-draw" or "region-select")
     {
         <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
-                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="MapDoors" Selected="selectedRegion"
+                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="MapDoors" Lights="MapLights" Selected="selectedRegion"
                            OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync"
                            OnClose="CloseRegionAsync" Busy="busy" />
     }
@@ -114,6 +121,7 @@
         ("wall-draw", "bi-pencil", "Draw walls"),
         ("wall-select", "bi-bounding-box", "Edit walls"),
         ("layer-edit", "bi-layers", "Layers"),
+        ("light-edit", "bi-lightbulb", "Lights"),
         ("region-draw", "bi-bounding-box-circles", "Draw regions"),
         ("region-select", "bi-pentagon", "Regions"),
         ("ruler", "bi-rulers", "Ruler")
@@ -236,6 +244,7 @@
             selectedWall = view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id)?.ToSettings();
             selectedStartState = selectedWall?.DoorState ?? MapDoorState.Closed;
         }
+        FollowSelectedLight();
     }
 
     private async Task PushAsync()
@@ -267,6 +276,8 @@
             await map.InvokeVoidAsync("setNotes", (object)MapWallScript.NotesForCanvas(view.Notes));
             await PushLayerOptionsAsync();
             await PushRegionsAsync();
+            // Stage 12: the lights, for the Light tool
+            await PushLightsAsync();
         }
         catch (JSDisconnectedException)
         {
@@ -374,10 +385,13 @@
             await CloseWallAsync();
         if (!tool.StartsWith("region"))
             await CloseRegionAsync();
+        if (tool != "light-edit")
+            selectedLight = null;
         if (map != null)
         {
             await map.InvokeVoidAsync("setTool", tool);
             await PushLayerOptionsAsync();
+            await PushLightsAsync();
         }
     }
 

@@ -207,6 +207,38 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetLightOnAsync(int sceneId, Guid lightId, bool on)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // As SetDoorStateAsync: the light's place in the Lights array, then that one field (a JSON
+            // true or false, as System.Text.Json reads a bool)
+            using var command = connection.CreateCommand(@"
+                UPDATE Scenes SET
+                    Json = json_set(Json, '$.Lights[' || (
+                        SELECT l.key FROM json_each(Scenes.Json, '$.Lights') l
+                        WHERE json_extract(l.value, '$.Id') = @LightId LIMIT 1) || '].On', json(@On)),
+                    UpdatedAt = @Now
+                WHERE Id = @Id AND EXISTS (
+                    SELECT 1 FROM json_each(Scenes.Json, '$.Lights') l WHERE json_extract(l.value, '$.Id') = @LightId)");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@LightId", lightId.ToString("D"));
+            command.Parameters.AddWithValue("@On", on ? "true" : "false");
+            command.Parameters.AddWithValue("@Now", MapDal.WriteDate(DateTime.UtcNow));
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Light {lightId} on scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error switching the light", ex);
+        }
+    }
+
     public async Task SetTokensLockedAsync(int sceneId, bool locked)
     {
         using var connection = _db.Open();
@@ -370,8 +402,9 @@ public class SceneDal : ISceneDal
                 using var connection = _db.Open();
                 using var command = connection.CreateCommand(@"
                     UPDATE SceneTokens SET Name = @Name, ImageId = @ImageId, SizeMeters = @SizeMeters, Hidden = @Hidden,
-                        LayerId = @LayerId, ItemTemplateId = @ItemTemplateId, Light = @Light
+                        LayerId = @LayerId, ItemTemplateId = @ItemTemplateId, Light = @Light, Rotation = @Rotation
                     WHERE Id = @Id");
+                command.Parameters.AddWithValue("@Rotation", token.Rotation);
                 command.Parameters.AddWithValue("@Id", token.Id.ToString());
                 command.Parameters.AddWithValue("@Name", token.Name ?? string.Empty);
                 command.Parameters.AddWithValue("@ImageId", (object?)token.ImageId ?? DBNull.Value);

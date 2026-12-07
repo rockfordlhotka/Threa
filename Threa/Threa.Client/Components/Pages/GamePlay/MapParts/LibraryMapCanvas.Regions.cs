@@ -24,11 +24,11 @@ public partial class LibraryMapCanvas
     private MapRegionDto? selectedRegion;
     private MapRegionShape regionShape = MapRegionShape.Rectangle;
 
-    private static bool IsEditTool(string tool) => tool.StartsWith("wall") || tool.StartsWith("region") || tool == "layer-edit";
+    private static bool IsEditTool(string tool) => tool.StartsWith("wall") || tool.StartsWith("region") || tool == "layer-edit" || tool == "light-edit";
 
     private IReadOnlyList<(Guid Id, string Label)> MapDoors =>
         (view?.Walls ?? Enumerable.Empty<MapWallInfo>()).Where(w => w.IsDoor)
-            .Select(w => (w.Id, $"{(w.Kind == WallKind.SecretDoor ? "Secret door" : "Door")} at ({MapMovement.M((w.AX + w.BX) / 2)}, {MapMovement.M((w.AY + w.BY) / 2)})"))
+            .Select(w => (w.Id, $"{MapWallChanges.DoorName(w.Kind)} at ({MapMovement.M((w.AX + w.BX) / 2)}, {MapMovement.M((w.AY + w.BY) / 2)})"))
             .ToList();
 
     private async Task LoadRegionsAsync()

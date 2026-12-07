@@ -12,7 +12,7 @@ namespace GameMechanics.Map;
 /// <summary>
 /// The walls and doors a viewer is sent (design/BATTLE_MAP.md "Built (stage 4b)"). A viewer who
 /// sees everything (the GM, an administrator, the table's agent, a library map's owner) gets every
-/// wall with every setting. A player gets only the ordinary doors, so they can see and use them: no
+/// wall with every setting. A player gets only the ordinary doors and shutters (stage 12), so they can see and use them: no
 /// walls, windows or object outlines (they see the map's art), never a secret door, and a locked
 /// door as closed (they find out it's locked by trying it). Stage 5: <see cref="SceneView"/> passes
 /// a player only the doors their characters have seen.
@@ -20,8 +20,8 @@ namespace GameMechanics.Map;
 [Serializable]
 public class MapWallList : ReadOnlyListBase<MapWallList, MapWallInfo>
 {
-    /// <summary>Whether a viewer who doesn't see everything is sent this wall: an ordinary door.</summary>
-    public static bool PlayersGet(MapWallDto wall) => wall.Door == MapDoorKind.Door;
+    /// <summary>Whether a viewer who doesn't see everything is sent this wall: an ordinary door, or shutters (stage 12).</summary>
+    public static bool PlayersGet(MapWallDto wall) => MapWallChanges.PlayersUse(wall.Door);
 
     [FetchChild]
     private void Fetch(List<MapWallDto> walls, bool seesAll, [Inject] IChildDataPortal<MapWallInfo> portal)
@@ -171,7 +171,8 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         private set => LoadProperty(LayerIdProperty, value);
     }
 
-    public bool IsDoor => Kind is WallKind.Door or WallKind.SecretDoor;
+    /// <summary>Opened and closed (a door, a secret door, or shutters).</summary>
+    public bool IsDoor => Kind is WallKind.Door or WallKind.SecretDoor or WallKind.ShutteredWindow;
 
     /// <summary>The settings as the editor changes them (<see cref="MapWallEditor"/>, <see cref="SceneWallEditor"/>): a new copy.</summary>
     public MapWallDto ToSettings() => new()
@@ -183,7 +184,7 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         Sight = Sight,
         Light = Light,
         Direction = Direction,
-        Door = Kind switch { WallKind.Door => MapDoorKind.Door, WallKind.SecretDoor => MapDoorKind.Secret, _ => MapDoorKind.None },
+        Door = MapWallChanges.DoorOf(Kind),
         DoorState = DoorState,
         IsObject = Kind == WallKind.Object,
         Cover = Cover,
@@ -332,6 +333,16 @@ public class LibraryMapView : ReadOnlyBase<LibraryMapView>
         Layers = MapLayerViews.Layers(doc, []);
         Overlays = MapLayerViews.Overlays(doc, true);
         Notes = MapLayerViews.Notes(doc);
+        // Stage 12: the lights, for the Light tool
+        Lights = MapLightInfo.For(doc);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapLightInfo>?> LightsProperty = RegisterProperty<IReadOnlyList<MapLightInfo>?>(nameof(Lights));
+    /// <summary>The map's lights with their settings (stage 12).</summary>
+    public IReadOnlyList<MapLightInfo>? Lights
+    {
+        get => GetProperty(LightsProperty);
+        private set => LoadProperty(LightsProperty, value);
     }
 
     public static readonly PropertyInfo<IReadOnlyList<MapLayerInfo>?> LayersProperty = RegisterProperty<IReadOnlyList<MapLayerInfo>?>(nameof(Layers));

@@ -51,11 +51,11 @@
             @if (wall.Door != MapDoorKind.None)
             {
                 <div>
-                    <label class="form-label mb-0" for="wall-door-state">Door</label>
+                    <label class="form-label mb-0" for="wall-door-state">@(wall.Door == MapDoorKind.Shutter ? "Shutters" : "Door")</label>
                     <select id="wall-door-state" class="form-select form-select-sm" @bind="wall.DoorState" data-testid="wall-door-state">
                         <option value="@MapDoorState.Closed">Closed</option>
                         <option value="@MapDoorState.Open">Open</option>
-                        <option value="@MapDoorState.Locked">Locked</option>
+                        <option value="@MapDoorState.Locked">@(wall.Door == MapDoorKind.Shutter ? "Barred" : "Locked")</option>
                     </select>
                 </div>
             }
@@ -142,6 +142,8 @@
         WallKind.Object => "Object outline",
         WallKind.SecretDoor => "Secret door",
         WallKind.Window => "Window (stops movement only)",
+        WallKind.FrostedWindow => "Frosted window (lets light through)",
+        WallKind.ShutteredWindow => "Shuttered window (opens like a door)",
         _ => kind.ToString()
     };
 

@@ -66,6 +66,22 @@
             <span class="d-block item-meta">color</span>
             <input type="color" class="form-control form-control-sm form-control-color" @bind="spec.LightColor" />
         </label>
+        @* Stage 12: a cone, aimed by the object's rotation (a lantern's shutter, a spotlight), and flicker for fire *@
+        <label class="mb-0" title="360 lights all round; less makes a cone">
+            <span class="d-block item-meta">cone (°)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="360" step="5" @bind="spec.LightAngle" data-testid="object-light-angle" />
+        </label>
+        @if (spec.LightAngle < 360)
+        {
+            <label class="mb-0" title="Where the cone points: degrees clockwise from up (the object's facing)">
+                <span class="d-block item-meta">pointing (°)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="359" step="15" @bind="spec.Rotation" data-testid="object-light-rotation" />
+            </label>
+        }
+        <div class="form-check mb-1">
+            <input id="object-light-flicker" type="checkbox" class="form-check-input" @bind="spec.LightFlicker" data-testid="object-light-flicker" />
+            <label class="form-check-label" for="object-light-flicker">flickers</label>
+        </div>
         <label class="mb-0">
             <span class="d-block item-meta">Picture (optional)</span>
             <InputFile class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" OnChange="UploadAsync" disabled="@uploading" />
@@ -206,7 +222,8 @@
         {
             Name = spec.Name, LayerId = spec.LayerId, ItemTemplateId = spec.ItemTemplateId, ImageId = spec.ImageId, X = x, Y = y,
             SizeMeters = spec.SizeMeters, Hidden = spec.Hidden, LightBrightRadius = spec.LightBrightRadius,
-            LightDimRadius = spec.LightDimRadius, LightColor = spec.LightColor
+            LightDimRadius = spec.LightDimRadius, LightColor = spec.LightColor, LightAngle = spec.LightAngle,
+            LightFlicker = spec.LightFlicker, Rotation = spec.Rotation
         };
         await RunAsync(() => editorPortal.ExecuteAsync(TableId, placing), "The object wasn't placed");
     }

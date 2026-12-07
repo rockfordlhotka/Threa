@@ -179,6 +179,11 @@ public static class UniversalVtt
         foreach (var old in document.Walls.Where(w => w.Imported))
             previous.TryAdd(EndsKey(old.A, old.B), old);
         var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
+        // A re-imported light where an imported one was (stage 12) keeps its id (a trigger names it) and
+        // what the GM set on it: name, cone, on/off, flicker, layer
+        var previousLights = new Dictionary<(long, long), MapLightDto>();
+        foreach (var old in document.Lights.Where(l => l.Imported))
+            previousLights.TryAdd(PointKey(old.Position), old);
         var replacedLights = document.Lights.RemoveAll(l => l.Imported);
 
         var hasGeometry = file.Walls.Count + file.ObjectWalls.Count + file.Portals.Count > 0;
@@ -216,7 +221,7 @@ public static class UniversalVtt
         {
             if (light.Range <= 0)
                 continue;
-            document.Lights.Add(new MapLightDto
+            var added = new MapLightDto
             {
                 Id = Guid.NewGuid(),
                 LayerId = lightLayer!.Id,
@@ -227,7 +232,19 @@ public static class UniversalVtt
                 Color = CssColor(light.Color) ?? "#FFFFFF",
                 BlockedByWalls = light.Shadows,
                 Imported = true
-            });
+            };
+            if (previousLights.Remove(PointKey(added.Position), out var old))
+            {
+                added.Id = old.Id;
+                added.Name = old.Name;
+                added.Angle = old.Angle;
+                added.Rotation = old.Rotation;
+                added.On = old.On;
+                added.Flicker = old.Flicker;
+                if (document.Layers.Any(l => l.Id == old.LayerId))
+                    added.LayerId = old.LayerId;
+            }
+            document.Lights.Add(added);
         }
 
         return new UniversalVttImportSummary(walls, objects, doors, windows, document.Lights.Count(l => l.Imported),
@@ -267,6 +284,9 @@ public static class UniversalVtt
         var q = (X: (long)Math.Round(b.X * 1000), Y: (long)Math.Round(b.Y * 1000));
         return p.X < q.X || (p.X == q.X && p.Y <= q.Y) ? (p.X, p.Y, q.X, q.Y) : (q.X, q.Y, p.X, p.Y);
     }
+
+    // A point to a thousandth of a square
+    private static (long, long) PointKey(MapPointDto p) => ((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000));
 
     // Copies the GM's settings from the imported wall that had these ends before (once)
     private static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), MapWallDto> previous)

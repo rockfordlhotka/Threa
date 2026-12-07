@@ -35,6 +35,7 @@ public static class MapWallMapping
             {
                 MapDoorKind.Door => DoorKind.Door,
                 MapDoorKind.Secret => DoorKind.Secret,
+                MapDoorKind.Shutter => DoorKind.Shutter,
                 _ => DoorKind.None
             },
             DoorState = wall.DoorState switch

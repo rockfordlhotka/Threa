@@ -142,8 +142,9 @@ public class SceneTokenDto
 }
 
 /// <summary>
-/// A light a token carries (design/BATTLE_MAP.md "Tokens": a carried or placed light), all around the
-/// token's middle and stopped by walls that stop light, as a document light is. Radii in grid squares.
+/// A light a token carries (design/BATTLE_MAP.md "Tokens": a carried or placed light) around the token's
+/// middle, stopped by walls that stop light, as a document light is. Radii in grid squares; a cone
+/// (stage 12) points where the token's <see cref="SceneTokenDto.Rotation"/> does.
 /// </summary>
 public class SceneTokenLightDto
 {
@@ -152,6 +153,15 @@ public class SceneTokenLightDto
 
     /// <summary>CSS hex color, <c>#RRGGBB</c>.</summary>
     public string Color { get; set; } = "#FFCC66";
+
+    /// <summary>The cone's width in degrees; 360 (or 0) lights all round.</summary>
+    public double Angle { get; set; } = 360;
+
+    /// <summary>Fire: drawn flickering (cosmetic).</summary>
+    public bool Flicker { get; set; }
+
+    /// <summary>A copy.</summary>
+    public SceneTokenLightDto Copy() => new() { BrightRadius = BrightRadius, DimRadius = DimRadius, Color = Color, Angle = Angle, Flicker = Flicker };
 }
 
 /// <summary>What a token's reader needs of its character.</summary>

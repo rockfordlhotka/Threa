@@ -268,10 +268,17 @@
             </ObjectsContent>
         </MapLayerPanel>
     }
+    @if (CanEditLights && activeTool == "light-edit" && view != null)
+    {
+        @* Stage 12: the GM's Light tool *@
+        <LightEditorPanel @ref="lightPanel" Lights="view.MapLights" Layers="view.Layers" Selected="selectedLight" ForScene="true" Busy="wallBusy"
+                          OnApply="ApplyLightAsync" OnDelete="DeleteLightAsync" OnClose="CloseLightAsync" OnSwitch="SwitchLightAsync"
+                          OnPick="id => SelectLightAsync(id)" />
+    }
     @if (CanEditRegions && activeTool is "region-draw" or "region-select")
     {
         <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
-                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="SceneDoors" Selected="selectedRegion"
+                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="SceneDoors" Lights="SceneLights" Selected="selectedRegion"
                            OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync" OnRearm="RearmRegionAsync"
                            OnFire="FireTriggerAsync" OnClose="CloseRegionAsync" Busy="regionBusy" ForScene="true" />
     }
@@ -295,7 +302,7 @@
             <div class="card shadow position-absolute small" style="left: @Css(menu.X + 8)px; top: @Css(menu.Y + 8)px; z-index: 10;" data-testid="door-menu">
                 <div class="card-body p-2 d-flex flex-column gap-1">
                     <div class="d-flex justify-content-between align-items-center gap-2">
-                        <strong>@(door.Kind == WallKind.SecretDoor ? "Secret door" : "Door"): @door.DoorState.ToString().ToLowerInvariant()</strong>
+                        <strong>@MapWallChanges.DoorName(door.Kind): @door.DoorState.ToString().ToLowerInvariant()</strong>
                         <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="() => doorMenu = null"></button>
                     </div>
                     @foreach (var (state, label) in DoorActions)
@@ -605,6 +612,7 @@
         else
             ListTemplateTokens();
         FollowSelectedWall();
+        FollowSelectedLight();
         await OnViewChanged.InvokeAsync(view);
     }
 
@@ -641,6 +649,7 @@
                 await map.InvokeVoidAsync("setVision", (object?)null);
                 await map.InvokeVoidAsync("setOverlays", (object)Array.Empty<object>());
                 await map.InvokeVoidAsync("setNotes", (object)Array.Empty<object>());
+                await map.InvokeVoidAsync("setLights", (object)Array.Empty<object>());
                 return;
             }
             await map.InvokeVoidAsync("setEditOptions", new { editWalls = CanEditWalls, snap });
@@ -654,6 +663,8 @@
             await map.InvokeVoidAsync("setOverlays", (object)MapWallScript.OverlaysForCanvas(view.Overlays));
             await map.InvokeVoidAsync("setNotes", (object)MapWallScript.NotesForCanvas(view.Notes));
             await PushLayerOptionsAsync();
+            // Stage 12: the GM's lights for the Light tool
+            await PushLightsAsync();
             await map.InvokeVoidAsync("setScene", new
             {
                 sceneId = view.SceneId,
@@ -858,7 +869,7 @@
             "party" => SceneView.ViewAsParty,
             _ => int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : null
         };
-        if (viewAs != null && activeTool is "wall-draw" or "wall-select" or "layer-edit")
+        if (viewAs != null && activeTool is "wall-draw" or "wall-select" or "layer-edit" or "light-edit")
             await SetToolAsync("select");
         await ReloadAsync();
     }
@@ -1071,12 +1082,15 @@
             await CloseWallAsync();
         if (!tool.StartsWith("region"))
             await CloseRegionAsync();
+        if (tool != "light-edit")
+            selectedLight = null;
         if (map != null)
         {
             await map.InvokeVoidAsync("setTool", tool);
             if (tool == "template")
                 await PushTemplateSpecAsync();
             await PushLayerOptionsAsync();
+            await PushLightsAsync();
         }
     }
 

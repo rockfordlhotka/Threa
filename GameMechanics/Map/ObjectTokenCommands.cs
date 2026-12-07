@@ -48,6 +48,15 @@ public sealed partial class ObjectTokenSpec : IMobileObject
     public double LightDimRadius { get; set; }
     public string LightColor { get; set; } = "#FFCC66";
 
+    /// <summary>The light's cone width in degrees (stage 12); 360 lights all round.</summary>
+    public double LightAngle { get; set; } = 360;
+
+    /// <summary>The light flickers (fire; cosmetic).</summary>
+    public bool LightFlicker { get; set; }
+
+    /// <summary>The token's rotation, degrees clockwise from up: where its light's cone points (stage 12).</summary>
+    public double Rotation { get; set; }
+
     /// <summary>The smallest and largest footprint, in meters.</summary>
     public const double MinSizeMeters = 0.2, MaxSizeMeters = 20;
 
@@ -68,10 +77,13 @@ public sealed partial class ObjectTokenSpec : IMobileObject
         Hidden = token.Hidden,
         LightBrightRadius = token.Light?.BrightRadius ?? 0,
         LightDimRadius = token.Light?.DimRadius ?? 0,
-        LightColor = token.Light?.Color ?? "#FFCC66"
+        LightColor = token.Light?.Color ?? "#FFCC66",
+        LightAngle = token.Light is { Angle: > 0 } lit ? lit.Angle : 360,
+        LightFlicker = token.Light?.Flicker ?? false,
+        Rotation = token.Rotation
     };
 
-    /// <summary>The light it describes, or null for none (no radius); radii kept within bounds, dim at least bright.</summary>
+    /// <summary>The light it describes, or null for none (no radius); radii kept within bounds, dim at least bright, a cone 1° to 360°.</summary>
     public SceneTokenLightDto? ToLight()
     {
         static double Radius(double value) => double.IsFinite(value) ? Math.Round(Math.Clamp(value, 0, MaxLightRadius), 3) : 0;
@@ -80,7 +92,7 @@ public sealed partial class ObjectTokenSpec : IMobileObject
         if (dim <= 0)
             return null;
         var color = HexColor().IsMatch(LightColor ?? string.Empty) ? LightColor!.ToUpperInvariant() : "#FFCC66";
-        return new SceneTokenLightDto { BrightRadius = bright, DimRadius = dim, Color = color };
+        return new SceneTokenLightDto { BrightRadius = bright, DimRadius = dim, Color = color, Angle = MapLightChanges.Cone(LightAngle), Flicker = LightFlicker };
     }
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}$")]
@@ -100,6 +112,9 @@ public sealed partial class ObjectTokenSpec : IMobileObject
         info.AddValue(nameof(LightBrightRadius), LightBrightRadius);
         info.AddValue(nameof(LightDimRadius), LightDimRadius);
         info.AddValue(nameof(LightColor), LightColor);
+        info.AddValue(nameof(LightAngle), LightAngle);
+        info.AddValue(nameof(LightFlicker), LightFlicker);
+        info.AddValue(nameof(Rotation), Rotation);
     }
 
     public void SetState(SerializationInfo info)
@@ -116,6 +131,9 @@ public sealed partial class ObjectTokenSpec : IMobileObject
         LightBrightRadius = info.GetValue<double>(nameof(LightBrightRadius));
         LightDimRadius = info.GetValue<double>(nameof(LightDimRadius));
         LightColor = info.GetValue<string>(nameof(LightColor)) ?? "#FFCC66";
+        LightAngle = info.GetValue<double>(nameof(LightAngle));
+        LightFlicker = info.GetValue<bool>(nameof(LightFlicker));
+        Rotation = info.GetValue<double>(nameof(Rotation));
     }
 
     public void GetChildren(SerializationInfo info, MobileFormatter formatter)
@@ -133,7 +151,8 @@ public sealed partial class ObjectTokenSpec : IMobileObject
 /// The table's game master places an object token on the table's active scene, or changes one on any of
 /// the table's scenes (design/BATTLE_MAP.md "Tokens", "Built (stage 6)"): its name (an item template's
 /// by default), picture, size, layer (an Objects layer: it comes into and goes out of play with it; or
-/// a GM layer, the GM's own marker), hidden on its own, and a light it gives (a torch). It is moved
+/// a GM layer, the GM's own marker), hidden on its own, and a light it gives (a torch; stage 12: a cone
+/// pointing where the token's rotation does, and flicker). It is moved
 /// and removed as any token is (<see cref="TokenMover"/>, <see cref="TokenRemover"/>; players never
 /// move objects). The table's map views redraw (<see cref="MapUpdateKind.TokensChanged"/>).
 /// </summary>
@@ -257,6 +276,8 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
             token.SizeMeters = double.IsFinite(spec.SizeMeters) ? Math.Clamp(spec.SizeMeters, ObjectTokenSpec.MinSizeMeters, ObjectTokenSpec.MaxSizeMeters) : 1.0;
             token.Hidden = spec.Hidden;
             token.Light = spec.ToLight();
+            // Where its light's cone points (stage 12; stage 13's TokenTurner turns it on the map too)
+            token.Rotation = MapLightChanges.Degrees(spec.Rotation);
             if (isNew)
                 token = await sceneDal.AddTokenAsync(token);
             else

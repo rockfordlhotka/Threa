@@ -374,7 +374,7 @@ public sealed class SceneTriggers
     /// <summary>
     /// Does trigger <paramref name="triggerId"/> of region <paramref name="regionId"/> on scene
     /// <paramref name="sceneId"/> as it is stored now, for <paramref name="tokenIds"/> (those still on
-    /// the scene): what concerns the scene (the table's message, layers, the door) once, what
+    /// the scene): what concerns the scene (the table's message, layers, the door, the light) once, what
     /// concerns a token (its player's message, the effect, the move) for each. Returns what was done,
     /// one outcome each; a part that fails says so and the rest goes on. Throws
     /// <see cref="InvalidOperationException"/> when the region or trigger is gone.
@@ -479,6 +479,26 @@ public sealed class SceneTriggers
                 // A door (a secret one) can give the map away: the GM's only
                 return new TriggerOutcome(trigger.DoorState switch { MapDoorState.Open => "opened the door", MapDoorState.Locked => "locked the door", _ => "closed the door" }, null);
             }, "the door wasn't changed");
+
+        // The light (stage 12), in place as LightSetter switches it: checked and set in one unit of work
+        if (trigger.LightId is { } lightId)
+            await Part(async () =>
+            {
+                var changed = await _unitOfWork.RunAsync(async () =>
+                {
+                    var stored = await _sceneDal.GetSceneAsync(sceneId);
+                    var light = stored.Document.Lights.FirstOrDefault(l => l.Id == lightId)
+                        ?? throw new InvalidOperationException(LightMessages.LightGone);
+                    if (light.On == trigger.LightOn)
+                        return false;
+                    await _sceneDal.SetLightOnAsync(sceneId, lightId, trigger.LightOn);
+                    return true;
+                });
+                if (changed)
+                    SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
+                // A light can give the map away: the GM's only (the players see what it lights)
+                return new TriggerOutcome(trigger.LightOn ? "turned the light on" : "turned the light off", null);
+            }, trigger.LightOn ? "the light wasn't turned on" : "the light wasn't turned off");
 
         // The effect, on each token's character, as the GM's effect form puts a template on
         if (trigger.EffectTemplateId is { } templateId)

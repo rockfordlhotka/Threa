@@ -535,12 +535,12 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 
 ## Lighting
 
-**Designed (Rocky 2026-12-07), not built: stages 12-16.** The rules are GAME_RULES_SPECIFICATION.md
+**Designed (Rocky 2026-12-07): stages 12-16; stage 12 built.** The rules are GAME_RULES_SPECIFICATION.md
 "Light and Darkness"; this is the map's side. What exists already (stage 5): lights on the document
 (radii, color, cone, on/off, blocked by walls or not), lit area as each light's own visibility
-polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round). What's missing:
-placing lights by hand (document lights only come from imports), lights that move with characters,
-direction for those, darkness, and light in the rules.
+polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round); stage 12 added
+placing and switching lights by hand, cones on object tokens and window kinds. What's missing: lights
+that move with characters, direction for those, darkness, and light in the rules.
 
 ### One light, wherever it is
 
@@ -586,6 +586,84 @@ Shutters are opened and closed as doors are (`MapDoorKind.Shutter`, `DoorSetter`
 reach, not while the GM has locked tokens; "locked" bars them); movement is blocked either way
 (climbing through is the GM's call). A lit room behind an open window lights the street, and
 those outside see in: no rule needed, the geometry does it.
+
+**Built (stage 12): the Light tool, `LightSetter`, the trigger's light, cones on object tokens, frosted and shuttered windows.**
+
+- **One light shape.** `MapLightDto` (the document's) gained `Name` (the GM's own: "Brazier", never sent
+  to players) and `Flicker`; an object token's `SceneTokenLightDto` gained `Angle` (the cone, 360 all
+  round; a token light stored before reads as 360) and `Flicker`. Both become the geometry's one
+  `MapLight` (meters; `Flicker` added, for drawing only) through `MapLightField.ToGeometry`, which is
+  what stage 14's carried lights will build too; the glows sent to viewers (`SceneLightGlow`) carry
+  `Flicker`. No migration: lights live in the documents' and the tokens' JSON.
+- **The Light tool's changes** (`GameMechanics/Map/MapLightCommands.cs`): a `MapLightChange` (Add,
+  Update, Move, Aim, Delete) is sent, never a document; `MapLightChanges.Apply` (pure) keeps values in
+  bounds (radii 0-100 squares, dim at least bright, `#RRGGBB` or white, a cone 1°-360°, a rotation in
+  [0, 360), a position on the map, a name of up to 60 characters; up to 2000 lights).
+  `MapLightEditor` (a library map's owner or an administrator) and `SceneLightEditor` (the table's GM,
+  any of its scenes) each read, change and save the document in one unit of work with the version it
+  read, as the wall editor does. A new light goes on the Lights layer (made if missing, hidden from
+  players: lights are never drawn, what they light is), or on the layer the GM picks if it takes lights
+  (`MapLayers.HoldsLights`: Lights, Overlay, Objects, GM; a lamp in the secret room lights only once
+  the room is revealed). An update changes the stored on/off only if the GM changed it in the edit
+  (`OnEditStartedFrom`, as a wall edit's door state), so an edit picked before the light was switched
+  at the table doesn't undo the switch. Deleting a light clears the region triggers that named it
+  (as deleting a layer clears those naming its lights). `SceneLightEditor` publishes
+  `MapUpdateKind.VisionChanged` (every view fetches again; no new update kind), and `RegionsChanged`
+  when it cleared a trigger.
+- **Imported lights** can be changed and stay `Imported`: a re-import still replaces only imported
+  lights, but a file light at the same place as an imported one keeps that one's id (a trigger names
+  it) and what the GM set on it: name, cone, rotation, on/off, flicker, layer (`UniversalVtt.ApplyTo`,
+  as re-imported walls keep the GM's settings by their ends). The radii, color and walls come from
+  the file again.
+- **At the table**: `LightSetter` (the table's GM only, the active scene) switches a light on or off
+  in place (`ISceneDal.SetLightOnAsync`, `json_set` on that light's `On`, as `DoorSetter` sets a door):
+  the document's version stays (an editor holding the scene can still save) and `UpdatedAt` moves, so
+  `SceneVisibility` works the light out again. Publishes `VisionChanged`. On a library map the list's
+  switch is an ordinary update (scenes made from it start that way).
+- **Who gets what**: the GM's own view gets the lights with every setting (`SceneView.MapLights`,
+  `MapLightInfo`; not the agent, not view-as, never a player); the setup page's `LibraryMapView.Lights`.
+  Everyone else gets only the glows, as before.
+- **Region triggers**: `MapRegionTriggerDto.LightId` + `LightOn` ("turn a light on / off"); the region
+  editor drops a light that isn't on the document; `RegionTriggers.Describe` says "turn the light
+  Brazier on" (its name, else where it is) for the GM's prompt; done in the trigger's run as the door
+  is (read and switched in one unit of work, `VisionChanged` when it changed). The table's log never
+  names it (the GM's notice says "turned the light on"); the players see what it lights.
+- **Object tokens' cones**: `ObjectTokenSpec` gained `LightAngle`, `LightFlicker` and `Rotation`; the
+  token's `Rotation` (degrees clockwise from up, stored in [0, 360); `ISceneDal.UpdateTokenAsync` now
+  writes it) aims the cone (`MapLightField.TokenLight`), so stage 13's `TokenTurner` turns a lantern
+  on the map too. `SceneVisibility`'s lit-tokens key holds a lit token's cone, rotation and flicker:
+  turning one relights the scene.
+- **Windows**: `WallKind.FrostedWindow` (Move and Sight stopped, Light passes) and
+  `WallKind.ShutteredWindow` (`MapDoorKind.Shutter`, geometry `DoorKind.Shutter`: `MapWall.RestrictionFor`
+  lets open shutters pass sight and light and still stops movement; closed or barred, a wall). The
+  wall editor offers both kinds (`MapWallChanges.DoorOf`, `DoorName`: "Shutters"); a door made shutters
+  keeps its state. Players are sent shutters as they are doors (`MapWallList.PlayersGet`, those they
+  have seen) and open and close them with `DoorSetter` (within reach, not while the GM has locked
+  tokens; "locked" is barred: "The shutters are barred."; only the GM bars them). A move into shutters
+  stops with "A wall is in the way." (not "The door is closed": opening them doesn't let anyone
+  through), and stage 10's pathfinding never goes through them. A trigger's door action can open,
+  close or bar shutters. Frosted windows are never sent to players (the art shows them), as windows.
+- **Client**: a **Lights** tool on the GM table's map (`MapView.Lights.cs`) and on the setup page
+  (`LibraryMapCanvas.Lights.cs`), with `LightEditorPanel.razor`: the settings a new light gets
+  (presets, in squares: Torch 2/4 flickering, Brazier 3/6 flickering, Lantern 3/6, Lamp post 4/8,
+  Spotlight 8/16 in a 45° cone; or custom), a click on the map places one; the picked light's name,
+  radii, color, cone and where it points, walls stop it, flicker, layer, on; Apply, Delete; the list
+  of lights with an on/off switch each (`LightSetter` at the table) and a pencil to pick one.
+  `threa-map.js` (`setLights`, `setLightOptions`; drawn only in the `light-edit` tool): a marker per
+  light (its color, hollow when off, faded on a layer out of play; the picked one with its dim and
+  bright circles or its cone's wedge), a cone's line ends in a handle; dragging a marker moves it
+  (`LightMoved`; free, Shift snaps to grid corners), dragging a handle aims the cone (`LightAimed`, in
+  15° steps, Shift for any angle), a click picks (`LightClicked`), a click on the empty map places
+  (`LightPlaced`). Flicker is cosmetic and on the client only: a flickering glow's strength (±14 %) and
+  size (±3.5 %) waver with a few unrelated sines; still with `prefers-reduced-motion`. Shutters are drawn
+  as a slatted bar over the window's line (closed), leaves swung out from both ends (open), red with a
+  dot (barred); a frosted window as a pale line; a click on shutters opens and closes them as on a
+  door (the GM's door menu says "Shutters"). The object panel has the cone, where it points and flicker.
+- Known limits: the Light tool edits the active scene only (as the wall tool); a light's on/off is
+  switched from the list, not by clicking its marker; markers aren't drawn outside the Light tool.
+- Questions for Rocky (defaults taken): an imported light the GM changed stays imported (a re-import
+  replaces it, keeping the GM's settings for one at the same place); the preset radii; a move into
+  shutters says "A wall is in the way."; only the GM switches map lights (a player's lamp is stage 14's).
 
 ### Facing (stage 13)
 
@@ -1338,7 +1416,8 @@ read-modify-write in one unit of work):
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player or, for an NPC's token, the table's NPC agent (rules apply), or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
-| `DoorSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `MapLightEditor`, `SceneLightEditor` (built, stage 12) | commands | The owning GM; the table's GM |
+| `DoorSetter`, `LightSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door or shutters |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` (built) | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `NpcMapQueries` (built) | service | `NpcAgentActions` (the table's NPC agent, or its GM): an NPC's sight, surroundings and moves |
@@ -1390,7 +1469,7 @@ One PR each; each leaves the app working.
 10. **NPC agents** (built): NPCs' own sight, `get_surroundings`, `move`, attacks on what the NPC sees.
 11. **Effects** (built): the effects layer, `MapEffectMessage`, effect names on item templates, effect
     templates and triggers; a first set (shot, impact, explosion, heal).
-12. **Light editing and windows** ("Lighting"): the Light tool (library map and scene),
+12. **Light editing and windows** (built; "Lighting"): the Light tool (library map and scene),
     `LightSetter`, trigger "turn a light on / off", cones on object tokens, frosted and shuttered
     windows.
 13. **Facing**: `TokenTurner`, the turn handle and keys, the facing notch, the agent's facing.
