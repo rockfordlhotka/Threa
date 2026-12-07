@@ -244,7 +244,9 @@ model types (`MapPoint`, `MapFootprint`, `MapWall`, `MapLight`, `MapRegion`, sha
 - Sight and exposure are taken from the middle of the viewer's footprint, to points spread across
   the target's width as the viewer sees it. Walls are taller than anything; elevation counts in
   `Distance` only.
-- A token's middle moves: `PathBlocked` stops it `WallStandoff` (5 cm) short of the first wall.
+- A token's middle moves: `PathBlocked` stops it `WallStandoff` (5 cm) short of the first wall. A
+  token whose middle is exactly on a wall line may step off it either way, so placing tokens
+  keeps them off wall lines. A path running along a region's edge isn't in the region.
 - Ambient light at 0.75 or more is bright, at 0.25 or more dim. A light is bright out to its
   bright radius and dim out to its dim radius.
 

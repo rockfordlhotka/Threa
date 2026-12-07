@@ -13,6 +13,9 @@ public interface IMapShape
     /// <summary>Whether <paramref name="point"/> is inside the shape (the edge counts as inside).</summary>
     bool Contains(MapPoint point);
 
+    /// <summary>Whether <paramref name="point"/> lies on the shape's edge.</summary>
+    bool IsOnEdge(MapPoint point);
+
     /// <summary>Whether a circle (a token's footprint) overlaps the shape, edge included.</summary>
     bool Overlaps(MapPoint center, double radius);
 
@@ -25,6 +28,8 @@ public interface IMapShape
 public sealed record MapCircle(MapPoint Center, double Radius) : IMapShape
 {
     public bool Contains(MapPoint point) => point.DistanceTo(Center) <= Radius + MapGeometry.Epsilon;
+
+    public bool IsOnEdge(MapPoint point) => Math.Abs(point.DistanceTo(Center) - Radius) <= MapGeometry.Epsilon;
 
     public bool Overlaps(MapPoint center, double radius) =>
         center.DistanceTo(Center) <= Radius + Math.Max(0, radius) + MapGeometry.Epsilon;
@@ -73,6 +78,9 @@ public sealed record MapPolygon(IReadOnlyList<MapPoint> Points) : IMapShape
         }
         return inside;
     }
+
+    public bool IsOnEdge(MapPoint point) =>
+        Points.Count >= 3 && Edges().Any(edge => MapGeometry.DistanceToSegment(point, edge.A, edge.B) <= MapGeometry.Epsilon);
 
     public bool Overlaps(MapPoint center, double radius)
     {

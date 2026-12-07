@@ -57,11 +57,22 @@ public class MapGeometryTests
   }
 
   [TestMethod]
-  public void RangeValue_SeventeenMeters_IsPastLongbowShortRange()
+  public void RangeValue_SeventeenMeters_IsPastShortRangeFour()
   {
-    var range = MapRange.RangeValue(17);
-    Assert.AreEqual(RangeCategory.Medium, WeaponRanges.Longbow.GetCategory(range));
-    Assert.AreEqual(RangeCategory.Short, WeaponRanges.Longbow.GetCategory(MapRange.RangeValue(16)));
+    // COMBAT_SYSTEM.md "Weapon Range Categories": Short Range 4 is Short to 4, then +1, +2, +3.
+    static RangeCategory Category(double meters) =>
+      RangeModifiers.DetermineRangeCategory(MapRange.RangeValue(meters), 4, 5, 6, 7);
+    Assert.AreEqual(RangeCategory.Short, Category(16));
+    Assert.AreEqual(RangeCategory.Medium, Category(17));
+    Assert.AreEqual(RangeCategory.Extreme, Category(49));
+    Assert.AreEqual(RangeCategory.OutOfRange, Category(50));
+  }
+
+  [TestMethod]
+  public void RangeValue_NotANumber_IsZero()
+  {
+    Assert.AreEqual(0, MapRange.RangeValue(double.NaN));
+    Assert.AreEqual(int.MaxValue, MapRange.RangeValue(double.PositiveInfinity));
   }
 
   #endregion
@@ -324,6 +335,22 @@ public class MapGeometryTests
     var b = new MapRegion(MapShapes.Rectangle(4, -1, 4, 2)) { Terrain = TerrainKind.Difficult };
     var measure = MapGeometry.PathLength(new[] { P(0, 0), P(10, 0) }, new[] { a, b });
     Assert.AreEqual(6.0, measure.DifficultMeters, 1e-9);
+  }
+
+  [TestMethod]
+  public void PathLength_AlongRegionEdge_IsNotInside()
+  {
+    var mud = new MapRegion(MapShapes.Rectangle(2, 0, 3, 2)) { Terrain = TerrainKind.Difficult };
+    var measure = MapGeometry.PathLength(new[] { P(0, 0), P(10, 0) }, new[] { mud });
+    Assert.AreEqual(0, measure.Regions.Count);
+    Assert.AreEqual(0.0, measure.DifficultMeters);
+  }
+
+  [TestMethod]
+  public void Visibility_WallBeyondRadius_Ignored()
+  {
+    var polygon = MapGeometry.Visibility(P(0, 0), new[] { Wall(20, -5, 20, 5) }, 10);
+    Assert.AreEqual(MapGeometry.VisibilityArcSegments, polygon.Count);
   }
 
   [TestMethod]

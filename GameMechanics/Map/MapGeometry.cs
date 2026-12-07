@@ -50,7 +50,10 @@ public static class MapGeometry
     {
         if (maxRadius <= Epsilon)
             return [];
-        var relevant = Restricting(walls, sense, origin).ToList();
+        // Walls wholly beyond the radius can't stop a ray inside it.
+        var relevant = Restricting(walls, sense, origin)
+            .Where(w => DistanceToSegment(origin, w.A, w.B) <= maxRadius + Epsilon)
+            .ToList();
 
         var angles = new List<double>();
         for (int i = 0; i < VisibilityArcSegments; i++)
@@ -150,7 +153,8 @@ public static class MapGeometry
     /// Checks a move along <paramref name="path"/> (the drag's waypoints, from where the token
     /// stands) against the walls and closed doors that stop movement. A token's middle moves; its
     /// footprint may brush a wall. Stopped, the token ends <see cref="WallStandoff"/> short of the
-    /// first wall it would cross.
+    /// first wall it would cross. A token whose middle is exactly on a wall line may step off it
+    /// either way (nothing says which side it came from); placing keeps tokens off wall lines.
     /// </summary>
     public static MapPathCheck PathBlocked(IReadOnlyList<MapPoint> path, IEnumerable<MapWall> walls)
     {
@@ -201,7 +205,7 @@ public static class MapGeometry
     /// <summary>
     /// The length of <paramref name="path"/> in meters, and how many of them lie in each of
     /// <paramref name="regions"/> (difficult terrain, a fog cloud). Regions the path doesn't
-    /// enter aren't listed.
+    /// enter aren't listed; running along a region's edge isn't entering it.
     /// </summary>
     public static MapPathLength PathLength(IReadOnlyList<MapPoint> path, IEnumerable<MapRegion> regions)
     {
@@ -228,7 +232,7 @@ public static class MapGeometry
                     if (span < Epsilon)
                         continue;
                     var middle = a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2);
-                    if (shape.Contains(middle))
+                    if (Inside(shape, middle))
                         inside[r] += span * length;
                 }
             }
@@ -242,6 +246,9 @@ public static class MapGeometry
         }
         return new MapPathLength(total, crossed, difficultMeters);
     }
+
+    // Strictly inside: a path running along a region's edge isn't in it.
+    private static bool Inside(IMapShape shape, MapPoint point) => shape.Contains(point) && !shape.IsOnEdge(point);
 
     // The meters of segment a-b inside any of the shapes (overlaps counted once).
     private static double MetersInAny(MapPoint a, MapPoint b, IReadOnlyList<IMapShape> shapes)
@@ -257,7 +264,7 @@ public static class MapGeometry
             if (span < Epsilon)
                 continue;
             var middle = a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2);
-            if (shapes.Any(s => s.Contains(middle)))
+            if (shapes.Any(s => Inside(s, middle)))
                 meters += span * length;
         }
         return meters;

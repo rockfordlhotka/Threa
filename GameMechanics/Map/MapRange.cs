@@ -14,14 +14,15 @@ public static class MapRange
     /// <summary>
     /// The range value of a distance for a weapon: √meters rounded **up** (Rocky 2026-12-06): a
     /// distance past a range value's meters is the next range value (17 m is Range 5, past a
-    /// bow's Short Range of 4). 0 for no distance. <see cref="Actions.Movement.MetersToRange"/>
+    /// bow's Short Range of 4). 0 for no distance (or an unknown one, NaN). <see cref="Actions.Movement.MetersToRange"/>
     /// rounds down; this is the weapon conversion.
     /// </summary>
     public static int RangeValue(double meters)
     {
-        if (meters <= Slack)
+        if (double.IsNaN(meters) || meters <= Slack)
             return 0;
-        return (int)Math.Ceiling(Math.Sqrt(meters) - Slack);
+        var range = Math.Ceiling(Math.Sqrt(meters) - Slack);
+        return range >= int.MaxValue ? int.MaxValue : (int)range;
     }
 
     /// <summary>The meters a range value covers (Range²).</summary>
