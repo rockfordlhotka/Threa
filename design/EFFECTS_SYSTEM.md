@@ -103,6 +103,11 @@ General status conditions affecting the character.
 | **Prone** | On the ground; penalties to defense, bonuses to hide |
 | **Grappled** | Movement restricted; limited actions |
 
+A condition's built-in rule (by name: Stunned holds FAT at 0, Blinded -4 to perception and
+ranged skills, Prone -2 to Dodge and Parry) and what the GM sets in the effect form or a template
+(AS, attribute and skill modifiers, per-round damage/healing) **stack** (Rocky 2026-12-06): the
+"Blinded" template's -6 to every AS comes on top of the built-in -4.
+
 ### Poisons & Diseases
 
 | Property | Description |

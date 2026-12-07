@@ -5,11 +5,15 @@ namespace GameMechanics.Effects.Behaviors;
 
 /// <summary>
 /// Behavior for Condition effects (Stunned, Blinded, Prone, etc.).
-/// Handles special effects based on the condition name.
+/// Handles special effects based on the condition name, and what the GM sets in the effect form
+/// or a template (<see cref="EffectState"/>: modifiers and per-round damage/healing). Rocky
+/// 2026-12-06: the two stack (a Blinded template's -6 AS adds to Blinded's own -4 to perception).
 /// </summary>
 public class ConditionBehavior : IEffectBehavior
 {
   public EffectType EffectType => EffectType.Condition;
+
+  private static readonly GenericEffectBehavior Ordinary = new();
 
   public EffectAddResult OnAdding(EffectRecord effect, CharacterEdit character)
   {
@@ -38,6 +42,9 @@ public class ConditionBehavior : IEffectBehavior
 
   public EffectTickResult OnTick(EffectRecord effect, CharacterEdit character)
   {
+    // The GM's per-round damage/healing, whatever the condition
+    Ordinary.OnTick(effect, character);
+
     switch (effect.Name.ToLowerInvariant())
     {
       case "stunned":
@@ -69,10 +76,20 @@ public class ConditionBehavior : IEffectBehavior
 
   public IEnumerable<EffectModifier> GetAttributeModifiers(EffectRecord effect, string attributeName, int baseValue)
   {
-    return [];
+    // Only the GM's: no condition has built-in attribute changes
+    return Ordinary.GetAttributeModifiers(effect, attributeName, baseValue);
   }
 
   public IEnumerable<EffectModifier> GetAbilityScoreModifiers(EffectRecord effect, string skillName, string attributeName, int currentAS)
+  {
+    // The condition's own rule and the GM's modifiers stack
+    foreach (var modifier in BuiltInAbilityScoreModifiers(effect, skillName))
+      yield return modifier;
+    foreach (var modifier in Ordinary.GetAbilityScoreModifiers(effect, skillName, attributeName, currentAS))
+      yield return modifier;
+  }
+
+  private static IEnumerable<EffectModifier> BuiltInAbilityScoreModifiers(EffectRecord effect, string skillName)
   {
     // Some conditions affect ability scores
     switch (effect.Name.ToLowerInvariant())
