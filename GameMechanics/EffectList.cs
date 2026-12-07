@@ -312,27 +312,6 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   }
 
   /// <summary>
-  /// Processes a time skip (calendar time advancement) for all active effects.
-  /// Uses epoch-based expiration for O(1) performance instead of looping.
-  /// </summary>
-  /// <param name="currentGameTimeSeconds">Current game time in seconds from epoch 0</param>
-  public void ProcessTimeSkip(long currentGameTimeSeconds)
-  {
-    // Each pass ends what has run out (each at its own expiry); a next effect that started and
-    // also ran out within the skip ends on the next pass, setting off its own next effect
-    for (int pass = 0; pass <= NextEffect.MaxChainLength; pass++)
-    {
-      // Use epoch-based expiration check (O(1) instead of O(n×rounds))
-      var toExpire = this.Where(e => e.IsActive && e.IsExpired(currentGameTimeSeconds)).ToList();
-      if (toExpire.Count == 0)
-        break;
-
-      foreach (var effect in toExpire)
-        End(effect, effect.ExpiresAtEpochSeconds ?? currentGameTimeSeconds);
-    }
-  }
-
-  /// <summary>
   /// Ends an effect that ran its course (at game time <paramref name="endedAt"/>): its behavior's
   /// OnExpire, then it's removed, then its next effect, if any, starts with its duration running
   /// from <paramref name="endedAt"/>. An effect removed early (cured, dispelled, interrupted)

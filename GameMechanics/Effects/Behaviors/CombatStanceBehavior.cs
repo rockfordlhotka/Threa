@@ -105,6 +105,20 @@ public class CombatStanceBehavior : IEffectBehavior
         return EffectTickResult.Continue();
     }
 
+    /// <summary>The coming round only if it has defenses to reset; otherwise nothing.</summary>
+    public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) =>
+        CombatStanceState.Deserialize(effect.BehaviorState).DefensesThisRound > 0 ? 1 : null;
+
+    /// <summary>As its ticks would: the state written back with no defenses this round.</summary>
+    public void SkipQuietRounds(EffectRecord effect, CharacterEdit character, int rounds)
+    {
+        if (rounds <= 0)
+            return;
+        var state = CombatStanceState.Deserialize(effect.BehaviorState);
+        state.DefensesThisRound = 0;
+        effect.BehaviorState = state.Serialize();
+    }
+
     public void OnExpire(EffectRecord effect, CharacterEdit character)
     {
         // No special cleanup needed

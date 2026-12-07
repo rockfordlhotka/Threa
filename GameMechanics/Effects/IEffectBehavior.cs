@@ -86,4 +86,20 @@ public interface IEffectBehavior
   /// <param name="currentSV">The current SV before this effect.</param>
   /// <returns>Modifiers to apply to the success value, or empty if none.</returns>
   IEnumerable<EffectModifier> GetSuccessValueModifiers(EffectRecord effect, string actionType, int currentSV);
+
+  /// <summary>
+  /// In how many rounds this effect next does something at the end of a round (its tick deals
+  /// damage or healing, changes something other than its own counters, or ends it): 1 = the
+  /// coming round. Null: nothing until it expires (its expiry is counted separately). Time skips
+  /// jump over the rounds before it (design/TIME_SYSTEM.md "Time Skips Are Simulated Rounds").
+  /// The default, every round, is always correct; a behavior that can say more lets skips go faster.
+  /// </summary>
+  int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) => 1;
+
+  /// <summary>
+  /// <paramref name="rounds"/> rounds passed in which this effect did nothing (fewer than
+  /// <see cref="RoundsUntilNextAction"/>; the character's clock has already moved on): move its
+  /// counters on exactly as that many <see cref="OnTick"/>s would have.
+  /// </summary>
+  void SkipQuietRounds(EffectRecord effect, CharacterEdit character, int rounds) { }
 }

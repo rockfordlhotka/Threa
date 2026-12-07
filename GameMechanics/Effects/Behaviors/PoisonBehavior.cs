@@ -363,6 +363,17 @@ public class PoisonBehavior : IEffectBehavior
   /// Applies generic tick behavior for poison effects created via the generic effect form.
   /// Uses EffectState's FatDamagePerTick/VitDamagePerTick instead of PoisonState.
   /// </summary>
+  /// <summary>
+  /// A GM-made poison (the effect form's state) every round while it deals damage or healing; a
+  /// poison made in code counts its own rounds, so every round.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character)
+  {
+    if (PoisonState.Deserialize(effect.BehaviorState).TotalDurationRounds <= 0)
+      return GenericEffectBehavior.TicksSomething(EffectState.Deserialize(effect.BehaviorState)) ? 1 : null;
+    return 1;
+  }
+
   private static EffectTickResult ApplyGenericTick(EffectRecord effect, CharacterEdit character)
   {
     var effectState = EffectState.Deserialize(effect.BehaviorState);

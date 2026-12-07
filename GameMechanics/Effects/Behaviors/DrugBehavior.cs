@@ -729,6 +729,18 @@ public class DrugBehavior : IEffectBehavior
     }
   }
 
+  /// <summary>
+  /// A GM-made drug as any ordinary effect; a dosed drug every round while it heals over time
+  /// (its heal counter), otherwise nothing until it wears off.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character)
+  {
+    var state = DrugState.Deserialize(effect.BehaviorState);
+    if (!IsDrugState(state))
+      return Ordinary.RoundsUntilNextAction(effect, character);
+    return state.Modifiers.Any(m => m.Type == BuffModifierType.HealingOverTime) ? 1 : null;
+  }
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // The crash is the effect's next effect: EffectList starts it when the drug wears off

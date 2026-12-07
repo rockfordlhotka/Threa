@@ -26,6 +26,9 @@ public class DefaultEffectBehavior : IEffectBehavior
     return EffectTickResult.Continue();
   }
 
+  /// <summary>It never does anything per round.</summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) => null;
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // No default expire behavior

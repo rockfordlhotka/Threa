@@ -1071,6 +1071,9 @@ namespace GameMechanics
     /// </summary>
     public RoundOutcome EndOfRound(IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
+      dice ??= new RandomDiceRoller();
+      long roundStart = CurrentGameTimeSeconds;
+
       // Advance game time by 1 round (3 seconds)
       CurrentGameTimeSeconds += GameRules.SecondsPerRound;
 
@@ -1080,18 +1083,21 @@ namespace GameMechanics
 
       // Process effects FIRST - this allows wounds/DoTs to add damage to pending pools
       Effects.EndOfRound(CurrentGameTimeSeconds);
-      
+
+      // Recovery due at a time mark this round crossed (VIT hourly, FAT at low VIT)
+      AddTimeMarkRecovery(roundStart, CurrentGameTimeSeconds);
+
       // Then process fatigue/vitality - natural recovery is added and all pools are applied
       // This ensures natural FAT recovery offsets damage from effects in the same round
       Fatigue.EndOfRound();
-      Vitality.EndOfRound(effectPortal);
+      Vitality.EndOfRound(effectPortal, dice);
 
       // With the pools applied: pass out at low FAT/VIT, or come to
       // VIT at 0 once the round's damage is applied: the character dies
       if (CheckDeath())
         return new RoundOutcome(ConsciousnessResult.Unchanged, Died: true);
 
-      var consciousness = Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller());
+      var consciousness = Consciousness.EndOfRound(this, dice);
 
       // Finally recover AP
       ActionPoints.EndOfRound();
@@ -1099,107 +1105,191 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Processes a time skip (calendar time advancement like minutes, hours, days, weeks).
-    /// Applies hourly VIT recovery, VIT-level-dependent FAT recovery, effect expiration, and pending pool flow.
-    /// Uses epoch-based time tracking for O(1) effect expiration performance.
+    /// Recovery that comes at time marks (TIME_SYSTEM.md "Recovery Summary"), for each mark in
+    /// (<paramref name="from"/>, <paramref name="to"/>]: 1 VIT every hour while VIT is above 0 and
+    /// below its maximum; 1 FAT a minute at VIT 4, every 30 minutes at VIT 3, every hour at VIT 2
+    /// (at VIT 5+ FAT recovers every round, <see cref="Fatigue.EndOfRound"/>). Marks count from game
+    /// time 0. Into the pending pools, as all recovery.
     /// </summary>
-    public RoundOutcome ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    private void AddTimeMarkRecovery(long from, long to)
     {
-      // Calculate total seconds passed
-      long totalSecondsPassed = skipUnit switch
+      foreach (var (period, pool) in TimeMarkRecoveries())
       {
-        GameMechanics.Time.TimeEventType.EndOfMinute => count * 60L,           // 1 min = 60 seconds
-        GameMechanics.Time.TimeEventType.EndOfTurn => count * (long)GameRules.SecondsPerTurn, // 10 min
-        GameMechanics.Time.TimeEventType.EndOfHour => count * 3600L,           // 1 hour = 3600 seconds
-        GameMechanics.Time.TimeEventType.EndOfDay => count * 86400L,           // 1 day = 86400 seconds
-        GameMechanics.Time.TimeEventType.EndOfWeek => count * 604800L,         // 1 week = 604800 seconds
-        _ => 0
-      };
-
-      // Advance game time by the full time skip
-      CurrentGameTimeSeconds += totalSecondsPassed;
-
-      // The dead don't recover or tick effects: only their clock moves
-      if (IsDead)
-        return RoundOutcome.Unchanged;
-
-      // Calculate total hours passed
-      double hoursPassedDecimal = totalSecondsPassed / 3600.0;
-      int hoursPassed = (int)Math.Floor(hoursPassedDecimal);
-
-      // VIT Recovery: 1 VIT per hour when alive (VIT > 0)
-      // Per GAME_RULES_SPECIFICATION.md line 162
-      if (Vitality.Value > 0 && hoursPassed > 0)
-      {
-        Vitality.PendingHealing += hoursPassed;
+        long marks = to / period - from / period;
+        if (marks > 0)
+        {
+          if (pool == RecoveryPool.Vitality)
+            Vitality.PendingHealing += (int)marks;
+          else
+            Fatigue.PendingHealing += (int)marks;
+        }
       }
+    }
 
-      // FAT Recovery: Rate depends on current VIT level
-      // Per design/GAME_RULES_SPECIFICATION.md and Fatigue.cs comments:
-      // VIT >= 5: 1 per round (handled in combat via EndOfRound)
-      // VIT = 4: 1 per minute
-      // VIT = 3: 1 per 30 minutes
-      // VIT = 2: 1 per hour
-      // VIT <= 1: No recovery
+    private enum RecoveryPool { Fatigue, Vitality }
+
+    /// <summary>The time-mark recoveries due now, as (period in seconds, pool).</summary>
+    private System.Collections.Generic.IEnumerable<(long Period, RecoveryPool Pool)> TimeMarkRecoveries()
+    {
       if (Fatigue.Value < Fatigue.BaseValue)
       {
-        int fatRecovery = Vitality.Value switch
+        long? fatPeriod = Vitality.Value switch
         {
-          4 => (int)Math.Floor(count * GetMinutesForTimeSkip(skipUnit)),        // 1 per minute
-          3 => (int)Math.Floor(count * GetMinutesForTimeSkip(skipUnit) / 30.0),  // 1 per 30 minutes
-          2 => hoursPassed,                                                       // 1 per hour
-          _ => 0  // VIT <= 1 or VIT >= 5 (VIT >= 5 handles in combat only)
+          4 => GameRules.SecondsPerMinute,
+          3 => 30L * GameRules.SecondsPerMinute,
+          2 => 60L * GameRules.SecondsPerMinute,
+          _ => null // VIT 5+: every round; VIT 1 or less: none
         };
+        if (fatPeriod is long fp)
+          yield return (fp, RecoveryPool.Fatigue);
+      }
+      if (Vitality.Value > 0 && Vitality.Value < Vitality.BaseValue)
+        yield return (60L * GameRules.SecondsPerMinute, RecoveryPool.Vitality);
+    }
 
-        if (fatRecovery > 0)
+    /// <summary>
+    /// Runs the rounds from now to game time <paramref name="targetSeconds"/> exactly as that many
+    /// <see cref="EndOfRound"/>s would (design/TIME_SYSTEM.md "Time Skips Are Simulated Rounds"),
+    /// jumping over runs of quiet rounds in one step. Stops early, after the round, when a
+    /// concentration completes (<see cref="LastConcentrationResult"/>: the caller carries out its
+    /// deferred action and calls again) or the character dies. A part round left at the end moves
+    /// the clock without processing.
+    /// </summary>
+    public TimeAdvance AdvanceTime(long targetSeconds, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    {
+      dice ??= new RandomDiceRoller();
+      var result = new TimeAdvance();
+      while (!IsDead && CurrentGameTimeSeconds + GameRules.SecondsPerRound <= targetSeconds)
+      {
+        int remaining = (int)Math.Min(int.MaxValue, (targetSeconds - CurrentGameTimeSeconds) / GameRules.SecondsPerRound);
+        // Jump all but the last quiet round; the last one is a real round, so everything a round
+        // recomputes (AP recovery from FAT, ...) is as it would be
+        int quiet = QuietRounds(remaining);
+        if (quiet > 1)
         {
-          Fatigue.PendingHealing += fatRecovery;
+          SkipQuietRounds(quiet - 1);
+          result.RoundsSkipped += quiet - 1;
+        }
+
+        var outcome = EndOfRound(effectPortal, dice);
+        result.RoundsProcessed++;
+        if (outcome.Died || outcome.Consciousness.Change != ConsciousnessChange.None)
+          result.Events.Add(new TimeAdvanceEvent(CurrentGameTimeSeconds, outcome));
+        if (outcome.Died)
+          break;
+        if (LastConcentrationResult != null)
+        {
+          result.StoppedForConcentration = true;
+          return result;
         }
       }
 
-      // Process effect expiration using epoch time (O(1) per effect - no loops!)
-      // With 236 wounds and 1 week skip, this is now instant instead of 23M+ operations
-      Effects.ProcessTimeSkip(CurrentGameTimeSeconds);
-
-      // Process pending pools and AP recovery multiple times to simulate gradual healing
-      // Cap at 100 iterations to avoid performance issues
-      int totalRoundsPassed = (int)(totalSecondsPassed / GameRules.SecondsPerRound);
-      int iterations = Math.Min(totalRoundsPassed, 100);
-      for (int i = 0; i < iterations; i++)
-      {
-        // Tick effects first to apply wound damage and other periodic effects
-        Effects.EndOfRound(CurrentGameTimeSeconds);
-        Fatigue.EndOfRound();
-        Vitality.EndOfRound(effectPortal);
-        ActionPoints.EndOfRound();
-      }
-
-      // Final pass to ensure all pending pools are fully resolved
-      if (totalRoundsPassed > 0)
-      {
-        Fatigue.EndOfRound();
-        Vitality.EndOfRound(effectPortal);
-        ActionPoints.EndOfRound();
-      }
-
-      // One consciousness check for the whole skip, on the pools as they ended up
-      if (CheckDeath())
-        return new RoundOutcome(ConsciousnessResult.Unchanged, Died: true);
-      return new RoundOutcome(Consciousness.EndOfRound(this, dice ?? new RandomDiceRoller()), Died: false);
+      // The dead's clock moves on; so does a part round
+      if (CurrentGameTimeSeconds < targetSeconds)
+        CurrentGameTimeSeconds = targetSeconds;
+      return result;
     }
 
-    private double GetMinutesForTimeSkip(GameMechanics.Time.TimeEventType skipUnit)
+    /// <summary>
+    /// How many of the next <paramref name="maxRounds"/> rounds are quiet: nothing would happen in
+    /// them but the clock moving, FAT recovering at VIT 5+ and effects' own counters moving on. A
+    /// round is not quiet with damage or healing pending, a Focus roll or come-to due (FAT or VIT
+    /// under 4, or passed out other than by the GM), AP to recover or round state to reset, a
+    /// recovery time mark in it, or an effect acting or expiring in it.
+    /// </summary>
+    private int QuietRounds(int maxRounds)
     {
-      return skipUnit switch
+      if (maxRounds <= 0 || IsDead)
+        return 0;
+      if (Fatigue.PendingDamage != 0 || Fatigue.PendingHealing != 0 ||
+          Vitality.PendingDamage != 0 || Vitality.PendingHealing != 0)
+        return 0;
+      if (IsPassedOut ? !PassedOutByGm : (Fatigue.Value < 4 || Vitality.Value < 4))
+        return 0;
+      var ap = ActionPoints;
+      if (ap.Spent != 0 || ap.Locked != 0 || ap.ActionsTakenThisRound != 0 || ap.Available < ap.Max)
+        return 0;
+
+      long now = CurrentGameTimeSeconds;
+      int limit = maxRounds;
+
+      // The round that reaches game time t is round ceil((t - now) / 3), at least 1
+      int RoundReaching(long t)
       {
-        GameMechanics.Time.TimeEventType.EndOfMinute => 1,
-        GameMechanics.Time.TimeEventType.EndOfTurn => GameRules.SecondsPerTurn / 60.0,
-        GameMechanics.Time.TimeEventType.EndOfHour => 60,
-        GameMechanics.Time.TimeEventType.EndOfDay => 60 * 24,
-        GameMechanics.Time.TimeEventType.EndOfWeek => 60 * 24 * 7,
-        _ => 0
-      };
+        long seconds = t - now;
+        if (seconds <= GameRules.SecondsPerRound)
+          return 1;
+        return (int)Math.Min(int.MaxValue, (seconds + GameRules.SecondsPerRound - 1) / GameRules.SecondsPerRound);
+      }
+
+      foreach (var (period, _) in TimeMarkRecoveries())
+      {
+        long nextMark = (now / period + 1) * period;
+        limit = Math.Min(limit, RoundReaching(nextMark) - 1);
+      }
+
+      foreach (var effect in Effects)
+      {
+        if (limit <= 0)
+          return 0;
+        if (!effect.IsActive)
+          continue;
+        if (effect.ExpiresAtEpochSeconds is long expires)
+          limit = Math.Min(limit, RoundReaching(expires) - 1);
+        if (effect.Behavior.RoundsUntilNextAction(effect, this) is int next)
+          limit = Math.Min(limit, next - 1);
+      }
+      return Math.Max(0, limit);
     }
+
+    /// <summary>
+    /// <paramref name="rounds"/> quiet rounds (<see cref="QuietRounds"/>) in one step: what that many
+    /// <see cref="EndOfRound"/>s would do in them.
+    /// </summary>
+    private void SkipQuietRounds(int rounds)
+    {
+      CurrentGameTimeSeconds += (long)rounds * GameRules.SecondsPerRound;
+      // FAT recovers 1 a round at VIT 5+ (pending, then applied in the same round)
+      if (Vitality.Value >= 5 && Fatigue.Value < Fatigue.BaseValue)
+        Fatigue.Value = (int)Math.Min(Fatigue.BaseValue, (long)Fatigue.Value + rounds);
+      foreach (var effect in Effects)
+      {
+        if (effect.IsActive)
+          effect.Behavior.SkipQuietRounds(effect, this, rounds);
+      }
+    }
+
+    /// <summary>
+    /// Processes a time skip (minutes, turns, hours, days, weeks) as the rounds it covers
+    /// (<see cref="AdvanceTime"/>), all of them: a concentration that completes on the way leaves
+    /// only the last <see cref="LastConcentrationResult"/> (TimeAdvancementService carries out each
+    /// as it comes). Returns the last change: death, or the last pass-out or come-to.
+    /// </summary>
+    public RoundOutcome ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    {
+      long target = CurrentGameTimeSeconds + SkipSeconds(skipUnit, count);
+      RoundOutcome last = RoundOutcome.Unchanged;
+      do
+      {
+        var advance = AdvanceTime(target, effectPortal, dice);
+        if (advance.Events.Count > 0)
+          last = advance.Events[^1].Outcome;
+      }
+      while (!IsDead && CurrentGameTimeSeconds < target);
+      return last;
+    }
+
+    /// <summary>The length of a time skip in game seconds.</summary>
+    public static long SkipSeconds(GameMechanics.Time.TimeEventType skipUnit, int count) => skipUnit switch
+    {
+      GameMechanics.Time.TimeEventType.EndOfRound => count * (long)GameRules.SecondsPerRound,
+      GameMechanics.Time.TimeEventType.EndOfMinute => count * (long)GameRules.SecondsPerMinute,
+      GameMechanics.Time.TimeEventType.EndOfTurn => count * (long)GameRules.SecondsPerTurn,
+      GameMechanics.Time.TimeEventType.EndOfHour => count * 3600L,
+      GameMechanics.Time.TimeEventType.EndOfDay => count * 86400L,
+      GameMechanics.Time.TimeEventType.EndOfWeek => count * 604800L,
+      _ => 0
+    };
 
     protected override void AddBusinessRules()
     {

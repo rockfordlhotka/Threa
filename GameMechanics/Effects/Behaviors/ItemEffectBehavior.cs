@@ -319,6 +319,32 @@ public class ItemEffectBehavior : IEffectBehavior
     return EffectTickResult.Continue();
   }
 
+  /// <summary>
+  /// With healing (or damage) over time, the round its counter runs out: each such modifier
+  /// counts the shared counter down once a round (as <see cref="OnTick"/> does). Otherwise nothing.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character)
+  {
+    var state = ItemEffectState.Deserialize(effect.BehaviorState);
+    int perRound = state.Modifiers.Count(m => m.Type == BuffModifierType.HealingOverTime);
+    if (perRound == 0)
+      return null;
+    if (state.RoundsUntilTick <= perRound)
+      return 1;
+    // Quiet while the counter stays above 0 after a round's count-downs
+    return (state.RoundsUntilTick - 1) / perRound + 1;
+  }
+
+  public void SkipQuietRounds(EffectRecord effect, CharacterEdit character, int rounds)
+  {
+    var state = ItemEffectState.Deserialize(effect.BehaviorState);
+    int perRound = state.Modifiers.Count(m => m.Type == BuffModifierType.HealingOverTime);
+    if (perRound == 0 || rounds <= 0)
+      return;
+    state.RoundsUntilTick -= perRound * rounds;
+    effect.BehaviorState = state.Serialize();
+  }
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // Item effects with null duration don't expire naturally

@@ -1,4 +1,4 @@
-﻿using Csla;
+using Csla;
 using GameMechanics.Effects;
 using GameMechanics.Reference;
 using System;
@@ -42,7 +42,7 @@ namespace GameMechanics
       get => (CharacterEdit)Parent;
     }
 
-    public void EndOfRound(Csla.IChildDataPortal<EffectRecord>? effectPortal = null)
+    public void EndOfRound(Csla.IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       // Note: VIT does NOT have passive recovery like FAT does
       // VIT healing comes from spells, potions, or hourly recovery
@@ -71,7 +71,7 @@ namespace GameMechanics
           {
             for (int i = 0; i < overflow; i++)
             {
-              var location = EffectList.GetRandomLocation();
+              var location = dice != null ? EffectList.GetRandomLocation(dice) : EffectList.GetRandomLocation();
               Effects.Behaviors.WoundBehavior.TakeWound(Character, location, effectPortal);
             }
           }

@@ -240,19 +240,25 @@ public class TimeAdvancementService
                 {
                     SyncGameTime(character, currentTableTimeSeconds);
 
-                    // Process the time skip
-                    var outcome = character.ProcessTimeSkip(skipUnit, count, _effectPortal, _dice);
-                    result.HealthChanges.AddRange(outcome.Describe(character.Name));
-
-                    // Process any concentration result (deferred actions like ammo reload)
-                    // Pass loadedCharacters so linked effects can be removed from other characters
-                    if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
+                    // The skip as the rounds it covers (design/TIME_SYSTEM.md "Time Skips Are
+                    // Simulated Rounds"): a concentration that completes on the way has its
+                    // deferred action carried out then, as at the end of a round
+                    long target = character.CurrentGameTimeSeconds + CharacterEdit.SkipSeconds(skipUnit, count);
+                    while (true)
                     {
-                        var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
-                        if (!string.IsNullOrEmpty(concentrationMessage))
+                        var advance = character.AdvanceTime(target, _effectPortal, _dice);
+                        foreach (var happened in advance.Events)
+                            result.HealthChanges.AddRange(happened.Outcome.Describe(character.Name));
+
+                        // Pass loadedCharacters so linked effects can be removed from other characters
+                        if (!character.IsDead && character.LastConcentrationResult != null) // the dead finish nothing
                         {
-                            result.Messages.Add(concentrationMessage);
+                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                            if (!string.IsNullOrEmpty(concentrationMessage))
+                                result.Messages.Add(concentrationMessage);
                         }
+                        if (character.IsDead || character.CurrentGameTimeSeconds >= target)
+                            break;
                     }
                 });
             });
