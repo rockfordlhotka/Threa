@@ -513,8 +513,10 @@ public class MapSceneTests : TestBase
         var updates = await CollectUpdatesAsync(w.TableId, () => Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.HiddenNpc, true));
 
         Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokensChanged), "map views are told to fetch again");
+        // Bob's character is where it can see the NPC (stage 5: players are sent only what their characters see)
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.BobPc, 6.5, 8.5);
         SignInAsPlayer(Bob);
-        Assert.AreEqual("Lurker", (await Portal<SceneView>().FetchAsync(w.TableId)).Tokens!.Single().Name);
+        CollectionAssert.AreEquivalent(new[] { "Borin", "Lurker" }, (await Portal<SceneView>().FetchAsync(w.TableId)).Tokens!.Select(t => t.Name).ToArray());
     }
 
     [TestMethod]

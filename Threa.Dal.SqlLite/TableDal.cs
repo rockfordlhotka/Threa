@@ -204,6 +204,7 @@ public class TableDal : ITableDal
                     DELETE FROM TableNpcs WHERE TableId = @Id;
                     DELETE FROM JoinRequests WHERE TableId = @Id;
                     DELETE FROM SceneTokens WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
+                    DELETE FROM SceneExploration WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
                     DELETE FROM MapImageUses WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
                     DELETE FROM Scenes WHERE TableId = @Id;
                     DELETE FROM GameTables WHERE Id = @Id;");
@@ -242,12 +243,14 @@ public class TableDal : ITableDal
     {
         try
         {
-            // The character's tokens on the table's scenes go with it
+            // The character's tokens on the table's scenes go with it, and what it saw of them
             await _db.RunAsync(async () =>
             {
                 using var connection = _db.Open();
                 using var command = connection.CreateCommand(@"
                     DELETE FROM SceneTokens WHERE CharacterId = @CharacterId
+                        AND SceneId IN (SELECT Id FROM Scenes WHERE TableId = @TableId);
+                    DELETE FROM SceneExploration WHERE CharacterId = @CharacterId
                         AND SceneId IN (SELECT Id FROM Scenes WHERE TableId = @TableId);
                     DELETE FROM TableCharacters WHERE TableId = @TableId AND CharacterId = @CharacterId;");
                 command.Parameters.AddWithValue("@TableId", tableId.ToString());

@@ -26,6 +26,24 @@ public sealed record MapTargetFacts
     /// <summary>Whether the map knows where both are.</summary>
     public bool Known { get; init; }
 
+    /// <summary>
+    /// Whether the attacker's side sees the target now (stage 5: its character, or with Shared vision
+    /// the party; <see cref="SceneVisibility"/>). False only for a caller who doesn't see everything,
+    /// and then the facts say nothing else (<see cref="Unseen"/>).
+    /// </summary>
+    public bool CanSee { get; init; } = true;
+
+    /// <summary>A target the attacker's side doesn't see: no distance, no cover, no line of sight.</summary>
+    public static MapTargetFacts Unseen(bool attackerMoving) => new()
+    {
+        Known = true,
+        CanSee = false,
+        HasLineOfSight = false,
+        Exposure = 0,
+        InMeleeReach = false,
+        AttackerMoving = attackerMoving
+    };
+
     /// <summary>Meters between the tokens' edges (with elevation); 0 when they touch.</summary>
     public double Meters { get; init; }
 
@@ -61,6 +79,8 @@ public sealed record MapTargetFacts
     {
         if (!Known)
             return string.Empty;
+        if (!CanSee)
+            return "can't see it";
         var text = $"{Meters.ToString("0.#", CultureInfo.InvariantCulture)} m (Range {RangeValue})";
         if (!HasLineOfSight)
             return text + ", no line of sight";
@@ -108,12 +128,14 @@ public sealed class MapQueries
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
     private readonly ApplicationContext _applicationContext;
+    private readonly SceneVisibility _visibility;
 
-    public MapQueries(ITableDal tableDal, ISceneDal sceneDal, ApplicationContext applicationContext)
+    public MapQueries(ITableDal tableDal, ISceneDal sceneDal, ApplicationContext applicationContext, SceneVisibility visibility)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
         _applicationContext = applicationContext;
+        _visibility = visibility;
     }
 
     /// <summary>
@@ -164,10 +186,25 @@ public sealed class MapQueries
         if (scene?.TokenOf(attackerId) is not { } attacker || !seesAll && !SceneView.PlayersSee(attacker))
             return result;
         var from = scene.Footprint(attacker);
+        // Stage 5: a caller who doesn't see everything learns about a target only while the attacker's
+        // character (or, with Shared vision, the party) sees it now: SceneView's vision, shared
+        HashSet<Guid>? seen = null;
+        if (!seesAll)
+        {
+            var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table));
+            var through = scene.Scene.VisionMode == SceneVisionMode.Shared ? vision.Party : [attackerId];
+            seen = through.Where(vision.Eyes.ContainsKey)
+                .SelectMany(c => vision.Eyes[c].Sees.Append(vision.Eyes[c].TokenId)).ToHashSet();
+        }
         foreach (var id in ids)
         {
             if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target)))
             {
+                if (seen != null && !seen.Contains(target.Id))
+                {
+                    result[id] = MapTargetFacts.Unseen(MapMovement.IsMoving(attacker.MovedThisRound));
+                    continue;
+                }
                 var to = scene.Footprint(target);
                 // A token moved this round only in combat (round end and combat's end clear it)
                 result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters)) with
@@ -190,7 +227,7 @@ public sealed class MapQueries
                 return null;
             var scene = await _sceneDal.GetSceneAsync(sceneId);
             var tokens = await _sceneDal.GetTokensAsync(sceneId);
-            return new ActiveMapScene(scene, tokens, MapWallMapping.ToGeometry(scene.Document),
+            return new ActiveMapScene(table, scene, tokens, MapWallMapping.ToGeometry(scene.Document),
                 MapWallMapping.MetersPerSquare(scene.Document));
         }
         catch (NotFoundException)
@@ -227,7 +264,7 @@ public sealed class MapQueries
             token.SizeMeters > 0 ? token.SizeMeters : MapFootprint.HumanSize, token.Elevation);
 
     // A table's active scene as MapQueries reads it
-    private sealed record ActiveMapScene(SceneDto Scene, IReadOnlyList<SceneTokenDto> Tokens, IReadOnlyList<MapWall> Walls, double MetersPerSquare)
+    private sealed record ActiveMapScene(GameTable Table, SceneDto Scene, IReadOnlyList<SceneTokenDto> Tokens, IReadOnlyList<MapWall> Walls, double MetersPerSquare)
     {
         public SceneTokenDto? TokenOf(int characterId) =>
             Tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);

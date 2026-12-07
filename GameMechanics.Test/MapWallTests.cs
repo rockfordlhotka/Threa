@@ -599,6 +599,8 @@ public class MapWallTests : TestBase
         await DrawAsync(w, sceneId, WallKind.Window, 9, 2, 9, 3);
         await DrawAsync(w, sceneId, WallKind.Object, 10, 2, 10, 3);
         await Portal<DoorSetter>().ExecuteAsync(w.TableId, locked, MapDoorState.Locked);
+        // Where she sees them all (stage 5: a player is sent only the doors her character has seen)
+        await PlaceAliceAsync(w, sceneId, 7.5, 6.5);
 
         var gmWalls = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!;
         SignInAsPlayer(Alice);
@@ -621,6 +623,7 @@ public class MapWallTests : TestBase
         var settings = (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().ToSettings();
         MapWallChanges.Reveal(settings);
         await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, sceneId, MapWallSettings.From(settings, settings.DoorState));
+        await PlaceAliceAsync(w, sceneId, 7.5, 6.5);
 
         SignInAsPlayer(Alice);
         Assert.AreEqual(secret, (await Portal<SceneView>().FetchAsync(w.TableId)).Walls!.Single().Id);
