@@ -16,6 +16,8 @@ public static class UserErrors
         Threa.Dal.ConcurrencyException ce => ce.Message,
         // An authorization rule refused it (e.g. a GM acting at another GM's table)
         Csla.Security.SecurityException => NotAllowed,
+        // The same, raised inside a data portal operation (a command's or service's access check)
+        Csla.DataPortalException { BusinessException: Csla.Security.SecurityException } => NotAllowed,
         ChangeNotMadeException cnm => cnm.Message,
         // A save refused because the object breaks its rules: the broken rules are the message
         Csla.Rules.ValidationException ve => string.IsNullOrWhiteSpace(ve.Message) ? Generic : ve.Message,

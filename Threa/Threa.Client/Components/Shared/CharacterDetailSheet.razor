@@ -436,6 +436,10 @@
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Failed to save");
+            // Changed elsewhere since it was loaded: edit the character as it is now (the GM
+            // makes the change again), or every retry is refused the same way
+            if (Threa.Services.UserErrors.IsConcurrency(ex))
+                await LoadEditingCharacter();
             errorMessage = $"Failed to save: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
