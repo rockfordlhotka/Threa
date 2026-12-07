@@ -89,6 +89,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Map.MapImportService>();
         // ...and what the table's active scene says about an attack: distance, range, sight, cover
         services.AddScoped<Map.MapQueries>();
+        // ...and the map effects of what happens at the table (stage 11: a resolved exchange's shot)
+        services.AddScoped<Map.MapEffectPublisher>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();

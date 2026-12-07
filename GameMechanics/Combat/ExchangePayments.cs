@@ -731,6 +731,7 @@ public sealed class ExchangePayments : IDisposable
         LogHit(interaction, outcome);
         if (outcome.Applied || outcome.ConcentrationNote != null)
             await PublishAsync(interaction.TableId, interaction.DefenderId, interactionId, "Hit applied");
+        await PublishMapEffectsAsync(interaction);
         return result;
     }
 
@@ -1172,6 +1173,26 @@ public sealed class ExchangePayments : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Publishing the update of character {CharacterId} failed", characterId);
+        }
+    }
+
+    // The resolved exchange's battle map effects (design/BATTLE_MAP.md "Built (stage 11)": the
+    // shot, the impact or miss, a heal), once its hit is applied. Read and published apart from
+    // the caller; a failure only logs, never the exchange's
+    private async Task PublishMapEffectsAsync(TargetingInteraction interaction)
+    {
+        try
+        {
+            await Detached(async () =>
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                if (scope.ServiceProvider.GetService<Map.MapEffectPublisher>() is { } effects)
+                    await effects.PublishExchangeAsync(interaction);
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Publishing the map effects of exchange {InteractionId} failed", interaction.InteractionId);
         }
     }
 

@@ -1,0 +1,91 @@
+@* The battle map effects of a ranged weapon or a round (design/BATTLE_MAP.md "Built (stage 11)"):
+   table rows editing the page's settings object in place (RangedWeaponProperties or
+   AmmunitionProperties, both IMapEffectSettings); the page writes them back (OnChanged) *@
+@using GameMechanics.Map
+
+<tr>
+    <td colspan="2"><hr class="my-2" /><strong>Battle map effects</strong></td>
+</tr>
+<tr>
+    <td>Shot effect</td>
+    <td>
+        <select class="form-control" @bind="Settings.ShotEffect" @bind:after="Changed" data-testid="map-shot-effect">
+            <option value="">(@ShotDefault)</option>
+            @Options(Settings.ShotEffect)
+        </select>
+        <small class="text-muted">Played from the shooter to the target when a shot resolves on the map</small>
+    </td>
+</tr>
+<tr>
+    <td>Hit effect</td>
+    <td>
+        <select class="form-control" @bind="Settings.ImpactEffect" @bind:after="Changed" data-testid="map-impact-effect">
+            <option value="">(@ImpactDefault)</option>
+            @Options(Settings.ImpactEffect)
+        </select>
+        <small class="text-muted">Played on the target when the shot hits (a miss shows a puff beside it)</small>
+    </td>
+</tr>
+<tr>
+    <td>Effect color</td>
+    <td>
+        <div class="d-flex align-items-center gap-2">
+            <input type="text" class="form-control" style="max-width: 10em" @bind="Settings.EffectColor" @bind:after="ColorChanged"
+                   placeholder="(@ColorDefault)" data-testid="map-effect-color" />
+            @if (MapEffectNames.NormalizeColor(Settings.EffectColor) is { } color)
+            {
+                <span class="d-inline-block rounded border" style="width: 1.5em; height: 1.5em; background: @color"></span>
+            }
+        </div>
+        <small class="text-muted">A hex color such as #4fc3f7; empty for the effect's own</small>
+    </td>
+</tr>
+
+@code {
+    /// <summary>The page's settings object (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public IMapEffectSettings Settings { get; set; } = default!;
+
+    /// <summary>What an unset shot effect means ("shot", "the weapon's").</summary>
+    [Parameter]
+    public string ShotDefault { get; set; } = "default: shot";
+
+    /// <summary>What an unset hit effect means.</summary>
+    [Parameter]
+    public string ImpactDefault { get; set; } = "default: impact";
+
+    /// <summary>What an unset color means.</summary>
+    [Parameter]
+    public string ColorDefault { get; set; } = "default";
+
+    /// <summary>After a setting changed: the page writes the settings back.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    // The known names, and a name set some other way (kept, so saving doesn't drop it)
+    private static RenderFragment Options(string? current) => __builder =>
+    {
+        foreach (var (name, looks) in MapEffectNames.Known)
+        {
+            <option value="@name">@name: @looks</option>
+        }
+        if (!string.IsNullOrWhiteSpace(current) && !MapEffectNames.Known.Any(k => k.Name == current))
+        {
+            <option value="@current">@current</option>
+        }
+    };
+
+    // Blank and unknown values are stored as unset (null), so the JSON stays as it was
+    private Task Changed()
+    {
+        Settings.ShotEffect = MapEffectNames.Normalize(Settings.ShotEffect);
+        Settings.ImpactEffect = MapEffectNames.Normalize(Settings.ImpactEffect);
+        return OnChanged.InvokeAsync();
+    }
+
+    private Task ColorChanged()
+    {
+        Settings.EffectColor = MapEffectNames.NormalizeColor(Settings.EffectColor);
+        return OnChanged.InvokeAsync();
+    }
+}

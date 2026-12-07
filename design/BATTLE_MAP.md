@@ -531,6 +531,51 @@ Blazor hears only finished gestures.
   looping effect attached, so they persist for late joiners and end with the region.
 - A "reduce motion" setting on the client turns animations into a brief static marker.
 
+**Built (stage 11): effects.**
+
+- `MapEffectMessage` (`GameMechanics/Messaging/MapEffectMessages.cs`: TableId, SceneId, Effect,
+  From?, To? in squares, Radius? in meters, Color? CSS hex) goes through its own per-table stream,
+  `IMapEffectService` (in memory, `InMemoryMapEffectService`), next to `IMapUpdateService` and used
+  the same way. Each point (`MapEffectPoint`) says which token it is anchored at, if any.
+- Who gets it: each `MapView` filters on the server with `MapEffectVisibility.ForViewer` before
+  anything reaches the browser (the browser gets the name, the points, the radius and the color, no
+  token ids): another scene's effect is dropped; a point anchored at a token is seen only if the
+  viewer was sent that token (a player isn't sent hidden NPCs, so a shot at a hidden NPC plays for
+  the GM only, and a shot *from* one shows players only its end); a bare point (a template's
+  middle) goes to every table member for now. **That is the one function to change for stage 5**
+  (its `pointVisible` argument: whether the viewer sees a point).
+- What publishes: `MapEffectPublisher` (scoped, `GameMechanics/Map/MapEffects.cs`). A targeted
+  exchange's effects are published by `ExchangePayments` right after its hit is applied (once per
+  exchange, in a scope of its own; any failure is logged, never the exchange's). On the table's
+  active scene, with the tokens concerned (none without a scene or a token): a ranged attack plays
+  its shot from the attacker to the target, then `impact` on the target on a hit (`explosion` with
+  the blast radius for an area weapon or round) or `miss` beside it; a melee hit `impact`; a
+  successful medical action `heal` on the patient. `PlayOnCharacterAsync(table, character, effect)`
+  is the hook for region triggers (stage 9) and effect templates.
+- Names are data: a ranged weapon's and a round's settings carry `shotEffect`, `impactEffect` and
+  `effectColor` (`RangedWeaponProperties`, `AmmunitionProperties`, both `IMapEffectSettings`; JSON in
+  `CustomProperties`, read and written through `ItemTemplateEdit` as before). The round's win over
+  the weapon's, the weapon's over the defaults (`shot`, `impact`); `none` plays nothing
+  (`MapEffectChoice.Ranged`). The item editor's ranged section and Ammunition tab have the fields
+  (`MapEffectFields.razor`: a dropdown of `MapEffectNames.Known`, and a hex color). Names and colors
+  are normalized on the server (`MapEffectNames.Normalize`, `NormalizeColor`: lower-case letters,
+  digits and dashes; `#rgb`/`#rrggbb`), so nothing else reaches the canvas.
+- The GM's **Play effect** on a placed area template (`MapEffectPlayer`, the table's GM): an
+  `explosion` at a circle's middle with its radius, or halfway along a cone or line with half its
+  length (`MapEffectPlayer.BlastOf`); every map at the table plays it. Templates stay the placing
+  viewer's own; only the blast is shared.
+- Client (`threa-map.js` `playEffect`): a container over the tokens, templates and ruler (under
+  pings), made on first use. The set (`EFFECTS`): `shot` (a tracer with a muzzle flash), `beam`,
+  `muzzle-flash`, `impact` (a burst and sparks), `miss` (a puff past the target), `explosion` (a
+  flash and ring out to the radius, sparks), `heal` (a glow and rising crosses); any other name a
+  plain ringed marker. Each has a duration (0.2–1.3 s) and its Graphics is destroyed at the end. An
+  impact on a point a shot is still flying to waits for it to arrive. With `prefers-reduced-motion`
+  every effect is a still marker for about a second (a shot or beam: a line to the target).
+  `shownEffects()` lists what is playing (for browser tests).
+- Not done: effect templates naming a map effect (`EffectSetter` doesn't know which template an
+  effect came from: cheap only once it does), lasting effects (regions and lights, later stages),
+  spell effects (magic isn't wired up), one tracer per round of a burst (one shot plays).
+
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
   module (`setScene`, `moveToken`, `setFog`, `setDoors`...).
@@ -718,7 +763,7 @@ One PR each; each leaves the app working.
    MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.
-11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect
+11. **Effects** (built): the effects layer, `MapEffectMessage`, effect names on item templates, effect
     templates and triggers; a first set (shot, impact, explosion, heal).
 12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
     (a lit torch in hand), spell locations on regions, per-player image cropping.

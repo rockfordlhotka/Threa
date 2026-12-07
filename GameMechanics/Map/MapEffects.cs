@@ -1,0 +1,391 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Messaging;
+using GameMechanics.Security;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+// Battle map stage 11 (design/BATTLE_MAP.md "Effects", "Built (stage 11)"): named, transient
+// animations on the map. The server says what happened and where (MapEffectMessage); the canvas
+// (threa-map.js playEffect) has the animations. Which effect goes with what is data on the thing:
+// a ranged weapon's or its ammunition's settings, a GM's choice.
+
+/// <summary>The effects the canvas draws (any other name gets a plain marker there).</summary>
+public static class MapEffectNames
+{
+    /// <summary>A tracer from the attacker to the target.</summary>
+    public const string Shot = "shot";
+    /// <summary>A burst where a hit lands.</summary>
+    public const string Impact = "impact";
+    /// <summary>A shot that missed: a puff beside the target.</summary>
+    public const string Miss = "miss";
+    /// <summary>An expanding ring and sparks over a radius.</summary>
+    public const string Explosion = "explosion";
+    /// <summary>A rising glow on a token.</summary>
+    public const string Heal = "heal";
+    /// <summary>A flash at the attacker.</summary>
+    public const string MuzzleFlash = "muzzle-flash";
+    /// <summary>A steady ray from the attacker to the target (a laser, a spell).</summary>
+    public const string Beam = "beam";
+    /// <summary>A setting's value meaning "no effect" (not the default).</summary>
+    public const string None = "none";
+
+    /// <summary>The names the item editor offers, with what each looks like.</summary>
+    public static IReadOnlyList<(string Name, string Looks)> Known { get; } =
+    [
+        (Shot, "a tracer from the shooter to the target"),
+        (Beam, "a ray from the shooter to the target"),
+        (Impact, "a burst on the target"),
+        (Explosion, "an expanding blast (its radius)"),
+        (MuzzleFlash, "a flash at the shooter"),
+        (Heal, "a rising glow"),
+        (Miss, "a puff beside the target"),
+        (None, "nothing")
+    ];
+
+    private static readonly Regex NamePattern = new("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled);
+    private static readonly Regex ColorPattern = new("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
+
+    /// <summary>An effect name as the canvas gets it (trimmed, lower case), or null for blank or
+    /// anything but letters, digits and dashes (it never reaches the browser).</summary>
+    public static string? Normalize(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+        var value = name.Trim().ToLowerInvariant();
+        return NamePattern.IsMatch(value) ? value : null;
+    }
+
+    /// <summary>A CSS hex color (#rgb or #rrggbb), or null for blank or anything else.</summary>
+    public static string? NormalizeColor(string? color)
+    {
+        if (string.IsNullOrWhiteSpace(color))
+            return null;
+        var value = color.Trim();
+        if (!value.StartsWith('#'))
+            value = "#" + value;
+        return ColorPattern.IsMatch(value) ? value.ToLowerInvariant() : null;
+    }
+}
+
+/// <summary>The map effect names a ranged weapon or a round carries (null: the default).</summary>
+public interface IMapEffectSettings
+{
+    string? ShotEffect { get; set; }
+    string? ImpactEffect { get; set; }
+    string? EffectColor { get; set; }
+}
+
+/// <summary>Which effects a shot plays: the round's settings, else the weapon's, else the defaults.</summary>
+public static class MapEffectChoice
+{
+    /// <summary>
+    /// The shot and impact effects (null: none, the setting says "none") and the color for a shot
+    /// with <paramref name="weapon"/> loaded with <paramref name="ammo"/> (either may be null).
+    /// An area round or weapon (<paramref name="area"/>) explodes where it hits instead of the
+    /// plain impact unless a setting names one.
+    /// </summary>
+    public static (string? Shot, string? Impact, string? Color) Ranged(IMapEffectSettings? weapon, IMapEffectSettings? ammo, bool area = false)
+    {
+        var shot = Pick(ammo?.ShotEffect, weapon?.ShotEffect, MapEffectNames.Shot);
+        var impact = Pick(ammo?.ImpactEffect, weapon?.ImpactEffect, area ? MapEffectNames.Explosion : MapEffectNames.Impact);
+        var color = MapEffectNames.NormalizeColor(ammo?.EffectColor) ?? MapEffectNames.NormalizeColor(weapon?.EffectColor);
+        return (shot, impact, color);
+    }
+
+    private static string? Pick(string? first, string? second, string fallback)
+    {
+        var name = MapEffectNames.Normalize(first) ?? MapEffectNames.Normalize(second) ?? fallback;
+        return name == MapEffectNames.None ? null : name;
+    }
+}
+
+/// <summary>Who is sent a map effect: the one rule each map view applies for its viewer.</summary>
+public static class MapEffectVisibility
+{
+    /// <summary>
+    /// The effect as a viewer of <paramref name="viewSceneId"/> may get it, or null when they may
+    /// not see where it happens. A point anchored at a token is seen only if the viewer was sent
+    /// that token (<paramref name="shownTokens"/>: a player's view leaves out hidden NPCs, so a
+    /// hidden NPC's position never reaches them); a bare point (a template's middle) when
+    /// <paramref name="pointVisible"/> says so (null: every table member sees it, as everyone sees
+    /// the whole map until stage 5's vision gives each viewer their own). An effect between two points
+    /// whose start isn't seen (a shot from a hidden NPC) keeps only its end.
+    /// </summary>
+    public static MapEffectMessage? ForViewer(MapEffectMessage message, int? viewSceneId, IReadOnlySet<Guid> shownTokens,
+        Func<double, double, bool>? pointVisible = null)
+    {
+        if (viewSceneId != message.SceneId || message.Where is not { } where)
+            return null;
+        bool Sees(MapEffectPoint p) => p.TokenId is { } id ? shownTokens.Contains(id) : pointVisible?.Invoke(p.X, p.Y) ?? true;
+        if (!Sees(where))
+            return null;
+        if (message.To != null && message.From is { } from && !Sees(from))
+        {
+            return new MapEffectMessage
+            {
+                TableId = message.TableId,
+                SceneId = message.SceneId,
+                Effect = message.Effect,
+                To = message.To,
+                Radius = message.Radius,
+                Color = message.Color,
+                Timestamp = message.Timestamp
+            };
+        }
+        return message;
+    }
+}
+
+/// <summary>
+/// Works out and publishes the map effects of things that happen at a table (a resolved targeted
+/// exchange; later a trap or an effect template applied: <see cref="PlayOnCharacterAsync"/>), on
+/// the table's active scene. Nothing happens without an active scene, the tokens concerned or an
+/// <see cref="IMapEffectService"/>. Server-side: it reads the scene and the items directly, and
+/// what each viewer gets is decided by their map view (<see cref="MapEffectVisibility"/>).
+/// </summary>
+public sealed class MapEffectPublisher
+{
+    private readonly ITableDal _tableDal;
+    private readonly ISceneDal _sceneDal;
+    private readonly IItemTemplateDal _templates;
+    private readonly ICharacterItemDal _items;
+    private readonly IMapEffectService? _effects;
+
+    public MapEffectPublisher(ITableDal tableDal, ISceneDal sceneDal, IItemTemplateDal templates, ICharacterItemDal items,
+        IMapEffectService? effects = null)
+    {
+        _tableDal = tableDal;
+        _sceneDal = sceneDal;
+        _templates = templates;
+        _items = items;
+        _effects = effects;
+    }
+
+    /// <summary>Publishes the effects of a resolved exchange (<see cref="ForExchangeAsync"/>).</summary>
+    public async Task PublishExchangeAsync(TargetingInteraction interaction)
+    {
+        if (_effects == null)
+            return;
+        foreach (var message in await ForExchangeAsync(interaction))
+            _effects.Publish(message);
+    }
+
+    /// <summary>
+    /// The effects of a resolved exchange, in the order they play: a ranged attack's shot from the
+    /// attacker to the target (the round's or weapon's, <see cref="MapEffectChoice"/>), then its
+    /// impact on a hit or a miss beside the target; a melee hit's impact; a medical success's heal
+    /// on the patient. None without an active scene or a token concerned.
+    /// </summary>
+    public async Task<IReadOnlyList<MapEffectMessage>> ForExchangeAsync(TargetingInteraction interaction)
+    {
+        var result = new List<MapEffectMessage>();
+        if (interaction.Resolution is not { } resolution)
+            return result;
+        var scene = await ActiveTokensAsync(interaction.TableId);
+        if (scene is not { } s)
+            return result;
+        var attacker = TokenOf(s.Tokens, interaction.AttackerId);
+        var target = TokenOf(s.Tokens, interaction.DefenderId);
+        var attack = interaction.AttackerData;
+
+        MapEffectMessage Effect(string name, SceneTokenDto? from, SceneTokenDto? to, double? radius = null, string? color = null) => new()
+        {
+            TableId = interaction.TableId,
+            SceneId = s.SceneId,
+            Effect = name,
+            From = from == null ? null : new MapEffectPoint(from.X, from.Y, from.Id),
+            To = to == null ? null : new MapEffectPoint(to.X, to.Y, to.Id),
+            Radius = radius,
+            Color = color
+        };
+
+        switch (attack.ActionType)
+        {
+            case TargetingActionType.Medical:
+                if (resolution.IsHit && target != null)
+                    result.Add(Effect(MapEffectNames.Heal, target, null));
+                break;
+            case TargetingActionType.RangedAttack:
+                if (attacker == null || target == null)
+                    break;
+                var (weapon, ammo) = await RangedSettingsAsync(attack);
+                var area = attack.IsAOE || ammo?.IsAOE == true || weapon?.IsInherentAOE == true;
+                var (shot, impact, color) = MapEffectChoice.Ranged(weapon, ammo, area);
+                if (shot != null)
+                    result.Add(Effect(shot, attacker, target, color: color));
+                if (resolution.IsHit)
+                {
+                    if (impact != null)
+                    {
+                        double? radius = impact == MapEffectNames.Explosion ? BlastRadius(attack, weapon, ammo) : null;
+                        result.Add(Effect(impact, null, target, radius, color));
+                    }
+                }
+                else
+                {
+                    result.Add(Effect(MapEffectNames.Miss, attacker, target));
+                }
+                break;
+            default:
+                if (resolution.IsHit && attacker != null && target != null)
+                    result.Add(Effect(MapEffectNames.Impact, null, target));
+                break;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Plays <paramref name="effect"/> on a character's token on the table's active scene (the
+    /// hook for effect templates and region triggers, stage 9). Returns what was published, or null
+    /// when the name isn't valid, nothing is up or the character has no token there.
+    /// </summary>
+    public async Task<MapEffectMessage?> PlayOnCharacterAsync(Guid tableId, int characterId, string effect, string? color = null)
+    {
+        if (MapEffectNames.Normalize(effect) is not { } name || name == MapEffectNames.None)
+            return null;
+        if (await ActiveTokensAsync(tableId) is not { } s || TokenOf(s.Tokens, characterId) is not { } token)
+            return null;
+        var message = new MapEffectMessage
+        {
+            TableId = tableId,
+            SceneId = s.SceneId,
+            Effect = name,
+            From = new MapEffectPoint(token.X, token.Y, token.Id),
+            Color = MapEffectNames.NormalizeColor(color)
+        };
+        _effects?.Publish(message);
+        return message;
+    }
+
+    // An explosion's radius: the attack's blast radius, else the round's, else the weapon's; a
+    // square's worth when none is set
+    private static double BlastRadius(TargetingAttackerData attack, RangedWeaponProperties? weapon, AmmunitionProperties? ammo)
+    {
+        var ammoRadius = ammo?.BlastRadius ?? 0;
+        var weaponRadius = weapon?.DefaultBlastRadius ?? 0;
+        int meters = attack.BlastRadius > 0 ? attack.BlastRadius : ammoRadius > 0 ? ammoRadius : weaponRadius;
+        return meters > 0 ? meters : GameRules.DefaultMetersPerSquare;
+    }
+
+    // The weapon's ranged settings and its loaded round's (as AttackOptions finds the round: the
+    // ammunition template of the loaded ammo type); either null when unknown
+    private async Task<(RangedWeaponProperties? Weapon, AmmunitionProperties? Ammo)> RangedSettingsAsync(TargetingAttackerData attack)
+    {
+        RangedWeaponProperties? weapon = null;
+        AmmunitionProperties? ammo = null;
+        if (attack.WeaponTemplateId > 0)
+        {
+            try
+            {
+                weapon = RangedWeaponProperties.FromJson((await _templates.GetTemplateAsync(attack.WeaponTemplateId)).CustomProperties);
+            }
+            catch (NotFoundException)
+            {
+                // The template is gone: the defaults
+            }
+        }
+        if (attack.WeaponItemId != Guid.Empty)
+        {
+            try
+            {
+                var state = WeaponAmmoState.FromJson((await _items.GetItemAsync(attack.WeaponItemId)).CustomProperties);
+                if (!string.IsNullOrEmpty(state.LoadedAmmoType))
+                {
+                    ammo = (await _templates.GetTemplatesByTypeAsync(ItemType.Ammunition))
+                        .Select(t => AmmunitionProperties.FromJson(t.CustomProperties))
+                        .FirstOrDefault(p => p != null && !p.IsContainer
+                            && string.Equals(p.AmmoType, state.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch (NotFoundException)
+            {
+                // The weapon is gone: its template's
+            }
+        }
+        return (weapon, ammo);
+    }
+
+    private static SceneTokenDto? TokenOf(IReadOnlyList<SceneTokenDto> tokens, int characterId) =>
+        tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
+
+    // The table's active scene's id and tokens, or null when there is none
+    private async Task<(int SceneId, IReadOnlyList<SceneTokenDto> Tokens)?> ActiveTokensAsync(Guid tableId)
+    {
+        try
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            if (table.ActiveSceneId is not { } sceneId)
+                return null;
+            return (sceneId, await _sceneDal.GetTokensAsync(sceneId));
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// The table's GM plays an effect at a point on the active scene (an area template going off:
+/// <see cref="MapEffectNames.Explosion"/> at its middle with its radius). Nothing is stored; every
+/// map view at the table that may see the point plays it.
+/// </summary>
+[Serializable]
+public class MapEffectPlayer : CommandBase<MapEffectPlayer>
+{
+    /// <summary>The refusal for an effect name the canvas couldn't be sent.</summary>
+    public const string BadName = "That isn't an effect name.";
+
+    /// <summary>The largest radius played, in meters (as an area template's).</summary>
+    public const double MaxRadiusMeters = 500;
+
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(MapEffectPlayer), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>
+    /// Where an area template goes off, in squares, and its radius in meters: a circle's middle and
+    /// radius; a cone's or line's halfway point along it, with half its length.
+    /// </summary>
+    public static (double X, double Y, double RadiusMeters) BlastOf(MapTemplate template, double metersPerSquare)
+    {
+        if (template.Kind == MapTemplateKind.Circle)
+            return (template.X, template.Y, template.SizeMeters);
+        var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
+        double dx = template.TowardX - template.X, dy = template.TowardY - template.Y;
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        (dx, dy) = length < 1e-9 ? (1.0, 0.0) : (dx / length, dy / length);
+        var half = template.SizeMeters / 2;
+        return (template.X + dx * half / mps, template.Y + dy * half / mps, half);
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, string effect, double x, double y, double radiusMeters, string? color,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject(AllowNull = true)] IMapEffectService? effects)
+    {
+        var name = MapEffectNames.Normalize(effect);
+        if (name == null || name == MapEffectNames.None)
+            throw new InvalidOperationException(BadName);
+        var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+        var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+        effects?.Publish(new MapEffectMessage
+        {
+            TableId = tableId,
+            SceneId = scene.Id,
+            Effect = name,
+            From = new MapEffectPoint(cx, cy),
+            Radius = double.IsFinite(radiusMeters) && radiusMeters > 0 ? Math.Min(radiusMeters, MaxRadiusMeters) : null,
+            Color = MapEffectNames.NormalizeColor(color)
+        });
+    }
+}
