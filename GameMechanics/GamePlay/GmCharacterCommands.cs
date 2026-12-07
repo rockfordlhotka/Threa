@@ -153,6 +153,7 @@ public class WoundSetter : CommandBase<WoundSetter>
     /// <summary>
     /// Adds a wound (<paramref name="woundId"/> null) or changes wound <paramref name="woundId"/>.
     /// <paramref name="healingSeconds"/>: how long until it's healed, from now. For a new wound,
+    /// 0 means it heals only when the GM says so (the wound form's "0 = manual healing only"), and
     /// null means its severity's usual healing time. A changed wound's healing changes only with
     /// <paramref name="changeHealing"/> (the GM changed it): restarted from now, or with null or 0
     /// it heals only when the GM says so.
