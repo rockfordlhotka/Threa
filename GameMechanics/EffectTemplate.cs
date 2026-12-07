@@ -134,9 +134,64 @@ public class EffectTemplate : ReadOnlyBase<EffectTemplate>
         private set => LoadProperty(IsSystemProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> NextEffectJsonProperty = RegisterProperty<string?>(nameof(NextEffectJson));
+    /// <summary>
+    /// <see cref="NextEffect"/> as stored (JSON).
+    /// </summary>
+    public string? NextEffectJson
+    {
+        get => GetProperty(NextEffectJsonProperty);
+        private set => LoadProperty(NextEffectJsonProperty, value);
+    }
+
     #endregion
 
     #region Computed Properties
+
+    /// <summary>
+    /// The effect that starts when an effect made from this template ends by running its course
+    /// (null: nothing follows).
+    /// </summary>
+    public NextEffect? NextEffect => Threa.Dal.Dto.NextEffect.FromJson(NextEffectJson);
+
+    /// <summary>
+    /// The template's duration in game seconds (null: until removed).
+    /// </summary>
+    public long? DurationSeconds => DurationSecondsOf(DurationType, DefaultDurationValue);
+
+    /// <summary>
+    /// A duration of <paramref name="value"/> <paramref name="type"/> in game seconds (null: until
+    /// removed; a missing or non-positive value: until removed too).
+    /// </summary>
+    public static long? DurationSecondsOf(DurationType type, int? value)
+    {
+        if (value is not int amount || amount <= 0)
+            return null;
+        return type switch
+        {
+            DurationType.Rounds => amount * (long)GameRules.SecondsPerRound,
+            DurationType.Minutes => amount * (long)GameRules.SecondsPerMinute,
+            DurationType.Hours => amount * 3600L,
+            DurationType.Days => amount * 86400L,
+            DurationType.Weeks => amount * 604800L,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// This template as a next effect (a copy, with the template's own next effect): what the
+    /// GM picks as "When it ends, then ...".
+    /// </summary>
+    public NextEffect ToNextEffect() => new()
+    {
+        EffectType = EffectType,
+        Name = Name,
+        Description = Description,
+        IconName = IconName,
+        DurationSeconds = DurationSeconds,
+        BehaviorState = StateJson,
+        Then = NextEffect
+    };
 
     // Cached deserialized state
     [NonSerialized]
@@ -200,6 +255,7 @@ public class EffectTemplate : ReadOnlyBase<EffectTemplate>
         StateJson = dto.StateJson;
         Tags = dto.Tags;
         IsSystem = dto.IsSystem;
+        NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
     }
 
     #endregion

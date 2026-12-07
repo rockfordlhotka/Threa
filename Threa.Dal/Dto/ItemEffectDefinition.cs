@@ -101,4 +101,10 @@ public class ItemEffectDefinition
     /// Set to 0 to bypass the damage class check entirely.
     /// </summary>
     public int EffectDamageClass { get; set; } = 0;
+
+    /// <summary>
+    /// The effect that starts on the character when this effect ends by running its course
+    /// (e.g. a drug's crash). Null: nothing follows.
+    /// </summary>
+    public NextEffect? NextEffect { get; set; }
 }

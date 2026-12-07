@@ -302,19 +302,13 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
       Remove(effect);
     }
 
-    // Handle early completions (successful completion - calls OnExpire)
+    // Handle early completions (successful completion - calls OnExpire): they end now
     foreach (var effect in toCompleteEarly)
-    {
-      effect.Behavior.OnExpire(effect, Character);
-      Remove(effect);
-    }
+      End(effect, currentGameTimeSeconds);
 
-    // Handle natural expirations
+    // Handle natural expirations: each ended at its own expiry
     foreach (var effect in toExpire)
-    {
-      effect.Behavior.OnExpire(effect, Character);
-      Remove(effect);
-    }
+      End(effect, effect.ExpiresAtEpochSeconds ?? currentGameTimeSeconds);
   }
 
   /// <summary>
@@ -324,23 +318,52 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   /// <param name="currentGameTimeSeconds">Current game time in seconds from epoch 0</param>
   public void ProcessTimeSkip(long currentGameTimeSeconds)
   {
-    var toExpire = new List<EffectRecord>();
-
-    foreach (var effect in this.Where(e => e.IsActive))
+    // Each pass ends what has run out (each at its own expiry); a next effect that started and
+    // also ran out within the skip ends on the next pass, setting off its own next effect
+    for (int pass = 0; pass <= NextEffect.MaxChainLength; pass++)
     {
       // Use epoch-based expiration check (O(1) instead of O(n×rounds))
-      if (effect.IsExpired(currentGameTimeSeconds))
-      {
-        toExpire.Add(effect);
-      }
-    }
+      var toExpire = this.Where(e => e.IsActive && e.IsExpired(currentGameTimeSeconds)).ToList();
+      if (toExpire.Count == 0)
+        break;
 
-    // Handle natural expirations
-    foreach (var effect in toExpire)
-    {
-      effect.Behavior.OnExpire(effect, Character);
-      Remove(effect);
+      foreach (var effect in toExpire)
+        End(effect, effect.ExpiresAtEpochSeconds ?? currentGameTimeSeconds);
     }
+  }
+
+  /// <summary>
+  /// Ends an effect that ran its course (at game time <paramref name="endedAt"/>): its behavior's
+  /// OnExpire, then it's removed, then its next effect, if any, starts with its duration running
+  /// from <paramref name="endedAt"/>. An effect removed early (cured, dispelled, interrupted)
+  /// goes through OnRemove instead and sets off nothing.
+  /// </summary>
+  private void End(EffectRecord effect, long endedAt)
+  {
+    // Another effect's end (its OnExpire) may have removed this one: removed, not ended
+    if (!Contains(effect))
+      return;
+    effect.Behavior.OnExpire(effect, Character);
+    var next = effect.NextEffect;
+    Remove(effect);
+    if (next != null)
+      StartNextEffect(next, endedAt, effect.Name);
+  }
+
+  /// <summary>
+  /// Starts <paramref name="next"/> on the character at game time <paramref name="startAt"/>
+  /// (through <see cref="AddEffect"/>, so its behavior's stacking rules and OnApply run).
+  /// </summary>
+  /// <returns>The effect, or null if its behavior refused it.</returns>
+  public EffectRecord? StartNextEffect(NextEffect next, long startAt, string? endedEffectName = null)
+  {
+    var portal = ApplicationContext.GetRequiredService<IChildDataPortal<EffectRecord>>();
+    var effect = portal.CreateChild(next.EffectType, next.Name, (string?)null, next.DurationSeconds, next.BehaviorState, startAt);
+    effect.Description = next.Description;
+    effect.IconName = next.IconName;
+    effect.Source = endedEffectName;
+    effect.NextEffect = next.Then;
+    return AddEffect(effect) ? effect : null;
   }
 
   #endregion

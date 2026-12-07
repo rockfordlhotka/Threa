@@ -90,6 +90,14 @@
         }
     </div>
 
+    @* What starts when it runs its course (a permanent effect never does) *@
+    @if (durationType != "Permanent")
+    {
+        <div class="mb-3">
+            <NextEffectPicker @bind-Value="nextEffect" />
+        </div>
+    }
+
     <hr class="my-3" />
 
     @* Modifiers Section (Collapsible) *@
@@ -291,7 +299,9 @@
             Description = string.IsNullOrWhiteSpace(description) ? null : description,
             DurationSeconds = durationSeconds,
             DurationRounds = durationSeconds.HasValue ? (int?)(durationSeconds.Value / 3) : null,
-            BehaviorStateJson = state.Serialize()
+            BehaviorStateJson = state.Serialize(),
+            // A permanent effect never runs its course: nothing follows it
+            NextEffectJson = durationSeconds.HasValue ? NextEffect.ToJson(nextEffect) : null
         };
 
         DialogService.Close(config);
@@ -378,9 +388,13 @@
         }
     }
 
+    // What starts when the effect runs its course (null: nothing)
+    private NextEffect? nextEffect;
+
     private void ApplyTemplate(EffectTemplate template)
     {
         effectName = template.Name;
+        nextEffect = template.NextEffect;
         selectedEffectType = template.EffectType;
         description = template.Description ?? "";
 
@@ -470,6 +484,7 @@
                 DefaultDurationValue = durationVal,
                 DurationType = durationTypeEnum,
                 StateJson = state.Serialize(),
+                NextEffect = durationType == "Permanent" ? null : nextEffect,
                 Tags = "",
                 IsSystem = false,
                 IsActive = true,

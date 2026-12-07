@@ -134,13 +134,21 @@ public class EffectState
 
     /// <summary>
     /// Deserializes effect state from BehaviorState JSON.
-    /// Returns empty state if json is null or empty.
+    /// Returns empty state if json is null, empty or not an EffectState.
     /// </summary>
     public static EffectState Deserialize(string? json)
     {
         if (string.IsNullOrEmpty(json))
             return new EffectState();
-        return JsonSerializer.Deserialize<EffectState>(json) ?? new EffectState();
+        try
+        {
+            return JsonSerializer.Deserialize<EffectState>(json) ?? new EffectState();
+        }
+        catch (JsonException)
+        {
+            // Another behavior's state that doesn't read as one: no ordinary settings
+            return new EffectState();
+        }
     }
 
     /// <summary>

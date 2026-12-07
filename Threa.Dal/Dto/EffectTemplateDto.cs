@@ -80,6 +80,12 @@ public class EffectTemplateDto : IMobileObject
     /// </summary>
     public DateTime? UpdatedAt { get; set; }
 
+    /// <summary>
+    /// The effect that starts when an effect made from this template ends by running its course
+    /// (a copy; null: nothing follows).
+    /// </summary>
+    public NextEffect? NextEffect { get; set; }
+
     #region IMobileObject implementation
 
     /// <summary>
@@ -101,6 +107,7 @@ public class EffectTemplateDto : IMobileObject
         info.AddValue(nameof(IsActive), IsActive);
         info.AddValue(nameof(CreatedAt), CreatedAt);
         info.AddValue(nameof(UpdatedAt), UpdatedAt);
+        info.AddValue(nameof(NextEffect), Dto.NextEffect.ToJson(NextEffect));
     }
 
     /// <summary>
@@ -122,6 +129,7 @@ public class EffectTemplateDto : IMobileObject
         IsActive = info.GetValue<bool>(nameof(IsActive));
         CreatedAt = info.GetValue<DateTime>(nameof(CreatedAt));
         UpdatedAt = info.GetValue<DateTime?>(nameof(UpdatedAt));
+        NextEffect = Dto.NextEffect.FromJson(info.GetValue<string?>(nameof(NextEffect)));
     }
 
     /// <summary>

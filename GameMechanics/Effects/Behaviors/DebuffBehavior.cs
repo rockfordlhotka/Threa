@@ -63,11 +63,16 @@ public class DebuffState
 
 /// <summary>
 /// Behavior for temporary debuff effects.
-/// Handles combat penalties from failed Physicality checks, etc.
+/// Handles combat penalties from failed Physicality checks, etc. (<see cref="DebuffState"/>), and
+/// what the GM sets in the effect form or a template (<see cref="EffectState"/>: modifiers and
+/// per-round damage/healing, as every ordinary effect has them; a drug's crash is one). The two
+/// states have no field in common, so an effect has the one it was made with.
 /// </summary>
 public class DebuffBehavior : IEffectBehavior
 {
   public EffectType EffectType => EffectType.Debuff;
+
+  private static readonly GenericEffectBehavior Ordinary = new();
 
   public EffectAddResult OnAdding(EffectRecord effect, CharacterEdit character)
   {
@@ -88,8 +93,8 @@ public class DebuffBehavior : IEffectBehavior
   public EffectTickResult OnTick(EffectRecord effect, CharacterEdit character)
   {
     // Debuffs expire based on duration - expiration is handled by EffectList.EndOfRound
-    // using IsExpired(currentGameTimeSeconds), so OnTick just continues
-    return EffectTickResult.Continue();
+    // using IsExpired(currentGameTimeSeconds); a GM-made one deals its per-round damage/healing
+    return Ordinary.OnTick(effect, character);
   }
 
   public void OnExpire(EffectRecord effect, CharacterEdit character)
@@ -117,6 +122,9 @@ public class DebuffBehavior : IEffectBehavior
         Value = penalty
       };
     }
+
+    foreach (var modifier in Ordinary.GetAttributeModifiers(effect, attributeName, baseValue))
+      yield return modifier;
   }
 
   public IEnumerable<EffectModifier> GetAbilityScoreModifiers(EffectRecord effect, string skillName, string attributeName, int currentAS)
@@ -168,6 +176,9 @@ public class DebuffBehavior : IEffectBehavior
         TargetSkill = skillName
       };
     }
+
+    foreach (var modifier in Ordinary.GetAbilityScoreModifiers(effect, skillName, attributeName, currentAS))
+      yield return modifier;
   }
 
   public IEnumerable<EffectModifier> GetSuccessValueModifiers(EffectRecord effect, string actionType, int currentSV)

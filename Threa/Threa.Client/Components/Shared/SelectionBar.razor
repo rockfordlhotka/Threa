@@ -219,7 +219,8 @@
             EffectDescription = config.Description,
             DurationSeconds = config.DurationSeconds,
             DurationRounds = config.DurationRounds,
-            BehaviorStateJson = config.BehaviorStateJson
+            BehaviorStateJson = config.BehaviorStateJson,
+            NextEffectJson = config.NextEffectJson
         };
 
         var batchResult = await BatchActionService.AddEffectAsync(request);

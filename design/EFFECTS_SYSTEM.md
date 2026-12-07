@@ -143,7 +143,9 @@ Negative effects that hinder the character.
 
 ### Spell Effects
 
-Non-instant spell results that persist over time.
+Non-instant spell results that persist over time. A Spell Effect (`EffectType.SpellEffect`) works
+like any GM-made effect: its modifiers and per-round damage/healing, and it can set off a next
+effect when it ends (see "When an Effect Ends").
 
 | Spell Effect Type | Examples |
 |-------------------|----------|
@@ -153,6 +155,17 @@ Non-instant spell results that persist over time.
 | **Protection** | Magic shield, fire resistance, armor |
 | **Aura** | Light source, fear aura, inspiring presence |
 | **Sustained Attack** | Burning, bleeding, curse damage |
+
+### Drugs
+
+Drugs, potions and stimulants (`EffectType.Drug`). A drug made in code (`DrugState`) keeps its own
+rules: doses, overdose, interactions with other drugs, and removal by antidote (no crash then).
+A drug the GM makes in the effect form or puts on an item is an ordinary effect: its modifiers
+and per-round damage/healing, like any other.
+
+A drug and a spell are the same kind of thing: an effect with modifiers for a while, which can
+set off another effect when it ends (below). A drug's crash is that next effect; nothing about
+it is drug-only.
 
 ### Object Effects
 
@@ -243,6 +256,31 @@ Effects are processed at time boundaries:
 - Decrement longer-term effect durations
 - Apply periodic effects
 - Check for effect expiration
+
+### When an Effect Ends: the Next Effect
+
+Any effect, of any type, can carry a **next effect** ("When it ends, then ..."): an effect that
+starts on the character when the first one **ends by running its course**: its duration runs
+out, or its behavior completes it (a concentration that finishes). Rocky 2026-12-02: "one effect
+mechanic for drugs and spells: an effect can trigger another effect when it completes", e.g. a
+drug boosts FAT, then costs VIT when it wears off.
+
+- **Removed is not ended.** An effect that is removed early (cured, dispelled, neutralized by an
+  antidote, removed by the GM, its item unequipped, an interrupted concentration) does not set
+  off its next effect.
+- **It starts when the first one ended**, not when the round is processed: its duration runs
+  from the first effect's end time. In a time skip, a next effect that would already have ended
+  within the skip ends too, and sets off its own next effect (a chain plays out in order).
+  Effects that start and end inside a time skip don't tick (as for every effect in a time skip),
+  so put a crash's cost on its own effect long enough to tick at least once in rounds, or apply it
+  by hand after a long skip.
+- **A chain**: the next effect can have a next effect of its own (stim → crash → hangover).
+- **What it is**: a copy, not a link. The GM picks an effect template as the next effect; the
+  template's type, name, description, duration, modifiers and its own next effect are copied in,
+  so changing or deleting the template later doesn't change effects already set up.
+- Where it's set: the GM's effect form (on a character, and saved with a template) and the item
+  effect dialog (an item's effect, e.g. a consumable drug's On Use effect). Code sets it with
+  `EffectRecord.NextEffect` (`NextEffect` in `Threa.Dal.Dto`).
 
 ---
 

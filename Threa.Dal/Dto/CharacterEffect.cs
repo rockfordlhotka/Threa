@@ -135,6 +135,11 @@ public class CharacterEffect
     public Guid? SourceCasterId { get; set; }
 
     /// <summary>
+    /// The effect that starts when this one ends by running its course (not when removed).
+    /// </summary>
+    public NextEffect? NextEffect { get; set; }
+
+    /// <summary>
     /// Reference to the effect definition (populated when loading).
     /// </summary>
     public EffectDefinition? Definition { get; set; }

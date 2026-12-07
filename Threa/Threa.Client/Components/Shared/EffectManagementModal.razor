@@ -44,6 +44,12 @@
                                     @(effect.Description ?? state.Description)
                                 </p>
                             }
+                            @if (effect.NextEffect is { } next)
+                            {
+                                <div class="small text-muted mb-2 next-effect-line">
+                                    <i class="bi bi-arrow-return-right me-1"></i>When it ends: @GameMechanics.Effects.NextEffectText.Describe(next)
+                                </div>
+                            }
 
                             @* Duration Info *@
                             <div class="small mb-2">
@@ -219,6 +225,7 @@
         EffectType.Poison => "bg-dark",
         EffectType.Disease => "bg-secondary",
         EffectType.SpellEffect => "bg-info",
+        EffectType.Drug => "bg-warning",
         EffectType.ItemEffect => "bg-primary",
         EffectType.Environmental => "bg-dark",
         EffectType.CombatStance => "bg-secondary",
@@ -234,6 +241,7 @@
         EffectType.Poison => "text-purple",
         EffectType.Disease => "text-secondary",
         EffectType.SpellEffect => "text-info",
+        EffectType.Drug => "text-warning",
         EffectType.ItemEffect => "text-primary",
         EffectType.Environmental => "text-dark",
         _ => "text-secondary"
@@ -258,6 +266,7 @@
             EffectType.Poison => "bi-droplet-fill",
             EffectType.Disease => "bi-virus",
             EffectType.SpellEffect => "bi-magic",
+            EffectType.Drug => "bi-capsule",
             EffectType.ItemEffect => "bi-gem",
             EffectType.Environmental => "bi-cloud-fill",
             EffectType.CombatStance => "bi-shield-fill",

@@ -132,27 +132,27 @@ public class EffectTemplateDal : IEffectTemplateDal
 
     }
 
-    /// <summary>Makes <paramref name="command"/> insert <paramref name="template"/>.</summary>
+    /// <summary>
+    /// Makes <paramref name="command"/> insert <paramref name="template"/>. Its next effect goes in
+    /// only when it has one: migration 2 seeds templates before migration 8 adds that column.
+    /// </summary>
     internal static void PrepareInsert(SqliteCommand command, EffectTemplateDto template, bool withId)
     {
-        command.CommandText = withId
-            ? @"
-            INSERT INTO EffectTemplates
-            (Id, Name, EffectType, Description, IconName, Color, DefaultDurationValue,
-             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
-            VALUES
-            (@Id, @Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
-             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-            RETURNING Id"
-            : @"
-            INSERT INTO EffectTemplates
-            (Name, EffectType, Description, IconName, Color, DefaultDurationValue,
-             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
-            VALUES
-            (@Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
-             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-            RETURNING Id";
-
+        var nextEffectJson = NextEffect.ToJson(template.NextEffect);
+        var columns = new List<string>
+        {
+            "Name", "EffectType", "Description", "IconName", "Color", "DefaultDurationValue",
+            "DurationType", "StateJson", "Tags", "IsSystem", "IsActive", "CreatedAt", "UpdatedAt"
+        };
+        if (withId)
+            columns.Insert(0, "Id");
+        if (nextEffectJson != null)
+        {
+            columns.Add("NextEffectJson");
+            command.Parameters.AddWithValue("@NextEffectJson", nextEffectJson);
+        }
+        command.CommandText =
+            $"INSERT INTO EffectTemplates ({string.Join(", ", columns)}) VALUES ({string.Join(", ", columns.ConvertAll(c => "@" + c))}) RETURNING Id";
         if (withId)
             command.Parameters.AddWithValue("@Id", template.Id);
         command.Parameters.AddWithValue("@Name", template.Name);
@@ -313,7 +313,8 @@ public class EffectTemplateDal : IEffectTemplateDal
                             Tags = @Tags,
                             IsSystem = @IsSystem,
                             IsActive = @IsActive,
-                            UpdatedAt = @UpdatedAt
+                            UpdatedAt = @UpdatedAt,
+                            NextEffectJson = @NextEffectJson
                         WHERE Id = @Id
                     ";
 
@@ -332,6 +333,7 @@ public class EffectTemplateDal : IEffectTemplateDal
                     command.Parameters.AddWithValue("@IsSystem", template.IsSystem ? 1 : 0);
                     command.Parameters.AddWithValue("@IsActive", template.IsActive ? 1 : 0);
                     command.Parameters.AddWithValue("@UpdatedAt", template.UpdatedAt?.ToString("o") ?? (object)DBNull.Value);
+                    command.Parameters.AddWithValue("@NextEffectJson", NextEffect.ToJson(template.NextEffect) ?? (object)DBNull.Value);
 
                     await command.ExecuteNonQueryAsync();
                 }
@@ -399,7 +401,8 @@ public class EffectTemplateDal : IEffectTemplateDal
             IsSystem = reader.GetInt32(reader.GetOrdinal("IsSystem")) == 1,
             IsActive = reader.GetInt32(reader.GetOrdinal("IsActive")) == 1,
             CreatedAt = DateTime.Parse(reader.GetString(reader.GetOrdinal("CreatedAt"))),
-            UpdatedAt = reader.IsDBNull(reader.GetOrdinal("UpdatedAt")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("UpdatedAt")))
+            UpdatedAt = reader.IsDBNull(reader.GetOrdinal("UpdatedAt")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("UpdatedAt"))),
+            NextEffect = reader.IsDBNull(reader.GetOrdinal("NextEffectJson")) ? null : NextEffect.FromJson(reader.GetString(reader.GetOrdinal("NextEffectJson")))
         };
     }
 }

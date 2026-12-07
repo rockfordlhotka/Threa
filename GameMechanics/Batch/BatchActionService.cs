@@ -216,6 +216,7 @@ public class BatchActionService
 
                     effect.Description = request.EffectDescription;
                     effect.Source = "GM (Batch)";
+                    effect.NextEffect = Threa.Dal.Dto.NextEffect.FromJson(request.NextEffectJson);
 
                     // Defer to EffectList.AddEffect stacking logic
                     character.Effects.AddEffect(effect);

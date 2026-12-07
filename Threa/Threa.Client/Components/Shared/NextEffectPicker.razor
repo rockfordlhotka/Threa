@@ -1,0 +1,65 @@
+@* "When it ends, then ...": the effect that starts when this one runs its course (not when it's
+   removed or cured). The GM picks an effect template; it's copied in, with its own next effect.
+   See design/EFFECTS_SYSTEM.md "When an Effect Ends: the Next Effect". *@
+
+@using GameMechanics
+@using GameMechanics.Effects
+@using Threa.Dal.Dto
+@using Radzen
+
+@inject DialogService DialogService
+
+<div class="next-effect-picker">
+    <label class="form-label mb-1">When it ends, then</label>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        @if (Value == null)
+        {
+            <span class="text-muted small next-effect-summary">Nothing</span>
+        }
+        else
+        {
+            <span class="small next-effect-summary"><i class="bi bi-arrow-return-right me-1"></i>@NextEffectText.Describe(Value)</span>
+        }
+        <button type="button" class="btn btn-sm btn-outline-primary next-effect-choose" @onclick="ChooseAsync" disabled="@Disabled">
+            <i class="bi bi-collection me-1"></i>@(Value == null ? "Choose a template..." : "Change...")
+        </button>
+        @if (Value != null)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary next-effect-clear" @onclick="ClearAsync" disabled="@Disabled">
+                Nothing
+            </button>
+        }
+    </div>
+    <small class="text-muted">
+        Starts when this effect runs its course, not when it's removed or cured: a drug's crash, a spell's aftermath.
+    </small>
+</div>
+
+@code {
+    /// <summary>The next effect (null: nothing follows).</summary>
+    [Parameter] public NextEffect? Value { get; set; }
+
+    [Parameter] public EventCallback<NextEffect?> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private async Task ChooseAsync()
+    {
+        var result = await DialogService.OpenAsync<EffectTemplatePickerModal>(
+            "When it ends, then...",
+            null,
+            new DialogOptions { Width = "900px", Height = "600px", CloseDialogOnOverlayClick = true });
+
+        if (result is EffectTemplate template)
+        {
+            Value = template.ToNextEffect();
+            await ValueChanged.InvokeAsync(Value);
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        Value = null;
+        await ValueChanged.InvokeAsync(null);
+    }
+}

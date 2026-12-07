@@ -224,6 +224,27 @@ public class EffectSetter : CommandBase<EffectSetter>
         string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] IChildDataPortal<EffectRecord> effectPortal,
         [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
+        SetAsync(tableId, characterId, effectId, effectType, name, description, behaviorState, durationSeconds,
+            changeDuration, changeNextEffect: false, nextEffectJson: null, characterPortal, effectPortal, tableDal, unitOfWork);
+
+    /// <summary>
+    /// As the other overload, and the effect's next effect becomes <paramref name="nextEffectJson"/>
+    /// (a <see cref="NextEffect"/> as JSON; null: nothing follows): the effect that starts when this
+    /// one ends by running its course.
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration, string? nextEffectJson,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] IChildDataPortal<EffectRecord> effectPortal,
+        [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
+        SetAsync(tableId, characterId, effectId, effectType, name, description, behaviorState, durationSeconds,
+            changeDuration, changeNextEffect: true, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
+
+    private static Task SetAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration,
+        bool changeNextEffect, string? nextEffectJson,
+        IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
+        ITableDal tableDal, IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
             var now = character.CurrentGameTimeSeconds;
@@ -234,6 +255,8 @@ public class EffectSetter : CommandBase<EffectSetter>
                 effect.Name = name;
                 effect.Description = description;
                 effect.BehaviorState = behaviorState;
+                if (changeNextEffect)
+                    effect.NextEffect = NextEffect.FromJson(nextEffectJson);
                 // A new duration runs from now; otherwise the effect keeps the time it has left
                 if (changeDuration)
                 {
@@ -246,6 +269,7 @@ public class EffectSetter : CommandBase<EffectSetter>
                 var effect = await effectPortal.CreateChildAsync(effectType, name, (string?)null, durationSeconds, behaviorState, now);
                 effect.Description = description;
                 effect.Source = "GM";
+                effect.NextEffect = NextEffect.FromJson(nextEffectJson);
                 character.Effects.AddEffect(effect);
             }
         }, characterPortal, tableDal, unitOfWork, syncClock: true);

@@ -1644,7 +1644,9 @@ public class EffectsTests : TestBase
 
     Assert.AreEqual(DrugCategory.Sedative, drug.Category);
     Assert.IsNotNull(drug.Crash);
-    Assert.AreEqual(CrashType.LingeringDebuff, drug.Crash.Type);
+    Assert.AreEqual(EffectType.Debuff, drug.Crash.EffectType);
+    Assert.IsNotNull(drug.Crash.Then, "a lingering crash: the comedown follows the crash");
+    Assert.AreEqual(30L * GameRules.SecondsPerRound, drug.Crash.Then.DurationSeconds);
   }
 
   [TestMethod]
@@ -1654,7 +1656,10 @@ public class EffectsTests : TestBase
 
     Assert.AreEqual(DrugCategory.PerformanceEnhancer, drug.Category);
     Assert.IsNotNull(drug.Crash);
-    Assert.AreEqual(CrashType.Wound, drug.Crash.Type);
+    var crash = EffectState.Deserialize(drug.Crash.BehaviorState);
+    Assert.AreEqual(5, crash.FatDamagePerTick);
+    Assert.AreEqual(3, crash.VitDamagePerTick);
+    Assert.IsNull(drug.Crash.Then, "no lingering penalty");
     Assert.AreEqual(2, drug.Modifiers.Count);
   }
 
@@ -1811,9 +1816,15 @@ public class EffectsTests : TestBase
       c.Effects.EndOfRound(i * 3); // Pass incrementing epoch time (3, 6, 9, 12, 15)
     }
 
-    // Should have taken crash damage
-    Assert.IsTrue(c.Fatigue.PendingDamage > initialFat, "Crash should have dealt damage");
+    // Worn off: the crash, its next effect, has started; it deals its damage the round after
     Assert.IsFalse(c.Effects.IsUnderInfluence, "Drug should have expired");
+    Assert.IsTrue(c.Effects.HasEffect("Quick Stim Crash"));
+    Assert.AreEqual(initialFat, c.Fatigue.PendingDamage, "no damage until the crash's round ends");
+
+    c.Effects.EndOfRound(18);
+
+    Assert.AreEqual(initialFat + 4, c.Fatigue.PendingDamage, "Crash should have dealt damage (2 x the AS bonus)");
+    Assert.IsFalse(c.Effects.HasEffect("Quick Stim Crash"), "a one-round crash");
   }
 
   [TestMethod]
