@@ -87,7 +87,10 @@ public class SceneView : ReadOnlyBase<SceneView>
     }
 
     public static readonly PropertyInfo<string?> BackgroundUrlProperty = RegisterProperty<string?>(nameof(BackgroundUrl));
-    /// <summary>The background image's URL (the authorized image endpoint), or null for none.</summary>
+    /// <summary>
+    /// The background image's URL (the authorized image endpoint), or empty for none. A player's
+    /// view has it only from a Background layer visible to players.
+    /// </summary>
     public string? BackgroundUrl
     {
         get => GetProperty(BackgroundUrlProperty);
@@ -177,7 +180,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         HeightSquares = grid.HeightSquares;
         MetersPerSquare = grid.MetersPerSquare;
         TokensLocked = scene.TokensLocked;
-        if (BackgroundOf(scene.Document) is { } background)
+        if (BackgroundOf(scene.Document, seesAll) is { } background)
         {
             BackgroundUrl = MapImageService.UrlFor(background.ImageId);
             BackgroundX = background.X;
@@ -189,10 +192,23 @@ public class SceneView : ReadOnlyBase<SceneView>
     }
 
     /// <summary>The background image's placement: the first image on the lowest Background layer.</summary>
-    private static MapImagePlacementDto? BackgroundOf(MapDocumentDto doc)
+    private static MapImagePlacementDto? BackgroundOf(MapDocumentDto doc, bool seesAll)
     {
-        var layer = doc.Layers.Where(l => l.Kind == MapLayerKind.Background).OrderBy(l => l.Order).FirstOrDefault();
+        // A player's view only from a Background layer players see
+        var layer = doc.Layers.Where(l => l.Kind == MapLayerKind.Background && (seesAll || l.VisibleToPlayers))
+            .OrderBy(l => l.Order).FirstOrDefault();
         return layer == null ? null : doc.Images.FirstOrDefault(i => i.LayerId == layer.Id);
+    }
+
+    /// <summary>
+    /// Whether players see image <paramref name="imageId"/> in a scene's document: it's placed on
+    /// a layer visible to players (what <see cref="Security.AccessChecks.CanReadMapImageAsync"/>
+    /// lets a player at the table download, on the table's active scene).
+    /// </summary>
+    public static bool PlayersSeeImage(MapDocumentDto doc, int imageId)
+    {
+        var visible = doc.Layers.Where(l => l.VisibleToPlayers).Select(l => l.Id).ToHashSet();
+        return doc.Images.Any(i => i.ImageId == imageId && visible.Contains(i.LayerId));
     }
 
     /// <summary>

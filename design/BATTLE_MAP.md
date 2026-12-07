@@ -513,11 +513,14 @@ Blazor hears only finished gestures.
 - Images: `MapImageUses` (ImageId, MapId or SceneId) is kept by `MapDal.SaveMapAsync` (in the
   save's unit of work) and new scenes, and filled from the existing maps by migration 10, so the
   access check reads an index instead of scanning every document (`IMapImageDal.GetUsesAsync`;
-  `GetOwnersOfMapsUsingImageAsync` is gone). `AccessChecks.CanReadMapImageAsync` adds the members
-  of a table with a scene that places the image (the table's NPC agent too, by its table); putting
-  an image on a map stays narrower
-  (`CanUseMapImageAsync`: uploader or owner of a map with it), so seeing an image at someone's
-  table doesn't let a GM copy it into their own library.
+  `GetOwnersOfMapsUsingImageAsync` is gone). `AccessChecks.CanReadMapImageAsync` adds, for a table
+  with a scene that places the image: its GM and its NPC agent (every layer of every scene), and a
+  player at the table only while the image is on a layer visible to players on the table's
+  **active** scene (a GM layer's art, or a scene taken down, isn't theirs to download: ids are
+  sequential). Only that player check reads a scene document, the active one. A player's
+  `SceneView` takes the background only from a Background layer players see. Putting an image on a
+  map stays narrower (`CanUseMapImageAsync`: uploader or owner of a map with it), so seeing an
+  image at someone's table doesn't let a GM copy it into their own library.
 - Live updates: `IMapUpdateService` (`GameMechanics/Messaging/MapMessages.cs`; in memory over the
   shared `InMemoryMessageBus`, per table). `SceneActivated`, `SceneDeactivated`, `TokensChanged`,
   `LockChanged`: each map view fetches its own `SceneView` again. `TokenMoved` carries the stored

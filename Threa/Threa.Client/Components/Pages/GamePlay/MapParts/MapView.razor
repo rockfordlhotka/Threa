@@ -43,11 +43,11 @@
         <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
     </div>
 
-    @if (error != null)
+    @if (Error != null)
     {
         <div class="alert alert-warning py-1 px-2 mb-2 d-flex justify-content-between align-items-center" data-testid="map-error">
-            <span>@error</span>
-            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
+            <span>@Error</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="DismissErrors"></button>
         </div>
     }
 
@@ -96,7 +96,15 @@
     private IDisposable? subscription;
     private SceneView? view;
     private bool loaded;
-    private string? error;
+    // What went wrong, by how long it holds: the canvas couldn't start (until the page goes); the
+    // last fetch failed (until a fetch succeeds); a move or ping was refused (until the next map
+    // update is applied)
+    private string? startError;
+    private string? loadError;
+    private string? actionError;
+    private string? Error => actionError ?? loadError ?? startError;
+
+    private void DismissErrors() => startError = loadError = actionError = null;
     private string activeTool = "select";
     private bool disposed;
     // The tokens this viewer was sent: a move of any other token isn't theirs to hear about
@@ -144,7 +152,7 @@
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Starting the map canvas failed at table {TableId}", TableId);
-            error = "The map couldn't start in this browser.";
+            startError = "The map couldn't start in this browser.";
             StateHasChanged();
         }
     }
@@ -197,12 +205,13 @@
         try
         {
             view = await viewPortal.FetchAsync(TableId);
+            loadError = null;
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Loading the map failed at table {TableId}", TableId);
             view = null;
-            error = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
+            loadError = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
         }
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
@@ -284,6 +293,12 @@
                         await ReloadAsync();
                         break;
                 }
+                // A refused move or ping is old news once the map has moved on
+                if (actionError != null)
+                {
+                    actionError = null;
+                    StateHasChanged();
+                }
             }
             catch (JSDisconnectedException)
             {
@@ -309,7 +324,7 @@
         }
         catch (Exception ex)
         {
-            error = $"The token wasn't moved: {UserErrors.Describe(ex)}";
+            actionError = $"The token wasn't moved: {UserErrors.Describe(ex)}";
             // Put it back where it is stored
             await ReloadAsync();
         }
@@ -325,7 +340,7 @@
         }
         catch (Exception ex)
         {
-            error = $"The ping wasn't sent: {UserErrors.Describe(ex)}";
+            actionError = $"The ping wasn't sent: {UserErrors.Describe(ex)}";
             StateHasChanged();
         }
     }

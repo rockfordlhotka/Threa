@@ -43,7 +43,8 @@ public interface ISceneDal
 
     /// <summary>
     /// Inserts a token (a new <see cref="SceneTokenDto.Id"/> is given if it's empty). A second
-    /// token for the same character on the same scene throws <see cref="DuplicateKeyException"/>.
+    /// token for the same character on the same scene throws <see cref="DuplicateKeyException"/>
+    /// (any other failure, a reused token id included, is an <see cref="OperationFailedException"/>).
     /// </summary>
     Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token);
 

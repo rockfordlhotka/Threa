@@ -572,6 +572,108 @@ public class MapSceneTests : TestBase
         Assert.AreEqual(MapImageReadStatus.NotAllowed, (await images.ReadAsync(w.ImageId)).Status);
     }
 
+    /// <summary>
+    /// Puts up a scene whose document has the map's background plus another image on a GM layer
+    /// (players don't see it); returns that image's id. Signed in as the GM.
+    /// </summary>
+    private async Task<int> ActivateWithGmLayerImageAsync(World w, bool backgroundHidden = false)
+    {
+        var secret = await Services!.GetRequiredService<MapImageService>().UploadAsync(new MemoryStream(MapImageHeaderTests.Png(300, 300)));
+        var doc = (await MapDal.GetMapAsync(w.MapId)).Document;
+        if (backgroundHidden)
+            doc.Layers.Single(l => l.Kind == MapLayerKind.Background).VisibleToPlayers = false;
+        var gmLayer = new MapLayerDto { Id = Guid.NewGuid(), Name = "Secret room", Kind = MapLayerKind.Gm, VisibleToPlayers = false, Order = 5 };
+        doc.Layers.Add(gmLayer);
+        doc.Images.Add(new MapImagePlacementDto { Id = Guid.NewGuid(), LayerId = gmLayer.Id, ImageId = secret.Image!.Id, X = 1, Y = 1, Width = 3, Height = 3 });
+        var scene = await SceneDal.AddSceneAsync(new SceneDto { TableId = w.TableId, SourceMapId = w.MapId, Name = "With secrets", Document = doc });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+        return secret.Image.Id;
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_ImageOnAGmLayer_RefusedToPlayersAllowedToTheGm()
+    {
+        var w = await SetupAsync();
+        var secretId = await ActivateWithGmLayerImageAsync(w);
+        var images = Services!.GetRequiredService<MapImageService>();
+
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, (await images.ReadAsync(secretId)).Status);
+        await using (var read = await images.ReadAsync(w.ImageId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status, "the background is the players'");
+
+        // Another GM who plays at the table is a player there
+        SignIn(42, Roles.Administrator);
+        var guest = Portal<CharacterEdit>().Create(OtherGm);
+        guest.Name = "Guest";
+        guest = await guest.SaveAsync();
+        await TableDal.AddCharacterToTableAsync(new TableCharacter { TableId = w.TableId, CharacterId = guest.Id, PlayerId = OtherGm, JoinedAt = DateTime.UtcNow });
+        SignInAsGm(OtherGm);
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, (await images.ReadAsync(secretId)).Status);
+
+        // The table's GM (here also the uploader; the table's GM alone: the next test) and its agent
+        SignInAsGm();
+        await using (var read = await images.ReadAsync(secretId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status);
+        SignInAsAgent(w.TableId);
+        await using (var read = await images.ReadAsync(secretId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status, "the table's agent sees every layer");
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_SceneTakenDown_RefusedToPlayersAllowedToTheTablesGm()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.None, 0);
+        // The image's uploader isn't the table's GM now: that GM reads it as the table's GM
+        await TableDal.SaveTableAsync(await RetableAsync(w.TableId, OtherGm));
+        var images = Services!.GetRequiredService<MapImageService>();
+
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, (await images.ReadAsync(w.ImageId)).Status);
+        SignInAsGm(OtherGm);
+        await using (var read = await images.ReadAsync(w.ImageId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status);
+
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.Scene, sceneId);
+        SignInAsPlayer(Alice);
+        await using (var read = await images.ReadAsync(w.ImageId))
+            Assert.AreEqual(MapImageReadStatus.Ok, read.Status, "up again");
+    }
+
+    /// <summary>The table with another game master (the stored copy, ready to save).</summary>
+    private async Task<GameTable> RetableAsync(Guid tableId, int gameMasterId)
+    {
+        var table = await TableDal.GetTableAsync(tableId);
+        table.GameMasterId = gameMasterId;
+        return table;
+    }
+
+    [TestMethod]
+    public async Task SceneView_BackgroundOnALayerPlayersDontSee_NotSentToPlayers()
+    {
+        var w = await SetupAsync();
+        await ActivateWithGmLayerImageAsync(w, backgroundHidden: true);
+
+        Assert.AreEqual(MapImageService.UrlFor(w.ImageId), (await Portal<SceneView>().FetchAsync(w.TableId)).BackgroundUrl);
+        SignInAsPlayer(Alice);
+        // (CSLA gives an unset string property an empty string)
+        Assert.IsTrue(string.IsNullOrEmpty((await Portal<SceneView>().FetchAsync(w.TableId)).BackgroundUrl));
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, (await Services!.GetRequiredService<MapImageService>().ReadAsync(w.ImageId)).Status);
+    }
+
+    [TestMethod]
+    public async Task AddTokenAsync_ReusedTokenId_IsAnOperationFailureNotADuplicateCharacter()
+    {
+        var w = await SetupAsync();
+        var sceneId = await ActivateAsync(w);
+        var token = await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = sceneId, Kind = SceneTokenKind.Object, Name = "Crate" });
+
+        await Assert.ThrowsExactlyAsync<OperationFailedException>(() =>
+            SceneDal.AddTokenAsync(new SceneTokenDto { Id = token.Id, SceneId = sceneId, CharacterId = w.AlicePc, Name = "Alia" }));
+    }
+
     [TestMethod]
     public async Task SaveAsync_ImageSeenOnlyThroughATablesScene_CantGoOnTheirOwnMap()
     {

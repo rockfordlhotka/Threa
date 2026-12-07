@@ -190,16 +190,20 @@ public static class AccessChecks
 
     /// <summary>
     /// Whether the caller may see a stored map image: whoever may use it
-    /// (<see cref="CanUseMapImageAsync"/>), and the members of a table with a scene that places it
-    /// (<see cref="IsTableMemberAsync"/>). Which maps and scenes place an image comes from the
-    /// <c>MapImageUses</c> index (<see cref="IMapImageDal.GetUsesAsync"/>), not a scan of the documents.
+    /// (<see cref="CanUseMapImageAsync"/>); the game master of a table with a scene that places it,
+    /// and that table's NPC agent (they see every layer of every scene); and a player at such a
+    /// table only while the image is on a layer visible to players on the table's <b>active</b>
+    /// scene (the server never sends what the character can't see: GM layers, scenes taken down).
+    /// Which tables have a scene placing an image comes from the <c>MapImageUses</c> index
+    /// (<see cref="IMapImageDal.GetUsesAsync"/>); only a player's check reads one scene document,
+    /// the table's active one.
     /// </summary>
     public static async Task<bool> CanReadMapImageAsync(ApplicationContext applicationContext, Threa.Dal.Dto.MapImageDto image)
     {
         var user = applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
-        // A table's NPC agent is a member of its table (it has no player id)
+        // A table's NPC agent runs its table's NPCs, hidden ones included: every scene of its table
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
             return (await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id)).SceneTableIds.Contains(agentTable);
         if (ThreaPrincipal.PlayerId(user) is not { } me)
@@ -209,10 +213,33 @@ public static class AccessChecks
         var uses = await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id);
         if (uses.MapOwnerIds.Contains(me))
             return true;
+        var tableDal = Dal<ITableDal>(applicationContext);
         foreach (var tableId in uses.SceneTableIds)
         {
-            if (await IsTableMemberAsync(applicationContext, tableId))
+            Threa.Dal.Dto.GameTable table;
+            try
+            {
+                table = await tableDal.GetTableAsync(tableId);
+            }
+            catch (NotFoundException)
+            {
+                continue;
+            }
+            if (table.GameMasterId == me)
                 return true;
+            if (table.ActiveSceneId is not { } sceneId
+                || !(await tableDal.GetTableCharactersAsync(tableId)).Any(tc => tc.PlayerId == me))
+                continue;
+            try
+            {
+                var scene = await Dal<ISceneDal>(applicationContext).GetSceneAsync(sceneId);
+                if (Map.SceneView.PlayersSeeImage(scene.Document, image.Id))
+                    return true;
+            }
+            catch (NotFoundException)
+            {
+                // Deleted meanwhile
+            }
         }
         return false;
     }

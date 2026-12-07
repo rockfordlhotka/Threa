@@ -232,7 +232,10 @@ public class SceneDal : ISceneDal
             await command.ExecuteNonQueryAsync();
             return token;
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 19) // SQLITE_CONSTRAINT
+        // Only the one-token-per-character-per-scene index (IX_SceneTokens_SceneCharacter); any
+        // other constraint failure is an OperationFailedException like every other error
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19 // SQLITE_CONSTRAINT
+            && ex.Message.Contains("SceneTokens.SceneId, SceneTokens.CharacterId", StringComparison.Ordinal))
         {
             throw new DuplicateKeyException($"Character {token.CharacterId} already has a token on scene {token.SceneId}", ex);
         }

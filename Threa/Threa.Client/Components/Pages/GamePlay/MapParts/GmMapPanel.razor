@@ -34,9 +34,10 @@
         </a>
     </div>
 
-    @if (expanded)
-    {
-        <div class="card-body">
+    @* Hidden, not removed, when collapsed: the map view (and its canvas) stays subscribed, so the
+       header's scene name stays current *@
+    @{
+        <div class="card-body @(expanded ? "" : "d-none")" data-testid="gm-map-body">
             @if (message != null)
             {
                 <div class="alert alert-@(messageIsError ? "danger" : "success") py-1 px-2 d-flex justify-content-between align-items-center" data-testid="gm-map-message">
