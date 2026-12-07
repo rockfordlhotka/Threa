@@ -626,7 +626,7 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   difficult meters dearer). The token keeps it for the round (`SceneTokens.RoundDifficultTerrain`,
   same migration, cleared with the rest), so every later move that round has the lower limit and
   splitting a move doesn't get round it; the crossing move is checked against the round's total so
-  far. There is no region editor yet (stage 9); regions come in with the map document.
+  far. Regions are drawn with the region editor (stage 9).
 - A character who can't act (dead, passed out, no FAT, VIT 1 or less:
   `CharacterEdit.CannotActReasonFor`, read from the token's character as stored) can't be moved by
   its player in combat; the GM still can.
@@ -747,6 +747,108 @@ check tells the GM, who calls for it.
 Regions also carry passive properties: difficult terrain, darkness or light, "obscured" (fog
 cloud). Checks (does this trap get noticed?) are the GM's until there's a perception rule.
 
+**Built (stage 9): regions and triggers.**
+
+- Model (`Threa.Dal/Dto/MapDto.cs`, JSON in the map and scene documents, no migration):
+  `MapRegionTriggerDto` { Id, When (`TokenEnters`, `TokenLeaves`, `TokenEndsRoundInside`,
+  `Manual`), Automatic (false: the GM confirms, the default), Armed, OnceOnly, Fired (a scene's state;
+  never set on a library map), Who (`Anyone`, `PcsOnly`, `NpcsOnly`), StopToken, Message +
+  MessageTo (`Table`, `Player`), RevealLayerId, HideLayerId, EffectTemplateId (+ EffectName, the
+  template's name when chosen, for the prompt), DoorId + DoorState, MoveToRegionId or MoveToPoint,
+  GmNote }. A document stored before stage 9 (triggers with only an id) reads as armed, GM-confirmed,
+  on entry, doing nothing but telling the GM. "Tell the GM" isn't a setting: every trigger does.
+  "Switch a light" and "stairs to another scene" aren't there yet (lights are stage 5's, other scenes
+  later); "deal damage" isn't an action: the GM note says it ("Dodge check TV 8 or fall: 2d6") and
+  the GM deals it, as triggers never roll.
+- Editor (`GameMechanics/Map/MapRegions.cs`): `MapRegionEditor` (a library map's owner or an
+  administrator) and `SceneRegionEditor` (the table's GM) draw a rectangle (two corners), circle
+  (middle and radius) or polygon (its corners) on the document's Regions layer (made if missing,
+  hidden from players), change a region's name, notes, terrain and triggers (sent as the region's
+  JSON; `MapRegionChanges.Update` keeps every trigger's stored `Fired`, so an edit from a copy read
+  before it fired doesn't re-arm it; values are cleaned: unknown enums, a door that isn't one, a
+  layer or region that isn't there are dropped; texts trimmed and capped), re-arm a region's spent
+  triggers, or delete it; each a unit of work with the version it read, as the wall editor. A
+  region's shape isn't changed once drawn (delete and redraw). The scene editor publishes
+  `MapUpdateKind.RegionsChanged` (only the GM's views fetch again). Up to 1000 regions a map and 10
+  triggers a region.
+- Players are never sent regions: `SceneView` has none (and never had); the GM's editor reads
+  `SceneRegions` (the table's GM) or `LibraryMapRegions` (the map's owner). Only what a trigger does
+  reaches players.
+- Inside a region = the token's **middle** strictly inside its shape (in meters); a token standing
+  on the edge isn't, and a path along an edge doesn't enter (as `PathLength`). Object tokens never
+  fire triggers.
+- Moves (`TokenMover`): the checked path (from where the token is stored to where walls let it stop)
+  is walked through every region (`RegionTriggers.Crossings`: each edge crossing in order, so a move
+  straight through a region enters and leaves it); each armed trigger on a matching crossing fires
+  once per move. **A player's move** stops at the first crossing with a `StopToken` trigger,
+  `RegionTriggers.StopStandoffMeters` (5 cm) short of the edge (outside it, never behind the start);
+  nothing further along fires, and the move is metered only that far (a stop can make a too-long move
+  fit). The player is told "Something stops the move here." (not why). **The GM's moves fire
+  triggers too (Rocky to confirm)**, with the GM confirming by default, but are never stopped (the
+  GM's moves go where they are dropped, as walls don't stop them). Once-only triggers are marked
+  fired in the move's unit of work; a move refused for the round's limit fires nothing.
+- Round end: `TableTimeService.AdvanceRoundsAsync` (the GM's End round, in combat or out) fires the
+  active scene's `TokenEndsRoundInside` triggers for the tokens inside, once per advance however
+  many rounds it is (time skips don't fire them; Rocky to confirm), **after** the characters' round
+  processing, so an effect a trigger puts on starts at the table's time (fired before it, the
+  effect's clock sync put the character a round ahead of the table).
+- `SceneTriggers` (scoped service; `GameMechanics/Map/SceneTriggers.cs`) dispatches what fired: a
+  GM-confirmed trigger becomes a `TriggerPrompt` in the `TriggerPromptQueue` (a singleton, in memory
+  as NPC proposals are: a restart drops pending prompts; the same trigger waiting for the same
+  token isn't queued twice); an **automatic** one is done at once, and the GM gets a notice card
+  saying all it did (dismissed with OK), unless its token is one players don't see (a hidden NPC):
+  then the GM is asked instead, so nothing gives the NPC away. **The table's activity log never
+  names a region and never carries a message meant for one player** (Rocky to confirm the wording):
+  it gets only what the party could see happen, "Alia sets something off: Prone on Alia." (an
+  effect, a token moved; a door or layer is left out, as it could give a secret door or room away),
+  and names only tokens the party sees now (stage 5 vision: every party character's sight, the
+  party's own tokens; a goblin behind a wall isn't named, and when vision can't say, nobody is); a
+  message to the table is its own announcement; a failure (a round-end check that failed too) goes
+  to the GM's notice and the server log only. One firing is one trigger with all its tokens: three
+  tokens ending a round in a region make one prompt (or one run: the table's message, a door, a
+  layer once; the effect and move for each). The queue is kept in bounds: 50 a table (oldest
+  notices dropped first), notices expire after 2 hours and prompts after 24, a trigger's notices
+  are merged ("(2 times)"), and a scene's prompts go when the map is taken down or another put up,
+  the scene is deleted or the table is. Spending a once-only trigger tells the GM's region views
+  (`RegionsChanged`); the GM's map fetches regions only then, on another scene or after the GM's
+  own region commands. Doing a trigger reads it as
+  stored now and does: the message (to the table: the activity log, as an announcement, and a
+  banner on every map view; to the player: a banner on that player's map only; nothing for an NPC's
+  token), the layers (stage 6: `SceneLayerReveal`, as the GM's `LayerRevealer` does it, so a
+  revealed or hidden overlay or object layer's art, objects, walls, lights and regions come into or
+  go out of play together; the trigger editor offers only those layers, and a region on a hidden
+  layer doesn't trigger: `MapLayers.RegionsInPlay`), the door (`ISceneDal.SetDoorStateAsync`, as
+  `DoorSetter` sets it), the effect (the template through `EffectSetter.ApplyTemplateAsync`, the GM
+  effect command's own path: the template's type, name, state, duration and next effect, source
+  "GM", the character's clock brought up to the table's; a `CharacterUpdateMessage` follows), and
+  the move (to a point, or into another region: free squares inside it, nearest its middle first; a
+  concave polygon's middle is a point inside it, the sampled one farthest from its edges, when its
+  centroid falls outside; read and moved in one unit of work, as the door's check and set are; no
+  triggers fire on the way). A part that fails says so and the rest goes on.
+- The GM's prompts: a **Map triggers** card at the top of the GM table's map panel (shown even when
+  the map is collapsed), in the NPC proposals' style: "Adalet entered Pit trap (stopped at the edge):
+  put Stunned on Adalet?" with the GM note under it and **Apply** / **Ignore** (just **OK** when it
+  only tells the GM): `TriggerResolver` (the table's GM) runs it, or drops it. What was applied goes
+  to the table's log as above ("Adalet sets something off: Stunned on Adalet.").
+- Manual fire: the region list (the Regions tool) has a **Fire** button per trigger: `TriggerFirer`
+  (the table's GM) runs it on the active scene for every token inside the region that the trigger is
+  for (none inside: only what concerns the scene), armed or not, without marking it fired; the
+  table's log says "Something happens: ..." for what players could see. Deleting a region clears
+  the triggers that moved tokens to it.
+- Canvas (`threa-map.js`, GM only): regions drawn under the tokens, faint fill and outline (red with
+  an armed trigger, brown for difficult terrain, else blue), their names; `region-draw` (rectangle:
+  drag corner to corner; circle: press at the middle, drag the radius; polygon: click corners, a
+  click on the first or last corner, Enter or Finish ends it, Esc drops it, Backspace takes one back;
+  snapping as the wall tool) calls `RegionDrawn`, `region-select` picks the smallest region under a
+  click (`RegionClicked`). `RegionEditorPanel.razor` edits a region's name, terrain, notes and
+  triggers (Apply saves), on the scene (`MapView` with `EditRegions`) and the library map's setup
+  page (`LibraryMapCanvas`). Fixed on the way: a token's glide still running from an older update
+  no longer carries it off after a newer one put it in place (fogged views reload on every move).
+- Open for Rocky: whether the GM's moves should fire triggers; whether a stop should leave the
+  token at the edge (as built) or let it step in (a pit's "you fall in" is the GM's Apply with a
+  move); end-of-round triggers on time skips; prompts surviving a restart (a scene table instead of
+  memory).
+
 ### NPC agents (MCP)
 
 Agents can't look at a picture, so they get the facts for one NPC at a time:
@@ -781,6 +883,69 @@ Blazor hears only finished gestures.
 - Lasting effects (a wall of fire, a fog cloud, a burning torch) are a region or a light with a
   looping effect attached, so they persist for late joiners and end with the region.
 - A "reduce motion" setting on the client turns animations into a brief static marker.
+
+**Built (stage 11): effects.**
+
+- `MapEffectMessage` (`GameMechanics/Messaging/MapEffectMessages.cs`: TableId, SceneId, Effect,
+  From?, To? in squares, Radius? in meters, Color? CSS hex) goes through its own per-table stream,
+  `IMapEffectService` (in memory, `InMemoryMapEffectService`), next to `IMapUpdateService` and used
+  the same way. Each point (`MapEffectPoint`) says which token it is anchored at, if any.
+- Who gets it: each `MapView` filters on the server with `MapEffectVisibility.ForViewer` before
+  anything reaches the browser (the browser gets the name, the points, the radius and the color, no
+  token ids): another scene's effect is dropped; a point anchored at a token is seen only if the
+  viewer was sent that token (a player's view holds only the tokens their characters, or the party,
+  see now, never hidden NPCs: a shot at a token they don't see plays for the GM only; a shot, beam
+  or muzzle flash *from* one isn't sent to them at all (`MapEffectNames.Travels`: drawn without its
+  start it would look like a hit), while its impact or miss still plays at the target, which keeps
+  only its end); a bare point (a template's blast) when their fog says they see it now
+  (`MapEffectVisibility.PointSeenBy(view.Fog)`: inside an eye's sight polygon, and there lit or
+  within its darkness radius, as stage 5 works out "visible now": a wall stops it even in the
+  dark), an area when its middle or one of 8 points just inside its edge is. The GM's own view (the fog as a
+  tint) and the agent's see every effect; the GM viewing as a character sees what that character
+  would.
+- What publishes: `MapEffectPublisher` (scoped, `GameMechanics/Map/MapEffects.cs`). A targeted
+  exchange's effects are published by `ExchangePayments` when it **resolves** (the manager's
+  `Resolved` change, once per exchange, whatever happens to the hit's save, so a retried save
+  doesn't play them late; in a scope of its own, started and not awaited; any failure is logged,
+  never the exchange's). On the table's active scene, with the target's token (none without a
+  scene or that token): a ranged attack plays its shot from the attacker to the target (only when
+  the attacker has a token too), then `impact` on the target on a hit (`explosion` with the blast
+  radius for an area weapon or round) or `miss` beside it; a melee hit `impact`; a successful
+  medical action `heal` on the patient. A ranged attack's names are taken when the attack is built
+  (`AttackOptions`: `RangedWeaponInfo.MapEffects`, carried in `TargetingAttackerData.MapEffects`,
+  a `MapShotEffects` with the blast radius), from the round loaded then, as its damage modifier
+  is; an attack built without them gets them looked up when it resolves.
+  `PlayOnCharacterAsync(table, character, effect)` is the hook for region triggers (stage 9) and
+  effect templates.
+- Names are data: a ranged weapon's and a round's settings carry `shotEffect`, `impactEffect` and
+  `effectColor` (`RangedWeaponProperties`, `AmmunitionProperties`, both `IMapEffectSettings`; JSON in
+  `CustomProperties`, read and written through `ItemTemplateEdit` as before). The round's win over
+  the weapon's, the weapon's over the defaults (`shot`, `impact`); `none` plays nothing
+  (`MapEffectChoice.Ranged`). The item editor's ranged section and Ammunition tab have the fields
+  (`MapEffectFields.razor`: a dropdown of `MapEffectNames.Known`, and a hex color; a color that
+  isn't one stays in the box with a message and isn't saved). Names and colors are normalized on
+  the server (`MapEffectNames.Normalize`, `NormalizeColor`: lower-case letters, digits and dashes;
+  `#rgb`/`#rrggbb`), so nothing else reaches the canvas.
+- The GM's **Play effect** on a placed area template (`MapEffectPlayer`, the table's GM): an
+  `explosion` at a circle's middle with its radius, or halfway along a cone or line with half its
+  length (`MapEffectPlayer.BlastOf`); every map at the table plays it. Templates stay the placing
+  viewer's own; only the blast is shared.
+- Client (`threa-map.js` `playEffect`): a container made on first use, over the tokens, templates
+  and ruler and under the pings for everyone. A fogged player's is masked to what they see now
+  (`maskEffects`: each eye's sight polygon, where lit or within its darkness radius, as the fog is
+  cleared), so nothing draws over the fog and a blast seen only at its edge shows only there; the
+  GM's tint and views without fog aren't masked. The set (`EFFECTS`, looked up by own name only):
+  `shot` (a tracer with a muzzle flash), `beam`,
+  `muzzle-flash`, `impact` (a burst and sparks), `miss` (a puff past the target), `explosion` (a
+  flash and ring out to the radius, sparks), `heal` (a glow and rising crosses); any other name a
+  plain ringed marker; a shot or beam without its start draws nothing (the server never sends one).
+  Each has a duration (0.2–1.3 s) and its Graphics is destroyed at the end. An
+  impact on a point a shot is still flying to waits for it to arrive. With `prefers-reduced-motion`
+  every effect is a still marker for about a second (a shot or beam: a line to the target).
+  `shownEffects()` lists what is playing (for browser tests).
+- Not done: effect templates naming a map effect (`EffectSetter` doesn't know which template an
+  effect came from: cheap only once it does), lasting effects (regions and lights, later stages),
+  spell effects (magic isn't wired up), one tracer per round of a burst (one shot plays).
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
@@ -923,9 +1088,10 @@ read-modify-write in one unit of work):
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player (rules apply) or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
-| `DoorSetter`, `VisionModeSetter`, `FogEditor`, `LayerRevealer` (built), `TriggerResolver` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
+| `DoorSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
-| `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
+| `MapQueries`, `SceneVisibility`, `SceneTriggers` (built) | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
 
 `SceneVisibility` caches each scene's computed polygons in memory and recomputes on a token move,
@@ -968,9 +1134,9 @@ One PR each; each leaves the app working.
    the map; area templates.
 8. **Movement** (built): `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
    MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
-9. **Regions and triggers**: traps, GM prompts, automatic triggers.
+9. **Regions and triggers** (built): traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.
-11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect
+11. **Effects** (built): the effects layer, `MapEffectMessage`, effect names on item templates, effect
     templates and triggers; a first set (shot, impact, explosion, heal).
 12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
     (a lit torch in hand), spell locations on regions, per-player image cropping.

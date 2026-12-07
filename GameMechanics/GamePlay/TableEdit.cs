@@ -363,10 +363,12 @@ public class TableEdit : BusinessBase<TableEdit>
     [Delete]
     private async Task DeleteAsync(Guid id, [Inject] ITableDal dal, [Inject] ISceneDal sceneDal,
         [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates,
-        [Inject(AllowNull = true)] Map.SceneVisionCache? visionCache)
+        [Inject(AllowNull = true)] Map.SceneVisionCache? visionCache, [Inject(AllowNull = true)] Map.TriggerPromptQueue? triggerPrompts)
     {
         var scenes = await sceneDal.GetScenesByTableAsync(id);
         await dal.DeleteTableAsync(id);
+        // Its map triggers waiting for the GM go with it
+        triggerPrompts?.ClearTable(id);
         // Their vision is no longer kept in memory
         foreach (var scene in scenes)
             visionCache?.Forget(scene.Id);

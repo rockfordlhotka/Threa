@@ -558,6 +558,31 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
+    public void PlanMove_RegionOnAHiddenLayer_DoesntTriggerUntilRevealed()
+    {
+        var doc = new MapDocumentDto();
+        doc.Grid.WidthSquares = 20;
+        doc.Grid.HeightSquares = 10;
+        var ambush = new MapLayerDto { Id = Guid.NewGuid(), Name = "Ambush", Kind = MapLayerKind.Overlay, VisibleToPlayers = false };
+        doc.Layers.Add(ambush);
+        doc.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), LayerId = ambush.Id, Name = "Tripwire", Shape = MapRegionShape.Rectangle,
+            Points = [new MapPointDto { X = 5, Y = 0 }, new MapPointDto { X = 7, Y = 10 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters }]
+        });
+        var token = new SceneTokenDto
+        {
+            Id = Guid.NewGuid(), Kind = SceneTokenKind.Character, CharacterId = 1, X = 2.5, Y = 5.5,
+            Character = new SceneTokenCharacterDto { Name = "Alia" }
+        };
+
+        Assert.AreEqual(0, RegionTriggers.PlanMove(doc, token, 2.5, 5.5, 9.5, 5.5, stops: true).Hits.Count, "out of play: nothing fires");
+        ambush.VisibleToPlayers = true;
+        Assert.AreEqual(1, RegionTriggers.PlanMove(doc, token, 2.5, 5.5, 9.5, 5.5, stops: true).Hits.Count, "revealed: it fires");
+    }
+
+    [TestMethod]
     public async Task MapLayers_InPlay_OnlyHiddenOverlayAndObjectLayersAreOut()
     {
         var doc = new MapDocumentDto();

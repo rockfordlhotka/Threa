@@ -12,6 +12,9 @@ public class RangedWeaponInfo
     /// </summary>
     public Guid ItemId { get; set; }
 
+    /// <summary>What a shot plays on the battle map (the loaded round's settings, else the weapon's; stage 11).</summary>
+    public Map.MapShotEffects? MapEffects { get; set; }
+
     /// <summary>
     /// The ItemTemplate ID of the weapon. Used to fetch on-hit effects.
     /// </summary>

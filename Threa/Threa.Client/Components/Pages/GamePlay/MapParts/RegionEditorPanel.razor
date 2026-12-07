@@ -1,0 +1,360 @@
+@* The GM's region editor controls (design/BATTLE_MAP.md "Built (stage 9)"), under a map canvas in
+   its 'region-draw' or 'region-select' tool: the shape to draw and snapping; the region list (with
+   each trigger's Fire button on a scene); the selected region's name, notes, terrain and triggers,
+   applied or deleted through the page's command (MapRegionEditor for a library map,
+   SceneRegionEditor for a scene). Triggers default to "GM confirms". *@
+
+@using GameMechanics
+@using GameMechanics.Map
+@using Microsoft.Extensions.Logging
+@using Threa.Dal.Dto
+@inject IDataPortal<EffectTemplateList> templatePortal
+@inject ILogger<RegionEditorPanel> Logger
+
+<div class="border rounded p-2 mb-2 small" data-testid="region-editor">
+    @if (Tool == "region-draw")
+    {
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label class="mb-0" for="region-draw-shape">Draw</label>
+            <select id="region-draw-shape" class="form-select form-select-sm w-auto" value="@DrawShape"
+                    @onchange="e => DrawShapeChanged.InvokeAsync(Enum.Parse<MapRegionShape>((string)e.Value!))" data-testid="region-draw-shape">
+                <option value="@MapRegionShape.Rectangle">Rectangle</option>
+                <option value="@MapRegionShape.Circle">Circle</option>
+                <option value="@MapRegionShape.Polygon">Polygon</option>
+            </select>
+            <div class="form-check mb-0">
+                <input id="region-snap" type="checkbox" class="form-check-input" checked="@Snap"
+                       @onchange="e => SnapChanged.InvokeAsync((bool)e.Value!)" />
+                <label class="form-check-label" for="region-snap">Snap to grid corners</label>
+            </div>
+            @if (DrawShape == MapRegionShape.Polygon)
+            {
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="OnFinish" data-testid="region-finish">Finish polygon</button>
+            }
+            <span class="item-meta">
+                @(DrawShape switch
+                {
+                    MapRegionShape.Rectangle => "Press at one corner and drag to the other.",
+                    MapRegionShape.Circle => "Press at the middle and drag out the radius.",
+                    _ => "Click its corners; a click on the first or last corner, Enter or Finish ends it; Esc drops it."
+                })
+                Players never see regions, only what their triggers do.
+            </span>
+        </div>
+    }
+
+    @if (Regions.Count > 0)
+    {
+        <ul class="list-unstyled mb-0 @(Tool == "region-draw" ? "mt-2 pt-2 border-top" : "")" data-testid="region-list">
+            @foreach (var r in Regions)
+            {
+                <li class="d-flex flex-wrap align-items-center gap-1 py-1">
+                    <button type="button" class="btn btn-sm @(Selected?.Id == r.Id ? "btn-secondary" : "btn-outline-secondary") py-0"
+                            @onclick="() => OnSelect.InvokeAsync(r.Id)" data-testid="region-pick">
+                        @r.Name
+                    </button>
+                    <span class="item-meta">@ShapeName(r.Shape)@(r.Terrain == MapTerrain.Difficult ? ", difficult terrain" : ""), @r.Triggers.Count trigger@(r.Triggers.Count == 1 ? "" : "s")</span>
+                    @if (ForScene)
+                    {
+                        @foreach (var t in r.Triggers)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-warning py-0" disabled="@Busy"
+                                    title="Fire it now, for the tokens inside the region (armed or not)"
+                                    @onclick="() => OnFire.InvokeAsync((r.Id, t.Id))" data-testid="region-fire">
+                                <i class="bi bi-lightning"></i> Fire: @TriggerTitle(t)
+                            </button>
+                        }
+                    }
+                </li>
+            }
+        </ul>
+    }
+    else if (Tool == "region-select")
+    {
+        <span class="item-meta">No regions yet: draw one with the region tool.</span>
+    }
+
+    @if (Selected is { } region)
+    {
+        <div class="mt-2 pt-2 border-top" data-testid="region-selected">
+            <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+                <div>
+                    <label class="form-label mb-0" for="region-name">Name</label>
+                    <input id="region-name" class="form-control form-control-sm" maxlength="80" @bind="region.Name" data-testid="region-name" />
+                </div>
+                <div>
+                    <label class="form-label mb-0" for="region-terrain">Terrain</label>
+                    <select id="region-terrain" class="form-select form-select-sm" @bind="region.Terrain">
+                        <option value="@MapTerrain.Normal">Normal</option>
+                        <option value="@MapTerrain.Difficult">Difficult (one range category less movement)</option>
+                    </select>
+                </div>
+                <div class="flex-grow-1">
+                    <label class="form-label mb-0" for="region-notes">Notes (GM only)</label>
+                    <input id="region-notes" class="form-control form-control-sm" maxlength="2000" @bind="region.Notes" />
+                </div>
+            </div>
+
+            @for (var i = 0; i < region.Triggers.Count; i++)
+            {
+                var t = region.Triggers[i];
+                var index = i;
+                <div class="border rounded p-2 mb-2" data-testid="region-trigger">
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label mb-0">When</label>
+                            <select class="form-select form-select-sm" @bind="t.When" data-testid="trigger-when">
+                                <option value="@MapTriggerWhen.TokenEnters">A token enters</option>
+                                <option value="@MapTriggerWhen.TokenLeaves">A token leaves</option>
+                                <option value="@MapTriggerWhen.TokenEndsRoundInside">A token ends a round inside</option>
+                                <option value="@MapTriggerWhen.Manual">Only when I fire it</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">For</label>
+                            <select class="form-select form-select-sm" @bind="t.Who">
+                                <option value="@MapTriggerWho.Anyone">Anyone</option>
+                                <option value="@MapTriggerWho.PcsOnly">Player characters only</option>
+                                <option value="@MapTriggerWho.NpcsOnly">NPCs only</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Then</label>
+                            <select class="form-select form-select-sm" value="@(t.Automatic ? "auto" : "confirm")"
+                                    @onchange="e => SetMode(t, e)" data-testid="trigger-mode">
+                                <option value="confirm">Ask me first (GM confirms)</option>
+                                <option value="auto">Do it at once (automatic)</option>
+                            </select>
+                        </div>
+                        <div class="form-check mb-1">
+                            <input id="trigger-armed-@index" type="checkbox" class="form-check-input" @bind="t.Armed" />
+                            <label class="form-check-label" for="trigger-armed-@index">Armed</label>
+                        </div>
+                        <div class="form-check mb-1">
+                            <input id="trigger-once-@index" type="checkbox" class="form-check-input" @bind="t.OnceOnly" data-testid="trigger-once" />
+                            <label class="form-check-label" for="trigger-once-@index">Once only</label>
+                        </div>
+                        @if (t.OnceOnly && t.Fired)
+                        {
+                            <span class="badge bg-secondary" title="It has fired on this scene">Spent</span>
+                        }
+                    </div>
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-1">
+                        <div class="form-check mb-1">
+                            <input id="trigger-stop-@index" type="checkbox" class="form-check-input" @bind="t.StopToken" data-testid="trigger-stop" />
+                            <label class="form-check-label" for="trigger-stop-@index" title="A player's move ends at the region's edge (the GM's moves go where they are dropped)">Stop the token at the edge</label>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Effect on the character</label>
+                            <select class="form-select form-select-sm" value="@(t.EffectTemplateId?.ToString() ?? "")" @onchange="e => SetEffect(t, e)" data-testid="trigger-effect">
+                                <option value="">None</option>
+                                @foreach (var template in templates)
+                                {
+                                    <option value="@template.Id">@template.Name</option>
+                                }
+                                @if (t.EffectTemplateId is { } chosen && templates.All(x => x.Id != chosen))
+                                {
+                                    <option value="@chosen">@(t.EffectName ?? "(deleted template)")</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Door</label>
+                            <div class="input-group input-group-sm">
+                                <select class="form-select form-select-sm" value="@(t.DoorId?.ToString() ?? "")" @onchange="e => t.DoorId = ParseGuid(e)">
+                                    <option value="">None</option>
+                                    @foreach (var (id, label) in Doors)
+                                    {
+                                        <option value="@id">@label</option>
+                                    }
+                                </select>
+                                @if (t.DoorId != null)
+                                {
+                                    <select class="form-select form-select-sm" @bind="t.DoorState">
+                                        <option value="@MapDoorState.Open">Open</option>
+                                        <option value="@MapDoorState.Closed">Close</option>
+                                        <option value="@MapDoorState.Locked">Lock</option>
+                                    </select>
+                                }
+                            </div>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Reveal layer</label>
+                            <select class="form-select form-select-sm" value="@(t.RevealLayerId?.ToString() ?? "")" @onchange="e => t.RevealLayerId = ParseGuid(e)">
+                                <option value="">None</option>
+                                @foreach (var l in Layers.Where(l => GameMechanics.Map.MapLayers.CanReveal(l.Kind)))
+                                {
+                                    <option value="@l.Id">@l.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Hide layer</label>
+                            <select class="form-select form-select-sm" value="@(t.HideLayerId?.ToString() ?? "")" @onchange="e => t.HideLayerId = ParseGuid(e)">
+                                <option value="">None</option>
+                                @foreach (var l in Layers.Where(l => GameMechanics.Map.MapLayers.CanReveal(l.Kind)))
+                                {
+                                    <option value="@l.Id">@l.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label mb-0">Move the token to</label>
+                            <div class="input-group input-group-sm">
+                                <select class="form-select form-select-sm" value="@MoveChoice(t)" @onchange="e => SetMove(t, e)" data-testid="trigger-move">
+                                    <option value="">Nowhere</option>
+                                    <option value="point">A point...</option>
+                                    @foreach (var other in Regions.Where(x => x.Id != region.Id))
+                                    {
+                                        <option value="@other.Id">@other.Name</option>
+                                    }
+                                </select>
+                                @if (t.MoveToRegionId == null && t.MoveToPoint is { } point)
+                                {
+                                    <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="point.X" title="Squares from the left" />
+                                    <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="point.Y" title="Squares from the top" />
+                                }
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-1">
+                        <div class="flex-grow-1">
+                            <label class="form-label mb-0">Message</label>
+                            <div class="input-group input-group-sm">
+                                <input class="form-control" maxlength="500" @bind="t.Message" placeholder="None" data-testid="trigger-message" />
+                                <select class="form-select" style="max-width: 11em" @bind="t.MessageTo">
+                                    <option value="@MapTriggerMessageTo.Table">to the table</option>
+                                    <option value="@MapTriggerMessageTo.Player">to the token's player</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="flex-grow-1">
+                            <label class="form-label mb-0" title="Shown on your prompt: a check to call for, damage to deal. Triggers never roll for a player.">Note for me</label>
+                            <input class="form-control form-control-sm" maxlength="500" @bind="t.GmNote" placeholder="e.g. Dodge check TV 8 or fall: 2d6" />
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => region.Triggers.RemoveAt(index)" title="Remove this trigger (Apply to save)">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            }
+
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+                <button type="button" class="btn btn-sm btn-outline-primary" disabled="@(region.Triggers.Count >= MapRegionChanges.MaxTriggers)"
+                        @onclick="AddTrigger" data-testid="region-add-trigger">
+                    <i class="bi bi-plus"></i> Add a trigger
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" disabled="@Busy" @onclick="() => OnApply.InvokeAsync(region)" data-testid="region-apply">Apply</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Busy" @onclick="() => OnDelete.InvokeAsync(region.Id)" data-testid="region-delete">Delete region</button>
+                @if (ForScene && region.Triggers.Any(t => t.Fired))
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="() => OnRearm.InvokeAsync(region.Id)"
+                            title="Once-only triggers that have fired can fire again">Re-arm</button>
+                }
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnClose">Close</button>
+                <span class="item-meta">Changes are saved with Apply.</span>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The canvas's tool ('region-draw' shows the drawing options).</summary>
+    [Parameter] public string Tool { get; set; } = "region-select";
+
+    [Parameter] public MapRegionShape DrawShape { get; set; } = MapRegionShape.Rectangle;
+    [Parameter] public EventCallback<MapRegionShape> DrawShapeChanged { get; set; }
+    [Parameter] public bool Snap { get; set; } = true;
+    [Parameter] public EventCallback<bool> SnapChanged { get; set; }
+    [Parameter] public EventCallback OnFinish { get; set; }
+
+    /// <summary>The map's regions as stored.</summary>
+    [Parameter] public IReadOnlyList<MapRegionDto> Regions { get; set; } = [];
+
+    /// <summary>The map's layers (to reveal or hide).</summary>
+    [Parameter] public IReadOnlyList<MapLayerDto> Layers { get; set; } = [];
+
+    /// <summary>The map's doors (a trigger can open, close or lock one).</summary>
+    [Parameter] public IReadOnlyList<(Guid Id, string Label)> Doors { get; set; } = [];
+
+    /// <summary>The selected region: a copy the panel changes until Apply.</summary>
+    [Parameter] public MapRegionDto? Selected { get; set; }
+    [Parameter] public EventCallback<Guid> OnSelect { get; set; }
+    [Parameter] public EventCallback<MapRegionDto> OnApply { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+    [Parameter] public EventCallback<Guid> OnRearm { get; set; }
+    [Parameter] public EventCallback<(Guid RegionId, Guid TriggerId)> OnFire { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Editing a scene at a table (triggers fire), not a library map.</summary>
+    [Parameter] public bool ForScene { get; set; }
+
+    private List<EffectTemplate> templates = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            templates = (await templatePortal.FetchAsync()).OrderBy(t => t.Name).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading effect templates for the region editor failed");
+        }
+    }
+
+    private static string ShapeName(MapRegionShape shape) => shape switch
+    {
+        MapRegionShape.Circle => "circle",
+        MapRegionShape.Rectangle => "rectangle",
+        _ => "polygon"
+    };
+
+    private static string TriggerTitle(MapRegionTriggerDto t) => t.When switch
+    {
+        MapTriggerWhen.TokenEnters => "on entering",
+        MapTriggerWhen.TokenLeaves => "on leaving",
+        MapTriggerWhen.TokenEndsRoundInside => "at round end",
+        _ => "by hand"
+    } + (t.Armed ? "" : " (disarmed)") + (t.OnceOnly && t.Fired ? " (spent)" : "");
+
+    private void AddTrigger() =>
+        Selected?.Triggers.Add(new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, Armed = true });
+
+    private static void SetMode(MapRegionTriggerDto t, ChangeEventArgs e) => t.Automatic = (string?)e.Value == "auto";
+
+    private static Guid? ParseGuid(ChangeEventArgs e) => Guid.TryParse((string?)e.Value, out var id) ? id : null;
+
+    private void SetEffect(MapRegionTriggerDto t, ChangeEventArgs e)
+    {
+        if (int.TryParse((string?)e.Value, out var id) && templates.FirstOrDefault(x => x.Id == id) is { } template)
+        {
+            t.EffectTemplateId = id;
+            t.EffectName = template.Name;
+        }
+        else
+        {
+            t.EffectTemplateId = null;
+            t.EffectName = null;
+        }
+    }
+
+    private static string MoveChoice(MapRegionTriggerDto t) =>
+        t.MoveToRegionId?.ToString() ?? (t.MoveToPoint != null ? "point" : "");
+
+    private void SetMove(MapRegionTriggerDto t, ChangeEventArgs e)
+    {
+        var value = (string?)e.Value;
+        if (value == "point")
+        {
+            t.MoveToRegionId = null;
+            t.MoveToPoint ??= Selected is { } r ? new MapPointDto { X = RegionTriggers.Middle(r).X, Y = RegionTriggers.Middle(r).Y } : new MapPointDto();
+        }
+        else
+        {
+            t.MoveToRegionId = Guid.TryParse(value, out var id) ? id : null;
+            t.MoveToPoint = null;
+        }
+    }
+}

@@ -453,9 +453,17 @@ public class TargetingAttackerData
             Map = map,
             MapRangeCategory = mapRange,
             MapRefusal = mapRefusal,
-            MapOverride = mapOverride
+            MapOverride = mapOverride,
+            MapEffects = MapEffects
         };
     }
+
+    /// <summary>
+    /// A ranged attack's battle map effects (stage 11: the shot and impact names, color, blast
+    /// radius) from its weapon and the round loaded when the attack was built; null for other
+    /// attacks, or one built without them (they are then looked up when it resolves).
+    /// </summary>
+    public global::GameMechanics.Map.MapShotEffects? MapEffects { get; init; }
 }
 
 /// <summary>

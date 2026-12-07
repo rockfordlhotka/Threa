@@ -1,4 +1,4 @@
-@* A library map's walls and doors on the canvas (design/BATTLE_MAP.md "Built (stage 4b)"), for its
+@* A library map's walls and doors (and, stage 9, regions: LibraryMapCanvas.Regions.cs) on the canvas (design/BATTLE_MAP.md "Built (stage 4b)"), for its
    setup page: the stored map (LibraryMapView) drawn by the canvas module, with the GM's wall tools.
    Every change is a MapWallEditor command on the stored map; scenes already made from it keep
    their own walls. *@
@@ -33,13 +33,13 @@
         </button>
         @if (view != null)
         {
-            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors</span>
+            <span class="item-meta">@(view.Walls?.Count ?? 0) walls and doors, @regions.Count region@(regions.Count == 1 ? "" : "s")</span>
         }
     </div>
 
     @if (Disabled)
     {
-        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls and layers.</div>
+        <div class="alert alert-secondary py-1 px-2 mb-2">Save or discard the map's other changes before editing its walls, regions and layers.</div>
     }
     @if (error != null)
     {
@@ -78,6 +78,14 @@
                        @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync" />
     }
 
+    @if (!Disabled && activeTool is "region-draw" or "region-select")
+    {
+        <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
+                           OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="MapDoors" Selected="selectedRegion"
+                           OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync"
+                           OnClose="CloseRegionAsync" Busy="busy" />
+    }
+
     <div @ref="host" class="threa-map-host" style="height: @Height;" data-testid="map-canvas-host"></div>
 </div>
 
@@ -106,11 +114,10 @@
         ("wall-draw", "bi-pencil", "Draw walls"),
         ("wall-select", "bi-bounding-box", "Edit walls"),
         ("layer-edit", "bi-layers", "Layers"),
+        ("region-draw", "bi-bounding-box-circles", "Draw regions"),
+        ("region-select", "bi-pentagon", "Regions"),
         ("ruler", "bi-rulers", "Ruler")
     ];
-
-    // The tools that change the stored map (off while the page has unsaved changes)
-    private static bool IsEditTool(string tool) => tool.StartsWith("wall") || tool == "layer-edit";
 
     // Stage 6: the layer panel, where new walls and pictures go, what a click on the map does in the
     // layer tool, and the picture or note picked
@@ -223,6 +230,7 @@
             Logger.LogWarning(ex, "Loading map {MapId} for its wall editor failed", MapId);
             error = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
         }
+        await LoadRegionsAsync();
         if (selectedWall != null)
         {
             selectedWall = view?.Walls?.FirstOrDefault(w => w.Id == selectedWall.Id)?.ToSettings();
@@ -258,6 +266,7 @@
             await map.InvokeVoidAsync("setOverlays", (object)MapWallScript.OverlaysForCanvas(view.Overlays));
             await map.InvokeVoidAsync("setNotes", (object)MapWallScript.NotesForCanvas(view.Notes));
             await PushLayerOptionsAsync();
+            await PushRegionsAsync();
         }
         catch (JSDisconnectedException)
         {
@@ -363,6 +372,8 @@
         activeTool = tool;
         if (tool != "wall-select")
             await CloseWallAsync();
+        if (!tool.StartsWith("region"))
+            await CloseRegionAsync();
         if (map != null)
         {
             await map.InvokeVoidAsync("setTool", tool);
