@@ -6,6 +6,7 @@ using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Messaging;
 using GameMechanics.Security;
+using Microsoft.Extensions.Logging;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -447,9 +448,9 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
         MoveAsync(tableId, tokenId, x, y, null, ActionCostType.OneAPOneFat,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
 
     /// <summary>
     /// A player's move in combat that takes the round past what it allows, with the sprint
@@ -464,14 +465,14 @@ public class TokenMover : CommandBase<TokenMover>
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
-        [Inject(AllowNull = true)] ITimeEventPublisher? publisher) =>
+        [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger) =>
         MoveAsync(tableId, tokenId, x, y, sprint, costType,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger);
 
     private async Task MoveAsync(Guid tableId, Guid tokenId, double x, double y, SprintKind? sprint, ActionCostType costType,
         ITableDal tableDal, ISceneDal sceneDal, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
         IDataPortal<CharacterEdit> characterPortal, CombatService combat,
-        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher)
+        IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger)
     {
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
         // For the activity log, after the unit of work: the sprint taken, reaches left
@@ -519,9 +520,18 @@ public class TokenMover : CommandBase<TokenMover>
                 && (!isGm || token.Character?.IsNpc == true);
             var moved = token.MovedThisRound;
             var roundSprint = token.RoundSprint;
+            var roundDifficult = token.RoundDifficultTerrain;
+            // A character who can't act (dead, passed out, no FAT, VIT 1) doesn't move under its own
+            // power in combat; the GM can still move the token
+            if (metered && token.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
+                throw new InvalidOperationException($"{cannotAct}: the token can't be moved this round (the GM can move it).");
             if (recorded)
             {
-                var (meters, difficult) = MapMovement.Measure(scene.Document, [(token.X, token.Y), (cx, cy)]);
+                var (meters, crosses) = MapMovement.Measure(scene.Document, [(token.X, token.Y), (cx, cy)]);
+                // Difficult terrain crossed this round, by this move or an earlier one, lowers the
+                // limit for the whole round (splitting a move doesn't get round it)
+                roundDifficult |= crosses;
+                var difficult = roundDifficult;
                 if (metered)
                 {
                     var check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
@@ -558,16 +568,16 @@ public class TokenMover : CommandBase<TokenMover>
                         X = token.X;
                         Y = token.Y;
                         MovedThisRound = moved;
-                        LimitMeters = MapMovement.LimitMeters(roundSprint);
+                        LimitMeters = MapMovement.LimitMeters(roundSprint, token.RoundDifficultTerrain);
                         return (int?)null;
                     }
-                    LimitMeters = MapMovement.LimitMeters(roundSprint);
+                    LimitMeters = MapMovement.LimitMeters(roundSprint, difficult);
                     // Leaving an opponent's reach is the GM's to judge (an opportunity attack?)
                     foreach (var opponent in await LeftReachAsync(token, scene, (cx, cy), sceneDal))
                         log.Add(($"{name} leaves {opponent}'s reach (may allow an opportunity attack, GM's call).", name));
                 }
                 moved += meters;
-                await sceneDal.SetRoundMovementAsync(tokenId, moved, roundSprint);
+                await sceneDal.SetRoundMovementAsync(tokenId, moved, roundSprint, roundDifficult);
                 MovedThisRound = moved;
             }
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
@@ -575,40 +585,59 @@ public class TokenMover : CommandBase<TokenMover>
             Y = cy;
             return (int?)scene.Id;
         });
+        // The move is saved: from here on nothing may fail the command
+        if (sceneId != null)
+            SceneCommand.Publish(updates, new MapUpdateMessage
+            {
+                TableId = tableId,
+                Kind = MapUpdateKind.TokenMoved,
+                SceneId = sceneId,
+                TokenId = tokenId,
+                X = X,
+                Y = Y
+            });
         if (activityLog != null)
             foreach (var (text, source) in log)
                 activityLog.Publish(tableId, text, source, ActivityCategory.Combat);
-        // The sprint changed the stored character: the pages showing it reload
+        // The sprint changed the stored character: the pages showing it reload (a failure only
+        // logs; the Play page that sprinted reloads through its owner anyway)
         if (sprinted is { } sprinter && publisher != null)
         {
-            if (!publisher.IsConnected)
-                await publisher.ConnectAsync();
-            await publisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            try
             {
-                CharacterId = sprinter,
-                CampaignId = tableId.ToString(),
-                UpdateType = CharacterUpdateType.StatsChanged,
-                Description = "Sprinted on the map"
-            });
+                if (!publisher.IsConnected)
+                    await publisher.ConnectAsync();
+                await publisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                {
+                    CharacterId = sprinter,
+                    CampaignId = tableId.ToString(),
+                    UpdateType = CharacterUpdateType.StatsChanged,
+                    Description = "Sprinted on the map"
+                });
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "Publishing the update of character {CharacterId} after a sprint on the map failed", sprinter);
+            }
         }
-        if (sceneId == null)
-            return;
-        SceneCommand.Publish(updates, new MapUpdateMessage
-        {
-            TableId = tableId,
-            Kind = MapUpdateKind.TokenMoved,
-            SceneId = sceneId,
-            TokenId = tokenId,
-            X = X,
-            Y = Y
-        });
     }
 
     /// <summary>
-    /// The opponents (tokens of characters on the other side: player characters against NPCs) whose
-    /// melee reach <paramref name="token"/> was within before moving to <paramref name="to"/> and isn't
-    /// after (MOVEMENT.md "Leaving Melee Range"). NPCs hidden from players are left out: the log is
-    /// the table's.
+    /// Whether two characters are on opposite sides: player characters and friendly NPCs against
+    /// hostile NPCs (a neutral NPC is nobody's opponent).
+    /// </summary>
+    private static bool Opposed(SceneTokenCharacterDto a, SceneTokenCharacterDto b)
+    {
+        static int Side(SceneTokenCharacterDto c) => !c.IsNpc || c.Disposition == NpcDisposition.Friendly ? 1
+            : c.Disposition == NpcDisposition.Hostile ? -1 : 0;
+        return Side(a) * Side(b) < 0;
+    }
+
+    /// <summary>
+    /// The opponents (<see cref="Opposed"/>: a player character's are hostile NPCs) who can act and
+    /// whose melee reach <paramref name="token"/> was within before moving to <paramref name="to"/>
+    /// and isn't after (MOVEMENT.md "Leaving Melee Range"). NPCs hidden from players are left out:
+    /// the log is the table's.
     /// </summary>
     private static async Task<List<string>> LeftReachAsync(SceneTokenDto token, SceneDto scene, (double X, double Y) to, ISceneDal sceneDal)
     {
@@ -622,7 +651,9 @@ public class TokenMover : CommandBase<TokenMover>
         foreach (var other in await sceneDal.GetTokensAsync(scene.Id))
         {
             if (other.Id == token.Id || other.Kind != SceneTokenKind.Character || other.Character is not { } them
-                || them.IsNpc == mover.IsNpc || !SceneView.PlayersSee(other))
+                || !Opposed(mover, them) || !SceneView.PlayersSee(other)
+                // Only an opponent who can act could take the opportunity
+                || MapMovement.CannotActReason(them) != null)
                 continue;
             var at = MapQueries.Footprint(other, mps);
             var reach = MapQueries.MeleeReach(gridMeters, before.SizeMeters, at.SizeMeters);

@@ -22,6 +22,17 @@ public static class MapMovement
     /// <summary>Slack on a limit, for rounding: 4.005 m fits in 4 m.</summary>
     public const double ToleranceMeters = 0.01;
 
+    /// <summary>How far a token must have moved this round to count as moving (a nudge isn't).</summary>
+    public const double MovingThresholdMeters = 0.1;
+
+    /// <summary>Whether a token that has moved <paramref name="movedThisRound"/> meters this round is moving.</summary>
+    public static bool IsMoving(double movedThisRound) => movedThisRound >= MovingThresholdMeters;
+
+    /// <summary>Why a token's character can't move under its own power now (dead, passed out, no
+    /// FAT, VIT 1 or less: <see cref="CharacterEdit.CannotActReasonFor"/>), or null.</summary>
+    public static string? CannotActReason(SceneTokenCharacterDto character) =>
+        CharacterEdit.CannotActReasonFor(character.Name, character.IsDead, character.IsPassedOut, character.FatValue, character.VitValue);
+
     /// <summary>The range value a round allows with <paramref name="sprint"/> (Range 2, 3 or 5).</summary>
     public static int RangeOf(TokenRoundSprint sprint) => sprint switch
     {

@@ -375,14 +375,24 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(RoundSprintProperty, value);
     }
 
-    /// <summary>How far it may move this round, in meters (<see cref="MapMovement.LimitMeters"/>; less through difficult terrain).</summary>
-    public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint);
+    public static readonly PropertyInfo<bool> RoundDifficultTerrainProperty = RegisterProperty<bool>(nameof(RoundDifficultTerrain));
+    /// <summary>It has crossed difficult terrain this round (the round's limit is lower).</summary>
+    public bool RoundDifficultTerrain
+    {
+        get => GetProperty(RoundDifficultTerrainProperty);
+        private set => LoadProperty(RoundDifficultTerrainProperty, value);
+    }
+
+    /// <summary>How far it may move this round, in meters (<see cref="MapMovement.LimitMeters"/>;
+    /// less once it has crossed difficult terrain, or when a move does).</summary>
+    public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint, RoundDifficultTerrain);
 
     [FetchChild]
     private void Fetch(SceneTokenDto token, bool isMine, bool canMove)
     {
         MovedThisRound = token.MovedThisRound;
         RoundSprint = token.RoundSprint;
+        RoundDifficultTerrain = token.RoundDifficultTerrain;
         Id = token.Id;
         Kind = token.Kind;
         CharacterId = token.CharacterId;

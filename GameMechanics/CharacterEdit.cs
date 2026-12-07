@@ -543,11 +543,17 @@ namespace GameMechanics
     /// <summary>
     /// Why the character can't take actions (for messages), or null if they can.
     /// </summary>
-    public string? CannotActReason =>
-      IsDead ? $"{Name} is dead" :
-      IsPassedOut ? $"{Name} is passed out" :
-      Fatigue.Value <= 0 ? $"{Name} has no FAT left" :
-      Vitality.Value <= 1 ? $"{Name} is too badly hurt to act (VIT {Vitality.Value})" :
+    public string? CannotActReason => CannotActReasonFor(Name, IsDead, IsPassedOut, Fatigue.Value, Vitality.Value);
+
+    /// <summary>
+    /// <see cref="CannotActReason"/> from a character's stored state, for readers that don't load
+    /// the character (the battle map's moves).
+    /// </summary>
+    public static string? CannotActReasonFor(string name, bool isDead, bool isPassedOut, int fatigue, int vitality) =>
+      isDead ? $"{name} is dead" :
+      isPassedOut ? $"{name} is passed out" :
+      fatigue <= 0 ? $"{name} has no FAT left" :
+      vitality <= 1 ? $"{name} is too badly hurt to act (VIT {vitality})" :
       null;
 
     public static readonly PropertyInfo<bool> IsPlayableProperty = RegisterProperty<bool>(nameof(IsPlayable));

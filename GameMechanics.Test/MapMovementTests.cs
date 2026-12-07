@@ -34,6 +34,34 @@ public class MapMovementTests : TestBase
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
+        services.AddSingleton<ITimeEventPublisher>(sp =>
+            _publisher = new FlakyPublisher(ActivatorUtilities.CreateInstance<InMemoryTimeEventPublisher>(sp)));
+    }
+
+    private FlakyPublisher? _publisher;
+
+    /// <summary>The in-memory publisher, which can be made to fail character updates.</summary>
+    private sealed class FlakyPublisher(ITimeEventPublisher inner) : ITimeEventPublisher
+    {
+        public volatile bool FailCharacterUpdates;
+
+        public Task PublishCharacterUpdateAsync(CharacterUpdateMessage message, System.Threading.CancellationToken cancellationToken = default) =>
+            FailCharacterUpdates ? throw new InvalidOperationException("The message bus is down.") : inner.PublishCharacterUpdateAsync(message, cancellationToken);
+
+        public Task PublishTargetingUpdateAsync(TargetingUpdateMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTargetingUpdateAsync(message, cancellationToken);
+        public Task PublishTargetingResultAsync(TargetingResultMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTargetingResultAsync(message, cancellationToken);
+        public Task PublishTimeEventAsync(TimeEventMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTimeEventAsync(message, cancellationToken);
+        public Task PublishTimeSkipAsync(TimeSkipMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTimeSkipAsync(message, cancellationToken);
+        public Task PublishCombatStateAsync(CombatStateMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishCombatStateAsync(message, cancellationToken);
+        public Task PublishTableUpdateAsync(TableUpdateMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTableUpdateAsync(message, cancellationToken);
+        public Task PublishJoinRequestAsync(JoinRequestMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishJoinRequestAsync(message, cancellationToken);
+        public Task PublishCharactersUpdatedAsync(CharactersUpdatedMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishCharactersUpdatedAsync(message, cancellationToken);
+        public Task PublishTargetingRequestAsync(TargetingRequestMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTargetingRequestAsync(message, cancellationToken);
+        public Task PublishTargetingResponseAsync(TargetingResponseMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTargetingResponseAsync(message, cancellationToken);
+        public Task PublishTargetingCancelledAsync(TargetingCancelledMessage message, System.Threading.CancellationToken cancellationToken = default) => inner.PublishTargetingCancelledAsync(message, cancellationToken);
+        public Task ConnectAsync(System.Threading.CancellationToken cancellationToken = default) => inner.ConnectAsync(cancellationToken);
+        public bool IsConnected => inner.IsConnected;
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
     private sealed record World(Guid TableId, int SceneId, int AlicePc, int BobPc, int Npc, int HiddenNpc, Guid AliceToken);
@@ -582,6 +610,112 @@ public class MapMovementTests : TestBase
         Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
     }
 
+    [TestMethod]
+    public async Task TokenMover_CrossedDifficultTerrainEarlierThisRound_LowerLimitForLaterMoves()
+    {
+        var w = await SetupAsync();
+        await MudAsync(w, 2.0, 2.4); // a strip of mud
+        SignInAsPlayer(Alice);
+
+        // 0.9 m across the strip: within the 1 m the mud allows
+        var first = await MoveAsync(w, w.AliceToken, 1.9, 2.5);
+        Assert.IsTrue(first.Moved);
+        Assert.AreEqual(1, first.LimitMeters);
+        Assert.IsTrue((await TokenAsync(w.AliceToken)).RoundDifficultTerrain);
+
+        // Then 2.7 m on firm ground: the round crossed the mud, so 3.6 m is past its 1 m
+        var then = await MoveAsync(w, w.AliceToken, 0.1, 2.5);
+        Assert.IsFalse(then.Moved);
+        StringAssert.Contains(then.Refusal, "the 1 m free positioning allows through difficult terrain");
+        Assert.AreEqual(TokenRoundSprint.Sprint, then.SprintOffer, "a sprint allows 4 m in difficult terrain");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_IntoDifficultTerrainAfterFirmGround_CheckedAgainstTheRoundsTotal()
+    {
+        var w = await SetupAsync();
+        await MudAsync(w, 6, 8);
+        SignInAsPlayer(Alice);
+
+        // 3 m on firm ground: free positioning (4 m)
+        Assert.IsTrue((await MoveAsync(w, w.AliceToken, 4.5, 2.5)).Moved);
+        Assert.IsFalse((await TokenAsync(w.AliceToken)).RoundDifficultTerrain);
+
+        // A short step into the mud: 5.4 m this round, past the 1 m the mud allows
+        var into = await MoveAsync(w, w.AliceToken, 6.1, 2.5);
+        Assert.IsFalse(into.Moved);
+        StringAssert.Contains(into.Refusal, "through difficult terrain");
+        Assert.AreEqual(TokenRoundSprint.FullRound, into.SprintOffer, "past the 4 m a sprint allows there; a full-round sprint allows 16 m");
+        Assert.IsFalse((await TokenAsync(w.AliceToken)).RoundDifficultTerrain, "a refused move records nothing");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_CharacterCantAct_PlayerRefusedGmMovesIt()
+    {
+        var w = await SetupAsync();
+        var alia = await CharacterAsync(w.AlicePc);
+        alia.IsPassedOut = true;
+        _ = await alia.SaveAsync();
+        SignInAsPlayer(Alice);
+
+        var message = await RefusedAsync(() => MoveAsync(w, w.AliceToken, 3.5, 2.5));
+
+        StringAssert.Contains(message, "Alia is passed out");
+        Assert.AreEqual(2.5, (await TokenAsync(w.AliceToken)).X, 1e-9);
+        SignInAsGm();
+        Assert.IsTrue((await MoveAsync(w, w.AliceToken, 3.5, 2.5)).Moved, "the GM can still move the token");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_CharacterUpdateFailsAfterTheSprint_MoveStillMadeAndPublished()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+        _publisher!.FailCharacterUpdates = true;
+
+        var updates = new List<MapUpdateMessage>();
+        TokenMover sprinted;
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add))
+            sprinted = await SprintAndMoveAsync(w, w.AliceToken, 6.5, 2.5, SprintKind.Sprint);
+
+        Assert.IsTrue(sprinted.Moved);
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokenMoved && u.TokenId == w.AliceToken), "the map views still hear of the move");
+        Assert.AreEqual(6.5, (await TokenAsync(w.AliceToken)).X, 1e-9);
+        Assert.AreEqual(5, (await CharacterAsync(w.AlicePc)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_LeavesTheReachOfOneWhoCantActOrIsntAnOpponent_NothingLogged()
+    {
+        var w = await SetupAsync();
+        var goblin = await CharacterAsync(w.Npc);
+        goblin.IsPassedOut = true;
+        _ = await goblin.SaveAsync();
+        var lurker = await CharacterAsync(w.HiddenNpc);
+        lurker.VisibleToPlayers = true;
+        lurker.DefaultDisposition = NpcDisposition.Neutral;
+        _ = await lurker.SaveAsync();
+        await PlaceAsync(w, w.Npc, 3.5, 2.5);
+        await PlaceAsync(w, w.HiddenNpc, 2.5, 3.5);
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, 0.5, 2.5));
+
+        Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
+    }
+
+    private async Task MudAsync(World w, double fromX, double toX)
+    {
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Mud", Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Difficult,
+            Points = [new() { X = fromX, Y = 0 }, new() { X = toX, Y = 10 }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+    }
+
     // ----- Moving flags -----
 
     [TestMethod]
@@ -608,6 +742,19 @@ public class MapMovementTests : TestBase
         var nextRound = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Npc, w.AlicePc);
         Assert.IsFalse(nextRound.AttackerMoving);
         Assert.IsFalse(nextRound.TargetMoving);
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_TokenNudged_NotMoving()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 8.5, 2.5);
+        await SceneDal.SetRoundMovementAsync(w.AliceToken, 0.05, TokenRoundSprint.None);
+        SignInAsPlayer(Alice);
+
+        var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.AlicePc, w.Npc);
+
+        Assert.IsFalse(facts.AttackerMoving, "a nudge isn't moving");
     }
 
     [TestMethod]

@@ -172,8 +172,8 @@ public sealed class MapQueries
                 // A token moved this round only in combat (round end and combat's end clear it)
                 result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters)) with
                 {
-                    AttackerMoving = attacker.MovedThisRound > 0,
-                    TargetMoving = target.MovedThisRound > 0
+                    AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
+                    TargetMoving = MapMovement.IsMoving(target.MovedThisRound)
                 };
             }
         }

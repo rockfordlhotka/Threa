@@ -115,6 +115,10 @@ public class SceneTokenDto
     /// <summary>The sprint the token's character took this round (raises the round's movement limit); cleared with <see cref="MovedThisRound"/>.</summary>
     public TokenRoundSprint RoundSprint { get; set; }
 
+    /// <summary>The token has crossed difficult terrain this round: every move this round has the lower
+    /// limit. Cleared with <see cref="MovedThisRound"/>.</summary>
+    public bool RoundDifficultTerrain { get; set; }
+
     /// <summary>
     /// The token's character as stored now (read with the token, not stored with it); null for an
     /// Object token or a character that no longer exists.
@@ -130,6 +134,15 @@ public class SceneTokenCharacterDto
     public bool IsNpc { get; set; }
     public bool VisibleToPlayers { get; set; } = true;
     public string ImageUrl { get; set; } = string.Empty;
+
+    /// <summary>The NPC's side (a player character's is unused).</summary>
+    public NpcDisposition Disposition { get; set; } = NpcDisposition.Hostile;
+
+    // Whether the character can act, as stored (for the map's movement rules)
+    public bool IsDead { get; set; }
+    public bool IsPassedOut { get; set; }
+    public int FatValue { get; set; }
+    public int VitValue { get; set; }
 }
 
 /// <summary>

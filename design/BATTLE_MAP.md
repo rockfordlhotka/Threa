@@ -440,18 +440,25 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   recorded in `MovedThisRound` (for the moving flags); the GM moving a player character is placing
   or correcting it, so it isn't (Rocky to confirm).
 - Round end clears it: `TableTimeService` round advance, a time skip or set time of at least a
-  round, End Combat and Start Combat clear every token's `MovedThisRound` and `RoundSprint` on the
+  round, End Combat and Start Combat clear every token's `MovedThisRound`, `RoundSprint` and `RoundDifficultTerrain` on the
   table's scenes (`ISceneDal.ClearRoundMovementAsync`, one `UPDATE`, right after the table is saved)
   and publish `TokensChanged`.
 - Difficult terrain: a region with `Terrain = Difficult` (`MapMovement.DifficultRegions`: rectangle,
-  circle and polygon regions in meters) lowers the move's limit one range category when its path
+  circle and polygon regions in meters) lowers the round's limit one range category once a path
   crosses one (`PathLength(...).DifficultMeters > 0`): 4 m → 1 m, 9 m → 4 m, 25 m → 16 m, and the
   round's whole movement must fit in it (Rocky to confirm: the alternative is to count only the
-  difficult meters dearer). There is no region editor yet (stage 9); regions come in with the map
-  document.
+  difficult meters dearer). The token keeps it for the round (`SceneTokens.RoundDifficultTerrain`,
+  same migration, cleared with the rest), so every later move that round has the lower limit and
+  splitting a move doesn't get round it; the crossing move is checked against the round's total so
+  far. There is no region editor yet (stage 9); regions come in with the map document.
+- A character who can't act (dead, passed out, no FAT, VIT 1 or less:
+  `CharacterEdit.CannotActReasonFor`, read from the token's character as stored) can't be moved by
+  its player in combat; the GM still can.
+- The move is published (`TokenMoved`) as soon as it is saved; the sprint's `CharacterUpdateMessage`
+  after it, and a failure there only logs (the move and the payment stand).
 - Moving flags, **ranged attacks only** (the -2 AV and +2 TV are ranged modifiers; closing in and
-  striking is ordinary melee): a token that has moved this round (`MovedThisRound > 0`, which only
-  happens in combat) fills in `IsMoving` on its character's ranged attack (`AttackChoices.IsMoving`,
+  striking is ordinary melee): a token that has moved this round (`MovedThisRound` at least
+  `MapMovement.MovingThresholdMeters`, 0.1 m, so a nudge isn't moving; only in combat) fills in `IsMoving` on its character's ranged attack (`AttackChoices.IsMoving`,
   -2 AV) and on its defense against a ranged attack (`DefenseChoices.IsMoving`, TV +2), as a default
   the attacker, defender or GM can change, as stage 7 fills in range and cover
   (`MapTargetFacts.AttackerMoving` / `TargetMoving` from `MapQueries`; `TargetingAttackerData.WithMap`
@@ -463,8 +470,9 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
 - Leaving reach: when a player's move in combat takes their token from within an opponent's melee
   reach (`MapQueries.MeleeReach`, stage 7's) to outside it, the activity log says "Alia leaves
   Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
-  character tokens (player characters against NPCs); NPCs hidden from players are left out, as the
-  log is the whole table's.
+  character tokens (player characters and friendly NPCs against hostile NPCs, by the NPC's
+  `DefaultDisposition`; a neutral NPC is nobody's) who can act; NPCs hidden from players are left
+  out, as the log is the whole table's.
 - Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round");
   the sprint offer above the canvas (dropped when the map is fetched again or the token moves). `threa-map.js` is
   unchanged (a refused move is put back with its `moveToken`).

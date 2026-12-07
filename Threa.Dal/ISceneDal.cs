@@ -70,10 +70,11 @@ public interface ISceneDal
     Task RemoveTokenAsync(Guid id);
 
     /// <summary>
-    /// Sets a token's movement this round (<see cref="SceneTokenDto.MovedThisRound"/> and
-    /// <see cref="SceneTokenDto.RoundSprint"/>). Throws <see cref="NotFoundException"/> for no such token.
+    /// Sets a token's movement this round (<see cref="SceneTokenDto.MovedThisRound"/>,
+    /// <see cref="SceneTokenDto.RoundSprint"/> and <see cref="SceneTokenDto.RoundDifficultTerrain"/>).
+    /// Throws <see cref="NotFoundException"/> for no such token.
     /// </summary>
-    Task SetRoundMovementAsync(Guid id, double movedThisRound, TokenRoundSprint sprint);
+    Task SetRoundMovementAsync(Guid id, double movedThisRound, TokenRoundSprint sprint, bool difficultTerrain = false);
 
     /// <summary>
     /// Raises a token's <see cref="SceneTokenDto.RoundSprint"/> to <paramref name="sprint"/> (a lower
@@ -83,8 +84,8 @@ public interface ISceneDal
     Task RaiseRoundSprintAsync(Guid id, TokenRoundSprint sprint);
 
     /// <summary>
-    /// Clears the round's movement (<see cref="SceneTokenDto.MovedThisRound"/> and
-    /// <see cref="SceneTokenDto.RoundSprint"/>) of every token on every scene of table
+    /// Clears the round's movement (<see cref="SceneTokenDto.MovedThisRound"/>,
+    /// <see cref="SceneTokenDto.RoundSprint"/> and <see cref="SceneTokenDto.RoundDifficultTerrain"/>) of every token on every scene of table
     /// <paramref name="tableId"/>, in one statement. Returns how many tokens had any.
     /// </summary>
     Task<int> ClearRoundMovementAsync(Guid tableId);
