@@ -444,7 +444,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceRounds_RoundEnds_ClearsTheRoundsMovement()
+    public async Task AdvanceRoundsAsync_RoundEnds_ClearsTheRoundsMovement()
     {
         var w = await MovedAndSprintedAsync();
 
@@ -462,7 +462,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceTime_TimeSkip_ClearsTheRoundsMovement()
+    public async Task AdvanceTimeAsync_TimeSkip_ClearsTheRoundsMovement()
     {
         var w = await MovedAndSprintedAsync();
 
@@ -472,7 +472,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task EndCombat_ClearsTheRoundsMovement()
+    public async Task EndCombatAsync_MovedAndSprinted_ClearsTheRoundsMovement()
     {
         var w = await MovedAndSprintedAsync();
 
@@ -482,7 +482,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task StartAndEndCombat_NothingMoved_MapViewsStillFetchAgain()
+    public async Task StartAndEndCombatAsync_NothingMoved_MapViewsStillFetchAgain()
     {
         var w = await SetupAsync(combat: false);
 
@@ -497,7 +497,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task StartCombat_StartsFromNothing()
+    public async Task StartCombatAsync_LeftoverMovement_StartsFromNothing()
     {
         var w = await SetupAsync(combat: false);
         await SceneDal.SetRoundMovementAsync(w.AliceToken, 7, TokenRoundSprint.FullRound);
@@ -508,7 +508,7 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public async Task ClearRoundMovementAsync_OnlyThatTablesScenes()
+    public async Task ClearRoundMovementAsync_TwoTables_ClearsOnlyThatTablesScenes()
     {
         var w = await SetupAsync();
         var other = await TableDal.SaveTableAsync(new GameTable
@@ -611,18 +611,46 @@ public class MapMovementTests : TestBase
     }
 
     [TestMethod]
-    public void WithMap_AttackerMoved_MovingFilledInAndTheAttackerCanChangeIt()
+    public void WithMap_RangedAttackerMoved_MovingFilledInAndTheAttackerCanChangeIt()
     {
-        var facts = new MapTargetFacts { Known = true, Meters = 0.5, RangeValue = 1, AttackerMoving = true };
-        var attack = new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack };
+        var facts = new MapTargetFacts { Known = true, Meters = 6, RangeValue = 3, AttackerMoving = true };
+        var attack = new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack };
 
         var filled = attack.WithMap(facts, null, null);
         Assert.IsTrue(filled.IsMoving, "-2 AV, filled in");
+        Assert.IsTrue(filled.IsMovingFromMap);
 
         var changed = filled.With(new AttackChoices { IsMoving = false });
         Assert.IsFalse(changed.IsMoving, "the attacker can change it");
         Assert.IsFalse(attack.WithMap(facts with { AttackerMoving = false }, null, null).IsMoving);
     }
+
+    [TestMethod]
+    public void WithMap_MeleeAttackerMoved_NotMoving()
+    {
+        var facts = new MapTargetFacts { Known = true, Meters = 0.5, RangeValue = 1, AttackerMoving = true };
+
+        var filled = new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack }.WithMap(facts, null, null);
+
+        Assert.IsFalse(filled.IsMoving, "closing in and striking is ordinary melee");
+    }
+
+    [TestMethod]
+    public void WithMap_NotFillingMoving_AnExplicitNotMovingWins()
+    {
+        var facts = new MapTargetFacts { Known = true, Meters = 6, RangeValue = 3, AttackerMoving = true };
+
+        var said = new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack }.WithMap(facts, null, null, fillMoving: false);
+
+        Assert.IsFalse(said.IsMoving);
+        Assert.IsFalse(said.IsMovingFromMap);
+    }
+
+    [TestMethod]
+    [DataRow(3.0, 1.04, "4.1 m is more than the 4 m")]
+    [DataRow(3.0, 1.5, "4.5 m is more than the 4 m")]
+    public void Check_TotalJustPastTheLimit_NeverReadsAsTheLimit(double moved, double meters, string expected) =>
+        StringAssert.Contains(MapMovement.Check("Alia", moved, meters, TokenRoundSprint.None, difficult: false).Refusal, expected);
 
     [TestMethod]
     [DataRow(TargetingActionType.RangedAttack, true, true)]

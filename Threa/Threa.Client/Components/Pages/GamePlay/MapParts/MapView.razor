@@ -47,7 +47,7 @@
             @foreach (var token in view.Tokens?.Where(t => t.IsMine) ?? [])
             {
                 var (moved, limit) = RoundMovement(token);
-                <span class="badge @(moved > limit + MapMovement.ToleranceMeters ? "bg-danger" : "bg-secondary")" data-testid="map-round-movement"
+                <span class="badge bg-secondary" data-testid="map-round-movement"
                       title="Moved this round, of what the round allows (4 m free; a sprint 9 m, a full-round sprint 25 m)">
                     <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round
                 </span>
@@ -407,6 +407,8 @@
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
         roundMovement = [];
+        // A sprint offer was made against the tokens and round as they were
+        sprintOffer = null;
         tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
         // A placed template belongs to its scene; on the same scene it lists who is in it now
         if (template != null && view?.SceneId != templateSceneId)
@@ -512,6 +514,12 @@
                         {
                             await map.InvokeVoidAsync("moveToken", tokenId, message.X, message.Y);
                             tokenPositions[tokenId] = (message.X, message.Y);
+                            // An offer for a move from where the token was is old news
+                            if (sprintOffer?.TokenId == tokenId)
+                            {
+                                sprintOffer = null;
+                                StateHasChanged();
+                            }
                             if (template != null)
                             {
                                 ListTemplateTokens();
@@ -598,6 +606,16 @@
         {
             actionError = $"The token wasn't moved: {(error == null ? "nothing happened." : UserErrors.Describe(error))}";
             await ReloadAsync();
+            return;
+        }
+        if (!mover.Moved)
+        {
+            // Still past the round's limit (it changed meanwhile): say so, with a new offer if any
+            if (mover.SprintOffer != Threa.Dal.Dto.TokenRoundSprint.None)
+                sprintOffer = new SprintOffer(offer.TokenId, offer.X, offer.Y, mover);
+            else
+                actionError = $"The token wasn't moved: {mover.Refusal}";
+            StateHasChanged();
             return;
         }
         notice = mover.Blocked ? mover.BlockedReason : null;

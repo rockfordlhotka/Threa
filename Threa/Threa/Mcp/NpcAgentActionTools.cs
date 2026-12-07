@@ -60,7 +60,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional AP spent for +1 AV each.")] int apBoost = 0,
         [Description("Optional FAT spent for +1 AV each.")] int fatBoost = 0,
         [Description("Optional called shot (-2 AV): Head, Torso, LeftArm, RightArm, LeftLeg or RightLeg.")] string? calledShot = null,
-        [Description("Optional: the NPC is moving (-2 AV). On anyway when its token has moved this round on the battle map.")] bool moving = false,
+        [Description("Optional: the NPC is moving (-2 AV). Default: for a ranged attack, whether its token has moved this round on the battle map; else not moving.")] bool? moving = null,
         [Description("Ranged only: Short, Medium, Long or Extreme. Default: from the distance on the battle map when one is up (no line of sight, beyond Extreme and melee out of reach are refused), else Medium.")] string? range = null,
         [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
         CancellationToken cancellationToken = default)
@@ -74,7 +74,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 APBoost = NotNegative(apBoost, nameof(apBoost)),
                 FATBoost = NotNegative(fatBoost, nameof(fatBoost)),
                 CalledShotLocation = ParseEnum<HitLocation>(calledShot, nameof(calledShot)),
-                IsMoving = moving,
+                IsMoving = moving ?? false,
+                MovingFromMap = moving == null,
                 Range = ParseEnum<RangeCategory>(range, nameof(range)),
                 FireMode = ParseEnum<FireMode>(fireMode, nameof(fireMode))
             };

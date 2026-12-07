@@ -449,22 +449,24 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   round's whole movement must fit in it (Rocky to confirm: the alternative is to count only the
   difficult meters dearer). There is no region editor yet (stage 9); regions come in with the map
   document.
-- Moving flags: a token that has moved this round (`MovedThisRound > 0`, which only happens in
-  combat) fills in `IsMoving` on its character's attack (`AttackChoices.IsMoving`, -2 AV) and on its
-  defense against an attack (`DefenseChoices.IsMoving`, TV +2), as a default the attacker, defender
-  or GM can change, as stage 7 fills in range and cover (`MapTargetFacts.AttackerMoving` /
-  `TargetMoving` from `MapQueries`; `TargetingAttackerData.WithMap` ticks the attack's "moving";
-  `MapTargeting.DefenderMoving`, against a ranged attack only as the rules have it, starts the
-  defense panel's "moving" ticked, and is in the passive defense an exchange settles at round end).
-  An NPC agent's `defend` takes it as the default when it doesn't say; its `attack` is moving when
-  its token moved, whatever it says (the tool's `moving` can only turn it on).
+- Moving flags, **ranged attacks only** (the -2 AV and +2 TV are ranged modifiers; closing in and
+  striking is ordinary melee): a token that has moved this round (`MovedThisRound > 0`, which only
+  happens in combat) fills in `IsMoving` on its character's ranged attack (`AttackChoices.IsMoving`,
+  -2 AV) and on its defense against a ranged attack (`DefenseChoices.IsMoving`, TV +2), as a default
+  the attacker, defender or GM can change, as stage 7 fills in range and cover
+  (`MapTargetFacts.AttackerMoving` / `TargetMoving` from `MapQueries`; `TargetingAttackerData.WithMap`
+  ticks the attack's "moving", `IsMovingFromMap`; `MapTargeting.DefenderMoving` starts the defense
+  panel's "moving" ticked and is in the passive defense an exchange settles at round end). An NPC
+  agent's `attack` and `defend` take it as the default when the agent doesn't say (`moving` is
+  optional; an explicit `false` wins, `AttackChoices.MovingFromMap`), and the attack's summary for
+  the GM says when it came from the map.
 - Leaving reach: when a player's move in combat takes their token from within an opponent's melee
   reach (`MapQueries.MeleeReach`, stage 7's) to outside it, the activity log says "Alia leaves
   Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
   character tokens (player characters against NPCs); NPCs hidden from players are left out, as the
   log is the whole table's.
-- Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round",
-  red past the limit, e.g. after a GM move); the sprint offer above the canvas. `threa-map.js` is
+- Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round");
+  the sprint offer above the canvas (dropped when the map is fetched again or the token moves). `threa-map.js` is
   unchanged (a refused move is put back with its `moveToken`).
 - On a 1.5 m grid free positioning is two squares straight (3 m) or one diagonal and one straight
   (3.6 m); two diagonal squares are 4.24 m and need a sprint. Limits have 1 cm of slack

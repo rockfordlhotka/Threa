@@ -68,8 +68,8 @@ public static class MapMovement
 
         var who = string.IsNullOrWhiteSpace(name) ? "This character" : name;
         var text = movedSoFar > ToleranceMeters
-            ? $"{who} has moved {M(movedSoFar)} m this round and this move is {M(meters)} m: {M(total)} m is more than "
-            : $"This move is {M(meters)} m, more than ";
+            ? $"{who} has moved {M(movedSoFar)} m this round and this move is {M(meters)} m: {MUp(total)} m is more than "
+            : $"This move is {MUp(meters)} m, more than ";
         text += $"the {limit} m {Allows(sprint)} allows{(difficult ? " through difficult terrain" : "")}.";
         text += needed switch
         {
@@ -138,6 +138,11 @@ public static class MapMovement
 
     /// <summary>"3.2" (meters, one decimal at most).</summary>
     public static string M(double meters) => meters.ToString("0.#", CultureInfo.InvariantCulture);
+
+    /// <summary>Meters rounded up to 0.1 ("4.1" for 4.04), so a total past a limit never reads as
+    /// the limit itself.</summary>
+    public static string MUp(double meters) =>
+        (Math.Ceiling(meters * 10 - 1e-6) / 10).ToString("0.#", CultureInfo.InvariantCulture);
 }
 
 /// <summary>What <see cref="MapMovement.Check"/> found.</summary>
