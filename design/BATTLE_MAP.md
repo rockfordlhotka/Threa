@@ -535,12 +535,13 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 
 ## Lighting
 
-**Designed (Rocky 2026-12-07): stages 12-16; stages 12-14 built.** The rules are GAME_RULES_SPECIFICATION.md
+**Designed (Rocky 2026-12-07): stages 12-16; stages 12-15 built.** The rules are GAME_RULES_SPECIFICATION.md
 "Light and Darkness"; this is the map's side. What exists already (stage 5): lights on the document
 (radii, color, cone, on/off, blocked by walls or not), lit area as each light's own visibility
 polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round); stage 12 added
-placing and switching lights by hand, cones on object tokens and window kinds. What's missing: lights
-that move with characters, direction for those, darkness, and light in the rules.
+placing and switching lights by hand, cones on object tokens and window kinds; stage 13 facing; stage 14
+lights that move with characters; stage 15 magical darkness, invisibility and senses. What's missing:
+light in the rules (stage 16).
 
 ### One light, wherever it is
 
@@ -879,6 +880,104 @@ those outside see in: no rule needed, the geometry does it.
   dark as Dim, not detail; every character is warm until a creature flag says otherwise). Vision
   computes each viewer's lit-for-them area with its senses; the GM's view-as shows it.
 
+**Built (stage 15): magical darkness (regions and effects), invisibility, senses, what is only sensed.**
+
+- **The setting on effects**: `EffectVisionDto` (`Threa.Dal`: `DarknessMeters`, `Invisible`, `LowLight`,
+  `DarkvisionMeters`, `Thermal`, `SeeInvisible`, `PiercesDarkness`; meters), stored as the **`Vision` key of
+  the effect's behavior state** whatever its kind, as stage 14's `Light` is: `EffectState.Vision` (a form
+  key: the effect form and templates), `ItemEffectState.Vision` (the item effect dialog), or set into a
+  template kind's own state (`EffectVision.With`; the rewriting states keep it in `Extra`). `EffectVision`
+  (GameMechanics/Effects) reads (`Of`), bounds (`Normalize`: radii 0-300 m; the piercing flag only with
+  darkvision or thermal sight), lists a character's active ones (`On`) and describes them
+  (`ItemEffectSummary` adds it). The effect form and the item effect dialog (not an attack's) get
+  `EffectVisionFields` (Shared): "Changes sight", presets (Darkness 4.5 m, Invisibility, Low-light vision,
+  Darkvision 18 m, Thermal sight, See invisible) or custom, "Its senses see into magical darkness".
+- **The cold flag**: `Character.IsCold` / `CharacterEdit.IsCold` (default false: every character is warm),
+  on the character's Details tab and the NPC template editor; copied to spawned NPCs and new templates.
+- **Templates** (migration 16, `AddSightTemplates`, each unless a template of that name exists, system):
+  Darkness (Spell Effect, 10 minutes, 4.5 m), Invisibility and See invisible (Spell Effects, 10 minutes),
+  Low-light vision, Darkvision (18 m) and Thermal sight (Buffs, permanent: a species', an implant's).
+- **Read with the token**: `SceneTokenCharacterDto.Vision` (each active, unexpired effect's `Vision` key,
+  SQL in `SceneDal` as the lights are) and `IsCold`, so vision still never loads characters.
+  `MapSenses.Of(token)` puts a viewer's together (the best of each; darkvision and thermal sight that pierce
+  darkness kept apart) and `MapTargetTraits.Of(token)` says whether a target is invisible and warm (a
+  character not cold; objects never are).
+- **Magical darkness** (`MapDarkness`): the zones are the darkness regions in play (`MapRegionDto.Darkness`,
+  a region property next to terrain; the region editor's "Magical darkness" checkbox; drawn deep violet on the
+  GM's canvas) and a circle round each character token whose effects give a darkness radius (the largest; a
+  hidden NPC's too, as its light). Every zone is a polygon in meters (a circle as 32 corners on it), so what
+  is inside and where its edge stops sight are one shape. `SceneVisibility` adds the zones' edges to the
+  walls sight and light stop at (`MapDarkness.EdgeWalls`: sight and light Normal, movement None, both sides),
+  so a viewer outside doesn't see into or past it and one inside doesn't see out; moves, cover and
+  pathfinding never see them. `MapLightField` takes the zones: `LevelAt` is Dark inside whatever reaches it,
+  a light whose source is inside is swallowed (it lights nothing, so no glow is sent to anyone, a hidden
+  carrier's included), `LitCells` leaves the zones' cells out (`MapDarkness.Cells`) and `AllLit` is false
+  with any darkness (a lit map gets its `LitNow` cells). A viewer inside sees only what is within 1.5 m
+  (the edges hold its sight polygon to the zone, and nothing there is lit). Changing a darkness region
+  (draw, change, delete) publishes `VisionChanged` (`SceneRegionEditor`, `MapDarkness.RegionsKey`); a
+  darkness effect is a character change (below); the moving circles (token, position, radius) are in the
+  geometry key (`DarkTokensKey`), so moving the character moves the darkness.
+- **Vision with senses** (`MapVision.See`, returning `MapSighting` Unseen / Sensed / Seen; `Sees` is "not
+  Unseen"): an invisible target is Unseen unless the viewer sees invisible (even adjacent, even in light);
+  otherwise a point of its footprint in range and clear of walls and darkness edges is **Seen** when lit at
+  least Dim (never in magical darkness), within the viewer's darkvision (not in magical darkness), or warm to
+  its thermal sight (not in magical darkness); senses that pierce darkness see into it and through its
+  edges (checked against the walls without them); within 1.5 m (any part of the footprint, clear of walls and
+  darkness edges) it is only **Sensed**. `FillVisible` gives each eye's cells: lit, or within its darkvision
+  and not darkness, or (piercing) within its darkvision in the sight polygon without the edges; within 1.5 m;
+  and `SeesLit` (the same without the 1.5 m circle). `MapSenses.Perceived` turns a light level into what
+  the viewer sees in (low-light: Dim → Bright; darkvision: Dark → Dim in range): for stage 16.
+- **Per viewer** (`SceneVisibility.Look`, one method for the party's eyes and an NPC's): each `SceneEye` has
+  its `Senses`, `Sees` (seen or sensed: what it is shown), `Sensed` (the subset only sensed: **what stage 16
+  needs** for "unseen for the rules"), `SeesLit`, and with piercing senses `PiercingSight` (the polygon
+  without the edges, kept per position as `Sight` is; the fog draws it, `DrawnSight`). The state key holds
+  each token's traits (invisible, warm) and its character's senses, so a sense, invisibility or the cold flag
+  changing makes a new state; the geometry key holds the darkness circles. Cost: the geometry (walls with
+  edges, light field, dark and lit cells) is still built once per document / token lights / darkness change
+  and shared by every viewer; a viewer's polygons are still cached per position; the extra polygon is
+  computed only for a viewer with piercing senses on a scene with darkness; darkvision adds a distance test
+  per cell of the polygon fill.
+- **What players get**: `SceneFogs` sends `LitNow` as the union of the eyes' `SeesLit` (so darkvision's area
+  is drawn as seen; thermal sight shows creatures, not cells) and each eye's `DrawnSight`; the tokens are the
+  eyes' `Sees` as before, so an invisible character, or one in or behind darkness, isn't sent; a token shown
+  only because it is sensed has `SceneTokenInfo.OnlySensed` (drawn faded). The GM's view marks an invisible
+  token (`IsInvisible`: faded on the canvas, "(invisible)" in the token list). View-as uses the character's
+  eye, so it shows its senses. Shared vision is the union of the party's eyes, each with its own senses. A
+  party member's own token is always in its eye's view, so with Shared vision the party is shown an invisible
+  party member (they know where their friend is).
+- **Last seen**: the rules are unchanged; a token that turns invisible (or is swallowed by darkness) stops
+  being seen, so a marker stays where it was last seen (it vanished there) until it is seen again or the
+  viewer looks at the empty spot again.
+- **Relighting**: `CharacterEdit`'s save also compares the character's sight settings (`EffectVision.On`) and
+  its cold flag before and after, and publishes `VisionChanged` for its tables after the commit, as it does for
+  lights: an effect added, ended or run out, goggles equipped, the cold flag set.
+- **NPC agents**: NPC sight is the same `Look`, with the NPC's own senses; `get_surroundings` lists only what
+  it sees or senses (an invisible character, or one in or behind darkness, isn't there; only where it last saw
+  it), `NpcSeenToken.OnlySensed` marks what it only senses; `move`'s "X is there" and `attack`'s "can't see"
+  read the same sight. The tool description and SKILL.md say so.
+- Tests: `MapDarknessTests` (the zone geometry: sight stopped by the edge, Dark inside, lights swallowed and
+  stopped at the edge, a viewer inside; each sense, piercing, invisibility, `Perceived`, darkvision cells,
+  merging senses; the setting's round trip, the summary, the templates, `SceneDal` reading it and the cold
+  flag; on a scene: a darkness region across a lit room and turned off, a hidden NPC's torch swallowed, a
+  viewer inside, a darkness effect moving with its token, an invisible NPC not sent and seen with see
+  invisible, an invisible torch-bearer's glow, the marker when he vanishes, darkvision, thermal sight and the
+  cold flag relighting, only sensed, the state key, view-as; NPC sight and `get_surroundings`).
+- Decisions (Rocky to confirm): one `Vision` key holds darkness, invisibility and the senses (one set of
+  fields in the forms) rather than a key each; the darkness edge is a wall for **everything** sight-like, the
+  1.5 m sensing too, both ways (a creature just inside a darkness cloud isn't sensed by someone just outside,
+  nor the other way): "as a wall does" taken literally; an invisible creature is never shown, even within
+  1.5 m (Questions #3 is about the dark, not invisibility); with Shared vision the party is shown an
+  invisible party member; thermal sight has no range of its own (the 100 m sight range); the piercing flag is
+  one per effect, for its darkvision and thermal sight; a character's darkness radius is the largest of its
+  effects'; the cold flag is on the character, not the species; the templates' durations (10 minutes for the
+  spells, permanent for the senses) and the presets' radii (darkness 4.5 m, darkvision 18 m).
+- Known limits: the 100 m sight range is unchanged (`MapVision.VisionRangeMeters`, still the one constant);
+  the fog draws a viewer's 1.5 m circle inside its drawn polygon, so a viewer with piercing senses gets that
+  circle into darkness drawn clear (it sees there anyway); a light's glow is still sent when its area meets a
+  viewer's sight polygon, so a light behind darkness may be sent and covered by the fog; a character's
+  darkness circle isn't drawn on the GM's canvas (darkness regions are); low-light vision changes nothing
+  that is shown (Dim is already seen): it matters for stage 16's modifiers.
+
 ### Light in the rules (stage 16)
 
 - `MapQueries.GetFactsAsync` gives the **light on the target as the attacker sees it** (Bright, Dim,
@@ -1126,7 +1225,7 @@ card style as NPC proposals) showing what it would do. Recommended default is **
 check tells the GM, who calls for it.
 
 Regions also carry passive properties: difficult terrain, darkness or light, "obscured" (fog
-cloud). Checks (does this trap get noticed?) are the GM's until there's a perception rule.
+cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegionDto.Darkness`.) Checks (does this trap get noticed?) are the GM's until there's a perception rule.
 
 **Built (stage 9): regions and triggers.**
 
@@ -1641,7 +1740,7 @@ One PR each; each leaves the app working.
 14. **Carried lights** (built): `EffectState.Light` and the effect form / item effect dialog fields, item
     lights through toggleable item effects, character tokens' lights from effects, hidden carriers'
     glow, fuel.
-15. **Darkness, invisibility and senses**: darkness regions and effects (blocking sight through),
+15. **Darkness, invisibility and senses** (built): darkness regions and effects (blocking sight through),
     the invisibility effect, low-light vision, darkvision and thermal sight in vision.
 16. **Light in the rules**: light in the map facts, suggested modifiers, firing blind, passive-only
     defense against unseen attackers, the skills' sight setting and its suggestion in skill checks,

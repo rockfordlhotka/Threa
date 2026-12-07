@@ -130,7 +130,7 @@
                         @foreach (var t in tokens)
                         {
                             <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? "bg-danger" : "bg-primary") d-inline-flex align-items-center gap-1">
-                                @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")
+                                @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")@(t.IsInvisible ? " (invisible)" : "")
                                 <button type="button" class="btn-close btn-close-white" style="font-size: 0.55rem;" aria-label="Remove @t.Name from the map"
                                         title="Remove from the map" disabled="@busy" @onclick="() => RemoveTokenAsync(t.Id)"></button>
                             </span>

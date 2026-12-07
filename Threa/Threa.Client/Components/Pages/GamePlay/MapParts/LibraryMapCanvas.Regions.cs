@@ -63,6 +63,7 @@ public partial class LibraryMapCanvas
                 points = r.Points.Select(p => new { x = p.X, y = p.Y }).ToArray(),
                 radius = r.Radius,
                 terrain = r.Terrain.ToString(),
+                darkness = r.Darkness,
                 armed = r.Triggers.Count(t => t.Armed && t.When != MapTriggerWhen.Manual)
             }).ToArray());
             await map.InvokeVoidAsync("selectRegion", (object?)selectedRegion?.Id.ToString());

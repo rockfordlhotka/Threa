@@ -293,6 +293,12 @@ public class MapRegionDto
     public List<MapPointDto> Points { get; set; } = [];
     public double Radius { get; set; }
     public MapTerrain Terrain { get; set; }
+
+    /// <summary>
+    /// Magical darkness fills it (design/BATTLE_MAP.md stage 15): Dark inside whatever lights reach it, a
+    /// light inside swallowed, and its edge stops sight (not movement) as a wall does.
+    /// </summary>
+    public bool Darkness { get; set; }
     public string Notes { get; set; } = string.Empty;
     public List<MapRegionTriggerDto> Triggers { get; set; } = [];
 }

@@ -76,6 +76,13 @@ public class EffectState
     public Threa.Dal.Dto.EffectLightDto? Light { get; set; }
 
     /// <summary>
+    /// What the effect does to sight (design/BATTLE_MAP.md stage 15: magical darkness round its
+    /// character, invisibility, senses), in meters; null: nothing. Read by the map from any effect's
+    /// state (<see cref="EffectVision"/>), whatever its kind.
+    /// </summary>
+    public Threa.Dal.Dto.EffectVisionDto? Vision { get; set; }
+
+    /// <summary>
     /// Behavior tags that activate different handlers.
     /// Examples: ["modifier", "end-of-round-trigger", "narrative", "equipment-driven"]
     /// </summary>
@@ -146,7 +153,7 @@ public class EffectState
     [
         nameof(Description), nameof(ASModifier), nameof(AttributeModifiers), nameof(SkillModifiers),
         nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick),
-        nameof(Light)
+        nameof(Light), nameof(Vision)
     ];
 
     /// <summary>

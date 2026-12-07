@@ -136,6 +136,7 @@ public static class MapRegionChanges
         region.Name = Text(settings.Name, MaxNameLength) is { Length: > 0 } name ? name : region.Name;
         region.Notes = Text(settings.Notes, MaxNotesLength) ?? string.Empty;
         region.Terrain = Enum.IsDefined(settings.Terrain) ? settings.Terrain : MapTerrain.Normal;
+        region.Darkness = settings.Darkness;
         var stored = region.Triggers.ToDictionary(t => t.Id);
         var kept = new List<MapRegionTriggerDto>();
         foreach (var t in triggers)
@@ -630,6 +631,7 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
     private async Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, Guid> change,
         ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates)
     {
+        var darknessChanged = false;
         RegionId = await unitOfWork.RunAsync(async () =>
         {
             SceneDto scene;
@@ -643,13 +645,20 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
             }
             if (scene.TableId != tableId)
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
+            // Stage 15: a darkness region drawn, changed or deleted changes what everyone sees
+            var darknessBefore = MapDarkness.RegionsKey(scene.Document);
             var id = change(scene.Document);
             if (id != Guid.Empty)
+            {
                 await sceneDal.SaveSceneDocumentAsync(scene);
+                darknessChanged = MapDarkness.RegionsKey(scene.Document) != darknessBefore;
+            }
             return id;
         });
         if (RegionId != Guid.Empty)
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = sceneId });
+        if (darknessChanged)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
     }
 }
 

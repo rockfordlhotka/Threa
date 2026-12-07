@@ -65,7 +65,8 @@ public sealed class SceneVision
 public sealed class SceneEye
 {
     internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees,
-        FogMask? seenOnTheWay = null)
+        FogMask? seenOnTheWay = null, FogMask? seesLit = null, IReadOnlySet<Guid>? sensed = null, MapSenses? senses = null,
+        IReadOnlyList<MapPoint>? piercingSight = null)
     {
         SeenOnTheWay = seenOnTheWay;
         CharacterId = characterId;
@@ -74,20 +75,45 @@ public sealed class SceneEye
         Sight = sight;
         VisibleNow = visibleNow;
         Sees = sees;
+        SeesLit = seesLit ?? visibleNow;
+        Sensed = sensed ?? new HashSet<Guid>();
+        Senses = senses ?? MapSenses.None;
+        PiercingSight = piercingSight;
     }
 
     public int CharacterId { get; }
     public Guid TokenId { get; }
     public MapPoint Center { get; }
 
-    /// <summary>The sight polygon (<see cref="MapVision.SightPolygon"/>).</summary>
+    /// <summary>The sight polygon (<see cref="MapVision.SightPolygon"/>; magical darkness's edges stop it).</summary>
     public IReadOnlyList<MapPoint> Sight { get; }
 
-    /// <summary>The cells it sees now: in sight and lit, or near enough to see in the dark.</summary>
+    /// <summary>
+    /// With senses that see into magical darkness (stage 15), the sight polygon without the darkness's
+    /// edges (what those senses look through); null otherwise.
+    /// </summary>
+    public IReadOnlyList<MapPoint>? PiercingSight { get; }
+
+    /// <summary>The polygon to draw its sight with: <see cref="PiercingSight"/> when it has one, else <see cref="Sight"/>.</summary>
+    public IReadOnlyList<MapPoint> DrawnSight => PiercingSight ?? Sight;
+
+    /// <summary>The cells it sees now: in sight and lit (or seen by darkvision), or near enough to see in the dark.</summary>
     public FogMask VisibleNow { get; }
 
-    /// <summary>The tokens it sees now (only tokens players may see; not its own).</summary>
+    /// <summary>The cells it sees by light or a sense (stage 15): <see cref="VisibleNow"/> without those it only senses near it.</summary>
+    public FogMask SeesLit { get; }
+
+    /// <summary>The tokens it sees now or senses near it (only tokens players may see; not its own): what it is shown.</summary>
     public IReadOnlySet<Guid> Sees { get; }
+
+    /// <summary>
+    /// Of <see cref="Sees"/>, the tokens it only senses (within <see cref="MapVision.SeesWithoutLightMeters"/>
+    /// in the dark, <see cref="MapSighting.Sensed"/>): shown, but unseen for the rules (stage 16).
+    /// </summary>
+    public IReadOnlySet<Guid> Sensed { get; }
+
+    /// <summary>Its senses (stage 15), from its character's effects.</summary>
+    public MapSenses Senses { get; }
 
     /// <summary>
     /// What it saw on its way here since the last computed state (<see cref="SceneVisibility.PathSamples"/>
@@ -145,11 +171,17 @@ public sealed class SceneVisionCache
         public readonly SemaphoreSlim Lock = new(1, 1);
         public SceneVision? Current;
         public string? GeometryKey;
+        // The walls sight and light stop at: the document's in play and (stage 15) magical darkness's edges
         public IReadOnlyList<MapWall> Walls = [];
+        // The document's walls alone (senses that pierce magical darkness look through its edges)
+        public IReadOnlyList<MapWall> RealWalls = [];
+        public IReadOnlyList<MapPolygon> Darkness = [];
         public MapLightField? Light;
         public FogMask? Shape;
         public FogMask? LitCells;
+        public FogMask? DarkCells;
         public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> Sight = [];
+        public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> PiercingSight = [];
         // Stage 10: what each NPC an agent asked about saw, at the state it was computed for
         public Dictionary<int, SceneNpcSight> NpcSight = [];
     }
@@ -324,27 +356,22 @@ public sealed class SceneVisibility
             var mps = MapWallMapping.MetersPerSquare(scene.Document);
             var center = new MapPoint(token.X * mps, token.Y * mps);
             // Its sight polygon is kept while it and the walls stay where they are
-            var polygon = cached != null && cached.Eye.TokenId == token.Id && cached.GeometryKey == entry.GeometryKey
-                && cached.Eye.Center.DistanceTo(center) <= MapGeometry.Epsilon
-                    ? cached.Eye.Sight
-                    : MapVision.SightPolygon(center, entry.Walls);
-            var near = entry.Walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList();
-            var visible = entry.Shape!.Empty();
-            MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
-            var sees = tokens
-                .Where(t => t.Id != token.Id && NpcMaySee(t, scene.Document) && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, entry.Light!))
-                .Select(t => t.Id)
-                .ToHashSet();
-            var eye = new SceneEye(characterId, token.Id, center, polygon, visible, sees);
+            var same = cached != null && cached.Eye.TokenId == token.Id && cached.GeometryKey == entry.GeometryKey
+                && cached.Eye.Center.DistanceTo(center) <= MapGeometry.Epsilon;
+            var eye = Look(entry, scene.Document, tokens, token, characterId,
+                same ? cached!.Eye.Sight : null, same ? cached!.Eye.PiercingSight : null, t => NpcMaySee(t, scene.Document), null);
+            var visible = eye.VisibleNow;
+            var sees = eye.Sees;
 
             SceneExplorationDto row = null!;
             await _unitOfWork.RunAsync(async () =>
             {
                 var stored = (await _explorationDal.GetExplorationAsync(scene.Id, npcs: true)).FirstOrDefault(r => r.CharacterId == characterId);
                 row = stored ?? new SceneExplorationDto { SceneId = scene.Id, CharacterId = characterId, IsNpc = true };
-                var mask = FogMask.FromStored(row, entry.Shape);
+                var shape = entry.Shape!;
+                var mask = FogMask.FromStored(row, shape);
                 var changed = stored == null || mask == null;
-                mask ??= entry.Shape.Empty();
+                mask ??= shape.Empty();
                 if (mask.UnionWith(visible))
                     changed = true;
                 var seen = tokens.Where(t => sees.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
@@ -418,21 +445,66 @@ public sealed class SceneVisibility
     public static bool NpcMaySee(SceneTokenDto token, MapDocumentDto doc) =>
         NpcMaySee(token) && (token.Kind != SceneTokenKind.Object || MapLayers.ObjectShownToPlayers(doc, token.LayerId));
 
-    // The scene's walls, light field, cell grid and lit cells, kept until the document changes
+    // The scene's walls, magical darkness, light field, cell grid and lit cells, kept until the document
+    // or a token that lights or darkens changes
     private static void EnsureGeometry(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
     {
         var doc = scene.Document;
-        // The lights tokens carry (stage 6: a torch on the floor) are part of the light field
-        var geometryKey = GeometryKey(scene) + LitTokensKey(doc, tokens);
+        // The lights tokens carry (stage 6: a torch on the floor) are part of the light field, and the
+        // darkness characters give off (stage 15) part of the walls
+        var geometryKey = GeometryKey(scene) + LitTokensKey(doc, tokens) + DarkTokensKey(tokens);
         if (entry.GeometryKey == geometryKey && entry.Light != null && entry.Shape != null)
             return;
         var mps = MapWallMapping.MetersPerSquare(doc);
-        entry.Walls = MapWallMapping.ToGeometry(doc);
-        entry.Light = MapLightField.For(doc, entry.Walls, tokens);
+        entry.RealWalls = MapWallMapping.ToGeometry(doc);
+        entry.Darkness = MapDarkness.Zones(doc, tokens);
+        entry.Walls = entry.Darkness.Count == 0 ? entry.RealWalls : entry.RealWalls.Concat(MapDarkness.EdgeWalls(entry.Darkness)).ToList();
+        entry.Light = MapLightField.For(doc, entry.Walls, tokens, entry.Darkness);
         entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
-        entry.LitCells = entry.Light.LitCells(entry.Shape, mps);
+        entry.DarkCells = MapDarkness.Cells(entry.Darkness, entry.Shape, mps);
+        entry.LitCells = entry.Light.LitCells(entry.Shape, mps, entry.DarkCells);
         entry.Sight = [];
+        entry.PiercingSight = [];
         entry.GeometryKey = geometryKey;
+    }
+
+    // What one token's character sees from where it stands, with its senses (stage 15): its sight
+    // polygon (given when cached), the cells it sees, and the tokens it sees or senses of those
+    // `maySee` lets it (players: those players may see; an NPC: every character)
+    private static SceneEye Look(SceneVisionCache.Entry entry, MapDocumentDto doc, IReadOnlyList<SceneTokenDto> tokens,
+        SceneTokenDto token, int characterId, IReadOnlyList<MapPoint>? polygon, IReadOnlyList<MapPoint>? piercingPolygon,
+        Func<SceneTokenDto, bool> maySee, FogMask? onTheWay)
+    {
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        var center = new MapPoint(token.X * mps, token.Y * mps);
+        var senses = MapSenses.Of(token);
+        polygon ??= MapVision.SightPolygon(center, entry.Walls);
+        // Senses that see into magical darkness look through its edges (only when there is some)
+        var pierces = senses.PiercesDarkness && entry.Darkness.Count > 0;
+        if (pierces)
+            piercingPolygon ??= MapVision.SightPolygon(center, entry.RealWalls);
+        else
+            piercingPolygon = null;
+        // Walls out of sight range can't hide anything in it
+        var near = entry.Walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList();
+        var realNear = pierces ? entry.RealWalls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList() : null;
+        var visible = entry.Shape!.Empty();
+        var seesLit = entry.Shape.Empty();
+        MapVision.FillVisible(visible, seesLit, center, polygon, mps, entry.LitCells, senses, entry.DarkCells, piercingPolygon);
+        var sees = new HashSet<Guid>();
+        var sensed = new HashSet<Guid>();
+        foreach (var t in tokens)
+        {
+            if (t.Id == token.Id || !maySee(t))
+                continue;
+            var sighting = MapVision.See(center, MapQueries.Footprint(t, mps), near, entry.Light!, senses, MapTargetTraits.Of(t), realNear);
+            if (sighting == MapSighting.Unseen)
+                continue;
+            sees.Add(t.Id);
+            if (sighting == MapSighting.Sensed)
+                sensed.Add(t.Id);
+        }
+        return new SceneEye(characterId, token.Id, center, polygon, visible, sees, onTheWay, seesLit, sensed, senses, piercingPolygon);
     }
 
     private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)
@@ -440,55 +512,52 @@ public sealed class SceneVisibility
         var doc = scene.Document;
         var mps = MapWallMapping.MetersPerSquare(doc);
         EnsureGeometry(entry, scene, tokens);
-        var walls = entry.Walls;
         var light = entry.Light!;
         var shape = entry.Shape!;
 
         var sight = new Dictionary<(Guid, double, double), IReadOnlyList<MapPoint>>();
+        var piercingSight = new Dictionary<(Guid, double, double), IReadOnlyList<MapPoint>>();
         var eyes = new Dictionary<int, SceneEye>();
         foreach (var token in tokens.Where(IsPartyToken))
         {
             var center = new MapPoint(token.X * mps, token.Y * mps);
             var sightKey = (token.Id, token.X, token.Y);
-            if (!entry.Sight.TryGetValue(sightKey, out var polygon))
-                polygon = MapVision.SightPolygon(center, walls);
-            sight[sightKey] = polygon;
-            // Walls out of sight range can't hide anything in it
-            var near = walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList();
-            var visible = shape.Empty();
-            MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
-            var sees = tokens
-                .Where(t => t.Id != token.Id && SceneView.PlayersSee(t, doc)
-                    && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, light))
-                .Select(t => t.Id)
-                .ToHashSet();
+            entry.Sight.TryGetValue(sightKey, out var polygon);
+            entry.PiercingSight.TryGetValue(sightKey, out var piercing);
             // Where it came from since the last state computed: what it saw on the way counts as explored
             FogMask? onTheWay = null;
             if (entry.Current?.Eyes.TryGetValue(token.CharacterId!.Value, out var before) == true
                 && before.TokenId == token.Id && before.Center.DistanceTo(center) > MapGeometry.Epsilon)
-                onTheWay = SeenOnTheWay(before.Center, center, walls, mps, shape, entry.LitCells);
-            eyes[token.CharacterId!.Value] = new SceneEye(token.CharacterId.Value, token.Id, center, polygon, visible, sees, onTheWay);
+                onTheWay = SeenOnTheWay(entry, before.Center, center, mps, MapSenses.Of(token));
+            var eye = Look(entry, doc, tokens, token, token.CharacterId!.Value, polygon, piercing, t => SceneView.PlayersSee(t, doc), onTheWay);
+            sight[sightKey] = eye.Sight;
+            if (eye.PiercingSight != null)
+                piercingSight[sightKey] = eye.PiercingSight;
+            eyes[token.CharacterId!.Value] = eye;
         }
         entry.Sight = sight;
+        entry.PiercingSight = piercingSight;
         return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []);
     }
 
     // The cells seen from points along the straight line from `from` to `to` (meters), up to the first
     // wall that stops movement (a player's move is checked that way; a GM's move through a wall
-    // explores only up to it), the ends left out (they are seen anyway)
-    private static FogMask? SeenOnTheWay(MapPoint from, MapPoint to, IReadOnlyList<MapWall> walls, double mps, FogMask shape, FogMask? lit)
+    // explores only up to it), the ends left out (they are seen anyway), with the mover's senses
+    private static FogMask? SeenOnTheWay(SceneVisionCache.Entry entry, MapPoint from, MapPoint to, double mps, MapSenses senses)
     {
-        var path = MapGeometry.PathBlocked([from, to], walls);
+        var path = MapGeometry.PathBlocked([from, to], entry.Walls);
         var length = path.ReachableMeters;
         var count = Math.Min(PathSamples, (int)Math.Ceiling(length / (PathSampleSquares * mps)) - 1);
         if (count <= 0)
             return null;
-        var mask = shape.Empty();
+        var mask = entry.Shape!.Empty();
         var direction = (to - from).Normalized();
+        var pierces = senses.PiercesDarkness && entry.Darkness.Count > 0;
         for (var i = 1; i <= count; i++)
         {
             var point = from + direction * (length * i / (count + 1));
-            MapVision.FillVisible(mask, point, MapVision.SightPolygon(point, walls), mps, lit);
+            MapVision.FillVisible(mask, null, point, MapVision.SightPolygon(point, entry.Walls), mps, entry.LitCells, senses, entry.DarkCells,
+                pierces ? MapVision.SightPolygon(point, entry.RealWalls) : null);
         }
         return mask;
     }
@@ -517,13 +586,28 @@ public sealed class SceneVisibility
         return key.ToString();
     }
 
-    // The geometry and every token that counts for sight
+    // The darkness characters give off (stage 15), where they stand: moving one, or a darkness effect
+    // starting or ending, changes the walls sight stops at
+    private static string DarkTokensKey(IReadOnlyList<SceneTokenDto> tokens)
+    {
+        var key = new StringBuilder();
+        foreach (var t in tokens.OrderBy(t => t.Id))
+        {
+            if (MapDarkness.TokenRadius(t) is { } meters)
+                key.Append(CultureInfo.InvariantCulture, $"|D{t.Id:N},{t.X:R},{t.Y:R},{meters:R}");
+        }
+        return key.ToString();
+    }
+
+    // The geometry and every token that counts for sight: where it is, whether players see it, whether
+    // it's a party member, and (stage 15) whether it is invisible or warm and its character's senses
     private static string StateKey(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
     {
         // The lights tokens carry too (stage 6): a torch's radius changed where it stands relights
-        var key = new StringBuilder(GeometryKey(scene)).Append(LitTokensKey(scene.Document, tokens));
+        var key = new StringBuilder(GeometryKey(scene)).Append(LitTokensKey(scene.Document, tokens)).Append(DarkTokensKey(tokens));
         foreach (var t in tokens.OrderBy(t => t.Id))
-            key.Append(CultureInfo.InvariantCulture, $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)}");
+            key.Append(CultureInfo.InvariantCulture,
+                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{MapSenses.Of(t).Key}");
         return key.ToString();
     }
 }

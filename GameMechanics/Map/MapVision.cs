@@ -52,34 +52,80 @@ public static class MapVision
     /// part of the footprint) under <see cref="DarknessRule.SeeOnlyNearby"/>.
     /// </summary>
     public static bool Sees(MapPoint eye, MapFootprint target, IReadOnlyList<MapWall> walls, MapLightField light,
-        DarknessRule darkness = Darkness)
+        DarknessRule darkness = Darkness) =>
+        See(eye, target, walls, light, MapSenses.None, MapTargetTraits.Plain, null, darkness) != MapSighting.Unseen;
+
+    /// <summary>
+    /// How a viewer whose token's middle is <paramref name="eye"/>, with <paramref name="senses"/>, takes in
+    /// <paramref name="target"/> (design/BATTLE_MAP.md "Darkness, invisibility and senses (stage 15)"):
+    /// <list type="bullet">
+    /// <item>an invisible target (<paramref name="traits"/>) is unseen unless the viewer sees invisible;</item>
+    /// <item>otherwise <see cref="MapSighting.Seen"/> when a point of its footprint (spread across it as
+    /// <see cref="MapGeometry.Exposure"/> samples it) is within <see cref="VisionRangeMeters"/>, not hidden
+    /// by a wall (<paramref name="walls"/> hold magical darkness's edges, <see cref="MapDarkness.EdgeWalls"/>),
+    /// and lit at least Dim (never in magical darkness), or within the viewer's darkvision, or warm to its
+    /// thermal sight; senses that pierce magical darkness see into and through it (by
+    /// <paramref name="realWalls"/>, the walls without the darkness's edges; left out, they are taken from
+    /// <paramref name="walls"/>);</item>
+    /// <item><see cref="MapSighting.Sensed"/> when it is only within <see cref="SeesWithoutLightMeters"/>
+    /// (any part of the footprint, not behind a wall or darkness's edge) under
+    /// <see cref="DarknessRule.SeeOnlyNearby"/>: shown, but unseen for the rules (stage 16).</item>
+    /// </list>
+    /// </summary>
+    public static MapSighting See(MapPoint eye, MapFootprint target, IReadOnlyList<MapWall> walls, MapLightField light,
+        MapSenses senses, MapTargetTraits traits, IReadOnlyList<MapWall>? realWalls = null, DarknessRule darkness = Darkness)
     {
+        if (traits.Invisible && !senses.SeeInvisible)
+            return MapSighting.Unseen;
         var toTarget = target.Center - eye;
         var distance = toTarget.Length;
         if (distance - target.Radius > VisionRangeMeters + MapGeometry.Epsilon)
-            return false;
+            return MapSighting.Unseen;
         var direction = distance < MapGeometry.Epsilon ? new MapPoint(1, 0) : toTarget * (1 / distance);
         var across = new MapPoint(-direction.Y, direction.X);
         var spread = target.Radius * 0.9;
         var samples = MapGeometry.DefaultExposureSamples;
+        var piercing = light.Darkness.Count > 0
+            && (senses.PiercingDarkvisionMeters > 0 || senses.ThermalPierces && traits.Warm);
+        if (piercing)
+            realWalls ??= walls.Where(w => !w.Id.StartsWith(MapDarkness.WallIdPrefix, StringComparison.Ordinal)).ToList();
+        var result = MapSighting.Unseen;
         for (var i = 0; i < samples; i++)
         {
             var offset = -1 + 2.0 * i / (samples - 1);
             var point = target.Center + across * (spread * offset);
             var reach = eye.DistanceTo(point);
-            if (reach > VisionRangeMeters + MapGeometry.Epsilon || !IsClear(eye, point, walls))
+            if (reach > VisionRangeMeters + MapGeometry.Epsilon)
                 continue;
-            if (darkness == DarknessRule.IgnoreLight || reach <= SeesWithoutLightMeters + MapGeometry.Epsilon || light.IsLit(point))
-                return true;
+            // Senses that see into magical darkness, through its edges (not through walls)
+            bool Pierces() => reach <= senses.PiercingDarkvisionMeters + MapGeometry.Epsilon || senses.ThermalPierces && traits.Warm;
+            if (IsClear(eye, point, walls))
+            {
+                if (darkness == DarknessRule.IgnoreLight)
+                    return MapSighting.Seen;
+                if (!light.InDarkness(point))
+                {
+                    if (light.IsLit(point) || reach <= senses.AnyDarkvisionMeters + MapGeometry.Epsilon || senses.Thermal && traits.Warm)
+                        return MapSighting.Seen;
+                }
+                else if (Pierces())
+                    return MapSighting.Seen;
+                if (reach <= SeesWithoutLightMeters + MapGeometry.Epsilon)
+                    result = MapSighting.Sensed;
+            }
+            else if (piercing && Pierces() && IsClear(eye, point, realWalls!))
+                return MapSighting.Seen;
         }
+        if (result != MapSighting.Unseen)
+            return result;
         // In the dark: the near edge of its footprint, within reach without light
         if (darkness == DarknessRule.SeeOnlyNearby && distance > target.Radius)
         {
             var nearEdge = target.Center - direction * target.Radius;
             if (eye.DistanceTo(nearEdge) <= SeesWithoutLightMeters + MapGeometry.Epsilon && IsClear(eye, nearEdge, walls))
-                return true;
+                return MapSighting.Sensed;
         }
-        return distance <= target.Radius; // standing inside it
+        return distance <= target.Radius ? MapSighting.Sensed : MapSighting.Unseen; // standing inside it
     }
 
     // IsClear against only the walls whose box overlaps the line's (a map can have thousands)
@@ -98,14 +144,50 @@ public static class MapVision
     /// whole scene is lit), or within <see cref="SeesWithoutLightMeters"/> of <paramref name="eye"/>.
     /// </summary>
     public static void FillVisible(FogMask mask, MapPoint eye, IReadOnlyList<MapPoint> sight, double metersPerSquare,
-        FogMask? lit, DarknessRule darkness = Darkness)
+        FogMask? lit, DarknessRule darkness = Darkness) =>
+        FillVisible(mask, null, eye, sight, metersPerSquare, lit, MapSenses.None, null, null, darkness);
+
+    /// <summary>
+    /// The cells a viewer with <paramref name="senses"/> sees now (stage 15): cells whose middle is in
+    /// <paramref name="sight"/> (meters; magical darkness's edges stop it) and lit (<paramref name="lit"/>:
+    /// null when everything is; never a cell of magical darkness, <paramref name="darkCells"/>) or within
+    /// its darkvision (not in magical darkness), or within <see cref="SeesWithoutLightMeters"/> of
+    /// <paramref name="eye"/>; and with darkvision that pierces magical darkness, the cells within it in
+    /// <paramref name="piercingSight"/> (the sight polygon without the darkness's edges). Thermal sight
+    /// sees creatures, not cells. <paramref name="seesLit"/> (null: not wanted) gets the cells it sees by
+    /// light or a sense, not those it only senses near it.
+    /// </summary>
+    public static void FillVisible(FogMask mask, FogMask? seesLit, MapPoint eye, IReadOnlyList<MapPoint> sight, double metersPerSquare,
+        FogMask? lit, MapSenses senses, FogMask? darkCells, IReadOnlyList<MapPoint>? piercingSight, DarknessRule darkness = Darkness)
     {
         var squares = sight.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
-        var near = SeesWithoutLightMeters / metersPerSquare;
+        var near = SeesWithoutLightMeters / metersPerSquare + MapGeometry.Epsilon;
+        var darkvision = senses.AnyDarkvisionMeters / metersPerSquare + MapGeometry.Epsilon;
         var eyeSquares = new MapPoint(eye.X / metersPerSquare, eye.Y / metersPerSquare);
         mask.FillPolygon(squares, (c, r, x, y) =>
-            darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r]
-            || new MapPoint(x, y).DistanceTo(eyeSquares) <= near + MapGeometry.Epsilon);
+        {
+            var from = new MapPoint(x, y).DistanceTo(eyeSquares);
+            if (darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r]
+                || senses.AnyDarkvisionMeters > 0 && from <= darkvision && darkCells?[c, r] != true)
+            {
+                if (seesLit != null)
+                    seesLit[c, r] = true;
+                return true;
+            }
+            return from <= near;
+        });
+        if (piercingSight != null && senses.PiercingDarkvisionMeters > 0)
+        {
+            var piercing = senses.PiercingDarkvisionMeters / metersPerSquare + MapGeometry.Epsilon;
+            mask.FillPolygon(piercingSight.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList(), (c, r, x, y) =>
+            {
+                if (new MapPoint(x, y).DistanceTo(eyeSquares) > piercing)
+                    return false;
+                if (seesLit != null)
+                    seesLit[c, r] = true;
+                return true;
+            });
+        }
     }
 
     /// <summary>
@@ -188,27 +270,48 @@ public static class MapVision
 public sealed class MapLightField
 {
     private readonly List<(MapLight Light, MapPolygon Area)> _lights = [];
+    private readonly IReadOnlyList<MapPolygon> _darkness;
 
     public MapLightField(double ambientLight, IEnumerable<MapLight> lights, IEnumerable<MapWall> walls)
+        : this(ambientLight, lights, walls, [])
+    {
+    }
+
+    /// <summary>
+    /// A light field with magical darkness (stage 15, <see cref="MapDarkness"/>): inside
+    /// <paramref name="darkness"/> it is Dark whatever reaches it, and a light whose source is inside is
+    /// swallowed (it lights nothing and isn't drawn). <paramref name="walls"/> should hold the zones' edges
+    /// (<see cref="MapDarkness.EdgeWalls"/>) so lights outside stop at them.
+    /// </summary>
+    public MapLightField(double ambientLight, IEnumerable<MapLight> lights, IEnumerable<MapWall> walls, IReadOnlyList<MapPolygon> darkness)
     {
         Ambient = MapLighting.Ambient(ambientLight);
+        _darkness = darkness;
         var wallList = walls as IReadOnlyList<MapWall> ?? walls.ToList();
-        foreach (var light in lights.Where(l => l.On && l.Reach > MapGeometry.Epsilon))
+        foreach (var light in lights.Where(l => l.On && l.Reach > MapGeometry.Epsilon && !MapDarkness.Contains(darkness, l.Position)))
             _lights.Add((light, new MapPolygon(Area(light, wallList))));
     }
 
     /// <summary>The light everywhere from the ambient light.</summary>
     public LightLevel Ambient { get; }
 
-    /// <summary>The whole scene is lit at least Dim by its ambient light.</summary>
-    public bool AllLit => Ambient >= LightLevel.Dim;
+    /// <summary>The whole scene is lit at least Dim by its ambient light (and no magical darkness is on it).</summary>
+    public bool AllLit => Ambient >= LightLevel.Dim && _darkness.Count == 0;
 
-    /// <summary>The lights that are on, with the area each lights (meters).</summary>
+    /// <summary>The magical darkness on the scene (stage 15), meters.</summary>
+    public IReadOnlyList<MapPolygon> Darkness => _darkness;
+
+    /// <summary>Whether <paramref name="point"/> is in magical darkness.</summary>
+    public bool InDarkness(MapPoint point) => _darkness.Count > 0 && MapDarkness.Contains(_darkness, point);
+
+    /// <summary>The lights that are on (and not swallowed by magical darkness), with the area each lights (meters).</summary>
     public IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> Lights => _lights.Select(l => (l.Light, l.Area.Points));
 
-    /// <summary>The light at <paramref name="point"/>.</summary>
+    /// <summary>The light at <paramref name="point"/> (Dark in magical darkness).</summary>
     public LightLevel LevelAt(MapPoint point)
     {
+        if (InDarkness(point))
+            return LightLevel.Dark;
         var level = Ambient;
         foreach (var (light, area) in _lights)
         {
@@ -227,17 +330,27 @@ public sealed class MapLightField
     /// <summary>Whether <paramref name="point"/> is lit at least Dim.</summary>
     public bool IsLit(MapPoint point) => LevelAt(point) >= LightLevel.Dim;
 
-    /// <summary>The cells (of <paramref name="shape"/>'s grid) whose middle is lit; null when everything is.</summary>
-    public FogMask? LitCells(FogMask shape, double metersPerSquare)
+    /// <summary>
+    /// The cells (of <paramref name="shape"/>'s grid) whose middle is lit; null when everything is. Cells in
+    /// magical darkness (<paramref name="darkCells"/>, <see cref="MapDarkness.Cells"/>) never are.
+    /// </summary>
+    public FogMask? LitCells(FogMask shape, double metersPerSquare, FogMask? darkCells = null)
     {
         if (AllLit)
             return null;
         var lit = shape.Empty();
-        foreach (var (light, area) in _lights)
+        if (Ambient >= LightLevel.Dim)
+            lit.Fill();
+        else
         {
-            var squares = area.Points.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
-            lit.FillPolygon(squares, (c, r, x, y) => MapLighting.InCone(light, new MapPoint(x * metersPerSquare, y * metersPerSquare)));
+            foreach (var (light, area) in _lights)
+            {
+                var squares = area.Points.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
+                lit.FillPolygon(squares, (c, r, x, y) => MapLighting.InCone(light, new MapPoint(x * metersPerSquare, y * metersPerSquare)));
+            }
         }
+        if (darkCells != null)
+            lit.ExceptWith(darkCells);
         return lit;
     }
 
@@ -291,12 +404,20 @@ public sealed class MapLightField
     /// and the lights its tokens give (<paramref name="tokens"/>, <see cref="TokenLights"/>: an object
     /// token's own light, a character token's carried lights).
     /// </summary>
-    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls, IEnumerable<SceneTokenDto> tokens)
+    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls, IEnumerable<SceneTokenDto> tokens) =>
+        For(doc, walls, tokens, []);
+
+    /// <summary>
+    /// A scene's light field with its magical darkness (stage 15, <see cref="MapDarkness.Zones"/>;
+    /// <paramref name="walls"/> with the zones' edges, <see cref="MapDarkness.EdgeWalls"/>).
+    /// </summary>
+    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls, IEnumerable<SceneTokenDto> tokens,
+        IReadOnlyList<MapPolygon> darkness)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var lights = MapLayers.LightsInPlay(doc).Select(l => ToGeometry(l, mps))
             .Concat(tokens.SelectMany(t => TokenLights(doc, t)));
-        return new MapLightField(doc.AmbientLight, lights, walls);
+        return new MapLightField(doc.AmbientLight, lights, walls, darkness);
     }
 
     /// <summary>
@@ -447,6 +568,26 @@ public sealed class FogMask
             throw new ArgumentException("The masks have different shapes.", nameof(other));
         for (var i = 0; i < _bits.Length; i++)
             _bits[i] &= other._bits[i];
+    }
+
+    /// <summary>Sets every cell.</summary>
+    public void Fill()
+    {
+        for (var i = 0; i < _bits.Length; i++)
+            _bits[i] = 0xFF;
+        // Bits past the last cell stay clear (Count and Any read every byte)
+        var extra = _bits.Length * 8 - Columns * Rows;
+        if (extra > 0)
+            _bits[^1] = (byte)(0xFF >> extra);
+    }
+
+    /// <summary>Clears every cell set in <paramref name="other"/> (same shape).</summary>
+    public void ExceptWith(FogMask other)
+    {
+        if (other.Columns != Columns || other.Rows != Rows)
+            throw new ArgumentException("The masks have different shapes.", nameof(other));
+        for (var i = 0; i < _bits.Length; i++)
+            _bits[i] &= (byte)~other._bits[i];
     }
 
     /// <summary>Sets every cell set in <paramref name="other"/> (same shape); whether anything changed.</summary>

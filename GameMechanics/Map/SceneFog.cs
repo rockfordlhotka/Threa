@@ -92,17 +92,14 @@ public static class SceneFogs
             explored.UnionWith(vision.ExploredBy(id));
         var eyes = Eyes(vision, characterIds).ToList();
         var allLit = vision.Light.AllLit || MapVision.Darkness == DarknessRule.IgnoreLight;
-        // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight)
+        // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight);
+        // stage 15: and what each eye's darkvision sees, never magical darkness (unless a sense pierces it)
         string? litNow = null;
         if (!allLit)
         {
             var cells = vision.Shape.Empty();
             foreach (var eye in eyes)
-            {
-                var inSight = eye.VisibleNow.Clone();
-                inSight.IntersectWith(vision.LitCells ?? vision.Shape.Empty());
-                cells.UnionWith(inSight);
-            }
+                cells.UnionWith(eye.SeesLit);
             litNow = cells.ToBase64();
         }
 
@@ -122,7 +119,7 @@ public static class SceneFogs
             }
         }
         return new SceneFog(tint, explored.CellSize, explored.Columns, explored.Rows, explored.ToBase64(),
-            eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.Sight, mps),
+            eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.DrawnSight, mps),
                 MapVision.SeesWithoutLightMeters / mps)).ToList(),
             allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList());
     }

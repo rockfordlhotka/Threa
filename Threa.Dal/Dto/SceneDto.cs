@@ -187,6 +187,15 @@ public class SceneTokenCharacterDto
     /// meters; read with the token so vision doesn't load characters. Empty: none.
     /// </summary>
     public System.Collections.Generic.List<EffectLightDto> Lights { get; set; } = [];
+
+    /// <summary>
+    /// What its active effects do to sight (stage 15: magical darkness round it, invisibility, senses),
+    /// as stored now, in meters; read with the token as <see cref="Lights"/> are. Empty: nothing.
+    /// </summary>
+    public System.Collections.Generic.List<EffectVisionDto> Vision { get; set; } = [];
+
+    /// <summary>The creature gives off no heat (undead, a robot): thermal sight doesn't see it (stage 15).</summary>
+    public bool IsCold { get; set; }
 }
 
 /// <summary>

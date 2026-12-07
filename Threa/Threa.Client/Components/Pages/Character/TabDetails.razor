@@ -70,6 +70,16 @@
         <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Weight)" />
         <TextInputRow Property="vm.GetPropertyInfo<long?>(() => vm.Model.Birthdate)" />
         <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.DamageClass)" />
+        @* Stage 15 (battle map): thermal sight sees every character in the dark unless it's cold *@
+        <tr>
+            <td>Cold</td>
+            <td>
+                <div class="form-check">
+                    <input id="character-is-cold" type="checkbox" class="form-check-input" @bind="vm.Model.IsCold" data-testid="character-is-cold" />
+                    <label class="form-check-label" for="character-is-cold">Gives off no heat (undead, a robot): thermal sight doesn't see it</label>
+                </div>
+            </td>
+        </tr>
         <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.ImageUrl)" />
         <LabelRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPTotal)" />
         <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPBanked)" />

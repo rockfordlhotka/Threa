@@ -160,6 +160,7 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 TrueName = template.TrueName,
                 Aliases = template.Aliases,
                 Species = template.Species,
+                IsCold = template.IsCold,
                 Description = template.Description,
                 ImageUrl = template.ImageUrl,
 

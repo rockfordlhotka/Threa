@@ -58,6 +58,9 @@ public sealed class EffectForm
     /// <summary>The light the effect gives its character (stage 14: a glowing spell; meters), or null.</summary>
     public EffectLightDto? Light { get; set; }
 
+    /// <summary>What the effect does to sight (stage 15: darkness, invisibility, senses; meters), or null.</summary>
+    public EffectVisionDto? Vision { get; set; }
+
     /// <summary>What starts when the effect runs its course (null: nothing; a permanent effect never does).</summary>
     public NextEffect? NextEffect { get; set; }
 
@@ -105,7 +108,8 @@ public sealed class EffectForm
         VitDamagePerTick = VitDamagePerTick > 0 ? VitDamagePerTick : null,
         FatHealingPerTick = FatHealingPerTick > 0 ? FatHealingPerTick : null,
         VitHealingPerTick = VitHealingPerTick > 0 ? VitHealingPerTick : null,
-        Light = Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null
+        Light = Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null,
+        Vision = Vision != null && EffectVision.Normalize(Vision) is { Any: true } vision ? vision : null
     };
 
     /// <summary>The behavior state to store: <see cref="BaseState"/> with the form's settings in it.</summary>
@@ -216,6 +220,7 @@ public sealed class EffectForm
         FatHealingPerTick = state.FatHealingPerTick ?? 0;
         VitHealingPerTick = state.VitHealingPerTick ?? 0;
         Light = state.Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null;
+        Vision = state.Vision != null && EffectVision.Normalize(state.Vision) is { Any: true } vision ? vision : null;
     }
 
     private void SetDurationSeconds(long seconds)

@@ -695,6 +695,9 @@
                 rotation = t.Rotation,
                 isNpc = t.IsNpc,
                 hiddenFromPlayers = t.HiddenFromPlayers,
+                // Stage 15: invisible (the GM's view), only sensed in the dark (a player's)
+                invisible = t.IsInvisible,
+                onlySensed = t.OnlySensed,
                 isMine = t.IsMine,
                 canMove = t.CanMove && AllowDrag
             }).ToArray());

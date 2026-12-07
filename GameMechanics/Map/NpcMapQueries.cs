@@ -67,7 +67,8 @@ public sealed record NpcSurroundings
 /// (up), with <c>Compass</c>; <c>Cover</c>: the cover it has against the NPC's ranged attack (None,
 /// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
 /// moved this round; <c>Down</c>: dead or passed out; <c>Facing</c>: the way a character faces, degrees
-/// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object).
+/// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object); <c>OnlySensed</c>: it
+/// isn't seen, only sensed within 1.5 m in the dark (stage 15: unseen for the rules).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -85,7 +86,8 @@ public sealed record NpcSeenToken(
     bool Down,
     bool HiddenFromPlayers,
     int? Facing = null,
-    string? FacingCompass = null);
+    string? FacingCompass = null,
+    bool OnlySensed = false);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -303,7 +305,8 @@ public sealed class NpcMapQueries
                 t.Character is { } c && (c.IsDead || c.IsPassedOut),
                 t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t),
                 t.Kind == SceneTokenKind.Character ? MapFacing.Whole(t.Rotation) : null,
-                t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null));
+                t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null,
+                sight.Eye.Sensed.Contains(id)));
         }
 
         var markers = new List<NpcLastSeenMarker>();

@@ -606,6 +606,18 @@ namespace GameMechanics
       set => SetProperty(VisibleToPlayersProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsColdProperty = RegisterProperty<bool>(nameof(IsCold));
+    /// <summary>
+    /// The creature gives off no heat (undead, a robot): thermal sight doesn't see it in the dark
+    /// (design/BATTLE_MAP.md "Built (stage 15)"; every character is warm unless this is set).
+    /// </summary>
+    [Display(Name = "Cold (thermal sight doesn't see it)")]
+    public bool IsCold
+    {
+      get => GetProperty(IsColdProperty);
+      set => SetProperty(IsColdProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> IsArchivedProperty = RegisterProperty<bool>(nameof(IsArchived));
     [Display(Name = "Is Archived")]
     public bool IsArchived
@@ -1589,6 +1601,9 @@ namespace GameMechanics
         // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
         // stored, before this save changes them (copies: the effects' update reuses the stored objects)
         var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        // Stage 15: and what its effects do to sight (darkness, invisibility, senses) and whether it's cold
+        var visionBefore = GameMechanics.Effects.EffectVision.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        var coldBefore = existing.IsCold;
         // The fuel lights removed since the load (gone from the list once the effects are saved): their
         // items' fuel is written back first, so a burnt-out torch's other effects leave with it
         var ended = ItemFuel.Ended(Effects.Removed);
@@ -1627,9 +1642,11 @@ namespace GameMechanics
         await dal.SaveCharacterAsync(existing);
         Version = existing.Version;
 
-        // The character's lights changed (a torch lit or put out, a glow ended): its tables' maps
-        // relight, once the save is in
-        if (mapUpdates != null && !SameLights(lightsBefore, GameMechanics.Effects.EffectLights.On(this)))
+        // The character's lights changed (a torch lit or put out, a glow ended), or what its effects do
+        // to sight (stage 15: darkness, invisibility, senses; its cold flag): its tables' maps relight,
+        // once the save is in
+        if (mapUpdates != null && (!SameLights(lightsBefore, GameMechanics.Effects.EffectLights.On(this))
+            || !SameJson(visionBefore, GameMechanics.Effects.EffectVision.On(this)) || coldBefore != IsCold))
         {
           foreach (var tableId in TableIds)
             unitOfWork.AfterCommit(() => mapUpdates.Publish(new GameMechanics.Messaging.MapUpdateMessage
@@ -1641,8 +1658,9 @@ namespace GameMechanics
       }
     }
 
-    private static bool SameLights(IReadOnlyList<EffectLightDto> a, IReadOnlyList<EffectLightDto> b) =>
-      JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
+    private static bool SameLights(IReadOnlyList<EffectLightDto> a, IReadOnlyList<EffectLightDto> b) => SameJson(a, b);
+
+    private static bool SameJson<T>(T a, T b) => JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
 
     [Delete]
     private async Task DeleteAsync(int id, [Inject] ICharacterDal dal, [Inject] ITableDal tableDal,

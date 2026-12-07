@@ -741,6 +741,7 @@ class ThreaMap {
         const r = this.radiusOf(data);
         const shape = !old || old.name !== data.name || old.sizeMeters !== data.sizeMeters || old.isMine !== data.isMine
             || old.isNpc !== data.isNpc || old.kind !== data.kind || old.hiddenFromPlayers !== data.hiddenFromPlayers
+            || old.invisible !== data.invisible || old.onlySensed !== data.onlySensed
             || old.canMove !== data.canMove || token.radius !== r;
         if (shape) {
             token.radius = r;
@@ -751,8 +752,9 @@ class ThreaMap {
             token.text.style.fontSize = Math.max(8, r * 0.8);
             token.label.text = shortName(data.name);
             token.label.position.set(0, r + 2);
-            // Hidden from the players: the GM sees it faded
-            token.view.alpha = data.hiddenFromPlayers ? 0.5 : 1;
+            // Hidden from the players or invisible (stage 15): the GM sees it faded; a token a player only
+            // senses near them in the dark (stage 15) is faded too
+            token.view.alpha = data.hiddenFromPlayers || data.invisible ? 0.5 : data.onlySensed ? 0.6 : 1;
             token.view.cursor = data.canMove && this.allowDrag ? 'grab' : 'default';
             token.view.hitArea = { contains: (x, y) => x * x + y * y <= r * r };
         }
@@ -1662,8 +1664,8 @@ class ThreaMap {
 
     // ----- Regions (stage 9) -----
     // The GM's regions (players are never sent any): drawn under the tokens, filled faintly, red when
-    // a trigger is armed, brown for difficult terrain. With editRegions on, the 'region-draw' tool
-    // draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
+    // a trigger is armed, deep violet for magical darkness (stage 15), brown for difficult terrain. With
+    // editRegions on, the 'region-draw' tool draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
     // out the radius) or a polygon (click its corners: a click on the first or last point, Enter or
     // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
     // radius) in squares; 'region-select' picks the smallest region under a click (RegionClicked).
@@ -1799,11 +1801,11 @@ class ThreaMap {
         this.regionShapes.removeChildren().forEach(c => c.destroy());
         if (!this.scene) return;
         for (const r of this.regions || []) {
-            const color = r.armed > 0 ? 0xe53935 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            const color = r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
             const selected = r.id === this.selectedRegionId;
             const g = new Graphics();
             this.tracePath(g, r);
-            g.fill({ color, alpha: selected ? 0.28 : 0.14 });
+            g.fill({ color, alpha: r.darkness ? (selected ? 0.5 : 0.38) : selected ? 0.28 : 0.14 });
             this.tracePath(g, r);
             g.stroke({ width: (selected ? 0.08 : 0.04) * BASE, color: selected ? WALL_COLORS.selected : color, alpha: 0.9 });
             const label = new Text({

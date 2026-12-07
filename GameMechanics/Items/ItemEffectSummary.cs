@@ -105,6 +105,9 @@ public static class ItemEffectSummary
         // Stage 14: the light it gives (any kind of effect)
         if (!IsAttack(trigger) && Effects.EffectLights.Of(behaviorState) is { } light)
             parts.Add(Effects.EffectLights.Describe(light));
+        // Stage 15: what it does to sight
+        if (!IsAttack(trigger) && Effects.EffectVision.Of(behaviorState) is { } vision)
+            parts.Add(Effects.EffectVision.Describe(vision));
 
         var text = parts.Count == 0 ? "Does nothing yet" : string.Join("; ", parts);
         if (isCursed)

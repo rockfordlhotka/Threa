@@ -188,6 +188,16 @@ else
                                 </tr>
 
                                 <tr>
+                                    <td>Cold</td>
+                                    <td>
+                                        <div class="form-check">
+                                            <input id="template-is-cold" type="checkbox" class="form-check-input" @bind="vm.Model.IsCold" />
+                                            <label class="form-check-label" for="template-is-cold">Gives off no heat (undead, a robot): thermal sight doesn't see it on the battle map</label>
+                                        </div>
+                                    </td>
+                                </tr>
+
+                                <tr>
                                     <td>Template Notes</td>
                                     <td>
                                         <RadzenTextArea @bind-Value="vm.Model.TemplateNotes"

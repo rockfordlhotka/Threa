@@ -1,0 +1,128 @@
+@* What an effect does to sight on the battle map (design/BATTLE_MAP.md "Darkness, invisibility and senses
+   (stage 15)"), in the GM's effect form (EffectFormFields) and the item effect dialog: magical darkness round
+   the character, invisibility, and senses (low-light vision, darkvision, thermal sight, seeing invisible),
+   distances in meters. Null: nothing. Number inputs take any value (step "any"), as the light's do. *@
+
+@using GameMechanics.Effects
+@using Threa.Dal.Dto
+
+<div data-testid="@Id">
+    <div class="form-check mb-2">
+        <input id="@($"{Id}-on")" type="checkbox" class="form-check-input" checked="@(Value != null)" @onchange="ToggleAsync"
+               disabled="@Disabled" data-testid="@($"{Id}-on")" />
+        <label class="form-check-label" for="@($"{Id}-on")">Changes sight (darkness, invisibility, darkvision and other senses)</label>
+    </div>
+    @if (Value is { } vision)
+    {
+        <div class="d-flex flex-wrap align-items-end gap-2 small">
+            <label class="mb-0">
+                <span class="d-block text-muted">Like</span>
+                <select class="form-select form-select-sm w-auto" value="@preset" @onchange="PresetAsync" disabled="@Disabled" data-testid="@($"{Id}-preset")">
+                    @foreach (var p in EffectVision.Presets)
+                    {
+                        <option value="@p.Name">@p.Name</option>
+                    }
+                    <option value="Custom">Custom</option>
+                </select>
+            </label>
+            <label class="mb-0" title="Magical darkness this far round the character's token (0: none): no light gets in, and nobody sees into or through it">
+                <span class="d-block text-muted">Darkness (m)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0" max="@EffectVision.MaxMeters" step="any"
+                       @bind="vision.DarknessMeters" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-darkness")" />
+            </label>
+            <div class="form-check mb-1" title="Nobody sees the character unless they see invisible; it blocks nothing">
+                <input id="@($"{Id}-invisible")" type="checkbox" class="form-check-input" @bind="vision.Invisible" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-invisible")" />
+                <label class="form-check-label" for="@($"{Id}-invisible")">Invisible</label>
+            </div>
+            <div class="form-check mb-1" title="Dim light counts as bright">
+                <input id="@($"{Id}-lowlight")" type="checkbox" class="form-check-input" @bind="vision.LowLight" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-lowlight")" />
+                <label class="form-check-label" for="@($"{Id}-lowlight")">Low-light vision</label>
+            </div>
+            <label class="mb-0" title="Dark counts as dim this far from the character (0: none)">
+                <span class="d-block text-muted">Darkvision (m)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0" max="@EffectVision.MaxMeters" step="any"
+                       @bind="vision.DarkvisionMeters" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-darkvision")" />
+            </label>
+            <div class="form-check mb-1" title="Sees warm creatures in the dark (as dim), not the detail of things">
+                <input id="@($"{Id}-thermal")" type="checkbox" class="form-check-input" @bind="vision.Thermal" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-thermal")" />
+                <label class="form-check-label" for="@($"{Id}-thermal")">Thermal sight</label>
+            </div>
+            <div class="form-check mb-1">
+                <input id="@($"{Id}-seeinvisible")" type="checkbox" class="form-check-input" @bind="vision.SeeInvisible" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-seeinvisible")" />
+                <label class="form-check-label" for="@($"{Id}-seeinvisible")">Sees invisible</label>
+            </div>
+            @if (vision.DarkvisionMeters > 0 || vision.Thermal)
+            {
+                <div class="form-check mb-1" title="Senses don't see into magical darkness unless the effect says so">
+                    <input id="@($"{Id}-pierces")" type="checkbox" class="form-check-input" @bind="vision.PiercesDarkness" @bind:after="CustomAsync"
+                           disabled="@Disabled" data-testid="@($"{Id}-pierces")" />
+                    <label class="form-check-label" for="@($"{Id}-pierces")">Its senses see into magical darkness</label>
+                </div>
+            }
+        </div>
+        <small class="text-muted d-block mt-1">
+            In meters, from the character's token. Every character is warm to thermal sight unless marked cold (undead, robots).
+        </small>
+    }
+</div>
+
+@code {
+    /// <summary>The setting (null: none); changed in place, then <see cref="ValueChanged"/>.</summary>
+    [Parameter] public EffectVisionDto? Value { get; set; }
+
+    [Parameter] public EventCallback<EffectVisionDto?> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The fields' ids and test ids start with this.</summary>
+    [Parameter] public string Id { get; set; } = "effect-vision";
+
+    private string preset = "Custom";
+
+    protected override void OnParametersSet()
+    {
+        if (Value is { } vision)
+            preset = EffectVision.Presets.FirstOrDefault(p => Same(p.Vision, vision))?.Name ?? "Custom";
+    }
+
+    private static bool Same(EffectVisionDto a, EffectVisionDto b) =>
+        a.DarknessMeters == b.DarknessMeters && a.Invisible == b.Invisible && a.LowLight == b.LowLight
+        && a.DarkvisionMeters == b.DarkvisionMeters && a.Thermal == b.Thermal && a.SeeInvisible == b.SeeInvisible
+        && a.PiercesDarkness == b.PiercesDarkness;
+
+    private async Task ToggleAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (on)
+        {
+            preset = EffectVision.Presets[0].Name;
+            Value = EffectVision.Presets[0].Vision.Copy();
+        }
+        else
+        {
+            Value = null;
+        }
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task PresetAsync(ChangeEventArgs e)
+    {
+        preset = e.Value?.ToString() ?? "Custom";
+        if (EffectVision.Presets.FirstOrDefault(p => p.Name == preset) is { } p)
+        {
+            Value = p.Vision.Copy();
+            await ValueChanged.InvokeAsync(Value);
+        }
+    }
+
+    private async Task CustomAsync()
+    {
+        if (Value is { } vision && !EffectVision.Presets.Any(p => Same(p.Vision, vision)))
+            preset = "Custom";
+        await ValueChanged.InvokeAsync(Value);
+    }
+}

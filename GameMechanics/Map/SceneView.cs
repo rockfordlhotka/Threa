@@ -410,7 +410,13 @@ public class SceneView : ReadOnlyBase<SceneView>
         foreach (var t in tokens.Where(t => t.CharacterId is { } id && own.Contains(id) && SceneVisibility.IsPartyToken(t)))
             visible.Add(t.Id);
         var shown = tokens.Where(t => SceneView.PlayersSee(t, scene.Document) && visible.Contains(t.Id)).ToList();
-        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document);
+        // Stage 15: shown only because an eye senses it near in the dark (no eye sees it)
+        var eyes = through.Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]).ToList();
+        var onlySensed = shown.Where(t => eyes.Any(e => e.Sensed.Contains(t.Id))
+                && !eyes.Any(e => e.TokenId == t.Id || e.Sees.Contains(t.Id) && !e.Sensed.Contains(t.Id))
+                && !(t.CharacterId is { } cid && own.Contains(cid)))
+            .Select(t => t.Id).ToHashSet();
+        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document, onlySensed);
         Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
         Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
         // Doors where they have looked
@@ -491,6 +497,12 @@ public class SceneTokenList : ReadOnlyListBase<SceneTokenList, SceneTokenInfo>
 {
     [FetchChild]
     private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked, MapDocumentDto doc,
+        [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext) =>
+        Fetch(tokens, seesAll, isGameMaster, locked, doc, new HashSet<Guid>(), portal, applicationContext);
+
+    /// <summary>The tokens, <paramref name="onlySensed"/> marked as shown only because the viewer senses them (stage 15).</summary>
+    [FetchChild]
+    private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked, MapDocumentDto doc, HashSet<Guid> onlySensed,
         [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext)
     {
         var user = applicationContext.User;
@@ -501,7 +513,7 @@ public class SceneTokenList : ReadOnlyListBase<SceneTokenList, SceneTokenInfo>
                 if (!seesAll && !SceneView.PlayersSee(token, doc))
                     continue;
                 var mine = AccessChecks.IsOwnToken(user, token);
-                Add(portal.FetchChild(token, mine, isGameMaster || mine && !locked, doc, seesAll));
+                Add(portal.FetchChild(token, mine, isGameMaster || mine && !locked, doc, seesAll, onlySensed.Contains(token.Id)));
             }
         }
     }
@@ -676,11 +688,35 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(LightProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsInvisibleProperty = RegisterProperty<bool>(nameof(IsInvisible));
+    /// <summary>Its character is invisible (stage 15; the GM's view only: players aren't sent an invisible token they don't see).</summary>
+    public bool IsInvisible
+    {
+        get => GetProperty(IsInvisibleProperty);
+        private set => LoadProperty(IsInvisibleProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> OnlySensedProperty = RegisterProperty<bool>(nameof(OnlySensed));
+    /// <summary>
+    /// A player is shown it only because their character (or, shared, the party) senses it near in the dark
+    /// (stage 15, <see cref="MapSighting.Sensed"/>): no eye sees it. Unseen for the rules (stage 16).
+    /// </summary>
+    public bool OnlySensed
+    {
+        get => GetProperty(OnlySensedProperty);
+        private set => LoadProperty(OnlySensedProperty, value);
+    }
+
     [FetchChild]
-    private void Fetch(SceneTokenDto token, bool isMine, bool canMove, MapDocumentDto doc, bool seesAll)
+    private void Fetch(SceneTokenDto token, bool isMine, bool canMove, MapDocumentDto doc, bool seesAll) =>
+        Fetch(token, isMine, canMove, doc, seesAll, false);
+
+    [FetchChild]
+    private void Fetch(SceneTokenDto token, bool isMine, bool canMove, MapDocumentDto doc, bool seesAll, bool onlySensed)
     {
         Fetch(token, isMine, canMove);
         HiddenFromPlayers = !SceneView.PlayersSee(token, doc);
+        OnlySensed = onlySensed;
         if (seesAll)
         {
             LayerId = token.LayerId;
@@ -688,6 +724,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
             ImageId = token.ImageId;
             Hidden = token.Hidden;
             Light = token.Light?.Copy();
+            IsInvisible = MapTargetTraits.Of(token).Invisible;
         }
     }
 
