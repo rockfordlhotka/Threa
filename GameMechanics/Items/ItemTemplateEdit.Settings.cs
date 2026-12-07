@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using GameMechanics.Combat;
+using Threa.Dal.Dto;
 
 namespace GameMechanics.Items;
 
@@ -78,6 +79,36 @@ public partial class ItemTemplateEdit
     {
         props.IsRangedWeapon = true;
         CustomProperties = props.ToJson();
+    }
+
+    /// <summary>
+    /// Whether a weapon of this type is a ranged one (bows, crossbows, firearms, thrown weapons, wands): a
+    /// weapon or weapon implant of a ranged type has ranged settings, any other has none.
+    /// </summary>
+    public static bool IsRangedWeaponType(WeaponType type) =>
+        type is WeaponType.Bow or WeaponType.Crossbow
+            or WeaponType.Pistol or WeaponType.Rifle
+            or WeaponType.Shotgun or WeaponType.SMG
+            or WeaponType.Thrown or WeaponType.Wand;
+
+    /// <summary>
+    /// After the weapon type changed (a weapon's, or a weapon implant's, including to none): a ranged type
+    /// keeps its ranged settings, or gets <paramref name="settings"/> when it has none (the editor's, kept
+    /// from before the weapon was briefly given a melee type; the defaults when null); any other type has
+    /// no ranged settings, so <see cref="CustomProperties"/> is cleared of them (combat would still treat
+    /// the weapon as ranged).
+    /// </summary>
+    public void MatchRangedSettingsToWeaponType(RangedWeaponProperties? settings = null)
+    {
+        if (IsRangedWeaponType(WeaponType))
+        {
+            if (RangedWeaponProperties.FromJson(CustomProperties) == null)
+                SetRangedSettings(settings ?? new RangedWeaponProperties());
+        }
+        else if (RangedWeaponProperties.FromJson(CustomProperties) != null)
+        {
+            CustomProperties = null;
+        }
     }
 
     /// <summary>The ammunition settings, or null when <see cref="CustomProperties"/> holds none.</summary>
