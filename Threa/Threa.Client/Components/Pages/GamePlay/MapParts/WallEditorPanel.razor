@@ -1,0 +1,158 @@
+@* The GM's wall and door editor controls (design/BATTLE_MAP.md "Built (stage 4b)"), under a map
+   canvas in its 'wall-draw' or 'wall-select' tool: what a drawn line becomes and whether points
+   snap to grid corners; the selected wall's kind and settings, applied or deleted through the
+   page's command (MapWallEditor for a library map, SceneWallEditor for a scene). *@
+
+@using GameMechanics.Map
+@using Threa.Dal.Dto
+
+<div class="border rounded p-2 mb-2 small" data-testid="wall-editor">
+    @if (Tool == "wall-draw")
+    {
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label class="mb-0" for="wall-draw-kind">Draw</label>
+            <select id="wall-draw-kind" class="form-select form-select-sm w-auto" value="@DrawKind"
+                    @onchange="e => DrawKindChanged.InvokeAsync(Enum.Parse<WallKind>((string)e.Value!))" data-testid="wall-draw-kind">
+                @foreach (var kind in Enum.GetValues<WallKind>())
+                {
+                    <option value="@kind">@KindName(kind)</option>
+                }
+            </select>
+            <div class="form-check mb-0">
+                <input id="wall-snap" type="checkbox" class="form-check-input" checked="@Snap"
+                       @onchange="e => SnapChanged.InvokeAsync((bool)e.Value!)" data-testid="wall-snap" />
+                <label class="form-check-label" for="wall-snap">Snap to grid corners</label>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="OnFinish" data-testid="wall-finish">Finish line</button>
+            <span class="item-meta">
+                Click to add points. Esc, Enter or a second click on the last point ends the line; a click on the first point closes it.
+                Backspace takes the last point back; Shift snaps the other way; right-drag pans.
+            </span>
+        </div>
+    }
+    else if (Selected == null)
+    {
+        <span class="item-meta">Click a wall or door to change or delete it.</span>
+    }
+
+    @if (Selected is { } wall)
+    {
+        var kind = MapWallChanges.KindOf(wall);
+        <div class="d-flex flex-wrap align-items-end gap-2 @(Tool == "wall-draw" ? "mt-2 pt-2 border-top" : "")" data-testid="wall-selected">
+            <div>
+                <label class="form-label mb-0" for="wall-kind">Kind</label>
+                <select id="wall-kind" class="form-select form-select-sm" value="@kind" @onchange="SetKind" data-testid="wall-kind">
+                    @foreach (var k in Enum.GetValues<WallKind>())
+                    {
+                        <option value="@k">@KindName(k)</option>
+                    }
+                </select>
+            </div>
+            @if (wall.Door != MapDoorKind.None)
+            {
+                <div>
+                    <label class="form-label mb-0" for="wall-door-state">Door</label>
+                    <select id="wall-door-state" class="form-select form-select-sm" @bind="wall.DoorState" data-testid="wall-door-state">
+                        <option value="@MapDoorState.Closed">Closed</option>
+                        <option value="@MapDoorState.Open">Open</option>
+                        <option value="@MapDoorState.Locked">Locked</option>
+                    </select>
+                </div>
+            }
+            <div>
+                <label class="form-label mb-0" for="wall-move">Movement</label>
+                <select id="wall-move" class="form-select form-select-sm" @bind="wall.Move">
+                    <option value="@MapWallRestriction.None">Passes</option>
+                    <option value="@MapWallRestriction.Normal">Stopped</option>
+                </select>
+            </div>
+            <div>
+                <label class="form-label mb-0" for="wall-sight">Sight</label>
+                <select id="wall-sight" class="form-select form-select-sm" @bind="wall.Sight">
+                    @Restrictions()
+                </select>
+            </div>
+            <div>
+                <label class="form-label mb-0" for="wall-light">Light</label>
+                <select id="wall-light" class="form-select form-select-sm" @bind="wall.Light">
+                    @Restrictions()
+                </select>
+            </div>
+            <div>
+                <label class="form-label mb-0" for="wall-direction">Sides</label>
+                <select id="wall-direction" class="form-select form-select-sm" @bind="wall.Direction"
+                        title="A one-way wall restricts only what comes from one side (looking from its first point to its second)">
+                    <option value="@MapWallDirection.Both">Both ways</option>
+                    <option value="@MapWallDirection.Left">One-way: from the left</option>
+                    <option value="@MapWallDirection.Right">One-way: from the right</option>
+                </select>
+            </div>
+            @if (wall.IsObject)
+            {
+                <div>
+                    <label class="form-label mb-0" for="wall-cover">Cover behind it</label>
+                    <select id="wall-cover" class="form-select form-select-sm" @bind="wall.Cover" data-testid="wall-cover">
+                        <option value="@MapWallCover.None">None</option>
+                        <option value="@MapWallCover.Half">Half</option>
+                        <option value="@MapWallCover.ThreeQuarters">Three quarters</option>
+                    </select>
+                </div>
+            }
+            <div class="d-flex gap-1">
+                <button type="button" class="btn btn-sm btn-primary" disabled="@Busy" @onclick="() => OnApply.InvokeAsync(wall)" data-testid="wall-apply">Apply</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Busy" @onclick="() => OnDelete.InvokeAsync(wall.Id)" data-testid="wall-delete">Delete</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnClose">Close</button>
+            </div>
+            @if (wall.Imported)
+            {
+                <span class="badge bg-secondary" title="A re-import of the map file keeps these settings for a wall at the same place">From the map file</span>
+            }
+            @if (kind == WallKind.SecretDoor && ForScene)
+            {
+                <span class="item-meta">Players don't see a secret door: make it a Door to reveal it.</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The canvas's tool ('wall-draw' shows the drawing options).</summary>
+    [Parameter] public string Tool { get; set; } = "wall-select";
+
+    [Parameter] public WallKind DrawKind { get; set; }
+    [Parameter] public EventCallback<WallKind> DrawKindChanged { get; set; }
+    [Parameter] public bool Snap { get; set; } = true;
+    [Parameter] public EventCallback<bool> SnapChanged { get; set; }
+    [Parameter] public EventCallback OnFinish { get; set; }
+
+    /// <summary>The selected wall's settings: a copy the panel changes until Apply.</summary>
+    [Parameter] public MapWallDto? Selected { get; set; }
+    [Parameter] public EventCallback<MapWallDto> OnApply { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Editing a scene at a table (players are there), not a library map.</summary>
+    [Parameter] public bool ForScene { get; set; }
+
+    public static string KindName(WallKind kind) => kind switch
+    {
+        WallKind.Object => "Object outline",
+        WallKind.SecretDoor => "Secret door",
+        WallKind.Window => "Window (stops movement only)",
+        _ => kind.ToString()
+    };
+
+    private void SetKind(ChangeEventArgs e)
+    {
+        if (Selected != null && Enum.TryParse<WallKind>((string?)e.Value, out var kind))
+            MapWallChanges.ApplyKind(Selected, kind);
+    }
+
+    private static RenderFragment Restrictions() => __builder =>
+    {
+        <option value="@MapWallRestriction.None">Passes</option>
+        <option value="@MapWallRestriction.Limited">Limited (seen past once)</option>
+        <option value="@MapWallRestriction.Normal">Stopped</option>
+    };
+}

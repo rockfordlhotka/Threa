@@ -26,6 +26,14 @@ public interface ISceneDal
     /// <summary>A table's scenes, without their documents, newest first.</summary>
     Task<List<SceneSummaryDto>> GetScenesByTableAsync(Guid tableId);
 
+    /// <summary>
+    /// Saves a scene's document (its walls, doors...) if the stored row still has
+    /// <see cref="SceneDto.Version"/>; otherwise throws <see cref="ConcurrencyException"/> (or
+    /// <see cref="NotFoundException"/> when it was deleted). Its image uses are recorded again. On
+    /// success <paramref name="scene"/> carries its new version.
+    /// </summary>
+    Task SaveSceneDocumentAsync(SceneDto scene);
+
     /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetTokensLockedAsync(int sceneId, bool locked);
 

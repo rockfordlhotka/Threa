@@ -127,6 +127,48 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SaveSceneDocumentAsync(SceneDto scene)
+    {
+        try
+        {
+            // The document and its entries in the image index, together
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                var now = DateTime.UtcNow;
+                // Only if nobody saved it since the caller loaded it
+                using var update = connection.CreateCommand(@"
+                    UPDATE Scenes SET Json = @Json, Version = Version + 1, UpdatedAt = @Now
+                    WHERE Id = @Id AND Version = @Version RETURNING Version");
+                update.Parameters.AddWithValue("@Id", scene.Id);
+                update.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(scene.Document ?? new MapDocumentDto()));
+                update.Parameters.AddWithValue("@Version", scene.Version);
+                update.Parameters.AddWithValue("@Now", MapDal.WriteDate(now));
+                var newVersion = await update.ExecuteScalarAsync();
+                if (newVersion == null)
+                {
+                    using var check = connection.CreateCommand("SELECT COUNT(*) FROM Scenes WHERE Id = @Id");
+                    check.Parameters.AddWithValue("@Id", scene.Id);
+                    if (Convert.ToInt64(await check.ExecuteScalarAsync()) == 0)
+                        throw new NotFoundException($"Scene {scene.Id}");
+                    throw new ConcurrencyException(
+                        $"The scene {scene.Name} was changed somewhere else since it was loaded, so this change wasn't saved. Make it again on the latest version.");
+                }
+                scene.Version = Convert.ToInt32(newVersion);
+                scene.UpdatedAt = now;
+                await MapDal.IndexImagesAsync(connection, "SceneId", scene.Id, scene.Document);
+            });
+        }
+        catch (Exception ex) when (ex is ConcurrencyException or NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error saving the scene", ex);
+        }
+    }
+
     public async Task SetTokensLockedAsync(int sceneId, bool locked)
     {
         using var connection = _db.Open();

@@ -1,7 +1,8 @@
 @* The GM table's battle map (design/BATTLE_MAP.md "Client"): put a map from the GM's library up
    at the table (or an earlier scene, or none), place the party or a character, remove tokens,
-   lock token movement; the map itself is MapView. Every change is a command (SceneActivator,
-   TokenPlacer, TokenRemover, TokenLockSetter, SceneDeleter); the map views follow the updates. *@
+   lock token movement; the map itself is MapView (with its wall and door tools, EditWalls). Every
+   change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenLockSetter, SceneDeleter,
+   SceneWallEditor, DoorSetter); the map views follow the updates. *@
 
 @using GameMechanics.Map
 @using Microsoft.Extensions.Logging
@@ -123,7 +124,7 @@
                 }
             }
 
-            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" />
+            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" />
 
             @if (scenes.Count > 0)
             {

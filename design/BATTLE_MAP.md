@@ -547,6 +547,47 @@ Blazor hears only finished gestures.
 - A portrait from another site is drawn only if that site allows cross-origin use (CORS);
   otherwise the token shows initials (WebGL can't draw an image the browser won't share).
 
+**Built (stage 4b): walls and doors.**
+
+- Editor: the GM draws on the canvas (`threa-map.js` tools `wall-draw` and `wall-select`, on only
+  with `setEditOptions({ editWalls })`): click points of a line, snapped to grid corners by default
+  (a checkbox; Shift snaps the other way); Esc, Enter, a second click on the last point or the
+  Finish button ends it, a click on the first point closes it, Backspace takes a point back. What a
+  line becomes is a **kind**, a preset of the wall's settings (`WallKind`, `MapWallChanges.ApplyKind`
+  / `KindOf`): Wall (Move, Sight, Light Normal), Object outline (`IsObject`; cover None until the GM
+  sets it), Door, Secret door, Window (Move only). The edit tool selects a wall or door: kind,
+  Move (passes / stopped), Sight and Light (none / limited / normal), one-way side, cover (objects),
+  door state; Apply or Delete (`WallEditorPanel.razor`). Moving a wall's ends and splitting walls
+  aren't there: delete and redraw. Drawn walls go on the Walls layer (made if missing, hidden from
+  players like the importer's) and aren't `Imported`, so a re-import keeps them.
+- Where: the library map's setup page (`LibraryMapCanvas.razor` over `LibraryMapView`; commands
+  `MapWallEditor`, the map's owner or an administrator), and the GM table's map panel on the active
+  scene (`MapView` with `EditWalls`; `SceneWallEditor`, the table's GM). Each command reads, changes
+  and saves the document in one unit of work with the version it read (`ISceneDal.SaveSceneDocumentAsync`
+  for a scene; the client sends a change, never a document, so a player's door and the GM's edit
+  don't conflict). A scene's edits don't touch its library map, nor the map's its scenes. The setup
+  page turns the wall tools off while the page's other settings have unsaved changes (the map's
+  version moves with each wall edit) and fetches the map again after each.
+- What a viewer gets (`SceneView.Walls`, `MapWallList`): the GM, an administrator and the table's
+  agent every wall with every setting; **a player only the ordinary doors** (to see and use them),
+  a locked one as closed (they learn it's locked by trying it), never a secret door, wall, window or
+  object outline. The art shows the walls; stage 5 will send only what the character sees.
+- Moves (`TokenMover`, `MapMoves.Check`): a player's move runs from where the token is stored to
+  the drop (the canvas has no waypoints yet) against the scene's walls in meters
+  (`MapWallMapping.ToGeometry`, the one mapping later stages use), and stops `WallStandoff` short of
+  the first wall or closed door; `TokenMover.BlockedReason` says "A wall is in the way." or "The
+  door is closed." (a locked door says closed; a secret door is a wall). The stop point isn't
+  snapped to a square. The GM's moves aren't checked.
+- Doors (`DoorSetter`, any table member, the active scene): the GM sets any door, a secret one too,
+  to open, closed or locked; a player opens or closes an ordinary unlocked door when one of their
+  tokens' edges is within `DoorSetter.ReachMeters` (1.5 m) of it; a secret door is "no longer
+  there" to a player, a locked one refuses ("The door is locked."), only the GM locks. A player's
+  click on a door toggles it; the GM's opens a menu (open, close, lock, and "Reveal to players" for
+  a secret door, which makes it an ordinary door: finding one is the GM's until there's a rule,
+  Rules gap 6). Drawn: walls light grey, objects orange, windows cyan, doors a bar (open: the leaf
+  swung on its first end), locked red with a dot, secret violet (the GM only).
+- Every change publishes `MapUpdateKind.WallsChanged`; each map view fetches its view again.
+
 ## Server shape
 
 Following the repo's rules (changes through business objects and commands, authorization in them,
@@ -558,7 +599,8 @@ read-modify-write in one unit of work):
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
 | `TokenMover` | command | The token's player (rules apply) or the GM (free) |
-| `DoorSetter`, `LayerRevealer`, `TriggerResolver`, `FogEditor` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
+| `DoorSetter` (built), `LayerRevealer`, `TriggerResolver`, `FogEditor` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
@@ -593,8 +635,8 @@ One PR each; each leaves the app working.
    scale setup on a plain image.
 3. **Scenes and tokens** (built): activate a scene at a table; the canvas module; place, drag and
    remove tokens; everyone sees everything; ruler and ping; live updates.
-4. **Universal VTT import, walls and doors**: importer (built); wall/door editor; moves stop at walls;
-   doors open and close.
+4. **Universal VTT import, walls and doors** (built): importer; wall/door editor; moves stop at
+   walls; doors open and close.
 5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
    switch, hidden tokens, view-as, the fog brush.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.

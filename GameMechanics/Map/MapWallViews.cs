@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Security;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+/// <summary>
+/// The walls and doors a viewer is sent (design/BATTLE_MAP.md "Built (stage 4b)"). A viewer who
+/// sees everything (the GM, an administrator, the table's agent, a library map's owner) gets every
+/// wall with every setting. A player gets only the ordinary doors, so they can see and use them: no
+/// walls, windows or object outlines (they see the map's art; with vision, stage 5, what they get
+/// will follow what their character sees), never a secret door, and a locked door as closed (they
+/// find out it's locked by trying it).
+/// </summary>
+[Serializable]
+public class MapWallList : ReadOnlyListBase<MapWallList, MapWallInfo>
+{
+    /// <summary>Whether a viewer who doesn't see everything is sent this wall: an ordinary door.</summary>
+    public static bool PlayersGet(MapWallDto wall) => wall.Door == MapDoorKind.Door;
+
+    [FetchChild]
+    private void Fetch(List<MapWallDto> walls, bool seesAll, [Inject] IChildDataPortal<MapWallInfo> portal)
+    {
+        using (LoadListMode)
+        {
+            foreach (var wall in walls)
+            {
+                if (seesAll || PlayersGet(wall))
+                    Add(portal.FetchChild(wall, seesAll));
+            }
+        }
+    }
+}
+
+/// <summary>A wall or door as a viewer sees it; its ends are in squares.</summary>
+[Serializable]
+public class MapWallInfo : ReadOnlyBase<MapWallInfo>
+{
+    public static readonly PropertyInfo<Guid> IdProperty = RegisterProperty<Guid>(nameof(Id));
+    public Guid Id
+    {
+        get => GetProperty(IdProperty);
+        private set => LoadProperty(IdProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> AXProperty = RegisterProperty<double>(nameof(AX));
+    public double AX
+    {
+        get => GetProperty(AXProperty);
+        private set => LoadProperty(AXProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> AYProperty = RegisterProperty<double>(nameof(AY));
+    public double AY
+    {
+        get => GetProperty(AYProperty);
+        private set => LoadProperty(AYProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BXProperty = RegisterProperty<double>(nameof(BX));
+    public double BX
+    {
+        get => GetProperty(BXProperty);
+        private set => LoadProperty(BXProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BYProperty = RegisterProperty<double>(nameof(BY));
+    public double BY
+    {
+        get => GetProperty(BYProperty);
+        private set => LoadProperty(BYProperty, value);
+    }
+
+    public static readonly PropertyInfo<WallKind> KindProperty = RegisterProperty<WallKind>(nameof(Kind));
+    public WallKind Kind
+    {
+        get => GetProperty(KindProperty);
+        private set => LoadProperty(KindProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallRestriction> MoveProperty = RegisterProperty<MapWallRestriction>(nameof(Move));
+    public MapWallRestriction Move
+    {
+        get => GetProperty(MoveProperty);
+        private set => LoadProperty(MoveProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallRestriction> SightProperty = RegisterProperty<MapWallRestriction>(nameof(Sight));
+    public MapWallRestriction Sight
+    {
+        get => GetProperty(SightProperty);
+        private set => LoadProperty(SightProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallRestriction> LightProperty = RegisterProperty<MapWallRestriction>(nameof(Light));
+    public MapWallRestriction Light
+    {
+        get => GetProperty(LightProperty);
+        private set => LoadProperty(LightProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallDirection> DirectionProperty = RegisterProperty<MapWallDirection>(nameof(Direction));
+    public MapWallDirection Direction
+    {
+        get => GetProperty(DirectionProperty);
+        private set => LoadProperty(DirectionProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapDoorState> DoorStateProperty = RegisterProperty<MapDoorState>(nameof(DoorState));
+    /// <summary>A door's state (Closed for a wall). A player's view has a locked door as Closed.</summary>
+    public MapDoorState DoorState
+    {
+        get => GetProperty(DoorStateProperty);
+        private set => LoadProperty(DoorStateProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallCover> CoverProperty = RegisterProperty<MapWallCover>(nameof(Cover));
+    public MapWallCover Cover
+    {
+        get => GetProperty(CoverProperty);
+        private set => LoadProperty(CoverProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> ImportedProperty = RegisterProperty<bool>(nameof(Imported));
+    /// <summary>Came from a map file (only in a view that sees everything).</summary>
+    public bool Imported
+    {
+        get => GetProperty(ImportedProperty);
+        private set => LoadProperty(ImportedProperty, value);
+    }
+
+    public bool IsDoor => Kind is WallKind.Door or WallKind.SecretDoor;
+
+    /// <summary>The settings as the editor changes them (<see cref="MapWallEditor"/>, <see cref="SceneWallEditor"/>): a new copy.</summary>
+    public MapWallDto ToSettings() => new()
+    {
+        Id = Id,
+        A = new MapPointDto { X = AX, Y = AY },
+        B = new MapPointDto { X = BX, Y = BY },
+        Move = Move,
+        Sight = Sight,
+        Light = Light,
+        Direction = Direction,
+        Door = Kind switch { WallKind.Door => MapDoorKind.Door, WallKind.SecretDoor => MapDoorKind.Secret, _ => MapDoorKind.None },
+        DoorState = DoorState,
+        IsObject = Kind == WallKind.Object,
+        Cover = Cover,
+        Imported = Imported
+    };
+
+    [FetchChild]
+    private void Fetch(MapWallDto wall, bool seesAll)
+    {
+        Id = wall.Id;
+        AX = wall.A.X;
+        AY = wall.A.Y;
+        BX = wall.B.X;
+        BY = wall.B.Y;
+        Kind = MapWallChanges.KindOf(wall);
+        Move = wall.Move;
+        Sight = wall.Sight;
+        Light = wall.Light;
+        Direction = wall.Direction;
+        DoorState = !seesAll && wall.DoorState == MapDoorState.Locked ? MapDoorState.Closed : wall.DoorState;
+        Cover = wall.Cover;
+        Imported = seesAll && wall.Imported;
+    }
+}
+
+/// <summary>
+/// A library map as its wall editor draws it (the setup page's canvas): grid, scale, background and
+/// every wall. Its owner (a game master) or an administrator.
+/// </summary>
+[Serializable]
+public class LibraryMapView : ReadOnlyBase<LibraryMapView>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(LibraryMapView), new MapAccessRule(Csla.Rules.AuthorizationActions.GetObject));
+    }
+
+    public static readonly PropertyInfo<int> IdProperty = RegisterProperty<int>(nameof(Id));
+    public int Id
+    {
+        get => GetProperty(IdProperty);
+        private set => LoadProperty(IdProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapGridKind> GridKindProperty = RegisterProperty<MapGridKind>(nameof(GridKind));
+    public MapGridKind GridKind
+    {
+        get => GetProperty(GridKindProperty);
+        private set => LoadProperty(GridKindProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> WidthSquaresProperty = RegisterProperty<int>(nameof(WidthSquares));
+    public int WidthSquares
+    {
+        get => GetProperty(WidthSquaresProperty);
+        private set => LoadProperty(WidthSquaresProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> HeightSquaresProperty = RegisterProperty<int>(nameof(HeightSquares));
+    public int HeightSquares
+    {
+        get => GetProperty(HeightSquaresProperty);
+        private set => LoadProperty(HeightSquaresProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> MetersPerSquareProperty = RegisterProperty<double>(nameof(MetersPerSquare));
+    public double MetersPerSquare
+    {
+        get => GetProperty(MetersPerSquareProperty);
+        private set => LoadProperty(MetersPerSquareProperty, value);
+    }
+
+    public static readonly PropertyInfo<string?> BackgroundUrlProperty = RegisterProperty<string?>(nameof(BackgroundUrl));
+    public string? BackgroundUrl
+    {
+        get => GetProperty(BackgroundUrlProperty);
+        private set => LoadProperty(BackgroundUrlProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BackgroundXProperty = RegisterProperty<double>(nameof(BackgroundX));
+    public double BackgroundX
+    {
+        get => GetProperty(BackgroundXProperty);
+        private set => LoadProperty(BackgroundXProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BackgroundYProperty = RegisterProperty<double>(nameof(BackgroundY));
+    public double BackgroundY
+    {
+        get => GetProperty(BackgroundYProperty);
+        private set => LoadProperty(BackgroundYProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BackgroundWidthProperty = RegisterProperty<double>(nameof(BackgroundWidth));
+    public double BackgroundWidth
+    {
+        get => GetProperty(BackgroundWidthProperty);
+        private set => LoadProperty(BackgroundWidthProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> BackgroundHeightProperty = RegisterProperty<double>(nameof(BackgroundHeight));
+    public double BackgroundHeight
+    {
+        get => GetProperty(BackgroundHeightProperty);
+        private set => LoadProperty(BackgroundHeightProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapWallList?> WallsProperty = RegisterProperty<MapWallList?>(nameof(Walls));
+    public MapWallList? Walls
+    {
+        get => GetProperty(WallsProperty);
+        private set => LoadProperty(WallsProperty, value);
+    }
+
+    [Fetch]
+    private async Task FetchAsync(int mapId, [Inject] IMapDal mapDal, [Inject] IChildDataPortal<MapWallList> wallPortal)
+    {
+        var map = await mapDal.GetMapAsync(mapId);
+        var doc = map.Document;
+        Id = map.Id;
+        GridKind = doc.Grid.Kind;
+        WidthSquares = doc.Grid.WidthSquares;
+        HeightSquares = doc.Grid.HeightSquares;
+        MetersPerSquare = MapWallMapping.MetersPerSquare(doc);
+        var layer = doc.Layers.Where(l => l.Kind == MapLayerKind.Background).OrderBy(l => l.Order).FirstOrDefault();
+        if (layer != null && doc.Images.FirstOrDefault(i => i.LayerId == layer.Id) is { } background)
+        {
+            BackgroundUrl = MapImageService.UrlFor(background.ImageId);
+            BackgroundX = background.X;
+            BackgroundY = background.Y;
+            BackgroundWidth = background.Width;
+            BackgroundHeight = background.Height;
+        }
+        Walls = wallPortal.FetchChild(doc.Walls, true);
+    }
+}
