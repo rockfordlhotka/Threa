@@ -29,6 +29,9 @@ public enum MapUpdateKind
     /// <summary>The scene's vision mode or what characters have explored changed (the GM's switch, fog brush or reset): viewers fetch their view again.</summary>
     VisionChanged,
 
+    /// <summary>The scene's layers changed (a layer revealed or hidden, added or deleted; art or GM notes on one): viewers fetch their view again.</summary>
+    LayersChanged,
+
     /// <summary>The scene's regions or triggers changed (stage 9): the GM's views fetch them again (players aren't sent regions).</summary>
     RegionsChanged,
 

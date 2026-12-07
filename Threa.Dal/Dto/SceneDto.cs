@@ -109,6 +109,18 @@ public class SceneTokenDto
     public bool Hidden { get; set; }
 
     /// <summary>
+    /// The layer an Object token is on (design/BATTLE_MAP.md "Built (stage 6)": an Objects layer; it
+    /// comes into and goes out of play with that layer). Null for a Character token (the Tokens layer).
+    /// </summary>
+    public Guid? LayerId { get; set; }
+
+    /// <summary>The item template an Object token stands for (loot, a torch), if any.</summary>
+    public int? ItemTemplateId { get; set; }
+
+    /// <summary>A light the token carries or is (a torch on the floor); null for none.</summary>
+    public SceneTokenLightDto? Light { get; set; }
+
+    /// <summary>
     /// Meters moved this round, in combat (design/BATTLE_MAP.md "Built (stage 8)"): the length of
     /// each metered move's checked path, added up. Round end, a time skip and combat's start and end
     /// clear it.
@@ -127,6 +139,19 @@ public class SceneTokenDto
     /// Object token or a character that no longer exists.
     /// </summary>
     public SceneTokenCharacterDto? Character { get; set; }
+}
+
+/// <summary>
+/// A light a token carries (design/BATTLE_MAP.md "Tokens": a carried or placed light), all around the
+/// token's middle and stopped by walls that stop light, as a document light is. Radii in grid squares.
+/// </summary>
+public class SceneTokenLightDto
+{
+    public double BrightRadius { get; set; }
+    public double DimRadius { get; set; }
+
+    /// <summary>CSS hex color, <c>#RRGGBB</c>.</summary>
+    public string Color { get; set; } = "#FFCC66";
 }
 
 /// <summary>What a token's reader needs of its character.</summary>

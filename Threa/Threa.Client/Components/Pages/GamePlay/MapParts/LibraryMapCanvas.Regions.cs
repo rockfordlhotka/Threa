@@ -24,7 +24,7 @@ public partial class LibraryMapCanvas
     private MapRegionDto? selectedRegion;
     private MapRegionShape regionShape = MapRegionShape.Rectangle;
 
-    private static bool IsEditTool(string tool) => tool.StartsWith("wall") || tool.StartsWith("region");
+    private static bool IsEditTool(string tool) => tool.StartsWith("wall") || tool.StartsWith("region") || tool == "layer-edit";
 
     private IReadOnlyList<(Guid Id, string Label)> MapDoors =>
         (view?.Walls ?? Enumerable.Empty<MapWallInfo>()).Where(w => w.IsDoor)

@@ -759,7 +759,7 @@ public class TokenMover : CommandBase<TokenMover>
         foreach (var other in await sceneDal.GetTokensAsync(scene.Id))
         {
             if (other.Id == token.Id || other.Kind != SceneTokenKind.Character || other.Character is not { } them
-                || !Opposed(mover, them) || !SceneView.PlayersSee(other)
+                || !Opposed(mover, them) || !SceneView.PlayersSee(other, scene.Document)
                 // Only an opponent who can act could take the opportunity
                 || MapMovement.CannotActReason(them) != null)
                 continue;

@@ -666,7 +666,9 @@ public class MapRegionTests : TestBase
         await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 12.0, 0, 12, 1 }, WallKind.Door);
         var scene = await SceneDal.GetSceneAsync(w.SceneId);
         var door = scene.Document.Walls.Single().Id;
-        var background = scene.Document.Layers.First(l => l.Kind == MapLayerKind.Background).Id;
+        // A revealed overlay (stage 6: only overlay and object layers are revealed and hidden)
+        var background = (await Portal<SceneLayerEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLayerChange.AddLayer(MapLayerKind.Overlay, "Roof"))).Id;
+        await Portal<LayerRevealer>().ExecuteAsync(w.TableId, background, true);
         // The landing spot: a circle around (15.5, 7.5)
         var landing = (await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionShape.Circle, new[] { 15.5, 7.5 }, 1.0)).RegionId;
         var trap = Trigger();

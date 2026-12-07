@@ -1,0 +1,278 @@
+@* The GM's object tokens on the active scene (design/BATTLE_MAP.md "Tokens", "Built (stage 6)"): loot,
+   a torch, a barricade. A new one (from an item, or a plain named marker with an uploaded picture) is
+   placed with a click on the map (MapLayerPanel's "Place an object" mode); those on the scene are
+   hidden or shown, changed (name, size, layer, light) and removed here, and moved by dragging them
+   with the Move tool, like any token. Every change is an ObjectTokenEditor or TokenRemover command. *@
+
+@using GameMechanics.Items
+@using GameMechanics.Map
+@using Threa.Dal.Dto
+@using Threa.Services
+
+@inject IDataPortal<ObjectTokenEditor> editorPortal
+@inject IDataPortal<TokenRemover> removerPortal
+@inject IDataPortal<ItemTemplateCatalog> catalogPortal
+@inject MapImageService imageService
+
+<div class="border-top pt-2" data-testid="object-panel">
+    <div class="fw-semibold mb-1">@(editing == null ? "New object: click on the map to place it" : $"Change {editing.Name}")</div>
+    <div class="d-flex flex-wrap gap-1 align-items-end mb-2">
+        @if (editing == null)
+        {
+            <label class="mb-0">
+                <span class="d-block item-meta">Item</span>
+                <select class="form-select form-select-sm w-auto" style="max-width: 14em" @onchange="SetTemplate" data-testid="object-template">
+                    <option value="0" selected="@(spec.ItemTemplateId == 0)">(none: a plain marker)</option>
+                    @foreach (var template in templates)
+                    {
+                        <option value="@template.Id" selected="@(template.Id == spec.ItemTemplateId)">@template.Name</option>
+                    }
+                </select>
+            </label>
+        }
+        <label class="mb-0">
+            <span class="d-block item-meta">Name</span>
+            <input class="form-control form-control-sm" style="width: 10em" maxlength="100" placeholder="@(TemplateName ?? "Object")" @bind="spec.Name" data-testid="object-name" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">Size (m)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="@ObjectTokenSpec.MinSizeMeters" max="@ObjectTokenSpec.MaxSizeMeters" step="0.1" @bind="spec.SizeMeters" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">Layer</span>
+            <select class="form-select form-select-sm w-auto" @onchange="e => spec.LayerId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : Guid.Empty" data-testid="object-layer">
+                <option value="@Guid.Empty" selected="@(spec.LayerId == Guid.Empty)">(the object layer in play)</option>
+                @foreach (var layer in (Layers ?? []).Where(l => MapLayers.HoldsObjects(l.Kind)).Reverse())
+                {
+                    <option value="@layer.Id" selected="@(layer.Id == spec.LayerId)">@layer.Name@(layer.InPlay ? "" : " (hidden)")</option>
+                }
+            </select>
+        </label>
+        <div class="form-check mb-1 ms-1">
+            <input id="object-hidden" type="checkbox" class="form-check-input" @bind="spec.Hidden" data-testid="object-hidden" />
+            <label class="form-check-label" for="object-hidden">Hidden from players</label>
+        </div>
+    </div>
+    <div class="d-flex flex-wrap gap-1 align-items-end mb-2">
+        <label class="mb-0">
+            <span class="d-block item-meta">Light: bright (squares)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="@ObjectTokenSpec.MaxLightRadius" step="0.5" @bind="spec.LightBrightRadius" data-testid="object-light-bright" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">dim (squares)</span>
+            <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="@ObjectTokenSpec.MaxLightRadius" step="0.5" @bind="spec.LightDimRadius" data-testid="object-light-dim" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">color</span>
+            <input type="color" class="form-control form-control-sm form-control-color" @bind="spec.LightColor" />
+        </label>
+        <label class="mb-0">
+            <span class="d-block item-meta">Picture (optional)</span>
+            <InputFile class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" OnChange="UploadAsync" disabled="@uploading" />
+        </label>
+        @if (spec.ImageId > 0)
+        {
+            <img src="@MapImageService.UrlFor(spec.ImageId)" alt="The object's picture" style="height: 2.2em; width: 2.2em; object-fit: cover;" class="rounded border" />
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0" @onclick="() => spec.ImageId = 0">No picture</button>
+        }
+        @if (editing != null)
+        {
+            <button type="button" class="btn btn-sm btn-primary" disabled="@(Busy || busy)" @onclick="SaveAsync" data-testid="object-save">Apply</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="NewObject">Done</button>
+        }
+    </div>
+    <div class="item-meta mb-2">A light of 0 is none. Players see an object (and its light) when it's in sight, not hidden, and its layer is in play. Drag objects with the Move tool.</div>
+
+    @if (Objects.Count > 0)
+    {
+        <ul class="list-group list-group-flush" data-testid="object-list">
+            @foreach (var token in Objects)
+            {
+                <li class="list-group-item px-1 py-1 d-flex flex-wrap align-items-center gap-1" data-testid="object-row" data-object-name="@token.Name">
+                    <span class="fw-semibold">@token.Name</span>
+                    <span class="item-meta">@LayerName(token.LayerId)</span>
+                    @if (token.Light != null)
+                    {
+                        <span class="badge bg-warning text-dark" title="Gives light"><i class="bi bi-lightbulb"></i></span>
+                    }
+                    @if (token.HiddenFromPlayers)
+                    {
+                        <span class="badge bg-secondary">@(token.Hidden ? "hidden" : "layer hidden")</span>
+                    }
+                    <span class="ms-auto btn-group btn-group-sm">
+                        <button type="button" class="btn btn-outline-secondary py-0" disabled="@(Busy || busy)" @onclick="() => ToggleHiddenAsync(token)"
+                                data-testid="object-toggle-hidden">@(token.Hidden ? "Show" : "Hide")</button>
+                        <button type="button" class="btn btn-outline-secondary py-0" @onclick="() => Edit(token)"><i class="bi bi-pencil"></i></button>
+                        <button type="button" class="btn btn-outline-danger py-0" disabled="@(Busy || busy)" @onclick="() => RemoveAsync(token)" title="Take it off the map"><i class="bi bi-trash"></i></button>
+                    </span>
+                </li>
+            }
+        </ul>
+    }
+    @if (error != null)
+    {
+        <div class="alert alert-warning py-1 px-2 mt-2 mb-0 d-flex justify-content-between align-items-center" data-testid="object-error">
+            <span>@error</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TableId { get; set; }
+
+    /// <summary>The tokens of the GM's view (the object tokens are listed).</summary>
+    [Parameter]
+    public IEnumerable<SceneTokenInfo>? Tokens { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<MapLayerInfo>? Layers { get; set; }
+
+    /// <summary>The layer the GM chose for new things (used when it takes objects).</summary>
+    [Parameter]
+    public Guid? NewLayerId { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    private ObjectTokenSpec spec = new();
+    private SceneTokenInfo? editing;
+    private IReadOnlyList<Threa.Dal.Dto.ItemTemplate> templates = [];
+    private string? error;
+    private bool busy;
+    private bool uploading;
+    private Guid? lastNewLayerId;
+
+    private List<SceneTokenInfo> Objects => (Tokens ?? []).Where(t => t.Kind == SceneTokenKind.Object).OrderBy(t => t.Name).ToList();
+
+    private string? TemplateName => templates.FirstOrDefault(t => t.Id == spec.ItemTemplateId)?.Name;
+
+    private string LayerName(Guid? layerId) => Layers?.FirstOrDefault(l => l.Id == layerId)?.Name ?? "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            templates = (await catalogPortal.FetchAsync()).Templates.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception ex)
+        {
+            error = $"The items couldn't be loaded: {UserErrors.Describe(ex)}";
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        // The layer chosen for new things, when it takes objects, is where a new object goes
+        if (NewLayerId != lastNewLayerId)
+        {
+            lastNewLayerId = NewLayerId;
+            if (editing == null)
+                spec.LayerId = DefaultLayerId;
+        }
+        // The object being changed is gone (removed meanwhile)
+        if (editing != null && !Objects.Any(t => t.Id == editing.Id))
+            NewObject();
+    }
+
+    private void SetTemplate(ChangeEventArgs e) =>
+        spec.ItemTemplateId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+
+    private void Edit(SceneTokenInfo token)
+    {
+        editing = token;
+        spec = ObjectTokenSpec.From(token);
+        error = null;
+    }
+
+    private void NewObject()
+    {
+        editing = null;
+        // Where new objects go (the layer chosen for new things, if it takes objects), not the
+        // layer of the object just changed
+        spec = new ObjectTokenSpec { LayerId = DefaultLayerId, ItemTemplateId = 0 };
+    }
+
+    private Guid DefaultLayerId =>
+        Layers?.FirstOrDefault(l => l.Id == NewLayerId && MapLayers.HoldsObjects(l.Kind))?.Id ?? Guid.Empty;
+
+    /// <summary>The map was clicked at (x, y) squares in "Place an object": a new object goes there.</summary>
+    public async Task PlaceAtAsync(double x, double y)
+    {
+        if (editing != null)
+            NewObject();
+        var placing = new ObjectTokenSpec
+        {
+            Name = spec.Name, LayerId = spec.LayerId, ItemTemplateId = spec.ItemTemplateId, ImageId = spec.ImageId, X = x, Y = y,
+            SizeMeters = spec.SizeMeters, Hidden = spec.Hidden, LightBrightRadius = spec.LightBrightRadius,
+            LightDimRadius = spec.LightDimRadius, LightColor = spec.LightColor
+        };
+        await RunAsync(() => editorPortal.ExecuteAsync(TableId, placing), "The object wasn't placed");
+    }
+
+    private Task SaveAsync() => RunAsync(() => editorPortal.ExecuteAsync(TableId, spec), "The object wasn't changed");
+
+    private Task ToggleHiddenAsync(SceneTokenInfo token)
+    {
+        var change = ObjectTokenSpec.From(token);
+        change.Hidden = !token.Hidden;
+        return RunAsync(() => editorPortal.ExecuteAsync(TableId, change), "The object wasn't changed");
+    }
+
+    private async Task RemoveAsync(SceneTokenInfo token)
+    {
+        if (await RunAsync(() => removerPortal.ExecuteAsync(TableId, token.Id), "The object wasn't removed") && editing?.Id == token.Id)
+            NewObject();
+    }
+
+    // The map views redraw from the command's update
+    private async Task<bool> RunAsync(Func<Task> command, string failed)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            await command();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"{failed}: {UserErrors.Describe(ex)}";
+            return false;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        error = null;
+        var file = e.File;
+        if (file.Size > MapImageService.MaxBytes)
+        {
+            error = MapImageService.TooLargeMessage;
+            return;
+        }
+        uploading = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(MapImageService.MaxBytes);
+            var result = await imageService.UploadAsync(stream);
+            if (result.Image is { } image)
+                spec.ImageId = image.Id;
+            else
+                error = result.Error ?? UserErrors.Generic;
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex) ?? UserErrors.Generic;
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+}

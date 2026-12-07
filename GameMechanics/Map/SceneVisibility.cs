@@ -210,7 +210,7 @@ public sealed class SceneVisibility
             await _unitOfWork.RunAsync(async () =>
             {
                 var rows = (await _explorationDal.GetExplorationAsync(scene.Id)).ToDictionary(r => r.CharacterId);
-                var present = tokens.Where(SceneView.PlayersSee).Select(t => t.Id).ToHashSet();
+                var present = tokens.Where(t => SceneView.PlayersSee(t, scene.Document)).Select(t => t.Id).ToHashSet();
                 foreach (var characterId in vision.Eyes.Keys.Union(rows.Keys).ToList())
                 {
                     vision.Eyes.TryGetValue(characterId, out var eye);
@@ -320,7 +320,7 @@ public sealed class SceneVisibility
         {
             if (entry.NpcSight.TryGetValue(characterId, out var cached) && cached.StateKey == key)
                 return cached;
-            EnsureGeometry(entry, scene);
+            EnsureGeometry(entry, scene, tokens);
             var mps = MapWallMapping.MetersPerSquare(scene.Document);
             var center = new MapPoint(token.X * mps, token.Y * mps);
             // Its sight polygon is kept while it and the walls stay where they are
@@ -332,7 +332,7 @@ public sealed class SceneVisibility
             var visible = entry.Shape!.Empty();
             MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
             var sees = tokens
-                .Where(t => t.Id != token.Id && NpcMaySee(t) && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, entry.Light!))
+                .Where(t => t.Id != token.Id && NpcMaySee(t, scene.Document) && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, entry.Light!))
                 .Select(t => t.Id)
                 .ToHashSet();
             var eye = new SceneEye(characterId, token.Id, center, polygon, visible, sees);
@@ -348,7 +348,7 @@ public sealed class SceneVisibility
                 if (mask.UnionWith(visible))
                     changed = true;
                 var seen = tokens.Where(t => sees.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
-                var present = tokens.Where(NpcMaySee).Select(t => t.Id).ToHashSet();
+                var present = tokens.Where(t => NpcMaySee(t, scene.Document)).Select(t => t.Id).ToHashSet();
                 // An NPC looks only when asked: a token it saw at its last look and doesn't now was last
                 // seen then, not now (so a record it sees is timed with each look)
                 var seenAt = row.LastSeen.Where(r => r.Visible).ToDictionary(r => r.TokenId, r => r.GameTime);
@@ -410,16 +410,25 @@ public sealed class SceneVisibility
         _ => !token.Hidden
     };
 
+    /// <summary>
+    /// Whether an NPC may see a token on a scene with document <paramref name="doc"/>:
+    /// <see cref="NpcMaySee(SceneTokenDto)"/>, and an object's layer is in play and not a GM layer
+    /// (stage 6, <see cref="MapLayers.ObjectShownToPlayers"/>: a hidden layer is out of play for everybody).
+    /// </summary>
+    public static bool NpcMaySee(SceneTokenDto token, MapDocumentDto doc) =>
+        NpcMaySee(token) && (token.Kind != SceneTokenKind.Object || MapLayers.ObjectShownToPlayers(doc, token.LayerId));
+
     // The scene's walls, light field, cell grid and lit cells, kept until the document changes
-    private static void EnsureGeometry(SceneVisionCache.Entry entry, SceneDto scene)
+    private static void EnsureGeometry(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
     {
         var doc = scene.Document;
-        var geometryKey = GeometryKey(scene);
+        // The lights tokens carry (stage 6: a torch on the floor) are part of the light field
+        var geometryKey = GeometryKey(scene) + LitTokensKey(doc, tokens);
         if (entry.GeometryKey == geometryKey && entry.Light != null && entry.Shape != null)
             return;
         var mps = MapWallMapping.MetersPerSquare(doc);
         entry.Walls = MapWallMapping.ToGeometry(doc);
-        entry.Light = MapLightField.For(doc, entry.Walls);
+        entry.Light = MapLightField.For(doc, entry.Walls, tokens);
         entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
         entry.LitCells = entry.Light.LitCells(entry.Shape, mps);
         entry.Sight = [];
@@ -430,7 +439,7 @@ public sealed class SceneVisibility
     {
         var doc = scene.Document;
         var mps = MapWallMapping.MetersPerSquare(doc);
-        EnsureGeometry(entry, scene);
+        EnsureGeometry(entry, scene, tokens);
         var walls = entry.Walls;
         var light = entry.Light!;
         var shape = entry.Shape!;
@@ -449,7 +458,7 @@ public sealed class SceneVisibility
             var visible = shape.Empty();
             MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
             var sees = tokens
-                .Where(t => t.Id != token.Id && SceneView.PlayersSee(t)
+                .Where(t => t.Id != token.Id && SceneView.PlayersSee(t, doc)
                     && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, light))
                 .Select(t => t.Id)
                 .ToHashSet();
@@ -493,12 +502,22 @@ public sealed class SceneVisibility
     private static string GeometryKey(SceneDto scene) =>
         string.Create(CultureInfo.InvariantCulture, $"{scene.Id}|{scene.Version}|{scene.UpdatedAt.Ticks}");
 
+    // The lights tokens carry (stage 6: a torch on the floor), where they are: moving one relights the scene
+    private static string LitTokensKey(MapDocumentDto doc, IReadOnlyList<SceneTokenDto> tokens)
+    {
+        var key = new StringBuilder();
+        foreach (var t in tokens.Where(t => MapLightField.TokenLight(doc, t) != null).OrderBy(t => t.Id))
+            key.Append(CultureInfo.InvariantCulture, $"|L{t.Id:N},{t.X:R},{t.Y:R},{t.Light!.BrightRadius:R},{t.Light.DimRadius:R},{t.Light.Color}");
+        return key.ToString();
+    }
+
     // The geometry and every token that counts for sight
     private static string StateKey(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
     {
-        var key = new StringBuilder(GeometryKey(scene));
+        // The lights tokens carry too (stage 6): a torch's radius changed where it stands relights
+        var key = new StringBuilder(GeometryKey(scene)).Append(LitTokensKey(scene.Document, tokens));
         foreach (var t in tokens.OrderBy(t => t.Id))
-            key.Append(CultureInfo.InvariantCulture, $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)}");
+            key.Append(CultureInfo.InvariantCulture, $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)}");
         return key.ToString();
     }
 }

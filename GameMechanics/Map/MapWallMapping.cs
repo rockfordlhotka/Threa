@@ -7,14 +7,14 @@ namespace GameMechanics.Map;
 
 /// <summary>
 /// A stored map document's walls (grid squares, <see cref="MapWallDto"/>) as the geometry's walls
-/// (meters, <see cref="MapWall"/>), for <see cref="MapGeometry"/>: movement, sight, cover. Every wall
-/// of the document counts, whatever layer it is on (layers that take walls out of play are stage 6's).
+/// (meters, <see cref="MapWall"/>), for <see cref="MapGeometry"/>: movement, sight, cover. The walls in
+/// play count (<see cref="MapLayers.WallsInPlay"/>: a hidden Overlay or Objects layer's walls block nobody).
 /// </summary>
 public static class MapWallMapping
 {
-    /// <summary>The document's walls in meters (squares × the grid's <see cref="MapGridDto.MetersPerSquare"/>).</summary>
+    /// <summary>The document's walls in play, in meters (squares × the grid's <see cref="MapGridDto.MetersPerSquare"/>).</summary>
     public static IReadOnlyList<MapWall> ToGeometry(MapDocumentDto doc) =>
-        doc.Walls.Select(w => ToGeometry(w, MetersPerSquare(doc))).ToList();
+        MapLayers.WallsInPlay(doc).Select(w => ToGeometry(w, MetersPerSquare(doc))).ToList();
 
     /// <summary>One wall in meters.</summary>
     public static MapWall ToGeometry(MapWallDto wall, double metersPerSquare) =>

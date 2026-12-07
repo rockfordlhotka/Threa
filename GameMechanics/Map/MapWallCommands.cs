@@ -110,12 +110,14 @@ public static class MapWallChanges
 
     /// <summary>
     /// Adds a drawn line (<paramref name="points"/>: x0, y0, x1, y1, ... in squares) as walls of
-    /// <paramref name="kind"/>, one per piece, on the document's Walls layer (made if it has none).
+    /// <paramref name="kind"/>, one per piece, on layer <paramref name="layerId"/> when the document has it and it takes
+    /// walls (<see cref="MapLayers.HoldsWalls"/>: a wall on a hidden overlay counts once it's revealed), otherwise on the
+    /// document's Walls layer (made if it has none).
     /// Points are kept on the map; zero-length pieces are skipped. Not <see cref="MapWallDto.Imported"/>:
     /// a re-import keeps them. Throws <see cref="InvalidOperationException"/> (a message for the
     /// user) for fewer than two different points or too many walls.
     /// </summary>
-    public static List<MapWallDto> AddLine(MapDocumentDto doc, IReadOnlyList<double> points, WallKind kind)
+    public static List<MapWallDto> AddLine(MapDocumentDto doc, IReadOnlyList<double> points, WallKind kind, Guid? layerId = null)
     {
         if (points.Count / 2 > MaxPoints)
             throw new InvalidOperationException($"A line can have at most {MaxPoints} points.");
@@ -123,7 +125,7 @@ public static class MapWallChanges
         for (int i = 0; i + 1 < points.Count; i += 2)
             corners.Add(OnMap(doc, points[i], points[i + 1]));
 
-        var layer = UniversalVtt.Layer(doc, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: UniversalVtt.MaxOrder(doc) + 1);
+        var layer = MapLayers.LayerFor(doc, layerId, MapLayers.HoldsWalls, MapLayerKind.Walls, "Walls", visibleIfNew: false);
         var added = new List<MapWallDto>();
         for (int i = 1; i < corners.Count; i++)
         {
@@ -269,6 +271,11 @@ public class MapWallEditor : CommandBase<MapWallEditor>
     private Task ExecuteAsync(int mapId, double[] points, WallKind kind, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
         ChangeAsync(mapId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, mapDal, unitOfWork);
 
+    /// <summary>Adds a drawn line as walls of <paramref name="kind"/> on layer <paramref name="layerId"/> (stage 6; the Walls layer if it doesn't take walls).</summary>
+    [Execute]
+    private Task ExecuteAsync(int mapId, double[] points, WallKind kind, Guid layerId, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
+        ChangeAsync(mapId, doc => MapWallChanges.AddLine(doc, points ?? [], kind, layerId).Count, mapDal, unitOfWork);
+
     /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>; the door state only if the editor changed it).</summary>
     [Execute]
     private Task ExecuteAsync(int mapId, MapWallSettings settings, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork) =>
@@ -328,6 +335,12 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
     private Task ExecuteAsync(Guid tableId, int sceneId, double[] points, WallKind kind,
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
         ChangeAsync(tableId, sceneId, doc => MapWallChanges.AddLine(doc, points ?? [], kind).Count, sceneDal, unitOfWork, updates);
+
+    /// <summary>Adds a drawn line as walls of <paramref name="kind"/> on layer <paramref name="layerId"/> (stage 6; the Walls layer if it doesn't take walls).</summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int sceneId, double[] points, WallKind kind, Guid layerId,
+        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
+        ChangeAsync(tableId, sceneId, doc => MapWallChanges.AddLine(doc, points ?? [], kind, layerId).Count, sceneDal, unitOfWork, updates);
 
     /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a secret door revealed, a door's state only if the editor changed it...</summary>
     [Execute]
@@ -417,8 +430,9 @@ public class DoorSetter : CommandBase<DoorSetter>
             }
             else
             {
-                // A secret door isn't there for players: the same answer as no door at all
-                if (door == null || door.Door != MapDoorKind.Door)
+                // A secret door isn't there for players: the same answer as no door at all; nor is a
+                // door on a layer out of play or a GM layer (stage 6)
+                if (door == null || door.Door != MapDoorKind.Door || !MapLayers.DoorShownToPlayers(scene.Document, door.LayerId))
                     throw new InvalidOperationException(WallMessages.DoorGone);
                 if (state == MapDoorState.Locked)
                     throw new InvalidOperationException(WallMessages.OnlyGmLocks);
@@ -471,7 +485,8 @@ public class DoorSetter : CommandBase<DoorSetter>
         var middle = new MapPoint(token.X * mps, token.Y * mps);
         if (MapGeometry.DistanceToSegment(middle, wall.A, wall.B) - Radius(token) > ReachMeters + 1e-9)
             return DoorReach.TooFar;
-        var others = doc.Walls.Where(w => w.Id != door.Id).Select(w => MapWallMapping.ToGeometry(w, mps)).ToList();
+        // The walls in play (a hidden layer's walls are in nobody's way)
+        var others = MapLayers.WallsInPlay(doc).Where(w => w.Id != door.Id).Select(w => MapWallMapping.ToGeometry(w, mps)).ToList();
         var ab = wall.B - wall.A;
         var lengthSquared = MapPoint.Dot(ab, ab);
         var t = lengthSquared < 1e-12 ? 0.5 : Math.Clamp(MapPoint.Dot(middle - wall.A, ab) / lengthSquared, 0.1, 0.9);

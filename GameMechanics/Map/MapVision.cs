@@ -282,11 +282,39 @@ public sealed class MapLightField
             Color = (light.Color ?? string.Empty).TrimStart('#') is { Length: >= 6 } hex ? hex[..6] : null
         };
 
-    /// <summary>A scene document's light field (its walls and lights in meters).</summary>
-    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls)
+    /// <summary>A scene document's light field (its walls and its lights in play, in meters).</summary>
+    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls) => For(doc, walls, []);
+
+    /// <summary>
+    /// A scene's light field: the document's lights in play (<see cref="MapLayers.LightsInPlay"/>)
+    /// and the lights its tokens carry (<paramref name="tokens"/>: those in play for players, a torch
+    /// on a hidden layer or hidden by the GM lights nothing; <see cref="TokenLight"/>).
+    /// </summary>
+    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls, IEnumerable<SceneTokenDto> tokens)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
-        return new MapLightField(doc.AmbientLight, doc.Lights.Select(l => ToGeometry(l, mps)), walls);
+        var lights = MapLayers.LightsInPlay(doc).Select(l => ToGeometry(l, mps))
+            .Concat(tokens.Select(t => TokenLight(doc, t)).OfType<MapLight>());
+        return new MapLightField(doc.AmbientLight, lights, walls);
+    }
+
+    /// <summary>
+    /// The light a token carries, in meters, around its middle, stopped by walls that stop light;
+    /// null when it carries none (no radius) or players may not see it (<see cref="SceneView.PlayersSee(SceneTokenDto, MapDocumentDto)"/>).
+    /// </summary>
+    public static MapLight? TokenLight(MapDocumentDto doc, SceneTokenDto token)
+    {
+        if (token.Light is not { } light || Math.Max(light.BrightRadius, light.DimRadius) <= 0 || !SceneView.PlayersSee(token, doc))
+            return null;
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        return ToGeometry(new MapLightDto
+        {
+            Id = token.Id,
+            Position = new MapPointDto { X = token.X, Y = token.Y },
+            BrightRadius = light.BrightRadius,
+            DimRadius = Math.Max(light.BrightRadius, light.DimRadius),
+            Color = light.Color
+        }, mps);
     }
 }
 

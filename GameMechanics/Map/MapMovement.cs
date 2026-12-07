@@ -105,14 +105,13 @@ public static class MapMovement
 
     /// <summary>
     /// The difficult-terrain regions of a document in meters (the geometry's <see cref="MapRegion"/>s),
-    /// for <see cref="MapGeometry.PathLength"/>. Every region counts, whatever its layer (layers that
-    /// take things out of play are stage 6's). A region with too few points for its shape is skipped.
+    /// for <see cref="MapGeometry.PathLength"/>. The regions in play count (<see cref="MapLayers.RegionsInPlay"/>). A region with too few points for its shape is skipped.
     /// </summary>
     public static IReadOnlyList<MapRegion> DifficultRegions(MapDocumentDto doc)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var result = new List<MapRegion>();
-        foreach (var region in doc.Regions.Where(r => r.Terrain == MapTerrain.Difficult))
+        foreach (var region in MapLayers.RegionsInPlay(doc).Where(r => r.Terrain == MapTerrain.Difficult))
         {
             if (Shape(region, mps) is { } shape)
                 result.Add(new MapRegion(shape) { Id = region.Id.ToString(), Terrain = TerrainKind.Difficult });

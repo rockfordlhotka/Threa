@@ -21,6 +21,26 @@ internal static class MapWallScript
             move = w.Move.ToString(),
             sight = w.Sight.ToString(),
             light = w.Light.ToString(),
-            cover = w.Cover.ToString()
+            cover = w.Cover.ToString(),
+            // Stage 6: a wall on a hidden overlay is drawn faded (the GM's view)
+            inPlay = w.InPlay
         }).ToArray();
+
+    /// <summary>The art on a viewer's other layers, as the canvas module (threa-map.js setOverlays) takes it.</summary>
+    public static object[] OverlaysForCanvas(IEnumerable<MapOverlayInfo>? overlays) =>
+        (overlays ?? []).Select(o => (object)new
+        {
+            id = o.Id,
+            url = o.Url,
+            x = o.X,
+            y = o.Y,
+            width = o.Width,
+            height = o.Height,
+            rotation = o.Rotation,
+            hiddenFromPlayers = o.HiddenFromPlayers
+        }).ToArray();
+
+    /// <summary>The GM's notes, as the canvas module (threa-map.js setNotes) takes them.</summary>
+    public static object[] NotesForCanvas(IEnumerable<MapNoteInfo>? notes) =>
+        (notes ?? []).Select(n => (object)new { id = n.Id, x = n.X, y = n.Y, text = n.Text, inPlay = n.InPlay }).ToArray();
 }

@@ -186,8 +186,9 @@ public static class MapRegionChanges
         StopToken = t.StopToken,
         Message = Text(t.Message, MaxTextLength),
         MessageTo = Enum.IsDefined(t.MessageTo) ? t.MessageTo : MapTriggerMessageTo.Table,
-        RevealLayerId = t.RevealLayerId is { } reveal && doc.Layers.Any(l => l.Id == reveal) ? reveal : null,
-        HideLayerId = t.HideLayerId is { } hide && doc.Layers.Any(l => l.Id == hide) ? hide : null,
+        // Only an overlay or object layer is revealed and hidden (stage 6, MapLayers.CanReveal)
+        RevealLayerId = t.RevealLayerId is { } reveal && doc.Layers.Any(l => l.Id == reveal && MapLayers.CanReveal(l.Kind)) ? reveal : null,
+        HideLayerId = t.HideLayerId is { } hide && doc.Layers.Any(l => l.Id == hide && MapLayers.CanReveal(l.Kind)) ? hide : null,
         EffectTemplateId = t.EffectTemplateId is > 0 ? t.EffectTemplateId : null,
         EffectName = t.EffectTemplateId is > 0 ? Text(t.EffectName, MaxNameLength) : null,
         DoorId = t.DoorId is { } door && doc.Walls.Any(w => w.Id == door && w.Door != MapDoorKind.None) ? door : null,
@@ -276,7 +277,8 @@ public static class RegionTriggers
             return result;
         var mps = MapWallMapping.MetersPerSquare(doc);
         var points = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
-        foreach (var region in doc.Regions)
+        // Only regions in play: a hidden layer's regions don't trigger (stage 6, MapLayers)
+        foreach (var region in MapLayers.RegionsInPlay(doc))
         {
             if (MapMovement.Shape(region, mps) is not { } shape)
                 continue;
@@ -389,7 +391,8 @@ public static class RegionTriggers
     {
         var hits = new List<RegionTriggerHit>();
         var list = tokens.ToList();
-        foreach (var region in doc.Regions)
+        // Only regions in play (stage 6, MapLayers)
+        foreach (var region in MapLayers.RegionsInPlay(doc))
         {
             foreach (var trigger in region.Triggers.Where(t => t.When == MapTriggerWhen.TokenEndsRoundInside))
             {

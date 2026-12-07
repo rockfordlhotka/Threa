@@ -33,6 +33,7 @@ internal static class SchemaInitializer
         new(11, "Battle maps: the sprint a token's character took this round, and difficult terrain crossed", AddTokenRoundSprint),
         new(12, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
         new(13, "Battle maps: what NPCs have seen of a scene, kept apart from the party's", AddNpcExploration),
+        new(14, "Battle maps: object tokens' layer, item template and light; token images in the image index", AddObjectTokenColumns),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -443,6 +444,25 @@ internal static class SchemaInitializer
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundSprint INTEGER NOT NULL DEFAULT 0");
         if (!ColumnExists(connection, transaction, "SceneTokens", "RoundDifficultTerrain"))
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundDifficultTerrain INTEGER NOT NULL DEFAULT 0");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 6)": an object token is on a layer (it comes into and goes
+    // out of play with it), may stand for an item template and may carry a light (JSON: radii in
+    // squares, color). A token's own image is indexed with its scene's images, so the image endpoint
+    // lets the table see it
+    private static void AddObjectTokenColumns(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "LayerId"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN LayerId TEXT");
+        if (!ColumnExists(connection, transaction, "SceneTokens", "ItemTemplateId"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN ItemTemplateId INTEGER");
+        if (!ColumnExists(connection, transaction, "SceneTokens", "Light"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN Light TEXT");
+        Execute(connection, transaction, @"
+            INSERT INTO MapImageUses (ImageId, SceneId)
+                SELECT DISTINCT t.ImageId, t.SceneId FROM SceneTokens t
+                WHERE t.ImageId IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM MapImageUses u WHERE u.ImageId = t.ImageId AND u.SceneId = t.SceneId);");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

@@ -66,6 +66,13 @@ public interface ISceneDal
     /// </summary>
     Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token);
 
+    /// <summary>
+    /// Changes a token's name, image, size, hidden flag, layer, item template and light (not its
+    /// position, scene, kind, character or round movement); records its image in the image index.
+    /// Throws <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task UpdateTokenAsync(SceneTokenDto token);
+
     /// <summary>Moves a token (its position only). Throws <see cref="NotFoundException"/> for no such token.</summary>
     Task MoveTokenAsync(Guid id, double x, double y);
 
