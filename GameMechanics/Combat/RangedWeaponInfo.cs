@@ -169,10 +169,20 @@ public class RangedWeaponInfo
     public int DirectHitBonus { get; set; }
 
     /// <summary>
-    /// Range categories for the weapon.
+    /// The weapon's range categories as <b>range values</b> (COMBAT_SYSTEM.md "Weapon Range
+    /// Categories": meters = value², a Straight bow is 4/5/6/7), from its ranged settings
+    /// (<see cref="RangedWeaponProperties.NormalizedRanges"/>). 0 when the weapon has none set: its
+    /// ranges are unknown (<see cref="HasRanges"/>).
     /// </summary>
     public int ShortRange { get; set; }
+    /// <inheritdoc cref="ShortRange"/>
     public int MediumRange { get; set; }
+    /// <inheritdoc cref="ShortRange"/>
     public int LongRange { get; set; }
+    /// <inheritdoc cref="ShortRange"/>
     public int ExtremeRange { get; set; }
+
+    /// <summary>Whether the weapon's range values are set (a Short Range above 0): the battle map can
+    /// only work out a range category, or refuse a shot as out of range, when they are.</summary>
+    public bool HasRanges => ShortRange > 0 && ExtremeRange > 0;
 }

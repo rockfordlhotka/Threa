@@ -164,6 +164,7 @@ public class NpcAgentActions
     private readonly IActivityLogService _activityLog;
     private readonly IUnitOfWork _unitOfWork;
     private readonly TargetedExchange _exchange;
+    private readonly Map.MapQueries _map;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -181,8 +182,10 @@ public class NpcAgentActions
         ISkillDal skillDal,
         IActivityLogService activityLog,
         IUnitOfWork unitOfWork,
-        TargetedExchange exchange)
+        TargetedExchange exchange,
+        Map.MapQueries map)
     {
+        _map = map;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -362,6 +365,14 @@ public class NpcAgentActions
             throw new AgentActionException($"{npc.Name} has no weapon \"{weapon}\". Weapons: " +
                 string.Join(", ", options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name))) + ".");
 
+        // The battle map, when one is up: the range category from the distance (unless the agent
+        // named one), and no line of sight, beyond Extreme or out of reach is refused (Rocky
+        // 2026-12-06: only the GM can allow those, from the GM table)
+        var facts = await _map.GetFactsAsync(tableId, npcId, targetId);
+        attack = options.WithMap(attack, facts, target.CharacterName, fillRange: choices.Range == null);
+        if (attack.IsRefusedByMap)
+            throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+
         var cost = CombatService.GetAttackCost(attack);
         if (!attack.HasEnoughAmmo)
             throw new AgentActionException(
@@ -378,8 +389,11 @@ public class NpcAgentActions
             summary += $", called shot: {location}";
         if (choices.IsMoving)
             summary += ", moving";
-        if (attack.ActionType == TargetingActionType.RangedAttack && choices.Range is { } range)
+        if (attack.ActionType == TargetingActionType.RangedAttack && attack.Range is { } range
+            && (choices.Range != null || attack.Map != null))
             summary += $", {range} range";
+        if (attack.Map is { Known: true } map)
+            summary += $"; on the map {map.Describe()}";
         summary += ")";
 
         return new AttackPlan(npc, target, attack, summary);
@@ -388,6 +402,17 @@ public class NpcAgentActions
     #endregion
 
     #region Defend
+
+    /// <summary>
+    /// The cover the battle map suggests for the NPC against an attack on it (a ranged attack's, made
+    /// while a map was up; None otherwise): the default when the agent doesn't name cover, as on a
+    /// player's defense panel (design/BATTLE_MAP.md "Cover").
+    /// </summary>
+    public async Task<CoverType> GetSuggestedCoverAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
+        return Map.MapTargeting.DefenderCover(interaction.AttackerData);
+    }
 
     /// <summary>The defenses the NPC can use against an attack on it (passive is always one).</summary>
     public async Task<IReadOnlyList<DefenseType>> GetDefensesAsync(Guid tableId, Guid interactionId)

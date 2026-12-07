@@ -331,7 +331,66 @@ public class TargetingAttackerData
     /// A ranged attack with no range or fire mode chosen gets medium range and
     /// <see cref="DefaultFireMode"/>, as the targeting panel shows them.
     /// </summary>
-    public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null)
+    public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null) =>
+        WithCore(choices, meleeWeapon, Map, MapRangeCategory, MapRefusal, MapOverride);
+
+    // === The battle map (design/BATTLE_MAP.md "Range and reach"; Map.MapTargeting) ===
+
+    /// <summary>
+    /// What the table's active scene said about the target when the attack was built (distance,
+    /// range value, line of sight, suggested cover), or null without a map (then nothing below is set
+    /// and the attack is as it was before maps).
+    /// </summary>
+    public global::GameMechanics.Map.MapTargetFacts? Map { get; init; }
+
+    /// <summary>The ranged weapon's range category at the map's distance (OutOfRange beyond its
+    /// Extreme range); null for other attacks or without a map. <see cref="Range"/> starts from it
+    /// and the attacker can change it.</summary>
+    public RangeCategory? MapRangeCategory { get; init; }
+
+    /// <summary>Why the map refuses this attack (no line of sight, out of range, out of reach), or null.</summary>
+    public string? MapRefusal { get; init; }
+
+    /// <summary>The GM allowed the attack although the map refuses it (the map can be wrong).</summary>
+    public bool MapOverride { get; init; }
+
+    /// <summary>The map refuses the attack and the GM hasn't allowed it: it isn't started.</summary>
+    public bool IsRefusedByMap => MapRefusal != null && !MapOverride;
+
+    /// <summary>
+    /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
+    /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
+    /// only the GM can let that attack go ahead). A medical action is kept as it is.
+    /// </summary>
+    public TargetingAttackerData WithMap(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal, bool fillRange = true)
+    {
+        if (ActionType == TargetingActionType.Medical)
+            return this;
+        var choices = CurrentChoices();
+        if (fillRange && ActionType == TargetingActionType.RangedAttack && mapRange is { } category)
+            choices = CurrentChoices(category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category);
+        return WithCore(choices, null, facts, mapRange, refusal, false);
+    }
+
+    /// <summary>A copy the GM allowed although the map refuses it.</summary>
+    public TargetingAttackerData AllowedByGm() =>
+        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true);
+
+    private AttackChoices CurrentChoices(RangeCategory? range = null) => new()
+    {
+        IsMoving = IsMoving,
+        CostType = ActionCostType,
+        APBoost = APBoost,
+        FATBoost = FATBoost,
+        CalledShotLocation = CalledShotLocation,
+        UsePhysicality = UsePhysicality,
+        Range = range ?? Range,
+        FireMode = FireMode,
+        AimBonus = AimBonus
+    };
+
+    private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
+        global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -377,7 +436,11 @@ public class TargetingAttackerData
             WeaponItemId = WeaponItemId,
             SupportsSingle = SupportsSingle,
             SupportsBurst = SupportsBurst,
-            SupportsSuppression = SupportsSuppression
+            SupportsSuppression = SupportsSuppression,
+            Map = map,
+            MapRangeCategory = mapRange,
+            MapRefusal = mapRefusal,
+            MapOverride = mapOverride
         };
     }
 }

@@ -411,6 +411,71 @@ A circle / cone / line template the GM or attacker places gives `TokensIn(shape)
 a grenade (3 m), suppression, and later area spells. A `SpellLocation` can point at a region, which
 is how environmental spells get a place once magic is wired up.
 
+**Built (stage 7): range, sight and cover in the targeted exchange; targets and templates on the map.**
+
+- `MapQueries` (scoped, `GameMechanics/Map/MapQueries.cs`) reads the table's active scene (the
+  `ActiveSceneId` column, the scene's document and tokens) and gives `MapTargetFacts` for an
+  attacker and a target: meters between the tokens' edges (squares × `MetersPerSquare`, elevation
+  counted), the range value (`MapRange.RangeValue`), line of sight and exposure against the scene's
+  walls (`MapWallMapping.ToGeometry`, shared with stage 4b: every wall, whatever its layer; an open
+  door restricts nothing), the suggested cover (`MapCover.Suggest`) and whether the target is in
+  melee reach. No active scene or a token missing is `Unknown`, and then nothing changes: attacks
+  are built exactly as before. Only the table's members may ask (`AccessChecks.IsTableMemberAsync`,
+  as `SceneView` is read; anyone else gets a `SecurityException`), and a caller who doesn't see
+  every token (a player) gets `Unknown` for a pair where either token is one players aren't shown
+  (a hidden NPC), so a distance never gives a hidden token away. It is a service rather than a
+  read-only business object because its answer is about two tokens, not one stored thing, and the
+  same rule as `SceneView`'s is checked in it.
+- `AttackOptions.WithMap(attack, facts, targetName, fillRange)` and `MapTargeting` (static) turn
+  the facts into the attack: a ranged attack's `RangeCategory` is
+  `RangeModifiers.DetermineRangeCategory(rangeValue, short, medium, long, extreme)` with the
+  weapon's four range values (filled in unless an NPC agent named a range). The four are **range
+  values**, not meters (COMBAT_SYSTEM.md "Weapon Range Categories": a Straight bow is 4/5/6/7; the
+  item editor said "(m)" and now says range value, with the meters beside it).
+  `RangedWeaponProperties.NormalizedRanges` fills unset Medium/Long/Extreme in as Short + 1/+2/+3;
+  a weapon without a Short Range has unknown ranges: no category from the map and never out of
+  range (line of sight still counts). There are no metric fallbacks any more. `TargetingAttackerData`
+  carries `Map` (the facts), `MapRangeCategory`, `MapRefusal` and `MapOverride`, and keeps them
+  through the targeting panel's edits (`With`). The panel shows "On the map: 14 m (Range 4), in
+  sight" and "Short on the map" (or "changed to Medium"); the range stays the attacker's to change.
+  The range → TV conversion (`RangeModifiers.GetBaseTV`) is untouched.
+- Refusals (Rocky 2026-12-06): no line of sight (melee and ranged), beyond the weapon's Extreme
+  range, and melee out of reach. Melee reach (`MapQueries.MeleeReach`) is Range 1 (1 m) plus
+  `MeleeReachToleranceMeters` (0.25 m), and on a square grid at least the edge gap between the two
+  tokens in diagonal squares (plus 5 cm): tokens in squares that touch, diagonals included, are
+  always in reach. On 1.5 m squares that is 1.25 m (diagonal neighbours are 1.12 m apart; two
+  squares away, 2 m, is out), on 3 m squares 3.29 m (diagonal neighbours 3.24 m; two squares away,
+  5 m, is out). A medical action is never refused by the map. Players: the Actions tab's target list
+  shows the refusal and starts nothing; NPC agents: `attack` fails with the reason before anything
+  reaches the GM. The GM: the GM table's character modal shows the refusal with **Allow anyway**
+  (`TargetingAttackerData.AllowedByGm`); the attack panel then says "Allowed by the GM: ...". An
+  allowed attack beyond Extreme is shot at Extreme.
+- Cover is for ranged attacks only: the defender's panel starts at the map's suggestion and says
+  so ("The map suggests half cover"; "changed to ..."), an NPC agent's `defend` without `cover`
+  takes it (`NpcAgentActions.GetSuggestedCoverAsync`), and a defender who never answered gets it
+  with the passive defense at the end of the round (`ExchangePayments.EndOfRoundAsync`). Full
+  (no line of sight, an attack the GM allowed anyway) becomes ThreeQuarters, the most the rules
+  count.
+- The facts are taken when the attack is started (as the targeting panel's other defaults are);
+  tokens moving during the exchange don't change them.
+- Picking targets: a click (no drag) on a token calls `TokenClicked(id)` in `MapView` (an additive
+  callback in `threa-map.js`). On the Play page's Map tab a click on a character the player may
+  attack (the Actions tab's targets: not themselves, not hidden NPCs) shows a card with the facts
+  and **Melee** / **Ranged (weapon, category)** buttons, built and checked as above and started
+  through the page's `InitiateTargeting`, the Actions tab's entry point; a refused one is disabled
+  with its reason. The Actions tab's target list shows each target's facts too. Nothing is sent
+  per mouse move: no hover readout; the facts show on the card and in the attack screen. A GM's
+  click does nothing new yet (the GM attacks from the character modal).
+- Area templates: an **Area** tool on every map view (Play, GM table, the table-facing screen):
+  a circle (radius, 3 m by default: a grenade), a cone (length and angle, 60° by default) or a line
+  (length and width, 1 m by default); click where a circle lands, press and drag the way a cone or
+  line points. `MapTemplate` (`GameMechanics/Map/MapTargeting.cs`) makes the shape in meters and
+  `MapTemplate.TokensIn` lists the tokens whose footprint overlaps it (`MapGeometry.TokensIn`,
+  footprints from `SizeMeters`), from the viewer's own view (a player isn't told about hidden NPCs)
+  and where the tokens are now. The list is shown under the toolbar, and those tokens are ringed;
+  it is information: the GM applies the effect, as the rules say. Templates are transient: drawn
+  for the viewer who placed them only, not stored, not shared; a new scene clears them.
+
 ### Regions and triggers
 
 A region is a shape with zero or more triggers:
@@ -647,8 +712,8 @@ One PR each; each leaves the app working.
 5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
    switch, hidden tokens, view-as, the fog brush.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
-7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
-   map; area templates.
+7. **Combat** (built): range, line of sight and cover into the targeted exchange; pick targets on
+   the map; area templates.
 8. **Movement**: `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
    MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.

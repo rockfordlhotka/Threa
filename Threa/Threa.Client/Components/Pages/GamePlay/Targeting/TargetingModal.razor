@@ -88,6 +88,7 @@
                                             ActionType="@Interaction.AttackerData.ActionType"
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
                                             Options="@(IsAttacker ? DefenseOptions.None : DefenderOptions ?? DefenseOptions.None)"
+                                            MapSuggestedCover="@MapCover(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
@@ -166,6 +167,12 @@
     public EventCallback OnAcceptDamage { get; set; }
 
     private bool damageAccepted;
+
+    // The battle map's cover suggestion for a ranged attack made while a map was up (else none)
+    private static CoverType? MapCover(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true }
+            ? GameMechanics.Map.MapTargeting.DefenderCover(attack)
+            : null;
 
     private string GetHeaderClass()
     {

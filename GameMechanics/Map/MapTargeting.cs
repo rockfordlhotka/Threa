@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using GameMechanics.Combat;
+using GameMechanics.Messaging;
+
+namespace GameMechanics.Map;
+
+/// <summary>
+/// What the map's facts (<see cref="MapTargetFacts"/>) mean for an attack (design/BATTLE_MAP.md
+/// "Range and reach", "Cover"; Rocky 2026-12-06): the range category comes from the distance and the
+/// weapon's range values; no line of sight, beyond Extreme and melee out of reach are refusals for
+/// players and NPC agents, which the GM can allow anyway; the target's cover is suggested for a
+/// ranged attack only. Range and cover are filled in, never forced: the attacker and the defender
+/// (or the GM) can change them.
+/// </summary>
+public static class MapTargeting
+{
+    /// <summary>The weapon's range category at the map's distance (its range values, COMBAT_SYSTEM.md);
+    /// OutOfRange beyond its Extreme range; null when the weapon's range values aren't set.</summary>
+    public static RangeCategory? RangeCategory(MapTargetFacts facts, RangedWeaponInfo weapon) =>
+        weapon.HasRanges
+            ? RangeModifiers.DetermineRangeCategory(facts.RangeValue,
+                weapon.ShortRange, weapon.MediumRange, weapon.LongRange, weapon.ExtremeRange)
+            : null;
+
+    /// <summary>
+    /// Why the map refuses an attack, or null when it doesn't (or doesn't know). A medical action is
+    /// never refused by the map (how close a medic must be isn't in the rules).
+    /// </summary>
+    /// <param name="mapRange">The ranged weapon's category at the distance (<see cref="RangeCategory(MapTargetFacts, RangedWeaponInfo)"/>).</param>
+    /// <param name="weapon">The ranged weapon, for its Extreme range in the message.</param>
+    public static string? Refusal(TargetingActionType actionType, MapTargetFacts facts, string targetName,
+        RangeCategory? mapRange = null, RangedWeaponInfo? weapon = null)
+    {
+        if (!facts.Known || actionType == TargetingActionType.Medical)
+            return null;
+        var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
+        if (!facts.HasLineOfSight)
+            return $"{targetName} can't be seen from here: the map shows no line of sight.";
+        if (actionType == TargetingActionType.RangedAttack && mapRange == Combat.RangeCategory.OutOfRange)
+            return $"{targetName} is out of range: {meters} m away (Range {facts.RangeValue}), beyond " +
+                   $"{(weapon != null ? $"the {weapon.Name}'s Extreme range ({weapon.ExtremeRange})" : "the weapon's Extreme range")}.";
+        if (actionType == TargetingActionType.MeleeAttack && !facts.InMeleeReach)
+            return $"{targetName} is out of reach: {meters} m away; a melee attack reaches " +
+                   $"{facts.MeleeReachMeters.ToString("0.##", CultureInfo.InvariantCulture)} m (Range 1, or the next square).";
+        return null;
+    }
+
+    /// <summary>
+    /// The cover the map suggests for the defender against <paramref name="attack"/>: the map's
+    /// suggestion for a ranged attack (Full, no line of sight, as ThreeQuarters: an attack the GM
+    /// allowed anyway gets the most cover the rules count), None for melee, medical or no map.
+    /// </summary>
+    public static CoverType DefenderCover(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true } facts
+            ? facts.SuggestedCover == CoverType.Full ? CoverType.ThreeQuarters : facts.SuggestedCover
+            : CoverType.None;
+
+}
+
+/// <summary>The shapes of an area template (design/BATTLE_MAP.md "Area effects").</summary>
+public enum MapTemplateKind
+{
+    /// <summary>A circle around a point (a grenade's 3 m).</summary>
+    Circle,
+
+    /// <summary>A cone from a point towards another.</summary>
+    Cone,
+
+    /// <summary>A line from a point towards another.</summary>
+    Line
+}
+
+/// <summary>
+/// An area template placed on a scene: where it starts and which way it points, in grid squares, and
+/// its size in meters. Templates aren't stored: the viewer places one, and is shown who is inside
+/// (the GM applies the effect, as the rules say).
+/// </summary>
+/// <param name="X">The circle's middle, or where a cone or line starts (squares).</param>
+/// <param name="Y">As <paramref name="X"/>.</param>
+/// <param name="TowardX">A point the cone or line points at (squares); ignored for a circle.</param>
+/// <param name="TowardY">As <paramref name="TowardX"/>.</param>
+/// <param name="SizeMeters">The circle's radius, or the cone's or line's length.</param>
+/// <param name="WidthMeters">A line's width.</param>
+/// <param name="AngleDegrees">A cone's width as an angle.</param>
+public sealed record MapTemplate(MapTemplateKind Kind, double X, double Y, double TowardX, double TowardY,
+    double SizeMeters, double WidthMeters = MapTemplate.DefaultLineWidth, double AngleDegrees = MapTemplate.DefaultConeAngle)
+{
+    /// <summary>A line's width when none is given (one person wide).</summary>
+    public const double DefaultLineWidth = 1.0;
+
+    /// <summary>A cone's angle when none is given.</summary>
+    public const double DefaultConeAngle = 60;
+
+    /// <summary>The template as a shape in meters, on a grid of <paramref name="metersPerSquare"/>.</summary>
+    public IMapShape Shape(double metersPerSquare)
+    {
+        var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
+        var origin = new MapPoint(X * mps, Y * mps);
+        var size = Math.Max(0, SizeMeters);
+        if (Kind == MapTemplateKind.Circle)
+            return new MapCircle(origin, size);
+        var toward = new MapPoint(TowardX * mps, TowardY * mps);
+        // No direction given (a click without a drag): to the right
+        var direction = (toward - origin).Length < MapGeometry.Epsilon ? 0 : (toward - origin).Degrees;
+        return Kind == MapTemplateKind.Cone
+            ? MapShapes.Cone(origin, direction, AngleDegrees, size)
+            : MapShapes.Line(origin, origin + MapPoint.FromDegrees(direction, size), WidthMeters);
+    }
+
+    /// <summary>The tokens of a viewer's scene whose footprint overlaps the template (the viewer's
+    /// own view: a player isn't told about tokens they don't see).</summary>
+    public IReadOnlyList<SceneTokenInfo> TokensIn(SceneView view) =>
+        !view.HasScene || view.Tokens == null
+            ? []
+            : TokensIn(view.Tokens, t => (t.X, t.Y, t.SizeMeters), view.MetersPerSquare);
+
+    /// <summary>The tokens whose footprint overlaps the template, each placed by
+    /// <paramref name="place"/> (its middle in squares and its size in meters; a token moved since
+    /// the view was fetched is where it is now).</summary>
+    public IReadOnlyList<T> TokensIn<T>(IEnumerable<T> tokens, Func<T, (double X, double Y, double SizeMeters)> place,
+        double metersPerSquare)
+    {
+        var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
+        return MapGeometry.TokensIn(Shape(mps), tokens, t =>
+        {
+            var (x, y, size) = place(t);
+            return new MapFootprint(new MapPoint(x * mps, y * mps), size > 0 ? size : MapFootprint.HumanSize);
+        }).ToList();
+    }
+}

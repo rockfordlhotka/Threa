@@ -61,7 +61,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional FAT spent for +1 AV each.")] int fatBoost = 0,
         [Description("Optional called shot (-2 AV): Head, Torso, LeftArm, RightArm, LeftLeg or RightLeg.")] string? calledShot = null,
         [Description("Optional: the NPC is moving (-2 AV).")] bool moving = false,
-        [Description("Ranged only: Short, Medium (default), Long or Extreme.")] string? range = null,
+        [Description("Ranged only: Short, Medium, Long or Extreme. Default: from the distance on the battle map when one is up (no line of sight, beyond Extreme and melee out of reach are refused), else Medium.")] string? range = null,
         [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
         CancellationToken cancellationToken = default)
     {
@@ -111,7 +111,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional, against ranged attacks: the NPC is moving.")] bool moving = false,
         [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
-        [Description("Optional cover: None (default), Half, ThreeQuarters or Full.")] string? cover = null,
+        [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -120,7 +120,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var defenseType = ParseEnum<DefenseType>(defense, nameof(defense));
             var costType = ParseCost(payWith);
             int ap = NotNegative(apBoost, nameof(apBoost)), fat = NotNegative(fatBoost, nameof(fatBoost));
-            var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? CoverType.None;
+            var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
             // with these choices
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices

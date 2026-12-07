@@ -45,6 +45,64 @@
         <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
     </div>
 
+    @if (activeTool == "template" && HasScene)
+    {
+        @* Area templates (design/BATTLE_MAP.md "Area effects"): drawn for this viewer only, not stored *@
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-testid="map-template-controls">
+            <select class="form-select form-select-sm w-auto" value="@templateKind" @onchange="SetTemplateKindAsync" data-testid="map-template-kind">
+                <option value="@MapTemplateKind.Circle">Circle</option>
+                <option value="@MapTemplateKind.Cone">Cone</option>
+                <option value="@MapTemplateKind.Line">Line</option>
+            </select>
+            <label class="d-flex align-items-center gap-1">
+                @(templateKind == MapTemplateKind.Circle ? "Radius" : "Length")
+                <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0.5" step="0.5"
+                       value="@templateSize" @onchange="e => SetTemplateNumberAsync(e, MinTemplateMeters, MaxTemplateMeters, v => templateSize = v)" data-testid="map-template-size" /> m
+            </label>
+            @if (templateKind == MapTemplateKind.Line)
+            {
+                <label class="d-flex align-items-center gap-1">
+                    Width
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="0.5" step="0.5"
+                           value="@templateWidth" @onchange="e => SetTemplateNumberAsync(e, MinTemplateMeters, MaxTemplateMeters, v => templateWidth = v)" /> m
+                </label>
+            }
+            @if (templateKind == MapTemplateKind.Cone)
+            {
+                <label class="d-flex align-items-center gap-1">
+                    Angle
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="5" max="360" step="5"
+                           value="@templateAngle" @onchange="e => SetTemplateNumberAsync(e, 5, 360, v => templateAngle = v)" /> °
+                </label>
+            }
+            <span class="item-meta">@(templateKind == MapTemplateKind.Circle ? "Click where it lands." : "Press where it starts and drag the way it points.")</span>
+            @if (template != null)
+            {
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearTemplateAsync">Clear</button>
+            }
+        </div>
+    }
+    @if (template != null && templateTokens != null)
+    {
+        <div class="alert alert-secondary py-1 px-2 mb-2 small d-flex align-items-center gap-2" data-testid="map-template-tokens">
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 order-last ms-auto" @onclick="ClearTemplateAsync"
+                    title="Take the area off the map" data-testid="map-template-clear">Clear</button>
+            <span>
+                <i class="bi bi-bullseye"></i>
+                @if (templateTokens.Count == 0)
+                {
+                    <text>No one is in the area.</text>
+                }
+                else
+                {
+                    <text>In the area (@templateTokens.Count): </text>
+                    @string.Join(", ", templateTokens.Select(t => t.Name))
+                    <span class="item-meta"> (the GM applies the effect to them)</span>
+                }
+            </span>
+        </div>
+    }
+
     @if (Error != null)
     {
         <div class="alert alert-warning py-1 px-2 mb-2 d-flex justify-content-between align-items-center" data-testid="map-error">
@@ -132,9 +190,24 @@
     [
         ("select", "bi-cursor", "Move"),
         ("ruler", "bi-rulers", "Ruler"),
-        ("ping", "bi-broadcast", "Ping")
+        ("ping", "bi-broadcast", "Ping"),
+        ("template", "bi-bullseye", "Area")
     ];
 
+    /// <summary>A token was clicked (not dragged): e.g. the Play page offers to attack it.</summary>
+    [Parameter]
+    public EventCallback<SceneTokenInfo> OnTokenClicked { get; set; }
+
+    // The area template this viewer placed (not stored, not shared) and who is in it
+    private MapTemplateKind templateKind = MapTemplateKind.Circle;
+    private double templateSize = 3;
+    private double templateWidth = MapTemplate.DefaultLineWidth;
+    private double templateAngle = MapTemplate.DefaultConeAngle;
+    private MapTemplate? template;
+    private IReadOnlyList<SceneTokenInfo>? templateTokens;
+    private int? templateSceneId;
+    // Where each shown token is now, in squares (a TokenMoved update moves it without a fetch)
+    private Dictionary<Guid, (double X, double Y)> tokenPositions = [];
     private static readonly (string Tool, string Icon, string Label)[] WallTools =
     [
         ("wall-draw", "bi-pencil", "Draw walls"),
@@ -214,7 +287,13 @@
         {
             module = await JS.InvokeAsync<IJSObjectReference>("import", "/" + Assets["js/map/threa-map.js"].ToString().TrimStart('/'));
             selfRef = DotNetObjectReference.Create(this);
-            map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new { allowDrag = AllowDrag });
+            map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new
+            {
+                allowDrag = AllowDrag,
+                // Only a host that takes token clicks (the Play page) gets them; elsewhere a click
+                // on a token over a door is the door's
+                tokenClicks = OnTokenClicked.HasDelegate
+            });
             if (disposed)
             {
                 await DestroyMapAsync();
@@ -250,6 +329,8 @@
                 reloadAgain = false;
                 await LoadViewAsync();
                 await PushViewAsync();
+                if (template != null)
+                    await MarkTemplateTokensAsync();
             } while (reloadAgain && !disposed);
         }
         finally
@@ -292,6 +373,12 @@
         }
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
+        tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
+        // A placed template belongs to its scene; on the same scene it lists who is in it now
+        if (template != null && view?.SceneId != templateSceneId)
+            await ClearTemplateAsync();
+        else
+            ListTemplateTokens();
         FollowSelectedWall();
         await OnViewChanged.InvokeAsync(view);
     }
@@ -388,7 +475,16 @@
                     case MapUpdateKind.TokenMoved:
                         // Only a token this viewer was sent; the position is the stored one
                         if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
+                        {
                             await map.InvokeVoidAsync("moveToken", tokenId, message.X, message.Y);
+                            tokenPositions[tokenId] = (message.X, message.Y);
+                            if (template != null)
+                            {
+                                ListTemplateTokens();
+                                await MarkTemplateTokensAsync();
+                                StateHasChanged();
+                            }
+                        }
                         break;
                     case MapUpdateKind.Ping:
                         if (map != null && message.SceneId == view?.SceneId)
@@ -589,7 +685,129 @@
         if (tool != "wall-select")
             await CloseWallAsync();
         if (map != null)
+        {
             await map.InvokeVoidAsync("setTool", tool);
+            if (tool == "template")
+                await PushTemplateSpecAsync();
+        }
+    }
+
+    /// <summary>The module: a token was clicked without dragging it.</summary>
+    [JSInvokable]
+    public async Task TokenClicked(string tokenId)
+    {
+        if (!Guid.TryParse(tokenId, out var id) || view?.Tokens?.FirstOrDefault(t => t.Id == id) is not { } token)
+            return;
+        await OnTokenClicked.InvokeAsync(token);
+    }
+
+    /// <summary>The module: an area template was placed from (x, y) towards (towardX, towardY), in squares.</summary>
+    [JSInvokable]
+    public async Task TemplatePlaced(double x, double y, double towardX, double towardY)
+    {
+        if (view?.HasScene != true)
+            return;
+        template = new MapTemplate(templateKind, x, y, towardX, towardY, templateSize, templateWidth, templateAngle);
+        templateSceneId = view.SceneId;
+        ListTemplateTokens();
+        await MarkTemplateTokensAsync();
+        StateHasChanged();
+    }
+
+    // Who is in the placed template, from where the tokens are now (this viewer's tokens only)
+    private void ListTemplateTokens()
+    {
+        if (template == null || view?.Tokens == null)
+        {
+            templateTokens = null;
+            return;
+        }
+        templateTokens = template.TokensIn(view.Tokens,
+            t => tokenPositions.TryGetValue(t.Id, out var p) ? (p.X, p.Y, t.SizeMeters) : (t.X, t.Y, t.SizeMeters),
+            view.MetersPerSquare);
+    }
+
+    private async Task MarkTemplateTokensAsync()
+    {
+        if (map == null) return;
+        try
+        {
+            await map.InvokeVoidAsync("markTokens", (object)(templateTokens?.Select(t => t.Id).ToArray() ?? []));
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    private async Task ClearTemplateAsync()
+    {
+        template = null;
+        templateTokens = null;
+        templateSceneId = null;
+        if (map == null) return;
+        try
+        {
+            await map.InvokeVoidAsync("clearTemplate");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    private async Task SetTemplateKindAsync(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<MapTemplateKind>(e.Value?.ToString(), out var kind))
+        {
+            templateKind = kind;
+            await TemplateSettingsChangedAsync();
+        }
+    }
+
+    // A template's sizes: half a meter up to a long line of sight's worth (Range 22)
+    private const double MinTemplateMeters = 0.5, MaxTemplateMeters = 500;
+
+    // A template setting from its box, kept within [min, max]; anything else (blank, not a number)
+    // leaves it as it was
+    private async Task SetTemplateNumberAsync(ChangeEventArgs e, double min, double max, Action<double> set)
+    {
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value))
+            set(Math.Clamp(value, min, max));
+        // Also when nothing changed: the box shows the value kept
+        await TemplateSettingsChangedAsync();
+    }
+
+    // The placed template takes the new shape or size where it is
+    private async Task TemplateSettingsChangedAsync()
+    {
+        if (template != null)
+        {
+            template = template with { Kind = templateKind, SizeMeters = templateSize, WidthMeters = templateWidth, AngleDegrees = templateAngle };
+            ListTemplateTokens();
+        }
+        await PushTemplateSpecAsync();
+        await MarkTemplateTokensAsync();
+    }
+
+    private async Task PushTemplateSpecAsync()
+    {
+        if (map == null) return;
+        try
+        {
+            await map.InvokeVoidAsync("setTemplate", new
+            {
+                kind = templateKind.ToString(),
+                sizeMeters = templateSize,
+                widthMeters = templateWidth,
+                angleDegrees = templateAngle
+            });
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
     }
 
     private async Task FitAsync()

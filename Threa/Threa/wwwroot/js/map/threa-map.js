@@ -16,6 +16,7 @@ const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 8;
 const DRAG_THRESHOLD = 4; // screen pixels before a press becomes a drag
 const PING_MS = 1600;
+const DOOR_PREFER_PX = 4; // a click this close to a door's line under a token is the door's
 
 const COLORS = {
     background: 0x1b1d23,
@@ -121,7 +122,8 @@ function loadTexture(url) {
 
 /**
  * Creates the map in `host` (an empty element that sets its size). `dotnet` is a
- * DotNetObjectReference with MoveToken(id, x, y) and Ping(x, y). Options: { allowDrag }.
+ * DotNetObjectReference with MoveToken(id, x, y) and Ping(x, y); TokenClicked(id) and
+ * TemplatePlaced(x, y, towardX, towardY) (stage 7). Options: { allowDrag }.
  */
 export async function create(host, dotnet, options) {
     const map = new ThreaMap(host, dotnet, options || {});
@@ -134,6 +136,9 @@ class ThreaMap {
         this.host = host;
         this.dotnet = dotnet;
         this.allowDrag = options.allowDrag !== false;
+        // The host takes token clicks (TokenClicked: the Play page's attack card); without it a
+        // click on a token isn't the token's, so a door under it still opens
+        this.tokenClicks = !!options.tokenClicks;
         this.tool = 'select';
         this.scene = null;
         this.sceneKey = null;
@@ -320,6 +325,7 @@ class ThreaMap {
 
     setOptions(options) {
         if (options && 'allowDrag' in options) this.allowDrag = !!options.allowDrag;
+        if (options && 'tokenClicks' in options) this.tokenClicks = !!options.tokenClicks;
         this.updateCursor();
     }
 
@@ -557,7 +563,8 @@ class ThreaMap {
 
     updateCursor() {
         if (!this.app) return;
-        this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' ? 'crosshair' : 'default';
+        this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' || this.tool === 'template'
+            ? 'crosshair' : 'default';
         for (const token of this.tokens.values())
             token.view.cursor = token.data.canMove && this.allowDrag && this.tool === 'select' ? 'grab' : this.app.canvas.style.cursor;
     }
@@ -592,6 +599,15 @@ class ThreaMap {
         if (!this.scene) return;
         const global = { x: e.global.x, y: e.global.y };
         const at = this.toSquares(global);
+        // A press that ends without a drag on a token is a click: .NET hears TokenClicked (stage 7:
+        // pick a target on the map)
+        this.press = !this.tokenClicks || e.button === 2 || e.altKey || this.tool !== 'select' ? null : { token: this.tokenAt(e.target), at: global };
+        if (this.tool === 'template' && e.button !== 2 && !e.altKey) {
+            this.gesture = { kind: 'template', from: at, to: at };
+            this.markedIds = [];
+            this.drawTemplate(at, at);
+            return;
+        }
         if (e.button === 2) {
             this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
             return;
@@ -643,6 +659,13 @@ class ThreaMap {
     }
 
     onPointerMove(e) {
+        if (this.press && Math.hypot(e.global.x - this.press.at.x, e.global.y - this.press.at.y) >= DRAG_THRESHOLD)
+            this.press = null;
+        if (this.gesture && this.gesture.kind === 'template') {
+            this.gesture.to = this.toSquares({ x: e.global.x, y: e.global.y });
+            this.drawTemplate(this.gesture.from, this.gesture.to);
+            return;
+        }
         if (this.drawing && !this.gesture) {
             this.drawing.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
             this.drawDraft();
@@ -667,6 +690,23 @@ class ThreaMap {
     }
 
     onPointerUp() {
+        const press = this.press;
+        this.press = null;
+        // A click on a token is the token's (picking a target), unless it is right on the line of a
+        // door under the token: then the door's (both stay usable)
+        const pending = this.gesture;
+        const onDoorLine = !!(pending && pending.kind === 'pan' && !pending.moved && pending.door
+            && this.nearWall(pending.door, pending.start, DOOR_PREFER_PX));
+        const clickedToken = !onDoorLine && press && press.token && press.token.data && !press.token.view.destroyed ? press.token : null;
+        if (clickedToken)
+            this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
+        if (this.gesture && this.gesture.kind === 'template') {
+            const t = this.gesture;
+            this.gesture = null;
+            // .NET lists who is inside (TemplatePlaced, in squares); the template stays drawn
+            this.dotnet?.invokeMethodAsync('TemplatePlaced', t.from.x, t.from.y, t.to.x, t.to.y).catch(() => { });
+            return;
+        }
         const g = this.gesture;
         this.gesture = null;
         if (!g) return;
@@ -674,7 +714,7 @@ class ThreaMap {
             // The measurement stays until the next press
             return;
         }
-        if (g.kind === 'pan' && !g.moved && g.door) {
+        if (g.kind === 'pan' && !g.moved && g.door && !clickedToken) {
             // Where on the host, for the page's door menu
             this.dotnet?.invokeMethodAsync('DoorClicked', g.door, g.start.x, g.start.y).catch(() => { });
             return;
@@ -824,6 +864,14 @@ class ThreaMap {
     }
 
     /** The nearest wall that `filter` accepts within a few screen pixels of `at` (squares). */
+    /** Whether a screen point (CSS pixels on the canvas) is within px of a wall's line. */
+    nearWall(id, global, px) {
+        const w = (this.walls || []).find(x => x.id === id);
+        if (!w || !this.world) return false;
+        const at = this.toSquares(global);
+        return distanceToSegment(at.x, at.y, w.ax, w.ay, w.bx, w.by) <= px / (BASE * this.world.scale.x);
+    }
+
     wallAt(at, filter) {
         if (!this.walls.length) return null;
         const tolerance = WALL_HIT_PX / (BASE * this.world.scale.x);
@@ -968,5 +1016,84 @@ class ThreaMap {
             this.rulerLine = this.rulerLabel = this.rulerBox = this.rulerTag = null;
         }
         if (this.host) delete this.host.dataset.ruler;
+    }
+
+    // ----- Area templates (stage 7) -----
+    // The 'template' tool: press where the area starts (a circle's middle) and drag the way a cone
+    // or line points. Drawn here only (templates aren't stored or shared); .NET hears TemplatePlaced
+    // with the two points in squares and works out who is inside.
+
+    /** The template to place: { kind: 'Circle'|'Cone'|'Line', sizeMeters, widthMeters, angleDegrees }. */
+    setTemplate(spec) {
+        this.templateSpec = spec || null;
+        if (this.template) this.drawTemplate(this.template.from, this.template.to);
+    }
+
+    /** Takes the placed template (and its marks) off the map. */
+    clearTemplate() {
+        this.template = null;
+        this.markedIds = [];
+        if (this.templateLayer) this.templateLayer.removeChildren().forEach(c => c.destroy());
+        if (this.host) delete this.host.dataset.template;
+    }
+
+    /** Rings the tokens .NET found inside the template. */
+    markTokens(ids) {
+        this.markedIds = ids || [];
+        if (this.template) this.drawTemplate(this.template.from, this.template.to);
+    }
+
+    ensureTemplateLayer() {
+        if (this.templateLayer) return this.templateLayer;
+        // Over the tokens, under the ruler and pings
+        this.templateLayer = new Container();
+        this.world.addChildAt(this.templateLayer, this.world.getChildIndex(this.layers.ruler));
+        return this.templateLayer;
+    }
+
+    drawTemplate(from, to) {
+        if (!this.scene || !this.app) return;
+        const spec = this.templateSpec || { kind: 'Circle', sizeMeters: 3 };
+        this.template = { from, to };
+        const layer = this.ensureTemplateLayer();
+        layer.removeChildren().forEach(c => c.destroy());
+        // 1.5: GameRules.DefaultMetersPerSquare
+        const mps = this.scene.metersPerSquare > 0 ? this.scene.metersPerSquare : 1.5;
+        const size = Math.max(0, spec.sizeMeters || 0) / mps * BASE;
+        const ox = from.x * BASE, oy = from.y * BASE;
+        const dx = to.x - from.x, dy = to.y - from.y;
+        const dir = Math.hypot(dx, dy) < 1e-9 ? 0 : Math.atan2(dy, dx);
+        const g = new Graphics();
+        const style = { color: 0xff7043, alpha: 0.28 };
+        const edge = { width: 2 / this.world.scale.x, color: 0xff7043 };
+        if (spec.kind === 'Cone') {
+            const half = (spec.angleDegrees || 60) * Math.PI / 360;
+            const steps = 16;
+            g.moveTo(ox, oy);
+            for (let i = 0; i <= steps; i++) {
+                const a = dir - half + (2 * half * i) / steps;
+                g.lineTo(ox + Math.cos(a) * size, oy + Math.sin(a) * size);
+            }
+            g.closePath().fill(style).stroke(edge);
+        } else if (spec.kind === 'Line') {
+            const w = Math.max(0, spec.widthMeters || 1) / mps * BASE / 2;
+            const ux = Math.cos(dir), uy = Math.sin(dir), nx = -uy, ny = ux;
+            g.poly([ox + nx * w, oy + ny * w, ox + ux * size + nx * w, oy + uy * size + ny * w,
+                ox + ux * size - nx * w, oy + uy * size - ny * w, ox - nx * w, oy - ny * w]).fill(style).stroke(edge);
+        } else {
+            g.circle(ox, oy, size).fill(style).stroke(edge);
+        }
+        layer.addChild(g);
+        const marks = new Graphics();
+        for (const id of this.markedIds || []) {
+            const token = this.tokens.get(id);
+            if (!token) continue;
+            // Where the token is (or is sliding to), not where it is mid-slide
+            marks.circle(token.data.x * BASE, token.data.y * BASE, token.radius + 4 / this.world.scale.x)
+                .stroke({ width: 3 / this.world.scale.x, color: 0xffeb3b });
+        }
+        layer.addChild(marks);
+        // For tests and the page: where the template is, in squares
+        if (this.host) this.host.dataset.template = `${spec.kind} ${from.x.toFixed(2)},${from.y.toFixed(2)}`;
     }
 }
