@@ -419,6 +419,13 @@ Characters in the same phase act simultaneously. Earlier phases resolve before l
 
 **Multiple-action penalty:** every action after a character's first in the round takes **−1 AS**, however it was bought (not cumulative, see [Multiple Actions](COMBAT_SYSTEM.md#multiple-actions-per-round)).
 
+**Actions that take a round or longer** (Rocky 2026-12-07; details in [ACTIONS.md](ACTIONS.md#how-long-an-action-takes)): most actions are **one action**, but some take the **full round** (lighting a torch, a full-round sprint, resting, some spells) or **several rounds** (a ritual, a long casting).
+
+- A full-round action must be the character's **only action this round**: it can't be taken after they have acted, bought back time or spent AP this round, and once taken they can't buy forward or take another action.
+- It **takes effect at the end of the round**. A longer one takes effect at the end of its last round, with the character concentrating meanwhile ([CONCENTRATION_SYSTEM.md](CONCENTRATION_SYSTEM.md)).
+- **Free things are still allowed**: free positioning, passive defense, toggles that cost no AP, dropping the action.
+- **Defending actively spoils it**: a character may still dodge, parry or block (paying for it as usual), but the full-round or longer action then fails and its cost isn't refunded. So does any other action that costs AP.
+
 The round ends when nobody wants to act in any later phase, or nobody has the AP to. Then end-of-round processing runs (see [TIME_SYSTEM.md](TIME_SYSTEM.md)).
 
 Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre attacks at P. The goblin holds its regular action and attacks at P+1. Kara also takes her regular action at P+1, at normal cost but −1 AS, since it's her second action. Bram attacks at P, then again at P+2 by buying forward: 1 AP + 1 FAT on top of the attack, at −1 AS.

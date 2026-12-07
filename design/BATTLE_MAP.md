@@ -663,7 +663,7 @@ those outside see in: no rule needed, the geometry does it.
 4. Firing blind: the defender defends as their own sight allows (passive only if they don't see the
    shooter).
 5. Thermal sight: every character is warm until a creature flag says otherwise (undead, robots).
-6. Lighting or switching a light costs what the GM sets on the item (`ToggleApCost`), not a rule.
+6. Lighting or switching a light costs what the GM sets on the item (`ToggleApCost`), not a rule; and the GM sets how long it takes (lighting a torch: a full round, ACTIONS.md "How Long an Action Takes").
 
 ## Using positions in the rules
 

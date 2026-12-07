@@ -62,10 +62,13 @@ Move up to **Range 3 (9 meters)** as an action:
 Move up to **Range 5 (25 meters)**:
 
 - Character dedicates entire round to movement
-- No other actions possible
-- As built (`CombatService.Sprint`, pending Rocky's confirmation): only before the character has
-  acted or spent AP this round; it is paid as an action (1 AP + 1 FAT, or 2 AP), and the round's
-  other AP is held until the round ends (as a rest holds it), so nothing else can be paid
+- No other actions possible: a **full-round action** (ACTIONS.md "How Long an Action Takes", Rocky
+  2026-12-07): only before the character has acted, bought back time or spent AP this round; paid
+  as an action (1 AP + 1 FAT, or 2 AP); the round's other AP is held until the round ends (as a rest
+  holds it), so nothing else can be paid. Free positioning and 0-AP toggles still work
+- Unlike other full-round actions, the movement happens during the round as the token is moved (the
+  movement is the action); an **active defense** (allowed, paid from the held AP) spoils it: no more
+  movement this round
 - Maximum distance a human can cover in one round
 - Used for fleeing, charging across open ground, or pursuit
 

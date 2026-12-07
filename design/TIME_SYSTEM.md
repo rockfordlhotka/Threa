@@ -82,6 +82,8 @@ At the end of each round, the following occur in order:
    - Process all active effects (wounds, DoTs, buffs, debuffs)
    - Effects add damage/healing to pending pools
    - This happens BEFORE natural recovery so recovery can offset the damage
+   - Casting-time concentrations that complete this round carry out their action, so **full-round
+     and longer actions take effect here** (ACTIONS.md "How Long an Action Takes")
 
 2. **Fatigue Recovery**
    - Recover 1 FAT to pending healing pool (baseline recovery)

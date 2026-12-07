@@ -166,6 +166,12 @@ Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
   (one from its stack) and its effects no longer point at it (`SourceItemId` null), so using a
   second one of the same name replaces the first rather than stacking. An item with no recorded
   effects is still used; the GM applies what it does.
+- **How long it takes** (Rocky 2026-12-07; ACTIONS.md "How Long an Action Takes"): using an item and
+  turning a toggleable effect on can each be set to take **one action** (the default), a **full
+  round** (lighting a torch) or **N rounds**. A full-round or longer one must be the character's only
+  action that round, takes effect at the end of the round (or of its last round), and is spoiled by
+  an active defense or any other AP-paid action (concentration). A toggle set to take no time is still
+  `ToggleApCost` alone, not an action.
 ### Implants
 
 Cybernetic/biotech implants use the same system with special equipment slots:

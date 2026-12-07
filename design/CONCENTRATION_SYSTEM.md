@@ -66,6 +66,13 @@ All concentration effects use `EffectType.Concentration`, but the behavior diffe
 | **Magazine Reload** | 3-5 rounds | Magazine loaded | Partial progress lost |
 | **Ritual Preparation** | 10+ rounds/minutes | Ritual executes | Ritual fails |
 | **Complex Action** | Variable | Action executes | Action fails |
+| **Full-round or longer action** (ACTIONS.md "How Long an Action Takes") | 1 round (to the end of this round), or N | The action takes effect | Action fails, cost not refunded |
+
+A full-round or longer action (Rocky 2026-12-07) is casting-time concentration that starts with the
+action: a full round is one that completes at the end of the round it was taken in; an N-round action
+completes at the end of its last round. In its first round the rest of the character's AP is also
+held (no buying forward); an **active defense** is still allowed and, as always, breaks the
+concentration, so the action fails.
 
 **Sustained Concentration** (indefinite, maintains active effect):
 
