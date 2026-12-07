@@ -24,7 +24,10 @@ namespace GameMechanics.Map;
 public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows, string Explored,
     IReadOnlyList<SceneFogEye> Eyes, bool AllLit, IReadOnlyList<double[]> LitAreas, IReadOnlyList<SceneLastSeen> LastSeen)
 {
-    /// <summary>Whether the cell holding (x, y) squares is explored.</summary>
+    // The explored bits, decoded on first use (not serialized: a private field)
+    private byte[]? _bits;
+
+    /// <summary>Whether the cell holding (x, y) squares is explored (for tests and server-side checks; the canvas reads the mask itself).</summary>
     public bool IsExplored(double x, double y)
     {
         if (x < 0 || y < 0)
@@ -33,8 +36,8 @@ public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows,
         if (c >= Columns || r >= Rows)
             return false;
         var i = r * Columns + c;
-        var bits = Convert.FromBase64String(Explored);
-        return (bits[i >> 3] & (1 << (i & 7))) != 0;
+        _bits ??= Convert.FromBase64String(Explored);
+        return i >> 3 < _bits.Length && (_bits[i >> 3] & (1 << (i & 7))) != 0;
     }
 }
 
@@ -129,13 +132,27 @@ public static class SceneFogs
     private static IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> RelevantLights(SceneVision vision, IReadOnlyList<SceneEye> eyes, bool all) =>
         vision.Light.Lights.Where(l => all || eyes.Any(e => Overlap(l.Area, e.Sight)));
 
-    private static bool Overlap(IReadOnlyList<MapPoint> a, IReadOnlyList<MapPoint> b)
+    /// <summary>Whether two polygons overlap: one holds a corner of the other, or their edges cross.</summary>
+    public static bool Overlap(IReadOnlyList<MapPoint> a, IReadOnlyList<MapPoint> b)
     {
         if (a.Count < 3 || b.Count < 3)
             return false;
+        if (a.Max(p => p.X) < b.Min(p => p.X) || b.Max(p => p.X) < a.Min(p => p.X)
+            || a.Max(p => p.Y) < b.Min(p => p.Y) || b.Max(p => p.Y) < a.Min(p => p.Y))
+            return false;
         var pa = new MapPolygon(a);
         var pb = new MapPolygon(b);
-        return a.Any(pb.Contains) || b.Any(pa.Contains);
+        if (a.Any(pb.Contains) || b.Any(pa.Contains))
+            return true;
+        for (int i = 0, j = a.Count - 1; i < a.Count; j = i++)
+        {
+            for (int k = 0, l = b.Count - 1; k < b.Count; l = k++)
+            {
+                if (MapGeometry.SegmentIntersection(a[j], a[i], b[l], b[k]) != null)
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static double[] Flat(IReadOnlyList<MapPoint> points, double mps)

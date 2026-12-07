@@ -594,10 +594,13 @@
                 {
                     case MapUpdateKind.TokenMoved:
                         // Stage 5: any move can change what this viewer's characters see (or the
-                        // GM's tint): the view is fetched again, after the token is moved at once
+                        // GM's tint): the view is fetched again. A fogged view never takes the
+                        // move's coordinates (the token may have gone out of sight: its new place
+                        // isn't theirs to know); only the GM's own view (a tint: it sees every
+                        // token) moves it at once
                         if (view?.Fog != null && message.SceneId == view.SceneId)
                         {
-                            if (map != null && message.TokenId is { } seenId && shownTokens.Contains(seenId))
+                            if (view.Fog.Tint && map != null && message.TokenId is { } seenId && shownTokens.Contains(seenId))
                                 await map.InvokeVoidAsync("moveToken", seenId, message.X, message.Y);
                             notice = null;
                             await ReloadAsync();

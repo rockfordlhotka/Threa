@@ -164,7 +164,7 @@ public class SceneDeleter : CommandBase<SceneDeleter>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, int sceneId,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache)
     {
         var wasActive = await unitOfWork.RunAsync(async () =>
         {
@@ -181,6 +181,8 @@ public class SceneDeleter : CommandBase<SceneDeleter>
             await sceneDal.DeleteSceneAsync(sceneId);
             return active;
         });
+        // Its vision (stage 5) is no longer kept in memory
+        visionCache?.Forget(sceneId);
         if (wasActive)
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.SceneDeactivated });
     }

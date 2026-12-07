@@ -281,6 +281,24 @@ public class MapVisionTests : TestBase
         Assert.AreEqual(40 * 20, mask.Count, "she has seen the whole map by now");
     }
 
+    [TestMethod]
+    public async Task Exploration_DashPastADoor_ExploresWhatWasSeenOnTheWay()
+    {
+        var w = await SetupRoomsAsync();
+        var door = await SplitWithDoorAsync(w);
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+        var alice = await PlaceAsync(w, w.AlicePc, 2.5, 9.5);
+        Assert.IsFalse((await ViewAsync(Alice)).Fog!.IsExplored(15, 5.5), "the door's line misses it from here");
+
+        // Past the open door in one move: from the middle of the way she saw straight through it
+        SignInAsPlayer(Alice);
+        await Portal<TokenMover>().ExecuteAsync(w.TableId, alice, 2.5, 0.5);
+        var view = await ViewAsync(Alice);
+
+        Assert.IsTrue(view.Fog!.IsExplored(15, 5.5));
+        Assert.IsFalse(view.Fog.IsExplored(7, 9.5), "only what was in sight on the way: not right behind the wall");
+    }
+
     // ----- Last seen -----
 
     [TestMethod]
@@ -515,6 +533,37 @@ public class MapVisionTests : TestBase
 
         await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(w.AlicePc);
         Assert.AreEqual(0, (await ExplorationDal.GetExplorationAsync(w.SceneId)).Count);
+    }
+
+    [TestMethod]
+    public async Task SceneVisionCache_SceneOrTableDeleted_Forgotten()
+    {
+        var w = await SetupRoomsAsync();
+        var cache = Services!.GetRequiredService<SceneVisionCache>();
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await ViewAsync(Alice);
+        Assert.IsTrue(cache.Holds(w.SceneId));
+
+        await Portal<SceneDeleter>().ExecuteAsync(w.TableId, w.SceneId);
+        Assert.IsFalse(cache.Holds(w.SceneId));
+
+        var map = (await Services!.GetRequiredService<IMapDal>().GetMapsByOwnerAsync(Gm)).Single();
+        var second = (await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.FromMap, map.Id)).SceneId!.Value;
+        await ViewAsync();
+        Assert.IsTrue(cache.Holds(second));
+        await Portal<TableEdit>().DeleteAsync(w.TableId);
+        Assert.IsFalse(cache.Holds(second));
+    }
+
+    [TestMethod]
+    public void Overlap_EdgesCrossWithNoCornerInside_Overlaps()
+    {
+        MapPoint[] across = [new(0, 1), new(3, 1), new(3, 2), new(0, 2)];
+        MapPoint[] down = [new(1, 0), new(2, 0), new(2, 3), new(1, 3)];
+        MapPoint[] apart = [new(5, 5), new(6, 5), new(6, 6), new(5, 6)];
+
+        Assert.IsTrue(SceneFogs.Overlap(across, down));
+        Assert.IsFalse(SceneFogs.Overlap(across, apart));
     }
 
     [TestMethod]

@@ -361,10 +361,15 @@ public class TableEdit : BusinessBase<TableEdit>
     }
 
     [Delete]
-    private async Task DeleteAsync(Guid id, [Inject] ITableDal dal,
-        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+    private async Task DeleteAsync(Guid id, [Inject] ITableDal dal, [Inject] ISceneDal sceneDal,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates,
+        [Inject(AllowNull = true)] Map.SceneVisionCache? visionCache)
     {
+        var scenes = await sceneDal.GetScenesByTableAsync(id);
         await dal.DeleteTableAsync(id);
+        // Their vision is no longer kept in memory
+        foreach (var scene in scenes)
+            visionCache?.Forget(scene.Id);
         // Its scenes went with it: open map views take theirs down
         mapUpdates?.Publish(new GameMechanics.Messaging.MapUpdateMessage { TableId = id, Kind = GameMechanics.Messaging.MapUpdateKind.SceneDeactivated });
     }

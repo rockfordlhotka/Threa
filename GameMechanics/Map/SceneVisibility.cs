@@ -64,8 +64,10 @@ public sealed class SceneVision
 /// <summary>A player character's sight from its token (meters), and what it sees now.</summary>
 public sealed class SceneEye
 {
-    internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees)
+    internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees,
+        FogMask? seenOnTheWay = null)
     {
+        SeenOnTheWay = seenOnTheWay;
         CharacterId = characterId;
         TokenId = tokenId;
         Center = center;
@@ -86,6 +88,13 @@ public sealed class SceneEye
 
     /// <summary>The tokens it sees now (only tokens players may see; not its own).</summary>
     public IReadOnlySet<Guid> Sees { get; }
+
+    /// <summary>
+    /// What it saw on its way here since the last computed state (<see cref="SceneVisibility.PathSamples"/>
+    /// points along the straight line it moved, up to the first wall that stops movement), added to
+    /// its explored cells; null when it hasn't moved.
+    /// </summary>
+    public FogMask? SeenOnTheWay { get; }
 }
 
 /// <summary>How the GM's fog brush changes what characters have explored.</summary>
@@ -126,6 +135,9 @@ public sealed class SceneVisionCache
 
     /// <summary>Drops a scene's cached vision (it is computed again on the next view).</summary>
     public void Forget(int sceneId) => _entries.TryRemove(sceneId, out _);
+
+    /// <summary>Whether anything of the scene is kept in memory.</summary>
+    public bool Holds(int sceneId) => _entries.ContainsKey(sceneId);
 }
 
 /// <summary>
@@ -141,6 +153,12 @@ public sealed class SceneVisibility
     private readonly SceneVisionCache _cache;
     private readonly ISceneExplorationDal _explorationDal;
     private readonly IUnitOfWork _unitOfWork;
+
+    /// <summary>At most this many points along a move are looked from (one about every <see cref="PathSampleSquares"/> squares).</summary>
+    public const int PathSamples = 8;
+
+    /// <summary>How far apart, in squares, the points looked from along a move are.</summary>
+    public const double PathSampleSquares = 2;
 
     public SceneVisibility(SceneVisionCache cache, ISceneExplorationDal explorationDal, IUnitOfWork unitOfWork)
     {
@@ -177,6 +195,8 @@ public sealed class SceneVisibility
                     var changed = isNew || mask == null;
                     mask ??= vision.Shape.Empty();
                     if (eye != null && mask.UnionWith(eye.VisibleNow))
+                        changed = true;
+                    if (eye?.SeenOnTheWay is { } onTheWay && mask.UnionWith(onTheWay))
                         changed = true;
                     var seen = eye == null
                         ? new Dictionary<Guid, (double X, double Y)>()
@@ -287,10 +307,35 @@ public sealed class SceneVisibility
                     && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, light))
                 .Select(t => t.Id)
                 .ToHashSet();
-            eyes[token.CharacterId!.Value] = new SceneEye(token.CharacterId.Value, token.Id, center, polygon, visible, sees);
+            // Where it came from since the last state computed: what it saw on the way counts as explored
+            FogMask? onTheWay = null;
+            if (entry.Current?.Eyes.TryGetValue(token.CharacterId!.Value, out var before) == true
+                && before.TokenId == token.Id && before.Center.DistanceTo(center) > MapGeometry.Epsilon)
+                onTheWay = SeenOnTheWay(before.Center, center, walls, mps, shape, entry.LitCells);
+            eyes[token.CharacterId!.Value] = new SceneEye(token.CharacterId.Value, token.Id, center, polygon, visible, sees, onTheWay);
         }
         entry.Sight = sight;
         return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []);
+    }
+
+    // The cells seen from points along the straight line from `from` to `to` (meters), up to the first
+    // wall that stops movement (a player's move is checked that way; a GM's move through a wall
+    // explores only up to it), the ends left out (they are seen anyway)
+    private static FogMask? SeenOnTheWay(MapPoint from, MapPoint to, IReadOnlyList<MapWall> walls, double mps, FogMask shape, FogMask? lit)
+    {
+        var path = MapGeometry.PathBlocked([from, to], walls);
+        var length = path.ReachableMeters;
+        var count = Math.Min(PathSamples, (int)Math.Ceiling(length / (PathSampleSquares * mps)) - 1);
+        if (count <= 0)
+            return null;
+        var mask = shape.Empty();
+        var direction = (to - from).Normalized();
+        for (var i = 1; i <= count; i++)
+        {
+            var point = from + direction * (length * i / (count + 1));
+            MapVision.FillVisible(mask, point, MapVision.SightPolygon(point, walls), mps, lit);
+        }
+        return mask;
     }
 
     /// <summary>A player character's token (it has sight; an NPC's is stage 10's).</summary>
