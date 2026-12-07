@@ -1,7 +1,8 @@
 # Battle Map
 
-**Status: proposal.** Nothing here is built. Points marked **Decided** are Rocky's; those marked
-**Open**, and the [Rules gaps](#rules-gaps), need his answer before the stage that depends on them.
+**Status: being built, one stage at a time** (see [Stages](#stages) for what is done). Points
+marked **Decided** are Rocky's; those marked **Open**, and the [Rules gaps](#rules-gaps), need his
+answer before the stage that depends on them.
 
 A two-dimensional surface for a table: the GM loads a map image, places tokens for characters, NPCs
 and things, and the game knows where everything is. From positions the game works out distance and
@@ -260,6 +261,26 @@ points and circles in meters.
 Scale is small (tens of tokens, hundreds to a few thousand wall segments), so the sweep needs no
 spatial index at first.
 
+**Built (stage 1):** `MapGeometry` (the queries above; `LightAt` is `MapLighting`), `MapCover.Suggest`
+(exposure to a `CoverType`, with the thresholds), `MapRange.RangeValue` (√meters rounded up) and the
+model types (`MapPoint`, `MapFootprint`, `MapWall`, `MapLight`, `MapRegion`, shapes). What it settles:
+
+- A ray stops at the first `Normal` wall, or at the second `Limited` one; two pieces of one wall
+  that meet where the ray crosses count once. Movement treats `Limited` as `Normal`.
+- An open door restricts nothing (a window is a wall whose `Sight` and `Light` are `None`).
+- A one-way wall's sides are seen looking from `A` to `B` on the map (Y down); `Left` restricts
+  only what comes from its left.
+- A point standing on a wall isn't hidden by it; a ray through a wall's end is stopped (corners
+  don't leak).
+- Sight and exposure are taken from the middle of the viewer's footprint, to points spread across
+  the target's width as the viewer sees it. Walls are taller than anything; elevation counts in
+  `Distance` only.
+- A token's middle moves: `PathBlocked` stops it `WallStandoff` (5 cm) short of the first wall. A
+  token whose middle is exactly on a wall line may step off it either way, so placing tokens
+  keeps them off wall lines. A path running along a region's edge isn't in the region.
+- Ambient light at 0.75 or more is bright, at 0.25 or more dim. A light is bright out to its
+  bright radius and dim out to its dim radius.
+
 ## Vision and fog of war
 
 For each player character token, the server computes:
@@ -468,7 +489,7 @@ answered the map reports the fact and applies nothing.
 
 One PR each; each leaves the app working.
 
-1. **Geometry**: `GameMechanics/Map` queries and their tests. No UI, no storage.
+1. **Geometry** (built): `GameMechanics/Map` queries and their tests. No UI, no storage.
 2. **Maps** (built): storage and migrations, image upload and endpoint, the GM's map list, grid and
    scale setup on a plain image.
 3. **Scenes and tokens**: activate a scene at a table; the canvas module; place, drag and remove
