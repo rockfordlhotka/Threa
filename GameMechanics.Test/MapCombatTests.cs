@@ -501,6 +501,15 @@ public class MapCombatTests : TestBase
     public void NormalizedRanges_Settings_RangeValuesWithTheRulesDefaults(int s, int m, int l, int e, int es, int em, int el, int ee) =>
         Assert.AreEqual((es, em, el, ee), new RangedWeaponProperties { ShortRange = s, MediumRange = m, LongRange = l, ExtremeRange = e }.NormalizedRanges());
 
+    [TestMethod]
+    [DataRow(0, null)]
+    [DataRow(7, null)]
+    [DataRow(12, null)]
+    [DataRow(13, "That's 169 m: these are range values, not meters (meters = value²).")]
+    [DataRow(60, "That's 3600 m: these are range values, not meters (meters = value²).")]
+    public void RangeUnitsWarning_RangeValue_WarnsPastTwelve(int rangeValue, string? expected) =>
+        Assert.AreEqual(expected, RangedWeaponProperties.RangeUnitsWarning(rangeValue));
+
     // ----- NPC agents -----
 
     /// <summary>The world's table in combat, with the archer as an NPC that can pay for an attack; signed in as its agent.</summary>

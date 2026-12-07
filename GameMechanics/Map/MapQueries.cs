@@ -83,7 +83,7 @@ public sealed class MapQueries
 {
     /// <summary>Melee reach: Range 1, 1 m between the tokens' edges (COMBAT_SYSTEM.md; weapons with
     /// reach are a rules gap, design/BATTLE_MAP.md "Rules gaps" 4).</summary>
-    public const double MeleeReachMeters = 1.0;
+    public const double MeleeReachMeters = GameRules.MeleeReachMeters;
 
     /// <summary>
     /// Slack on <see cref="MeleeReachMeters"/>: on a 1.5 m grid two 1 m tokens in diagonal squares

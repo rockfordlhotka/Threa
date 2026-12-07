@@ -52,9 +52,9 @@ public static class MapWallMapping
             }
         };
 
-    /// <summary>The document's meters per square (1.5 when it has none set).</summary>
+    /// <summary>The document's meters per square (<see cref="GameRules.DefaultMetersPerSquare"/> when it has none set).</summary>
     public static double MetersPerSquare(MapDocumentDto doc) =>
-        doc.Grid.MetersPerSquare > 0 ? doc.Grid.MetersPerSquare : 1.5;
+        doc.Grid.MetersPerSquare > 0 ? doc.Grid.MetersPerSquare : GameRules.DefaultMetersPerSquare;
 
     private static WallRestriction Restriction(MapWallRestriction value) => value switch
     {

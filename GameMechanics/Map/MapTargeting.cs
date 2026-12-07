@@ -97,7 +97,7 @@ public sealed record MapTemplate(MapTemplateKind Kind, double X, double Y, doubl
     /// <summary>The template as a shape in meters, on a grid of <paramref name="metersPerSquare"/>.</summary>
     public IMapShape Shape(double metersPerSquare)
     {
-        var mps = metersPerSquare > 0 ? metersPerSquare : 1.5;
+        var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
         var origin = new MapPoint(X * mps, Y * mps);
         var size = Math.Max(0, SizeMeters);
         if (Kind == MapTemplateKind.Circle)
@@ -123,7 +123,7 @@ public sealed record MapTemplate(MapTemplateKind Kind, double X, double Y, doubl
     public IReadOnlyList<T> TokensIn<T>(IEnumerable<T> tokens, Func<T, (double X, double Y, double SizeMeters)> place,
         double metersPerSquare)
     {
-        var mps = metersPerSquare > 0 ? metersPerSquare : 1.5;
+        var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
         return MapGeometry.TokensIn(Shape(mps), tokens, t =>
         {
             var (x, y, size) = place(t);

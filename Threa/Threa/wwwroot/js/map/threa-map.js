@@ -16,6 +16,7 @@ const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 8;
 const DRAG_THRESHOLD = 4; // screen pixels before a press becomes a drag
 const PING_MS = 1600;
+const DOOR_PREFER_PX = 4; // a click this close to a door's line under a token is the door's
 
 const COLORS = {
     background: 0x1b1d23,
@@ -135,6 +136,9 @@ class ThreaMap {
         this.host = host;
         this.dotnet = dotnet;
         this.allowDrag = options.allowDrag !== false;
+        // The host takes token clicks (TokenClicked: the Play page's attack card); without it a
+        // click on a token isn't the token's, so a door under it still opens
+        this.tokenClicks = !!options.tokenClicks;
         this.tool = 'select';
         this.scene = null;
         this.sceneKey = null;
@@ -321,6 +325,7 @@ class ThreaMap {
 
     setOptions(options) {
         if (options && 'allowDrag' in options) this.allowDrag = !!options.allowDrag;
+        if (options && 'tokenClicks' in options) this.tokenClicks = !!options.tokenClicks;
         this.updateCursor();
     }
 
@@ -596,7 +601,7 @@ class ThreaMap {
         const at = this.toSquares(global);
         // A press that ends without a drag on a token is a click: .NET hears TokenClicked (stage 7:
         // pick a target on the map)
-        this.press = e.button === 2 || e.altKey || this.tool !== 'select' ? null : { token: this.tokenAt(e.target), at: global };
+        this.press = !this.tokenClicks || e.button === 2 || e.altKey || this.tool !== 'select' ? null : { token: this.tokenAt(e.target), at: global };
         if (this.tool === 'template' && e.button !== 2 && !e.altKey) {
             this.gesture = { kind: 'template', from: at, to: at };
             this.markedIds = [];
@@ -687,8 +692,12 @@ class ThreaMap {
     onPointerUp() {
         const press = this.press;
         this.press = null;
-        // A click on a token is the token's (picking a target), not the door under it
-        const clickedToken = press && press.token && press.token.data && !press.token.view.destroyed ? press.token : null;
+        // A click on a token is the token's (picking a target), unless it is right on the line of a
+        // door under the token: then the door's (both stay usable)
+        const pending = this.gesture;
+        const onDoorLine = !!(pending && pending.kind === 'pan' && !pending.moved && pending.door
+            && this.nearWall(pending.door, pending.start, DOOR_PREFER_PX));
+        const clickedToken = !onDoorLine && press && press.token && press.token.data && !press.token.view.destroyed ? press.token : null;
         if (clickedToken)
             this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
         if (this.gesture && this.gesture.kind === 'template') {
@@ -855,6 +864,14 @@ class ThreaMap {
     }
 
     /** The nearest wall that `filter` accepts within a few screen pixels of `at` (squares). */
+    /** Whether a screen point (CSS pixels on the canvas) is within px of a wall's line. */
+    nearWall(id, global, px) {
+        const w = (this.walls || []).find(x => x.id === id);
+        if (!w || !this.world) return false;
+        const at = this.toSquares(global);
+        return distanceToSegment(at.x, at.y, w.ax, w.ay, w.bx, w.by) <= px / (BASE * this.world.scale.x);
+    }
+
     wallAt(at, filter) {
         if (!this.walls.length) return null;
         const tolerance = WALL_HIT_PX / (BASE * this.world.scale.x);
@@ -1040,6 +1057,7 @@ class ThreaMap {
         this.template = { from, to };
         const layer = this.ensureTemplateLayer();
         layer.removeChildren().forEach(c => c.destroy());
+        // 1.5: GameRules.DefaultMetersPerSquare
         const mps = this.scene.metersPerSquare > 0 ? this.scene.metersPerSquare : 1.5;
         const size = Math.max(0, spec.sizeMeters || 0) / mps * BASE;
         const ox = from.x * BASE, oy = from.y * BASE;

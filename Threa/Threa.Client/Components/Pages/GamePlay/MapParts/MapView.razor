@@ -84,18 +84,22 @@
     }
     @if (template != null && templateTokens != null)
     {
-        <div class="alert alert-secondary py-1 px-2 mb-2 small" data-testid="map-template-tokens">
-            <i class="bi bi-bullseye"></i>
-            @if (templateTokens.Count == 0)
-            {
-                <text>No one is in the area.</text>
-            }
-            else
-            {
-                <text>In the area (@templateTokens.Count): </text>
-                @string.Join(", ", templateTokens.Select(t => t.Name))
-                <span class="item-meta"> (the GM applies the effect to them)</span>
-            }
+        <div class="alert alert-secondary py-1 px-2 mb-2 small d-flex align-items-center gap-2" data-testid="map-template-tokens">
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 order-last ms-auto" @onclick="ClearTemplateAsync"
+                    title="Take the area off the map" data-testid="map-template-clear">Clear</button>
+            <span>
+                <i class="bi bi-bullseye"></i>
+                @if (templateTokens.Count == 0)
+                {
+                    <text>No one is in the area.</text>
+                }
+                else
+                {
+                    <text>In the area (@templateTokens.Count): </text>
+                    @string.Join(", ", templateTokens.Select(t => t.Name))
+                    <span class="item-meta"> (the GM applies the effect to them)</span>
+                }
+            </span>
         </div>
     }
 
@@ -283,7 +287,13 @@
         {
             module = await JS.InvokeAsync<IJSObjectReference>("import", "/" + Assets["js/map/threa-map.js"].ToString().TrimStart('/'));
             selfRef = DotNetObjectReference.Create(this);
-            map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new { allowDrag = AllowDrag });
+            map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new
+            {
+                allowDrag = AllowDrag,
+                // Only a host that takes token clicks (the Play page) gets them; elsewhere a click
+                // on a token over a door is the door's
+                tokenClicks = OnTokenClicked.HasDelegate
+            });
             if (disposed)
             {
                 await DestroyMapAsync();

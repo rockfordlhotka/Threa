@@ -52,6 +52,16 @@ public class RangedWeaponProperties
     [JsonPropertyName("extremeRange")]
     public int ExtremeRange { get; set; }
 
+    /// <summary>A range value above this (144 m) is more likely meters typed in by mistake: the
+    /// item editor warns (not refuses; a sniper rifle may reach 11 or 12).</summary>
+    public const int UnusualRangeValue = 12;
+
+    /// <summary>The item editor's warning for a range value that looks like meters, or null.</summary>
+    public static string? RangeUnitsWarning(int rangeValue) =>
+        rangeValue > UnusualRangeValue
+            ? $"That's {(long)rangeValue * rangeValue} m: these are range values, not meters (meters = value²)."
+            : null;
+
     /// <summary>
     /// The four range values with the rules' defaults filled in (COMBAT_SYSTEM.md "Weapon Range
     /// Categories": Medium = Short + 1, Long = Short + 2, Extreme = Short + 3, each at least one
