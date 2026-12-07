@@ -108,6 +108,10 @@ public static class CombatView
         return "Free parry defenses (costs 1 AP + 1 FAT to enter)";
     }
 
+    /// <summary>Whether the character can take a sprint (an action) now, at the cost the screen offers first.</summary>
+    public static bool CanSprint(CharacterEdit? character) =>
+        character != null && CombatService.SprintRefusalAtDefaultCost(character) == null;
+
     public static bool CanRest(CharacterEdit? character) =>
         character != null && CombatService.RestRefusal(character, 1) == null;
 

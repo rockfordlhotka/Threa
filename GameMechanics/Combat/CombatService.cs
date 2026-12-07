@@ -643,6 +643,58 @@ public class CombatService
     }
 
     /// <summary>
+    /// Why the character can't sprint now, or null (MOVEMENT.md "Sprint Action", "Full-Round
+    /// Sprint"): it must be able to act and pay <paramref name="cost"/>; a full-round sprint also
+    /// needs the whole round, so not after acting or spending AP this round.
+    /// </summary>
+    public static string? SprintRefusal(CharacterEdit character, SprintKind kind, ActionCost cost)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {character.Name} can't sprint.";
+        if (kind == SprintKind.FullRound &&
+            (character.ActionPoints.ActionsTakenThisRound > 0 || character.ActionPoints.Spent > 0))
+            return $"{character.Name} has already acted or spent AP this round: a full-round sprint takes the whole round.";
+        if (!character.ActionPoints.CanPay(cost))
+            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+        return null;
+    }
+
+    /// <summary>
+    /// The Sprint tile's tooltip: why the character can't sprint now (at the cost a screen offers
+    /// first, <see cref="ActionCost.DefaultType"/>), or what a sprint does.
+    /// </summary>
+    public static string SprintTitle(CharacterEdit character) =>
+        SprintRefusalAtDefaultCost(character) is { } refusal
+            ? refusal
+            : $"Sprint: up to {Sprinting.SprintMeters} m as an action, or {Sprinting.FullRoundMeters} m taking the whole round";
+
+    /// <summary>Why the character can't take a sprint action at the cost a screen offers first
+    /// (<see cref="ActionCost.DefaultType"/>), or null.</summary>
+    public static string? SprintRefusalAtDefaultCost(CharacterEdit character) =>
+        SprintRefusal(character, SprintKind.Sprint,
+            ActionCost.For(ActionCost.DefaultType(character.ActionPoints.Available, character.Fatigue.Value)));
+
+    /// <summary>
+    /// Sprints, as the Play page's Sprint does (MOVEMENT.md): an action paid with
+    /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode.
+    /// A sprint moves up to <see cref="Sprinting.SprintMeters"/>; a full-round sprint up to
+    /// <see cref="Sprinting.FullRoundMeters"/> and holds the round's other AP, so the character
+    /// can't act again this round. No roll: the distance is what the character may move (the map,
+    /// when there is one, measures it). Throws <see cref="InvalidOperationException"/> when
+    /// <see cref="SprintRefusal"/> refuses it.
+    /// </summary>
+    public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost)
+    {
+        if (SprintRefusal(character, kind, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        string? broke = EndConcentrationForAction(character, "Sprinted");
+        Charge(character, cost);
+        if (kind == SprintKind.FullRound)
+            character.ActionPoints.HoldRestOfRound();
+        return new SprintOutcome(kind, Sprinting.Meters(kind), broke);
+    }
+
+    /// <summary>
     /// Why the character can't rest now, or null (ACTION_POINTS.md "Rest Action"): it must be
     /// conscious (0 FAT is fine: resting recovers it), not have acted or spent AP this round (<see cref="ActionPoints.CanRest"/>), have FAT
     /// to recover, and rest with 1 AP up to what it has.

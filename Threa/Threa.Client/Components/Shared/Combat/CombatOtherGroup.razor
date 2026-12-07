@@ -1,4 +1,4 @@
-@* The combat content's Other tiles: medical, apply healing, rest, activate, reload and unload *@
+@* The combat content's Other tiles: medical, apply healing, rest, sprint, activate, reload and unload *@
 
 <div class="card combat-group-other mb-3">
     <div class="card-header">
@@ -25,6 +25,13 @@
                     title="@CombatView.RestTitle(Character)">
                 <i class="bi bi-cup-hot"></i>
                 <span>Rest</span>
+            </button>
+            <button class="btn combat-tile combat-tile-other @(!CanSprint ? "combat-tile-dimmed" : "")"
+                    @onclick="OnSprint"
+                    disabled="@(!CanSprint)"
+                    title="@(Character == null ? "" : GameMechanics.Combat.CombatService.SprintTitle(Character))">
+                <i class="bi bi-person-walking"></i>
+                <span>Sprint</span>
             </button>
             @if (HasToggleableItems)
             {
@@ -89,6 +96,9 @@
     public EventCallback OnRest { get; set; }
 
     [Parameter]
+    public EventCallback OnSprint { get; set; }
+
+    [Parameter]
     public EventCallback OnActivate { get; set; }
 
     [Parameter]
@@ -98,6 +108,8 @@
     public EventCallback OnUnload { get; set; }
 
     private bool CanRest => CombatView.CanRest(Character);
+
+    private bool CanSprint => CombatView.CanSprint(Character);
 
     // Free toggles need no AP; the screen says why a paid one can't be made
     private bool CanActivate => Character != null;
