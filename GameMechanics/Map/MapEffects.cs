@@ -114,17 +114,19 @@ public static class MapEffectVisibility
     /// The effect as a viewer of <paramref name="viewSceneId"/> may get it, or null when they may
     /// not see where it happens. A point anchored at a token is seen only if the viewer was sent
     /// that token (<paramref name="shownTokens"/>: a player's view leaves out hidden NPCs, so a
-    /// hidden NPC's position never reaches them); a bare point (a template's middle) when
-    /// <paramref name="pointVisible"/> says so (null: every table member sees it, as everyone sees
-    /// the whole map until stage 5's vision gives each viewer their own). An effect between two points
-    /// whose start isn't seen (a shot from a hidden NPC) keeps only its end.
+    /// hidden NPC's position never reaches them, and a fogged view only the tokens seen now); a bare
+    /// point (a template's middle) when <paramref name="pointVisible"/> says so (<see cref="PointSeenBy"/>:
+    /// the viewer's fog; null for a viewer who sees everything), an area when its middle or a point
+    /// near its edge is (<paramref name="metersPerSquare"/> turns its radius into squares). An effect
+    /// between two points whose start isn't seen (a shot from a hidden NPC) keeps only its end.
     /// </summary>
     public static MapEffectMessage? ForViewer(MapEffectMessage message, int? viewSceneId, IReadOnlySet<Guid> shownTokens,
-        Func<double, double, bool>? pointVisible = null)
+        Func<double, double, bool>? pointVisible = null, double metersPerSquare = GameRules.DefaultMetersPerSquare)
     {
         if (viewSceneId != message.SceneId || message.Where is not { } where)
             return null;
-        bool Sees(MapEffectPoint p) => p.TokenId is { } id ? shownTokens.Contains(id) : pointVisible?.Invoke(p.X, p.Y) ?? true;
+        bool Sees(MapEffectPoint p) => p.TokenId is { } id ? shownTokens.Contains(id)
+            : pointVisible == null || AreaSeen(p, message.Radius, metersPerSquare, pointVisible);
         if (!Sees(where))
             return null;
         if (message.To != null && message.From is { } from && !Sees(from))
@@ -141,6 +143,55 @@ public static class MapEffectVisibility
             };
         }
         return message;
+    }
+
+    // A bare point is seen, or for an area (an explosion's radius) its middle or any of 8 points
+    // just inside its edge: a blast behind a corner still lights the room the viewer is in
+    private static bool AreaSeen(MapEffectPoint p, double? radiusMeters, double metersPerSquare, Func<double, double, bool> pointVisible)
+    {
+        if (pointVisible(p.X, p.Y))
+            return true;
+        if (radiusMeters is not > 0)
+            return false;
+        var r = radiusMeters.Value * 0.9 / (metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare);
+        for (var i = 0; i < 8; i++)
+        {
+            var a = i * Math.PI / 4;
+            if (pointVisible(p.X + Math.Cos(a) * r, p.Y + Math.Sin(a) * r))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a viewer with <paramref name="fog"/> (their <c>SceneView.Fog</c>, stage 5) sees a point
+    /// (squares) now: inside one of their eyes' sight polygons where it is lit, or within an eye's
+    /// darkness radius, as the fog's "visible now" is worked out. Null for a viewer who sees
+    /// everything (no fog, or the GM's tint).
+    /// </summary>
+    public static Func<double, double, bool>? PointSeenBy(SceneFog? fog)
+    {
+        if (fog == null || fog.Tint)
+            return null;
+        return (x, y) => fog.Eyes.Any(eye =>
+            (x - eye.X) * (x - eye.X) + (y - eye.Y) * (y - eye.Y) <= eye.DarkRadius * eye.DarkRadius
+            || InPolygon(eye.Polygon, x, y) && fog.IsLitNow(x, y));
+    }
+
+    // Even-odd test against a flat x, y list
+    private static bool InPolygon(double[] flat, double x, double y)
+    {
+        var n = flat.Length / 2;
+        if (n < 3)
+            return false;
+        var inside = false;
+        for (int i = 0, j = n - 1; i < n; j = i++)
+        {
+            double xi = flat[2 * i], yi = flat[2 * i + 1], xj = flat[2 * j], yj = flat[2 * j + 1];
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+                inside = !inside;
+        }
+        return inside;
     }
 }
 

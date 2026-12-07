@@ -16,6 +16,8 @@
 @inject IDataPortal<MapPinger> pingerPortal
 @inject IDataPortal<SceneWallEditor> wallEditorPortal
 @inject IDataPortal<DoorSetter> doorPortal
+@inject IDataPortal<VisionModeSetter> visionPortal
+@inject IDataPortal<FogEditor> fogPortal
 @inject IMapUpdateService MapUpdates
 @inject IMapEffectService MapEffects
 @inject IDataPortal<MapEffectPlayer> effectPlayerPortal
@@ -25,7 +27,7 @@
 <div class="threa-map" data-testid="map-view">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
-            @foreach (var (tool, icon, label) in CanEditWalls ? Tools.Concat(WallTools) : Tools)
+            @foreach (var (tool, icon, label) in (CanEditWalls ? Tools.Concat(WallTools) : Tools).Concat(CanEditFog ? FogTools : []))
             {
                 <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
                         title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
@@ -44,8 +46,102 @@
                 <span class="badge bg-warning text-dark" data-testid="map-locked"><i class="bi bi-lock-fill"></i> Tokens locked</span>
             }
         }
+        @if (view?.IsInCombat == true)
+        {
+            @foreach (var token in view.Tokens?.Where(t => t.IsMine) ?? [])
+            {
+                var (moved, limit) = RoundMovement(token);
+                <span class="badge bg-secondary" data-testid="map-round-movement"
+                      title="Moved this round, of what the round allows (4 m free; a sprint 9 m, a full-round sprint 25 m)">
+                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round
+                </span>
+            }
+        }
         <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
     </div>
+
+    @if (view is { IsGameMaster: true, HasScene: true } gmView)
+    {
+        @* Vision (stage 5): the GM's switch, and seeing the map as a player would *@
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-testid="map-vision-controls">
+            @if (EditWalls)
+            {
+                <span class="item-meta">Players see:</span>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Vision">
+                    <button type="button" class="btn @(gmView.VisionMode == Threa.Dal.Dto.SceneVisionMode.Shared ? "btn-primary" : "btn-outline-secondary")"
+                            title="Every player sees what any character in the party sees" @onclick="() => SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode.Shared)"
+                            data-testid="map-vision-shared">
+                        <i class="bi bi-people"></i> Shared
+                    </button>
+                    <button type="button" class="btn @(gmView.VisionMode == Threa.Dal.Dto.SceneVisionMode.PerCharacter ? "btn-primary" : "btn-outline-secondary")"
+                            title="Each player sees only what their own character sees" @onclick="() => SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode.PerCharacter)"
+                            data-testid="map-vision-per-character">
+                        <i class="bi bi-person"></i> Per character
+                    </button>
+                </div>
+            }
+            <label class="d-flex align-items-center gap-1">
+                See as
+                <select class="form-select form-select-sm w-auto" value="@ViewAsValue" @onchange="SetViewAsAsync" data-testid="map-view-as">
+                    <option value="gm">GM (everything)</option>
+                    <option value="party">The party</option>
+                    @foreach (var c in gmView.Party ?? [])
+                    {
+                        <option value="@c.CharacterId">@c.Name</option>
+                    }
+                </select>
+            </label>
+            @if (gmView.ViewingAs != null)
+            {
+                <span class="badge bg-info text-dark" data-testid="map-viewing-as"><i class="bi bi-eye"></i> As @ViewAsName(gmView) sees it</span>
+            }
+        </div>
+    }
+
+    @if (activeTool == "fog-brush" && CanEditFog && view != null)
+    {
+        @* The GM's fog brush: paint what a character (or the party) has explored; sent once per stroke *@
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-testid="map-fog-controls">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Brush">
+                <button type="button" class="btn @(brushMode == FogEditKind.Reveal ? "btn-primary" : "btn-outline-secondary")" @onclick="() => SetBrushModeAsync(FogEditKind.Reveal)" data-testid="map-fog-reveal">Reveal</button>
+                <button type="button" class="btn @(brushMode == FogEditKind.Hide ? "btn-primary" : "btn-outline-secondary")" @onclick="() => SetBrushModeAsync(FogEditKind.Hide)" data-testid="map-fog-hide">Hide</button>
+            </div>
+            <label class="d-flex align-items-center gap-1">
+                Size
+                <input type="number" class="form-control form-control-sm" style="width: 5em" min="0.5" max="@FogEditor.MaxRadiusSquares" step="0.5"
+                       value="@brushRadius" @onchange="SetBrushRadiusAsync" data-testid="map-fog-radius" /> squares
+            </label>
+            <label class="d-flex align-items-center gap-1">
+                For
+                <select class="form-select form-select-sm w-auto" value="@brushTarget" @onchange="e => brushTarget = int.TryParse(e.Value?.ToString(), out var v) ? v : FogEditor.Party" data-testid="map-fog-target">
+                    <option value="@FogEditor.Party">The party</option>
+                    @foreach (var c in view.Party ?? [])
+                    {
+                        <option value="@c.CharacterId">@c.Name</option>
+                    }
+                </select>
+            </label>
+            @if (confirmReset)
+            {
+                <span>Forget everything @(brushTarget == FogEditor.Party ? "the party has" : "they have") seen here?</span>
+                <button type="button" class="btn btn-sm btn-danger" @onclick="ResetExplorationAsync" data-testid="map-fog-reset-confirm">Forget it</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => confirmReset = false">Keep it</button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => confirmReset = true" data-testid="map-fog-reset"
+                        title="Forget what they have explored and where they last saw anyone">Reset exploration</button>
+            }
+            <span class="item-meta">Drag on the map to paint.</span>
+        </div>
+    }
+
+    @if (sprintOffer is { } offer)
+    {
+        <SprintOfferPanel @key="offer" Message="@(offer.Result.Refusal ?? string.Empty)" Offer="offer.Result.SprintOffer"
+                          OfferRefusal="@offer.Result.SprintOfferRefusal" DefaultCostType="offer.Result.SprintCostType"
+                          Busy="sprintBusy" OnConfirm="SprintAndMoveAsync" OnCancel="() => sprintOffer = null" />
+    }
 
     @if (activeTool == "template" && HasScene)
     {
@@ -231,7 +327,53 @@
         (Threa.Dal.Dto.MapDoorState.Locked, "Lock")
     ];
 
-    private bool CanEditWalls => EditWalls && view?.IsGameMaster == true && HasScene;
+    private bool CanEditWalls => EditWalls && view?.IsGameMaster == true && HasScene && view.ViewingAs == null;
+
+    // The GM's fog brush (the GM table's map)
+    private bool CanEditFog => EditWalls && view?.IsGameMaster == true && HasScene;
+
+    private static readonly (string Tool, string Icon, string Label)[] FogTools =
+    [
+        ("fog-brush", "bi-brush", "Fog brush")
+    ];
+
+    /// <summary>The GM's view starts as the party sees the map (the table-facing screen).</summary>
+    [Parameter]
+    public bool GmSeesAsParty { get; set; }
+
+    // The GM sees the map as a character, or the party (SceneView.ViewAsParty); null: as the GM
+    private int? viewAs;
+    private bool viewAsChosen;
+    private FogEditKind brushMode = FogEditKind.Reveal;
+    private double brushRadius = 1;
+    private int brushTarget = FogEditor.Party;
+    private bool confirmReset;
+
+    private string ViewAsValue => viewAs switch
+    {
+        null => "gm",
+        SceneView.ViewAsParty => "party",
+        { } id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)
+    };
+
+    private static string ViewAsName(SceneView v) => v.ViewingAs == SceneView.ViewAsParty
+        ? "the party"
+        : v.Party?.FirstOrDefault(c => c.CharacterId == v.ViewingAs)?.Name ?? "that character";
+
+    /// <summary>The page that owns the viewer's character (the Play page), which reloads it after a
+    /// sprint paid on the map; none on the GM table.</summary>
+    [CascadingParameter]
+    public ICharacterOwner? Owner { get; set; }
+
+    // A move refused for going past the round's allowance, with the sprint offered (stage 8)
+    private sealed record SprintOffer(Guid TokenId, double X, double Y, TokenMover Result);
+    private SprintOffer? sprintOffer;
+    private bool sprintBusy;
+    // This viewer's own moves since the view was fetched: (meters this round, limit) by token
+    private Dictionary<Guid, (double Moved, int Limit)> roundMovement = [];
+
+    private (double Moved, int Limit) RoundMovement(SceneTokenInfo token) =>
+        roundMovement.TryGetValue(token.Id, out var known) ? known : (token.MovedThisRound, token.RoundLimitMeters);
 
     // A move stopped short (a wall, a closed door): until dismissed or the next move
     private string? notice;
@@ -373,7 +515,14 @@
     {
         try
         {
-            view = await viewPortal.FetchAsync(TableId);
+            view = viewAs is { } asWho ? await viewPortal.FetchAsync(TableId, asWho) : await viewPortal.FetchAsync(TableId);
+            // The table-facing screen: a GM's starts as the party sees the map
+            if (GmSeesAsParty && !viewAsChosen && view.IsGameMaster && viewAs == null)
+            {
+                viewAsChosen = true;
+                viewAs = SceneView.ViewAsParty;
+                view = await viewPortal.FetchAsync(TableId, SceneView.ViewAsParty);
+            }
             loadError = null;
         }
         catch (Exception ex)
@@ -384,6 +533,9 @@
         }
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
+        roundMovement = [];
+        // A sprint offer was made against the tokens and round as they were
+        sprintOffer = null;
         tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
         // A placed template belongs to its scene; on the same scene it lists who is in it now
         if (template != null && view?.SceneId != templateSceneId)
@@ -424,6 +576,7 @@
                 await map.InvokeVoidAsync("setScene", (object?)null);
                 await map.InvokeVoidAsync("setTokens", (object)Array.Empty<object>());
                 await map.InvokeVoidAsync("setWalls", (object)Array.Empty<object>());
+                await map.InvokeVoidAsync("setVision", (object?)null);
                 return;
             }
             await map.InvokeVoidAsync("setEditOptions", new { editWalls = CanEditWalls, snap });
@@ -463,6 +616,9 @@
                 isMine = t.IsMine,
                 canMove = t.CanMove && AllowDrag
             }).ToArray());
+            // Stage 5: the fog over the map (what this viewer's characters see and have seen) and the lights
+            await map.InvokeVoidAsync("setFogOptions", new { editFog = CanEditFog, brushRadius, brushMode = brushMode == FogEditKind.Hide ? "hide" : "reveal" });
+            await map.InvokeVoidAsync("setVision", new { fog = view.Fog, lights = view.Lights });
         }
         catch (JSDisconnectedException)
         {
@@ -484,11 +640,29 @@
                 switch (message.Kind)
                 {
                     case MapUpdateKind.TokenMoved:
+                        // Stage 5: any move can change what this viewer's characters see (or the
+                        // GM's tint): the view is fetched again. A fogged view never takes the
+                        // move's coordinates (the token may have gone out of sight: its new place
+                        // isn't theirs to know); only the GM's own view (a tint: it sees every
+                        // token) moves it at once
+                        if (view?.Fog != null && message.SceneId == view.SceneId)
+                        {
+                            if (view.Fog.Tint && map != null && message.TokenId is { } seenId && shownTokens.Contains(seenId))
+                                await map.InvokeVoidAsync("moveToken", seenId, message.X, message.Y);
+                            await ReloadAsync();
+                            break;
+                        }
                         // Only a token this viewer was sent; the position is the stored one
                         if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
                         {
                             await map.InvokeVoidAsync("moveToken", tokenId, message.X, message.Y);
                             tokenPositions[tokenId] = (message.X, message.Y);
+                            // An offer for a move from where the token was is old news
+                            if (sprintOffer?.TokenId == tokenId)
+                            {
+                                sprintOffer = null;
+                                StateHasChanged();
+                            }
                             if (template != null)
                             {
                                 ListTemplateTokens();
@@ -532,12 +706,23 @@
         if (!Guid.TryParse(tokenId, out var id))
             return;
         notice = null;
+        sprintOffer = null;
         try
         {
             var mover = await moverPortal.ExecuteAsync(TableId, id, x, y);
+            if (!mover.Moved)
+            {
+                // Past the round's allowance (stage 8): back where it is, and offer the sprint
+                sprintOffer = new SprintOffer(id, x, y, mover);
+                if (map != null)
+                    await map.InvokeVoidAsync("moveToken", id, mover.X, mover.Y);
+                StateHasChanged();
+                return;
+            }
             // Everyone's view (this one too) moves it to where it ended up, from the update; a
             // player's move stopped by a wall or closed door says why
             notice = mover.Blocked ? mover.BlockedReason : null;
+            NoteRoundMovement(id, mover);
             StateHasChanged();
         }
         catch (Exception ex)
@@ -546,6 +731,112 @@
             // Put it back where it is stored
             await ReloadAsync();
         }
+    }
+
+    /// <summary>The module: the GM painted a fog brush stroke (x0, y0, x1, y1, ... squares) of this radius.</summary>
+    [JSInvokable]
+    public async Task FogBrushed(double[] points, double radius)
+    {
+        var kind = brushMode;
+        var target = brushTarget;
+        // Done: the fog comes back with the update and replaces the stroke; not done: the stroke goes
+        if (!CanEditFog || points == null || points.Length < 2
+            || !await RunWallCommandAsync(() => fogPortal.ExecuteAsync(TableId, target, kind, points, radius), "The fog wasn't changed"))
+            await ClearBrushAsync();
+    }
+
+    private async Task ClearBrushAsync()
+    {
+        try
+        {
+            if (map != null)
+                await map.InvokeVoidAsync("clearBrush");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    private async Task ResetExplorationAsync()
+    {
+        confirmReset = false;
+        var target = brushTarget;
+        await RunWallCommandAsync(() => fogPortal.ExecuteAsync(TableId, target), "The exploration wasn't reset");
+    }
+
+    private Task SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode mode) =>
+        view?.VisionMode == mode ? Task.CompletedTask
+            : RunWallCommandAsync(() => visionPortal.ExecuteAsync(TableId, mode), "The vision wasn't changed");
+
+    private async Task SetViewAsAsync(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        viewAsChosen = true;
+        viewAs = value switch
+        {
+            "gm" or null or "" => null,
+            "party" => SceneView.ViewAsParty,
+            _ => int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : null
+        };
+        if (viewAs != null && activeTool is "wall-draw" or "wall-select")
+            await SetToolAsync("select");
+        await ReloadAsync();
+    }
+
+    private async Task SetBrushModeAsync(FogEditKind mode)
+    {
+        brushMode = mode;
+        if (map != null)
+            await map.InvokeVoidAsync("setFogOptions", new { brushMode = mode == FogEditKind.Hide ? "hide" : "reveal" });
+    }
+
+    private async Task SetBrushRadiusAsync(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value))
+            brushRadius = Math.Clamp(value, 0.5, FogEditor.MaxRadiusSquares);
+        if (map != null)
+            await map.InvokeVoidAsync("setFogOptions", new { brushRadius });
+    }
+
+    // The offered sprint, paid on the stored character, and the move, in one command; the Play
+    // page's character reloads through its owner (the sprint changed it)
+    private async Task SprintAndMoveAsync(ActionCostType costType)
+    {
+        if (sprintOffer is not { } offer || GameMechanics.Map.MapMovement.KindOf(offer.Result.SprintOffer) is not { } kind)
+            return;
+        sprintBusy = true;
+        TokenMover? mover = null;
+        var error = await CharacterSaving.RunCommandAsync(Owner, async () =>
+            mover = await moverPortal.ExecuteAsync(TableId, offer.TokenId, offer.X, offer.Y, kind, costType));
+        sprintBusy = false;
+        sprintOffer = null;
+        if (error != null || mover == null)
+        {
+            actionError = $"The token wasn't moved: {(error == null ? "nothing happened." : UserErrors.Describe(error))}";
+            await ReloadAsync();
+            return;
+        }
+        if (!mover.Moved)
+        {
+            // Still past the round's limit (it changed meanwhile): say so, with a new offer if any
+            if (mover.SprintOffer != Threa.Dal.Dto.TokenRoundSprint.None)
+                sprintOffer = new SprintOffer(offer.TokenId, offer.X, offer.Y, mover);
+            else
+                actionError = $"The token wasn't moved: {mover.Refusal}";
+            StateHasChanged();
+            return;
+        }
+        notice = mover.Blocked ? mover.BlockedReason : null;
+        NoteRoundMovement(offer.TokenId, mover);
+        StateHasChanged();
+    }
+
+    private void NoteRoundMovement(Guid tokenId, TokenMover mover)
+    {
+        if (mover.LimitMeters > 0)
+            roundMovement[tokenId] = (mover.MovedThisRound, mover.LimitMeters);
     }
 
     /// <summary>The module: the viewer pinged (x, y) squares.</summary>
@@ -879,8 +1170,9 @@
         {
             if (disposed || map == null)
                 return;
-            // Stage 5's vision swaps in a point-visibility test here (pointVisible)
-            if (MapEffectVisibility.ForViewer(message, view?.SceneId, shownTokens) is not { } seen)
+            // The tokens this viewer was sent, and for a bare point what their fog says they see now
+            if (MapEffectVisibility.ForViewer(message, view?.SceneId, shownTokens,
+                    MapEffectVisibility.PointSeenBy(view?.Fog), view?.MetersPerSquare ?? GameMechanics.GameRules.DefaultMetersPerSquare) is not { } seen)
                 return;
             try
             {

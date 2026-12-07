@@ -93,6 +93,8 @@ public class TableTimeService
     private readonly IGameTimeFormatService _timeFormat;
     private readonly RoundPhaseTracker _roundPhases;
     private readonly Combat.TargetedExchange _exchanges;
+    private readonly Threa.Dal.ISceneDal _sceneDal;
+    private readonly IMapUpdateService? _mapUpdates;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -101,9 +103,13 @@ public class TableTimeService
         IActivityLogService activityLog,
         IGameTimeFormatService timeFormat,
         RoundPhaseTracker roundPhases,
-        Combat.TargetedExchange exchanges)
+        Combat.TargetedExchange exchanges,
+        Threa.Dal.ISceneDal sceneDal,
+        IMapUpdateService? mapUpdates = null)
     {
         _exchanges = exchanges;
+        _sceneDal = sceneDal;
+        _mapUpdates = mapUpdates;
         _tablePortal = tablePortal;
         _timeAdvancement = timeAdvancement;
         _publisher = publisher;
@@ -139,6 +145,8 @@ public class TableTimeService
         var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
         if (cleared.Errors.Count > 0)
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
+        // ...nor moves on the map: the first round's movement starts from nothing
+        await ClearRoundMovementAsync(tableId, source, combatChanged: true);
 
         var log = Log(tableId, "Combat started!", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
@@ -178,6 +186,8 @@ public class TableTimeService
         var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
         if (cleared.Errors.Count > 0)
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
+        // Out of combat moves aren't metered: nothing of the round's movement stays
+        await ClearRoundMovementAsync(tableId, source, combatChanged: true);
 
         var log = Log(tableId, "Combat ended", source, ActivityCategory.Combat);
         await EnsureConnectedAsync();
@@ -220,6 +230,7 @@ public class TableTimeService
         table.AdvanceRounds(count);
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId); // the next round starts a fresh timeline
+        await ClearRoundMovementAsync(tableId, source); // ...and fresh movement on the map
 
         log.AddRange(new List<string>
         {
@@ -267,6 +278,8 @@ public class TableTimeService
         long before = table.CurrentTimeSeconds;
         table.AdvanceTime(seconds);
         table = await _tablePortal.UpdateAsync(table);
+        if (skip != null)
+            await ClearRoundMovementAsync(tableId, source); // at least a round passed
 
         log.Add(Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time));
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
@@ -311,6 +324,8 @@ public class TableTimeService
             return new TableTimeResult { Table = table, Changed = true, Log = log };
 
         var skip = GetSkipUnits(delta);
+        if (skip != null)
+            await ClearRoundMovementAsync(tableId, source); // at least a round passed
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
 
@@ -402,6 +417,26 @@ public class TableTimeService
         foreach (var line in lines)
             Log(tableId, line, source, ActivityCategory.Combat);
         return lines;
+    }
+
+    /// <summary>
+    /// A new round (or combat starting or ending, or a time skip): every token at the table starts
+    /// it with no movement and no sprint (design/BATTLE_MAP.md "Built (stage 8)"), one statement for
+    /// the table's scenes; the map views fetch their tokens again (when combat starts or ends,
+    /// <paramref name="combatChanged"/>, always: they show the round's movement only in combat). A
+    /// failure is logged, not thrown: the clock has already moved.
+    /// </summary>
+    private async Task ClearRoundMovementAsync(Guid tableId, string source, bool combatChanged = false)
+    {
+        try
+        {
+            if (await _sceneDal.ClearRoundMovementAsync(tableId) > 0 || combatChanged)
+                _mapUpdates?.Publish(new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged });
+        }
+        catch (Exception ex)
+        {
+            Log(tableId, $"Map movement not reset: {ex.Message}", source, ActivityCategory.Combat);
+        }
     }
 
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)

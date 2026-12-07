@@ -31,6 +31,9 @@ public class SceneDto
 
     /// <summary>The map document (grid, layers, images, walls...), coordinates in grid squares.</summary>
     public MapDocumentDto Document { get; set; } = new();
+
+    /// <summary>Whose sight a player's view follows (its own column, like the token lock).</summary>
+    public SceneVisionMode VisionMode { get; set; }
 }
 
 /// <summary>A scene in a table's list of scenes: the row without its document.</summary>
@@ -54,6 +57,22 @@ public enum SceneTokenKind
 
     /// <summary>A thing: loot, a torch on the floor, a barricade.</summary>
     Object = 1
+}
+
+/// <summary>
+/// The sprint a token's character took this round (MOVEMENT.md "Combat Movement (Per Round)"),
+/// highest last: a round's movement limit is the highest one taken (sprints don't add up).
+/// </summary>
+public enum TokenRoundSprint
+{
+    /// <summary>No sprint: free positioning, 4 m.</summary>
+    None = 0,
+
+    /// <summary>A sprint action: 9 m.</summary>
+    Sprint = 1,
+
+    /// <summary>A full-round sprint: 25 m.</summary>
+    FullRound = 2
 }
 
 /// <summary>
@@ -89,8 +108,19 @@ public class SceneTokenDto
     /// <summary>Hidden from players (Object tokens; a Character token follows <c>Character.VisibleToPlayers</c>).</summary>
     public bool Hidden { get; set; }
 
-    /// <summary>Meters moved this round, for the movement rules (stage 8).</summary>
+    /// <summary>
+    /// Meters moved this round, in combat (design/BATTLE_MAP.md "Built (stage 8)"): the length of
+    /// each metered move's checked path, added up. Round end, a time skip and combat's start and end
+    /// clear it.
+    /// </summary>
     public double MovedThisRound { get; set; }
+
+    /// <summary>The sprint the token's character took this round (raises the round's movement limit); cleared with <see cref="MovedThisRound"/>.</summary>
+    public TokenRoundSprint RoundSprint { get; set; }
+
+    /// <summary>The token has crossed difficult terrain this round: every move this round has the lower
+    /// limit. Cleared with <see cref="MovedThisRound"/>.</summary>
+    public bool RoundDifficultTerrain { get; set; }
 
     /// <summary>
     /// The token's character as stored now (read with the token, not stored with it); null for an
@@ -107,6 +137,15 @@ public class SceneTokenCharacterDto
     public bool IsNpc { get; set; }
     public bool VisibleToPlayers { get; set; } = true;
     public string ImageUrl { get; set; } = string.Empty;
+
+    /// <summary>The NPC's side (a player character's is unused).</summary>
+    public NpcDisposition Disposition { get; set; } = NpcDisposition.Hostile;
+
+    // Whether the character can act, as stored (for the map's movement rules)
+    public bool IsDead { get; set; }
+    public bool IsPassedOut { get; set; }
+    public int FatValue { get; set; }
+    public int VitValue { get; set; }
 }
 
 /// <summary>

@@ -1,0 +1,498 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+/// <summary>
+/// What darkness does to sight while the rules say nothing (design/BATTLE_MAP.md "Rules gaps" 1:
+/// light and darkness are Rocky's to decide; the map reports light and applies no rule).
+/// </summary>
+public enum DarknessRule
+{
+    /// <summary>A character sees what is in its sight where the light is at least Dim, and in the
+    /// dark only within <see cref="MapVision.SeesWithoutLightMeters"/> (the default for now).</summary>
+    SeeOnlyNearby,
+
+    /// <summary>Light doesn't limit sight: everything in the sight polygon is seen.</summary>
+    IgnoreLight
+}
+
+/// <summary>
+/// Vision on the map (design/BATTLE_MAP.md "Vision and fog of war"): what a character sees from where
+/// its token stands. Pure and deterministic; geometry in meters.
+/// </summary>
+public static class MapVision
+{
+    /// <summary>How far anyone sees at most: Range 10, 100 m (COMBAT_SYSTEM.md "maximum visibility").</summary>
+    public const double VisionRangeMeters = 100;
+
+    /// <summary>How far a character sees without light (in the dark), from its token's middle.</summary>
+    public const double SeesWithoutLightMeters = 1.5;
+
+    /// <summary>
+    /// What darkness does: the one switch for it until Rocky decides (Rules gap 1).
+    /// <see cref="DarknessRule.SeeOnlyNearby"/>: dark areas are seen only within <see cref="SeesWithoutLightMeters"/>.
+    /// </summary>
+    public const DarknessRule Darkness = DarknessRule.SeeOnlyNearby;
+
+    /// <summary>
+    /// The sight polygon from <paramref name="eye"/>: everything walls that restrict sight (and
+    /// closed doors) leave in view, out to <see cref="VisionRangeMeters"/>.
+    /// </summary>
+    public static IReadOnlyList<MapPoint> SightPolygon(MapPoint eye, IEnumerable<MapWall> walls) =>
+        MapGeometry.Visibility(eye, walls, VisionRangeMeters, WallSense.Sight);
+
+    /// <summary>
+    /// Whether a character whose token's middle is <paramref name="eye"/> sees any part of
+    /// <paramref name="target"/>: a point of its footprint (spread across it as the viewer sees it,
+    /// as <see cref="MapGeometry.Exposure"/> samples it) within <see cref="VisionRangeMeters"/>, not
+    /// hidden by a wall, and lit at least Dim, or within <see cref="SeesWithoutLightMeters"/> (any
+    /// part of the footprint) under <see cref="DarknessRule.SeeOnlyNearby"/>.
+    /// </summary>
+    public static bool Sees(MapPoint eye, MapFootprint target, IReadOnlyList<MapWall> walls, MapLightField light,
+        DarknessRule darkness = Darkness)
+    {
+        var toTarget = target.Center - eye;
+        var distance = toTarget.Length;
+        if (distance - target.Radius > VisionRangeMeters + MapGeometry.Epsilon)
+            return false;
+        var direction = distance < MapGeometry.Epsilon ? new MapPoint(1, 0) : toTarget * (1 / distance);
+        var across = new MapPoint(-direction.Y, direction.X);
+        var spread = target.Radius * 0.9;
+        var samples = MapGeometry.DefaultExposureSamples;
+        for (var i = 0; i < samples; i++)
+        {
+            var offset = -1 + 2.0 * i / (samples - 1);
+            var point = target.Center + across * (spread * offset);
+            var reach = eye.DistanceTo(point);
+            if (reach > VisionRangeMeters + MapGeometry.Epsilon || !IsClear(eye, point, walls))
+                continue;
+            if (darkness == DarknessRule.IgnoreLight || reach <= SeesWithoutLightMeters + MapGeometry.Epsilon || light.IsLit(point))
+                return true;
+        }
+        // In the dark: the near edge of its footprint, within reach without light
+        if (darkness == DarknessRule.SeeOnlyNearby && distance > target.Radius)
+        {
+            var nearEdge = target.Center - direction * target.Radius;
+            if (eye.DistanceTo(nearEdge) <= SeesWithoutLightMeters + MapGeometry.Epsilon && IsClear(eye, nearEdge, walls))
+                return true;
+        }
+        return distance <= target.Radius; // standing inside it
+    }
+
+    // IsClear against only the walls whose box overlaps the line's (a map can have thousands)
+    private static bool IsClear(MapPoint from, MapPoint to, IReadOnlyList<MapWall> walls)
+    {
+        double minX = Math.Min(from.X, to.X), maxX = Math.Max(from.X, to.X);
+        double minY = Math.Min(from.Y, to.Y), maxY = Math.Max(from.Y, to.Y);
+        var near = walls.Where(w => Math.Max(w.A.X, w.B.X) >= minX - MapGeometry.Epsilon && Math.Min(w.A.X, w.B.X) <= maxX + MapGeometry.Epsilon
+            && Math.Max(w.A.Y, w.B.Y) >= minY - MapGeometry.Epsilon && Math.Min(w.A.Y, w.B.Y) <= maxY + MapGeometry.Epsilon);
+        return MapGeometry.IsClear(from, to, near, WallSense.Sight);
+    }
+
+    /// <summary>
+    /// The cells a character sees now (<paramref name="mask"/>'s shape; set bits are seen): cells whose
+    /// middle is in <paramref name="sight"/> (meters) and lit (<paramref name="lit"/>: null when the
+    /// whole scene is lit), or within <see cref="SeesWithoutLightMeters"/> of <paramref name="eye"/>.
+    /// </summary>
+    public static void FillVisible(FogMask mask, MapPoint eye, IReadOnlyList<MapPoint> sight, double metersPerSquare,
+        FogMask? lit, DarknessRule darkness = Darkness)
+    {
+        var squares = sight.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
+        var near = SeesWithoutLightMeters / metersPerSquare;
+        var eyeSquares = new MapPoint(eye.X / metersPerSquare, eye.Y / metersPerSquare);
+        mask.FillPolygon(squares, (c, r, x, y) =>
+            darkness == DarknessRule.IgnoreLight || lit == null || lit[c, r]
+            || new MapPoint(x, y).DistanceTo(eyeSquares) <= near + MapGeometry.Epsilon);
+    }
+
+    /// <summary>
+    /// Brings a character's last-seen records up to date (design/BATTLE_MAP.md "Vision and fog of
+    /// war" 5). A token it sees now is recorded where it is (<see cref="SceneLastSeenDto.Visible"/>).
+    /// A token it saw and doesn't now keeps a marker where it was last seen, timed
+    /// <paramref name="gameTime"/>. A marker goes when the token is seen again, when the token is gone
+    /// or no longer one players see (<paramref name="present"/>), or when the character sees the spot
+    /// again (it was out of sight since the marker was made) and the token isn't there.
+    /// </summary>
+    /// <param name="records">The character's records, changed in place.</param>
+    /// <param name="seen">The tokens it sees now and where (squares).</param>
+    /// <param name="present">The tokens on the scene that players may see.</param>
+    /// <param name="visibleNow">The cells it sees now.</param>
+    /// <returns>Whether anything changed.</returns>
+    public static bool UpdateLastSeen(List<SceneLastSeenDto> records, IReadOnlyDictionary<Guid, (double X, double Y)> seen,
+        IReadOnlySet<Guid> present, FogMask visibleNow, long gameTime)
+    {
+        var changed = false;
+        for (var i = records.Count - 1; i >= 0; i--)
+        {
+            var record = records[i];
+            if (!present.Contains(record.TokenId))
+            {
+                records.RemoveAt(i);
+                changed = true;
+                continue;
+            }
+            if (seen.ContainsKey(record.TokenId))
+                continue;
+            var spotSeen = visibleNow.AtSquares(record.X, record.Y);
+            if (record.Visible)
+            {
+                // Out of sight now: last seen there, just now
+                record.Visible = false;
+                record.GameTime = gameTime;
+                record.SpotHidden = !spotSeen;
+                changed = true;
+            }
+            else if (spotSeen && record.SpotHidden)
+            {
+                // Looked again: it isn't there
+                records.RemoveAt(i);
+                changed = true;
+            }
+            else if (!spotSeen && !record.SpotHidden)
+            {
+                record.SpotHidden = true;
+                changed = true;
+            }
+        }
+        foreach (var (id, at) in seen)
+        {
+            var record = records.FirstOrDefault(r => r.TokenId == id);
+            if (record == null)
+            {
+                records.Add(new SceneLastSeenDto { TokenId = id, X = at.X, Y = at.Y, GameTime = gameTime, Visible = true });
+                changed = true;
+            }
+            else if (!record.Visible || record.X != at.X || record.Y != at.Y || record.SpotHidden)
+            {
+                record.X = at.X;
+                record.Y = at.Y;
+                record.Visible = true;
+                record.SpotHidden = false;
+                record.GameTime = gameTime;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+}
+
+/// <summary>
+/// The light on a scene (design/BATTLE_MAP.md "Vision and fog of war" 2): its ambient light and each
+/// light that is on with the area it reaches (its own visibility polygon against walls that restrict
+/// light, cut to its cone), in meters. <see cref="LevelAt"/> agrees with <see cref="MapLighting.LightAt"/>
+/// up to the polygon's straight pieces at the edge of a light's reach.
+/// </summary>
+public sealed class MapLightField
+{
+    private readonly List<(MapLight Light, MapPolygon Area)> _lights = [];
+
+    public MapLightField(double ambientLight, IEnumerable<MapLight> lights, IEnumerable<MapWall> walls)
+    {
+        Ambient = MapLighting.Ambient(ambientLight);
+        var wallList = walls as IReadOnlyList<MapWall> ?? walls.ToList();
+        foreach (var light in lights.Where(l => l.On && l.Reach > MapGeometry.Epsilon))
+            _lights.Add((light, new MapPolygon(Area(light, wallList))));
+    }
+
+    /// <summary>The light everywhere from the ambient light.</summary>
+    public LightLevel Ambient { get; }
+
+    /// <summary>The whole scene is lit at least Dim by its ambient light.</summary>
+    public bool AllLit => Ambient >= LightLevel.Dim;
+
+    /// <summary>The lights that are on, with the area each lights (meters).</summary>
+    public IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> Lights => _lights.Select(l => (l.Light, l.Area.Points));
+
+    /// <summary>The light at <paramref name="point"/>.</summary>
+    public LightLevel LevelAt(MapPoint point)
+    {
+        var level = Ambient;
+        foreach (var (light, area) in _lights)
+        {
+            if (level == LightLevel.Bright)
+                break;
+            var distance = light.Position.DistanceTo(point);
+            if (distance > light.Reach + MapGeometry.Epsilon || !MapLighting.InCone(light, point) || !area.Contains(point))
+                continue;
+            var from = distance <= light.BrightRadius + MapGeometry.Epsilon ? LightLevel.Bright : LightLevel.Dim;
+            if (from > level)
+                level = from;
+        }
+        return level;
+    }
+
+    /// <summary>Whether <paramref name="point"/> is lit at least Dim.</summary>
+    public bool IsLit(MapPoint point) => LevelAt(point) >= LightLevel.Dim;
+
+    /// <summary>The cells (of <paramref name="shape"/>'s grid) whose middle is lit; null when everything is.</summary>
+    public FogMask? LitCells(FogMask shape, double metersPerSquare)
+    {
+        if (AllLit)
+            return null;
+        var lit = shape.Empty();
+        foreach (var (light, area) in _lights)
+        {
+            var squares = area.Points.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList();
+            lit.FillPolygon(squares, (c, r, x, y) => MapLighting.InCone(light, new MapPoint(x * metersPerSquare, y * metersPerSquare)));
+        }
+        return lit;
+    }
+
+    // The area a light reaches: its visibility polygon (a circle of straight pieces if walls don't
+    // stop it), cut to its cone
+    private static IReadOnlyList<MapPoint> Area(MapLight light, IReadOnlyList<MapWall> walls)
+    {
+        var blocking = light.BlockedByWalls ? walls : [];
+        var full = MapGeometry.Visibility(light.Position, blocking, light.Reach, WallSense.Light);
+        if (light.AngleDegrees >= 360)
+            return full;
+        var width = Math.Max(0, light.AngleDegrees);
+        var start = light.RotationDegrees - width / 2;
+        var restricting = MapGeometry.Restricting(blocking, WallSense.Light, light.Position).ToList();
+        MapPoint Edge(double degrees)
+        {
+            var end = light.Position + MapPoint.FromDegrees(degrees, light.Reach);
+            return light.Position + (end - light.Position) * MapGeometry.Reach(light.Position, end, restricting, WallSense.Light);
+        }
+        double From(MapPoint p)
+        {
+            var d = ((p - light.Position).Degrees - start) % 360;
+            return d < 0 ? d + 360 : d;
+        }
+        var cone = new List<MapPoint> { light.Position, Edge(start) };
+        cone.AddRange(full.Where(p => From(p) > 1e-6 && From(p) < width - 1e-6).OrderBy(From));
+        cone.Add(Edge(start + width));
+        return cone;
+    }
+
+    /// <summary>A stored light (grid squares; rotation clockwise from up) in meters for the geometry.</summary>
+    public static MapLight ToGeometry(MapLightDto light, double metersPerSquare) =>
+        new(new MapPoint(light.Position.X * metersPerSquare, light.Position.Y * metersPerSquare),
+            Math.Max(0, light.BrightRadius) * metersPerSquare, Math.Max(0, light.DimRadius) * metersPerSquare)
+        {
+            Id = light.Id.ToString(),
+            AngleDegrees = light.Angle <= 0 ? 360 : light.Angle,
+            // The document's 0 is up; the geometry's is +X (right)
+            RotationDegrees = light.Rotation - 90,
+            BlockedByWalls = light.BlockedByWalls,
+            On = light.On,
+            Color = (light.Color ?? string.Empty).TrimStart('#') is { Length: >= 6 } hex ? hex[..6] : null
+        };
+
+    /// <summary>A scene document's light field (its walls and lights in meters).</summary>
+    public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls)
+    {
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        return new MapLightField(doc.AmbientLight, doc.Lights.Select(l => ToGeometry(l, mps)), walls);
+    }
+}
+
+/// <summary>
+/// A bitmask over a map's grid (design/BATTLE_MAP.md "Vision and fog of war" 4): cells
+/// <see cref="CellSize"/> squares a side (half a square, a quarter square per bit; larger on a map
+/// so big that the mask would pass <see cref="MaxCells"/>), row by row from the top-left, bit 0 of
+/// each byte first, as <see cref="SceneExplorationDto.Mask"/> stores it.
+/// </summary>
+public sealed class FogMask
+{
+    /// <summary>The cell side on an ordinary map, in squares.</summary>
+    public const double DefaultCellSize = 0.5;
+
+    /// <summary>The most cells a mask holds (1 Mi bits, 128 KiB).</summary>
+    public const int MaxCells = 1 << 20;
+
+    private readonly byte[] _bits;
+
+    private FogMask(int columns, int rows, double cellSize, byte[] bits)
+    {
+        Columns = columns;
+        Rows = rows;
+        CellSize = cellSize;
+        _bits = bits;
+    }
+
+    public int Columns { get; }
+    public int Rows { get; }
+    public double CellSize { get; }
+
+    /// <summary>An empty mask for a map <paramref name="widthSquares"/> × <paramref name="heightSquares"/>.</summary>
+    public static FogMask For(int widthSquares, int heightSquares)
+    {
+        var width = Math.Max(1, widthSquares);
+        var height = Math.Max(1, heightSquares);
+        var cell = DefaultCellSize;
+        while ((long)Math.Ceiling(width / cell) * (long)Math.Ceiling(height / cell) > MaxCells)
+            cell *= 2;
+        var columns = (int)Math.Ceiling(width / cell);
+        var rows = (int)Math.Ceiling(height / cell);
+        return new FogMask(columns, rows, cell, new byte[(columns * rows + 7) / 8]);
+    }
+
+    /// <summary>A stored mask, or null when it doesn't fit this shape (the map's size changed).</summary>
+    public static FogMask? FromStored(SceneExplorationDto row, FogMask shape) =>
+        row.Columns == shape.Columns && row.Rows == shape.Rows && Math.Abs(row.CellSize - shape.CellSize) < 1e-9
+            && row.Mask.Length == shape._bits.Length
+            ? new FogMask(row.Columns, row.Rows, row.CellSize, (byte[])row.Mask.Clone())
+            : null;
+
+    /// <summary>An empty mask of the same shape.</summary>
+    public FogMask Empty() => new(Columns, Rows, CellSize, new byte[_bits.Length]);
+
+    /// <summary>A copy.</summary>
+    public FogMask Clone() => new(Columns, Rows, CellSize, (byte[])_bits.Clone());
+
+    /// <summary>The bits, as stored.</summary>
+    public byte[] ToBytes() => (byte[])_bits.Clone();
+
+    /// <summary>The bits as base64 (for the canvas).</summary>
+    public string ToBase64() => Convert.ToBase64String(_bits);
+
+    public bool this[int column, int row]
+    {
+        get
+        {
+            if (column < 0 || row < 0 || column >= Columns || row >= Rows)
+                return false;
+            var i = row * Columns + column;
+            return (_bits[i >> 3] & (1 << (i & 7))) != 0;
+        }
+        set
+        {
+            if (column < 0 || row < 0 || column >= Columns || row >= Rows)
+                return;
+            var i = row * Columns + column;
+            if (value)
+                _bits[i >> 3] |= (byte)(1 << (i & 7));
+            else
+                _bits[i >> 3] &= (byte)~(1 << (i & 7));
+        }
+    }
+
+    /// <summary>The cell holding a point (squares); false off the map.</summary>
+    public bool AtSquares(double x, double y) =>
+        x >= 0 && y >= 0 && this[(int)Math.Floor(x / CellSize), (int)Math.Floor(y / CellSize)];
+
+    /// <summary>Whether any cell is set.</summary>
+    public bool Any => _bits.Any(b => b != 0);
+
+    /// <summary>How many cells are set.</summary>
+    public int Count => _bits.Sum(b => System.Numerics.BitOperations.PopCount(b));
+
+    /// <summary>Clears every cell not set in <paramref name="other"/> (same shape).</summary>
+    public void IntersectWith(FogMask other)
+    {
+        if (other.Columns != Columns || other.Rows != Rows)
+            throw new ArgumentException("The masks have different shapes.", nameof(other));
+        for (var i = 0; i < _bits.Length; i++)
+            _bits[i] &= other._bits[i];
+    }
+
+    /// <summary>Sets every cell set in <paramref name="other"/> (same shape); whether anything changed.</summary>
+    public bool UnionWith(FogMask other)
+    {
+        if (other.Columns != Columns || other.Rows != Rows)
+            throw new ArgumentException("The masks have different shapes.", nameof(other));
+        var changed = false;
+        for (var i = 0; i < _bits.Length; i++)
+        {
+            var merged = (byte)(_bits[i] | other._bits[i]);
+            if (merged != _bits[i])
+            {
+                _bits[i] = merged;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /// <summary>
+    /// Sets the cells whose middle is inside <paramref name="polygon"/> (squares) and that
+    /// <paramref name="accept"/> takes (column, row, middle x, middle y), a row at a time.
+    /// </summary>
+    public void FillPolygon(IReadOnlyList<MapPoint> polygon, Func<int, int, double, double, bool>? accept = null)
+    {
+        if (polygon.Count < 3)
+            return;
+        var minY = polygon.Min(p => p.Y);
+        var maxY = polygon.Max(p => p.Y);
+        var firstRow = Math.Max(0, (int)Math.Floor(minY / CellSize));
+        var lastRow = Math.Min(Rows - 1, (int)Math.Ceiling(maxY / CellSize));
+        var crossings = new List<double>();
+        for (var r = firstRow; r <= lastRow; r++)
+        {
+            var y = (r + 0.5) * CellSize;
+            crossings.Clear();
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[j];
+                var b = polygon[i];
+                if ((a.Y > y) != (b.Y > y))
+                    crossings.Add(a.X + (y - a.Y) * (b.X - a.X) / (b.Y - a.Y));
+            }
+            crossings.Sort();
+            for (var k = 0; k + 1 < crossings.Count; k += 2)
+            {
+                var from = Math.Max(0, (int)Math.Ceiling(crossings[k] / CellSize - 0.5));
+                var to = Math.Min(Columns - 1, (int)Math.Floor(crossings[k + 1] / CellSize - 0.5));
+                for (var c = from; c <= to; c++)
+                {
+                    if (accept == null || accept(c, r, (c + 0.5) * CellSize, y))
+                        this[c, r] = true;
+                }
+            }
+        }
+    }
+
+    /// <summary>Sets the cells whose middle is within <paramref name="radius"/> of
+    /// <paramref name="center"/> (squares) that <paramref name="accept"/> takes.</summary>
+    public void FillCircle(MapPoint center, double radius, Func<int, int, double, double, bool>? accept = null) =>
+        PaintCircle(center, radius, true, accept);
+
+    /// <summary>Sets (or clears) the cells whose middle is within <paramref name="radius"/> of a point of the stroke (squares).</summary>
+    public void PaintStroke(IReadOnlyList<MapPoint> stroke, double radius, bool value)
+    {
+        if (stroke.Count == 0 || !(radius > 0))
+            return;
+        if (stroke.Count == 1)
+        {
+            PaintCircle(stroke[0], radius, value, null);
+            return;
+        }
+        for (var i = 1; i < stroke.Count; i++)
+        {
+            var a = stroke[i - 1];
+            var b = stroke[i];
+            int c0 = Math.Max(0, (int)Math.Floor((Math.Min(a.X, b.X) - radius) / CellSize));
+            int c1 = Math.Min(Columns - 1, (int)Math.Floor((Math.Max(a.X, b.X) + radius) / CellSize));
+            int r0 = Math.Max(0, (int)Math.Floor((Math.Min(a.Y, b.Y) - radius) / CellSize));
+            int r1 = Math.Min(Rows - 1, (int)Math.Floor((Math.Max(a.Y, b.Y) + radius) / CellSize));
+            for (var r = r0; r <= r1; r++)
+                for (var c = c0; c <= c1; c++)
+                {
+                    var middle = new MapPoint((c + 0.5) * CellSize, (r + 0.5) * CellSize);
+                    if (MapGeometry.DistanceToSegment(middle, a, b) <= radius + MapGeometry.Epsilon)
+                        this[c, r] = value;
+                }
+        }
+    }
+
+    private void PaintCircle(MapPoint center, double radius, bool value, Func<int, int, double, double, bool>? accept)
+    {
+        if (!(radius > 0))
+            return;
+        int c0 = Math.Max(0, (int)Math.Floor((center.X - radius) / CellSize));
+        int c1 = Math.Min(Columns - 1, (int)Math.Floor((center.X + radius) / CellSize));
+        int r0 = Math.Max(0, (int)Math.Floor((center.Y - radius) / CellSize));
+        int r1 = Math.Min(Rows - 1, (int)Math.Floor((center.Y + radius) / CellSize));
+        for (var r = r0; r <= r1; r++)
+            for (var c = c0; c <= c1; c++)
+            {
+                double x = (c + 0.5) * CellSize, y = (r + 0.5) * CellSize;
+                if (new MapPoint(x, y).DistanceTo(center) <= radius + MapGeometry.Epsilon && (accept == null || accept(c, r, x, y)))
+                    this[c, r] = value;
+            }
+    }
+}

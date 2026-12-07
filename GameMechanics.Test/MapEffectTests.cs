@@ -339,6 +339,40 @@ public class MapEffectTests : TestBase
         Assert.IsNull(MapEffectVisibility.ForViewer(blast, 7, none, (x, y) => x > 10), "With a point test (stage 5), only where seen");
     }
 
+    [TestMethod]
+    public void PointSeenBy_Fog_InSightAndLitOrNearInTheDark()
+    {
+        // One eye at (2, 2) seeing the square (0, 0)-(4, 4); everything lit
+        var eye = new SceneFogEye(1, 2, 2, [0, 0, 4, 0, 4, 4, 0, 4], 1);
+        var lit = new SceneFog(false, 0.5, 40, 40, "", [eye], AllLit: true, LitNow: null, []);
+        var seen = MapEffectVisibility.PointSeenBy(lit)!;
+        Assert.IsTrue(seen(3, 3), "In the sight polygon");
+        Assert.IsFalse(seen(8, 8), "Out of sight");
+
+        // In the dark (nothing lit in sight): only within the darkness radius
+        var dark = new SceneFog(false, 0.5, 40, 40, "", [eye], AllLit: false, LitNow: Convert.ToBase64String(new byte[200]), []);
+        var inDark = MapEffectVisibility.PointSeenBy(dark)!;
+        Assert.IsFalse(inDark(3.5, 3.5), "In the polygon but dark");
+        Assert.IsTrue(inDark(2.5, 2.5), "Within a square of the eye");
+
+        Assert.IsNull(MapEffectVisibility.PointSeenBy(lit with { Tint = true }), "The GM's tint sees everything");
+        Assert.IsNull(MapEffectVisibility.PointSeenBy(null));
+    }
+
+    [TestMethod]
+    public void ForViewer_FoggedViewer_BlastSeenByItsMiddleOrItsEdge()
+    {
+        var eye = new SceneFogEye(1, 2, 2, [0, 0, 4, 0, 4, 4, 0, 4], 0);
+        var fog = new SceneFog(false, 0.5, 40, 40, "", [eye], AllLit: true, LitNow: null, []);
+        var seen = MapEffectVisibility.PointSeenBy(fog);
+        MapEffectMessage Blast(double x, double radius) => new() { SceneId = 7, Effect = MapEffectNames.Explosion, From = new MapEffectPoint(x, 2), Radius = radius };
+        var none = new HashSet<Guid>();
+
+        Assert.IsNotNull(MapEffectVisibility.ForViewer(Blast(3, 1), 7, none, seen, 1.5), "Its middle in sight");
+        Assert.IsNotNull(MapEffectVisibility.ForViewer(Blast(6, 6), 7, none, seen, 1.5), "Out of sight, but it reaches into the room (6 m = 4 squares)");
+        Assert.IsNull(MapEffectVisibility.ForViewer(Blast(12, 3), 7, none, seen, 1.5), "Out of sight and too small to reach");
+    }
+
     // ----- The exchange publishes them, and they never fail it -----
 
     [TestMethod]

@@ -638,7 +638,9 @@ public sealed class ExchangePayments : IDisposable
                     return options.Build(new DefenseChoices
                     {
                         DefenseType = DefenseType.Passive,
-                        Cover = Map.MapTargeting.DefenderCover(live.AttackerData)
+                        Cover = Map.MapTargeting.DefenderCover(live.AttackerData),
+                        // ...and moving, when the defender's token moved this round (stage 8)
+                        IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData)
                     });
                 });
             }

@@ -44,6 +44,9 @@ public interface ISceneDal
     /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetTokensLockedAsync(int sceneId, bool locked);
 
+    /// <summary>Sets a scene's vision mode (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
+    Task SetVisionModeAsync(int sceneId, SceneVisionMode mode);
+
     /// <summary>
     /// Deletes a scene with its tokens and image uses; a table it was active at has no active scene
     /// afterwards. A missing scene does nothing.
@@ -68,4 +71,25 @@ public interface ISceneDal
 
     /// <summary>Deletes a token. A missing token does nothing.</summary>
     Task RemoveTokenAsync(Guid id);
+
+    /// <summary>
+    /// Sets a token's movement this round (<see cref="SceneTokenDto.MovedThisRound"/>,
+    /// <see cref="SceneTokenDto.RoundSprint"/> and <see cref="SceneTokenDto.RoundDifficultTerrain"/>).
+    /// Throws <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task SetRoundMovementAsync(Guid id, double movedThisRound, TokenRoundSprint sprint, bool difficultTerrain = false);
+
+    /// <summary>
+    /// Raises a token's <see cref="SceneTokenDto.RoundSprint"/> to <paramref name="sprint"/> (a lower
+    /// one already taken is replaced; a higher one stays). Throws <see cref="NotFoundException"/> for
+    /// no such token.
+    /// </summary>
+    Task RaiseRoundSprintAsync(Guid id, TokenRoundSprint sprint);
+
+    /// <summary>
+    /// Clears the round's movement (<see cref="SceneTokenDto.MovedThisRound"/>,
+    /// <see cref="SceneTokenDto.RoundSprint"/> and <see cref="SceneTokenDto.RoundDifficultTerrain"/>) of every token on every scene of table
+    /// <paramref name="tableId"/>, in one statement. Returns how many tokens had any.
+    /// </summary>
+    Task<int> ClearRoundMovementAsync(Guid tableId);
 }

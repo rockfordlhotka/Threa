@@ -57,5 +57,6 @@ public static class SqliteConfigurationExtensions
         services.AddTransient<IMapDal, MapDal>();
         services.AddTransient<IMapImageDal, MapImageDal>();
         services.AddTransient<ISceneDal, SceneDal>();
+        services.AddTransient<ISceneExplorationDal, SceneExplorationDal>();
     }
 }

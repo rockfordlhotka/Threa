@@ -253,11 +253,12 @@ public sealed class AttackOptions
     /// reach"; <see cref="Map.MapTargeting"/>): a ranged attack's range category from the distance and
     /// its weapon's range values (with <paramref name="fillRange"/>; an agent that named a range keeps
     /// it), and why the map refuses it, if it does (no line of sight, beyond Extreme, melee out of
-    /// reach). Unchanged when the map doesn't know (no active scene, a token missing) or for a medical
-    /// action.
+    /// reach); with <paramref name="fillMoving"/>, a ranged attack is "moving" when the attacker's
+    /// token has moved this round (stage 8; an agent that said it isn't moving keeps that). Unchanged
+    /// when the map doesn't know (no active scene, a token missing) or for a medical action.
     /// </summary>
     public TargetingAttackerData WithMap(TargetingAttackerData attack, Map.MapTargetFacts? facts, string targetName,
-        bool fillRange = true)
+        bool fillRange = true, bool fillMoving = true)
     {
         if (facts is not { Known: true } || attack.ActionType == TargetingActionType.Medical)
             return attack;
@@ -268,11 +269,11 @@ public sealed class AttackOptions
             weapon = RangedWeapons.FirstOrDefault(w => w.ItemId == attack.WeaponItemId);
             // A weapon without range values set: no category from the map, and never out of range
             // (line of sight still counts)
-            if (weapon != null)
+            if (weapon != null && facts.CanSee)
                 category = Map.MapTargeting.RangeCategory(facts, weapon);
         }
         var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon);
-        return attack.WithMap(facts, category, refusal, fillRange);
+        return attack.WithMap(facts, category, refusal, fillRange, fillMoving);
     }
 
     /// <summary>

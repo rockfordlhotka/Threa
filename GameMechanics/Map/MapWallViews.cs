@@ -13,9 +13,9 @@ namespace GameMechanics.Map;
 /// The walls and doors a viewer is sent (design/BATTLE_MAP.md "Built (stage 4b)"). A viewer who
 /// sees everything (the GM, an administrator, the table's agent, a library map's owner) gets every
 /// wall with every setting. A player gets only the ordinary doors, so they can see and use them: no
-/// walls, windows or object outlines (they see the map's art; with vision, stage 5, what they get
-/// will follow what their character sees), never a secret door, and a locked door as closed (they
-/// find out it's locked by trying it).
+/// walls, windows or object outlines (they see the map's art), never a secret door, and a locked
+/// door as closed (they find out it's locked by trying it). Stage 5: <see cref="SceneView"/> passes
+/// a player only the doors their characters have seen.
 /// </summary>
 [Serializable]
 public class MapWallList : ReadOnlyListBase<MapWallList, MapWallInfo>
