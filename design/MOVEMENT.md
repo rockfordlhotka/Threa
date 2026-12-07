@@ -43,7 +43,7 @@ This free movement can occur at any point during the character's turn.
 **Turning** to face another way is always free and isn't movement (Rocky 2026-12-07). Facing has no
 effect on attacks or defense (no flanking or rear arcs); it only says where a carried directional
 light (a flashlight) points. On the battle map a token is turned by hand, so a side-step keeps its
-facing.
+facing (`TokenTurner`: no action, never metered; BATTLE_MAP.md "Facing (stage 13)").
 
 ### Sprint Action
 

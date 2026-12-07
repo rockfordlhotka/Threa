@@ -102,6 +102,13 @@ function shortName(name) {
     return first.length <= 10 ? first : first.substring(0, 9) + '…';
 }
 
+/** Degrees in [0, 360), as GameMechanics' MapFacing.Normalize. */
+function normalizeDegrees(degrees) {
+    if (!Number.isFinite(degrees)) return 0;
+    const d = ((degrees % 360) + 360) % 360;
+    return d >= 360 - 1e-9 ? 0 : d;
+}
+
 /** √meters rounded up, as GameMechanics' MapRange.RangeValue (Distance = Range²). */
 export function rangeValue(meters) {
     if (!(meters > 1e-9)) return 0;
@@ -296,6 +303,8 @@ class ThreaMap {
         for (const [id, token] of this.tokens) {
             if (!seen.has(id)) {
                 if (this.gesture && this.gesture.token === token) this.gesture = null;
+                if (this.selectedTokenId === id) this.selectedTokenId = null;
+                if (token.turnTimer) clearTimeout(token.turnTimer);
                 token.view.destroy({ children: true });
                 this.tokens.delete(id);
             }
@@ -370,6 +379,8 @@ class ThreaMap {
         if (tool !== 'wall-draw') this.cancelWall();
         if (tool !== 'region-draw') this.cancelRegion();
         if (tool !== 'fog-brush') this.clearBrush();
+        // Stage 13: turning is the select tool's; another tool lets go of the token (and its handle)
+        if (tool !== 'select') this.selectToken(null);
         this.updateCursor();
     }
 
@@ -397,6 +408,212 @@ class ThreaMap {
     /** The tokens shown, as the server sent them (for browser tests). */
     shownTokens() {
         return [...this.tokens.values()].map(t => ({ ...t.data, px: t.view.x / BASE, py: t.view.y / BASE }));
+    }
+
+    // ----- Facing (stage 13) -----
+    // A token's rotation is the way it faces (degrees clockwise from up the map). Character tokens
+    // show it as a notch on the ring. Clicking a token the viewer may move selects it; the selected
+    // token gets a turn handle (drag it round; Shift snaps to 45°) and Q / E turn it 45° left / right
+    // (Shift: 15°). The turn goes to .NET once it ends (TurnToken; keys after a short pause), never
+    // per mouse move; the server's TokenTurned turns everyone's (turnToken).
+
+    /** A token turned (by anyone, as stored): face it that way, unless this viewer is turning it. */
+    turnToken(id, rotation) {
+        const token = this.tokens.get(id);
+        if (!token) return;
+        token.data.rotation = rotation;
+        if (this.turningToken(token)) return;
+        this.applyFacing(token);
+    }
+
+    /** The way a shown token faces now, as drawn (for browser tests); null if not shown. */
+    facingOf(id) {
+        const token = this.tokens.get(id);
+        if (!token) return null;
+        return normalizeDegrees(token.facing.rotation * 180 / Math.PI);
+    }
+
+    /** The selected token's id, or null (for browser tests). */
+    selectedToken() {
+        return this.selectedTokenId || null;
+    }
+
+    /** Where the selected token's turn handle is on the canvas, in CSS pixels (for browser tests); null without one. */
+    screenPointOfTurnHandle() {
+        const token = this.selectedTokenId ? this.tokens.get(this.selectedTokenId) : null;
+        if (!token || !token.handle.visible) return null;
+        const p = this.turnHandleAt(token);
+        const g = this.world.toGlobal({ x: p.x, y: p.y });
+        return { x: g.x, y: g.y };
+    }
+
+    turningToken(token) {
+        return (this.gesture && this.gesture.kind === 'turn' && this.gesture.token === token) || token.pendingRotation != null;
+    }
+
+    /** Selects a token the viewer may turn (null: none), showing its handle. */
+    selectToken(token) {
+        const id = token ? token.data.id : null;
+        if (this.selectedTokenId === id) return;
+        const old = this.selectedTokenId ? this.tokens.get(this.selectedTokenId) : null;
+        this.selectedTokenId = id;
+        if (old) this.drawFacing(old, true);
+        if (token) this.drawFacing(token, true);
+    }
+
+    canTurn(token) {
+        return !!(token && token.data && token.data.canMove && this.allowDrag);
+    }
+
+    /** The handle's distance from the token's middle (world pixels) and its knob's radius. */
+    turnHandleSize(token) {
+        const r = token.radius;
+        return { reach: r + Math.max(14, r * 0.45), knob: Math.max(6, r * 0.16) };
+    }
+
+    /** Where the handle's knob is, in world pixels, for the way the token faces as drawn. */
+    turnHandleAt(token) {
+        const a = token.facing.rotation;
+        const { reach } = this.turnHandleSize(token);
+        return { x: token.view.x + Math.sin(a) * reach, y: token.view.y - Math.cos(a) * reach };
+    }
+
+    /** Draws the notch (character tokens) and the handle (the selected token), then faces it. */
+    drawFacing(token, shape) {
+        const data = token.data;
+        if (shape) {
+            const r = token.radius;
+            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? COLORS.npc : COLORS.pc;
+            const ringWidth = Math.max(2, r * 0.1);
+            // A small arrowhead on the ring, pointing out the way it faces (up, before turning)
+            token.notch.clear();
+            if (data.kind !== 'Object') {
+                const w = Math.max(5, r * 0.3), h = Math.max(6, r * 0.42), base = -r + ringWidth;
+                token.notch.poly([-w, base, w, base, 0, base - h]).fill({ color: ringColor })
+                    .stroke({ width: Math.max(1, ringWidth * 0.35), color: 0x000000, alpha: 0.7 });
+            }
+            token.handle.clear();
+            const selected = this.selectedTokenId === data.id && this.canTurn(token);
+            token.handle.visible = selected;
+            if (selected) {
+                const { reach, knob } = this.turnHandleSize(token);
+                token.handle.moveTo(0, -r).lineTo(0, -reach + knob)
+                    .stroke({ width: Math.max(2, ringWidth * 0.5), color: 0xffffff, alpha: 0.9 });
+                token.handle.circle(0, -reach, knob).fill({ color: 0xffffff })
+                    .stroke({ width: Math.max(1.5, ringWidth * 0.4), color: ringColor });
+            }
+        }
+        if (!this.turningToken(token)) this.applyFacing(token);
+    }
+
+    applyFacing(token, degrees) {
+        const d = degrees != null ? degrees : (token.pendingRotation != null ? token.pendingRotation : token.data.rotation || 0);
+        token.facing.rotation = normalizeDegrees(d) * Math.PI / 180;
+    }
+
+    /**
+     * A press on the selected token's knob starts turning it. A token under the pointer (`under`,
+     * another than the selected one: a neighbour to target or move) has the press instead.
+     */
+    turnPointerDown(global, under) {
+        if (this.tool !== 'select' || !this.selectedTokenId) return false;
+        const token = this.tokens.get(this.selectedTokenId);
+        if (!this.canTurn(token) || !token.handle.visible) return false;
+        if (under && under !== token) return false;
+        const knob = this.turnHandleAt(token);
+        const at = this.world.toGlobal({ x: knob.x, y: knob.y });
+        const { knob: knobRadius } = this.turnHandleSize(token);
+        const hit = Math.max(10, knobRadius * this.world.scale.x + 4);
+        if (Math.hypot(global.x - at.x, global.y - at.y) > hit) return false;
+        // The handle isn't the token: no TokenClicked
+        this.press = null;
+        if (token.turnTimer) {
+            clearTimeout(token.turnTimer);
+            token.turnTimer = null;
+        }
+        const from = token.pendingRotation != null ? token.pendingRotation : token.data.rotation || 0;
+        this.gesture = { kind: 'turn', token, from, to: from };
+        return true;
+    }
+
+    turnPointerMove(g, global, snap) {
+        const token = g.token;
+        if (token.view.destroyed) return;
+        const p = this.world.toLocal(global);
+        const dx = p.x - token.view.x, dy = p.y - token.view.y;
+        if (Math.hypot(dx, dy) < 1) return;
+        let degrees = Math.atan2(dx, -dy) * 180 / Math.PI;
+        degrees = snap ? Math.round(degrees / 45) * 45 : Math.round(degrees);
+        g.to = normalizeDegrees(degrees);
+        this.applyFacing(token, g.to);
+    }
+
+    turnPointerUp(g) {
+        const token = g.token;
+        if (token.view.destroyed) return;
+        if (Math.abs(normalizeDegrees(g.to) - normalizeDegrees(g.from)) < 1e-6) {
+            this.applyFacing(token);
+            return;
+        }
+        this.sendTurn(token, g.to);
+    }
+
+    /** Q / E turn the selected token 45° (Shift: 15°) left / right; Escape lets go of it. */
+    turnKeyDown(e) {
+        if (!this.selectedTokenId || e.ctrlKey || e.metaKey || e.altKey) return false;
+        // Only with the select tool, and not while a wall or region is being drawn
+        if (this.tool !== 'select' || this.drawing || this.regionDraft) return false;
+        const token = this.tokens.get(this.selectedTokenId);
+        if (!this.canTurn(token)) return false;
+        // Only a map on screen (a hidden tab's map keeps its keys to itself), with nothing else
+        // taking keys: focus on the page itself or the map, and no dialog open
+        if (!this.host || this.host.offsetParent === null) return false;
+        if (!this.keysAreTheMaps()) return false;
+        if (e.key === 'Escape') {
+            this.selectToken(null);
+            return true;
+        }
+        const key = (e.key || '').toLowerCase();
+        if (key !== 'q' && key !== 'e') return false;
+        e.preventDefault();
+        const step = e.shiftKey ? 15 : 45;
+        const current = token.pendingRotation != null ? token.pendingRotation : token.data.rotation || 0;
+        // To the next multiple of the step that way (a token at 10° goes to 45° or 0°)
+        const next = key === 'e'
+            ? Math.floor(current / step + 1e-6) * step + step
+            : Math.ceil(current / step - 1e-6) * step - step;
+        token.pendingRotation = normalizeDegrees(next);
+        this.applyFacing(token);
+        // Several presses in a row are one turn for the server
+        if (token.turnTimer) clearTimeout(token.turnTimer);
+        token.turnTimer = setTimeout(() => {
+            token.turnTimer = null;
+            if (this.destroyed || token.view.destroyed || token.pendingRotation == null) return;
+            this.sendTurn(token, token.pendingRotation);
+        }, 300);
+        return true;
+    }
+
+    /**
+     * Whether a key press is the map's: focus is on the page's body or inside the map's host (a
+     * dropdown, a dialog's div or any other focused control keeps its keys), and no dialog is open.
+     */
+    keysAreTheMaps() {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement && !this.host.contains(active))
+            return false;
+        // A dialog that is on screen (a hidden one doesn't count)
+        return ![...document.querySelectorAll('.rz-dialog-wrapper, .rz-dialog, .modal.show, dialog[open], [role=dialog], [aria-modal=true]')]
+            .some(el => el.getClientRects().length > 0);
+    }
+
+    /** The turn goes to .NET; it's shown at once, and put back (the view comes again) if refused. */
+    sendTurn(token, degrees) {
+        const rotation = normalizeDegrees(degrees);
+        token.pendingRotation = null;
+        token.data.rotation = rotation;
+        this.applyFacing(token);
+        this.dotnet?.invokeMethodAsync('TurnToken', token.data.id, rotation).catch(() => { });
     }
 
     /** Fits the whole map on screen. */
@@ -505,9 +722,15 @@ class ThreaMap {
             style: { fontFamily: 'sans-serif', fontSize: 13, fill: COLORS.label, stroke: { color: 0x000000, width: 4 } }
         });
         label.anchor.set(0.5, 0);
-        view.addChild(disc, text, art, ring, label);
+        // Stage 13: the facing notch on the ring and the selected token's turn handle, turned together
+        // (over the name, so a token facing south still shows both)
+        const facing = new Container();
+        const notch = new Graphics();
+        const handle = new Graphics();
+        facing.addChild(notch, handle);
+        view.addChild(disc, text, art, ring, label, facing);
         this.layers.tokens.addChild(view);
-        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0 };
+        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0, facing, notch, handle };
         view.threaToken = token;
         return token;
     }
@@ -533,8 +756,11 @@ class ThreaMap {
             token.view.cursor = data.canMove && this.allowDrag ? 'grab' : 'default';
             token.view.hitArea = { contains: (x, y) => x * x + y * y <= r * r };
         }
+        // Stage 13: the notch and handle follow the token's shape, selection and facing
+        this.drawFacing(token, shape);
         if (token.artUrl !== (data.imageUrl || null) || shape) this.updateArt(token, data.imageUrl || null);
-        if (!(this.gesture && this.gesture.token === token)) {
+        // Only this viewer's drag holds the position (a turn doesn't: a move during it still shows)
+        if (!(this.gesture && this.gesture.kind === 'token' && this.gesture.token === token)) {
             if (old) this.slideTo(token, data.x * BASE, data.y * BASE);
             else token.view.position.set(data.x * BASE, data.y * BASE);
         }
@@ -726,10 +952,13 @@ class ThreaMap {
             this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, place: at };
             return;
         }
+        // Stage 13: the selected token's turn handle (another token under the pointer comes first)
+        if (this.turnPointerDown(global, this.tokenAt(e.target))) return;
         this.clearRuler();
         let token = this.tokenAt(e.target);
         // Under a token the viewer can't move (a guard standing on them), one they can
         if (!(token && token.data.canMove)) token = this.movableTokenAt(at) || token;
+        this.selectToken(token && token.data.canMove && this.allowDrag ? token : null);
         if (token && token.data.canMove && this.allowDrag) {
             const local = this.world.toLocal(global);
             this.gesture = {
@@ -778,6 +1007,10 @@ class ThreaMap {
         const g = this.gesture;
         if (!g) return;
         const global = { x: e.global.x, y: e.global.y };
+        if (g.kind === 'turn') {
+            this.turnPointerMove(g, global, e.shiftKey);
+            return;
+        }
         if (g.kind === 'pan') {
             if (!g.moved && Math.hypot(global.x - g.start.x, global.y - g.start.y) < DRAG_THRESHOLD) return;
             g.moved = true;
@@ -845,6 +1078,10 @@ class ThreaMap {
         const g = this.gesture;
         this.gesture = null;
         if (!g) return;
+        if (g.kind === 'turn') {
+            this.turnPointerUp(g);
+            return;
+        }
         // Stage 6: the GM's layer tool; .NET stores the change and the view comes back with it
         if (g.kind === 'overlay') {
             if (g.moved) this.dotnet?.invokeMethodAsync('OverlayMoved', g.overlay.id, g.to.x, g.to.y).catch(() => this.drawOverlays());
@@ -1002,6 +1239,7 @@ class ThreaMap {
         const target = e.target;
         if (target && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(target.tagName))) return;
         if (this.regionKeyDown(e)) return;
+        if (!this.drawing && this.turnKeyDown(e)) return;
         if (!this.drawing) return;
         if (e.key === 'Escape' || e.key === 'Enter') {
             e.preventDefault();

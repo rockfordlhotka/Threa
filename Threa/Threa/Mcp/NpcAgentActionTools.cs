@@ -39,6 +39,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string ToggleEffect = "toggle_effect";
     public const string UseItem = "use_item";
     public const string Move = "move";
+    public const string Turn = "turn";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -469,7 +470,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
                  "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down); LastSeen: where it " +
                  "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
-                 "Doors it sees (Open, Closed, Locked); its own position, the map's size in squares and meters per square; in " +
+                 "Doors it sees (Open, Closed, Locked); its own position and Facing (degrees clockwise from north, with " +
+                 "FacingCompass; each character it sees has its Facing too), the map's size in squares and meters per square; in " +
                  "combat its Movement this round (moved, limit, left, the next sprint and whether it can take it). Without a " +
                  "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
                  "what the NPC remembers seeing.")]
@@ -510,11 +512,17 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                      "(stop where the round's movement ends) or \"fullround\" (a full-round sprint when a sprint action won't do).")]
         string? sprint = null,
         [Description(PayWithDescription + " For a sprint; default: AP+FAT when the NPC has the FAT, else 2AP.")] string? payWith = null,
+        [Description("Optional: the way it faces once it has moved, degrees clockwise from north (0 = up the map, 90 = " +
+                     "east) or a compass point (N, NE, E, SE, S, SW, W, NW). Left out, it keeps facing as it does: moving " +
+                     "doesn't turn it.")] string? facing = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
         return await RunAsync(() =>
         {
+            double? faceTo = null;
+            if (!string.IsNullOrWhiteSpace(facing))
+                faceTo = MapFacing.Parse(facing) ?? throw new McpException(FacingFormat);
             if (toward != null && (x != null || y != null))
                 throw new McpException("Give either toward or x and y, not both.");
             if (toward == null && (x == null || y == null))
@@ -528,9 +536,38 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 "fullround" or "full-round" or "full round" => NpcSprintPolicy.FullRound,
                 _ => throw new McpException("sprint must be \"sprint\", \"none\" or \"fullround\".")
             };
-            var move = new NpcMoveRequest { ToX = x, ToY = y, TowardCharacterId = toward, MaxMeters = distance, Sprint = policy };
+            var move = new NpcMoveRequest { ToX = x, ToY = y, TowardCharacterId = toward, MaxMeters = distance, Sprint = policy, Facing = faceTo };
             return actions.MoveAsync(tableId, npcId, move, string.IsNullOrWhiteSpace(payWith) ? null : ParseCost(payWith),
                 cancellationToken);
+        });
+    }
+
+    private const string FacingFormat =
+        "facing must be degrees clockwise from north (0-360) or a compass point (N, NE, E, SE, S, SW, W, NW).";
+
+    [McpServerTool(Name = Turn, Title = "Turn on the battle map", ReadOnly = false, Destructive = false, Idempotent = true,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Turns one of your NPCs' tokens on the battle map to face a way: degrees clockwise from north (0 = up the " +
+                 "map, 90 = east), a compass point, or toward a character (toward: its id; one it sees, or where it last saw " +
+                 "one it has lost sight of). Turning is free (no action, never metered) and changes nothing in the rules: it " +
+                 "only aims the lights the NPC carries (a flashlight's beam). It isn't a proposal: it happens at once and the " +
+                 "GM sees it on the map. Not while the GM has locked tokens, nor in combat for an NPC that can't act. Moving " +
+                 "doesn't turn an NPC (move takes an optional facing). get_surroundings gives the way it and others face.")]
+    public async Task<AgentActionResult> TurnAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Degrees clockwise from north (0-360) or a compass point (N, NE, E, SE, S, SW, W, NW).")] string? facing = null,
+        [Description("Or face this character (its id).")] int? toward = null)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            if (toward != null && !string.IsNullOrWhiteSpace(facing))
+                throw new McpException("Give either facing or toward, not both.");
+            if (toward == null && string.IsNullOrWhiteSpace(facing))
+                throw new McpException("Say which way to face: facing (degrees or a compass point) or toward (a character id).");
+            double? degrees = toward == null ? MapFacing.Parse(facing) ?? throw new McpException(FacingFormat) : null;
+            return actions.TurnAsync(tableId, npcId, degrees, toward);
         });
     }
 
