@@ -63,8 +63,12 @@ Reading it, as the existing importers do:
   No importer uses `freestanding`.
 - Every section but the image and `resolution` may be missing or empty. **Inkarnate** (Rocky's
   main map tool) added `.dd2vtt` export on 2026-11-27 (Base, Creator and Studio plans) with "your
-  map image and wall data"; its announcement says nothing of doors or lights, so expect walls
-  only and add doors and lights in Threa's editor. An import into an existing map **merges**:
+  map image and wall data"; its announcement says nothing of doors or lights. A real export
+  (Chirfa level 1, 2026-12-06) has `"format": 1`, a 40 × 40 grid at 100 px, a 4000 × 4000 WebP
+  (6 MB), `ambient_light` `ffffffff`, and **empty** `line_of_sight`, `objects_line_of_sight`,
+  `portals` and `lights`: walls are there only if they were drawn in Inkarnate. So for Rocky's
+  maps the import gives the image and an exact grid, and Threa's own wall, door and light editor
+  is the main way geometry gets made, not a fallback. An import into an existing map **merges**:
   re-importing a newer export replaces the image and the imported walls and keeps what was added
   in Threa (doors, lights, regions, layers).
 
