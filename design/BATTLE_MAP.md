@@ -46,9 +46,21 @@ There is one real interchange format for battle maps, and one data model worth m
 
 ### Universal VTT (import first, export later)
 
-`.dd2vtt` (Dungeondraft), `.uvtt`, `.df2vtt` (DungeonFog): one JSON file holding the image and its
-geometry. Exported by the common map makers and imported by most VTTs, so it is the format to
-conform to.
+`.dd2vtt` (Dungeondraft, Dungeon Alchemist), `.uvtt` (Arkenforge), `.df2vtt` (DungeonFog): the
+same format under three extensions, one JSON file holding the image and its geometry
+([spec](https://arkenforge.com/universal-vtt-files/)). Imported natively by Roll20 (since July
+2026), Fantasy Grounds Unity, MapTool and Let's Role (`.dd2vtt`), and by the standard modules for
+Foundry (Universal Battlemap Importer) and Owlbear Rodeo. It is the format to conform to.
+
+Reading it, as the existing importers do:
+
+- All coordinates are in grid squares; pixels are `(point - map_origin) * pixels_per_grid`.
+- Colors are 8 hex digits, alpha first (`AARRGGBB`), no `#`.
+- `image` is base64 PNG or WebP (sometimes JPEG: sniff the bytes).
+- Don't gate on `format` (0.2 and later are in use; the spec names no current value). Ignore
+  unknown keys (tools add their own).
+- A closed portal is a door; an open one is treated as a window (blocks movement, not sight).
+  No importer uses `freestanding`.
 
 | Universal VTT | Meaning | Threa |
 |---------------|---------|-------|
@@ -68,24 +80,31 @@ Foundry's scene export is the richest widely used description of walls, doors, l
 It isn't an open standard, but its concepts are what GMs and map packs assume, so the internal
 model follows it where Universal VTT is silent:
 
-- A wall restricts **movement, sight, light and sound separately**, each none / limited / normal; a
-  wall can be one-way; a wall can be a door or a secret door, closed / open / locked.
+- A wall restricts **movement, sight, light and sound separately** (`move`, `sight`, `light`,
+  `sound`): sight, light and sound are none 0 / limited 10 / normal 20 (plus proximity 30 and
+  distance 40, read as normal); movement is none or normal only. A wall can be one-way (`dir`);
+  `door` is none 0 / door 1 / secret 2 and `ds` closed 0 / open 1 / locked 2. Coordinates (`c`)
+  are pixels, converted with the scene's `grid.size`.
 - A "limited" sight wall (Foundry's terrain wall) is seen over once: Threa's low cover.
-- **Regions** have shapes, react to events (a token enters, leaves, starts or ends its turn inside)
-  and carry behaviors. Threa's regions and triggers use the same vocabulary.
+- **Regions** (v12 on) have shapes (rectangle, circle, ellipse, polygon; more in v14), react to
+  events (`tokenEnter`, `tokenExit`, `tokenTurnStart`/`End`, `tokenRoundStart`/`End`, ...) and
+  carry behaviors (teleport, modify movement cost, adjust darkness, pause; apply an effect in
+  v14). Threa's regions and triggers use the same vocabulary.
 
-An exported scene references its image by path, so the GM uploads the image alongside the JSON.
-Only geometry, doors, lights and region shapes are imported; Foundry behaviors, tokens and
-module data are ignored (reported in an import summary).
+A scene is exported from Foundry's UI (right-click, Export Data); Dungeon Alchemist also writes
+this JSON. It references its image by path (`background.src`; to be confirmed on a real export),
+so the GM uploads the image alongside it. Only geometry, doors, lights and region shapes are
+imported; Foundry behaviors, tokens and module data are ignored (reported in an import summary).
+Foundry v14 is current; its `levels` are ignored.
 
 ### Not formats
 
-Roll20 has no documented map import or export; Fantasy Grounds and MapTool have their own campaign
-files that nobody uses for exchange. Maps made for those tools are reached through Universal VTT
-or as a plain image. A plain image (PNG, JPEG, WebP) with a grid the GM lines up by hand is always
-supported.
+Roll20 has no export. Fantasy Grounds and MapTool have their own campaign files that nobody uses
+for exchange. Maps made for those tools are reached through Universal VTT or as a plain image. A
+plain image (PNG, JPEG, WebP) with a grid the GM lines up by hand is always supported.
 
-*(This section is checked against the published specs before stage 4; see the note at the end.)*
+Let's Role caps an import at 16 MB, 500 walls, 250 lights and 200 doors, a useful sign of what
+real maps hold; Threa's own limits should be well above that.
 
 ## Model
 
