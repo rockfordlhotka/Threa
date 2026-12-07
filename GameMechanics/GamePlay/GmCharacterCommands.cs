@@ -330,8 +330,9 @@ public class WalletSetter : CommandBase<WalletSetter>
 
 /// <summary>
 /// The game master sets a light item's burn time (design/BATTLE_MAP.md stage 14: refilling a lantern's
-/// oil, new batteries, a fresh torch), in game seconds, 0 for empty. While its light is on, the light
-/// lasts that long from now instead (0: it goes out now, burnt out: a torch is used up).
+/// oil, new batteries, a fresh torch), in game seconds. While its light is on, the light lasts that
+/// long from now instead. 0 burns it out, lit or not: a torch is used up (one from its stack), anything
+/// else is empty (<see cref="Items.ItemManagementService.SetBurnTimeAsync"/>).
 /// </summary>
 [Serializable]
 public class BurnTimeSetter : CommandBase<BurnTimeSetter>
@@ -347,39 +348,14 @@ public class BurnTimeSetter : CommandBase<BurnTimeSetter>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, Guid itemId, int seconds,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
-        [Inject] ICharacterItemDal itemDal)
-    {
-        if (seconds < 0)
-            throw new InvalidOperationException("A burn time can't be less than 0.");
-        return GmCharacterChange.RunAsync(tableId, characterId, async character =>
+        [Inject] Items.ItemManagementService items) =>
+        GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
-            CharacterItem item;
-            try
-            {
-                item = await itemDal.GetItemAsync(itemId);
-            }
-            catch (NotFoundException)
-            {
-                throw new InvalidOperationException("That item no longer exists.");
-            }
-            if (item.OwnerCharacterId != characterId)
-                throw new InvalidOperationException("That item doesn't belong to this character.");
-            var name = item.CustomName ?? item.Template?.Name ?? "That item";
-            if (!Items.ItemFuel.Burns(item.Template))
-                throw new InvalidOperationException($"{name} doesn't burn out (its item sets no burn time).");
-            if (Items.ItemFuel.LitEffect(character.Effects, item.Id) is { } lit)
-            {
-                // Lit: it lasts that long from now (the character's save writes the fuel back when it goes out)
-                lit.ExpiresAtEpochSeconds = character.CurrentGameTimeSeconds + seconds;
-                if (seconds == 0)
-                    character.Effects.RemoveEffect(lit.Id);
-            }
-            else
-            {
-                await itemDal.SetBurnSecondsAsync(item.Id, seconds);
-            }
+            // ItemManagementService: lit, it lasts that long from now; unlit 0 burns it out (a torch used up)
+            var result = await items.SetBurnTimeAsync(character, itemId, seconds);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage);
         }, characterPortal, tableDal, unitOfWork, syncClock: true);
-    }
 }
 
 /// <summary>

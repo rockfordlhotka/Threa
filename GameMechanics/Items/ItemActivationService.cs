@@ -202,6 +202,8 @@ public class ItemActivationService
                 // It goes out when the fuel runs out: the time system ends it then (the character's
                 // save writes back what's left if it goes out sooner, ItemFuel)
                 applied.ExpiresAtEpochSeconds = lit + fuel;
+                // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
+                applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
                 burning = $", {ItemFuel.Describe(fuel)} of burn time";
             }
             return new ActivationOutcome($"{character.Name} turns {effect.Name} {(on ? "on" : "off")} ({name}{burning}){paid}", false, null);

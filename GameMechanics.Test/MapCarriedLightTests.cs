@@ -556,6 +556,189 @@ public class MapCarriedLightTests : TestBase
         StringAssert.Contains(refusal.BusinessExceptionMessage, "doesn't burn out");
     }
 
+    // ----- Review round 1 -----
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    public async Task GivesLightWhenEquipped_ConsumableTemplate_OnlyWithAWornLight(bool light, bool expected)
+    {
+        InitServices(seedData: false);
+        var saved = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Torch", ItemType = ItemType.Consumable, IsActive = true,
+            Effects = light ? [LightToggle(Torchlight)] : [new ItemEffectDefinition { Name = "Smoky", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped, IsActive = true }]
+        });
+
+        var template = await Portal<ItemTemplateEdit>().FetchAsync(saved.Id);
+
+        Assert.AreEqual(expected, template.GivesLightWhenEquipped, "the editor offers a light its slots");
+    }
+
+    [TestMethod]
+    public async Task BurnMinutes_MoreThanTheMost_BrokenAndNeverOverflows()
+    {
+        InitServices(seedData: false);
+        var template = await Portal<ItemTemplateEdit>().CreateAsync();
+        template.Name = "Lantern";
+
+        template.BurnMinutes = int.MaxValue;
+
+        Assert.IsFalse(template.IsValid, "past the most burn time");
+        template.BurnMinutes = ItemFuel.MaxBurnMinutes;
+        Assert.IsTrue(template.BrokenRulesCollection.All(r => r.Property != nameof(ItemTemplateEdit.BurnMinutes)));
+        Assert.IsTrue(ItemFuel.MaxBurnSeconds > 0, "the most, in seconds, fits an int");
+    }
+
+    [TestMethod]
+    [DataRow(EffectType.Buff)]
+    [DataRow(EffectType.Poison)]
+    [DataRow(EffectType.Drug)]
+    [DataRow(EffectType.Wound)]
+    public void OnTick_EffectKindThatRewritesItsState_KeepsTheLight(EffectType kind)
+    {
+        InitServices(seedData: false);
+        var character = Portal<CharacterEdit>().Create(Alice);
+        string state = kind switch
+        {
+            EffectType.Buff => new SpellBuffState
+            {
+                BuffName = "Witchfire", TotalDurationRounds = 10,
+                Modifiers = [new BuffModifier { Type = BuffModifierType.AbilityScoreGlobal, Value = 1 }]
+            }.Serialize(),
+            EffectType.Poison => new PoisonState().Serialize(),
+            EffectType.Drug => new DrugState().Serialize(),
+            _ => new WoundState { SeriousWounds = 1 }.Serialize()
+        };
+        var effect = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            kind, "Glowing thing", kind == EffectType.Wound ? "Torso" : null, (int?)10, EffectLights.With(state, Torchlight));
+        character.Effects.AddEffect(effect);
+        var before = effect.BehaviorState;
+
+        effect.Behavior.OnTick(effect, character);
+
+        Assert.AreEqual(6.0, EffectLights.Of(effect.BehaviorState)!.DimMeters, $"the light outlives the tick ({before} -> {effect.BehaviorState})");
+    }
+
+    [TestMethod]
+    public async Task LitEffect_OnUseLightFromAFuelItem_NotTheFuelLight()
+    {
+        var w = await SetupAsync();
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Lantern", ItemType = ItemType.Tool, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true, BurnSeconds = 600,
+            Effects =
+            [
+                LightToggle(Torchlight),
+                new ItemEffectDefinition
+                {
+                    Name = "Flare", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.OnUse, IsActive = true, DurationRounds = 2,
+                    BehaviorState = new ItemEffectState { Light = new EffectLightDto { BrightMeters = 9, DimMeters = 18 } }.Serialize()
+                }
+            ]
+        });
+        var lantern = await ItemDal.AddItemAsync(new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = w.AlicePc });
+        await EquipAsync(w.AlicePc, lantern.Id);
+
+        await Services!.GetRequiredService<ItemActivationService>().ChangeAsync(w.AlicePc, new ActivationRequest(ActivationKind.Use, lantern.Id),
+            tableTimeSeconds: await TableTimeAsync(w));
+        var flared = await FetchAsync(w.AlicePc);
+        Assert.IsTrue(flared.Effects.Any(e => e.Name == "Flare" && e.SourceItemId == lantern.Id), "the flare is a timed light from the lantern");
+        Assert.IsNull(ItemFuel.LitEffect(flared.Effects, lantern.Id), "but not its fuel light");
+
+        var result = await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(w.TableId, 5);
+
+        Assert.IsFalse((await FetchAsync(w.AlicePc)).Effects.Any(e => e.Name == "Flare"), "the flare ran its course");
+        Assert.IsNull((await ItemDal.GetItemAsync(lantern.Id)).BurnSeconds, "the lantern's oil is untouched");
+        Assert.AreEqual(0, result.Advancement!.ItemChanges.Count);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRoundsAsync_LastTorchWithAPossessionEffectBurnsOut_ItsOtherEffectsGoWithIt()
+    {
+        var w = await SetupAsync();
+        var saved = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Torch", ItemType = ItemType.Consumable, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true, BurnSeconds = 30,
+            Effects =
+            [
+                LightToggle(Torchlight),
+                new ItemEffectDefinition { Name = "Smoky", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhilePossessed, IsActive = true }
+            ]
+        });
+        var character = await FetchAsync(w.AlicePc);
+        var added = await Services!.GetRequiredService<ItemManagementService>().AddItemToInventoryAsync(character,
+            new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = saved.Id, OwnerCharacterId = w.AlicePc });
+        character = await character.SaveAsync();
+        var torch = added.Item!;
+        await EquipAsync(w.AlicePc, torch.Id);
+        await SwitchAsync(w, w.AlicePc, torch.Id, on: true);
+        Assert.IsTrue((await FetchAsync(w.AlicePc)).Effects.Any(e => e.Name == "Smoky"));
+
+        await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(w.TableId, 11);
+
+        Assert.IsFalse((await ItemDal.GetCharacterItemsAsync(w.AlicePc)).Any(i => i.Id == torch.Id), "burnt away");
+        Assert.IsFalse((await FetchAsync(w.AlicePc)).Effects.Any(e => e.SourceItemId == torch.Id), "nothing it gave is left behind");
+    }
+
+    [TestMethod]
+    [DataRow(2, 1)]
+    [DataRow(1, 0)]
+    public async Task BurnTimeSetter_UnlitTorchSetToZero_OneUsedUpAsWhenItBurnsOut(int stack, int left)
+    {
+        var w = await SetupAsync();
+        var torch = await GiveAsync(w.AlicePc, "Torch", ItemType.Consumable, 3600, Torchlight, stack: stack);
+        await ItemDal.SetBurnSecondsAsync(torch.Id, 1200);
+
+        await Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, torch.Id, 0);
+
+        var items = await ItemDal.GetCharacterItemsAsync(w.AlicePc);
+        if (left == 0)
+        {
+            Assert.IsFalse(items.Any(i => i.Id == torch.Id), "the last one is used up");
+        }
+        else
+        {
+            var rest = items.Single(i => i.Id == torch.Id);
+            Assert.AreEqual((left, (int?)null), (rest.StackSize, rest.BurnSeconds), "one used up, the next full: not 0 on the whole stack");
+        }
+    }
+
+    [TestMethod]
+    public async Task BurnTimeSetter_MoreThanTheMostBurnTime_Refused()
+    {
+        var w = await SetupAsync();
+        var lantern = await GiveAsync(w.AlicePc, "Lantern", ItemType.Tool, 600, Torchlight);
+
+        var refusal = await Assert.ThrowsAsync<DataPortalException>(() => Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemFuel.MaxBurnSeconds + 1));
+
+        StringAssert.Contains(refusal.BusinessExceptionMessage, "at most");
+        Assert.IsNull((await ItemDal.GetItemAsync(lantern.Id)).BurnSeconds);
+    }
+
+    [TestMethod]
+    public async Task AfterCommit_ActionThrows_UnitCommitsAndTheOthersRun()
+    {
+        await SetupAsync();
+        var db = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
+        var ran = new List<string>();
+
+        await db.RunAsync(async () =>
+        {
+            db.AfterCommit(() => throw new InvalidOperationException("publish failed"));
+            db.AfterCommit(() => ran.Add("second"));
+            await ItemDal.GetCharacterItemsAsync(1);
+            Assert.AreEqual(0, ran.Count, "not before the commit");
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => db.RunAsync(() =>
+        {
+            db.AfterCommit(() => ran.Add("rolled back"));
+            throw new InvalidOperationException("the work failed");
+        }));
+
+        CollectionAssert.AreEqual(new[] { "second" }, ran, "a failing action neither fails the unit nor stops the rest; a rolled-back unit's never run");
+    }
+
     [TestMethod]
     public async Task EffectTemplates_NewDatabase_HasTheGlowingTemplateWithALight()
     {

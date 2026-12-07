@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Threading.Tasks;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using GameMechanics.Effects;
-using Threa.Dal;
 using Threa.Dal.Dto;
 
 namespace GameMechanics.Items;
@@ -16,8 +16,10 @@ namespace GameMechanics.Items;
 /// (<see cref="CharacterItem.BurnSeconds"/>). Lighting it makes its toggleable effect expire when the fuel
 /// runs out (the effect's own expiry, so the time system and time skips burn it with no machinery of
 /// their own); when the effect goes before that (switched off, unequipped, dropped, removed by the GM),
-/// the character's save writes back what's left (<see cref="WriteBackAsync"/>). Run out, the light goes
-/// out: a consumable (a torch) is used up, anything else is empty until the GM sets its burn time.
+/// the character's save writes back what's left (<see cref="ItemManagementService.WriteBackFuelAsync"/>).
+/// Run out, the light goes out: a consumable (a torch) is used up, anything else is empty until the GM
+/// sets its burn time (<see cref="ItemManagementService.SetBurnTimeAsync"/>). Only the light
+/// <see cref="ItemActivationService"/> lights is the fuel light (<see cref="IsFuelLight"/>).
 /// </summary>
 public static class ItemFuel
 {
@@ -31,9 +33,61 @@ public static class ItemFuel
     public static int Stored(CharacterItem item, ItemTemplate template) =>
         Math.Max(0, item.BurnSeconds ?? template.BurnSeconds ?? 0);
 
-    /// <summary>The item's lit effect on <paramref name="effects"/> (a light from it that is timed), or null.</summary>
+    /// <summary>The most burn time an item may have: 10,000,000 minutes (about 19 years), well inside an int of seconds.</summary>
+    public const int MaxBurnMinutes = 10_000_000;
+
+    /// <summary>The most burn time an item may have, in seconds.</summary>
+    public const int MaxBurnSeconds = MaxBurnMinutes * 60;
+
+    /// <summary>
+    /// The key <see cref="ItemActivationService"/> sets in the state of the light it lights on a fuel item
+    /// (true): only that effect burns the item's fuel, not another timed light from the item (an On Use
+    /// flare).
+    /// </summary>
+    public const string FuelKey = "BurnsFuel";
+
+    /// <summary><paramref name="behaviorState"/> marked as burning its item's fuel (<see cref="FuelKey"/>), every other key kept.</summary>
+    public static string MarkFuelLight(string? behaviorState)
+    {
+        JsonObject state;
+        try
+        {
+            state = string.IsNullOrWhiteSpace(behaviorState) ? [] : JsonNode.Parse(behaviorState) as JsonObject ?? [];
+        }
+        catch (JsonException)
+        {
+            state = [];
+        }
+        state[FuelKey] = true;
+        return state.ToJsonString();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="effect"/> is the light an item's fuel burns: from an item, timed, giving a
+    /// light, and marked so when it was lit (<see cref="FuelKey"/>).
+    /// </summary>
+    public static bool IsFuelLight(EffectRecord effect) =>
+        effect.SourceItemId.HasValue && effect.ExpiresAtEpochSeconds.HasValue && IsMarked(effect.BehaviorState)
+        && EffectLights.Of(effect.BehaviorState) != null;
+
+    private static bool IsMarked(string? behaviorState)
+    {
+        if (string.IsNullOrWhiteSpace(behaviorState) || !behaviorState.Contains(FuelKey, StringComparison.Ordinal))
+            return false;
+        try
+        {
+            return JsonNode.Parse(behaviorState) is JsonObject state && state[FuelKey] is JsonValue value
+                && value.TryGetValue<bool>(out var marked) && marked;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The item's lit fuel light on <paramref name="effects"/> (<see cref="IsFuelLight"/>), or null.</summary>
     public static EffectRecord? LitEffect(IEnumerable<EffectRecord> effects, Guid itemId) =>
-        effects.FirstOrDefault(e => e.SourceItemId == itemId && e.ExpiresAtEpochSeconds.HasValue && EffectLights.Of(e) != null);
+        effects.FirstOrDefault(e => e.SourceItemId == itemId && e.IsActive && IsFuelLight(e));
 
     /// <summary>
     /// The burn time the item has now: what its lit effect has left (by the character's clock), or what
@@ -68,66 +122,13 @@ public static class ItemFuel
 
     /// <summary>
     /// Of the effects removed from a character since it was loaded (<see cref="EffectList.Removed"/>:
-    /// switched off, unequipped, dropped, removed by the GM, or run out), the timed lights from items.
+    /// switched off, unequipped, dropped, removed by the GM, or run out), the fuel lights
+    /// (<see cref="IsFuelLight"/>). <see cref="ItemManagementService.WriteBackFuelAsync"/> writes their
+    /// items' fuel back.
     /// </summary>
     public static IReadOnlyList<EndedLight> Ended(IEnumerable<EffectRecord> removed) =>
         removed
-            .Where(e => e.SourceItemId.HasValue && e.ExpiresAtEpochSeconds.HasValue && EffectLights.Of(e.BehaviorState) != null)
+            .Where(IsFuelLight)
             .Select(e => new EndedLight(e.SourceItemId!.Value, e.ExpiresAtEpochSeconds!.Value))
             .ToList();
-
-    /// <summary>
-    /// Writes back the fuel of the items whose lights went out (<paramref name="ended"/>, from
-    /// <see cref="Ended"/>), at the character's clock <paramref name="now"/>: what each effect had left;
-    /// one that ran out burnt the item out (a consumable is used up: one from its stack, or the item
-    /// deleted with the last; anything else is left empty). An item that is gone, or doesn't burn fuel,
-    /// is left alone. Run inside the character's save (its unit of work).
-    /// </summary>
-    /// <returns>What happened, for the log ("Torch burned out").</returns>
-    public static async Task<IReadOnlyList<string>> WriteBackAsync(IReadOnlyList<EndedLight> ended, long now, ICharacterItemDal itemDal)
-    {
-        var notes = new List<string>();
-        foreach (var effect in ended)
-        {
-            CharacterItem item;
-            try
-            {
-                item = await itemDal.GetItemAsync(effect.ItemId);
-            }
-            catch (NotFoundException)
-            {
-                continue;
-            }
-            if (item.Template is not { } template || !Burns(template))
-                continue;
-            var left = (int)Math.Clamp(effect.ExpiresAt - now, 0, int.MaxValue);
-            var name = item.CustomName ?? template.Name;
-            if (left > 0)
-            {
-                await itemDal.SetBurnSecondsAsync(item.Id, left);
-                continue;
-            }
-            if (UsedUpWhenBurnedOut(template))
-            {
-                if (item.StackSize > 1)
-                {
-                    // The next one in the stack is a full one
-                    item.StackSize -= 1;
-                    item.BurnSeconds = null;
-                    await itemDal.UpdateItemAsync(item);
-                }
-                else
-                {
-                    await itemDal.DeleteItemAsync(item.Id);
-                }
-                notes.Add($"{name} burned out and is used up");
-            }
-            else
-            {
-                await itemDal.SetBurnSecondsAsync(item.Id, 0);
-                notes.Add($"{name} ran out");
-            }
-        }
-        return notes;
-    }
 }

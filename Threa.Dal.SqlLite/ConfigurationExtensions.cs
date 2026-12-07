@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Threa.Dal.Sqlite;
 
 namespace Threa.Dal;
@@ -16,7 +17,7 @@ public static class SqliteConfigurationExtensions
         {
             var config = provider.GetService<IConfiguration>();
             var dbPath = config?["ConnectionStrings:Sqlite"] ?? "threa.db";
-            return new SqliteDatabase(dbPath);
+            return new SqliteDatabase(dbPath, provider.GetService<ILogger<SqliteDatabase>>());
         });
     }
 
@@ -29,7 +30,7 @@ public static class SqliteConfigurationExtensions
     public static void AddTestSqlite(this IServiceCollection services, string databasePath)
     {
         RegisterDalServices(services);
-        services.AddSingleton(_ => new SqliteDatabase(databasePath));
+        services.AddSingleton(provider => new SqliteDatabase(databasePath, provider.GetService<ILogger<SqliteDatabase>>()));
     }
 
     private static void RegisterDalServices(IServiceCollection services)

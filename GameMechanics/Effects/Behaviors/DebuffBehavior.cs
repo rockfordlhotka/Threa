@@ -41,6 +41,14 @@ public class DebuffState
   /// </summary>
   public Dictionary<string, int>? AttributePenalties { get; set; }
 
+  /// <summary>
+  /// Keys of the stored state this class doesn't know (another setting on the same effect, such as
+  /// its light, design/BATTLE_MAP.md stage 14: <see cref="GameMechanics.Effects.EffectLights"/>), kept
+  /// when the behavior writes its state back.
+  /// </summary>
+  [System.Text.Json.Serialization.JsonExtensionData]
+  public Dictionary<string, JsonElement>? Extra { get; set; }
+
   public string Serialize() => JsonSerializer.Serialize(this, new JsonSerializerOptions
   {
     DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull

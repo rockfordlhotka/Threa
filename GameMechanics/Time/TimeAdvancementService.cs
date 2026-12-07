@@ -430,9 +430,11 @@ public class TimeAdvancementService
         var equipped = character.GetEquippedItems() ?? [];
         foreach (var effect in character.Effects)
         {
-            if (effect.SourceItemId is not { } itemId || effect.ExpiresAtEpochSeconds is not { } expires
-                || GameMechanics.Effects.EffectLights.Of(effect) == null)
+            // Only the fuel light lit on the item (not an On Use flare from it)
+            if (!effect.IsActive || !ItemFuel.IsFuelLight(effect))
                 continue;
+            var itemId = effect.SourceItemId!.Value;
+            var expires = effect.ExpiresAtEpochSeconds!.Value;
             if (equipped.FirstOrDefault(e => e.Item.Id == itemId) is not { } held || !ItemFuel.Burns(held.Template))
                 continue;
             var name = held.Item.CustomName ?? held.Template.Name;

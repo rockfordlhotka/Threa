@@ -1562,13 +1562,13 @@ namespace GameMechanics
       [Inject] IChildDataPortal<ActionPoints> actionPointsPortal,
       [Inject] IChildDataPortal<EffectList> effectPortal,
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
-      [Inject] ICharacterItemDal itemDal,
+      [Inject(AllowNull = true)] ItemManagementService? items,
       [Inject] IUnitOfWork unitOfWork,
       [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
       // The save, and the light items' fuel it writes back, together
       await unitOfWork.RunAsync(() => UpdateCoreAsync(dal, attributePortal, skillPortal, fatPortal, vitPortal,
-        actionPointsPortal, effectPortal, walletPortal, itemDal, unitOfWork, mapUpdates));
+        actionPointsPortal, effectPortal, walletPortal, items, unitOfWork, mapUpdates));
     }
 
     private async Task UpdateCoreAsync(ICharacterDal dal,
@@ -1579,7 +1579,7 @@ namespace GameMechanics
       IChildDataPortal<ActionPoints> actionPointsPortal,
       IChildDataPortal<EffectList> effectPortal,
       IChildDataPortal<WalletEditList> walletPortal,
-      ICharacterItemDal itemDal,
+      ItemManagementService? items,
       IUnitOfWork unitOfWork,
       GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
@@ -1589,8 +1589,12 @@ namespace GameMechanics
         // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
         // stored, before this save changes them (copies: the effects' update reuses the stored objects)
         var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
-        // The fuel-burning lights removed since the load (gone from the list once the effects are saved)
+        // The fuel lights removed since the load (gone from the list once the effects are saved): their
+        // items' fuel is written back first, so a burnt-out torch's other effects leave with it
         var ended = ItemFuel.Ended(Effects.Removed);
+        if (ended.Count > 0)
+          await (items ?? throw new InvalidOperationException(
+            "Writing back a light item's fuel needs ItemManagementService (AddGameMechanics).")).WriteBackFuelAsync(this, ended);
         // The save checks the version this object was loaded from, not the fresh copy's: if the
         // stored character changed since (a GM's XP award, a command, another page's save), the
         // DAL refuses it with a ConcurrencyException instead of overwriting that change
@@ -1622,10 +1626,6 @@ namespace GameMechanics
         }
         await dal.SaveCharacterAsync(existing);
         Version = existing.Version;
-
-        // A light item whose light went out writes back its fuel (burnt out: used up or empty)
-        if (ended.Count > 0)
-          await ItemFuel.WriteBackAsync(ended, CurrentGameTimeSeconds, itemDal);
 
         // The character's lights changed (a torch lit or put out, a glow ended): its tables' maps
         // relight, once the save is in

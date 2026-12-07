@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace Threa.Dal.Sqlite;
 
@@ -18,6 +19,7 @@ namespace Threa.Dal.Sqlite;
 public sealed class SqliteDatabase : IUnitOfWork
 {
     private readonly string _connectionString;
+    private readonly ILogger<SqliteDatabase>? _logger;
     private readonly AsyncLocal<DbSession?> _ambient = new();
     // The unit whose connection this flow is already using (set by a DAL call's Open, so the
     // calls nested in it count as the same caller)
@@ -29,8 +31,10 @@ public sealed class SqliteDatabase : IUnitOfWork
     public static int SchemaVersion => SchemaInitializer.CurrentVersion;
 
     /// <param name="dbPath">The database file path (a bare path, not a connection string).</param>
-    public SqliteDatabase(string dbPath)
+    /// <param name="logger">Logs an after-commit action that failed (<see cref="AfterCommit"/>).</param>
+    public SqliteDatabase(string dbPath, ILogger<SqliteDatabase>? logger = null)
     {
+        _logger = logger;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
@@ -94,8 +98,10 @@ public sealed class SqliteDatabase : IUnitOfWork
             _ambient.Value = null;
             session.Transaction = null;
         }
+        // The unit is committed: an action that fails (a map update's publish) is logged, and
+        // neither fails the unit nor keeps the others from running (the one place the DAL logs)
         foreach (var action in session.TakeAfterCommit())
-            action();
+            RunAfterCommit(action);
         return result;
     }
 
@@ -105,7 +111,20 @@ public sealed class SqliteDatabase : IUnitOfWork
         if (_ambient.Value is { IsActive: true } session)
             session.AddAfterCommit(action);
         else
+            RunAfterCommit(action);
+    }
+
+    // The work is committed: a failing action is logged, never thrown back into it
+    private void RunAfterCommit(Action action)
+    {
+        try
+        {
             action();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "An action run after a unit of work committed failed");
+        }
     }
 
     private SqliteConnection OpenConnection()

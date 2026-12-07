@@ -318,8 +318,16 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(BurnMinutesProperty, value);
     }
 
-    /// <summary>The burn time to store, in seconds (none for 0 or less).</summary>
-    private int? BurnSecondsToStore => BurnMinutes is > 0 and var minutes ? minutes * 60 : null;
+    /// <summary>The burn time to store, in seconds (none for 0 or less; at most <see cref="ItemFuel.MaxBurnMinutes"/>, so it can't overflow).</summary>
+    private int? BurnSecondsToStore => BurnMinutes is > 0 and var minutes ? Math.Min(minutes, ItemFuel.MaxBurnMinutes) * 60 : null;
+
+    /// <summary>
+    /// Whether the template has a while-equipped effect that gives a light (stage 14: a torch, a lantern):
+    /// then it is equippable whatever its type (<see cref="EquipmentRules.IsEquippable"/>), so the editor
+    /// offers its slots.
+    /// </summary>
+    public bool GivesLightWhenEquipped =>
+        Effects?.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && GameMechanics.Effects.EffectLights.Of(e.BehaviorState) != null) == true;
 
     public static readonly PropertyInfo<ItemEffectEditList> EffectsProperty = RegisterProperty<ItemEffectEditList>(nameof(Effects));
     /// <summary>
@@ -344,6 +352,11 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         BusinessRules.AddRule(new MinValue<decimal>(WeightProperty, 0) { MessageText = "Weight must be non-negative." });
         BusinessRules.AddRule(new MinValue<decimal>(VolumeProperty, 0) { MessageText = "Volume must be non-negative." });
         BusinessRules.AddRule(new MinValue<int>(ContainerRetrievalAPProperty, 0) { MessageText = "Retrieval AP must be non-negative." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(BurnMinutesProperty, context =>
+        {
+            if (context.Target is ItemTemplateEdit template && template.ReadProperty(BurnMinutesProperty) is < 0 or > ItemFuel.MaxBurnMinutes)
+                context.AddErrorResult($"The burn time must be 0 to {ItemFuel.MaxBurnMinutes:N0} minutes.");
+        }));
 
         // Container capacity validation - warning when container has no capacity set
         BusinessRules.AddRule(new ContainerCapacityWarningRule(IsContainerProperty, ContainerMaxWeightProperty, ContainerMaxVolumeProperty));

@@ -142,11 +142,11 @@
     <div class="alert alert-info mb-3" data-testid="burn-time-editor">
         <div class="d-flex flex-wrap align-items-center gap-2">
             <span><i class="bi bi-fire me-1"></i>Burn time for <strong>@GetItemName(editingBurnItem)</strong>:</span>
-            <input type="number" class="form-control form-control-sm" style="width: 90px;" @bind="editingBurnMinutes" min="0"
+            <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="EditingBurnMinutes" min="0" max="@ItemFuel.MaxBurnMinutes"
                    data-testid="burn-time-minutes" />
             <span>minutes</span>
-            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingBurnMinutes = FullBurnMinutes(editingBurnItem)"
-                    title="A full one's">Full (@FullBurnMinutes(editingBurnItem))</button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingBurnSeconds = FullBurnSeconds(editingBurnItem)"
+                    title="A full one's">Full (@MinutesOf(FullBurnSeconds(editingBurnItem)))</button>
             <button class="btn btn-sm btn-success" @onclick="SaveBurnTimeAsync" disabled="@isProcessing" data-testid="burn-time-save">
                 <i class="bi bi-check me-1"></i>Set
             </button>
@@ -1232,32 +1232,49 @@
     // ----- Stage 14: a light item's burn time -----
 
     private CharacterItem? editingBurnItem;
-    private int editingBurnMinutes;
+    // Worked in seconds (as stored); shown in whole minutes, rounded up the same way everywhere
+    private int editingBurnSeconds;
+    private int burnSecondsAtStart;
+
+    private int EditingBurnMinutes
+    {
+        get => MinutesOf(editingBurnSeconds);
+        set => editingBurnSeconds = Math.Clamp(value, 0, ItemFuel.MaxBurnMinutes) * 60;
+    }
+
+    private static int MinutesOf(long seconds) => (int)Math.Min(ItemFuel.MaxBurnMinutes, (Math.Max(0, seconds) + 59) / 60);
 
     /// <summary>The burn time an item has now (lit: what its light has left), or null when it doesn't burn fuel.</summary>
     private long? BurnTimeOf(CharacterItem item) =>
         ItemFuel.Remaining(item, item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId), Character);
 
-    private int FullBurnMinutes(CharacterItem item) =>
-        ((item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId))?.BurnSeconds ?? 0) / 60;
+    private int FullBurnSeconds(CharacterItem item) =>
+        Math.Max(0, (item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId))?.BurnSeconds ?? 0);
 
     private void StartEditBurnTime(CharacterItem item)
     {
         editingBurnItem = item;
-        editingBurnMinutes = (int)Math.Ceiling((BurnTimeOf(item) ?? 0) / 60.0);
+        editingBurnSeconds = (int)Math.Clamp(BurnTimeOf(item) ?? 0, 0, ItemFuel.MaxBurnSeconds);
+        burnSecondsAtStart = editingBurnSeconds;
     }
 
     private async Task SaveBurnTimeAsync()
     {
         if (editingBurnItem is not { } item)
             return;
-        var minutes = Math.Max(0, editingBurnMinutes);
+        var seconds = Math.Clamp(editingBurnSeconds, 0, ItemFuel.MaxBurnSeconds);
+        if (seconds == burnSecondsAtStart)
+        {
+            // Nothing changed: no fuel added by rounding to minutes
+            editingBurnItem = null;
+            return;
+        }
         isProcessing = true;
         ClearFeedback();
         try
         {
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
-                () => burnTimeSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, minutes * 60));
+                () => burnTimeSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, seconds));
             if (error != null)
             {
                 ShowFeedback(Threa.Services.UserErrors.Describe(error) ?? "The burn time wasn't set.", "alert-danger", "bi-exclamation-circle");
@@ -1269,9 +1286,9 @@
                 UpdateType = CharacterUpdateType.InventoryChanged,
                 CampaignId = TableId.ToString(),
                 SourceId = "GM",
-                Description = $"Set {GetItemName(item)}'s burn time to {ItemFuel.Describe(minutes * 60L)}"
+                Description = $"Set {GetItemName(item)}'s burn time to {ItemFuel.Describe(seconds)}"
             });
-            ShowFeedback($"{GetItemName(item)}: {ItemFuel.Describe(minutes * 60L)} of burn time", "alert-success", "bi-check-circle");
+            ShowFeedback($"{GetItemName(item)}: {ItemFuel.Describe(seconds)} of burn time", "alert-success", "bi-check-circle");
             editingBurnItem = null;
             await LoadItemsAsync();
         }
