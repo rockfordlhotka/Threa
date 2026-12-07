@@ -59,7 +59,7 @@
                 </span>
             }
         }
-        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
+        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it." : "")</span>
     </div>
 
     @if (view is { IsGameMaster: true, HasScene: true } gmView)
@@ -679,6 +679,7 @@
                 x = t.X,
                 y = t.Y,
                 sizeMeters = t.SizeMeters,
+                rotation = t.Rotation,
                 isNpc = t.IsNpc,
                 hiddenFromPlayers = t.HiddenFromPlayers,
                 isMine = t.IsMine,
@@ -738,6 +739,9 @@
                                 StateHasChanged();
                             }
                         }
+                        break;
+                    case MapUpdateKind.TokenTurned:
+                        await OnTokenTurnedAsync(message);
                         break;
                     case MapUpdateKind.Ping:
                         if (map != null && message.SceneId == view?.SceneId)

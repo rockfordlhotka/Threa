@@ -167,6 +167,7 @@ public class NpcAgentActions
     private readonly Map.MapQueries _map;
     private readonly Map.NpcMapQueries _npcMap;
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
+    private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -187,11 +188,13 @@ public class NpcAgentActions
         TargetedExchange exchange,
         Map.MapQueries map,
         Map.NpcMapQueries npcMap,
-        IDataPortal<Map.TokenMover> tokenMover)
+        IDataPortal<Map.TokenMover> tokenMover,
+        IDataPortal<Map.TokenTurner> tokenTurner)
     {
         _map = map;
         _npcMap = npcMap;
         _tokenMover = tokenMover;
+        _tokenTurner = tokenTurner;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -1462,7 +1465,7 @@ public class NpcAgentActions
             NpcName = npc.Name,
             Kind = ProposalKind.Move,
             TargetId = request.TowardCharacterId,
-            Summary = MoveSummary(npc.Name, plan, cost)
+            Summary = MoveSummary(npc.Name, plan, cost, request.Facing)
         });
 
         var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
@@ -1510,7 +1513,72 @@ public class NpcAgentActions
             done += moved.SprintTaken == Threa.Dal.Dto.TokenRoundSprint.FullRound ? "; it took a full-round sprint" : "; it sprinted";
         if (plan.InCombat && moved.LimitMeters > 0)
             done += $". Moved {Map.MapMovement.M(moved.MovedThisRound)} of {moved.LimitMeters} m this round";
+        // Stage 13: the facing asked for, once it has moved (free; a move alone doesn't turn it)
+        if (request.Facing is { } facing)
+        {
+            try
+            {
+                var turned = await _tokenTurner.ExecuteAsync(tableId, plan.TokenId, facing);
+                done += $". It faces {FacingText(turned.Rotation)}";
+            }
+            // The move is made: a turn that fails (refused, not allowed) only says so
+            catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
+            {
+                done += $". It couldn't turn: {TurnFailure(ex)}";
+            }
+        }
         return AgentActionResult.From(AgentActionOutcome.Done, done + ".", proposal.Id);
+    }
+
+    /// <summary>
+    /// Turns the NPC's token on the battle map (design/BATTLE_MAP.md "Facing (stage 13)"): to
+    /// <paramref name="facing"/> degrees clockwise from north, or toward character
+    /// <paramref name="towardId"/> (one it sees, or where it last saw one it lost sight of). Turning is
+    /// free (no action, never metered) and does nothing in the rules (it aims the lights the NPC
+    /// carries), so it isn't a proposal: it's done at once through <see cref="Map.TokenTurner"/> as the
+    /// table's agent (refused while the GM has locked tokens). The GM sees it on the map.
+    /// </summary>
+    /// <exception cref="AgentActionException">The NPC can't turn (no map or token, locked, can't act, an unseen target).</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> TurnAsync(Guid tableId, int npcId, double? facing, int? towardId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        if (towardId is { } targetId && characters.All(c => c.CharacterId != targetId))
+            throw new AgentActionException($"Character {targetId} isn't at this table.");
+        var plan = await _npcMap.PlanTurnAsync(tableId, npcId, npc.Name, facing, towardId);
+        if (plan.Refusal is { } refusal)
+            throw new AgentActionException(refusal);
+        Map.TokenTurner turned;
+        try
+        {
+            turned = await _tokenTurner.ExecuteAsync(tableId, plan.TokenId, plan.Facing);
+        }
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
+        {
+            throw new AgentActionException($"{npc.Name} can't turn: {TurnFailure(ex)}.");
+        }
+        var toward = plan.Toward is { } t ? $" {t}" : "";
+        var message = turned.Turned
+            ? $"{npc.Name} turned{toward}: it faces {FacingText(turned.Rotation)}."
+            : $"{npc.Name} already faces {FacingText(turned.Rotation)}{toward}.";
+        return AgentActionResult.From(AgentActionOutcome.Done, message, null);
+    }
+
+    /// <summary>Why <see cref="Map.TokenTurner"/> didn't turn the token, for the agent.</summary>
+    private static string TurnFailure(Exception ex) => (ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to turn that token",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        Csla.Security.SecurityException => "it isn't allowed to turn that token",
+        _ => ex.Message
+    }).TrimEnd('.');
+
+    /// <summary>"E (90°)".</summary>
+    private static string FacingText(double rotation)
+    {
+        var whole = Map.MapFacing.Whole(rotation);
+        return $"{Map.NpcMapQueries.Compass(whole)} ({whole}°)";
     }
 
     private async Task<(CharacterEdit Npc, Map.NpcMovePlan Plan, ActionCostType Cost)> PlanMoveAsync(Guid tableId, int npcId,
@@ -1528,7 +1596,7 @@ public class NpcAgentActions
     }
 
     /// <summary>"Goblin moves 6 m toward Alia (sprint: 1 AP + 1 FAT; into reach)", for the GM.</summary>
-    private static string MoveSummary(string name, Map.NpcMovePlan plan, ActionCostType cost)
+    private static string MoveSummary(string name, Map.NpcMovePlan plan, ActionCostType cost, double? facing = null)
     {
         var text = $"{name} moves {Map.MapMovement.M(plan.Meters)} m {plan.Destination}";
         var notes = new List<string>();
@@ -1540,6 +1608,8 @@ public class NpcAgentActions
             notes.Add("into reach");
         else if (plan.StopsShort)
             notes.Add($"stops {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short" + (plan.SprintNote is { } why ? $": {why}" : ""));
+        if (facing is { } turnTo)
+            notes.Add($"then faces {FacingText(turnTo)}");
         return notes.Count > 0 ? $"{text} ({string.Join("; ", notes)})" : text;
     }
 

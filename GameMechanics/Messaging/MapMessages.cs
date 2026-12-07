@@ -37,7 +37,11 @@ public enum MapUpdateKind
 
     /// <summary>A trigger's message (stage 9), <see cref="MapUpdateMessage.Text"/>: to the whole table, or with
     /// <see cref="MapUpdateMessage.TokenId"/> to that token's player (and the GM).</summary>
-    TriggerMessage
+    TriggerMessage,
+
+    /// <summary>One token turned to face <see cref="MapUpdateMessage.Rotation"/> (stage 13): applied only to a
+    /// token the viewer was already sent, as <see cref="TokenMoved"/> is.</summary>
+    TokenTurned
 }
 
 /// <summary>
@@ -53,7 +57,7 @@ public sealed class MapUpdateMessage
     /// <summary>The scene concerned (null for <see cref="MapUpdateKind.SceneDeactivated"/>).</summary>
     public int? SceneId { get; init; }
 
-    /// <summary>The token that moved (<see cref="MapUpdateKind.TokenMoved"/>).</summary>
+    /// <summary>The token that moved or turned (<see cref="MapUpdateKind.TokenMoved"/>, <see cref="MapUpdateKind.TokenTurned"/>).</summary>
     public Guid? TokenId { get; init; }
 
     /// <summary>Where, in grid squares: a moved token's new middle, or the pinged point.</summary>
@@ -61,6 +65,9 @@ public sealed class MapUpdateMessage
 
     /// <summary>Where, in grid squares.</summary>
     public double Y { get; init; }
+
+    /// <summary>A turned token's facing (<see cref="MapUpdateKind.TokenTurned"/>), degrees clockwise from up, 0 to 360.</summary>
+    public double Rotation { get; init; }
 
     /// <summary>Who pinged (<see cref="MapUpdateKind.Ping"/>): a character's name, or "GM".</summary>
     public string? By { get; init; }

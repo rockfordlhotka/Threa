@@ -38,7 +38,14 @@ public sealed record NpcSurroundings
     public double X { get; init; }
     public double Y { get; init; }
 
-    /// <summary>The GM has locked token movement: the NPC can't <c>move</c>.</summary>
+    /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights);
+    /// null when it isn't on a map.</summary>
+    public int? Facing { get; init; }
+
+    /// <summary>The compass point it faces: N, NE, E, SE, S, SW, W or NW.</summary>
+    public string? FacingCompass { get; init; }
+
+    /// <summary>The GM has locked token movement: the NPC can't <c>move</c> or <c>turn</c>.</summary>
     public bool TokensLocked { get; init; }
 
     /// <summary>Every token it sees now, nearest first.</summary>
@@ -59,7 +66,8 @@ public sealed record NpcSurroundings
 /// tokens' edges; <c>RangeValue</c>: √meters rounded up; <c>Bearing</c>: degrees clockwise from north
 /// (up), with <c>Compass</c>; <c>Cover</c>: the cover it has against the NPC's ranged attack (None,
 /// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
-/// moved this round; <c>Down</c>: dead or passed out.
+/// moved this round; <c>Down</c>: dead or passed out; <c>Facing</c>: the way a character faces, degrees
+/// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -75,7 +83,9 @@ public sealed record NpcSeenToken(
     bool InMeleeReach,
     bool Moving,
     bool Down,
-    bool HiddenFromPlayers);
+    bool HiddenFromPlayers,
+    int? Facing = null,
+    string? FacingCompass = null);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -132,6 +142,24 @@ public sealed record NpcMoveRequest
     public int? TowardCharacterId { get; init; }
     public double? MaxMeters { get; init; }
     public NpcSprintPolicy Sprint { get; init; } = NpcSprintPolicy.Sprint;
+
+    /// <summary>Optional: the way it faces once it has moved, degrees clockwise from north (stage 13;
+    /// null: it keeps facing as it does, a move doesn't turn it).</summary>
+    public double? Facing { get; init; }
+}
+
+/// <summary>
+/// Which way an NPC would face (<see cref="NpcMapQueries.PlanTurnAsync"/>): <see cref="Refusal"/> when it
+/// can't turn; else its token, the facing it has (<see cref="From"/>) and the one it would have, degrees
+/// clockwise from north, and <see cref="Toward"/> when it faces a character ("toward Alia").
+/// </summary>
+public sealed record NpcTurnPlan
+{
+    public string? Refusal { get; init; }
+    public Guid TokenId { get; init; }
+    public double From { get; init; }
+    public double Facing { get; init; }
+    public string? Toward { get; init; }
 }
 
 /// <summary>
@@ -273,7 +301,9 @@ public sealed class NpcMapQueries
                 facts.InMeleeReach && facts.HasLineOfSight,
                 ctx.Table.IsInCombat && MapMovement.IsMoving(t.MovedThisRound),
                 t.Character is { } c && (c.IsDead || c.IsPassedOut),
-                t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t)));
+                t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t),
+                t.Kind == SceneTokenKind.Character ? MapFacing.Whole(t.Rotation) : null,
+                t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null));
         }
 
         var markers = new List<NpcLastSeenMarker>();
@@ -326,6 +356,8 @@ public sealed class NpcMapQueries
             MetersPerSquare = mps,
             X = Round(me.X),
             Y = Round(me.Y),
+            Facing = MapFacing.Whole(me.Rotation),
+            FacingCompass = Compass(MapFacing.Whole(me.Rotation)),
             TokensLocked = ctx.Scene.TokensLocked,
             Sees = seen.OrderBy(s => s.Meters).ToList(),
             LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
@@ -346,6 +378,63 @@ public sealed class NpcMapQueries
         if (ctx?.TokenOf(targetId) is not { } target || ctx.TokenOf(npcId) == null)
             return null;
         return (await SightAsync(ctx, npcId))?.Eye.Sees.Contains(target.Id);
+    }
+
+    /// <summary>
+    /// Where NPC <paramref name="npcId"/> would face for an agent's <c>turn</c> (design/BATTLE_MAP.md
+    /// "Facing (stage 13)"): <paramref name="facing"/> degrees clockwise from north, or toward character
+    /// <paramref name="towardId"/>: toward its token if the NPC sees it, toward where it last saw it if
+    /// it has lost sight of it; never toward one it hasn't seen (nor saying where that one is). Refused
+    /// without a map or a token, while the GM has locked tokens, and in combat for an NPC that can't act.
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<NpcTurnPlan> PlanTurnAsync(Guid tableId, int npcId, string npcName, double? facing, int? towardId)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx == null)
+            return new NpcTurnPlan { Refusal = "There is no battle map up at this table." };
+        if (ctx.TokenOf(npcId) is not { } me)
+            return new NpcTurnPlan { Refusal = $"{npcName} has no token on the map: the GM places it." };
+        if (ctx.Scene.TokensLocked)
+            return new NpcTurnPlan { Refusal = SceneMessages.TokensLocked };
+        if (ctx.Table.IsInCombat && me.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
+            return new NpcTurnPlan { Refusal = $"{cannotAct}: {npcName} can't turn this round." };
+        var from = MapFacing.Of(me);
+        if (towardId is { } targetId)
+        {
+            if (targetId == npcId)
+                return new NpcTurnPlan { Refusal = $"{npcName} can't face itself." };
+            var target = ctx.TokenOf(targetId);
+            var targetName = target != null ? NameOf(target) : $"character {targetId}";
+            var sight = await SightAsync(ctx, npcId);
+            var self = ctx.Footprint(me);
+            MapPoint at;
+            string toward;
+            if (target != null && sight != null && sight.Eye.Sees.Contains(target.Id))
+            {
+                at = ctx.Footprint(target).Center;
+                toward = $"toward {targetName}";
+            }
+            else if (target != null && sight?.LastSeen.FirstOrDefault(r => r.TokenId == target.Id && !r.Visible) is { } marker)
+            {
+                at = new MapPoint(marker.X * ctx.Mps, marker.Y * ctx.Mps);
+                toward = $"toward where it last saw {targetName}";
+            }
+            else
+            {
+                return new NpcTurnPlan
+                {
+                    Refusal = $"{npcName} doesn't see {targetName} and hasn't seen it on this map (get_surroundings lists what it sees)."
+                };
+            }
+            // Standing on the spot: it keeps facing the way it does
+            var bearing = at.DistanceTo(self.Center) < MapGeometry.Epsilon ? from : Bearing(self.Center, at);
+            return new NpcTurnPlan { TokenId = me.Id, From = from, Facing = bearing, Toward = toward };
+        }
+        if (facing is not { } degrees || !double.IsFinite(degrees))
+            return new NpcTurnPlan { Refusal = "Say which way to face: degrees (clockwise from north), a compass point, or toward a character." };
+        return new NpcTurnPlan { TokenId = me.Id, From = from, Facing = MapFacing.Normalize(degrees) };
     }
 
     /// <summary>

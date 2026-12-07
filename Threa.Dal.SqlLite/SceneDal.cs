@@ -440,6 +440,27 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task TurnTokenAsync(Guid id, double rotation)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET Rotation = @Rotation WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Rotation", rotation);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error turning the token", ex);
+        }
+    }
+
     public async Task RemoveTokenAsync(Guid id)
     {
         using var connection = _db.Open();
