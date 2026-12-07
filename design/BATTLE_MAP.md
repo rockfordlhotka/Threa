@@ -61,6 +61,12 @@ Reading it, as the existing importers do:
   unknown keys (tools add their own).
 - A closed portal is a door; an open one is treated as a window (blocks movement, not sight).
   No importer uses `freestanding`.
+- Every section but the image and `resolution` may be missing or empty. **Inkarnate** (Rocky's
+  main map tool) added `.dd2vtt` export on 2026-11-27 (Base, Creator and Studio plans) with "your
+  map image and wall data"; its announcement says nothing of doors or lights, so expect walls
+  only and add doors and lights in Threa's editor. An import into an existing map **merges**:
+  re-importing a newer export replaces the image and the imported walls and keeps what was added
+  in Threa (doors, lights, regions, layers).
 
 | Universal VTT | Meaning | Threa |
 |---------------|---------|-------|
