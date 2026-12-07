@@ -369,7 +369,8 @@ public class NpcAgentActions
         // named one), and no line of sight, beyond Extreme or out of reach is refused (Rocky
         // 2026-12-06: only the GM can allow those, from the GM table)
         var facts = await _map.GetFactsAsync(tableId, npcId, targetId);
-        attack = options.WithMap(attack, facts, target.CharacterName, fillRange: choices.Range == null);
+        attack = options.WithMap(attack, facts, target.CharacterName, fillRange: choices.Range == null,
+            fillMoving: choices.MovingFromMap && !choices.IsMoving);
         if (attack.IsRefusedByMap)
             throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
 
@@ -387,8 +388,8 @@ public class NpcAgentActions
                       $"(AS {attack.SkillAS}, {Describe(cost)}";
         if (choices.CalledShotLocation is { } location)
             summary += $", called shot: {location}";
-        if (choices.IsMoving)
-            summary += ", moving";
+        if (attack.IsMoving)
+            summary += attack.IsMovingFromMap && !choices.IsMoving ? ", moving (moved this round on the map)" : ", moving";
         if (attack.ActionType == TargetingActionType.RangedAttack && attack.Range is { } range
             && (choices.Range != null || attack.Map != null))
             summary += $", {range} range";
@@ -412,6 +413,17 @@ public class NpcAgentActions
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
         return Map.MapTargeting.DefenderCover(interaction.AttackerData);
+    }
+
+    /// <summary>
+    /// Whether the battle map says the NPC is moving against an attack on it (its token moved this
+    /// round, against a ranged attack: <see cref="Map.MapTargeting.DefenderMoving"/>): the default when
+    /// the agent doesn't say, as on a player's defense panel.
+    /// </summary>
+    public async Task<bool> GetSuggestedMovingAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
+        return Map.MapTargeting.DefenderMoving(interaction.AttackerData);
     }
 
     /// <summary>The defenses the NPC can use against an attack on it (passive is always one).</summary>

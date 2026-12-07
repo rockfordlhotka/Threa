@@ -89,6 +89,7 @@
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
                                             Options="@(IsAttacker ? DefenseOptions.None : DefenderOptions ?? DefenseOptions.None)"
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"
+                                            MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"

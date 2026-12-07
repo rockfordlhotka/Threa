@@ -42,8 +42,26 @@
                 <span class="badge bg-warning text-dark" data-testid="map-locked"><i class="bi bi-lock-fill"></i> Tokens locked</span>
             }
         }
+        @if (view?.IsInCombat == true)
+        {
+            @foreach (var token in view.Tokens?.Where(t => t.IsMine) ?? [])
+            {
+                var (moved, limit) = RoundMovement(token);
+                <span class="badge bg-secondary" data-testid="map-round-movement"
+                      title="Moved this round, of what the round allows (4 m free; a sprint 9 m, a full-round sprint 25 m)">
+                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round
+                </span>
+            }
+        }
         <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
     </div>
+
+    @if (sprintOffer is { } offer)
+    {
+        <SprintOfferPanel @key="offer" Message="@(offer.Result.Refusal ?? string.Empty)" Offer="offer.Result.SprintOffer"
+                          OfferRefusal="@offer.Result.SprintOfferRefusal" DefaultCostType="offer.Result.SprintCostType"
+                          Busy="sprintBusy" OnConfirm="SprintAndMoveAsync" OnCancel="() => sprintOffer = null" />
+    }
 
     @if (activeTool == "template" && HasScene)
     {
@@ -223,6 +241,21 @@
 
     private bool CanEditWalls => EditWalls && view?.IsGameMaster == true && HasScene;
 
+    /// <summary>The page that owns the viewer's character (the Play page), which reloads it after a
+    /// sprint paid on the map; none on the GM table.</summary>
+    [CascadingParameter]
+    public ICharacterOwner? Owner { get; set; }
+
+    // A move refused for going past the round's allowance, with the sprint offered (stage 8)
+    private sealed record SprintOffer(Guid TokenId, double X, double Y, TokenMover Result);
+    private SprintOffer? sprintOffer;
+    private bool sprintBusy;
+    // This viewer's own moves since the view was fetched: (meters this round, limit) by token
+    private Dictionary<Guid, (double Moved, int Limit)> roundMovement = [];
+
+    private (double Moved, int Limit) RoundMovement(SceneTokenInfo token) =>
+        roundMovement.TryGetValue(token.Id, out var known) ? known : (token.MovedThisRound, token.RoundLimitMeters);
+
     // A move stopped short (a wall, a closed door): until dismissed or the next move
     private string? notice;
     // The GM's wall editor: what a drawn line becomes, snapping, the selected wall's settings (a copy)
@@ -373,6 +406,9 @@
         }
         loaded = true;
         shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
+        roundMovement = [];
+        // A sprint offer was made against the tokens and round as they were
+        sprintOffer = null;
         tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
         // A placed template belongs to its scene; on the same scene it lists who is in it now
         if (template != null && view?.SceneId != templateSceneId)
@@ -478,6 +514,12 @@
                         {
                             await map.InvokeVoidAsync("moveToken", tokenId, message.X, message.Y);
                             tokenPositions[tokenId] = (message.X, message.Y);
+                            // An offer for a move from where the token was is old news
+                            if (sprintOffer?.TokenId == tokenId)
+                            {
+                                sprintOffer = null;
+                                StateHasChanged();
+                            }
                             if (template != null)
                             {
                                 ListTemplateTokens();
@@ -521,12 +563,23 @@
         if (!Guid.TryParse(tokenId, out var id))
             return;
         notice = null;
+        sprintOffer = null;
         try
         {
             var mover = await moverPortal.ExecuteAsync(TableId, id, x, y);
+            if (!mover.Moved)
+            {
+                // Past the round's allowance (stage 8): back where it is, and offer the sprint
+                sprintOffer = new SprintOffer(id, x, y, mover);
+                if (map != null)
+                    await map.InvokeVoidAsync("moveToken", id, mover.X, mover.Y);
+                StateHasChanged();
+                return;
+            }
             // Everyone's view (this one too) moves it to where it ended up, from the update; a
             // player's move stopped by a wall or closed door says why
             notice = mover.Blocked ? mover.BlockedReason : null;
+            NoteRoundMovement(id, mover);
             StateHasChanged();
         }
         catch (Exception ex)
@@ -535,6 +588,45 @@
             // Put it back where it is stored
             await ReloadAsync();
         }
+    }
+
+    // The offered sprint, paid on the stored character, and the move, in one command; the Play
+    // page's character reloads through its owner (the sprint changed it)
+    private async Task SprintAndMoveAsync(ActionCostType costType)
+    {
+        if (sprintOffer is not { } offer || GameMechanics.Map.MapMovement.KindOf(offer.Result.SprintOffer) is not { } kind)
+            return;
+        sprintBusy = true;
+        TokenMover? mover = null;
+        var error = await CharacterSaving.RunCommandAsync(Owner, async () =>
+            mover = await moverPortal.ExecuteAsync(TableId, offer.TokenId, offer.X, offer.Y, kind, costType));
+        sprintBusy = false;
+        sprintOffer = null;
+        if (error != null || mover == null)
+        {
+            actionError = $"The token wasn't moved: {(error == null ? "nothing happened." : UserErrors.Describe(error))}";
+            await ReloadAsync();
+            return;
+        }
+        if (!mover.Moved)
+        {
+            // Still past the round's limit (it changed meanwhile): say so, with a new offer if any
+            if (mover.SprintOffer != Threa.Dal.Dto.TokenRoundSprint.None)
+                sprintOffer = new SprintOffer(offer.TokenId, offer.X, offer.Y, mover);
+            else
+                actionError = $"The token wasn't moved: {mover.Refusal}";
+            StateHasChanged();
+            return;
+        }
+        notice = mover.Blocked ? mover.BlockedReason : null;
+        NoteRoundMovement(offer.TokenId, mover);
+        StateHasChanged();
+    }
+
+    private void NoteRoundMovement(Guid tokenId, TokenMover mover)
+    {
+        if (mover.LimitMeters > 0)
+            roundMovement[tokenId] = (mover.MovedThisRound, mover.LimitMeters);
     }
 
     /// <summary>The module: the viewer pinged (x, y) squares.</summary>

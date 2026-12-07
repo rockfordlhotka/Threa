@@ -583,6 +583,32 @@ public class MapCombatTests : TestBase
     }
 
     [TestMethod]
+    public async Task AgentAttack_MeleeAfterMovingThisRound_NotMoving()
+    {
+        var (w, actions, queue) = await AgentSetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Archer, 1.5, 1.5), (w.Target, 2.5, 1.5));
+        var sceneDal = Services!.GetRequiredService<ISceneDal>();
+        var archerToken = (await sceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == w.Archer);
+        await sceneDal.SetRoundMovementAsync(archerToken.Id, 3, TokenRoundSprint.None); // closed in this round
+
+        var attack = actions.AttackAsync(w.TableId, w.Archer, w.Target, null, new AttackChoices { UsePhysicality = false });
+        NpcProposal? proposal = null;
+        for (int i = 0; i < 200 && proposal == null; i++)
+        {
+            if (attack.IsFaulted)
+                await attack;
+            proposal = queue.GetPending(w.TableId).FirstOrDefault();
+            if (proposal == null)
+                await Task.Delay(10);
+        }
+
+        Assert.IsNotNull(proposal);
+        Assert.IsFalse(proposal.Summary.Contains("moving"), "closing in and striking is ordinary melee: " + proposal.Summary);
+        queue.Reject(proposal.Id);
+        await attack;
+    }
+
+    [TestMethod]
     public async Task AgentAttack_NoMap_AsBefore()
     {
         var (w, actions, queue) = await AgentSetupAsync();

@@ -360,25 +360,38 @@ public class TargetingAttackerData
     /// <summary>
     /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
     /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
-    /// only the GM can let that attack go ahead). A medical action is kept as it is.
+    /// only the GM can let that attack go ahead). With <paramref name="fillMoving"/>, a ranged
+    /// attack by an attacker whose token has moved this round
+    /// (<see cref="global::GameMechanics.Map.MapTargetFacts.AttackerMoving"/>, stage 8) is moving (-2 AV), a default the
+    /// attacker (or the GM) can untick; a melee attack isn't (closing in and striking is ordinary
+    /// melee). A medical action is kept as it is.
     /// </summary>
-    public TargetingAttackerData WithMap(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal, bool fillRange = true)
+    public TargetingAttackerData WithMap(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal,
+        bool fillRange = true, bool fillMoving = true)
     {
         if (ActionType == TargetingActionType.Medical)
             return this;
-        var choices = CurrentChoices();
-        if (fillRange && ActionType == TargetingActionType.RangedAttack && mapRange is { } category)
-            choices = CurrentChoices(category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category);
+        bool ranged = ActionType == TargetingActionType.RangedAttack;
+        var range = fillRange && ranged && mapRange is { } category
+            ? category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category
+            : (RangeCategory?)null;
+        var moving = IsMoving || fillMoving && ranged && facts is { Known: true, AttackerMoving: true };
+        var choices = CurrentChoices(range, moving);
         return WithCore(choices, null, facts, mapRange, refusal, false);
     }
+
+    /// <summary>Whether the battle map ticked "moving" on this attack (<see cref="WithMap"/>): a
+    /// ranged attack by an attacker whose token has moved this round.</summary>
+    public bool IsMovingFromMap => IsMoving && ActionType == TargetingActionType.RangedAttack
+        && Map is { Known: true, AttackerMoving: true };
 
     /// <summary>A copy the GM allowed although the map refuses it.</summary>
     public TargetingAttackerData AllowedByGm() =>
         WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true);
 
-    private AttackChoices CurrentChoices(RangeCategory? range = null) => new()
+    private AttackChoices CurrentChoices(RangeCategory? range = null, bool? isMoving = null) => new()
     {
-        IsMoving = IsMoving,
+        IsMoving = isMoving ?? IsMoving,
         CostType = ActionCostType,
         APBoost = APBoost,
         FATBoost = FATBoost,
@@ -453,6 +466,13 @@ public sealed class AttackChoices
 {
     /// <summary>Attacker is moving (-2 AV).</summary>
     public bool IsMoving { get; init; }
+
+    /// <summary>
+    /// The attacker didn't say whether it is moving, so the battle map may tick it for a ranged
+    /// attack (its token moved this round; <see cref="TargetingAttackerData.WithMap"/>). False when
+    /// <see cref="IsMoving"/> was given, either way (an NPC agent's explicit <c>moving: false</c> wins).
+    /// </summary>
+    public bool MovingFromMap { get; init; } = true;
 
     /// <summary>How the base cost is paid: 1 AP + 1 FAT, or 2 AP.</summary>
     public ActionCostType CostType { get; init; } = ActionCostType.OneAPOneFat;
