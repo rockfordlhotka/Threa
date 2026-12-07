@@ -11,6 +11,10 @@
 // Regions (stage 9): setRegions draws the GM's regions (players are never sent any); with
 // setRegionOptions({ editRegions }) the 'region-draw' tool draws one (RegionDrawn) and
 // 'region-select' picks one (RegionClicked).
+// Vision (stage 5): setVision draws the viewer's fog of war over the map (black where never
+// explored, dimmed where explored, clear where a character of theirs sees now; the GM's as a tint),
+// last-seen markers as ghosts, and the lights as glows. With editFog on, the 'fog-brush' tool paints
+// a stroke that goes to .NET once, when the press ends (FogBrushed).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -154,6 +158,11 @@ class ThreaMap {
         this.snap = true;              // drawn points go to grid corners
         this.drawing = null;           // the line being drawn: { points: [{x, y}], cursor }
         this.selectedWallId = null;
+        this.vision = null;            // { fog, lights } as sent
+        this.editFog = false;          // the GM's fog brush
+        this.brushRadius = 1;          // squares
+        this.brushMode = 'reveal';
+        this.stroke = null;            // the brush stroke being painted: [{x, y}]
     }
 
     async init() {
@@ -179,9 +188,13 @@ class ThreaMap {
         this.layers = {
             board: new Container(),
             background: new Container(),
+            lights: new Container(),
             grid: new Container(),
             walls: new Container(),
+            fog: new Container(),
+            ghosts: new Container(),
             tokens: new Container(),
+            brush: new Container(),
             editor: new Container(),
             ruler: new Container(),
             pings: new Container()
@@ -227,6 +240,7 @@ class ThreaMap {
         this.drawBackground();
         this.layoutTokens();
         this.drawWalls();
+        this.drawVision();
         if (key !== this.sceneKey) {
             this.sceneKey = key;
             this.clearRuler();
@@ -324,6 +338,7 @@ class ThreaMap {
         if (tool !== 'ruler') this.clearRuler();
         if (tool !== 'wall-draw') this.cancelWall();
         if (tool !== 'region-draw') this.cancelRegion();
+        if (tool !== 'fog-brush') this.clearBrush();
         this.updateCursor();
     }
 
@@ -382,6 +397,8 @@ class ThreaMap {
         }
         this.tokens.clear();
         this.textures.clear();
+        for (const texture of (this.glows || new Map()).values()) texture.destroy(true);
+        this.glows = null;
         this.dotnet = null;
     }
 
@@ -568,7 +585,7 @@ class ThreaMap {
     updateCursor() {
         if (!this.app) return;
         this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' || this.tool === 'template'
-            || this.tool === 'region-draw' ? 'crosshair' : 'default';
+            || this.tool === 'region-draw' || this.tool === 'fog-brush' ? 'crosshair' : 'default';
         for (const token of this.tokens.values())
             token.view.cursor = token.data.canMove && this.allowDrag && this.tool === 'select' ? 'grab' : this.app.canvas.style.cursor;
     }
@@ -614,6 +631,12 @@ class ThreaMap {
         }
         if (e.button === 2) {
             this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
+            return;
+        }
+        if (this.editFog && this.tool === 'fog-brush' && !e.altKey) {
+            this.stroke = [at];
+            this.gesture = { kind: 'brush' };
+            this.drawBrush();
             return;
         }
         if (e.altKey || this.tool === 'ping') {
@@ -672,6 +695,16 @@ class ThreaMap {
             this.drawTemplate(this.gesture.from, this.gesture.to);
             return;
         }
+        if (this.gesture && this.gesture.kind === 'brush') {
+            const at = this.toSquares({ x: e.global.x, y: e.global.y });
+            const last = this.stroke[this.stroke.length - 1];
+            // Points about a third of the brush apart: a stroke stays a few hundred points at most
+            if (Math.hypot(at.x - last.x, at.y - last.y) >= Math.max(0.1, this.brushRadius / 3) && this.stroke.length < 2000) {
+                this.stroke.push(at);
+                this.drawBrush();
+            }
+            return;
+        }
         if (this.drawing && !this.gesture) {
             this.drawing.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
             this.drawDraft();
@@ -709,6 +742,14 @@ class ThreaMap {
             this.dotnet?.invokeMethodAsync('TokenClicked', clickedToken.data.id).catch(() => { });
         if (this.gesture && this.gesture.kind === 'region') {
             this.regionPointerUp();
+            return;
+        }
+        if (this.gesture && this.gesture.kind === 'brush') {
+            this.gesture = null;
+            const flat = [];
+            for (const p of this.stroke || []) flat.push(p.x, p.y);
+            // Once per stroke; the painted area stays shown until the fog comes back
+            if (flat.length >= 2) this.dotnet?.invokeMethodAsync('FogBrushed', flat, this.brushRadius).catch(() => this.clearBrush());
             return;
         }
         if (this.gesture && this.gesture.kind === 'template') {
@@ -1380,5 +1421,283 @@ class ThreaMap {
             return false;
         }
         return true;
+    }
+
+    // ----- Vision (stage 5) -----
+
+    /** The viewer's fog, last-seen markers and light glows: { fog, lights } (null: none, all clear). */
+    setVision(vision) {
+        if (this.destroyed || !this.app) return;
+        this.vision = vision || null;
+        this.clearBrush();
+        this.drawVision();
+    }
+
+    /** { editFog, brushRadius (squares), brushMode: 'reveal'|'hide' }: the GM's fog brush. */
+    setFogOptions(options) {
+        if (!options) return;
+        if ('editFog' in options) this.editFog = !!options.editFog;
+        if ('brushRadius' in options && options.brushRadius > 0) this.brushRadius = options.brushRadius;
+        if ('brushMode' in options) this.brushMode = options.brushMode === 'hide' ? 'hide' : 'reveal';
+        if (!this.editFog) this.clearBrush();
+    }
+
+    /** What the fog holds (for browser tests): the markers, the eyes, whether it's a tint. */
+    fogState() {
+        const fog = this.vision && this.vision.fog;
+        if (!fog) return null;
+        return {
+            tint: fog.tint,
+            eyes: fog.eyes.length,
+            allLit: fog.allLit,
+            litCells: fog.litNow ? [...atob(fog.litNow)].reduce((n, ch) => { let b = ch.charCodeAt(0), k = 0; while (b) { k += b & 1; b >>= 1; } return n + k; }, 0) : 0,
+            lastSeen: fog.lastSeen.map(g => ({ ...g })),
+            lights: (this.vision.lights || []).length,
+            explored: (x, y) => this.isExplored(x, y)
+        };
+    }
+
+    /** Whether the cell holding (x, y) squares is explored in the fog this viewer was sent. */
+    isExplored(x, y) {
+        const fog = this.vision && this.vision.fog;
+        if (!fog || x < 0 || y < 0) return false;
+        const c = Math.floor(x / fog.cellSize), r = Math.floor(y / fog.cellSize);
+        if (c >= fog.columns || r >= fog.rows) return false;
+        const i = r * fog.columns + c;
+        if (!this.fogBits || this.fogBitsOf !== fog.explored) {
+            this.fogBits = atob(fog.explored || '');
+            this.fogBitsOf = fog.explored;
+        }
+        return (this.fogBits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0;
+    }
+
+    drawVision() {
+        if (!this.layers) return;
+        this.drawFog();
+        this.drawGhosts();
+        this.drawLights();
+    }
+
+    // The fog: an offscreen canvas the size of the grid, a few pixels a square. Explored cells are
+    // drawn from the mask (scaled up smoothly, so its edges are soft), then what an eye sees now is
+    // cut out: inside its sight polygon, where it is lit (or everywhere when all is lit) or within
+    // its darkness radius. Outside the grid is as dark as unexplored
+    drawFog() {
+        const layer = this.layers.fog;
+        for (const child of layer.removeChildren()) child.destroy({ children: true, texture: true, textureSource: true });
+        const fog = this.vision && this.vision.fog;
+        if (!fog || !this.scene) return;
+        const w = Math.max(1, this.scene.widthSquares), h = Math.max(1, this.scene.heightSquares);
+        const pps = Math.max(4, Math.min(32, Math.floor(4096 / Math.max(w, h))));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(w * pps);
+        canvas.height = Math.ceil(h * pps);
+        const ctx = canvas.getContext('2d');
+        const dark = fog.tint ? 0.45 : 1, dim = fog.tint ? 0.18 : 0.6;
+
+        const cells = document.createElement('canvas');
+        cells.width = Math.max(1, fog.columns);
+        cells.height = Math.max(1, fog.rows);
+        const cctx = cells.getContext('2d');
+        const image = cctx.createImageData(cells.width, cells.height);
+        const bits = atob(fog.explored || '');
+        for (let i = 0; i < fog.columns * fog.rows; i++) {
+            const set = (bits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0;
+            image.data[i * 4 + 3] = Math.round(255 * (set ? dim : dark));
+        }
+        cctx.putImageData(image, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(cells, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
+
+        // The lit cells in sight now (only those are sent), as a mask drawn the same way
+        let litCanvas = null;
+        if (!fog.allLit && fog.litNow) {
+            litCanvas = document.createElement('canvas');
+            litCanvas.width = cells.width;
+            litCanvas.height = cells.height;
+            const lctx = litCanvas.getContext('2d');
+            const litImage = lctx.createImageData(cells.width, cells.height);
+            const litBits = atob(fog.litNow);
+            for (let i = 0; i < fog.columns * fog.rows; i++)
+                if ((litBits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) litImage.data[i * 4 + 3] = 255;
+            lctx.putImageData(litImage, 0, 0);
+            // At full size, its outer edge cut to the glows' circles (or wedges) where they are sent
+            const full = document.createElement('canvas');
+            full.width = canvas.width;
+            full.height = canvas.height;
+            const fctx = full.getContext('2d');
+            fctx.imageSmoothingEnabled = true;
+            fctx.drawImage(litCanvas, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
+            const glows = (this.vision && this.vision.lights) || [];
+            if (glows.length > 0) {
+                fctx.globalCompositeOperation = 'destination-in';
+                fctx.beginPath();
+                for (const light of glows) {
+                    const cx = light.x * pps, cy = light.y * pps, r = Math.max(light.dimRadius, light.brightRadius) * pps;
+                    fctx.moveTo(cx, cy);
+                    if (light.angleDegrees < 360) {
+                        const a0 = (light.rotationDegrees - light.angleDegrees / 2) * Math.PI / 180;
+                        fctx.arc(cx, cy, r, a0, a0 + light.angleDegrees * Math.PI / 180);
+                    } else {
+                        fctx.moveTo(cx + r, cy);
+                        fctx.arc(cx, cy, r, 0, Math.PI * 2);
+                    }
+                    fctx.closePath();
+                }
+                fctx.fill();
+            }
+            litCanvas = full;
+        }
+
+        ctx.globalCompositeOperation = 'destination-out';
+        const path = flat => {
+            ctx.beginPath();
+            for (let i = 0; i + 1 < flat.length; i += 2) {
+                if (i === 0) ctx.moveTo(flat[i] * pps, flat[i + 1] * pps);
+                else ctx.lineTo(flat[i] * pps, flat[i + 1] * pps);
+            }
+            ctx.closePath();
+        };
+        for (const eye of fog.eyes || []) {
+            ctx.save();
+            path(eye.polygon);
+            ctx.clip();
+            if (fog.allLit) {
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else {
+                if (litCanvas) ctx.drawImage(litCanvas, 0, 0);
+                ctx.beginPath();
+                ctx.arc(eye.x * pps, eye.y * pps, eye.darkRadius * pps, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        const sprite = new Sprite(Texture.from(canvas));
+        sprite.width = w * BASE;
+        sprite.height = h * BASE;
+        layer.addChild(sprite);
+        // Beyond the grid (a background larger than it)
+        const far = 2000 * BASE;
+        const frame = new Graphics()
+            .rect(-far, -far, w * BASE + 2 * far, far)
+            .rect(-far, h * BASE, w * BASE + 2 * far, far)
+            .rect(-far, 0, far, h * BASE)
+            .rect(w * BASE, 0, far, h * BASE)
+            .fill({ color: 0x000000, alpha: dark });
+        layer.addChild(frame);
+        if (this.host) this.host.dataset.fog = fog.tint ? 'tint' : 'fog';
+    }
+
+    // Where tokens were last seen: a faded disc with a dashed look, its name and how long ago
+    drawGhosts() {
+        const layer = this.layers.ghosts;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        const fog = this.vision && this.vision.fog;
+        if (!fog || !fog.lastSeen) return;
+        const mps = this.scene && this.scene.metersPerSquare > 0 ? this.scene.metersPerSquare : 1.5;
+        for (const g of fog.lastSeen) {
+            const r = Math.max(0.15, (g.sizeMeters || 1) / mps / 2) * BASE;
+            const view = new Container();
+            view.position.set(g.x * BASE, g.y * BASE);
+            const color = g.isNpc ? COLORS.npc : g.kind === 'Object' ? COLORS.object : COLORS.pc;
+            const disc = new Graphics().circle(0, 0, r).fill({ color: 0x000000, alpha: 0.35 });
+            const ring = new Graphics();
+            const dashes = 12;
+            for (let i = 0; i < dashes; i++) {
+                const a0 = (i / dashes) * Math.PI * 2, a1 = a0 + Math.PI / dashes;
+                ring.moveTo(Math.cos(a0) * r, Math.sin(a0) * r).arc(0, 0, r, a0, a1);
+            }
+            ring.stroke({ width: Math.max(2, r * 0.08), color, alpha: 0.8 });
+            const text = new Text({ text: initials(g.name), style: { fontFamily: 'sans-serif', fontSize: Math.max(8, r * 0.7), fill: 0xffffff, fontWeight: 'bold' } });
+            text.anchor.set(0.5);
+            text.alpha = 0.6;
+            const label = new Text({
+                text: `${shortName(g.name)}\n${g.ago}`,
+                style: { fontFamily: 'sans-serif', fontSize: 11, fill: 0xdddddd, stroke: { color: 0x000000, width: 3 }, align: 'center', fontStyle: 'italic' }
+            });
+            label.anchor.set(0.5, 0);
+            label.position.set(0, r + 2);
+            view.addChild(disc, ring, text, label);
+            view.alpha = 0.85;
+            layer.addChild(view);
+        }
+    }
+
+    /** The last-seen markers shown (for browser tests). */
+    shownGhosts() {
+        const fog = this.vision && this.vision.fog;
+        return fog && fog.lastSeen ? fog.lastSeen.map(g => ({ ...g })) : [];
+    }
+
+    // Lights as soft glows: a radial gradient out to the dim radius (brighter inside the bright
+    // radius), added onto the art; a cone light's cut to its wedge
+    drawLights() {
+        const layer = this.layers.lights;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        const lights = this.vision && this.vision.lights;
+        if (!lights || lights.length === 0 || !this.scene) return;
+        for (const light of lights) {
+            const color = String(light.color || '#ffffff').replace('#', '').substring(0, 6);
+            const dim = Math.max(light.dimRadius, light.brightRadius);
+            if (!(dim > 0)) continue;
+            const ratio = Math.round(Math.min(1, Math.max(0, light.brightRadius / dim)) * 20) / 20;
+            const sprite = new Sprite(this.glowTexture(color, ratio));
+            sprite.anchor.set(0.5);
+            sprite.position.set(light.x * BASE, light.y * BASE);
+            sprite.width = sprite.height = 2 * dim * BASE;
+            sprite.blendMode = 'add';
+            const glow = new Container();
+            glow.addChild(sprite);
+            if (light.angleDegrees < 360) {
+                const start = (light.rotationDegrees - light.angleDegrees / 2) * Math.PI / 180;
+                const end = (light.rotationDegrees + light.angleDegrees / 2) * Math.PI / 180;
+                const cx = light.x * BASE, cy = light.y * BASE;
+                const wedge = new Graphics().moveTo(cx, cy).arc(cx, cy, dim * BASE, start, end).closePath().fill({ color: 0xffffff });
+                glow.addChild(wedge);
+                sprite.mask = wedge;
+            }
+            layer.addChild(glow);
+        }
+    }
+
+    // One gradient texture per color and bright/dim ratio, kept for the map's life
+    glowTexture(color, ratio) {
+        this.glows = this.glows || new Map();
+        const key = `${color}:${ratio}`;
+        if (this.glows.has(key)) return this.glows.get(key);
+        const size = 256, c = size / 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const channel = i => { const v = parseInt(color.substring(i, i + 2), 16); return Number.isFinite(v) ? v : 255; };
+        const r = channel(0), g = channel(2), b = channel(4);
+        const gradient = ctx.createRadialGradient(c, c, 0, c, c, c);
+        gradient.addColorStop(0, `rgba(${r},${g},${b},0.45)`);
+        gradient.addColorStop(Math.max(0.05, ratio), `rgba(${r},${g},${b},0.28)`);
+        gradient.addColorStop(1, `rgba(${r},${g},${b},0)`);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, size, size);
+        const texture = Texture.from(canvas);
+        this.glows.set(key, texture);
+        return texture;
+    }
+
+    // The brush stroke being painted (squares), drawn here only
+    drawBrush() {
+        const layer = this.layers.brush;
+        layer.removeChildren().forEach(c => c.destroy());
+        if (!this.stroke || this.stroke.length === 0) return;
+        const g = new Graphics();
+        const r = this.brushRadius * BASE;
+        const color = this.brushMode === 'hide' ? 0x000000 : 0xffffff;
+        for (const p of this.stroke) g.circle(p.x * BASE, p.y * BASE, r);
+        g.fill({ color, alpha: 0.25 });
+        layer.addChild(g);
+    }
+
+    clearBrush() {
+        this.stroke = null;
+        if (this.layers) this.layers.brush.removeChildren().forEach(c => c.destroy());
     }
 }

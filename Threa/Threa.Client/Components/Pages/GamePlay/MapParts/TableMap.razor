@@ -1,7 +1,8 @@
 @page "/table/{TableId:guid}/map"
 @* The table's map alone, filling the window (design/BATTLE_MAP.md "Client"): for a second monitor
    or a table-facing screen. No controls but the ruler and ping; tokens aren't dragged here. Shows
-   what the signed-in member may see (a GM's view on the GM's screen, a player's on theirs). *@
+   what the signed-in member may see: a player's view on theirs; on the GM's, the party's view
+   (stage 5: what the party sees, with its fog), which the GM can switch to their own. *@
 
 @layout BareLayout
 @rendermode InteractiveServer
@@ -11,7 +12,7 @@
 <PageTitle>Threa - Map</PageTitle>
 
 <div class="p-2">
-    <MapView TableId="TableId" AllowDrag="false" Height="calc(100vh - 4.5rem)" />
+    <MapView TableId="TableId" AllowDrag="false" GmSeesAsParty="true" Height="calc(100vh - 4.5rem)" />
 </div>
 
 @code {

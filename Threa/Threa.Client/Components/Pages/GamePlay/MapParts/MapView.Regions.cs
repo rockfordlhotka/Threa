@@ -35,9 +35,9 @@ public partial class MapView
 
     private bool CanEditRegions => EditRegions && view?.IsGameMaster == true && HasScene;
 
-    /// <summary>The tools this viewer gets: everyone's, the wall tools and the region tools for the GM where they edit.</summary>
+    /// <summary>The tools this viewer gets: everyone's, and the wall, fog and region tools for the GM where they edit.</summary>
     private IEnumerable<(string Tool, string Icon, string Label)> ToolList =>
-        Tools.Concat(CanEditWalls ? WallTools : []).Concat(CanEditRegions ? RegionTools : []);
+        Tools.Concat(CanEditWalls ? WallTools : []).Concat(CanEditFog ? FogTools : []).Concat(CanEditRegions ? RegionTools : []);
 
     private List<MapRegionDto> regions = [];
     private List<MapLayerDto> regionLayers = [];

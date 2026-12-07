@@ -44,6 +44,9 @@ public interface ISceneDal
     /// <summary>Sets a scene's token lock (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetTokensLockedAsync(int sceneId, bool locked);
 
+    /// <summary>Sets a scene's vision mode (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
+    Task SetVisionModeAsync(int sceneId, SceneVisionMode mode);
+
     /// <summary>
     /// Deletes a scene with its tokens and image uses; a table it was active at has no active scene
     /// afterwards. A missing scene does nothing.

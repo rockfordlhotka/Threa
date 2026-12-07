@@ -16,6 +16,7 @@
 @inject IDataPortal<TokenPlacer> placerPortal
 @inject IDataPortal<TokenRemover> removerPortal
 @inject IDataPortal<TokenLockSetter> lockPortal
+@inject IDataPortal<VisionModeSetter> visionPortal
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<GmMapPanel> Logger
 
@@ -48,6 +49,16 @@
                 <div class="alert alert-@(messageIsError ? "danger" : "success") py-1 px-2 d-flex justify-content-between align-items-center" data-testid="gm-map-message">
                     <span>@message</span>
                     <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => message = null"></button>
+                </div>
+            }
+
+            @if (offerPerCharacter && view is { HasScene: true, VisionMode: Threa.Dal.Dto.SceneVisionMode.Shared })
+            {
+                @* Start Combat offers per-character vision (design/BATTLE_MAP.md "Vision and fog of war") *@
+                <div class="alert alert-info py-1 px-2 d-flex flex-wrap align-items-center gap-2" data-testid="gm-map-vision-offer">
+                    <span><i class="bi bi-eye"></i> Combat started. Switch the map to per-character vision, so each player sees only what their own character sees?</span>
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@busy" @onclick="SwitchToPerCharacterAsync" data-testid="gm-map-vision-offer-accept">Per character</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => offerPerCharacter = false">Keep shared</button>
                 </div>
             }
 
@@ -165,6 +176,29 @@
     /// <summary>The characters at the table, to place.</summary>
     [Parameter]
     public IEnumerable<GameMechanics.GamePlay.TableCharacterInfo>? Characters { get; set; }
+
+    /// <summary>The table is in combat: when it starts, the panel offers per-character vision.</summary>
+    [Parameter]
+    public bool IsInCombat { get; set; }
+
+    private bool? wasInCombat;
+    private bool offerPerCharacter;
+
+    protected override void OnParametersSet()
+    {
+        // Only a change seen here: a page opened mid-combat offers nothing
+        if (wasInCombat == false && IsInCombat)
+            offerPerCharacter = true;
+        else if (!IsInCombat)
+            offerPerCharacter = false;
+        wasInCombat = IsInCombat;
+    }
+
+    private async Task SwitchToPerCharacterAsync()
+    {
+        if (await RunAsync(() => visionPortal.ExecuteAsync(TableId, Threa.Dal.Dto.SceneVisionMode.PerCharacter), "The vision wasn't changed"))
+            offerPerCharacter = false;
+    }
 
     private MapView? mapView;
     private SceneView? view;

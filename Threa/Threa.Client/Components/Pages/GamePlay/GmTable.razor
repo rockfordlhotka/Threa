@@ -166,7 +166,7 @@ else
     </div>
 
     @* The battle map (optional: a table without one plays as before) *@
-    <Threa.Client.Components.Pages.GamePlay.MapParts.GmMapPanel TableId="TableId" Characters="tableCharacters" />
+    <Threa.Client.Components.Pages.GamePlay.MapParts.GmMapPanel TableId="TableId" Characters="tableCharacters" IsInCombat="@(table?.IsInCombat == true)" />
 
 }
 

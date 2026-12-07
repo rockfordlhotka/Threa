@@ -26,6 +26,9 @@ public enum MapUpdateKind
     /// <summary>The scene's walls or doors changed (the GM's editor, a door opened or closed): viewers fetch their view again.</summary>
     WallsChanged,
 
+    /// <summary>The scene's vision mode or what characters have explored changed (the GM's switch, fog brush or reset): viewers fetch their view again.</summary>
+    VisionChanged,
+
     /// <summary>The scene's regions or triggers changed (stage 9): the GM's views fetch them again (players aren't sent regions).</summary>
     RegionsChanged,
 

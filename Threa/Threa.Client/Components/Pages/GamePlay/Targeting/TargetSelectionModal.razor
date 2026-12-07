@@ -127,7 +127,7 @@
         if (MapFacts != null && MapFacts.TryGetValue(target.CharacterId, out var facts) && facts.Known)
         {
             <small class="d-block @(facts.HasLineOfSight ? "text-muted" : "text-danger")" data-testid="target-map-facts">
-                <i class="bi bi-map"></i> @facts.Describe()@(ActionType == TargetingActionType.MeleeAttack && !facts.InMeleeReach ? ", out of reach" : "")
+                <i class="bi bi-map"></i> @facts.Describe()@(ActionType == TargetingActionType.MeleeAttack && facts.CanSee && !facts.InMeleeReach ? ", out of reach" : "")
             </small>
         }
     };

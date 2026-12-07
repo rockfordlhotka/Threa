@@ -351,6 +351,106 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   secret-door art on a hidden overlay). Every VTT accepts this; cropping the image server-side per
   player is possible later if it matters.
 
+**Built (stage 5): sight, light, fog and exploration, last-seen markers, shared / per-character, view-as, the fog brush.**
+
+- Geometry (`GameMechanics/Map/MapVision.cs`, pure): a player character's **sight polygon** is
+  `MapGeometry.Visibility` from its token's middle against walls that restrict sight (closed doors
+  are walls), out to `MapVision.VisionRangeMeters` (100 m: Range 10, "maximum visibility").
+  `MapLightField` holds the scene's ambient level and each light that is on with the area it lights
+  (its own visibility polygon against walls that restrict light, or a circle when it ignores walls,
+  cut to its cone; the document's light rotation is "clockwise from up", the geometry's 0 is +X).
+  A token is **seen** (`MapVision.Sees`) when a point of its footprint (sampled across it as
+  `Exposure` does) is in range, not hidden by a wall, and lit at least Dim, or, in the dark, when its
+  footprint comes within `MapVision.SeesWithoutLightMeters` (1.5 m) of the viewer's middle.
+- **Darkness is one switch** (Rules gap 1 is still open): `MapVision.Darkness` =
+  `DarknessRule.SeeOnlyNearby` (above) or `IgnoreLight` (everything in sight is seen). The map applies
+  nothing else to light: attacks in the dark are unchanged. Ambient 0.25 or more is Dim, so most maps
+  (ambient 1) are lit everywhere and only walls limit sight.
+- Masks (`FogMask`): a bit per cell of half a square (a quarter square), row by row; on a map so big
+  the mask would pass 1 Mi cells (128 KiB) the cells double until it fits. "Visible now" for a
+  character is the cells whose middle is in its sight polygon and lit (or within its darkness radius),
+  filled a row at a time.
+- Storage (migration 12): `SceneExploration` (SceneId, CharacterId, Columns, Rows, CellSize, Mask BLOB,
+  LastSeen JSON, UpdatedAt; one row per scene and character), `ISceneExplorationDal`; and
+  `Scenes.VisionMode` (Shared 0 / PerCharacter 1), a column of its own like the token lock
+  (`ISceneDal.SetVisionModeAsync`). Rows go with their scene, table and character, and when a
+  character leaves the table (as its tokens do).
+- `SceneVisibility` (scoped) over `SceneVisionCache` (a singleton, per scene in memory): computes the
+  scene's vision **when a viewer fetches `SceneView` and the scene's state has changed** (any token's
+  position, size or visibility, the document's version or a door's state), so only scenes someone
+  looks at are computed, and every viewer of the same state shares one computation (a per-scene lock).
+  The walls, light field and lit cells are kept until the document changes; a token's sight polygon
+  until it moves. Then, in one unit of work, each party character's explored mask is unioned with
+  what it sees now and its last-seen records are brought up to date (rows written only when they
+  change). It is a service rather than a command because the view's fetch is what triggers it.
+  A party token that moved since the last computed state also explores what it saw **on the way**:
+  up to `SceneVisibility.PathSamples` (8) points about 2 squares apart along the straight line it
+  moved (a player's move, stage 8's metered one too, is checked as that line), up to the first wall
+  that stops movement (a GM's move through a wall explores only up to it). Tokens seen on the way
+  aren't recorded as seen, and several moves between two computed states count as one line from
+  the first place to the last. Deleting a scene or a table drops its entries from the cache
+  (`SceneVisionCache.Forget`).
+- **Last seen** (`MapVision.UpdateLastSeen`, per character): a token it sees is recorded where it is;
+  when it stops being seen, its record becomes a marker where it was last seen, timed with the
+  table's game time. The marker goes when the token is seen again, when it leaves the scene or players
+  may no longer see it (an NPC hidden again), or when the character **sees the spot again** with the
+  token not there: "again" means the spot was out of its sight at some point after the marker was
+  made, so a marker made while the character still watches the empty spot (the guard ducked round
+  a corner) stays until they look away and back (a decision: see the questions).
+- `SceneView` for a viewer: a **player** is sent the tokens their characters see now (in Shared
+  mode, any party character's: every player character on the scene and every one with a record of
+  it), plus their own tokens, never a token players may not see; the **doors** whose cells they have
+  seen (explored or seen now); their `Fog` (`SceneFog`: the explored mask in base64, each eye's sight
+  polygon and darkness radius, whether all is lit, otherwise `LitNow`: the cells lit and in an eye's
+  sight now, a mask, so nothing about lit places out of sight is sent, and the last-seen markers, the most recent one per token across the party in Shared
+  mode, not for tokens shown); and `Lights` (glows) only for the lights whose area meets an eye's
+  sight polygon (a corner inside the other, or crossing edges). The **GM** gets everything
+  plus the party's fog with `Tint` set (no markers), all the lights and `Party` (the player characters
+  on the scene). The table's **agent** keeps the GM-like view without fog (stage 10 gives NPCs their
+  own sight). **View-as**: `SceneView` fetched with a second criterion, a character id or
+  `SceneView.ViewAsParty` (0), the GM only (`SceneViewRule`): exactly what that character sees on its
+  own (whatever the mode), or the party's view, as a player would get it (hidden NPCs left out).
+  `BakedLighting`: the lights light for vision and aren't sent as glows.
+- **Attack facts follow sight** (`MapQueries.GetFactsAsync`): for a caller who doesn't see everything
+  (a player; not the GM, an administrator or the agent), a target the attacker's character doesn't
+  see now (or, with Shared vision, that no party character sees) gets `MapTargetFacts.Unseen`: known,
+  `CanSee` false, no distance, range, line of sight or cover ("can't see it"). `MapTargeting.Refusal`
+  refuses it ("You can't see Guard."), so the Actions tab's target list and the Play page's map card
+  show only that; the GM's facts are the map's, so the GM table's character modal can still allow an
+  attack the map refuses. A target the party sees but the attacker doesn't is the map's usual "no
+  line of sight".
+- Commands (`GameMechanics/Map/VisionCommands.cs`, the table's GM, on the active scene):
+  `VisionModeSetter` and `FogEditor` (reveal or hide the cells within a radius of a brush stroke, up to
+  50 squares and 2000 points, for one character or `FogEditor.Party`; or reset: forget explored area
+  and markers). Both publish `MapUpdateKind.VisionChanged`. What a character sees now always comes
+  back on the next view (hiding it is undone at once).
+- Client: `threa-map.js` `setVision({ fog, lights })` draws the fog as one texture from an offscreen
+  canvas a few pixels a square: the explored mask scaled up smoothly (soft edges), then each eye's
+  sight polygon cut out where it is lit (the `LitNow` cells scaled up smoothly, its darkness circle,
+  or all of it); black
+  where unexplored, 60 % where explored, clear where seen; the GM's tint is 45 % / 18 %; outside the
+  grid counts as unexplored. Markers are faded, dashed tokens with the name and "2 rounds ago". Lights
+  are radial-gradient glows added onto the art (a cone light's cut to its wedge). Nothing animates
+  (reduced motion has nothing to stop). Any `TokenMoved` makes a fogged view fetch again, and a
+  fogged view never applies the move's coordinates itself (the token may have left sight: where it
+  went isn't the player's to know); only the GM's own view moves the token at once. Pings carry a
+  point someone chose to show, nothing about tokens. Nothing per mouse move: the brush stroke goes once, when the press
+  ends (`FogBrushed`).
+- GM controls (`MapView`): "Players see: Shared / Per character" (the GM table), "See as" (GM, the
+  party, each player character; on every GM map view; a badge says whose view it is; the wall tools
+  are off meanwhile), and the **Fog brush** tool (Reveal / Hide, size in squares, for the party or a
+  character, Reset exploration with a confirm). `GmMapPanel` offers per-character vision when the GM
+  starts combat (a bar with Per character / Keep shared). The table-facing screen
+  (`/table/{id}/map`) starts the GM on the party's view.
+- A player's view is black until their character (or, shared, the party) has a token on the scene.
+- Known limits: a player hears that some token moved (their view fetches again) even when they see
+  no change; a light counts as reaching what they see when its area and an eye's sight polygon
+  overlap (a corner inside the other, or crossing edges), and its glow (position, radii, colour) is
+  then sent whole, though the fog covers what of it they don't see; lit areas are sent as half-square
+  cells (the canvas cuts their outer edge to the glows' circles, so only shadow edges cast inside
+  sight are soft, and with baked lighting, which sends no glows, the outer edge too); a light's polygon is cut
+  to the straight pieces of its reach, so a point at the very edge of its radius may read as dark.
+
 ## Using positions in the rules
 
 A scoped `MapQueries` service (GameMechanics) answers for the table's active scene; when there is
@@ -747,13 +847,13 @@ read-modify-write in one unit of work):
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player (rules apply) or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
-| `DoorSetter` (built), `LayerRevealer`, `TriggerResolver`, `FogEditor` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `DoorSetter`, `VisionModeSetter`, `FogEditor` (built), `LayerRevealer`, `TriggerResolver` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
 
 `SceneVisibility` caches each scene's computed polygons in memory and recomputes on a token move,
-door change or layer reveal.
+door change or layer reveal (built in stage 5: when a viewer fetches a scene whose state changed).
 
 ## Rules gaps
 
@@ -762,7 +862,8 @@ answered the map reports the fact and applies nothing.
 
 1. **Light and darkness.** What does dim light or darkness do to an attack, to noticing things?
    Do species see in the dark, and how far? (Vision radius and "sees without light" would live on
-   species / effects, e.g. a Darkvision effect, an implant.)
+   species / effects, e.g. a Darkvision effect, an implant.) Stage 5 uses one switch until then:
+   in the dark a character sees only within 1.5 m (`MapVision.Darkness`; "Built (stage 5)").
 2. **Cover from people.** Does a character between attacker and target give cover? Does firing
    into melee risk the friend?
 3. **Token size.** Footprint by species; do Large targets (-1 TV in `TargetSize`) take more room?
@@ -784,7 +885,7 @@ One PR each; each leaves the app working.
    remove tokens; everyone sees everything; ruler and ping; live updates.
 4. **Universal VTT import, walls and doors** (built): importer; wall/door editor; moves stop at
    walls; doors open and close.
-5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
+5. **Vision** (built): sight, lights, fog and exploration, last-seen markers, shared / per-character
    switch, hidden tokens, view-as, the fog brush.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat** (built): range, line of sight and cover into the targeted exchange; pick targets on

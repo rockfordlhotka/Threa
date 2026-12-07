@@ -91,7 +91,7 @@ public static class MapLighting
         return distance <= light.BrightRadius + MapGeometry.Epsilon ? LightLevel.Bright : LightLevel.Dim;
     }
 
-    private static bool InCone(MapLight light, MapPoint point)
+    internal static bool InCone(MapLight light, MapPoint point)
     {
         if (light.AngleDegrees >= 360)
             return true;

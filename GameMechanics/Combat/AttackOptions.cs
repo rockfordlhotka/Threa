@@ -269,7 +269,7 @@ public sealed class AttackOptions
             weapon = RangedWeapons.FirstOrDefault(w => w.ItemId == attack.WeaponItemId);
             // A weapon without range values set: no category from the map, and never out of range
             // (line of sight still counts)
-            if (weapon != null)
+            if (weapon != null && facts.CanSee)
                 category = Map.MapTargeting.RangeCategory(facts, weapon);
         }
         var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon);
