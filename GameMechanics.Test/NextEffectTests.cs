@@ -20,6 +20,13 @@ public class NextEffectTests : TestBase
 {
   private const long Start = 10_000;
 
+  // The batch service publishes what it changed
+  protected override void ConfigureAdditionalServices(IServiceCollection services)
+  {
+    services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(Microsoft.Extensions.Logging.Abstractions.NullLogger<>));
+    GameMechanics.Messaging.InMemory.ServiceCollectionExtensions.AddInMemoryMessaging(services);
+  }
+
   private (CharacterEdit Character, IChildDataPortal<EffectRecord> Effects) NewCharacter()
   {
     var provider = InitServices();
@@ -305,5 +312,31 @@ public class NextEffectTests : TestBase
     c.Effects.ProcessTimeSkip(Start + 30);
 
     Assert.AreEqual(Start + 30, Single(c, "Autodoc Crash").CreatedAtEpochSeconds);
+  }
+  [TestMethod]
+  public async Task BatchActionService_AddEffect_CarriesTheNextEffect()
+  {
+    InitServices();
+    var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+    var c = portal.Create(42);
+    c.Name = "Batched";
+    c = await c.SaveAsync();
+    await Services!.GetRequiredService<GameMechanics.Messaging.ITimeEventPublisher>().ConnectAsync();
+    var batch = ActivatorUtilities.CreateInstance<GameMechanics.Batch.BatchActionService>(Services!);
+
+    var result = await batch.AddEffectAsync(new GameMechanics.Batch.BatchActionRequest
+    {
+      CharacterIds = [c.Id],
+      ActionType = GameMechanics.Batch.BatchActionType.EffectAdd,
+      EffectName = "Stim",
+      EffectType = EffectType.Drug,
+      DurationSeconds = 30,
+      DurationRounds = 10,
+      BehaviorStateJson = new EffectState { ASModifier = 1 }.Serialize(),
+      NextEffectJson = NextEffect.ToJson(Next("Stim Crash", 3, new EffectState()))
+    });
+
+    Assert.AreEqual(1, result.SuccessIds.Count, string.Join("; ", result.Errors));
+    Assert.AreEqual("Stim Crash", Single(await portal.FetchAsync(c.Id), "Stim").NextEffect?.Name);
   }
 }

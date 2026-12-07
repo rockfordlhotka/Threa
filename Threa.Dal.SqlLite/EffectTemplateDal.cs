@@ -139,31 +139,20 @@ public class EffectTemplateDal : IEffectTemplateDal
     internal static void PrepareInsert(SqliteCommand command, EffectTemplateDto template, bool withId)
     {
         var nextEffectJson = NextEffect.ToJson(template.NextEffect);
-        command.CommandText = withId
-            ? @"
-            INSERT INTO EffectTemplates
-            (Id, Name, EffectType, Description, IconName, Color, DefaultDurationValue,
-             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
-            VALUES
-            (@Id, @Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
-             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-            RETURNING Id"
-            : @"
-            INSERT INTO EffectTemplates
-            (Name, EffectType, Description, IconName, Color, DefaultDurationValue,
-             DurationType, StateJson, Tags, IsSystem, IsActive, CreatedAt, UpdatedAt)
-            VALUES
-            (@Name, @EffectType, @Description, @IconName, @Color, @DefaultDurationValue,
-             @DurationType, @StateJson, @Tags, @IsSystem, @IsActive, @CreatedAt, @UpdatedAt)
-            RETURNING Id";
+        var columns = new List<string>
+        {
+            "Name", "EffectType", "Description", "IconName", "Color", "DefaultDurationValue",
+            "DurationType", "StateJson", "Tags", "IsSystem", "IsActive", "CreatedAt", "UpdatedAt"
+        };
+        if (withId)
+            columns.Insert(0, "Id");
         if (nextEffectJson != null)
         {
-            command.CommandText = command.CommandText
-                .Replace(" UpdatedAt)", " UpdatedAt, NextEffectJson)")
-                .Replace("@UpdatedAt)", "@UpdatedAt, @NextEffectJson)");
+            columns.Add("NextEffectJson");
             command.Parameters.AddWithValue("@NextEffectJson", nextEffectJson);
         }
-
+        command.CommandText =
+            $"INSERT INTO EffectTemplates ({string.Join(", ", columns)}) VALUES ({string.Join(", ", columns.ConvertAll(c => "@" + c))}) RETURNING Id";
         if (withId)
             command.Parameters.AddWithValue("@Id", template.Id);
         command.Parameters.AddWithValue("@Name", template.Name);

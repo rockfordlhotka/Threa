@@ -111,6 +111,8 @@
             : null;
         effect.BehaviorState = template.StateJson;
         effect.EffectDefinitionId = template.Id;
+        // Only a timed effect runs its course
+        effect.NextEffect = effect.DurationRounds.HasValue ? template.NextEffect : null;
     }
 
     private async Task EditEffect(ItemEffectEdit effect, bool justAdded = false)
@@ -118,7 +120,7 @@
         // The dialog edits the effect itself; Cancel (or closing it) puts the settings back
         var before = (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,
             effect.BehaviorState, effect.IconName, effect.IsActive, effect.IsCursed, effect.IsToggleable,
-            effect.ToggleApCost, effect.ArmorRule, effect.EffectDamageClass);
+            effect.ToggleApCost, effect.ArmorRule, effect.EffectDamageClass, effect.NextEffectJson);
         var result = await DialogService.OpenAsync<ItemEffectEditDialog>(
             effect.IsNew ? "Add Effect" : "Edit Effect",
             new Dictionary<string, object?> { { "Effect", effect }, { "ItemType", Item.ItemType } },
@@ -137,9 +139,12 @@
             if (justAdded)
                 Item.Effects.Remove(effect);
             else
+            {
                 (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,
                     effect.BehaviorState, effect.IconName, effect.IsActive, effect.IsCursed, effect.IsToggleable,
-                    effect.ToggleApCost, effect.ArmorRule, effect.EffectDamageClass) = before;
+                    effect.ToggleApCost, effect.ArmorRule, effect.EffectDamageClass, var nextEffectJson) = before;
+                effect.NextEffect = NextEffect.FromJson(nextEffectJson);
+            }
         }
         // The page's Save button follows the item's state
         await Changed.InvokeAsync();

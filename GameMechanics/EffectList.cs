@@ -340,6 +340,9 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   /// </summary>
   private void End(EffectRecord effect, long endedAt)
   {
+    // Another effect's end (its OnExpire) may have removed this one: removed, not ended
+    if (!Contains(effect))
+      return;
     effect.Behavior.OnExpire(effect, Character);
     var next = effect.NextEffect;
     Remove(effect);

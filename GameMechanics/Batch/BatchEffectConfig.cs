@@ -13,4 +13,6 @@ public record BatchEffectConfig
     public long? DurationSeconds { get; init; }
     public int? DurationRounds { get; init; }
     public string? BehaviorStateJson { get; init; }
+    /// <summary>The effect that starts when it runs its course (a <c>NextEffect</c> as JSON; null: nothing).</summary>
+    public string? NextEffectJson { get; init; }
 }

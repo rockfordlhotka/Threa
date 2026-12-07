@@ -73,6 +73,12 @@ public record BatchActionRequest
     public string? BehaviorStateJson { get; set; }
 
     /// <summary>
+    /// For EffectAdd: the effect that starts when it runs its course (a <c>NextEffect</c> as JSON;
+    /// null: nothing follows).
+    /// </summary>
+    public string? NextEffectJson { get; set; }
+
+    /// <summary>
     /// For EffectRemove: list of effect names to remove.
     /// </summary>
     public List<string> EffectNamesToRemove { get; set; } = new();
