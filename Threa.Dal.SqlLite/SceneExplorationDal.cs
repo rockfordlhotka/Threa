@@ -16,15 +16,16 @@ public class SceneExplorationDal : ISceneExplorationDal
         _db = db;
     }
 
-    public async Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId)
+    public async Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId, bool npcs = false)
     {
         using var connection = _db.Open();
         try
         {
             using var command = connection.CreateCommand(@"
-                SELECT SceneId, CharacterId, Columns, Rows, CellSize, Mask, LastSeen, UpdatedAt
-                FROM SceneExploration WHERE SceneId = @SceneId ORDER BY CharacterId");
+                SELECT SceneId, CharacterId, Columns, Rows, CellSize, Mask, LastSeen, UpdatedAt, IsNpc
+                FROM SceneExploration WHERE SceneId = @SceneId AND IsNpc = @IsNpc ORDER BY CharacterId");
             command.Parameters.AddWithValue("@SceneId", sceneId);
+            command.Parameters.AddWithValue("@IsNpc", npcs ? 1 : 0);
             using var reader = await command.ExecuteReaderAsync();
             var rows = new List<SceneExplorationDto>();
             while (reader.Read())
@@ -39,7 +40,8 @@ public class SceneExplorationDal : ISceneExplorationDal
                     // Bounded (SceneVisibility caps a mask's cells), so read whole
                     Mask = reader.IsDBNull(5) ? [] : (byte[])reader.GetValue(5),
                     LastSeen = JsonSerializer.Deserialize<List<SceneLastSeenDto>>(reader.GetString(6)) ?? [],
-                    UpdatedAt = MapDal.ReadDate(reader.GetString(7))
+                    UpdatedAt = MapDal.ReadDate(reader.GetString(7)),
+                    IsNpc = reader.GetInt64(8) != 0
                 });
             }
             return rows;
@@ -57,11 +59,12 @@ public class SceneExplorationDal : ISceneExplorationDal
         {
             var now = DateTime.UtcNow;
             using var command = connection.CreateCommand(@"
-                INSERT INTO SceneExploration (SceneId, CharacterId, Columns, Rows, CellSize, Mask, LastSeen, UpdatedAt)
-                VALUES (@SceneId, @CharacterId, @Columns, @Rows, @CellSize, @Mask, @LastSeen, @Now)
+                INSERT INTO SceneExploration (SceneId, CharacterId, Columns, Rows, CellSize, Mask, LastSeen, UpdatedAt, IsNpc)
+                VALUES (@SceneId, @CharacterId, @Columns, @Rows, @CellSize, @Mask, @LastSeen, @Now, @IsNpc)
                 ON CONFLICT (SceneId, CharacterId) DO UPDATE SET
                     Columns = excluded.Columns, Rows = excluded.Rows, CellSize = excluded.CellSize,
                     Mask = excluded.Mask, LastSeen = excluded.LastSeen, UpdatedAt = excluded.UpdatedAt");
+            command.Parameters.AddWithValue("@IsNpc", exploration.IsNpc ? 1 : 0);
             command.Parameters.AddWithValue("@SceneId", exploration.SceneId);
             command.Parameters.AddWithValue("@CharacterId", exploration.CharacterId);
             command.Parameters.AddWithValue("@Columns", exploration.Columns);

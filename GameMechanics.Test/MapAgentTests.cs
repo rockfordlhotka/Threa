@@ -1,0 +1,763 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Agents;
+using GameMechanics.Map;
+using GameMechanics.Messaging.InMemory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Battle map stage 10 (design/BATTLE_MAP.md "NPC agents (MCP)", "Built (stage 10)"): an NPC's own
+/// sight and last-seen markers (<c>get_surroundings</c>), its moves as GM-approved proposals
+/// (<c>move</c>: the way round walls, into reach, metered with a sprint when needed) and attacks on
+/// targets it doesn't see refused.
+/// </summary>
+[TestClass]
+public class MapAgentTests : TestBase
+{
+    private const double Mps = 1.5;
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private ISceneDal SceneDal => Services!.GetRequiredService<ISceneDal>();
+    private ITableDal TableDal => Services!.GetRequiredService<ITableDal>();
+    private ISceneExplorationDal ExplorationDal => Services!.GetRequiredService<ISceneExplorationDal>();
+    private NpcAgentActions Actions => Services!.GetRequiredService<NpcAgentActions>();
+    private NpcProposalQueue Queue => Services!.GetRequiredService<NpcProposalQueue>();
+
+    private sealed record World(Guid TableId, int Goblin, int Alia, int Borin);
+
+    /// <summary>
+    /// An active table (in combat when <paramref name="combat"/>) with a Goblin NPC (6 AP, 10 FAT) and
+    /// two player characters, Alia and Borin; no map up. Signed in as the table's NPC agent.
+    /// </summary>
+    private async Task<World> SetupAsync(bool combat = true)
+    {
+        InitServices();
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        async Task<int> NewAsync(string name, bool npc)
+        {
+            var c = portal.Create(42);
+            c.Name = name;
+            c.IsNpc = npc;
+            return (await c.SaveAsync()).Id;
+        }
+        var goblin = await NewAsync("Goblin", npc: true);
+        var alia = await NewAsync("Alia", npc: false);
+        var borin = await NewAsync("Borin", npc: false);
+        var table = await TableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Keep", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, IsInCombat = combat, CurrentRound = 1,
+            StartTimeSeconds = 1_000_000
+        });
+        foreach (var id in new[] { goblin, alia, borin })
+            await TableDal.AddCharacterToTableAsync(new TableCharacter { TableId = table.Id, CharacterId = id, PlayerId = 42, JoinedAt = DateTime.UtcNow });
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(goblin);
+        // Max AP comes from total skill levels
+        dto.Skills[0].Level += 200;
+        dto.ActionPointMax = 10;
+        dto.ActionPointAvailable = 6;
+        dto.FatValue = 10;
+        await characterDal.SaveCharacterAsync(dto);
+        Actions.PollInterval = TimeSpan.FromMilliseconds(10);
+        SignInAsAgent(table.Id);
+        return new World(table.Id, goblin, alia, borin);
+    }
+
+    /// <summary>Puts up a 20 × 20 scene (1.5 m squares) with these walls and tokens (positions in squares).</summary>
+    private async Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens)
+    {
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = tableId,
+            Name = "Keep",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps },
+                Walls = walls.ToList()
+            }
+        });
+        foreach (var (id, x, y) in tokens)
+            await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = id, Name = $"#{id}", X = x, Y = y });
+        await TableDal.SetActiveSceneAsync(tableId, scene.Id);
+        return scene.Id;
+    }
+
+    private static MapWallDto Wall(double ax, double ay, double bx, double by) =>
+        new() { Id = Guid.NewGuid(), A = new() { X = ax, Y = ay }, B = new() { X = bx, Y = by } };
+
+    private static MapWallDto Door(double ax, double ay, double bx, double by, MapDoorState state) =>
+        new() { Id = Guid.NewGuid(), A = new() { X = ax, Y = ay }, B = new() { X = bx, Y = by }, Door = MapDoorKind.Door, DoorState = state };
+
+    // A closed room from (0, 0) to (4, 4) squares, its east wall a door in the middle (y 1.5 to 2.5)
+    private static List<MapWallDto> Room(MapDoorState? door) =>
+    [
+        Wall(0, 0, 4, 0), Wall(0, 4, 4, 4), Wall(0, 0, 0, 4),
+        Wall(4, 0, 4, 1.5), Wall(4, 2.5, 4, 4),
+        door is { } state ? Door(4, 1.5, 4, 2.5, state) : Wall(4, 1.5, 4, 2.5)
+    ];
+
+    private async Task<SceneTokenDto> TokenOfAsync(int sceneId, int characterId) =>
+        (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == characterId);
+
+    private async Task<NpcProposal> WaitForProposalAsync(Guid tableId)
+    {
+        for (var i = 0; i < 300; i++)
+        {
+            if (Queue.GetPending(tableId).FirstOrDefault() is { } p)
+                return p;
+            await Task.Delay(10);
+        }
+        throw new AssertFailedException("No proposal reached the GM.");
+    }
+
+    /// <summary>Proposes the move, checks nothing moved before the GM approves, approves it and returns the summary and result.</summary>
+    private async Task<(string Summary, AgentActionResult Result)> MoveApprovedAsync(World w, int sceneId, NpcMoveRequest request)
+    {
+        var before = await TokenOfAsync(sceneId, w.Goblin);
+        var move = Actions.MoveAsync(w.TableId, w.Goblin, request, null);
+        var proposal = await WaitForProposalAsync(w.TableId);
+        Assert.AreEqual(ProposalKind.Move, proposal.Kind);
+        var still = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((before.X, before.Y), (still.X, still.Y), "Nothing moves before the GM approves");
+        Assert.IsTrue(Queue.Approve(proposal.Id));
+        return (proposal.Summary, await move);
+    }
+
+    private async Task<CharacterEdit> GoblinAsync(World w) =>
+        await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(w.Goblin);
+
+    // ----- get_surroundings -----
+
+    [TestMethod]
+    public async Task GetSurroundings_NoMapUp_SaysSo()
+    {
+        var w = await SetupAsync();
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.IsFalse(s.OnMap);
+        StringAssert.Contains(s.Message, "no battle map");
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_NoToken_SaysSo()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Alia, 5.5, 1.5));
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.IsFalse(s.OnMap);
+        StringAssert.Contains(s.Message, "Goblin has no token");
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_SeenTokens_WithDistanceBearingAndReach_NotThoseBehindWalls()
+    {
+        var w = await SetupAsync();
+        // Alia 4 squares east (6 m between middles, 5 m edge to edge); Borin behind a wall to the south
+        await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5), (w.Borin, 1.5, 6.5));
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.IsTrue(s.OnMap);
+        Assert.IsTrue(s.InCombat);
+        Assert.AreEqual((1.5, 1.5), (s.X, s.Y));
+        var alia = s.Sees.Single();
+        Assert.AreEqual(w.Alia, alia.CharacterId);
+        Assert.AreEqual("PlayerCharacter", alia.Kind);
+        Assert.AreEqual(5.0, alia.Meters, 1e-9);
+        Assert.AreEqual(3, alia.RangeValue, "√5 rounded up");
+        Assert.AreEqual(90, alia.Bearing);
+        Assert.AreEqual("E", alia.Compass);
+        Assert.AreEqual("None", alia.Cover);
+        Assert.IsFalse(alia.InMeleeReach);
+        Assert.AreEqual(0, s.LastSeen.Count, "Borin was never seen: no marker, no position");
+        Assert.AreEqual(4, s.Movement!.LimitMeters);
+        Assert.AreEqual(4.0, s.Movement.LeftMeters, 1e-9);
+        Assert.AreEqual("Sprint", s.Movement.NextSprint);
+        Assert.AreEqual(9, s.Movement.SprintLimitMeters);
+        Assert.IsNull(s.Movement.SprintRefusal);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_TargetSlipsOutOfSight_LastSeenWhereItWas_NotWhereItIs()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        Assert.AreEqual(1, (await Actions.GetSurroundingsAsync(w.TableId, w.Goblin)).Sees.Count);
+
+        // Alia goes behind the wall, and time passes
+        await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, w.Alia)).Id, 9.5, 8.5);
+        var table = await TableDal.GetTableAsync(w.TableId);
+        table.CurrentRound += 2;
+        await TableDal.SaveTableAsync(table);
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.AreEqual(0, s.Sees.Count);
+        var marker = s.LastSeen.Single();
+        Assert.AreEqual(w.Alia, marker.CharacterId);
+        Assert.AreEqual((5.5, 1.5), (marker.X, marker.Y), "where it was last seen, not where it is");
+        Assert.AreEqual(90, marker.Bearing);
+        Assert.AreEqual(6, marker.SecondsAgo);
+        Assert.AreEqual("2 rounds ago", marker.Ago);
+        // The NPC's record is its own: the party's views never use it
+        Assert.IsFalse((await ExplorationDal.GetExplorationAsync(sceneId)).Any(r => r.CharacterId == w.Goblin));
+        Assert.AreEqual(w.Goblin, (await ExplorationDal.GetExplorationAsync(sceneId, npcs: true)).Single().CharacterId);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_HiddenNpcAndDark_SeenOnlyWhereItCanSee()
+    {
+        var w = await SetupAsync();
+        // In the dark it sees only 1.5 m round it: Alia next to it, not Borin further off
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Cellar",
+            Document = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps }, AmbientLight = 0 }
+        });
+        foreach (var (id, x) in new[] { (w.Goblin, 1.5), (w.Alia, 2.5), (w.Borin, 6.5) })
+            await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = id, Name = "t", X = x, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.AreEqual(w.Alia, s.Sees.Single().CharacterId);
+        Assert.IsTrue(s.Sees.Single().InMeleeReach);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_Doors_TheOnesItSees()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, Room(MapDoorState.Closed), (w.Goblin, 1.5, 1.5));
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        var door = s.Doors.Single();
+        Assert.AreEqual("Closed", door.State);
+        Assert.AreEqual((4.0, 2.0), (door.X, door.Y));
+        Assert.AreEqual("E", NpcMapQueries.Compass(door.Bearing));
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_NotTheTablesNpc_Refused()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+
+        await Assert.ThrowsAsync<AgentAccessException>(() => Actions.GetSurroundingsAsync(w.TableId, w.Alia));
+    }
+
+    // ----- move -----
+
+    [TestMethod]
+    public async Task Move_TowardSeenTarget_StopsInReach_ApprovedMovesAndMeters()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Goblin moves 3 m toward Alia (into reach)", summary);
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((3.5, 1.5), (token.X, token.Y));
+        Assert.AreEqual(3.0, token.MovedThisRound, 1e-9, "metered like a player's move");
+        var goblin = await GoblinAsync(w);
+        Assert.AreEqual(6, goblin.ActionPoints.Available, "free positioning costs nothing");
+        StringAssert.Contains(result.Message, "now within reach");
+        Assert.IsFalse(result.Message.Contains("sprint"), result.Message);
+    }
+
+    [TestMethod]
+    public async Task Move_PastFreePositioning_SprintInTheProposal_PaidOnApproval()
+    {
+        var w = await SetupAsync();
+        // Into Alia's reach is 6 squares: 9 m
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; into reach)", summary);
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
+        Assert.AreEqual(TokenRoundSprint.Sprint, token.RoundSprint);
+        StringAssert.Contains(result.Message, "it sprinted");
+        var goblin = await GoblinAsync(w);
+        Assert.AreEqual(5, goblin.ActionPoints.Available);
+        Assert.AreEqual(9, goblin.Fatigue.Value);
+    }
+
+    [TestMethod]
+    public async Task Move_PastASprint_StopsShort_SaysAFullRoundSprintWouldGoFurther()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 19.5, 1.5));
+
+        var move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null);
+        var proposal = await WaitForProposalAsync(w.TableId);
+        Assert.IsTrue(Queue.Reject(proposal.Id));
+        await move;
+
+        StringAssert.StartsWith(proposal.Summary, "Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; stops 16.5 m short");
+        StringAssert.Contains(proposal.Summary, "sprint \"fullround\" would allow 25 m this round");
+
+        // Allowed a full-round sprint, it takes one (the most it may) and still stops short
+        move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.FullRound }, null);
+        proposal = await WaitForProposalAsync(w.TableId);
+        Assert.IsTrue(Queue.Reject(proposal.Id));
+        await move;
+        StringAssert.StartsWith(proposal.Summary, "Goblin moves 24 m toward Alia (full-round sprint, no other action this round: 1 AP + 1 FAT; stops 1.5 m short");
+    }
+
+    [TestMethod]
+    public async Task Move_NoSprint_StopsWhereTheRoundsMovementEnds_OnASquare()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 12.5, 1.5));
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId,
+            new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
+
+        StringAssert.StartsWith(summary, "Goblin moves 3 m toward Alia (stops 12 m short: it doesn't sprint");
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((3.5, 1.5), (token.X, token.Y), "4 m allowed: the last whole square within it");
+        Assert.AreEqual(6, (await GoblinAsync(w)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task Move_ToAPointBehindAWall_GoesAroundIt()
+    {
+        var w = await SetupAsync(combat: false);
+        // A wall from the top edge down to y 4 between the Goblin and the point
+        var sceneId = await SceneAsync(w.TableId, [Wall(3, 0, 3, 4)], (w.Goblin, 1.5, 1.5));
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+
+        StringAssert.Contains(summary, "to (5.5, 1.5)");
+        StringAssert.Contains(summary, "around walls");
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((5.5, 1.5), (token.X, token.Y));
+        Assert.AreEqual(0, token.MovedThisRound, "out of combat nothing is metered");
+    }
+
+    [TestMethod]
+    public async Task Move_RoundAWallIntoAStopRegion_TriggerFires_StopsAtTheEdgeOnTheSecondLeg()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [Wall(3, 0, 3, 4)], (w.Goblin, 1.5, 1.5));
+        // A trap round the corner, on the way's second leg
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Pit trap", Shape = MapRegionShape.Rectangle,
+            Points = [new() { X = 4, Y = 0 }, new() { X = 7, Y = 3 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, StopToken = true }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+
+        StringAssert.Contains(summary, "around walls");
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, RegionMessages.Stopped);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        var stored = await SceneDal.GetSceneAsync(sceneId);
+        Assert.IsFalse(RegionTriggers.Inside(stored.Document, stored.Document.Regions[0], token.X, token.Y), "stopped at the edge");
+        Assert.IsTrue(token.X > 3, "past the wall, on the second leg");
+        StringAssert.Contains(Services!.GetRequiredService<TriggerPromptQueue>().GetPending(w.TableId).Single().Summary, "stopped at the edge");
+    }
+
+    [TestMethod]
+    public async Task Move_ToATakenSquare_NamesOnlyWhoTheNpcSees()
+    {
+        var w = await SetupAsync();
+        // Borin in sight; Alia behind a wall
+        await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Borin, 5.5, 1.5), (w.Alia, 5.5, 8.5));
+
+        var seen = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 }, null));
+        var unseen = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 5.5, ToY = 8.5 }, null));
+
+        Assert.AreEqual("Borin is there.", seen.Message);
+        Assert.AreEqual("That square is taken.", unseen.Message, "an unseen token isn't named");
+    }
+
+    [TestMethod]
+    public async Task Move_OutOfADarkRoom_ADoorItDoesntSee_NotNamed()
+    {
+        var w = await SetupAsync();
+        // The room's door is 2.5 m off in the dark: the Goblin doesn't see it, so it isn't told of it
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Cell",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps }, AmbientLight = 0,
+                Walls = Room(MapDoorState.Closed)
+            }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 6.5, ToY = 2 }, null));
+
+        StringAssert.Contains(ex.Message, "can't find a way there");
+        Assert.IsFalse(ex.Message.Contains("door"), ex.Message);
+    }
+
+    [TestMethod]
+    [DataRow(0L, "just now")]
+    [DataRow(3L, "1 round ago")]
+    [DataRow(120L, "2 minutes ago")]
+    [DataRow(3600L, "1 hour ago")]
+    [DataRow(7300L, "2 hours ago")]
+    public void Ago_Seconds_Words(long seconds, string words) => Assert.AreEqual(words, NpcMapQueries.Ago(seconds));
+
+    [TestMethod]
+    public async Task Move_OutOfAClosedRoom_ThroughALockedDoor_Refused()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, Room(MapDoorState.Locked), (w.Goblin, 1.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 6.5, ToY = 2 }, null));
+
+        StringAssert.Contains(ex.Message, "a closed door is in the way");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count, "Nothing goes to the GM");
+    }
+
+    [TestMethod]
+    public async Task Move_ThroughAnOpenDoor_Allowed_NoWayWithoutOne_Refused()
+    {
+        var w = await SetupAsync(combat: false);
+        await SceneAsync(w.TableId, Room(door: null), (w.Goblin, 1.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 6.5, ToY = 2 }, null));
+        StringAssert.Contains(ex.Message, "can't find a way there");
+
+        var w2 = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w2.TableId, Room(MapDoorState.Open), (w2.Goblin, 1.5, 1.5));
+        var (_, result) = await MoveApprovedAsync(w2, sceneId, new NpcMoveRequest { ToX = 6.5, ToY = 3.5 });
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual((6.5, 3.5), ((await TokenOfAsync(sceneId, w2.Goblin)).X, (await TokenOfAsync(sceneId, w2.Goblin)).Y));
+    }
+
+    [TestMethod]
+    public async Task Move_NoMapUp_Refused()
+    {
+        var w = await SetupAsync();
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 2, ToY = 2 }, null));
+
+        StringAssert.Contains(ex.Message, "no battle map");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardOneItHasNeverSeen_Refused_TowardOneItLostSight_GoesToWhereItWas()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5), (w.Borin, 1.5, 8.5));
+
+        var never = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Borin }, null));
+        StringAssert.Contains(never.Message, "doesn't see Borin");
+
+        await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+        await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, w.Alia)).Id, 9.5, 8.5);
+        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        StringAssert.Contains(summary, "toward where it last saw Alia");
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((5.5, 1.5), (token.X, token.Y), "to the last-seen spot, not to where Alia is");
+    }
+
+    [TestMethod]
+    public async Task Move_GmLockedTokens_Refused()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        await SceneDal.SetTokensLockedAsync(sceneId, true);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 2.5, ToY = 1.5 }, null));
+
+        Assert.AreEqual(SceneMessages.TokensLocked, ex.Message);
+    }
+
+    [TestMethod]
+    public async Task Move_GmRejects_NothingMoves()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+
+        var move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null);
+        var proposal = await WaitForProposalAsync(w.TableId);
+        Assert.IsTrue(Queue.Reject(proposal.Id));
+
+        Assert.AreEqual("Rejected", (await move).Outcome);
+        Assert.AreEqual(1.5, (await TokenOfAsync(sceneId, w.Goblin)).X);
+        Assert.AreEqual(6, (await GoblinAsync(w)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_Agent_MovesItsNpcsNotPlayerCharacters()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        var mover = Services!.GetRequiredService<IDataPortal<TokenMover>>();
+
+        var moved = await mover.ExecuteAsync(w.TableId, (await TokenOfAsync(sceneId, w.Goblin)).Id, new[] { new MapPoint(2.5, 1.5) });
+        Assert.IsTrue(moved.Moved);
+
+        var aliaToken = (await TokenOfAsync(sceneId, w.Alia)).Id;
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(() =>
+            mover.ExecuteAsync(w.TableId, aliaToken, new[] { new MapPoint(6.5, 1.5) }));
+    }
+
+    [TestMethod]
+    public async Task Move_TowardTarget_InACorridor_NeverEndsOnItsToken_NoFreeSquareRefused()
+    {
+        var w = await SetupAsync();
+        // A corridor one square high, closed at x 5: Borin stands before Alia, so no free square is in her reach
+        List<MapWallDto> corridor = [Wall(0, 1, 5, 1), Wall(0, 2, 5, 2), Wall(0, 1, 0, 2), Wall(5, 1, 5, 2)];
+        await SceneAsync(w.TableId, corridor, (w.Goblin, 0.5, 1.5), (w.Borin, 3.5, 1.5), (w.Alia, 4.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
+
+        StringAssert.Contains(ex.Message, "can't get within reach of Alia");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Move_CutShortOntoAnotherToken_StopsOnAFreeSquare()
+    {
+        var w = await SetupAsync();
+        // 4 m of free positioning ends on the second square, where Borin stands
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 3, 20, 3)], (w.Goblin, 1.5, 1.5), (w.Borin, 3.5, 1.5), (w.Alia, 12.5, 1.5));
+
+        var (_, result) = await MoveApprovedAsync(w, sceneId,
+            new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreNotEqual((3.5, 1.5), (token.X, token.Y), "not on Borin's square");
+        Assert.IsTrue(token.X > 1.5, "it still moved on");
+    }
+
+    [TestMethod]
+    public async Task Move_DifficultTerrainOnlyFurtherOn_TheWalkedPartGetsTheFullAllowance()
+    {
+        var w = await SetupAsync();
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Marsh",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps },
+                Regions = [new MapRegionDto { Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Difficult, Points = [new() { X = 8, Y = 0 }, new() { X = 10, Y = 4 }] }]
+            }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var (_, result) = await MoveApprovedAsync(w, scene.Id, new NpcMoveRequest { ToX = 12.5, ToY = 1.5, Sprint = NpcSprintPolicy.None });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(scene.Id, w.Goblin);
+        Assert.AreEqual((3.5, 1.5), (token.X, token.Y), "4 m, not the 1 m difficult terrain would allow");
+        Assert.IsFalse(token.RoundDifficultTerrain);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_LooksOverTime_LostTokenDatesFromTheLastLookThatSawIt()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        async Task AtRoundAsync(int round)
+        {
+            var table = await TableDal.GetTableAsync(w.TableId);
+            table.CurrentRound = round;
+            await TableDal.SaveTableAsync(table);
+        }
+
+        Assert.AreEqual(1, (await Actions.GetSurroundingsAsync(w.TableId, w.Goblin)).Sees.Count); // T = 0
+        await AtRoundAsync(21);                                                                     // T = 60 s, nothing moved
+        Assert.AreEqual(1, (await Actions.GetSurroundingsAsync(w.TableId, w.Goblin)).Sees.Count);
+        await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, w.Alia)).Id, 9.5, 8.5);
+        await AtRoundAsync(24);                                                                     // T = 69 s
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.AreEqual(9, s.LastSeen.Single().SecondsAgo, "last seen at the 60 s look, not the first");
+        Assert.AreEqual("3 rounds ago", s.LastSeen.Single().Ago);
+    }
+
+    [TestMethod]
+    public async Task FogEditor_AnNpc_Refused_ItsMemoryStaysItsOwn()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        var fog = Services!.GetRequiredService<IDataPortal<FogEditor>>();
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() =>
+            fog.ExecuteAsync(w.TableId, w.Goblin, FogEditKind.Reveal, new[] { 5.0, 5 }, 1.0));
+        Assert.AreEqual(FogEditor.NpcsNotBrushed, ex.BusinessExceptionMessage);
+        await fog.ExecuteAsync(w.TableId, FogEditor.Party, FogEditKind.Reset, new[] { 1.0, 1 }, 1.0);
+
+        var npcRow = (await ExplorationDal.GetExplorationAsync(sceneId, npcs: true)).Single();
+        Assert.AreEqual(w.Goblin, npcRow.CharacterId);
+        Assert.AreEqual(1, npcRow.LastSeen.Count, "the party's reset leaves the NPC's memory alone");
+        // A row's IsNpc never changes, whoever saves it
+        await ExplorationDal.SaveExplorationAsync(new SceneExplorationDto { SceneId = sceneId, CharacterId = w.Goblin, IsNpc = false, Mask = npcRow.Mask, Columns = npcRow.Columns, Rows = npcRow.Rows, CellSize = npcRow.CellSize });
+        Assert.IsTrue((await ExplorationDal.GetExplorationAsync(sceneId, npcs: true)).Single().IsNpc);
+        Assert.IsFalse((await ExplorationDal.GetExplorationAsync(sceneId)).Any(r => r.CharacterId == w.Goblin));
+    }
+
+    // ----- attack -----
+
+    [TestMethod]
+    public async Task Attack_TargetInTheDark_TheNpcDoesntSeeIt_Refused()
+    {
+        var w = await SetupAsync();
+        // Open ground in the dark: a line of sight, but the Goblin sees only 1.5 m round it
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Cellar",
+            Document = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps }, AmbientLight = 0 }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Alia, Name = "a", X = 4.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+        // A loaded bow: in range, in line of sight
+        var bow = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Straight bow", ItemType = ItemType.Weapon, WeaponType = WeaponType.Bow, EquipmentSlot = EquipmentSlot.MainHand,
+            Range = 7, DamageClass = 1, DamageType = "Piercing", IsActive = true,
+            CustomProperties = "{\"isRangedWeapon\":true,\"rangedSkill\":\"Bows\",\"shortRange\":4,\"mediumRange\":5,\"longRange\":6,\"extremeRange\":7,\"capacity\":1}"
+        });
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var item = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = bow.Id, OwnerCharacterId = w.Goblin, StackSize = 1, CustomProperties = "{\"loadedAmmo\":1}"
+        });
+        await itemDal.EquipItemAsync(item.Id, [EquipmentSlot.MainHand]);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, "Straight bow", null));
+
+        StringAssert.Contains(ex.Message, "Goblin can't see Alia");
+        StringAssert.Contains(ex.Message, "GM can allow it");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    // ----- MapPathfinding -----
+
+    private static readonly IReadOnlyList<MapWall> NoWalls = [];
+
+    [TestMethod]
+    public void FindPath_NothingInTheWay_StraightLine()
+    {
+        var path = MapPathfinding.FindPath(new MapPoint(1, 1), new MapPathGoal { Point = new MapPoint(10, 4) }, NoWalls, 1, 20, 20);
+
+        CollectionAssert.AreEqual(new[] { new MapPoint(1, 1), new MapPoint(10, 4) }, path!.ToArray());
+    }
+
+    [TestMethod]
+    public void FindPath_WallInTheWay_GoesRoundItsEnd_Straightened()
+    {
+        var wall = new MapWall(new MapPoint(5, 0), new MapPoint(5, 8));
+
+        var path = MapPathfinding.FindPath(new MapPoint(2.5, 2.5), new MapPathGoal { Point = new MapPoint(8.5, 2.5) }, [wall], 1, 20, 20)!;
+
+        Assert.IsTrue(path.Count is > 2 and < 6, $"{path.Count} points");
+        Assert.IsTrue(path.Any(p => p.Y > 8), "round the wall's end");
+        Assert.IsFalse(MapGeometry.PathBlocked(path, [wall]).Blocked);
+        Assert.AreEqual(new MapPoint(8.5, 2.5), path[^1]);
+    }
+
+    [TestMethod]
+    public void FindPath_ClosedIn_Null()
+    {
+        MapWall W(double ax, double ay, double bx, double by) => new(new MapPoint(ax, ay), new MapPoint(bx, by));
+        var box = new[] { W(0, 0, 4, 0), W(4, 0, 4, 4), W(4, 4, 0, 4), W(0, 4, 0, 0) };
+
+        Assert.IsNull(MapPathfinding.FindPath(new MapPoint(1.5, 1.5), new MapPathGoal { Point = new MapPoint(8.5, 8.5) }, box, 1, 20, 20));
+    }
+
+    [TestMethod]
+    public void Search_GivesUpPastItsBudget_ButAWholeSmallMapIsCertain()
+    {
+        var wall = new MapWall(new MapPoint(5, 0), new MapPoint(5, 18));
+        MapWall W(double ax, double ay, double bx, double by) => new(new MapPoint(ax, ay), new MapPoint(bx, by));
+        var box = new[] { W(0, 0, 4, 0), W(4, 0, 4, 4), W(4, 4, 0, 4), W(0, 4, 0, 0) };
+
+        var limited = MapPathfinding.Search(new MapPoint(2.5, 2.5), new MapPathGoal { Point = new MapPoint(8.5, 2.5) }, [wall], 1, 20, 20, maxExpanded: 5);
+        var closedIn = MapPathfinding.Search(new MapPoint(1.5, 1.5), new MapPathGoal { Point = new MapPoint(8.5, 8.5) }, box, 1, 20, 20);
+
+        Assert.IsNull(limited.Path);
+        Assert.IsTrue(limited.GaveUp);
+        Assert.IsNull(closedIn.Path);
+        Assert.IsFalse(closedIn.GaveUp, "searched the whole map: there is no way");
+    }
+
+    [TestMethod]
+    public void Cut_OntoATakenSquare_ANearbyFreeOneInstead()
+    {
+        var path = new[] { new MapPoint(0.75, 0.75), new MapPoint(15.75, 0.75) };
+
+        var cut = MapPathfinding.Cut(path, 4, NoWalls, 1.5, 20, 20, free: p => p != new MapPoint(3.75, 0.75));
+
+        Assert.AreEqual(new MapPoint(3.75, 2.25), cut[^1]);
+    }
+
+    [TestMethod]
+    public void Cut_BetweenPoints_EndsOnASquaresMiddleWithinTheMeters()
+    {
+        var path = new[] { new MapPoint(0.75, 0.75), new MapPoint(15.75, 0.75) };
+
+        var cut = MapPathfinding.Cut(path, 4, NoWalls, 1.5, 20, 20);
+
+        Assert.AreEqual(new MapPoint(3.75, 0.75), cut[^1], "two squares (3 m): the third would be 4.5 m");
+    }
+
+    [TestMethod]
+    [DataRow(0.0, -1.0, 0, "N")]
+    [DataRow(1.0, 0.0, 90, "E")]
+    [DataRow(0.0, 1.0, 180, "S")]
+    [DataRow(-1.0, -1.0, 315, "NW")]
+    public void Bearing_ClockwiseFromNorthUpTheMap(double dx, double dy, int bearing, string compass)
+    {
+        var b = NpcMapQueries.Bearing(new MapPoint(5, 5), new MapPoint(5 + dx, 5 + dy));
+
+        Assert.AreEqual(bearing, b);
+        Assert.AreEqual(compass, NpcMapQueries.Compass(b));
+    }
+}

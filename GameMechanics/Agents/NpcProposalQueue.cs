@@ -22,7 +22,9 @@ public enum ProposalKind
     Equip,
     Unequip,
     Toggle,
-    UseItem
+    UseItem,
+    /// <summary>A move on the battle map (design/BATTLE_MAP.md "Built (stage 10)").</summary>
+    Move
 }
 
 /// <summary>Where a proposal stands.</summary>
@@ -154,6 +156,7 @@ public class NpcProposalQueue
         ProposalKind.Unequip => "equipment change",
         ProposalKind.Toggle => "item effect toggle",
         ProposalKind.UseItem => "item use",
+        ProposalKind.Move => "move",
         _ => "buy-forward declaration"
     };
 }

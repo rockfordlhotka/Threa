@@ -11,10 +11,16 @@ namespace Threa.Dal;
 /// </summary>
 public interface ISceneExplorationDal
 {
-    /// <summary>A scene's rows, one per character that has seen it (none: an empty list).</summary>
-    Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId);
+    /// <summary>
+    /// A scene's rows, one per character that has seen it (none: an empty list): the player
+    /// characters' rows, or with <paramref name="npcs"/> the NPCs' (<see cref="SceneExplorationDto.IsNpc"/>).
+    /// </summary>
+    Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId, bool npcs = false);
 
-    /// <summary>Stores a row, adding it or replacing the scene and character's one.</summary>
+    /// <summary>
+    /// Stores a row, adding it or replacing the scene and character's one. A row's
+    /// <see cref="SceneExplorationDto.IsNpc"/> is set when it is added and never changes.
+    /// </summary>
     Task SaveExplorationAsync(SceneExplorationDto exploration);
 
     /// <summary>Deletes the rows of these characters on a scene (missing ones do nothing).</summary>

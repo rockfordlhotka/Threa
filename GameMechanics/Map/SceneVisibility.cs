@@ -97,6 +97,29 @@ public sealed class SceneEye
     public FogMask? SeenOnTheWay { get; }
 }
 
+/// <summary>
+/// What an NPC sees now (design/BATTLE_MAP.md "Built (stage 10)"): its <see cref="Eye"/> (sight
+/// polygon, cells and tokens seen) and its last-seen records after this look (a copy).
+/// </summary>
+public sealed class SceneNpcSight
+{
+    internal SceneNpcSight(SceneEye eye, IReadOnlyList<SceneLastSeenDto> lastSeen, string stateKey, string geometryKey)
+    {
+        Eye = eye;
+        LastSeen = lastSeen;
+        StateKey = stateKey;
+        GeometryKey = geometryKey;
+    }
+
+    public SceneEye Eye { get; }
+
+    /// <summary>Every token it has a record of: <see cref="SceneLastSeenDto.Visible"/> ones it sees now, the others markers.</summary>
+    public IReadOnlyList<SceneLastSeenDto> LastSeen { get; }
+
+    internal string StateKey { get; }
+    internal string GeometryKey { get; }
+}
+
 /// <summary>How the GM's fog brush changes what characters have explored.</summary>
 public enum FogEditKind
 {
@@ -127,6 +150,8 @@ public sealed class SceneVisionCache
         public FogMask? Shape;
         public FogMask? LitCells;
         public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> Sight = [];
+        // Stage 10: what each NPC an agent asked about saw, at the state it was computed for
+        public Dictionary<int, SceneNpcSight> NpcSight = [];
     }
 
     private readonly ConcurrentDictionary<int, Entry> _entries = new();
@@ -243,6 +268,9 @@ public sealed class SceneVisibility
         {
             await _unitOfWork.RunAsync(async () =>
             {
+                // The brush is the players' fog: an NPC's record (stage 10) is never touched
+                var npcs = (await _explorationDal.GetExplorationAsync(scene.Id, npcs: true)).Select(r => r.CharacterId).ToHashSet();
+                characterIds = characterIds.Where(id => !npcs.Contains(id)).ToList();
                 if (kind == FogEditKind.Reset)
                 {
                     await _explorationDal.DeleteExplorationAsync(scene.Id, characterIds);
@@ -271,23 +299,150 @@ public sealed class SceneVisibility
         }
     }
 
+    /// <summary>
+    /// What NPC <paramref name="characterId"/> sees on <paramref name="scene"/> now (design/BATTLE_MAP.md
+    /// "Built (stage 10)"), with its last-seen records brought up to date and its row recorded
+    /// (<see cref="SceneExplorationDto.IsNpc"/>, never part of the party's). Computed only when asked
+    /// (an NPC agent's <c>get_surroundings</c>, <c>move</c> or <c>attack</c>) and the scene's state
+    /// changed since; null when the NPC has no token on the scene. An NPC sees every character token
+    /// (NPCs hidden from players too) and objects that aren't hidden. Don't call it inside a unit of work.
+    /// </summary>
+    public async Task<SceneNpcSight?> GetNpcSightAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime, int characterId)
+    {
+        var token = tokens.FirstOrDefault(t => IsNpcToken(t) && t.CharacterId == characterId);
+        if (token == null)
+            return null;
+        var entry = _cache.For(scene.Id);
+        // Game time too: each look times the records of what it still sees (a later loss dates from the last look)
+        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture);
+        await entry.Lock.WaitAsync();
+        try
+        {
+            if (entry.NpcSight.TryGetValue(characterId, out var cached) && cached.StateKey == key)
+                return cached;
+            EnsureGeometry(entry, scene, tokens);
+            var mps = MapWallMapping.MetersPerSquare(scene.Document);
+            var center = new MapPoint(token.X * mps, token.Y * mps);
+            // Its sight polygon is kept while it and the walls stay where they are
+            var polygon = cached != null && cached.Eye.TokenId == token.Id && cached.GeometryKey == entry.GeometryKey
+                && cached.Eye.Center.DistanceTo(center) <= MapGeometry.Epsilon
+                    ? cached.Eye.Sight
+                    : MapVision.SightPolygon(center, entry.Walls);
+            var near = entry.Walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= MapVision.VisionRangeMeters).ToList();
+            var visible = entry.Shape!.Empty();
+            MapVision.FillVisible(visible, center, polygon, mps, entry.LitCells);
+            var sees = tokens
+                .Where(t => t.Id != token.Id && NpcMaySee(t, scene.Document) && MapVision.Sees(center, MapQueries.Footprint(t, mps), near, entry.Light!))
+                .Select(t => t.Id)
+                .ToHashSet();
+            var eye = new SceneEye(characterId, token.Id, center, polygon, visible, sees);
+
+            SceneExplorationDto row = null!;
+            await _unitOfWork.RunAsync(async () =>
+            {
+                var stored = (await _explorationDal.GetExplorationAsync(scene.Id, npcs: true)).FirstOrDefault(r => r.CharacterId == characterId);
+                row = stored ?? new SceneExplorationDto { SceneId = scene.Id, CharacterId = characterId, IsNpc = true };
+                var mask = FogMask.FromStored(row, entry.Shape);
+                var changed = stored == null || mask == null;
+                mask ??= entry.Shape.Empty();
+                if (mask.UnionWith(visible))
+                    changed = true;
+                var seen = tokens.Where(t => sees.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
+                var present = tokens.Where(t => NpcMaySee(t, scene.Document)).Select(t => t.Id).ToHashSet();
+                // An NPC looks only when asked: a token it saw at its last look and doesn't now was last
+                // seen then, not now (so a record it sees is timed with each look)
+                var seenAt = row.LastSeen.Where(r => r.Visible).ToDictionary(r => r.TokenId, r => r.GameTime);
+                if (MapVision.UpdateLastSeen(row.LastSeen, seen, present, visible, gameTime))
+                    changed = true;
+                foreach (var record in row.LastSeen)
+                {
+                    if (!record.Visible && seenAt.TryGetValue(record.TokenId, out var at))
+                        record.GameTime = at;
+                    else if (record.Visible && record.GameTime != gameTime)
+                    {
+                        record.GameTime = gameTime;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    row.IsNpc = true;
+                    row.Columns = mask.Columns;
+                    row.Rows = mask.Rows;
+                    row.CellSize = mask.CellSize;
+                    row.Mask = mask.ToBytes();
+                    await _explorationDal.SaveExplorationAsync(row);
+                }
+            });
+            var sight = new SceneNpcSight(eye, row.LastSeen.Select(Copy).ToList(), key, entry.GeometryKey!);
+            entry.NpcSight[characterId] = sight;
+            return sight;
+        }
+        catch
+        {
+            // Computed again next time
+            entry.NpcSight.Remove(characterId);
+            throw;
+        }
+        finally
+        {
+            entry.Lock.Release();
+        }
+    }
+
+    private static SceneLastSeenDto Copy(SceneLastSeenDto r) => new()
+    {
+        TokenId = r.TokenId, X = r.X, Y = r.Y, GameTime = r.GameTime, Visible = r.Visible, SpotHidden = r.SpotHidden
+    };
+
+    /// <summary>An NPC's token (stage 10: NPCs see when their agent asks).</summary>
+    public static bool IsNpcToken(SceneTokenDto token) =>
+        token.Kind == SceneTokenKind.Character && token.CharacterId != null && token.Character is { IsNpc: true };
+
+    /// <summary>
+    /// The tokens an NPC may see: every character token whose character is still there (NPCs hidden
+    /// from players too: they are in the fiction, only not shown to the players) and objects that
+    /// aren't hidden (a hidden object is the GM's).
+    /// </summary>
+    public static bool NpcMaySee(SceneTokenDto token) => token.Kind switch
+    {
+        SceneTokenKind.Character => token.Character != null,
+        _ => !token.Hidden
+    };
+
+    /// <summary>
+    /// Whether an NPC may see a token on a scene with document <paramref name="doc"/>:
+    /// <see cref="NpcMaySee(SceneTokenDto)"/>, and an object's layer is in play and not a GM layer
+    /// (stage 6, <see cref="MapLayers.ObjectShownToPlayers"/>: a hidden layer is out of play for everybody).
+    /// </summary>
+    public static bool NpcMaySee(SceneTokenDto token, MapDocumentDto doc) =>
+        NpcMaySee(token) && (token.Kind != SceneTokenKind.Object || MapLayers.ObjectShownToPlayers(doc, token.LayerId));
+
+    // The scene's walls, light field, cell grid and lit cells, kept until the document changes
+    private static void EnsureGeometry(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
+    {
+        var doc = scene.Document;
+        // The lights tokens carry (stage 6: a torch on the floor) are part of the light field
+        var geometryKey = GeometryKey(scene) + LitTokensKey(doc, tokens);
+        if (entry.GeometryKey == geometryKey && entry.Light != null && entry.Shape != null)
+            return;
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        entry.Walls = MapWallMapping.ToGeometry(doc);
+        entry.Light = MapLightField.For(doc, entry.Walls, tokens);
+        entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
+        entry.LitCells = entry.Light.LitCells(entry.Shape, mps);
+        entry.Sight = [];
+        entry.GeometryKey = geometryKey;
+    }
+
     private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)
     {
         var doc = scene.Document;
         var mps = MapWallMapping.MetersPerSquare(doc);
-        var geometryKey = GeometryKey(scene) + LitTokensKey(doc, tokens);
-        if (entry.GeometryKey != geometryKey || entry.Light == null || entry.Shape == null)
-        {
-            entry.Walls = MapWallMapping.ToGeometry(doc);
-            entry.Light = MapLightField.For(doc, entry.Walls, tokens);
-            entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
-            entry.LitCells = entry.Light.LitCells(entry.Shape, mps);
-            entry.Sight = [];
-            entry.GeometryKey = geometryKey;
-        }
+        EnsureGeometry(entry, scene, tokens);
         var walls = entry.Walls;
-        var light = entry.Light;
-        var shape = entry.Shape;
+        var light = entry.Light!;
+        var shape = entry.Shape!;
 
         var sight = new Dictionary<(Guid, double, double), IReadOnlyList<MapPoint>>();
         var eyes = new Dictionary<int, SceneEye>();
@@ -338,7 +493,7 @@ public sealed class SceneVisibility
         return mask;
     }
 
-    /// <summary>A player character's token (it has sight; an NPC's is stage 10's).</summary>
+    /// <summary>A player character's token (its sight is computed with every view; an NPC's only when its agent asks, <see cref="GetNpcSightAsync"/>).</summary>
     public static bool IsPartyToken(SceneTokenDto token) =>
         token.Kind == SceneTokenKind.Character && token.CharacterId != null && token.Character is { IsNpc: false };
 

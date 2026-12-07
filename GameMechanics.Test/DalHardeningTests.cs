@@ -70,6 +70,31 @@ public class DalHardeningTests : TestBase
         Assert.IsGreaterThan(0, await CountAsync("SELECT COUNT(*) FROM EffectTemplates"));
     }
 
+    // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)
+    // become NPC rows, so they never feed the party's Shared vision
+    [TestMethod]
+    public async Task EnsureSchema_VersionTwelveDatabase_MarksNpcsExplorationRowsAsNpcRows()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 13;
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES (600, 1, '{""Name"":""Goblin"",""IsNpc"":true}'), (601, 1, '{""Name"":""Alia"",""IsNpc"":false}');
+            INSERT INTO SceneExploration (SceneId, CharacterId, Columns, Rows, CellSize, Mask, LastSeen, UpdatedAt, IsNpc) VALUES
+                (1, 600, 1, 1, 0.5, x'00', '[]', '2026-12-07T00:00:00Z', 0),
+                (1, 601, 1, 1, 0.5, x'00', '[]', '2026-12-07T00:00:00Z', 0);");
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(1, await CountAsync("SELECT IsNpc FROM SceneExploration WHERE CharacterId = 600"));
+        Assert.AreEqual(0, await CountAsync("SELECT IsNpc FROM SceneExploration WHERE CharacterId = 601"), "a player character's row stays the party's");
+    }
+
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
     // treatment times, on the definitions and on the characters' copies
     [TestMethod]
