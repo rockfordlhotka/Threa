@@ -35,6 +35,24 @@ public class MapWallList : ReadOnlyListBase<MapWallList, MapWallInfo>
             }
         }
     }
+
+    /// <summary>
+    /// As the other fetch, each wall marked with whether it is in play (stage 6: one on a hidden
+    /// Overlay or Objects layer isn't, <see cref="MapLayers.InPlay(MapDocumentDto, Guid?)"/>), for the GM's view.
+    /// </summary>
+    [FetchChild]
+    private void Fetch(List<MapWallDto> walls, bool seesAll, MapDocumentDto doc, [Inject] IChildDataPortal<MapWallInfo> portal)
+    {
+        var outOfPlay = MapLayers.OutOfPlay(doc);
+        using (LoadListMode)
+        {
+            foreach (var wall in walls)
+            {
+                if (seesAll || PlayersGet(wall))
+                    Add(portal.FetchChild(wall, seesAll, !outOfPlay.Contains(wall.LayerId)));
+            }
+        }
+    }
 }
 
 /// <summary>A wall or door as a viewer sees it; its ends are in squares.</summary>
@@ -134,6 +152,25 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         private set => LoadProperty(ImportedProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> InPlayProperty = RegisterProperty<bool>(nameof(InPlay));
+    /// <summary>
+    /// Whether it counts (stage 6): false for a wall on an Overlay or Objects layer players don't see
+    /// now, which blocks nobody until the layer is revealed (the GM's view draws it faded).
+    /// </summary>
+    public bool InPlay
+    {
+        get => GetProperty(InPlayProperty);
+        private set => LoadProperty(InPlayProperty, value);
+    }
+
+    public static readonly PropertyInfo<Guid> LayerIdProperty = RegisterProperty<Guid>(nameof(LayerId));
+    /// <summary>The layer it is on (only in a view that sees everything).</summary>
+    public Guid LayerId
+    {
+        get => GetProperty(LayerIdProperty);
+        private set => LoadProperty(LayerIdProperty, value);
+    }
+
     public bool IsDoor => Kind is WallKind.Door or WallKind.SecretDoor;
 
     /// <summary>The settings as the editor changes them (<see cref="MapWallEditor"/>, <see cref="SceneWallEditor"/>): a new copy.</summary>
@@ -154,8 +191,17 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
     };
 
     [FetchChild]
+    private void Fetch(MapWallDto wall, bool seesAll, bool inPlay)
+    {
+        Fetch(wall, seesAll);
+        InPlay = inPlay;
+    }
+
+    [FetchChild]
     private void Fetch(MapWallDto wall, bool seesAll)
     {
+        InPlay = true;
+        LayerId = seesAll ? wall.LayerId : Guid.Empty;
         Id = wall.Id;
         AX = wall.A.X;
         AY = wall.A.Y;
@@ -281,6 +327,34 @@ public class LibraryMapView : ReadOnlyBase<LibraryMapView>
             BackgroundWidth = background.Width;
             BackgroundHeight = background.Height;
         }
-        Walls = wallPortal.FetchChild(doc.Walls, true);
+        Walls = wallPortal.FetchChild(doc.Walls, true, doc);
+        // Stage 6: the layers, the art on them and the GM's notes
+        Layers = MapLayerViews.Layers(doc, []);
+        Overlays = MapLayerViews.Overlays(doc, true);
+        Notes = MapLayerViews.Notes(doc);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapLayerInfo>?> LayersProperty = RegisterProperty<IReadOnlyList<MapLayerInfo>?>(nameof(Layers));
+    /// <summary>The map's layers, bottom first.</summary>
+    public IReadOnlyList<MapLayerInfo>? Layers
+    {
+        get => GetProperty(LayersProperty);
+        private set => LoadProperty(LayersProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapOverlayInfo>?> OverlaysProperty = RegisterProperty<IReadOnlyList<MapOverlayInfo>?>(nameof(Overlays));
+    /// <summary>The art placed on the map's layers other than its background, bottom first.</summary>
+    public IReadOnlyList<MapOverlayInfo>? Overlays
+    {
+        get => GetProperty(OverlaysProperty);
+        private set => LoadProperty(OverlaysProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapNoteInfo>?> NotesProperty = RegisterProperty<IReadOnlyList<MapNoteInfo>?>(nameof(Notes));
+    /// <summary>The GM's notes (pins) on the map.</summary>
+    public IReadOnlyList<MapNoteInfo>? Notes
+    {
+        get => GetProperty(NotesProperty);
+        private set => LoadProperty(NotesProperty, value);
     }
 }

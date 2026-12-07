@@ -1,0 +1,517 @@
+@* The GM's layer list (design/BATTLE_MAP.md "Layers", "Built (stage 6)"), under a map canvas in its
+   'layer-edit' tool: the layers bottom to top, revealed or hidden, added, renamed, moved and deleted;
+   where new walls, pictures and objects go; pictures uploaded and placed (a click on the map) and the
+   picked one moved and sized; the GM's notes added (a click on the map), changed and deleted. Every
+   change goes through the page's command (MapLayerEditor for a library map, SceneLayerEditor and
+   LayerRevealer for a scene), as a change, never a document. *@
+
+@using GameMechanics.Map
+@using Threa.Dal.Dto
+@using Threa.Services
+
+@inject MapImageService imageService
+
+<div class="border rounded p-2 mb-2 small" data-testid="layer-panel">
+    <div class="d-flex flex-wrap gap-3">
+        <div style="min-width: 22rem; flex: 1 1 22rem;">
+            <div class="fw-semibold mb-1">Layers <span class="item-meta fw-normal">(top first)</span></div>
+            <ul class="list-group list-group-flush mb-2" data-testid="layer-list">
+                @foreach (var layer in (Layers ?? []).Reverse())
+                {
+                    var editing = renameId == layer.Id;
+                    <li class="list-group-item px-1 py-1 d-flex flex-wrap align-items-center gap-1 @(layer.Id == NewLayerId ? "list-group-item-primary" : "")"
+                        data-testid="layer-row" data-layer-name="@layer.Name">
+                        @if (layer.CanReveal)
+                        {
+                            <button type="button" class="btn btn-sm py-0 @(layer.VisibleToPlayers ? "btn-success" : "btn-outline-secondary")"
+                                    disabled="@Busy" @onclick="() => RevealAsync(layer, !layer.VisibleToPlayers)"
+                                    title="@(layer.VisibleToPlayers ? "In play: players see it. Hide it to take its art, objects, walls, lights and regions out of play." : "Out of play: players don't see it and nothing on it counts. Reveal it to bring it all into play.")"
+                                    data-testid="layer-reveal">
+                                <i class="bi @(layer.VisibleToPlayers ? "bi-eye" : "bi-eye-slash")"></i> @(layer.VisibleToPlayers ? (ForScene ? "Shown" : "Shown when put up") : (ForScene ? "Hidden" : "Hidden when put up"))
+                            </button>
+                        }
+                        else
+                        {
+                            <span class="text-secondary px-2" title="@StructuralTitle(layer)"><i class="bi @(layer.Kind == MapLayerKind.Gm ? "bi-incognito" : "bi-lock")"></i></span>
+                        }
+                        @if (editing)
+                        {
+                            <input class="form-control form-control-sm w-auto" maxlength="@MapLayers.MaxNameLength" @bind="renameText" data-testid="layer-rename-text" />
+                            <button type="button" class="btn btn-sm btn-primary py-0" disabled="@Busy" @onclick="() => RenameAsync(layer)">Save</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0" @onclick="() => renameId = null">Cancel</button>
+                        }
+                        else
+                        {
+                            <span class="fw-semibold">@layer.Name</span>
+                            <span class="badge bg-secondary">@MapLayers.KindName(layer.Kind)</span>
+                            <span class="item-meta">@layer.Contents</span>
+                        }
+                        <span class="ms-auto btn-group btn-group-sm">
+                            <button type="button" class="btn btn-outline-secondary py-0" title="Draw it over the layer above" disabled="@Busy"
+                                    @onclick="() => ApplyAsync(MapLayerChange.MoveLayer(layer.Id, 1))"><i class="bi bi-arrow-up"></i></button>
+                            <button type="button" class="btn btn-outline-secondary py-0" title="Draw it under the layer below" disabled="@Busy"
+                                    @onclick="() => ApplyAsync(MapLayerChange.MoveLayer(layer.Id, -1))"><i class="bi bi-arrow-down"></i></button>
+                            <button type="button" class="btn btn-outline-secondary py-0" title="Rename" disabled="@Busy"
+                                    @onclick="() => { renameId = layer.Id; renameText = layer.Name; }"><i class="bi bi-pencil"></i></button>
+                            @if (layer.CanDelete)
+                            {
+                                <button type="button" class="btn btn-outline-danger py-0" title="Delete it and everything on it" disabled="@Busy"
+                                        @onclick="() => confirmDeleteId = layer.Id" data-testid="layer-delete"><i class="bi bi-trash"></i></button>
+                            }
+                        </span>
+                        @if (confirmDeleteId == layer.Id)
+                        {
+                            <div class="w-100 d-flex align-items-center gap-1 mt-1">
+                                <span>Delete "@layer.Name" with @layer.Contents?</span>
+                                <button type="button" class="btn btn-sm btn-danger py-0" disabled="@Busy" @onclick="() => DeleteAsync(layer)" data-testid="layer-delete-confirm">Delete</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0" @onclick="() => confirmDeleteId = null">Keep it</button>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
+                <select class="form-select form-select-sm w-auto" @bind="newKind" data-testid="layer-new-kind">
+                    <option value="@MapLayerKind.Overlay">Overlay (art)</option>
+                    <option value="@MapLayerKind.Objects">Objects</option>
+                    <option value="@MapLayerKind.Gm">GM only</option>
+                </select>
+                <input class="form-control form-control-sm w-auto" placeholder="Name (e.g. Secret room)" maxlength="@MapLayers.MaxNameLength"
+                       @bind="newName" data-testid="layer-new-name" />
+                <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Busy" @onclick="AddLayerAsync" data-testid="layer-add">
+                    <i class="bi bi-plus-lg"></i> Add layer
+                </button>
+            </div>
+            <div class="item-meta">
+                A new layer starts hidden from players. Revealing an overlay or object layer brings its art, objects, walls, lights and
+                regions into play together; hiding it takes them out (a roof hidden when the party goes in). GM layers are never shown to players.
+            </div>
+        </div>
+
+        <div style="min-width: 20rem; flex: 1 1 20rem;">
+            <label class="d-flex align-items-center gap-1 mb-2">
+                New walls, pictures and objects go on
+                <select class="form-select form-select-sm w-auto" @onchange="SetNewLayerAsync" data-testid="layer-new-target">
+                    <option value="" selected="@(NewLayerId == null)">(their usual layer)</option>
+                    @foreach (var layer in (Layers ?? []).Where(l => MapLayers.HoldsWalls(l.Kind)).Reverse())
+                    {
+                        @* Each option says whether it is the one: a select's value alone doesn't survive options added above it *@
+                        <option value="@layer.Id" selected="@(layer.Id == NewLayerId)">@layer.Name</option>
+                    }
+                </select>
+            </label>
+
+            <div class="mb-1">Click on the map to:</div>
+            <div class="btn-group btn-group-sm mb-2 flex-wrap" role="group" aria-label="Click on the map to">
+                @foreach (var (mode, label) in Modes)
+                {
+                    <button type="button" class="btn @(PlaceMode == mode ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetModeAsync(mode)" data-testid="layer-mode-@mode">@label</button>
+                }
+                @if (ObjectsContent != null)
+                {
+                    <button type="button" class="btn @(PlaceMode == "object" ? "btn-primary" : "btn-outline-secondary")"
+                            @onclick="() => SetModeAsync(PlaceObject)" data-testid="layer-mode-object">Place an object</button>
+                }
+            </div>
+
+            @if (PlaceMode == "note" || selectedNote != null)
+            {
+                <div class="mb-2" data-testid="note-editor">
+                    <label class="form-label mb-0">@(selectedNote != null ? "The note" : "Note for the next click (only you see notes)")</label>
+                    <textarea class="form-control form-control-sm" rows="2" maxlength="@MapLayerChanges.MaxNoteLength" @bind="noteText" @bind:event="oninput"
+                              data-testid="note-text"></textarea>
+                    @if (selectedNote is { } note)
+                    {
+                        <div class="d-flex gap-1 mt-1">
+                            <button type="button" class="btn btn-sm btn-primary py-0" disabled="@Busy" @onclick="() => SaveNoteAsync(note)" data-testid="note-save">Save</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger py-0" disabled="@Busy" @onclick="() => DeleteNoteAsync(note)" data-testid="note-delete">Delete</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0" @onclick="() => PickNoteAsync(null)">Done</button>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (PlaceMode == "image")
+            {
+                <div class="mb-2" data-testid="picture-upload">
+                    <label class="form-label mb-0" for="layer-picture">Picture for the next click (PNG, JPEG or WebP)</label>
+                    <InputFile id="layer-picture" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                               OnChange="UploadAsync" disabled="@uploading" data-testid="layer-picture-input" />
+                    @if (pendingImage is { } pending)
+                    {
+                        <div class="item-meta mt-1">
+                            @pending.Width × @pending.Height px ready: click on the map where its top-left corner goes
+                            (on "@(ArtLayer?.Name ?? "a new Overlay layer")").
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (SelectedOverlay is { } picture)
+            {
+                <div class="mb-2 border-top pt-2" data-testid="picture-editor">
+                    <div class="fw-semibold mb-1">Picture <span class="item-meta fw-normal">(drag it on the map to move it)</span></div>
+                    <div class="d-flex flex-wrap gap-1 align-items-end">
+                        @foreach (var (label, value, set) in PictureFields())
+                        {
+                            <label class="mb-0">
+                                <span class="d-block item-meta">@label</span>
+                                <input type="number" step="0.1" class="form-control form-control-sm" style="width: 5.5em" value="@Css(value)"
+                                       @onchange="e => set(e.Value?.ToString())" />
+                            </label>
+                        }
+                        <label class="mb-0">
+                            <span class="d-block item-meta">Layer</span>
+                            <select class="form-select form-select-sm w-auto" @bind="pictureLayerId">
+                                @foreach (var layer in (Layers ?? []).Where(l => MapLayers.HoldsArt(l.Kind)).Reverse())
+                                {
+                                    <option value="@layer.Id">@layer.Name</option>
+                                }
+                            </select>
+                        </label>
+                        <button type="button" class="btn btn-sm btn-primary" disabled="@Busy" @onclick="() => SavePictureAsync(picture)" data-testid="picture-save">Apply</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Busy" @onclick="() => RemovePictureAsync(picture)" data-testid="picture-remove">Remove</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => PickOverlayAsync(null)">Done</button>
+                    </div>
+                </div>
+            }
+
+            @if (PlaceMode == PlaceObject && ObjectsContent != null)
+            {
+                @ObjectsContent
+            }
+        </div>
+    </div>
+    @if (error != null)
+    {
+        <div class="alert alert-warning py-1 px-2 mt-2 mb-0 d-flex justify-content-between align-items-center" data-testid="layer-error">
+            <span>@error</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The value of <see cref="PlaceMode"/> in which a click on the map places the host's object (<see cref="ObjectsContent"/>).</summary>
+    public const string PlaceObject = "object";
+
+    private static readonly (string Mode, string Label)[] Modes =
+    [
+        ("pick", "Pick and drag"),
+        ("note", "Add a note"),
+        ("image", "Place a picture")
+    ];
+
+    /// <summary>The document's layers, bottom first.</summary>
+    [Parameter]
+    public IReadOnlyList<MapLayerInfo>? Layers { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<MapOverlayInfo>? Overlays { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<MapNoteInfo>? Notes { get; set; }
+
+    /// <summary>Runs a change through the page's command: null when it was made, else why not (shown here).</summary>
+    [Parameter, EditorRequired]
+    public Func<MapLayerChange, Task<string?>> Apply { get; set; } = default!;
+
+    /// <summary>Reveals or hides a layer (a scene: <see cref="LayerRevealer"/>); null to apply <see cref="MapLayerChange.SetLayerVisible"/>.</summary>
+    [Parameter]
+    public Func<Guid, bool, Task<string?>>? Reveal { get; set; }
+
+    /// <summary>The scene at the table (its reveal is live), not a library map (its layers' state when it's put up).</summary>
+    [Parameter]
+    public bool ForScene { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>The layer new walls, pictures and objects go on (null: their usual one).</summary>
+    [Parameter]
+    public Guid? NewLayerId { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid?> NewLayerIdChanged { get; set; }
+
+    /// <summary>What a click on the map does: "pick", "note", "image" or <see cref="PlaceObject"/>.</summary>
+    [Parameter]
+    public string PlaceMode { get; set; } = "pick";
+
+    [Parameter]
+    public EventCallback<string> PlaceModeChanged { get; set; }
+
+    [Parameter]
+    public Guid? SelectedOverlayId { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid?> SelectedOverlayIdChanged { get; set; }
+
+    [Parameter]
+    public Guid? SelectedNoteId { get; set; }
+
+    [Parameter]
+    public EventCallback<Guid?> SelectedNoteIdChanged { get; set; }
+
+    /// <summary>The host's object token controls (a scene's), shown in the "Place an object" mode.</summary>
+    [Parameter]
+    public RenderFragment? ObjectsContent { get; set; }
+
+    private string? error;
+    private Guid? renameId;
+    private string renameText = string.Empty;
+    private Guid? confirmDeleteId;
+    private MapLayerKind newKind = MapLayerKind.Overlay;
+    private string newName = string.Empty;
+    private string noteText = string.Empty;
+    private MapNoteInfo? selectedNote;
+    private Threa.Dal.Dto.MapImageDto? pendingImage;
+    private bool uploading;
+    // The picked picture's fields as the GM edits them (until applied or another is picked)
+    private Guid? editingPictureId;
+    private double pictureX, pictureY, pictureWidth, pictureHeight, pictureRotation;
+    private Guid pictureLayerId;
+
+    private MapOverlayInfo? SelectedOverlay => SelectedOverlayId is { } id ? Overlays?.FirstOrDefault(o => o.Id == id) : null;
+
+    // Where a new picture goes: the chosen layer if it takes art, else the top Overlay layer
+    private MapLayerInfo? ArtLayer =>
+        Layers?.FirstOrDefault(l => l.Id == NewLayerId && MapLayers.HoldsArt(l.Kind))
+        ?? Layers?.Where(l => l.Kind == MapLayerKind.Overlay).OrderByDescending(l => l.Order).FirstOrDefault();
+
+    private static string Css(double value) => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string StructuralTitle(MapLayerInfo layer) => layer.Kind switch
+    {
+        MapLayerKind.Gm => "A GM layer: never shown to players, but what is on it works (a trap region, an invisible wall).",
+        MapLayerKind.Background => "The background: part of every map.",
+        _ => "Part of every map: what is on it is always in play."
+    };
+
+    protected override void OnParametersSet()
+    {
+        // The picked note follows the stored one (its text stays the GM's while they edit it)
+        if (SelectedNoteId is { } noteId && Notes?.FirstOrDefault(n => n.Id == noteId) is { } note)
+        {
+            if (selectedNote?.Id != note.Id)
+                noteText = note.Text;
+            selectedNote = note;
+        }
+        else
+        {
+            selectedNote = null;
+        }
+        if (SelectedOverlay is { } picture && editingPictureId != picture.Id)
+            LoadPicture(picture);
+        else if (SelectedOverlay == null)
+            editingPictureId = null;
+    }
+
+    private void LoadPicture(MapOverlayInfo picture)
+    {
+        editingPictureId = picture.Id;
+        (pictureX, pictureY, pictureWidth, pictureHeight, pictureRotation, pictureLayerId) =
+            (picture.X, picture.Y, picture.Width, picture.Height, picture.Rotation, picture.LayerId);
+    }
+
+    private IEnumerable<(string Label, double Value, Action<string?> Set)> PictureFields()
+    {
+        yield return ("X", pictureX, v => pictureX = Parse(v, pictureX));
+        yield return ("Y", pictureY, v => pictureY = Parse(v, pictureY));
+        yield return ("Width", pictureWidth, v => pictureWidth = Parse(v, pictureWidth));
+        yield return ("Height", pictureHeight, v => pictureHeight = Parse(v, pictureHeight));
+        yield return ("Turn °", pictureRotation, v => pictureRotation = Parse(v, pictureRotation));
+    }
+
+    private static double Parse(string? text, double fallback) =>
+        double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : fallback;
+
+    private async Task<bool> ApplyAsync(MapLayerChange change)
+    {
+        error = await Apply(change);
+        return error == null;
+    }
+
+    private async Task RevealAsync(MapLayerInfo layer, bool visible)
+    {
+        error = Reveal != null ? await Reveal(layer.Id, visible) : await Apply(MapLayerChange.SetLayerVisible(layer.Id, visible));
+    }
+
+    private async Task AddLayerAsync()
+    {
+        if (await ApplyAsync(MapLayerChange.AddLayer(newKind, newName)))
+            newName = string.Empty;
+    }
+
+    private async Task RenameAsync(MapLayerInfo layer)
+    {
+        if (await ApplyAsync(MapLayerChange.RenameLayer(layer.Id, renameText)))
+            renameId = null;
+    }
+
+    private async Task DeleteAsync(MapLayerInfo layer)
+    {
+        confirmDeleteId = null;
+        if (await ApplyAsync(MapLayerChange.DeleteLayer(layer.Id)) && NewLayerId == layer.Id)
+            await NewLayerIdChanged.InvokeAsync(null);
+    }
+
+    private Task SetNewLayerAsync(ChangeEventArgs e) =>
+        NewLayerIdChanged.InvokeAsync(Guid.TryParse(e.Value?.ToString(), out var id) ? id : null);
+
+    private async Task SetModeAsync(string mode)
+    {
+        error = null;
+        await PlaceModeChanged.InvokeAsync(mode);
+        if (mode != "pick")
+        {
+            await PickNoteAsync(null);
+            await PickOverlayAsync(null);
+        }
+        if (mode == "note" && selectedNote == null)
+            noteText = string.Empty;
+    }
+
+    /// <summary>The map was clicked at (x, y) squares in the layer tool: a note or picture goes there, in those modes.</summary>
+    public async Task PlaceAtAsync(double x, double y)
+    {
+        switch (PlaceMode)
+        {
+            case "note":
+                if (string.IsNullOrWhiteSpace(noteText))
+                {
+                    error = "Write the note first, then click where it goes.";
+                    return;
+                }
+                var gmLayer = Layers?.FirstOrDefault(l => l.Id == NewLayerId && l.Kind == MapLayerKind.Gm)?.Id ?? Guid.Empty;
+                if (await ApplyAsync(MapLayerChange.AddNote(gmLayer, x, y, noteText)))
+                    noteText = string.Empty;
+                break;
+            case "image":
+                if (pendingImage is not { } image)
+                {
+                    error = "Upload the picture first, then click where its top-left corner goes.";
+                    return;
+                }
+                var layerId = ArtLayer?.Id;
+                if (layerId == null)
+                {
+                    // No overlay layer yet: one is made for it (hidden, as new layers are)
+                    var added = await Apply(MapLayerChange.AddLayer(MapLayerKind.Overlay, "Overlay"));
+                    if (added != null)
+                    {
+                        error = added;
+                        return;
+                    }
+                    error = "An Overlay layer was added for it: click again to place the picture.";
+                    return;
+                }
+                if (await ApplyAsync(MapLayerChange.AddImage(layerId.Value, image.Id, x, y)))
+                    pendingImage = null;
+                break;
+            default:
+                await PickNoteAsync(null);
+                await PickOverlayAsync(null);
+                break;
+        }
+    }
+
+    /// <summary>A picture was dragged to (x, y) squares (its top-left).</summary>
+    public async Task MoveOverlayAsync(Guid id, double x, double y)
+    {
+        if (Overlays?.FirstOrDefault(o => o.Id == id) is not { } picture)
+            return;
+        await ApplyAsync(MapLayerChange.UpdateImage(id, picture.LayerId, x, y, picture.Width, picture.Height, picture.Rotation));
+        editingPictureId = null;
+        await PickOverlayAsync(id);
+    }
+
+    /// <summary>A picture was clicked (picked to change it), or null for none.</summary>
+    public async Task PickOverlayAsync(Guid? id)
+    {
+        if (id != null)
+            await PickNoteAsync(null);
+        editingPictureId = null;
+        await SelectedOverlayIdChanged.InvokeAsync(id);
+    }
+
+    /// <summary>A note's pin was dragged to (x, y) squares.</summary>
+    public async Task MoveNoteAsync(Guid id, double x, double y)
+    {
+        if (Notes?.FirstOrDefault(n => n.Id == id) is not { } note)
+            return;
+        await ApplyAsync(MapLayerChange.UpdateNote(id, x, y, note.Text));
+    }
+
+    /// <summary>A note's pin was clicked (picked to change it), or null for none.</summary>
+    public async Task PickNoteAsync(Guid? id)
+    {
+        if (id != null && SelectedOverlayId != null)
+            await SelectedOverlayIdChanged.InvokeAsync(null);
+        if (id != null && Notes?.FirstOrDefault(n => n.Id == id) is { } note)
+        {
+            selectedNote = note;
+            noteText = note.Text;
+        }
+        else
+        {
+            selectedNote = null;
+        }
+        await SelectedNoteIdChanged.InvokeAsync(id);
+    }
+
+    private async Task SaveNoteAsync(MapNoteInfo note) =>
+        await ApplyAsync(MapLayerChange.UpdateNote(note.Id, note.X, note.Y, noteText));
+
+    private async Task DeleteNoteAsync(MapNoteInfo note)
+    {
+        if (await ApplyAsync(MapLayerChange.DeleteNote(note.Id)))
+        {
+            noteText = string.Empty;
+            await PickNoteAsync(null);
+        }
+    }
+
+    private async Task SavePictureAsync(MapOverlayInfo picture)
+    {
+        if (await ApplyAsync(MapLayerChange.UpdateImage(picture.Id, pictureLayerId, pictureX, pictureY, pictureWidth, pictureHeight, pictureRotation)))
+            editingPictureId = null;
+    }
+
+    private async Task RemovePictureAsync(MapOverlayInfo picture)
+    {
+        if (await ApplyAsync(MapLayerChange.RemoveImage(picture.Id)))
+            await PickOverlayAsync(null);
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        error = null;
+        var file = e.File;
+        if (file.Size > MapImageService.MaxBytes)
+        {
+            error = MapImageService.TooLargeMessage;
+            return;
+        }
+        uploading = true;
+        try
+        {
+            // Streamed from the browser to a temporary file on the server, then into the database
+            await using var stream = file.OpenReadStream(MapImageService.MaxBytes);
+            var result = await imageService.UploadAsync(stream);
+            if (result.Image is { } image)
+                pendingImage = image;
+            else
+                error = result.Error ?? UserErrors.Generic;
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex) ?? UserErrors.Generic;
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+}

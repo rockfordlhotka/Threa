@@ -27,7 +27,10 @@ public enum MapUpdateKind
     WallsChanged,
 
     /// <summary>The scene's vision mode or what characters have explored changed (the GM's switch, fog brush or reset): viewers fetch their view again.</summary>
-    VisionChanged
+    VisionChanged,
+
+    /// <summary>The scene's layers changed (a layer revealed or hidden, added or deleted; art or GM notes on one): viewers fetch their view again.</summary>
+    LayersChanged
 }
 
 /// <summary>

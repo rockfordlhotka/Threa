@@ -236,6 +236,34 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(PartyProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<MapOverlayInfo>?> OverlaysProperty = RegisterProperty<IReadOnlyList<MapOverlayInfo>?>(nameof(Overlays));
+    /// <summary>
+    /// The art placed on the scene's other layers (stage 6), bottom first: for a player only what
+    /// players are drawn (<see cref="MapLayers.ArtShownToPlayers"/>); the GM and the agent every piece,
+    /// those players aren't shown marked.
+    /// </summary>
+    public IReadOnlyList<MapOverlayInfo>? Overlays
+    {
+        get => GetProperty(OverlaysProperty);
+        private set => LoadProperty(OverlaysProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapLayerInfo>?> LayersProperty = RegisterProperty<IReadOnlyList<MapLayerInfo>?>(nameof(Layers));
+    /// <summary>The scene's layers, bottom first (the GM's own view only; empty for anyone else).</summary>
+    public IReadOnlyList<MapLayerInfo>? Layers
+    {
+        get => GetProperty(LayersProperty);
+        private set => LoadProperty(LayersProperty, value);
+    }
+
+    public static readonly PropertyInfo<IReadOnlyList<MapNoteInfo>?> NotesProperty = RegisterProperty<IReadOnlyList<MapNoteInfo>?>(nameof(Notes));
+    /// <summary>The GM's notes (pins) on the scene (the GM's own view only: never sent to anyone else).</summary>
+    public IReadOnlyList<MapNoteInfo>? Notes
+    {
+        get => GetProperty(NotesProperty);
+        private set => LoadProperty(NotesProperty, value);
+    }
+
     /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
     public const int ViewAsParty = 0;
 
@@ -286,9 +314,12 @@ public class SceneView : ReadOnlyBase<SceneView>
         IsInCombat = table.IsInCombat;
         Name = scene?.Name ?? string.Empty;
         ViewingAs = viewAs;
+        Overlays = [];
+        Layers = [];
+        Notes = [];
         if (scene == null)
         {
-            Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false);
+            Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false, new MapDocumentDto());
             Walls = wallPortal.FetchChild(new List<MapWallDto>(), seesAll);
             return;
         }
@@ -310,11 +341,19 @@ public class SceneView : ReadOnlyBase<SceneView>
             BackgroundHeight = background.Height;
         }
         var tokens = await sceneDal.GetTokensAsync(scene.Id);
+        // Stage 6: the art on the other layers (a player only what players are drawn), and for the
+        // GM the layers and notes
+        Overlays = MapLayerViews.Overlays(scene.Document, seesAll);
+        if (isGm && seesAll)
+        {
+            Layers = MapLayerViews.Layers(scene.Document, tokens);
+            Notes = MapLayerViews.Notes(scene.Document);
+        }
         if (isAgent && !isGm)
         {
             // The agent keeps the GM-like view for now (stage 10 gives NPCs their own sight)
-            Tokens = tokenPortal.FetchChild(tokens, true, false, scene.TokensLocked);
-            Walls = wallPortal.FetchChild(scene.Document.Walls, true);
+            Tokens = tokenPortal.FetchChild(tokens, true, false, scene.TokensLocked, scene.Document);
+            Walls = wallPortal.FetchChild(scene.Document.Walls, true, scene.Document);
             return;
         }
 
@@ -330,8 +369,8 @@ public class SceneView : ReadOnlyBase<SceneView>
         if (seesAll)
         {
             // The GM: every token, every wall, and the party's fog as a tint
-            Tokens = tokenPortal.FetchChild(tokens, true, true, scene.TokensLocked);
-            Walls = wallPortal.FetchChild(scene.Document.Walls, true);
+            Tokens = tokenPortal.FetchChild(tokens, true, true, scene.TokensLocked, scene.Document);
+            Walls = wallPortal.FetchChild(scene.Document.Walls, true, scene.Document);
             Fog = SceneFogs.For(vision, vision.Party, tokens, tokens.Select(t => t.Id).ToHashSet(), now, tint: true);
             Lights = SceneFogs.Glows(vision, scene.Document, vision.Party, all: true);
             return;
@@ -357,8 +396,8 @@ public class SceneView : ReadOnlyBase<SceneView>
         // Their own tokens, always
         foreach (var t in tokens.Where(t => t.CharacterId is { } id && own.Contains(id) && SceneVisibility.IsPartyToken(t)))
             visible.Add(t.Id);
-        var shown = tokens.Where(t => SceneView.PlayersSee(t) && visible.Contains(t.Id)).ToList();
-        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked);
+        var shown = tokens.Where(t => SceneView.PlayersSee(t, scene.Document) && visible.Contains(t.Id)).ToList();
+        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document);
         Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
         Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
         // Doors where they have looked
@@ -369,7 +408,9 @@ public class SceneView : ReadOnlyBase<SceneView>
             if (vision.Eyes.TryGetValue(id, out var eye))
                 seen.UnionWith(eye.VisibleNow);
         }
-        Walls = wallPortal.FetchChild(scene.Document.Walls.Where(w => SeenWall(seen, w)).ToList(), false);
+        // Not a door on a layer out of play or a GM layer (stage 6): it isn't there for them
+        Walls = wallPortal.FetchChild(scene.Document.Walls
+            .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId) && SeenWall(seen, w)).ToList(), false);
     }
 
     // A wall any cell around its middle or ends has been seen in (walls run along cell edges)
@@ -399,21 +440,36 @@ public class SceneView : ReadOnlyBase<SceneView>
     /// a layer visible to players (what <see cref="Security.AccessChecks.CanReadMapImageAsync"/>
     /// lets a player at the table download, on the table's active scene).
     /// </summary>
-    public static bool PlayersSeeImage(MapDocumentDto doc, int imageId)
-    {
-        var visible = doc.Layers.Where(l => l.VisibleToPlayers).Select(l => l.Id).ToHashSet();
-        return doc.Images.Any(i => i.ImageId == imageId && visible.Contains(i.LayerId));
-    }
+    public static bool PlayersSeeImage(MapDocumentDto doc, int imageId) =>
+        doc.Images.Any(i => i.ImageId == imageId && MapLayers.ArtShownToPlayers(doc, i.LayerId));
 
     /// <summary>
-    /// Whether a viewer who doesn't see everything may see a token: not an NPC hidden from players,
-    /// not a hidden object, not a token whose character is gone.
+    /// Whether players see image <paramref name="imageId"/> on a scene: placed on a layer they are
+    /// drawn (<see cref="PlayersSeeImage(MapDocumentDto, int)"/>), or the art of one of its tokens they
+    /// may see (stage 6: an object token's image).
+    /// </summary>
+    public static bool PlayersSeeImage(MapDocumentDto doc, IEnumerable<SceneTokenDto> tokens, int imageId) =>
+        PlayersSeeImage(doc, imageId) || tokens.Any(t => t.ImageId == imageId && PlayersSee(t, doc));
+
+    /// <summary>
+    /// Whether a viewer who doesn't see everything may see a token, by the token alone: not an NPC
+    /// hidden from players, not a hidden object, not a token whose character is gone. Where the
+    /// scene's document is at hand use <see cref="PlayersSee(SceneTokenDto, MapDocumentDto)"/>, which
+    /// also leaves out object tokens on a layer out of play.
     /// </summary>
     public static bool PlayersSee(SceneTokenDto token) => token.Kind switch
     {
         SceneTokenKind.Character => token.Character is { } c && (!c.IsNpc || c.VisibleToPlayers),
         _ => !token.Hidden
     };
+
+    /// <summary>
+    /// Whether a viewer who doesn't see everything may see a token on a scene with document
+    /// <paramref name="doc"/>: <see cref="PlayersSee(SceneTokenDto)"/>, and an object token's layer is
+    /// in play and not a GM layer (<see cref="MapLayers.ObjectShownToPlayers"/>; stage 6).
+    /// </summary>
+    public static bool PlayersSee(SceneTokenDto token, MapDocumentDto doc) =>
+        PlayersSee(token) && (token.Kind != SceneTokenKind.Object || MapLayers.ObjectShownToPlayers(doc, token.LayerId));
 }
 
 /// <summary>The tokens of a <see cref="SceneView"/>.</summary>
@@ -421,7 +477,7 @@ public class SceneView : ReadOnlyBase<SceneView>
 public class SceneTokenList : ReadOnlyListBase<SceneTokenList, SceneTokenInfo>
 {
     [FetchChild]
-    private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked,
+    private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked, MapDocumentDto doc,
         [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext)
     {
         var user = applicationContext.User;
@@ -429,10 +485,10 @@ public class SceneTokenList : ReadOnlyListBase<SceneTokenList, SceneTokenInfo>
         {
             foreach (var token in tokens)
             {
-                if (!seesAll && !SceneView.PlayersSee(token))
+                if (!seesAll && !SceneView.PlayersSee(token, doc))
                     continue;
                 var mine = AccessChecks.IsOwnToken(user, token);
-                Add(portal.FetchChild(token, mine, isGameMaster || mine && !locked));
+                Add(portal.FetchChild(token, mine, isGameMaster || mine && !locked, doc, seesAll));
             }
         }
     }
@@ -557,6 +613,63 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
     /// <summary>How far it may move this round, in meters (<see cref="MapMovement.LimitMeters"/>;
     /// less once it has crossed difficult terrain, or when a move does).</summary>
     public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint, RoundDifficultTerrain);
+
+    public static readonly PropertyInfo<Guid?> LayerIdProperty = RegisterProperty<Guid?>(nameof(LayerId));
+    /// <summary>An object token's layer (stage 6; the GM's view only).</summary>
+    public Guid? LayerId
+    {
+        get => GetProperty(LayerIdProperty);
+        private set => LoadProperty(LayerIdProperty, value);
+    }
+
+    public static readonly PropertyInfo<int?> ItemTemplateIdProperty = RegisterProperty<int?>(nameof(ItemTemplateId));
+    /// <summary>The item template an object token stands for (the GM's view only).</summary>
+    public int? ItemTemplateId
+    {
+        get => GetProperty(ItemTemplateIdProperty);
+        private set => LoadProperty(ItemTemplateIdProperty, value);
+    }
+
+    public static readonly PropertyInfo<int?> ImageIdProperty = RegisterProperty<int?>(nameof(ImageId));
+    /// <summary>The token's own map image (the GM's view only).</summary>
+    public int? ImageId
+    {
+        get => GetProperty(ImageIdProperty);
+        private set => LoadProperty(ImageIdProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> HiddenProperty = RegisterProperty<bool>(nameof(Hidden));
+    /// <summary>An object token the GM hid on its own (the GM's view only; see <see cref="HiddenFromPlayers"/> for the reason or its layer).</summary>
+    public bool Hidden
+    {
+        get => GetProperty(HiddenProperty);
+        private set => LoadProperty(HiddenProperty, value);
+    }
+
+    public static readonly PropertyInfo<SceneTokenLightDto?> LightProperty = RegisterProperty<SceneTokenLightDto?>(nameof(Light));
+    /// <summary>The light the token carries (the GM's view only: players see its glow, not its settings).</summary>
+    public SceneTokenLightDto? Light
+    {
+        get => GetProperty(LightProperty);
+        private set => LoadProperty(LightProperty, value);
+    }
+
+    [FetchChild]
+    private void Fetch(SceneTokenDto token, bool isMine, bool canMove, MapDocumentDto doc, bool seesAll)
+    {
+        Fetch(token, isMine, canMove);
+        HiddenFromPlayers = !SceneView.PlayersSee(token, doc);
+        if (seesAll)
+        {
+            LayerId = token.LayerId;
+            ItemTemplateId = token.ItemTemplateId;
+            ImageId = token.ImageId;
+            Hidden = token.Hidden;
+            Light = token.Light is { } light
+                ? new SceneTokenLightDto { BrightRadius = light.BrightRadius, DimRadius = light.DimRadius, Color = light.Color }
+                : null;
+        }
+    }
 
     [FetchChild]
     private void Fetch(SceneTokenDto token, bool isMine, bool canMove)

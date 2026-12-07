@@ -18,6 +18,8 @@
 @inject IDataPortal<DoorSetter> doorPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
 @inject IDataPortal<FogEditor> fogPortal
+@inject IDataPortal<SceneLayerEditor> layerEditorPortal
+@inject IDataPortal<LayerRevealer> revealerPortal
 @inject IMapUpdateService MapUpdates
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
@@ -25,7 +27,7 @@
 <div class="threa-map" data-testid="map-view">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
-            @foreach (var (tool, icon, label) in (CanEditWalls ? Tools.Concat(WallTools) : Tools).Concat(CanEditFog ? FogTools : []))
+            @foreach (var (tool, icon, label) in (CanEditWalls ? Tools.Concat(WallTools) : Tools).Concat(CanEditFog ? FogTools : []).Concat(CanEditWalls ? LayerTools : []))
             {
                 <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
                         title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
@@ -220,6 +222,34 @@
                          Selected="selectedWall" OnApply="ApplyWallAsync" OnDelete="DeleteWallAsync" OnClose="CloseWallAsync"
                          Busy="wallBusy" ForScene="true" />
     }
+    @if (CanEditWalls && activeTool == "wall-draw" && view?.Layers?.Count(l => MapLayers.HoldsWalls(l.Kind)) > 1)
+    {
+        @* Stage 6: walls drawn on a layer that comes and goes (rubble, a secret room) count only while it is revealed *@
+        <label class="d-flex align-items-center gap-1 mb-2 small" data-testid="wall-draw-layer">
+            Draw on layer
+            <select class="form-select form-select-sm w-auto"
+                    @onchange="e => placeLayerId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null">
+                <option value="" selected="@(placeLayerId == null)">Walls</option>
+                @foreach (var layer in view!.Layers!.Where(l => MapLayers.HoldsWalls(l.Kind) && l.Kind != Threa.Dal.Dto.MapLayerKind.Walls).Reverse())
+                {
+                    <option value="@layer.Id" selected="@(layer.Id == placeLayerId)">@layer.Name@(layer.InPlay ? "" : " (hidden: its walls count once revealed)")</option>
+                }
+            </select>
+        </label>
+    }
+    @if (CanEditWalls && activeTool == "layer-edit" && view != null)
+    {
+        @* Stage 6: the layer list, pictures, the GM's notes and object tokens *@
+        <MapLayerPanel @ref="layerPanel" Layers="view.Layers" Overlays="view.Overlays" Notes="view.Notes" ForScene="true" Busy="wallBusy"
+                       Apply="ApplyLayerChangeAsync" Reveal="RevealLayerAsync"
+                       @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode"
+                       @bind-SelectedOverlayId="selectedOverlayId" @bind-SelectedOverlayId:after="PushLayerOptionsAsync"
+                       @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync">
+            <ObjectsContent>
+                <ObjectTokenPanel @ref="objectPanel" TableId="TableId" Tokens="view.Tokens" Layers="view.Layers" NewLayerId="placeLayerId" Busy="wallBusy" />
+            </ObjectsContent>
+        </MapLayerPanel>
+    }
 
     @if (loaded && view?.HasScene != true)
     {
@@ -321,6 +351,21 @@
 
     // The GM's fog brush (the GM table's map)
     private bool CanEditFog => EditWalls && view?.IsGameMaster == true && HasScene;
+
+    // Stage 6: the GM's layers, pictures, notes and object tokens (the GM table's map)
+    private static readonly (string Tool, string Icon, string Label)[] LayerTools =
+    [
+        ("layer-edit", "bi-layers", "Layers")
+    ];
+
+    private MapLayerPanel? layerPanel;
+    private ObjectTokenPanel? objectPanel;
+    // The layer new walls, pictures and objects go on (null: their usual one); what a click on the
+    // map does in the layer tool; the picture or note picked
+    private Guid? placeLayerId;
+    private string placeMode = "pick";
+    private Guid? selectedOverlayId;
+    private Guid? selectedNoteId;
 
     private static readonly (string Tool, string Icon, string Label)[] FogTools =
     [
@@ -566,6 +611,8 @@
                 await map.InvokeVoidAsync("setTokens", (object)Array.Empty<object>());
                 await map.InvokeVoidAsync("setWalls", (object)Array.Empty<object>());
                 await map.InvokeVoidAsync("setVision", (object?)null);
+                await map.InvokeVoidAsync("setOverlays", (object)Array.Empty<object>());
+                await map.InvokeVoidAsync("setNotes", (object)Array.Empty<object>());
                 return;
             }
             await map.InvokeVoidAsync("setEditOptions", new { editWalls = CanEditWalls, snap });
@@ -575,6 +622,10 @@
                 await map.InvokeVoidAsync("selectWall", (object?)null);
             }
             await map.InvokeVoidAsync("setWalls", (object)MapWallScript.ForCanvas(view.Walls));
+            // Stage 6: the art on the other layers, the GM's notes, and the GM's layer tool
+            await map.InvokeVoidAsync("setOverlays", (object)MapWallScript.OverlaysForCanvas(view.Overlays));
+            await map.InvokeVoidAsync("setNotes", (object)MapWallScript.NotesForCanvas(view.Notes));
+            await PushLayerOptionsAsync();
             await map.InvokeVoidAsync("setScene", new
             {
                 sceneId = view.SceneId,
@@ -768,7 +819,7 @@
             "party" => SceneView.ViewAsParty,
             _ => int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : null
         };
-        if (viewAs != null && activeTool is "wall-draw" or "wall-select")
+        if (viewAs != null && activeTool is "wall-draw" or "wall-select" or "layer-edit")
             await SetToolAsync("select");
         await ReloadAsync();
     }
@@ -898,7 +949,11 @@
         if (!CanEditWalls || points == null || points.Length < 4)
             return;
         var kind = drawKind;
-        await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, points, kind), "The walls weren't added");
+        // On the layer chosen for them (stage 6), else the Walls layer
+        if (placeLayerId is { } layerId && view?.Layers?.Any(l => l.Id == layerId && MapLayers.HoldsWalls(l.Kind)) == true)
+            await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, points, kind, layerId), "The walls weren't added");
+        else
+            await RunWallCommandAsync(() => wallEditorPortal.ExecuteAsync(TableId, view!.SceneId!.Value, points, kind), "The walls weren't added");
     }
 
     /// <summary>The module: the GM picked a wall with the edit tool (null: none).</summary>
@@ -980,7 +1035,110 @@
             await map.InvokeVoidAsync("setTool", tool);
             if (tool == "template")
                 await PushTemplateSpecAsync();
+            await PushLayerOptionsAsync();
         }
+    }
+
+    // ----- Layers, pictures, notes and object tokens (stage 6) -----
+
+    private async Task PushLayerOptionsAsync()
+    {
+        if (map == null || disposed)
+            return;
+        try
+        {
+            var editing = CanEditWalls && activeTool == "layer-edit";
+            await map.InvokeVoidAsync("setLayerOptions", new
+            {
+                editLayers = editing,
+                selectedOverlayId = editing ? selectedOverlayId : null,
+                selectedNoteId = editing ? selectedNoteId : null
+            });
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    /// <summary>A change from the layer list, on the scene shown: null when made, else why not.</summary>
+    private async Task<string?> ApplyLayerChangeAsync(MapLayerChange change)
+    {
+        if (view?.SceneId is not { } sceneId)
+            return SceneMessages.NoActiveScene;
+        return await RunLayerCommandAsync(() => layerEditorPortal.ExecuteAsync(TableId, sceneId, change));
+    }
+
+    private Task<string?> RevealLayerAsync(Guid layerId, bool visible) =>
+        RunLayerCommandAsync(() => revealerPortal.ExecuteAsync(TableId, layerId, visible));
+
+    // The map views redraw from the command's update
+    private async Task<string?> RunLayerCommandAsync(Func<Task> command)
+    {
+        wallBusy = true;
+        try
+        {
+            await command();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return UserErrors.Describe(ex) ?? UserErrors.Generic;
+        }
+        finally
+        {
+            wallBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>The module: the map was clicked at (x, y) squares in the layer tool (a note, picture or object goes there).</summary>
+    [JSInvokable]
+    public async Task PlaceAt(double x, double y)
+    {
+        if (!CanEditWalls)
+            return;
+        if (placeMode == MapLayerPanel.PlaceObject && objectPanel != null)
+            await objectPanel.PlaceAtAsync(x, y);
+        else if (layerPanel != null)
+            await layerPanel.PlaceAtAsync(x, y);
+        StateHasChanged();
+    }
+
+    /// <summary>The module: a picture was dragged so its top-left is at (x, y) squares.</summary>
+    [JSInvokable]
+    public async Task OverlayMoved(string id, double x, double y)
+    {
+        if (CanEditWalls && Guid.TryParse(id, out var overlayId) && layerPanel != null)
+            await layerPanel.MoveOverlayAsync(overlayId, x, y);
+        StateHasChanged();
+    }
+
+    /// <summary>The module: a picture was clicked in the layer tool.</summary>
+    [JSInvokable]
+    public async Task OverlayClicked(string id)
+    {
+        if (CanEditWalls && Guid.TryParse(id, out var overlayId) && layerPanel != null)
+            await layerPanel.PickOverlayAsync(overlayId);
+        StateHasChanged();
+    }
+
+    /// <summary>The module: a note's pin was dragged to (x, y) squares.</summary>
+    [JSInvokable]
+    public async Task NoteMoved(string id, double x, double y)
+    {
+        if (CanEditWalls && Guid.TryParse(id, out var noteId) && layerPanel != null)
+            await layerPanel.MoveNoteAsync(noteId, x, y);
+        StateHasChanged();
+    }
+
+    /// <summary>The module: a note's pin was clicked in the layer tool.</summary>
+    [JSInvokable]
+    public async Task NoteClicked(string id)
+    {
+        if (CanEditWalls && Guid.TryParse(id, out var noteId) && layerPanel != null)
+            await layerPanel.PickNoteAsync(noteId);
+        StateHasChanged();
     }
 
     /// <summary>The module: a token was clicked without dragging it.</summary>

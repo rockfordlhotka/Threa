@@ -183,7 +183,7 @@ public sealed class MapQueries
             || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
 
         var scene = await LoadActiveSceneAsync(tableId);
-        if (scene?.TokenOf(attackerId) is not { } attacker || !seesAll && !SceneView.PlayersSee(attacker))
+        if (scene?.TokenOf(attackerId) is not { } attacker || !seesAll && !SceneView.PlayersSee(attacker, scene.Scene.Document))
             return result;
         var from = scene.Footprint(attacker);
         // Stage 5: a caller who doesn't see everything learns about a target only while the attacker's
@@ -198,7 +198,7 @@ public sealed class MapQueries
         }
         foreach (var id in ids)
         {
-            if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target)))
+            if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target, scene.Scene.Document)))
             {
                 if (seen != null && !seen.Contains(target.Id))
                 {

@@ -229,7 +229,7 @@ else
 {
     @* Outside the form above, so reloading the map doesn't restart the canvas *@
     <div class="card mt-3" data-testid="map-walls-card">
-        <div class="card-header"><strong><i class="bi bi-bricks"></i> Walls and doors</strong></div>
+        <div class="card-header"><strong><i class="bi bi-bricks"></i> Walls, doors and layers</strong></div>
         <div class="card-body">
             <Threa.Client.Components.Pages.GamePlay.MapParts.LibraryMapCanvas @ref="wallCanvas" MapId="Id"
                 Disabled="@(vm.Model?.IsDirty ?? false)" OnChanged="WallsChangedAsync" OnBusyChanged="busy => wallsBusy = busy" />

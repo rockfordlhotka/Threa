@@ -191,6 +191,82 @@ walls, lights and regions come into (or go out of) play together. A roof layer t
 building, then is hidden when the party enters, is the same mechanism in reverse. Single elements
 can also be hidden on their own.
 
+**Built (stage 6): the layer list, reveal, object tokens and GM notes.**
+
+- **What a hidden layer means** is decided in one place, `MapLayers` (`GameMechanics/Map/MapLayers.cs`).
+  An **Overlay** or **Objects** layer is *in play* while it is visible to players: revealing it brings
+  its art, object tokens, walls, lights and regions into play together, hiding it takes them out.
+  Out of play counts for **everybody**, not only players (the geometry is one): its walls block no
+  one's movement, sight, light, door reach or line of sight and cover in attacks, its lights light
+  nothing, its regions don't count (difficult terrain; stage 9's triggers read
+  `MapLayers.RegionsInPlay`), its object tokens aren't sent to players and its art is neither sent
+  nor downloadable. The GM still sees it all, faded (walls at 35 %, art at 45 % in a violet frame,
+  tokens as hidden ones). The structural layers (Background, Tokens, Walls, Lights, Regions) and
+  **GM** layers are always in play; their `VisibleToPlayers` only says whether players are drawn their
+  art (the Walls layer stays "never drawn; its effect is"). A GM layer is never shown to players (art,
+  notes, objects, doors on it), but what is on it works (a trap region, an invisible wall). Something
+  on no layer, or on a layer the document doesn't have, is in play (documents from before stage 6).
+- Applied through the existing choke points, so later stages get it for free:
+  `MapWallMapping.ToGeometry(doc)` (the walls in play: `TokenMover`/`MapMoves`, `MapQueries`,
+  `SceneVisibility`), `MapLightField.For` (the lights in play), `MapMovement.DifficultRegions`,
+  `DoorSetter` (a door on a hidden or GM layer is "no longer there" for players; reach ignores walls
+  out of play), `SceneView` (art, doors, object tokens: `SceneView.PlayersSee(token, doc)`; the one-argument
+  overload judges the token alone) and `AccessChecks.CanReadMapImageAsync` (`MapLayers.ArtShownToPlayers`).
+- **The layer list** (`MapLayerChanges`, pure; `MapLayerEditor` on a library map, its owner or an
+  administrator; `SceneLayerEditor` on any of a table's scenes, the table's GM; a `MapLayerChange` is
+  sent, never a document; `MapUpdateKind.LayersChanged`): add Overlay, Objects and GM layers (up to 50;
+  **a new layer starts hidden from players**: the GM prepares it, then reveals it), rename any, move
+  any up or down the drawing order, delete only those added (with the art, walls, lights, regions and
+  notes on it, and on a scene its object tokens). Only Overlay and Objects layers are revealed and
+  hidden; a GM layer is refused ("never shown to players").
+- **Reveal at the table**: `LayerRevealer` (the table's GM, the active scene). Region triggers (stage 9)
+  call `SceneLayerReveal.SetVisibleAsync(sceneDal, sceneId, layerId, visible)` inside their unit of work
+  (no authorization there: the trigger's caller has been authorized) and publish
+  `SceneLayerReveal.Message(tableId, sceneId)`. A reveal saves the scene's document, so its version
+  moves and vision is computed again.
+- **Pictures** on Overlay, Objects and GM layers (`AddImage`, `UpdateImage`, `RemoveImage`; up to 200
+  placements): an image the GM may put on a map (`CanUseMapImageAsync`), at its own size (pixels over the
+  map's pixels per square) unless sized; position, size, rotation and layer change; the background stays
+  the setup page's. `SceneView.Overlays` (a player only art players are drawn; the GM every piece,
+  marked) is drawn over the background and under the lights and fog (a player's unexplored art is under
+  the fog, as the background is).
+- **New walls on a chosen layer**: `MapWallChanges.AddLine(doc, points, kind, layerId)` and the editors'
+  overloads with a layer id (a layer that takes walls: Walls, Overlay, Objects, GM; otherwise the Walls
+  layer). The rubble of "After the explosion" is drawn on that layer and blocks only once it's revealed.
+  `MapWallInfo.InPlay` marks the GM's view of a wall out of play.
+- **Object tokens** (migration 13: `SceneTokens.LayerId`, `ItemTemplateId`, `Light` as JSON: radii in
+  squares and a color; a token's own image is indexed in `MapImageUses` with its scene, so players may
+  download it while they may see the token). `ObjectTokenEditor` (the table's GM): place one on the
+  active scene, or change one on any of the table's scenes: name (the item's by default), picture,
+  size (0.2-20 m), layer (an Objects or GM layer; by default the first Objects layer in play, an
+  "Objects" layer, visible, made if there is none: an ambush prepared on a hidden layer isn't where loot
+  goes), `Hidden`, light. Moved and removed as any token (`TokenMover`, `TokenRemover`; players never move
+  objects). Players see one that isn't hidden, whose layer is in play and not a GM layer, when their
+  characters see it (vision, as for any token).
+- **A token's light** (a torch on the floor) lights as a document light does (all round, stopped by
+  walls that stop light) where the token is, while players may see the token (a hidden torch, or one on a
+  hidden layer, lights nothing): `MapLightField.For(doc, walls, tokens)`; moving it relights (the lit
+  tokens are in `SceneVisibility`'s geometry key). Carried lights on character tokens (a torch in hand) and
+  lights on item templates are stage 12's; the GM sets the radii here.
+- **GM notes** (`AddNote`, `UpdateNote`, `DeleteNote`; up to 500, 2000 characters) are always on a GM
+  layer (the one chosen, else the first, a "GM notes" layer made if missing). `SceneView.Notes` and
+  `SceneView.Layers` are filled only for the GM's own view: not the agent's, not view-as, never a
+  player's (a layer's name, "Ambush", gives things away).
+- Client: a **Layers** tool on the GM table's map (`MapLayerPanel`: the list top first with Shown /
+  Hidden toggles, add, rename, move, delete with a confirm; "New walls, pictures and objects go on";
+  "Click on the map to": pick and drag, add a note, place a picture (uploaded there), objects
+  (`ObjectTokenPanel`: a new object from an item or a plain marker with a picture, hidden, light;
+  those on the scene listed with Show/Hide, change, remove)); "Draw on layer" with the wall tool. The
+  library map's setup page has the same Layers tool without objects (`LibraryMapView.Layers`,
+  `Overlays`, `Notes`). `threa-map.js`: `setOverlays`, `setNotes`, `setLayerOptions`, the `layer-edit`
+  tool (`OverlayMoved`/`OverlayClicked`, `NoteMoved`/`NoteClicked`, `PlaceAt`), walls out of play faded.
+- Known limits: a picture is moved by dragging and sized or turned with numbers; a wall's layer can't
+  be changed once drawn (delete and redraw it on the layer); there is no light editor yet (document
+  lights still come from imports); an object token is drawn as a disc like a character's.
+- Questions for Rocky: should a hidden layer's walls also not block the GM's NPCs (they don't now: out
+  of play is for everybody, and stage 10's NPC sight will follow it)? New layers start hidden: right?
+  A hidden torch lights nothing (otherwise its light would give it away): right?
+
 ### Scene (a map in play at a table)
 
 Activating a map at a table makes a **scene**: a snapshot of the map's document plus live state.
@@ -592,7 +668,7 @@ is how environmental spells get a place once magic is wired up.
   `ActiveSceneId` column, the scene's document and tokens) and gives `MapTargetFacts` for an
   attacker and a target: meters between the tokens' edges (squares × `MetersPerSquare`, elevation
   counted), the range value (`MapRange.RangeValue`), line of sight and exposure against the scene's
-  walls (`MapWallMapping.ToGeometry`, shared with stage 4b: every wall, whatever its layer; an open
+  walls (`MapWallMapping.ToGeometry`, shared with stage 4b: the walls in play, stage 6; an open
   door restricts nothing), the suggested cover (`MapCover.Suggest`) and whether the target is in
   melee reach. No active scene or a token missing is `Unknown`, and then nothing changes: attacks
   are built exactly as before. Only the table's members may ask (`AccessChecks.IsTableMemberAsync`,
@@ -847,7 +923,7 @@ read-modify-write in one unit of work):
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player (rules apply) or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
-| `DoorSetter`, `VisionModeSetter`, `FogEditor` (built), `LayerRevealer`, `TriggerResolver` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
+| `DoorSetter`, `VisionModeSetter`, `FogEditor`, `LayerRevealer` (built), `TriggerResolver` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `IMapDal`, `ISceneDal`, `IMapImageDal` | DAL + migrations | |
@@ -887,7 +963,7 @@ One PR each; each leaves the app working.
    walls; doors open and close.
 5. **Vision** (built): sight, lights, fog and exploration, last-seen markers, shared / per-character
    switch, hidden tokens, view-as, the fog brush.
-6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
+6. **Layers** (built): overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat** (built): range, line of sight and cover into the targeted exchange; pick targets on
    the map; area templates.
 8. **Movement** (built): `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see

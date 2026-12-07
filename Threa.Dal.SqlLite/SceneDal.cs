@@ -16,7 +16,8 @@ public class SceneDal : ISceneDal
         json_extract(c.Json, '$.VisibleToPlayers'), json_extract(c.Json, '$.ImageUrl'),
         t.RoundSprint, t.RoundDifficultTerrain,
         json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
-        json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue')
+        json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
+        t.LayerId, t.ItemTemplateId, t.Light
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     private readonly SqliteDatabase _db;
@@ -161,6 +162,7 @@ public class SceneDal : ISceneDal
                 scene.Version = Convert.ToInt32(newVersion);
                 scene.UpdatedAt = now;
                 await MapDal.IndexImagesAsync(connection, "SceneId", scene.Id, scene.Document);
+                await IndexTokenImagesAsync(connection, scene.Id);
             });
         }
         catch (Exception ex) when (ex is ConcurrencyException or NotFoundException)
@@ -315,8 +317,11 @@ public class SceneDal : ISceneDal
             if (token.Id == Guid.Empty)
                 token.Id = Guid.NewGuid();
             using var command = connection.CreateCommand(@"
-                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint)
-                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint)");
+                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint,
+                    LayerId, ItemTemplateId, Light)
+                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint,
+                    @LayerId, @ItemTemplateId, @Light)");
+            AddObjectParameters(command, token);
             command.Parameters.AddWithValue("@Id", token.Id.ToString());
             command.Parameters.AddWithValue("@SceneId", token.SceneId);
             command.Parameters.AddWithValue("@Kind", (int)token.Kind);
@@ -332,6 +337,8 @@ public class SceneDal : ISceneDal
             command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
             command.Parameters.AddWithValue("@RoundSprint", (int)token.RoundSprint);
             await command.ExecuteNonQueryAsync();
+            if (token.ImageId != null)
+                await IndexTokenImagesAsync(connection, token.SceneId);
             return token;
         }
         // Only the one-token-per-character-per-scene index (IX_SceneTokens_SceneCharacter); any
@@ -345,6 +352,64 @@ public class SceneDal : ISceneDal
         {
             throw new OperationFailedException("Error adding the token", ex);
         }
+    }
+
+    public async Task UpdateTokenAsync(SceneTokenDto token)
+    {
+        try
+        {
+            // The token and its image's entry in the index, together
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand(@"
+                    UPDATE SceneTokens SET Name = @Name, ImageId = @ImageId, SizeMeters = @SizeMeters, Hidden = @Hidden,
+                        LayerId = @LayerId, ItemTemplateId = @ItemTemplateId, Light = @Light
+                    WHERE Id = @Id");
+                command.Parameters.AddWithValue("@Id", token.Id.ToString());
+                command.Parameters.AddWithValue("@Name", token.Name ?? string.Empty);
+                command.Parameters.AddWithValue("@ImageId", (object?)token.ImageId ?? DBNull.Value);
+                command.Parameters.AddWithValue("@SizeMeters", token.SizeMeters);
+                command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
+                AddObjectParameters(command, token);
+                if (await command.ExecuteNonQueryAsync() == 0)
+                    throw new NotFoundException($"Token {token.Id}");
+                if (token.ImageId != null)
+                    await IndexTokenImagesAsync(connection, token.SceneId);
+            });
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error changing the token", ex);
+        }
+    }
+
+    // An object token's layer, item template and light (stage 6)
+    private static void AddObjectParameters(SqliteCommand command, SceneTokenDto token)
+    {
+        command.Parameters.AddWithValue("@LayerId", token.LayerId is { } layerId ? layerId.ToString("D") : DBNull.Value);
+        command.Parameters.AddWithValue("@ItemTemplateId", (object?)token.ItemTemplateId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Light", token.Light is { } light ? JsonSerializer.Serialize(light) : DBNull.Value);
+    }
+
+    /// <summary>
+    /// Adds the images a scene's tokens show to the <c>MapImageUses</c> index (those not in it yet),
+    /// so the table may download them (design/BATTLE_MAP.md "Built (stage 6)"). Inside the caller's
+    /// connection; after <see cref="MapDal.IndexImagesAsync"/> replaced the document's entries.
+    /// </summary>
+    private static async Task IndexTokenImagesAsync(DbSession connection, int sceneId)
+    {
+        using var add = connection.CreateCommand(@"
+            INSERT INTO MapImageUses (ImageId, SceneId)
+                SELECT DISTINCT t.ImageId, @SceneId FROM SceneTokens t
+                WHERE t.SceneId = @SceneId AND t.ImageId IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM MapImageUses u WHERE u.ImageId = t.ImageId AND u.SceneId = @SceneId)");
+        add.Parameters.AddWithValue("@SceneId", sceneId);
+        await add.ExecuteNonQueryAsync();
     }
 
     public async Task MoveTokenAsync(Guid id, double x, double y)
@@ -478,6 +543,9 @@ public class SceneDal : ISceneDal
             VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25)
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
-        RoundDifficultTerrain = reader.GetInt64(20) != 0
+        RoundDifficultTerrain = reader.GetInt64(20) != 0,
+        LayerId = reader.IsDBNull(26) ? null : Guid.Parse(reader.GetString(26)),
+        ItemTemplateId = reader.IsDBNull(27) ? null : reader.GetInt32(27),
+        Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28))
     };
 }

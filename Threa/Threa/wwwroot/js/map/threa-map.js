@@ -12,6 +12,11 @@
 // explored, dimmed where explored, clear where a character of theirs sees now; the GM's as a tint),
 // last-seen markers as ghosts, and the lights as glows. With editFog on, the 'fog-brush' tool paints
 // a stroke that goes to .NET once, when the press ends (FogBrushed).
+// Layers (stage 6): setOverlays draws the art placed on the scene's other layers over the
+// background (under the fog; the GM's view fades what players aren't shown) and setNotes the GM's
+// pins. With editLayers on, the 'layer-edit' tool drags art (OverlayMoved, or OverlayClicked without
+// a drag) and pins (NoteMoved / NoteClicked), and a click on empty map calls PlaceAt (the page
+// decides what goes there: a note, a picture, an object token).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -46,6 +51,9 @@ const WALL_COLORS = {
     draft: 0x76ff03
 };
 const WALL_HIT_PX = 8; // how near (screen pixels) a click must be to pick a wall or door
+const NOTE_COLOR = 0xffd166;
+const HIDDEN_ART_COLOR = 0xb07cff; // the frame of art players aren't shown (the GM's view)
+const NOTE_HIT_PX = 14; // how near (screen pixels) a click must be to a note's pin
 
 const PING_COLORS = [0xff5252, 0x40c4ff, 0x69f0ae, 0xffd740, 0xe040fb, 0xff6e40, 0x18ffff, 0xeeff41];
 
@@ -160,6 +168,11 @@ class ThreaMap {
         this.brushRadius = 1;          // squares
         this.brushMode = 'reveal';
         this.stroke = null;            // the brush stroke being painted: [{x, y}]
+        this.overlays = [];            // stage 6, as sent: { id, url, x, y, width, height, rotation, hiddenFromPlayers }
+        this.notes = [];               // the GM's pins, as sent: { id, x, y, text, inPlay }
+        this.editLayers = false;       // the GM's layer tool
+        this.selectedOverlayId = null;
+        this.selectedNoteId = null;
     }
 
     async init() {
@@ -185,12 +198,14 @@ class ThreaMap {
         this.layers = {
             board: new Container(),
             background: new Container(),
+            overlays: new Container(),
             lights: new Container(),
             grid: new Container(),
             walls: new Container(),
             fog: new Container(),
             ghosts: new Container(),
             tokens: new Container(),
+            notes: new Container(),
             brush: new Container(),
             editor: new Container(),
             ruler: new Container(),
@@ -235,8 +250,10 @@ class ThreaMap {
         this.drawBoard();
         this.drawGrid();
         this.drawBackground();
+        this.drawOverlays();
         this.layoutTokens();
         this.drawWalls();
+        this.drawNotes();
         this.drawVision();
         if (key !== this.sceneKey) {
             this.sceneKey = key;
@@ -563,6 +580,8 @@ class ThreaMap {
     rescaleOverlays() {
         const s = 1 / this.world.scale.x;
         for (const marker of this.layers.pings.children) marker.scale.set(s);
+        // The GM's note pins too (stage 6)
+        for (const marker of this.layers.notes.children) marker.scale.set(s);
         if (this.ruler) this.drawRuler();
         // Wall lines keep their width on screen: redrawn once the zoom settles (a map can have
         // thousands), the line being drawn at once
@@ -656,6 +675,25 @@ class ThreaMap {
             if (!wall) this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
             return;
         }
+        if (this.editLayers && this.tool === 'layer-edit') {
+            // Stage 6: a note's pin or a picture is dragged (or picked, without a drag); a click on
+            // the empty map places what the page has ready there (PlaceAt)
+            const note = this.noteAt(global);
+            if (note) {
+                this.gesture = { kind: 'note', note, start: global, moved: false, to: { x: note.x, y: note.y } };
+                return;
+            }
+            const overlay = this.overlayAt(at);
+            if (overlay) {
+                this.gesture = {
+                    kind: 'overlay', overlay, start: global, moved: false,
+                    offset: { x: overlay.x - at.x, y: overlay.y - at.y }, to: { x: overlay.x, y: overlay.y }
+                };
+                return;
+            }
+            this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, place: at };
+            return;
+        }
         this.clearRuler();
         let token = this.tokenAt(e.target);
         // Under a token the viewer can't move (a guard standing on them), one they can
@@ -719,6 +757,20 @@ class ThreaMap {
             g.moved = true;
             const local = this.world.toLocal(global);
             g.token.view.position.set(local.x + g.offset.x, local.y + g.offset.y);
+        } else if (g.kind === 'overlay' || g.kind === 'note') {
+            if (!g.moved && Math.hypot(global.x - g.start.x, global.y - g.start.y) < DRAG_THRESHOLD) return;
+            g.moved = true;
+            const at = this.toSquares(global);
+            const round = v => Math.round(v * 100) / 100;
+            if (g.kind === 'overlay') {
+                g.to = { x: round(at.x + g.offset.x), y: round(at.y + g.offset.y) };
+                const view = this.layers.overlays.children.find(c => c.threaOverlay && c.threaOverlay.id === g.overlay.id);
+                if (view) view.position.set((g.to.x + g.overlay.width / 2) * BASE, (g.to.y + g.overlay.height / 2) * BASE);
+            } else {
+                g.to = { x: round(at.x), y: round(at.y) };
+                const view = this.layers.notes.children.find(c => c.threaNote && c.threaNote.id === g.note.id);
+                if (view) view.position.set(g.to.x * BASE, g.to.y * BASE);
+            }
         }
     }
 
@@ -751,6 +803,21 @@ class ThreaMap {
         const g = this.gesture;
         this.gesture = null;
         if (!g) return;
+        // Stage 6: the GM's layer tool; .NET stores the change and the view comes back with it
+        if (g.kind === 'overlay') {
+            if (g.moved) this.dotnet?.invokeMethodAsync('OverlayMoved', g.overlay.id, g.to.x, g.to.y).catch(() => this.drawOverlays());
+            else this.dotnet?.invokeMethodAsync('OverlayClicked', g.overlay.id).catch(() => { });
+            return;
+        }
+        if (g.kind === 'note') {
+            if (g.moved) this.dotnet?.invokeMethodAsync('NoteMoved', g.note.id, g.to.x, g.to.y).catch(() => this.drawNotes());
+            else this.dotnet?.invokeMethodAsync('NoteClicked', g.note.id).catch(() => { });
+            return;
+        }
+        if (g.kind === 'pan' && !g.moved && g.place) {
+            this.dotnet?.invokeMethodAsync('PlaceAt', g.place.x, g.place.y).catch(() => { });
+            return;
+        }
         if (g.kind === 'ruler') {
             // The measurement stays until the next press
             return;
@@ -934,29 +1001,38 @@ class ThreaMap {
         layer.removeChildren().forEach(c => c.destroy());
         if (!this.scene || this.walls.length === 0) return;
         const s = 1 / this.world.scale.x;
-        const g = new Graphics();
         const selected = this.walls.find(w => w.id === this.selectedWallId);
         if (selected) {
+            const g = new Graphics();
             g.moveTo(selected.ax * BASE, selected.ay * BASE).lineTo(selected.bx * BASE, selected.by * BASE)
                 .stroke({ width: 12 * s, color: WALL_COLORS.selected, alpha: 0.6, cap: 'round' });
+            layer.addChild(g);
         }
-        // Outlines first, so lines that meet look joined
-        for (const w of this.walls) {
-            if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
-            g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE);
+        // Walls on a layer out of play (stage 6: a hidden overlay's) faded, under the rest
+        const outOfPlay = this.walls.filter(w => w.inPlay === false);
+        const inPlay = outOfPlay.length ? this.walls.filter(w => w.inPlay !== false) : this.walls;
+        for (const [walls, alpha] of [[outOfPlay, 0.35], [inPlay, 1]]) {
+            if (!walls.length) continue;
+            const g = new Graphics();
+            g.alpha = alpha;
+            // Outlines first, so lines that meet look joined
+            for (const w of walls) {
+                if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
+                g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE);
+            }
+            g.stroke({ width: 6 * s, color: WALL_COLORS.outline, alpha: 0.7, cap: 'round' });
+            for (const w of walls) {
+                if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
+                const color = w.kind === 'Object' ? WALL_COLORS.object : w.kind === 'Window' ? WALL_COLORS.window : WALL_COLORS.wall;
+                g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE)
+                    .stroke({ width: (w.kind === 'Window' ? 2.5 : 3.5) * s, color, cap: 'round' });
+                if (w.direction && w.direction !== 'Both') this.drawOneWay(g, w, s, color);
+            }
+            for (const w of walls) {
+                if (w.kind === 'Door' || w.kind === 'SecretDoor') this.drawDoor(g, w, s);
+            }
+            layer.addChild(g);
         }
-        g.stroke({ width: 6 * s, color: WALL_COLORS.outline, alpha: 0.7, cap: 'round' });
-        for (const w of this.walls) {
-            if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
-            const color = w.kind === 'Object' ? WALL_COLORS.object : w.kind === 'Window' ? WALL_COLORS.window : WALL_COLORS.wall;
-            g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE)
-                .stroke({ width: (w.kind === 'Window' ? 2.5 : 3.5) * s, color, cap: 'round' });
-            if (w.direction && w.direction !== 'Both') this.drawOneWay(g, w, s, color);
-        }
-        for (const w of this.walls) {
-            if (w.kind === 'Door' || w.kind === 'SecretDoor') this.drawDoor(g, w, s);
-        }
-        layer.addChild(g);
     }
 
     // A one-way wall: a tick on the side it restricts from
@@ -1012,6 +1088,136 @@ class ThreaMap {
         for (const p of pts) g.circle(p.x * BASE, p.y * BASE, 4 * s).fill({ color: WALL_COLORS.draft });
         if (d.cursor) g.circle(d.cursor.x * BASE, d.cursor.y * BASE, 3 * s).stroke({ width: 2 * s, color: WALL_COLORS.draft });
         layer.addChild(g);
+    }
+
+    // ----- Layers (stage 6) -----
+
+    /** The art on the scene's other layers, bottom first: [{ id, url, x, y, width, height, rotation, hiddenFromPlayers }] (squares). */
+    setOverlays(overlays) {
+        if (this.destroyed || !this.app) return;
+        this.overlays = (overlays || []).map(o => ({ ...o }));
+        this.drawOverlays();
+    }
+
+    /** The GM's notes: [{ id, x, y, text, inPlay }] (squares); none for anyone else. */
+    setNotes(notes) {
+        if (this.destroyed || !this.app) return;
+        this.notes = (notes || []).map(n => ({ ...n }));
+        this.drawNotes();
+    }
+
+    /** { editLayers, selectedOverlayId, selectedNoteId }: the GM's layer tool and what it has picked. */
+    setLayerOptions(options) {
+        if (!options || this.destroyed || !this.app) return;
+        if ('editLayers' in options) this.editLayers = !!options.editLayers;
+        if ('selectedOverlayId' in options) this.selectedOverlayId = options.selectedOverlayId || null;
+        if ('selectedNoteId' in options) this.selectedNoteId = options.selectedNoteId || null;
+        this.drawOverlays();
+        this.drawNotes();
+    }
+
+    /** The art shown, as the server sent it (for browser tests). */
+    shownOverlays() {
+        return this.overlays.map(o => ({ ...o }));
+    }
+
+    /** The notes shown (for browser tests). */
+    shownNotes() {
+        return this.notes.map(n => ({ ...n }));
+    }
+
+    /** Where a point of the map (squares) is on the canvas, in CSS pixels (for browser tests). */
+    screenPoint(x, y) {
+        if (!this.world) return null;
+        const p = this.world.toGlobal({ x: x * BASE, y: y * BASE });
+        return { x: p.x, y: p.y };
+    }
+
+    // Each picture once its texture is loaded (all at once, so a redraw doesn't flicker); the GM's
+    // view fades and frames what players aren't shown, and frames the picked one
+    async drawOverlays() {
+        const layer = this.layers && this.layers.overlays;
+        if (!layer) return;
+        const generation = this.overlayGeneration = (this.overlayGeneration || 0) + 1;
+        const items = this.scene ? this.overlays : [];
+        const textures = await Promise.all(items.map(o => this.texture(o.url)));
+        if (this.destroyed || generation !== this.overlayGeneration) return;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        const s = 1 / this.world.scale.x;
+        items.forEach((o, i) => {
+            const view = new Container();
+            view.position.set((o.x + o.width / 2) * BASE, (o.y + o.height / 2) * BASE);
+            view.rotation = (o.rotation || 0) * Math.PI / 180;
+            const w = o.width * BASE, h = o.height * BASE;
+            if (textures[i]) {
+                const sprite = new Sprite(textures[i]);
+                sprite.anchor.set(0.5);
+                sprite.width = w;
+                sprite.height = h;
+                sprite.alpha = o.hiddenFromPlayers ? 0.45 : 1;
+                view.addChild(sprite);
+            }
+            const picked = o.id === this.selectedOverlayId;
+            if (picked || o.hiddenFromPlayers) {
+                const frame = new Graphics();
+                frame.rect(-w / 2, -h / 2, w, h).stroke({ width: (picked ? 3 : 2) * s, color: picked ? WALL_COLORS.selected : HIDDEN_ART_COLOR });
+                view.addChild(frame);
+            }
+            view.threaOverlay = o;
+            layer.addChild(view);
+        });
+    }
+
+    // A pin and the start of the note's text, the same size on screen at any zoom
+    drawNotes() {
+        const layer = this.layers && this.layers.notes;
+        if (!layer) return;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        if (!this.scene) return;
+        const s = 1 / this.world.scale.x;
+        for (const n of this.notes) {
+            const marker = new Container();
+            marker.position.set(n.x * BASE, n.y * BASE);
+            const picked = n.id === this.selectedNoteId;
+            const pin = new Graphics();
+            pin.moveTo(0, -6).lineTo(0, 0).stroke({ width: 3, color: 0x000000 });
+            pin.circle(0, -14, 9).fill({ color: picked ? WALL_COLORS.selected : NOTE_COLOR }).stroke({ width: 2, color: 0x000000 });
+            const text = String(n.text || '');
+            const label = new Text({
+                text: text.length > 60 ? text.slice(0, 57) + '...' : text,
+                style: { fontFamily: 'sans-serif', fontSize: 12, fill: 0xffffff, stroke: { color: 0x000000, width: 3 }, wordWrap: true, wordWrapWidth: 200 }
+            });
+            label.anchor.set(0, 0.5);
+            label.position.set(13, -14);
+            marker.addChild(pin, label);
+            marker.alpha = n.inPlay === false ? 0.5 : 1;
+            marker.scale.set(s);
+            marker.threaNote = n;
+            layer.addChild(marker);
+        }
+    }
+
+    /** The note whose pin is under a screen point (CSS pixels), topmost first. */
+    noteAt(global) {
+        for (let i = this.notes.length - 1; i >= 0; i--) {
+            const n = this.notes[i];
+            const p = this.world.toGlobal({ x: n.x * BASE, y: n.y * BASE });
+            if (Math.hypot(global.x - p.x, global.y - (p.y - 14)) <= NOTE_HIT_PX) return n;
+        }
+        return null;
+    }
+
+    /** The topmost picture covering a point of the map (squares), its rotation counted. */
+    overlayAt(at) {
+        for (let i = this.overlays.length - 1; i >= 0; i--) {
+            const o = this.overlays[i];
+            const cx = o.x + o.width / 2, cy = o.y + o.height / 2;
+            const r = -(o.rotation || 0) * Math.PI / 180;
+            const dx = at.x - cx, dy = at.y - cy;
+            const lx = dx * Math.cos(r) - dy * Math.sin(r), ly = dx * Math.sin(r) + dy * Math.cos(r);
+            if (Math.abs(lx) <= o.width / 2 && Math.abs(ly) <= o.height / 2) return o;
+        }
+        return null;
     }
 
     // ----- Ruler -----

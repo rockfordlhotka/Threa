@@ -193,7 +193,8 @@ public static class AccessChecks
     /// (<see cref="CanUseMapImageAsync"/>); the game master of a table with a scene that places it,
     /// and that table's NPC agent (they see every layer of every scene); and a player at such a
     /// table only while the image is on a layer visible to players on the table's <b>active</b>
-    /// scene (the server never sends what the character can't see: GM layers, scenes taken down).
+    /// scene, or is the art of an object token there they may see (stage 6; the server never sends
+    /// what the character can't see: GM layers, hidden layers and objects, scenes taken down).
     /// Which tables have a scene placing an image comes from the <c>MapImageUses</c> index
     /// (<see cref="IMapImageDal.GetUsesAsync"/>); only a player's check reads one scene document,
     /// the table's active one.
@@ -232,8 +233,12 @@ public static class AccessChecks
                 continue;
             try
             {
-                var scene = await Dal<ISceneDal>(applicationContext).GetSceneAsync(sceneId);
+                var sceneDal = Dal<ISceneDal>(applicationContext);
+                var scene = await sceneDal.GetSceneAsync(sceneId);
                 if (Map.SceneView.PlayersSeeImage(scene.Document, image.Id))
+                    return true;
+                // An object token's own art (stage 6), while players may see the token
+                if (Map.SceneView.PlayersSeeImage(scene.Document, await sceneDal.GetTokensAsync(sceneId), image.Id))
                     return true;
             }
             catch (NotFoundException)
