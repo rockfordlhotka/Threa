@@ -209,6 +209,13 @@ public class MapEdit : BusinessBase<MapEdit>
         HeightSquares = SquaresCovering(BackgroundPixelHeight - OffsetY, PixelsPerSquare);
     }
 
+    /// <summary>Whether the size in squares is what <see cref="FitGridToImage"/> would give (always
+    /// true without an image): false once the GM has set it by hand.</summary>
+    public bool SizeFitsImage =>
+        BackgroundImageId == null || PixelsPerSquare <= 0
+        || WidthSquares == SquaresCovering(BackgroundPixelWidth - OffsetX, PixelsPerSquare)
+           && HeightSquares == SquaresCovering(BackgroundPixelHeight - OffsetY, PixelsPerSquare);
+
     private static int SquaresCovering(double pixels, double pixelsPerSquare) =>
         // Rounded first so 4000 / 100.0000001 doesn't become 41
         Math.Clamp((int)Math.Ceiling(Math.Round(pixels / pixelsPerSquare, 3)), 1, MaxSquares);

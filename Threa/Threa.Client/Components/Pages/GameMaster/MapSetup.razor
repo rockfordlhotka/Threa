@@ -127,17 +127,17 @@ else
                         <div class="col-6">
                             <label class="form-label" for="grid-w">Width (squares)</label>
                             <input id="grid-w" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
-                                   @bind="map.WidthSquares" data-testid="grid-width" />
+                                   @bind="map.WidthSquares" @bind:after="SizeEdited" data-testid="grid-width" />
                         </div>
                         <div class="col-6">
                             <label class="form-label" for="grid-h">Height (squares)</label>
                             <input id="grid-h" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
-                                   @bind="map.HeightSquares" data-testid="grid-height" />
+                                   @bind="map.HeightSquares" @bind:after="SizeEdited" data-testid="grid-height" />
                         </div>
                     </div>
                     @if (map.BackgroundImageId != null)
                     {
-                        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="map.FitGridToImage">Fit to image</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="FitToImage">Fit to image</button>
                         <div class="form-text mb-2">Width and height follow the image as you change the scale or offset; set them by hand afterwards if the map is smaller.</div>
                     }
 
@@ -236,6 +236,7 @@ else
         message = null;
         await vm.RefreshAsync(async () => (MapEdit?)await mapPortal.FetchAsync(Id));
         loadFailed = vm.Model == null;
+        sizeSetByHand = !(vm.Model?.SizeFitsImage ?? true);
     }
 
     private async Task UploadAsync(InputFileChangeEventArgs e)
@@ -259,6 +260,7 @@ else
             if (result.Image is { } image)
             {
                 map.SetBackgroundImage(image.Id, image.Width, image.Height);
+                sizeSetByHand = false;
                 message = result.AlreadyStored
                     ? "That image was already stored; it's the background now. Save to keep it."
                     : "Image uploaded. Line up the grid, then save.";
@@ -299,8 +301,23 @@ else
         GridMoved();
     }
 
-    // The map's size follows the image while the grid is being lined up
-    private void GridMoved() => vm.Model?.FitGridToImage();
+    // The map's size follows the image while the grid is being lined up, until the GM sets the
+    // size by hand (Fit to image hands it back to the image)
+    private bool sizeSetByHand;
+
+    private void GridMoved()
+    {
+        if (!sizeSetByHand)
+            vm.Model?.FitGridToImage();
+    }
+
+    private void SizeEdited() => sizeSetByHand = true;
+
+    private void FitToImage()
+    {
+        sizeSetByHand = false;
+        vm.Model?.FitGridToImage();
+    }
 
     private async Task SaveAsync()
     {

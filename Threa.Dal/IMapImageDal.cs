@@ -6,7 +6,7 @@ using Threa.Dal.Dto;
 namespace Threa.Dal;
 
 /// <summary>
-/// Map image bytes (design/BATTLE_MAP.md "Images"): stored once per content hash, read and written
+/// Map image bytes (design/BATTLE_MAP.md "Images"): stored once per content hash and uploader, read and written
 /// as streams so a 30 MB image is never one buffer. Deals in ids and streams only, so another
 /// database's large-object storage fits behind it.
 /// </summary>
@@ -15,7 +15,7 @@ namespace Threa.Dal;
 public interface IMapImageDal
 {
     /// <summary>
-    /// Stores an image, unless one with the same <see cref="MapImageDto.Hash"/> is stored already;
+    /// Stores an image, unless the same uploader stored one with the same <see cref="MapImageDto.Hash"/> already;
     /// either way returns the stored image's metadata. <paramref name="content"/> must hold exactly
     /// <see cref="MapImageDto.Length"/> bytes, from its current position.
     /// </summary>
@@ -24,8 +24,8 @@ public interface IMapImageDal
     /// <summary>An image's metadata, or null when there is none with that id.</summary>
     Task<MapImageDto?> GetInfoAsync(int id);
 
-    /// <summary>An image's metadata by its hash, or null.</summary>
-    Task<MapImageDto?> GetInfoByHashAsync(string hash);
+    /// <summary>The image with this hash that <paramref name="uploadedByPlayerId"/> uploaded, or null.</summary>
+    Task<MapImageDto?> GetInfoByHashAsync(string hash, int uploadedByPlayerId);
 
     /// <summary>
     /// Opens an image's bytes for reading, or returns null when there is none with that id. The

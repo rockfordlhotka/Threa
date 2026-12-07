@@ -305,7 +305,9 @@ internal static class SchemaInitializer
 
     // design/BATTLE_MAP.md "Map" and "Images": a map is one JSON document per row, with a row version
     // as characters and tables have; image bytes are BLOBs here too (Rocky 2026-12-06), one row per
-    // distinct content (Hash), so the one database file still backs up the whole game
+    // distinct content (Hash) and uploader, so the one database file still backs up the whole game
+    // and a GM re-importing a map doesn't store it twice (per uploader: an upload is what lets a GM
+    // use an image, so another GM's copy of the same bytes is their own row)
     private static void CreateMapTables(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, @"
@@ -331,7 +333,7 @@ internal static class SchemaInitializer
                 UploadedByPlayerId INTEGER NOT NULL,
                 CreatedAt TEXT NOT NULL
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS IX_MapImages_Hash ON MapImages(Hash);");
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_MapImages_Hash ON MapImages(Hash, UploadedByPlayerId);");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

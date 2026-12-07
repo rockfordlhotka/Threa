@@ -28,7 +28,7 @@ public sealed class MapImageUploadResult
 
     public bool Success => Image != null;
 
-    /// <summary>The same image was stored before (by anyone): nothing new was written.</summary>
+    /// <summary>The caller uploaded the same image before: nothing new was written.</summary>
     public bool AlreadyStored { get; }
 
     internal static MapImageUploadResult Stored(MapImageDto image, bool alreadyStored) => new(image, null, alreadyStored);
@@ -72,7 +72,7 @@ public sealed class MapImageRead : IDisposable, IAsyncDisposable
 
 /// <summary>
 /// Map images in and out (design/BATTLE_MAP.md "Images"): a GM uploads PNG, JPEG or WebP images up
-/// to <see cref="MaxBytes"/> and <see cref="MaxPixelsPerSide"/> a side, stored once per content hash;
+/// to <see cref="MaxBytes"/> and <see cref="MaxPixelsPerSide"/> a side, stored once per content hash and uploader;
 /// the image endpoint reads them for whoever may see them (<see cref="AccessChecks.CanReadMapImageAsync"/>).
 /// </summary>
 public class MapImageService
@@ -105,7 +105,8 @@ public class MapImageService
     /// <summary>
     /// Checks and stores an image the caller (a game master) uploads, read from
     /// <paramref name="content"/> to its end. The bytes go to a temporary file while they are
-    /// hashed and checked, never into one buffer. An image already stored isn't stored again.
+    /// hashed and checked, never into one buffer. An image the caller already uploaded isn't stored
+    /// again; another GM's copy of the same bytes doesn't count (an upload is what lets a GM use an image).
     /// </summary>
     public async Task<MapImageUploadResult> UploadAsync(Stream content, CancellationToken cancellationToken = default)
     {
@@ -142,7 +143,7 @@ public class MapImageService
             return MapImageUploadResult.Refused(TooManyPixelsMessage);
 
         var hex = Convert.ToHexStringLower(hash.GetHashAndReset());
-        if (await _dal.GetInfoByHashAsync(hex) is { } existing)
+        if (await _dal.GetInfoByHashAsync(hex, me) is { } existing)
             return MapImageUploadResult.Stored(existing, alreadyStored: true);
 
         file.Position = 0;

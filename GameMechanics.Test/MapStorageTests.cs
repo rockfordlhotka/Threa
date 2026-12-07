@@ -175,10 +175,12 @@ public class MapStorageTests : TestBase
         var bytes = MapImageHeaderTests.Png(100, 50);
 
         var first = await ImageDal.AddOrGetAsync(ImageInfo(bytes), new MemoryStream(bytes));
-        var second = await ImageDal.AddOrGetAsync(ImageInfo(bytes, uploadedBy: OtherGm), new MemoryStream(bytes));
+        var second = await ImageDal.AddOrGetAsync(ImageInfo(bytes), new MemoryStream(bytes));
+        var otherGms = await ImageDal.AddOrGetAsync(ImageInfo(bytes, uploadedBy: OtherGm), new MemoryStream(bytes));
 
         Assert.AreEqual(first.Id, second.Id);
-        Assert.AreEqual(Gm, second.UploadedByPlayerId);
+        Assert.AreNotEqual(first.Id, otherGms.Id, "stored once per hash and uploader");
+        Assert.AreEqual(OtherGm, otherGms.UploadedByPlayerId);
         await using var stream = await ImageDal.OpenReadAsync(first.Id);
         Assert.IsNotNull(stream);
         CollectionAssert.AreEqual(bytes, await ReadAllAsync(stream));
@@ -208,7 +210,7 @@ public class MapStorageTests : TestBase
         info.Length = bytes.Length + 10;
 
         await Assert.ThrowsAsync<OperationFailedException>(() => ImageDal.AddOrGetAsync(info, new MemoryStream(bytes)));
-        Assert.IsNull(await ImageDal.GetInfoByHashAsync(info.Hash));
+        Assert.IsNull(await ImageDal.GetInfoByHashAsync(info.Hash, info.UploadedByPlayerId));
     }
 
     [TestMethod]
@@ -256,11 +258,28 @@ public class MapStorageTests : TestBase
         var bytes = MapImageHeaderTests.Png(640, 480);
         var first = await ImageService.UploadAsync(new MemoryStream(bytes));
 
-        SignInAsGm(OtherGm);
         var second = await ImageService.UploadAsync(new MemoryStream(bytes));
 
         Assert.IsTrue(second.AlreadyStored);
         Assert.AreEqual(first.Image!.Id, second.Image!.Id);
+    }
+
+    [TestMethod]
+    public async Task UploadAsync_SameImageByAnotherGm_IsTheirsToUse()
+    {
+        Init();
+        SignInAsGm();
+        var bytes = MapImageHeaderTests.Png(640, 480);
+        var first = await ImageService.UploadAsync(new MemoryStream(bytes));
+
+        SignInAsGm(OtherGm);
+        var second = await ImageService.UploadAsync(new MemoryStream(bytes));
+
+        Assert.IsTrue(second.Success, second.Error);
+        Assert.IsFalse(second.AlreadyStored, "another GM's copy doesn't count as theirs");
+        Assert.AreNotEqual(first.Image!.Id, second.Image!.Id);
+        await using var read = await ImageService.ReadAsync(second.Image.Id);
+        Assert.AreEqual(MapImageReadStatus.Ok, read.Status);
     }
 
     [TestMethod]
@@ -604,5 +623,22 @@ public class MapStorageTests : TestBase
         map.SetBackgroundImage(1, pixels, pixels);
 
         Assert.AreEqual(expected, map.WidthSquares);
+    }
+
+    [TestMethod]
+    public async Task SizeFitsImage_SizeSetByHand_IsFalse()
+    {
+        Init();
+        SignInAsGm();
+        var map = await MapPortal.CreateAsync();
+        map.PixelsPerSquare = 100;
+        map.SetBackgroundImage(1, 4000, 3000);
+        Assert.IsTrue(map.SizeFitsImage);
+
+        map.WidthSquares = 30;
+
+        Assert.IsFalse(map.SizeFitsImage);
+        map.FitGridToImage();
+        Assert.IsTrue(map.SizeFitsImage);
     }
 }

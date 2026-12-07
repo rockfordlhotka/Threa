@@ -6,7 +6,7 @@ namespace Threa.Services;
 /// <summary>
 /// <c>GET /maps/images/{id}</c>: a stored map image's bytes (design/BATTLE_MAP.md "Images"), for
 /// whoever may see it (<see cref="MapImageService.ReadAsync"/>, which asks
-/// <c>AccessChecks.CanReadMapImageAsync</c>). An id's bytes never change (rows are stored once per
+/// <c>AccessChecks.CanReadMapImageAsync</c>). An id's bytes never change (rows are stored once per uploader and
 /// content hash), so the browser may keep them for a year; the ETag is the hash.
 /// </summary>
 public static class MapImageEndpoint

@@ -42,7 +42,7 @@ public class MapImageDal : IMapImageDal
                 using var insert = connection.CreateCommand(@"
                     INSERT INTO MapImages (Hash, ContentType, Width, Height, Length, Data, UploadedByPlayerId, CreatedAt)
                     VALUES (@Hash, @ContentType, @Width, @Height, @Length, zeroblob(@Length), @UploadedByPlayerId, @CreatedAt)
-                    ON CONFLICT(Hash) DO NOTHING
+                    ON CONFLICT(Hash, UploadedByPlayerId) DO NOTHING
                     RETURNING Id");
                 insert.Parameters.AddWithValue("@Hash", image.Hash);
                 insert.Parameters.AddWithValue("@ContentType", image.ContentType);
@@ -55,8 +55,8 @@ public class MapImageDal : IMapImageDal
 
                 if (id == null || id is DBNull)
                 {
-                    // Already stored: the same bytes uploaded before
-                    return await GetInfoByHashAsync(image.Hash)
+                    // Already stored: the same uploader sent the same bytes before
+                    return await GetInfoByHashAsync(image.Hash, image.UploadedByPlayerId)
                         ?? throw new OperationFailedException("Error adding map image");
                 }
 
@@ -120,13 +120,14 @@ public class MapImageDal : IMapImageDal
         }
     }
 
-    public async Task<MapImageDto?> GetInfoByHashAsync(string hash)
+    public async Task<MapImageDto?> GetInfoByHashAsync(string hash, int uploadedByPlayerId)
     {
         using var connection = _db.Open();
         try
         {
-            using var command = connection.CreateCommand($"SELECT {InfoColumns} FROM MapImages WHERE Hash = @Hash");
+            using var command = connection.CreateCommand($"SELECT {InfoColumns} FROM MapImages WHERE Hash = @Hash AND UploadedByPlayerId = @UploadedBy");
             command.Parameters.AddWithValue("@Hash", hash);
+            command.Parameters.AddWithValue("@UploadedBy", uploadedByPlayerId);
             using var reader = await command.ExecuteReaderAsync();
             return reader.Read() ? ReadInfo(reader) : null;
         }

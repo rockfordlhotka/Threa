@@ -216,8 +216,8 @@ long cache headers.
 - Storage (migration 9): `Maps` (Id, OwnerPlayerId, Name, Json, Version, CreatedAt, UpdatedAt;
   indexed by owner) holds the model above as one JSON document per row (`MapDto`, `MapDocumentDto`
   and the element DTOs in `Threa.Dal/Dto/MapDto.cs`; coordinates and radii in grid squares,
-  colors CSS hex). `MapImages` (Id, Hash unique, ContentType, Width, Height, Length, Data BLOB,
-  UploadedByPlayerId, CreatedAt). `IMapDal`, `IMapImageDal` (`AddOrGetAsync` by hash, `OpenReadAsync`
+  colors CSS hex). `MapImages` (Id, Hash, ContentType, Width, Height, Length, Data BLOB,
+  UploadedByPlayerId, CreatedAt; unique per Hash and uploader). `IMapDal`, `IMapImageDal` (`AddOrGetAsync` by hash and uploader, `OpenReadAsync`
   a stream that holds its connection until disposed; SQLite incremental blob I/O both ways).
 - The grid's `OffsetX`/`OffsetY` are **background image pixels** (where the grid's corner falls on
   the image) and `PixelsPerSquare` is the image's scale; the background's placement on the
@@ -230,13 +230,20 @@ long cache headers.
 - Upload (`MapImageService.UploadAsync`, game masters only): the bytes go to a temporary file while
   they are hashed and counted (refused past 30 MB), the type and size come from the header
   (`MapImageHeader`: PNG IHDR, JPEG SOFn, WebP VP8/VP8L/VP8X; nothing else is accepted; refused past
-  8192 px a side), and an image already stored (same SHA-256) isn't stored again.
+  8192 px a side), and an image the same GM already uploaded (same SHA-256) isn't stored again.
+  Another GM's copy of the same bytes is stored as their own row: an upload is what lets a GM use
+  an image, so sharing one row would lock the second GM out.
 - The endpoint (`Threa/Services/MapImageEndpoint.cs`) answers 401 signed out, 403 not allowed, 404
   missing; `Cache-Control: private, max-age=31536000, immutable`, ETag = the hash (304 on a match).
   Who may see an image: an administrator, the GM who uploaded it, the owner of a map that places it
   (`AccessChecks.CanReadMapImageAsync`, where stage 3 adds members of a table with a scene using it).
 - Deleting a map keeps its images (another map or, later, a scene may use them). Images no map or
-  scene uses are left in the database; a cleanup can come later.
+  scene uses (including uploads never saved to a map) are left in the database; a cleanup can
+  come later.
+- Known costs, fine at today's scale: serving an image keeps a SQLite read open for the whole
+  download (WAL checkpoints wait for it), and "a map that places it" scans every map's JSON
+  (`GetOwnersOfMapsUsingImageAsync`). Stage 3 should keep a table of which maps and scenes use
+  which image rather than add another JSON scan.
 - Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
   (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
   nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
