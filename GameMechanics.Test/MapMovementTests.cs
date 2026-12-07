@@ -1,0 +1,602 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.GamePlay;
+using GameMechanics.Map;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
+using GameMechanics.Player;
+using GameMechanics.Time;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Battle map stage 8 (design/BATTLE_MAP.md "Movement", "Built (stage 8)"): moves metered by the
+/// round in combat, the sprint offered and paid with the move, the Play page's sprint raising the
+/// round's limit, round end clearing it, difficult terrain, and leaving an opponent's reach.
+/// </summary>
+[TestClass]
+public class MapMovementTests : TestBase
+{
+    private const int Gm = 50, Alice = 101, Bob = 102;
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private sealed record World(Guid TableId, int SceneId, int AlicePc, int BobPc, int Npc, int HiddenNpc, Guid AliceToken);
+
+    private ISceneDal SceneDal => Services!.GetRequiredService<ISceneDal>();
+    private ITableDal TableDal => Services!.GetRequiredService<ITableDal>();
+    private TableTimeService Time => Services!.GetRequiredService<TableTimeService>();
+    private IDataPortal<T> Portal<T>() where T : Csla.Core.ICslaObject => Services!.GetRequiredService<IDataPortal<T>>();
+
+    private void SignInAsGm() => SignIn(Gm, Roles.GameMaster);
+    private void SignInAsPlayer(int id) => SignIn(id, Roles.Player);
+    private static async Task<string> RefusedAsync(Func<Task> action) =>
+        (await Assert.ThrowsAsync<DataPortalException>(action)).BusinessExceptionMessage;
+
+    /// <summary>
+    /// The GM's table (Alice's and Bob's characters, a visible NPC and a hidden one, each with 6 AP
+    /// and 10 FAT) with the GM's 20 × 10 map (1.5 m squares) up and Alice's token at (2.5, 2.5).
+    /// Signed in as the GM; in combat when <paramref name="combat"/>.
+    /// </summary>
+    private async Task<World> SetupAsync(bool combat = true)
+    {
+        InitServices(seedData: false);
+        var portal = Portal<CharacterEdit>();
+        async Task<int> NewCharacterAsync(int playerId, string name, bool npc = false, bool visible = true)
+        {
+            var c = portal.Create(playerId);
+            c.Name = name;
+            c.IsNpc = npc;
+            c.VisibleToPlayers = visible;
+            c.ActionPoints.Available = 6;
+            c.Fatigue.Value = 10;
+            return (await c.SaveAsync()).Id;
+        }
+        var alice = await NewCharacterAsync(Alice, "Alia");
+        var bob = await NewCharacterAsync(Bob, "Borin");
+        var npc = await NewCharacterAsync(Gm, "Goblin", npc: true);
+        var hidden = await NewCharacterAsync(Gm, "Lurker", npc: true, visible: false);
+        var table = await TableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Keep", GameMasterId = Gm, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active
+        });
+        foreach (var (id, playerId) in new[] { (alice, Alice), (bob, Bob), (npc, Gm), (hidden, Gm) })
+            await TableDal.AddCharacterToTableAsync(new TableCharacter { TableId = table.Id, CharacterId = id, PlayerId = playerId, JoinedAt = DateTime.UtcNow });
+
+        SignInAsGm();
+        var map = await Portal<MapEdit>().CreateAsync();
+        map.Name = "Field";
+        map.WidthSquares = 20;
+        map.HeightSquares = 10;
+        map = await map.SaveAsync();
+        var sceneId = (await Portal<SceneActivator>().ExecuteAsync(table.Id, SceneActivation.FromMap, map.Id)).SceneId!.Value;
+        await Portal<TokenPlacer>().ExecuteAsync(table.Id, alice, 2.5, 2.5);
+        var aliceToken = (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == alice).Id;
+        if (combat)
+            Assert.IsTrue((await Time.StartCombatAsync(table.Id)).Changed);
+        return new World(table.Id, sceneId, alice, bob, npc, hidden, aliceToken);
+    }
+
+    private async Task<SceneTokenDto> TokenAsync(Guid id) => (await SceneDal.GetTokenAsync(id))!;
+
+    private async Task<Guid> PlaceAsync(World w, int characterId, double x, double y)
+    {
+        SignInAsGm();
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, characterId, x, y);
+        return (await SceneDal.GetTokensAsync(w.SceneId)).Single(t => t.CharacterId == characterId).Id;
+    }
+
+    private Task<TokenMover> MoveAsync(World w, Guid token, double x, double y) =>
+        Portal<TokenMover>().ExecuteAsync(w.TableId, token, x, y);
+
+    private Task<TokenMover> SprintAndMoveAsync(World w, Guid token, double x, double y, SprintKind kind,
+        ActionCostType cost = ActionCostType.OneAPOneFat) =>
+        Portal<TokenMover>().ExecuteAsync(w.TableId, token, x, y, kind, cost);
+
+    private async Task<CharacterEdit> CharacterAsync(int id)
+    {
+        SignInAsGm();
+        return await Portal<CharacterEdit>().FetchAsync(id);
+    }
+
+    private async Task<List<string>> CollectLogAsync(Guid tableId, Func<Task> action)
+    {
+        var lines = new List<string>();
+        using (Services!.GetRequiredService<IActivityLogService>().Subscribe(tableId, m => lines.Add(m.Message)))
+            await action();
+        return lines;
+    }
+
+    // ----- MapMovement -----
+
+    [TestMethod]
+    [DataRow(TokenRoundSprint.None, false, 4)]
+    [DataRow(TokenRoundSprint.Sprint, false, 9)]
+    [DataRow(TokenRoundSprint.FullRound, false, 25)]
+    [DataRow(TokenRoundSprint.None, true, 1)]
+    [DataRow(TokenRoundSprint.Sprint, true, 4)]
+    [DataRow(TokenRoundSprint.FullRound, true, 16)]
+    public void LimitMeters_SprintAndTerrain_OneRangeCategoryLessInDifficultTerrain(TokenRoundSprint sprint, bool difficult, int meters) =>
+        Assert.AreEqual(meters, MapMovement.LimitMeters(sprint, difficult));
+
+    [TestMethod]
+    [DataRow(0.0, 4.0, TokenRoundSprint.None, true, TokenRoundSprint.None)]
+    [DataRow(3.0, 3.0, TokenRoundSprint.None, false, TokenRoundSprint.Sprint)]
+    [DataRow(3.0, 9.0, TokenRoundSprint.None, false, TokenRoundSprint.FullRound)]
+    [DataRow(6.0, 3.0, TokenRoundSprint.Sprint, true, TokenRoundSprint.None)]
+    [DataRow(6.0, 4.5, TokenRoundSprint.Sprint, false, TokenRoundSprint.FullRound)]
+    [DataRow(20.0, 6.0, TokenRoundSprint.FullRound, false, TokenRoundSprint.None)]
+    [DataRow(0.0, 30.0, TokenRoundSprint.None, false, TokenRoundSprint.None)]
+    public void Check_RoundTotal_AllowedOrTheSprintThatWould(double moved, double meters, TokenRoundSprint sprint, bool allowed, TokenRoundSprint needed)
+    {
+        var check = MapMovement.Check("Alia", moved, meters, sprint, difficult: false);
+
+        Assert.AreEqual(allowed, check.Allowed);
+        Assert.AreEqual(needed, check.SprintNeeded);
+        Assert.AreEqual(allowed, check.Refusal == null);
+    }
+
+    [TestMethod]
+    public void Check_PastFreePositioning_SaysHowFarAndWhatASprintGives()
+    {
+        var check = MapMovement.Check("Alia", 3, 3, TokenRoundSprint.None, difficult: false);
+
+        StringAssert.Contains(check.Refusal, "Alia has moved 3 m this round");
+        StringAssert.Contains(check.Refusal, "6 m is more than the 4 m free positioning allows");
+        StringAssert.Contains(check.Refusal, "A sprint (an action: 1 AP + 1 FAT, or 2 AP) allows 9 m");
+    }
+
+    [TestMethod]
+    public void DifficultRegions_Shapes_InMeters()
+    {
+        var doc = new MapDocumentDto { Grid = new MapGridDto { MetersPerSquare = 2 } };
+        doc.Regions.Add(new MapRegionDto { Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Difficult, Points = [new() { X = 3, Y = 1 }, new() { X = 1, Y = 3 }] });
+        doc.Regions.Add(new MapRegionDto { Shape = MapRegionShape.Circle, Terrain = MapTerrain.Difficult, Points = [new() { X = 10, Y = 10 }], Radius = 1 });
+        doc.Regions.Add(new MapRegionDto { Shape = MapRegionShape.Polygon, Terrain = MapTerrain.Normal, Points = [new() { X = 0, Y = 0 }, new() { X = 1, Y = 0 }, new() { X = 0, Y = 1 }] });
+
+        var regions = MapMovement.DifficultRegions(doc);
+
+        Assert.HasCount(2, regions);
+        Assert.IsTrue(regions[0].Shape.Contains(new MapPoint(4, 4)), "the rectangle from (2, 2) m to (6, 6) m");
+        Assert.IsFalse(regions[0].Shape.Contains(new MapPoint(7, 4)));
+        Assert.IsTrue(regions[1].Shape.Contains(new MapPoint(21.5, 20)), "the circle, 2 m round (20, 20) m");
+    }
+
+    // ----- Metering -----
+
+    [TestMethod]
+    public async Task TokenMover_OutOfCombat_FreeAndUnmetered()
+    {
+        var w = await SetupAsync(combat: false);
+        SignInAsPlayer(Alice);
+
+        var moved = await MoveAsync(w, w.AliceToken, 15.5, 2.5);
+
+        Assert.IsTrue(moved.Moved);
+        Assert.AreEqual(15.5, moved.X, 1e-9);
+        Assert.AreEqual(0, moved.LimitMeters);
+        Assert.AreEqual(0, (await TokenAsync(w.AliceToken)).MovedThisRound);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_InCombat_RecordsTheMetersMoved()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        var moved = await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+
+        Assert.IsTrue(moved.Moved);
+        Assert.AreEqual(3.0, moved.MovedThisRound, 1e-9);
+        Assert.AreEqual(4, moved.LimitMeters);
+        Assert.AreEqual(3.0, (await TokenAsync(w.AliceToken)).MovedThisRound, 1e-9);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_PastFreePositioning_RefusedWithASprintOffered()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+
+        var refused = await MoveAsync(w, w.AliceToken, 6.5, 2.5);
+
+        Assert.IsFalse(refused.Moved);
+        StringAssert.Contains(refused.Refusal, "Alia has moved 3 m this round");
+        StringAssert.Contains(refused.Refusal, "allows 9 m");
+        Assert.AreEqual(TokenRoundSprint.Sprint, refused.SprintOffer);
+        Assert.AreEqual(string.Empty, refused.SprintOfferRefusal);
+        Assert.AreEqual(ActionCostType.OneAPOneFat, refused.SprintCostType);
+        Assert.AreEqual(4.5, refused.X, 1e-9, "the token stays where it was");
+        var token = await TokenAsync(w.AliceToken);
+        Assert.AreEqual(4.5, token.X, 1e-9);
+        Assert.AreEqual(3.0, token.MovedThisRound, 1e-9);
+        Assert.AreEqual(6, (await CharacterAsync(w.AlicePc)).ActionPoints.Available, "nothing paid");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_SprintAndMove_PaysOnceAndAllowsUpToNine()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+
+        List<string> log = [];
+        log = await CollectLogAsync(w.TableId, async () =>
+        {
+            var sprinted = await SprintAndMoveAsync(w, w.AliceToken, 6.5, 2.5, SprintKind.Sprint);
+            Assert.IsTrue(sprinted.Moved);
+            Assert.AreEqual(6.0, sprinted.MovedThisRound, 1e-9);
+            Assert.AreEqual(9, sprinted.LimitMeters);
+        });
+        Assert.IsTrue(log.Any(l => l.Contains("Alia sprints (up to 9 m)")), string.Join(" | ", log));
+
+        var alia = await CharacterAsync(w.AlicePc);
+        Assert.AreEqual(5, alia.ActionPoints.Available);
+        Assert.AreEqual(9, alia.Fatigue.Value);
+        Assert.AreEqual(1, alia.ActionPoints.ActionsTakenThisRound);
+        Assert.AreEqual(TokenRoundSprint.Sprint, (await TokenAsync(w.AliceToken)).RoundSprint);
+
+        // Up to 9 m in all without paying again
+        SignInAsPlayer(Alice);
+        var more = await MoveAsync(w, w.AliceToken, 8.5, 2.5);
+        Assert.IsTrue(more.Moved);
+        Assert.AreEqual(9.0, more.MovedThisRound, 1e-9);
+        Assert.AreEqual(5, (await CharacterAsync(w.AlicePc)).ActionPoints.Available, "paid once");
+
+        // Past 9 m: a full-round sprint would do it, but Alia has acted (the sprint)
+        SignInAsPlayer(Alice);
+        var past = await MoveAsync(w, w.AliceToken, 9.5, 2.5);
+        Assert.IsFalse(past.Moved);
+        Assert.AreEqual(TokenRoundSprint.FullRound, past.SprintOffer);
+        StringAssert.Contains(past.SprintOfferRefusal, "takes the whole round");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_SprintWhenTheMoveFits_NotCharged()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        var moved = await SprintAndMoveAsync(w, w.AliceToken, 4.5, 2.5, SprintKind.Sprint);
+
+        Assert.IsTrue(moved.Moved);
+        Assert.AreEqual(4, moved.LimitMeters);
+        Assert.AreEqual(6, (await CharacterAsync(w.AlicePc)).ActionPoints.Available);
+        Assert.AreEqual(TokenRoundSprint.None, (await TokenAsync(w.AliceToken)).RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_FullRoundSprint_BeforeActing_MovesUpToTwentyFive()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        var refused = await MoveAsync(w, w.AliceToken, 10.5, 2.5); // 12 m
+        Assert.IsFalse(refused.Moved);
+        Assert.AreEqual(TokenRoundSprint.FullRound, refused.SprintOffer);
+        Assert.AreEqual(string.Empty, refused.SprintOfferRefusal);
+
+        var sprinted = await SprintAndMoveAsync(w, w.AliceToken, 10.5, 2.5, SprintKind.FullRound, ActionCostType.TwoAP);
+
+        Assert.IsTrue(sprinted.Moved);
+        Assert.AreEqual(25, sprinted.LimitMeters);
+        var alia = await CharacterAsync(w.AlicePc);
+        Assert.AreEqual(0, alia.ActionPoints.Available, "the round's other AP is held");
+        Assert.IsTrue(alia.ActionPoints.Locked > 0);
+        Assert.AreEqual(TokenRoundSprint.FullRound, (await TokenAsync(w.AliceToken)).RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_FullRoundSprintAfterActing_RefusedAndNothingChanges()
+    {
+        var w = await SetupAsync();
+        var alia = await CharacterAsync(w.AlicePc);
+        alia.ActionPoints.PayAction(ActionCost.For(ActionCostType.TwoAP));
+        _ = await alia.SaveAsync();
+        SignInAsPlayer(Alice);
+
+        var refused = await MoveAsync(w, w.AliceToken, 10.5, 2.5);
+        StringAssert.Contains(refused.SprintOfferRefusal, "takes the whole round");
+        var message = await RefusedAsync(() => SprintAndMoveAsync(w, w.AliceToken, 10.5, 2.5, SprintKind.FullRound));
+
+        StringAssert.Contains(message, "takes the whole round");
+        Assert.AreEqual(4, (await CharacterAsync(w.AlicePc)).ActionPoints.Available, "only the earlier action paid");
+        var token = await TokenAsync(w.AliceToken);
+        Assert.AreEqual(2.5, token.X, 1e-9);
+        Assert.AreEqual(0, token.MovedThisRound);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_SprintThatStillFallsShort_UndoesThePayment()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        // 12 m needs a full-round sprint; a sprint action (9 m) isn't enough
+        var message = await RefusedAsync(() => SprintAndMoveAsync(w, w.AliceToken, 10.5, 2.5, SprintKind.Sprint));
+
+        StringAssert.Contains(message, "the 9 m a sprint allows");
+        Assert.AreEqual(6, (await CharacterAsync(w.AlicePc)).ActionPoints.Available);
+        Assert.AreEqual(TokenRoundSprint.None, (await TokenAsync(w.AliceToken)).RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_Gm_NeverMeteredOrCharged_NpcMovesRecorded()
+    {
+        var w = await SetupAsync();
+        var goblin = await PlaceAsync(w, w.Npc, 12.5, 6.5);
+
+        var pc = await MoveAsync(w, w.AliceToken, 18.5, 2.5); // 24 m
+        var npc = await MoveAsync(w, goblin, 14.5, 6.5);
+
+        Assert.IsTrue(pc.Moved);
+        Assert.AreEqual(0, (await TokenAsync(w.AliceToken)).MovedThisRound, "the GM placing a PC isn't the PC moving");
+        Assert.AreEqual(3.0, (await TokenAsync(goblin)).MovedThisRound, 1e-9, "the GM moving an NPC is the NPC moving");
+        Assert.AreEqual(0, npc.LimitMeters, "never metered");
+        Assert.AreEqual(6, (await CharacterAsync(w.AlicePc)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_WallStopsTheMove_MetersToWhereItStopped()
+    {
+        var w = await SetupAsync();
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 4.0, 0.0, 4.0, 10.0 }, WallKind.Wall);
+        SignInAsPlayer(Alice);
+
+        // A 6 m drop past a wall 2.25 m away: stopped at the wall, within free positioning
+        var moved = await MoveAsync(w, w.AliceToken, 6.5, 2.5);
+
+        Assert.IsTrue(moved.Moved);
+        Assert.IsTrue(moved.Blocked);
+        Assert.AreEqual((moved.X - 2.5) * 1.5, moved.MovedThisRound, 1e-6);
+        Assert.IsTrue(moved.MovedThisRound < 2.25);
+    }
+
+    // ----- The Play page's Sprint -----
+
+    [TestMethod]
+    public async Task TokenSprintRecorder_SprintTile_RaisesTheRoundsLimit()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        var recorded = await Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.Sprint);
+
+        Assert.IsTrue(recorded.Recorded);
+        Assert.AreEqual(TokenRoundSprint.Sprint, (await TokenAsync(w.AliceToken)).RoundSprint);
+        SignInAsPlayer(Alice);
+        var moved = await MoveAsync(w, w.AliceToken, 6.5, 2.5); // 6 m
+        Assert.IsTrue(moved.Moved);
+        Assert.AreEqual(9, moved.LimitMeters);
+    }
+
+    [TestMethod]
+    public async Task TokenSprintRecorder_SprintsDontAddUp_TheHighestStays()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        await Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.FullRound);
+        await Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.Sprint);
+
+        Assert.AreEqual(TokenRoundSprint.FullRound, (await TokenAsync(w.AliceToken)).RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task TokenSprintRecorder_OutOfCombatOrNoToken_RecordsNothing()
+    {
+        var w = await SetupAsync(combat: false);
+        SignInAsPlayer(Alice);
+        Assert.IsFalse((await Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.Sprint)).Recorded);
+
+        SignInAsGm();
+        await Time.StartCombatAsync(w.TableId);
+        SignInAsPlayer(Bob);
+        Assert.IsFalse((await Portal<TokenSprintRecorder>().ExecuteAsync(w.BobPc, w.TableId, SprintKind.Sprint)).Recorded, "Borin has no token");
+    }
+
+    [TestMethod]
+    public async Task TokenSprintRecorder_SomeoneElsesCharacter_Denied()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Bob);
+
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(() =>
+            Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.FullRound));
+    }
+
+    // ----- Round end -----
+
+    private async Task<World> MovedAndSprintedAsync()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        await SprintAndMoveAsync(w, w.AliceToken, 6.5, 2.5, SprintKind.Sprint);
+        var token = await TokenAsync(w.AliceToken);
+        Assert.AreEqual(6.0, token.MovedThisRound, 1e-9);
+        Assert.AreEqual(TokenRoundSprint.Sprint, token.RoundSprint);
+        SignInAsGm();
+        return w;
+    }
+
+    private async Task AssertClearedAsync(World w)
+    {
+        var token = await TokenAsync(w.AliceToken);
+        Assert.AreEqual(0, token.MovedThisRound);
+        Assert.AreEqual(TokenRoundSprint.None, token.RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_RoundEnds_ClearsTheRoundsMovement()
+    {
+        var w = await MovedAndSprintedAsync();
+
+        var updates = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add))
+            await Time.AdvanceRoundsAsync(w.TableId);
+
+        await AssertClearedAsync(w);
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokensChanged), "the map views fetch the tokens again");
+        // A fresh 4 m
+        SignInAsPlayer(Alice);
+        var moved = await MoveAsync(w, w.AliceToken, 9.0, 2.5);
+        Assert.IsTrue(moved.Moved);
+        Assert.AreEqual(4, moved.LimitMeters);
+    }
+
+    [TestMethod]
+    public async Task AdvanceTime_TimeSkip_ClearsTheRoundsMovement()
+    {
+        var w = await MovedAndSprintedAsync();
+
+        await Time.AdvanceTimeAsync(w.TableId, 60);
+
+        await AssertClearedAsync(w);
+    }
+
+    [TestMethod]
+    public async Task EndCombat_ClearsTheRoundsMovement()
+    {
+        var w = await MovedAndSprintedAsync();
+
+        await Time.EndCombatAsync(w.TableId);
+
+        await AssertClearedAsync(w);
+    }
+
+    [TestMethod]
+    public async Task StartAndEndCombat_NothingMoved_MapViewsStillFetchAgain()
+    {
+        var w = await SetupAsync(combat: false);
+
+        var updates = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add))
+        {
+            await Time.StartCombatAsync(w.TableId);
+            await Time.EndCombatAsync(w.TableId);
+        }
+
+        Assert.AreEqual(2, updates.Count(u => u.Kind == MapUpdateKind.TokensChanged), "they show the round's movement only in combat");
+    }
+
+    [TestMethod]
+    public async Task StartCombat_StartsFromNothing()
+    {
+        var w = await SetupAsync(combat: false);
+        await SceneDal.SetRoundMovementAsync(w.AliceToken, 7, TokenRoundSprint.FullRound);
+
+        await Time.StartCombatAsync(w.TableId);
+
+        await AssertClearedAsync(w);
+    }
+
+    [TestMethod]
+    public async Task ClearRoundMovementAsync_OnlyThatTablesScenes()
+    {
+        var w = await SetupAsync();
+        var other = await TableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Elsewhere", GameMasterId = Gm, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active
+        });
+        var otherScene = await SceneDal.AddSceneAsync(new SceneDto { TableId = other.Id, Name = "There" });
+        var otherToken = await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = otherScene.Id, Name = "Crate", Kind = SceneTokenKind.Object, MovedThisRound = 2 });
+        await SceneDal.SetRoundMovementAsync(w.AliceToken, 3, TokenRoundSprint.Sprint);
+
+        Assert.AreEqual(1, await SceneDal.ClearRoundMovementAsync(w.TableId));
+
+        await AssertClearedAsync(w);
+        Assert.AreEqual(2, (await TokenAsync(otherToken.Id)).MovedThisRound);
+    }
+
+    // ----- Difficult terrain -----
+
+    [TestMethod]
+    public async Task TokenMover_ThroughDifficultTerrain_LimitOneRangeCategoryLess()
+    {
+        var w = await SetupAsync();
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Mud", Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Difficult,
+            Points = [new() { X = 3, Y = 0 }, new() { X = 5, Y = 10 }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        SignInAsPlayer(Alice);
+
+        // 3 m through the mud: past the 1 m free positioning allows there; a sprint allows 4 m
+        var refused = await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+        Assert.IsFalse(refused.Moved);
+        StringAssert.Contains(refused.Refusal, "the 1 m free positioning allows through difficult terrain");
+        Assert.AreEqual(TokenRoundSprint.Sprint, refused.SprintOffer);
+
+        // The same 3 m the other way, on firm ground, is free
+        var firm = await MoveAsync(w, w.AliceToken, 0.5, 2.5);
+        Assert.IsTrue(firm.Moved);
+    }
+
+    // ----- Leaving reach -----
+
+    [TestMethod]
+    public async Task TokenMover_LeavesAnOpponentsReach_LoggedForTheGm()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 3.5, 2.5);       // next to Alia
+        await PlaceAsync(w, w.HiddenNpc, 2.5, 3.5); // next to her too, but players don't see it
+        await PlaceAsync(w, w.BobPc, 2.5, 1.5);     // a friend
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, 0.5, 2.5));
+
+        Assert.IsTrue(log.Contains("Alia leaves Goblin's reach (may allow an opportunity attack, GM's call)."), string.Join(" | ", log));
+        Assert.IsFalse(log.Any(l => l.Contains("Lurker")), "a hidden NPC's name isn't put in the table's log");
+        Assert.IsFalse(log.Any(l => l.Contains("Borin")), "not an opponent");
+    }
+
+    [TestMethod]
+    public async Task TokenMover_StaysInReach_NothingLogged()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 3.5, 2.5);
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, 2.5, 3.5)); // still diagonal to it
+
+        Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
+    }
+
+    // ----- What a viewer is sent -----
+
+    [TestMethod]
+    public async Task SceneView_InCombat_HasTheRoundsMovement()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        await SprintAndMoveAsync(w, w.AliceToken, 6.5, 2.5, SprintKind.Sprint);
+
+        var view = await Portal<SceneView>().FetchAsync(w.TableId);
+
+        Assert.IsTrue(view.IsInCombat);
+        var mine = view.Tokens!.Single(t => t.IsMine);
+        Assert.AreEqual(6.0, mine.MovedThisRound, 1e-9);
+        Assert.AreEqual(TokenRoundSprint.Sprint, mine.RoundSprint);
+        Assert.AreEqual(9, mine.RoundLimitMeters);
+    }
+}

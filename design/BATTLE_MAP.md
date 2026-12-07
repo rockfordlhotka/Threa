@@ -215,7 +215,8 @@ Token
   SizeMeters              // footprint diameter; 1.0 for a human
   Hidden                  // Object tokens; a Character token follows Character.VisibleToPlayers
   Light?                  // a carried or placed light: radii, color
-  MovedThisRound          // meters, and the path, for the movement rules
+  MovedThisRound          // meters, for the movement rules (stage 8)
+  RoundSprint             // the sprint taken this round: none, sprint, full round (stage 8)
 ```
 
 - A character has at most one token per scene. Joining a table doesn't place one; the GM places
@@ -404,6 +405,66 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   (`TableTimeService`) clears `MovedThisRound`.
 - **Decided (Rocky 2026-12-06):** a player moves their own token at any time, as acting outside
   your phase isn't blocked today; the GM can lock token movement for the scene.
+
+**Built (stage 8): movement in rounds.**
+
+- Metering (`TokenMover`, `MapMovement`): only while the table `IsInCombat`; out of combat moves are
+  free and nothing is recorded. A player's move is measured along its checked path (from where the
+  token is stored to where walls let it stop; a straight line, as the canvas has no waypoints yet)
+  with `MapGeometry.PathLength`, and added to the token's `MovedThisRound` (meters). The round
+  allows 4 m of free positioning; a sprint action raises the round's limit to 9 m, a full-round
+  sprint to 25 m (`MapMovement.LimitMeters`). **Sprints don't add up**: the round's limit is the
+  highest sprint taken (MOVEMENT.md leaves stacking open; Rocky to confirm).
+- The allowance is kept **on the token row**: `SceneTokens.RoundSprint` (migration 11; none /
+  sprint / full round, `TokenRoundSprint`), next to `MovedThisRound`, rather than derived from the
+  character: a move then reads only its token row, never loads the character, and round end clears
+  both with one statement. A sprint taken before the GM places the token isn't on it (the player
+  takes it again on the map, or the GM moves the token).
+- A move that would take the round past its limit **isn't made** (not cut short): `TokenMover`
+  returns `Refusal` ("Alia has moved 3 m this round and this move is 3 m: 6 m is more than the 4 m
+  free positioning allows. A sprint (an action: 1 AP + 1 FAT, or 2 AP) allows 9 m this round."),
+  `SprintOffer` (the lowest sprint above the one taken that would allow it; none past 25 m) and
+  `SprintOfferRefusal` (`CombatService.SprintRefusal` on the stored character: a full-round sprint
+  only before acting). The Map tab puts the token back and shows the offer (`SprintOfferPanel`:
+  "Sprint (1 AP + 1 FAT, or 2 AP) and move?", the cost to choose; or why the character can't).
+  Accepting runs `TokenMover` again with the sprint and cost: in one unit of work it loads the
+  character as stored, pays through `CombatService.Sprint`, saves it, raises the token's
+  `RoundSprint` and moves; a refused sprint, or one that still doesn't allow the move, changes
+  nothing. A move that fits without the sprint isn't charged. The Play page runs it through its
+  `ICharacterOwner` (`CharacterSaving.RunCommandAsync`), so its character reloads; the sprint is
+  logged and a `CharacterUpdateMessage` published.
+- The Play page's Sprint tile (no map) records its sprint on the character's token on the table's
+  active scene after the save (`TokenSprintRecorder`, whoever may change the character; nothing out
+  of combat or without a token), so the map's limit rises with it.
+- **The GM's moves are never metered or charged.** The GM moving an NPC is the NPC moving, so it is
+  recorded in `MovedThisRound` (for the moving flags); the GM moving a player character is placing
+  or correcting it, so it isn't (Rocky to confirm).
+- Round end clears it: `TableTimeService` round advance, a time skip or set time of at least a
+  round, End Combat and Start Combat clear every token's `MovedThisRound` and `RoundSprint` on the
+  table's scenes (`ISceneDal.ClearRoundMovementAsync`, one `UPDATE`, right after the table is saved)
+  and publish `TokensChanged`.
+- Difficult terrain: a region with `Terrain = Difficult` (`MapMovement.DifficultRegions`: rectangle,
+  circle and polygon regions in meters) lowers the move's limit one range category when its path
+  crosses one (`PathLength(...).DifficultMeters > 0`): 4 m → 1 m, 9 m → 4 m, 25 m → 16 m, and the
+  round's whole movement must fit in it (Rocky to confirm: the alternative is to count only the
+  difficult meters dearer). There is no region editor yet (stage 9); regions come in with the map
+  document.
+- Moving flags: a token that has moved this round (`MovedThisRound > 0`, which only happens in
+  combat) fills in `IsMoving` on its character's attack (`AttackChoices.IsMoving`, -2 AV) and on its
+  defense against an attack (`DefenseChoices.IsMoving`, TV +2), as a default the attacker, defender
+  or GM can change, as stage 7 fills in range and cover (`MapTargetFacts.AttackerMoving` /
+  `TargetMoving`).
+- Leaving reach: when a player's move in combat takes their token from within an opponent's melee
+  reach (`MapQueries.MeleeReach`, stage 7's) to outside it, the activity log says "Alia leaves
+  Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
+  character tokens (player characters against NPCs); NPCs hidden from players are left out, as the
+  log is the whole table's.
+- Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round",
+  red past the limit, e.g. after a GM move); the sprint offer above the canvas. `threa-map.js` is
+  unchanged (a refused move is put back with its `moveToken`).
+- On a 1.5 m grid free positioning is two squares straight (3 m) or one diagonal and one straight
+  (3.6 m); two diagonal squares are 4.24 m and need a sprint. Limits have 1 cm of slack
+  (`MapMovement.ToleranceMeters`).
 
 ### Area effects and locations
 
@@ -605,7 +666,7 @@ read-modify-write in one unit of work):
 | `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
 | `TokenPlacer`, `TokenRemover` | commands | The table's GM |
-| `TokenMover` | command | The token's player (rules apply) or the GM (free) |
+| `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player (rules apply) or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `DoorSetter` (built), `LayerRevealer`, `TriggerResolver`, `FogEditor` | commands | GM; `DoorSetter` also a player whose token is at an unlocked door |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
@@ -649,7 +710,7 @@ One PR each; each leaves the app working.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
    map; area templates.
-8. **Movement**: `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
+8. **Movement** (built): `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
    MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.

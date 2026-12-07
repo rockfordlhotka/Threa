@@ -165,9 +165,19 @@ Moving from Range 1 (melee) to Range 2+ from an opponent:
 `SprintRefusal`, used by the Play page's Sprint (the combat screen's Other tiles). Both sprints are
 actions: they end concentration and parry mode and count for the multiple-action penalty. There
 is no roll: the distance (`Sprinting.Meters`, 9 m or 25 m) is what the character may move this
-round; the battle map, when a table has one, measures moves against it. Nothing yet stops a
-second sprint action in the same round (whether sprints add up is an open question for Rocky);
-the map's per-round metering (BATTLE_MAP.md stage 8) is where a round's movement gets capped.
+round; the battle map, when a table has one, measures moves against it. Nothing stops a second
+sprint action in the same round (whether sprints add up is an open question for Rocky).
+
+**On the battle map (built, BATTLE_MAP.md "Built (stage 8)"):** in combat each token records the
+meters moved this round and the sprint taken; a round allows 4 m, 9 m with a sprint, 25 m with a
+full-round sprint, the highest taken (sprints don't add up, pending Rocky). A player's move past
+it is refused and the map offers the sprint that would allow it, paid through
+`CombatService.Sprint` and moved in one go (`TokenMover`); the Sprint tile raises the map's limit
+too (`TokenSprintRecorder`). A move whose path crosses difficult terrain has a limit one range
+category lower (4 m → 1 m, 9 m → 4 m, 25 m → 16 m). Leaving an opponent's melee reach is logged
+for the GM ("may allow an opportunity attack, GM's call"); a character who has moved this round
+gets "moving" filled in on attack and defense. Round end, time skips and combat's start and end
+clear the round's movement.
 
 The movement system should track:
 - Character position relative to others (range values)

@@ -30,6 +30,7 @@ internal static class SchemaInitializer
         new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
         new(9, "Battle maps: the GMs' map library and map images", CreateMapTables),
         new(10, "Battle maps: scenes at tables, their tokens, and which maps and scenes use each image", CreateSceneTables),
+        new(11, "Battle maps: the sprint a token's character took this round", AddTokenRoundSprint),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -395,6 +396,14 @@ internal static class SchemaInitializer
 
         if (!ColumnExists(connection, transaction, "GameTables", "ActiveSceneId"))
             Execute(connection, transaction, "ALTER TABLE GameTables ADD COLUMN ActiveSceneId INTEGER");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 8)": the sprint a token's character took this round
+    // (0 none, 1 a sprint action, 2 a full-round sprint), next to MovedThisRound; round end clears both
+    private static void AddTokenRoundSprint(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "RoundSprint"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundSprint INTEGER NOT NULL DEFAULT 0");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

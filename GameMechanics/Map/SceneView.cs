@@ -134,6 +134,14 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(TokensLockedProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsInCombatProperty = RegisterProperty<bool>(nameof(IsInCombat));
+    /// <summary>The table is in combat: players' moves are metered by the round (stage 8).</summary>
+    public bool IsInCombat
+    {
+        get => GetProperty(IsInCombatProperty);
+        private set => LoadProperty(IsInCombatProperty, value);
+    }
+
     public static readonly PropertyInfo<SceneTokenList?> TokensProperty = RegisterProperty<SceneTokenList?>(nameof(Tokens));
     /// <summary>The tokens this viewer may see.</summary>
     public SceneTokenList? Tokens
@@ -178,6 +186,7 @@ public class SceneView : ReadOnlyBase<SceneView>
 
         TableId = tableId;
         IsGameMaster = isGm;
+        IsInCombat = table.IsInCombat;
         Name = scene?.Name ?? string.Empty;
         if (scene == null)
         {
@@ -350,9 +359,30 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(CanMoveProperty, value);
     }
 
+    public static readonly PropertyInfo<double> MovedThisRoundProperty = RegisterProperty<double>(nameof(MovedThisRound));
+    /// <summary>Meters it has moved this round (in combat; stage 8).</summary>
+    public double MovedThisRound
+    {
+        get => GetProperty(MovedThisRoundProperty);
+        private set => LoadProperty(MovedThisRoundProperty, value);
+    }
+
+    public static readonly PropertyInfo<TokenRoundSprint> RoundSprintProperty = RegisterProperty<TokenRoundSprint>(nameof(RoundSprint));
+    /// <summary>The sprint its character took this round.</summary>
+    public TokenRoundSprint RoundSprint
+    {
+        get => GetProperty(RoundSprintProperty);
+        private set => LoadProperty(RoundSprintProperty, value);
+    }
+
+    /// <summary>How far it may move this round, in meters (<see cref="MapMovement.LimitMeters"/>; less through difficult terrain).</summary>
+    public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint);
+
     [FetchChild]
     private void Fetch(SceneTokenDto token, bool isMine, bool canMove)
     {
+        MovedThisRound = token.MovedThisRound;
+        RoundSprint = token.RoundSprint;
         Id = token.Id;
         Kind = token.Kind;
         CharacterId = token.CharacterId;
