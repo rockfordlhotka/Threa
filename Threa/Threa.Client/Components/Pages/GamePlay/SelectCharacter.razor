@@ -13,6 +13,7 @@
 @inject ApplicationContext applicationContext
 @inject IDataPortal<GameMechanics.Player.CharacterList> characterListPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterDetacher> detacherPortal
+@inject ILogger<SelectCharacter> Logger
 
 <PageTitle>Threa - Select Character</PageTitle>
 
@@ -221,7 +222,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to select character: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to select character");
+            errorMessage = $"Failed to select character: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -261,7 +263,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to detach character: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to detach character");
+            errorMessage = $"Failed to detach character: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

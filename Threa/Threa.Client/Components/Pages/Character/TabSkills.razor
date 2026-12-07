@@ -4,6 +4,7 @@
 @inject IDataPortal<GameMechanics.Reference.SkillList> skillListPortal
 @inject IChildDataPortal<GameMechanics.SkillEdit> skillPortal
 @inject DialogService DialogService
+@inject ILogger<TabSkills> Logger
 
 @if (vm == null || vm.Model == null)
 {
@@ -311,7 +312,8 @@ else
             }
             catch (Exception ex)
             {
-                errorMessage = $"Error adding skills: {ex.Message}";
+                Logger.LogWarning(ex, "Error adding skills");
+                errorMessage = $"Error adding skills: {Threa.Services.UserErrors.Describe(ex)}";
             }
         }
     }

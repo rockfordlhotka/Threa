@@ -13,6 +13,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.TableList> tableListPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
 @inject IDataPortal<GameMechanics.GamePlay.PendingRequestCountFetcher> pendingCountPortal
+@inject ILogger<Campaigns> Logger
 
 <PageTitle>My Campaigns</PageTitle>
 
@@ -128,7 +129,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load campaigns: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load campaigns");
+            errorMessage = $"Failed to load campaigns: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

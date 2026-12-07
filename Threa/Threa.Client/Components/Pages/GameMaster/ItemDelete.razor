@@ -9,6 +9,7 @@
 
 @inject IDataPortal<ItemTemplateEdit> itemPortal
 @inject NavigationManager NavigationManager
+@inject ILogger<ItemDelete> Logger
 
 <h3>Delete Item</h3>
 
@@ -81,7 +82,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading item: {ex.Message}";
+            Logger.LogWarning(ex, "Error loading item");
+            errorMessage = $"Error loading item: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -100,7 +102,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error deleting item: {ex.Message}";
+            Logger.LogWarning(ex, "Error deleting item");
+            errorMessage = $"Error deleting item: {Threa.Services.UserErrors.Describe(ex)}";
             isDeleting = false;
             StateHasChanged();
         }

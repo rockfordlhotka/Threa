@@ -13,6 +13,7 @@
 @inject NavigationManager NavigationManager
 @inject ApplicationContext applicationContext
 @inject IDataPortal<JoinRequestList> requestListPortal
+@inject ILogger<MyJoinRequests> Logger
 
 <PageTitle>My Join Requests</PageTitle>
 
@@ -133,7 +134,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load requests: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load requests");
+            errorMessage = $"Failed to load requests: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 }

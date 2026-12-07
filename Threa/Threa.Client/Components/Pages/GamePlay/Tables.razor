@@ -11,6 +11,7 @@
 @inject NavigationManager NavigationManager
 @inject IDataPortal<GameMechanics.GamePlay.TableList> tableListPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
+@inject ILogger<Tables> Logger
 
 <PageTitle>Game Tables</PageTitle>
 
@@ -149,7 +150,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load tables: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load tables");
+            errorMessage = $"Failed to load tables: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -182,7 +184,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to create table: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to create table");
+            errorMessage = $"Failed to create table: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -200,7 +203,8 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to delete table: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to delete table");
+            errorMessage = $"Failed to delete table: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

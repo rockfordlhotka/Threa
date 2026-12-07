@@ -11,6 +11,7 @@
 @inject IChildDataPortal<SkillEdit> skillChildPortal
 @inject ITimeEventPublisher TimeEventPublisher
 @inject DialogService DialogService
+@inject ILogger<CharacterDetailSheet> Logger
 
 <div class="row">
     <!-- Left Column: Portrait and Basic Info -->
@@ -338,7 +339,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load character: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load character");
+            errorMessage = $"Failed to load character: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -433,7 +435,12 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to save: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to save");
+            // Changed elsewhere since it was loaded: edit the character as it is now (the GM
+            // makes the change again), or every retry is refused the same way
+            if (Threa.Services.UserErrors.IsConcurrency(ex))
+                await LoadEditingCharacter();
+            errorMessage = $"Failed to save: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {
@@ -494,7 +501,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to add skill: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to add skill");
+            errorMessage = $"Failed to add skill: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

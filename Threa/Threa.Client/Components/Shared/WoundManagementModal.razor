@@ -10,6 +10,7 @@
 @inject DialogService DialogService
 @inject IDataPortal<GameMechanics.GamePlay.EffectRemover> effectRemoverPortal
 @inject ITimeEventPublisher TimeEventPublisher
+@inject ILogger<WoundManagementModal> Logger
 
 <div class="p-3">
     @* Add Wound Button *@
@@ -300,7 +301,8 @@
         }
         catch (Exception ex)
         {
-            ShowFeedback($"Error refreshing: {ex.Message}", "alert-danger", "bi-exclamation-triangle");
+            Logger.LogWarning(ex, "Error refreshing");
+            ShowFeedback($"Error refreshing: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-triangle");
         }
     }
 

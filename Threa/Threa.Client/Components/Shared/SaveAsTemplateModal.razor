@@ -1,6 +1,7 @@
 @using GameMechanics
 @inject IDataPortal<NpcTemplateCreator> CreatorPortal
 @inject IDataPortal<NpcTemplateList> TemplateListPortal
+@inject ILogger<SaveAsTemplateModal> Logger
 
 <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
     <div class="modal-dialog">
@@ -130,7 +131,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error: {ex.Message}";
+            Logger.LogWarning(ex, "Saving the character as a template failed");
+            errorMessage = $"Error: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

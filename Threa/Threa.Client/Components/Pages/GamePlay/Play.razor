@@ -42,6 +42,7 @@
 @inject DialogService DialogService
 @inject PlayerConnectionTracker ConnectionTracker
 @inject CircuitIdProvider CircuitIdProvider
+@inject ILogger<Play> Logger
 
 <PageTitle>Threa - Play</PageTitle>
 
@@ -265,7 +266,8 @@ protected override async Task OnInitializedAsync()
                 }
                 catch (Exception ex)
                 {
-                    errorMessage = $"Failed to load table: {ex.Message}";
+                    Logger.LogWarning(ex, "Failed to load table");
+                    errorMessage = $"Failed to load table: {Threa.Services.UserErrors.Describe(ex)}";
                 }
             }
 
@@ -280,7 +282,8 @@ protected override async Task OnInitializedAsync()
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to load character: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to load character");
+            errorMessage = $"Failed to load character: {Threa.Services.UserErrors.Describe(ex)}";
         }
         finally
         {

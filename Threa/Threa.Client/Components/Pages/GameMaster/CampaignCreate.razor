@@ -13,6 +13,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
 @inject IJSRuntime JS
 @inject IGameTimeFormatService TimeFormat
+@inject ILogger<CampaignCreate> Logger
 
 <PageTitle>Create Campaign</PageTitle>
 
@@ -203,7 +204,8 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Failed to create campaign: {ex.Message}";
+            Logger.LogWarning(ex, "Failed to create campaign");
+            errorMessage = $"Failed to create campaign: {Threa.Services.UserErrors.Describe(ex)}";
             isCreating = false;
         }
     }
