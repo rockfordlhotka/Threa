@@ -164,15 +164,7 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
         [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        // A picture must be one the GM may put on a map (they uploaded it, or own a map with it)
-        int? imageId = null;
-        if (spec.ImageId > 0)
-        {
-            var image = await imageDal.GetInfoAsync(spec.ImageId);
-            if (image == null || !await AccessChecks.CanUseMapImageAsync(applicationContext, image))
-                throw new Csla.Security.SecurityException(LayerMessages.ImageNotAllowed);
-            imageId = image.Id;
-        }
+        int? imageId = spec.ImageId > 0 ? spec.ImageId : null;
         string? templateName = null;
         if (spec.ItemTemplateId > 0)
         {
@@ -212,6 +204,16 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
                     throw new InvalidOperationException(SceneMessages.TokenGone);
                 if (token.Kind != SceneTokenKind.Object)
                     throw new InvalidOperationException(NotAnObject);
+            }
+
+            // A new picture must be one the GM may put on a map (they uploaded it, or own a map with
+            // it); the picture a token already has stays, whoever uploaded it (hiding or renaming an
+            // object isn't putting an image on a map)
+            if (imageId is { } newImage && (isNew || token.ImageId != newImage))
+            {
+                var image = await imageDal.GetInfoAsync(newImage);
+                if (image == null || !await AccessChecks.CanUseMapImageAsync(applicationContext, image))
+                    throw new Csla.Security.SecurityException(LayerMessages.ImageNotAllowed);
             }
 
             // The chosen layer if it takes objects; none chosen, the first Objects layer in play (an

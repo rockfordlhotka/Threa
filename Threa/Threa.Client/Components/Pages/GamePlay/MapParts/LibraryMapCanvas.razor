@@ -432,9 +432,8 @@
     [JSInvokable]
     public async Task OverlayMoved(string id, double x, double y)
     {
-        if (!Disabled && Guid.TryParse(id, out var overlayId) && layerPanel != null)
-            await layerPanel.MoveOverlayAsync(overlayId, x, y);
-        else
+        // A refused (or unhandled) drag: the picture goes back where it is stored
+        if (!(!Disabled && Guid.TryParse(id, out var overlayId) && layerPanel != null && await layerPanel.MoveOverlayAsync(overlayId, x, y)))
             await PushAsync();
         StateHasChanged();
     }
@@ -452,9 +451,7 @@
     [JSInvokable]
     public async Task NoteMoved(string id, double x, double y)
     {
-        if (!Disabled && Guid.TryParse(id, out var noteId) && layerPanel != null)
-            await layerPanel.MoveNoteAsync(noteId, x, y);
-        else
+        if (!(!Disabled && Guid.TryParse(id, out var noteId) && layerPanel != null && await layerPanel.MoveNoteAsync(noteId, x, y)))
             await PushAsync();
         StateHasChanged();
     }

@@ -417,14 +417,15 @@
         }
     }
 
-    /// <summary>A picture was dragged to (x, y) squares (its top-left).</summary>
-    public async Task MoveOverlayAsync(Guid id, double x, double y)
+    /// <summary>A picture was dragged to (x, y) squares (its top-left): false when it wasn't moved (the host redraws it where it is).</summary>
+    public async Task<bool> MoveOverlayAsync(Guid id, double x, double y)
     {
         if (Overlays?.FirstOrDefault(o => o.Id == id) is not { } picture)
-            return;
-        await ApplyAsync(MapLayerChange.UpdateImage(id, picture.LayerId, x, y, picture.Width, picture.Height, picture.Rotation));
+            return false;
+        var moved = await ApplyAsync(MapLayerChange.UpdateImage(id, picture.LayerId, x, y, picture.Width, picture.Height, picture.Rotation));
         editingPictureId = null;
         await PickOverlayAsync(id);
+        return moved;
     }
 
     /// <summary>A picture was clicked (picked to change it), or null for none.</summary>
@@ -437,11 +438,11 @@
     }
 
     /// <summary>A note's pin was dragged to (x, y) squares.</summary>
-    public async Task MoveNoteAsync(Guid id, double x, double y)
+    public async Task<bool> MoveNoteAsync(Guid id, double x, double y)
     {
         if (Notes?.FirstOrDefault(n => n.Id == id) is not { } note)
-            return;
-        await ApplyAsync(MapLayerChange.UpdateNote(id, x, y, note.Text));
+            return false;
+        return await ApplyAsync(MapLayerChange.UpdateNote(id, x, y, note.Text));
     }
 
     /// <summary>A note's pin was clicked (picked to change it), or null for none.</summary>

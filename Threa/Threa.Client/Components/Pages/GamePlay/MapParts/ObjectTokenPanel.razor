@@ -169,7 +169,7 @@
         {
             lastNewLayerId = NewLayerId;
             if (editing == null)
-                spec.LayerId = Layers?.FirstOrDefault(l => l.Id == NewLayerId && MapLayers.HoldsObjects(l.Kind))?.Id ?? Guid.Empty;
+                spec.LayerId = DefaultLayerId;
         }
         // The object being changed is gone (removed meanwhile)
         if (editing != null && !Objects.Any(t => t.Id == editing.Id))
@@ -189,8 +189,13 @@
     private void NewObject()
     {
         editing = null;
-        spec = new ObjectTokenSpec { LayerId = spec.LayerId, ItemTemplateId = 0 };
+        // Where new objects go (the layer chosen for new things, if it takes objects), not the
+        // layer of the object just changed
+        spec = new ObjectTokenSpec { LayerId = DefaultLayerId, ItemTemplateId = 0 };
     }
+
+    private Guid DefaultLayerId =>
+        Layers?.FirstOrDefault(l => l.Id == NewLayerId && MapLayers.HoldsObjects(l.Kind))?.Id ?? Guid.Empty;
 
     /// <summary>The map was clicked at (x, y) squares in "Place an object": a new object goes there.</summary>
     public async Task PlaceAtAsync(double x, double y)

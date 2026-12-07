@@ -222,7 +222,7 @@ public class MapLayerTests : TestBase
     // ----- Reveal -----
 
     [TestMethod]
-    public async Task LayerRevealer_FlipsVisibilityAndPublishes()
+    public async Task LayerRevealer_HiddenLayer_RevealsItAndPublishesOnce()
     {
         var w = await SetupAsync();
         var layer = await AddLayerAsync(w, MapLayerKind.Overlay, "Secret room");
@@ -240,7 +240,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task HiddenLayer_Art_NotSentToPlayersAndRefused()
+    public async Task SceneView_HiddenLayersArt_NotSentToPlayersAndRefused()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -265,7 +265,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task HiddenLayer_Walls_DontBlockPlayersUntilRevealed()
+    public async Task TokenMover_WallOnAHiddenLayer_DoesntBlockUntilRevealed()
     {
         var w = await SetupAsync();
         var token = await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -296,7 +296,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task HiddenLayer_Door_NotThereForPlayers()
+    public async Task DoorSetter_DoorOnAHiddenLayer_NotThereForPlayers()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 5.5, 5.5);
@@ -319,7 +319,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task HiddenLayer_Lights_DontLight()
+    public async Task SceneView_LightOnAHiddenLayer_LightsNothing()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -344,7 +344,7 @@ public class MapLayerTests : TestBase
     // ----- Object tokens -----
 
     [TestMethod]
-    public async Task ObjectTokenEditor_PlacesFromAnItemOnAnObjectsLayer()
+    public async Task ObjectTokenEditor_FromAnItem_PlacedOnAnObjectsLayerAndChanged()
     {
         var w = await SetupAsync();
         var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate { Name = "Iron chest" });
@@ -376,7 +376,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task ObjectTokens_HiddenOrOnAHiddenLayer_NotSentToPlayers()
+    public async Task SceneView_ObjectTokensHiddenOrOnAHiddenLayer_NotSentToPlayers()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -396,7 +396,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task ObjectToken_OutOfSight_NotSent()
+    public async Task SceneView_ObjectTokenOutOfSight_NotSent()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -407,7 +407,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task ObjectToken_Torch_LightsTheDark()
+    public async Task SceneView_TorchObjectToken_LightsTheDark()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -441,7 +441,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task ObjectTokenImage_PlayersMayDownloadItWhileTheySeeTheToken()
+    public async Task ReadAsync_ObjectTokensPicture_PlayersOnlyWhileTheySeeTheToken()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -458,7 +458,7 @@ public class MapLayerTests : TestBase
     }
 
     [TestMethod]
-    public async Task DeleteLayer_TakesItsArtWallsAndObjectTokens()
+    public async Task SceneLayerEditor_DeleteLayer_TakesItsArtWallsAndObjectTokens()
     {
         var w = await SetupAsync();
         var image = await UploadAsync();
@@ -479,7 +479,7 @@ public class MapLayerTests : TestBase
     // ----- GM notes -----
 
     [TestMethod]
-    public async Task GmNotes_NeverReachPlayers()
+    public async Task SceneView_GmNotes_NeverSentToPlayers()
     {
         var w = await SetupAsync();
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
@@ -498,6 +498,63 @@ public class MapLayerTests : TestBase
 
         await SceneChangeAsync(w, MapLayerChange.DeleteNote(noteId));
         Assert.AreEqual(0, (await ViewAsync(w)).Notes!.Count);
+    }
+
+    [TestMethod]
+    public async Task ObjectTokenEditor_PictureSomeoneElseUploaded_KeptWhenHiddenButNotNewlyUsed()
+    {
+        var w = await SetupAsync();
+        SignIn(OtherGm, Roles.GameMaster);
+        var theirs = await UploadAsync(100, 100);
+        var another = await UploadAsync(120, 100);
+        SignInAsGm();
+        // An object whose picture another GM uploaded (put there some other way)
+        var token = await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = w.SceneId, Kind = SceneTokenKind.Object, Name = "Idol", ImageId = theirs, X = 3.5, Y = 3.5 });
+
+        var spec = ObjectTokenSpec.From((await ViewAsync(w)).Tokens!.Single(t => t.Id == token.Id));
+        spec.Hidden = true;
+        spec.Name = "Cursed idol";
+        await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, spec);
+
+        var stored = (await SceneDal.GetTokenAsync(token.Id))!;
+        Assert.IsTrue(stored.Hidden);
+        Assert.AreEqual("Cursed idol", stored.Name);
+        Assert.AreEqual(theirs, stored.ImageId, "its picture stays");
+        spec.ImageId = another;
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() => Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, spec));
+        Assert.IsInstanceOfType<Csla.Security.SecurityException>(ex.GetBaseException(), "a new picture must be one the GM may use");
+    }
+
+    [TestMethod]
+    public async Task SceneLayerEditor_ChangesOnlyTheGmSees_NotPublishedToTheTable()
+    {
+        var w = await SetupAsync();
+        var image = await UploadAsync();
+        var received = new List<MapUpdateMessage>();
+        Guid layer;
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, received.Add))
+        {
+            layer = await AddLayerAsync(w, MapLayerKind.Overlay, "Secret room");
+            await SceneChangeAsync(w, MapLayerChange.RenameLayer(layer, "Vault"));
+            await SceneChangeAsync(w, MapLayerChange.AddImage(layer, image, 2, 2));
+            var note = await Portal<SceneLayerEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLayerChange.AddNote(Guid.Empty, 3, 3, "Trap"));
+            Assert.IsFalse(note.Published);
+            Assert.AreEqual(0, received.Count, "a hidden layer, its art, a rename and a note change nothing players see");
+
+            var reveal = await Portal<SceneLayerEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLayerChange.SetLayerVisible(layer, true));
+            Assert.IsTrue(reveal.Published);
+            await SceneChangeAsync(w, MapLayerChange.UpdateImage((await DocAsync(w)).Images.Single(i => i.LayerId == layer).Id, layer, 4, 4, 3, 2, 0));
+        }
+        Assert.AreEqual(2, received.Count, "the reveal, and art players see moved");
+        Assert.IsTrue(received.All(m => m.Kind == MapUpdateKind.LayersChanged));
+    }
+
+    [TestMethod]
+    public async Task SetVisibleAsync_SceneGone_SaysTheMapIsGone()
+    {
+        var w = await SetupAsync();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => SceneLayerReveal.SetVisibleAsync(SceneDal, w.SceneId + 1000, Guid.NewGuid(), true));
+        Assert.AreEqual(LayerMessages.SceneGone, ex.Message);
     }
 
     [TestMethod]

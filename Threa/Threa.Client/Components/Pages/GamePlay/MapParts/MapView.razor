@@ -1041,6 +1041,22 @@
 
     // ----- Layers, pictures, notes and object tokens (stage 6) -----
 
+    // The pictures and notes as the view has them (after a refused drag)
+    private async Task PushLayerArtAsync()
+    {
+        if (map == null || disposed)
+            return;
+        try
+        {
+            await map.InvokeVoidAsync("setOverlays", (object)MapWallScript.OverlaysForCanvas(view?.Overlays));
+            await map.InvokeVoidAsync("setNotes", (object)MapWallScript.NotesForCanvas(view?.Notes));
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
     private async Task PushLayerOptionsAsync()
     {
         if (map == null || disposed)
@@ -1066,7 +1082,13 @@
     {
         if (view?.SceneId is not { } sceneId)
             return SceneMessages.NoActiveScene;
-        return await RunLayerCommandAsync(() => layerEditorPortal.ExecuteAsync(TableId, sceneId, change));
+        SceneLayerEditor? result = null;
+        var error = await RunLayerCommandAsync(async () => result = await layerEditorPortal.ExecuteAsync(TableId, sceneId, change));
+        // A change only the GM sees (a note, a hidden layer's art, a rename) isn't published to the
+        // table: this view fetches itself again
+        if (error == null && result is { Changed: > 0, Published: false })
+            await ReloadAsync();
+        return error;
     }
 
     private Task<string?> RevealLayerAsync(Guid layerId, bool visible) =>
@@ -1109,8 +1131,9 @@
     [JSInvokable]
     public async Task OverlayMoved(string id, double x, double y)
     {
-        if (CanEditWalls && Guid.TryParse(id, out var overlayId) && layerPanel != null)
-            await layerPanel.MoveOverlayAsync(overlayId, x, y);
+        // A refused (or unhandled) drag: the picture goes back where it is stored
+        if (!(CanEditWalls && Guid.TryParse(id, out var overlayId) && layerPanel != null && await layerPanel.MoveOverlayAsync(overlayId, x, y)))
+            await PushLayerArtAsync();
         StateHasChanged();
     }
 
@@ -1127,8 +1150,8 @@
     [JSInvokable]
     public async Task NoteMoved(string id, double x, double y)
     {
-        if (CanEditWalls && Guid.TryParse(id, out var noteId) && layerPanel != null)
-            await layerPanel.MoveNoteAsync(noteId, x, y);
+        if (!(CanEditWalls && Guid.TryParse(id, out var noteId) && layerPanel != null && await layerPanel.MoveNoteAsync(noteId, x, y)))
+            await PushLayerArtAsync();
         StateHasChanged();
     }
 

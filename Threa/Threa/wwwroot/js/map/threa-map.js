@@ -593,7 +593,10 @@ class ThreaMap {
         if (this.wallRedraw) clearTimeout(this.wallRedraw);
         this.wallRedraw = setTimeout(() => {
             this.wallRedraw = null;
-            if (!this.destroyed) this.drawWalls();
+            if (this.destroyed) return;
+            this.drawWalls();
+            // Stage 6: the frames around art (picked, or hidden from players) keep their width on screen too
+            if (this.overlays.some(o => o.hiddenFromPlayers || o.id === this.selectedOverlayId)) this.drawOverlays();
         }, 120);
     }
 

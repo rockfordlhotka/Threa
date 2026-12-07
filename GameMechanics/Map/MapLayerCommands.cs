@@ -23,6 +23,7 @@ namespace GameMechanics.Map;
 public static class LayerMessages
 {
     public const string LayerGone = "That layer is no longer there.";
+    public const string SceneGone = "That map is no longer at the table.";
     public const string ImageGone = "That picture is no longer on the map.";
     public const string NoteGone = "That note is no longer there.";
     public const string NotAddable = "Only overlay, object and GM layers can be added: the others are part of every map.";
@@ -317,6 +318,30 @@ public static class MapLayerChanges
         return true;
     }
 
+    /// <summary>
+    /// What of a document players' views could show or feel, as a key to compare before and after a
+    /// change: which revealable layers are visible, the art players are drawn (in order, with its
+    /// place), and the walls, lights and regions in play. A change that leaves it alone (a GM's note,
+    /// a hidden layer's art, a rename) needn't reload anyone else's map.
+    /// </summary>
+    public static string PlayersPart(MapDocumentDto doc)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var key = new System.Text.StringBuilder();
+        // A hidden layer counts for nothing: adding or deleting one changes nothing players see
+        foreach (var layer in doc.Layers.Where(l => MapLayers.CanReveal(l.Kind) && l.VisibleToPlayers).OrderBy(l => l.Id))
+            key.Append(culture, $"L{layer.Id:N}{(layer.VisibleToPlayers ? 1 : 0)}|");
+        foreach (var art in MapLayerViews.Overlays(doc, seesAll: false))
+            key.Append(culture, $"A{art.Id:N},{art.ImageId},{art.X:R},{art.Y:R},{art.Width:R},{art.Height:R},{art.Rotation:R}|");
+        foreach (var wall in MapLayers.WallsInPlay(doc))
+            key.Append(culture, $"W{wall.Id:N}|");
+        foreach (var light in MapLayers.LightsInPlay(doc))
+            key.Append(culture, $"S{light.Id:N}|");
+        foreach (var region in MapLayers.RegionsInPlay(doc))
+            key.Append(culture, $"R{region.Id:N}|");
+        return key.ToString();
+    }
+
     private static MapLayerDto LayerOf(MapDocumentDto doc, Guid layerId) =>
         MapLayers.Find(doc, layerId) ?? throw new InvalidOperationException(LayerMessages.LayerGone);
 
@@ -474,8 +499,10 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
         [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         ArgumentNullException.ThrowIfNull(change);
+        var forPlayers = false;
         (Changed, Id) = await unitOfWork.RunAsync(async () =>
         {
+            forPlayers = false;
             SceneDto scene;
             try
             {
@@ -488,18 +515,39 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
             if (scene.TableId != tableId)
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
             await MapLayerChanges.PrepareImageAsync(scene.Document, change, imageDal, applicationContext);
+            var before = MapLayerChanges.PlayersPart(scene.Document);
             var result = MapLayerChanges.Apply(scene.Document, change);
             if (result.Changed == 0)
                 return result;
             await sceneDal.SaveSceneDocumentAsync(scene);
+            forPlayers = before != MapLayerChanges.PlayersPart(scene.Document);
             // The object tokens on a deleted layer go with it
             if (change.Kind == MapLayerChangeKind.DeleteLayer)
+            {
                 foreach (var token in (await sceneDal.GetTokensAsync(scene.Id)).Where(t => t.Kind == SceneTokenKind.Object && t.LayerId == change.Id))
+                {
                     await sceneDal.RemoveTokenAsync(token.Id);
+                    forPlayers = true;
+                }
+            }
             return result;
         });
-        if (Changed > 0)
+        Published = Changed > 0 && forPlayers;
+        // Only a change players' views could show reloads every map view at the table (a GM's note,
+        // a hidden layer's art or a rename doesn't); otherwise the GM's own view reloads itself
+        if (Published)
             SceneCommand.Publish(updates, SceneLayerReveal.Message(tableId, sceneId));
+    }
+
+    public static readonly PropertyInfo<bool> PublishedProperty = RegisterProperty<bool>(nameof(Published));
+    /// <summary>
+    /// Whether the change was published to the table (<see cref="MapUpdateKind.LayersChanged"/>): it
+    /// changed what players' views could show. Otherwise the caller's own view fetches itself again.
+    /// </summary>
+    public bool Published
+    {
+        get => ReadProperty(PublishedProperty);
+        private set => LoadProperty(PublishedProperty, value);
     }
 }
 
@@ -527,7 +575,7 @@ public static class SceneLayerReveal
         }
         catch (NotFoundException)
         {
-            throw new InvalidOperationException(SceneMessages.NoActiveScene);
+            throw new InvalidOperationException(LayerMessages.SceneGone);
         }
         if (!MapLayerChanges.SetVisible(scene.Document, layerId, visible))
             return false;
