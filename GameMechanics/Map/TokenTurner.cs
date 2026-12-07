@@ -81,7 +81,8 @@ public static class MapFacing
 /// still turns them), and a player turns tokens only on the table's active scene; in combat a character
 /// who can't act (dead, passed out) isn't turned by its player or agent (the GM can). Publishes
 /// <see cref="MapUpdateKind.TokenTurned"/>, or <see cref="MapUpdateKind.TokensChanged"/> for a token
-/// that carries a light (its cone turns with it: every view fetches its light again).
+/// that carries a light (its cone turns with it: every view fetches its light again; stage 14: a
+/// character's carried light too, and a hidden carrier's turn names no token).
 /// <see cref="Rotation"/> is where it faces afterwards.
 /// </summary>
 [Serializable]
@@ -147,7 +148,8 @@ public class TokenTurner : CommandBase<TokenTurner>
                 if (table.IsInCombat && token.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
                     throw new InvalidOperationException($"{cannotAct}: the token can't be turned this round (the GM can turn it).");
             }
-            lit = token.Light != null;
+            // An object's own light, or a character's carried one (stage 14: aimed by its facing)
+            lit = token.Light != null || CarriedLights.Any(token);
             if (Math.Abs(MapFacing.Normalize(token.Rotation) - facing) < 1e-9)
             {
                 Rotation = facing;

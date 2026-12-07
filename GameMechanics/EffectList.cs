@@ -88,6 +88,12 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   }
 
   /// <summary>
+  /// The stored effects removed since the list was loaded (deleted from storage on the next save),
+  /// as they were when removed: stage 14 writes back a light item's fuel from them (ItemFuel).
+  /// </summary>
+  internal IReadOnlyList<EffectRecord> Removed => DeletedList.ToList();
+
+  /// <summary>
   /// Removes all effects of a specific type.
   /// </summary>
   /// <param name="effectType">The effect type to remove.</param>

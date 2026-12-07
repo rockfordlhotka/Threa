@@ -102,6 +102,9 @@ public static class ItemEffectSummary
             };
             parts.Add($"{who}: {modifiers}{lasts}");
         }
+        // Stage 14: the light it gives (any kind of effect)
+        if (!IsAttack(trigger) && Effects.EffectLights.Of(behaviorState) is { } light)
+            parts.Add(Effects.EffectLights.Describe(light));
 
         var text = parts.Count == 0 ? "Does nothing yet" : string.Join("; ", parts);
         if (isCursed)

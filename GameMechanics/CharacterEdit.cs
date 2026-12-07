@@ -1561,11 +1561,36 @@ namespace GameMechanics
       [Inject] IChildDataPortal<Vitality> vitPortal,
       [Inject] IChildDataPortal<ActionPoints> actionPointsPortal,
       [Inject] IChildDataPortal<EffectList> effectPortal,
-      [Inject] IChildDataPortal<WalletEditList> walletPortal)
+      [Inject] IChildDataPortal<WalletEditList> walletPortal,
+      [Inject] ICharacterItemDal itemDal,
+      [Inject] IUnitOfWork unitOfWork,
+      [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+    {
+      // The save, and the light items' fuel it writes back, together
+      await unitOfWork.RunAsync(() => UpdateCoreAsync(dal, attributePortal, skillPortal, fatPortal, vitPortal,
+        actionPointsPortal, effectPortal, walletPortal, itemDal, unitOfWork, mapUpdates));
+    }
+
+    private async Task UpdateCoreAsync(ICharacterDal dal,
+      IChildDataPortal<AttributeEditList> attributePortal,
+      IChildDataPortal<SkillEditList> skillPortal,
+      IChildDataPortal<Fatigue> fatPortal,
+      IChildDataPortal<Vitality> vitPortal,
+      IChildDataPortal<ActionPoints> actionPointsPortal,
+      IChildDataPortal<EffectList> effectPortal,
+      IChildDataPortal<WalletEditList> walletPortal,
+      ICharacterItemDal itemDal,
+      IUnitOfWork unitOfWork,
+      GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
       using (BypassPropertyChecks)
       {
         var existing = await dal.GetCharacterAsync(Id);
+        // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
+        // stored, before this save changes them (copies: the effects' update reuses the stored objects)
+        var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        // The fuel-burning lights removed since the load (gone from the list once the effects are saved)
+        var ended = ItemFuel.Ended(Effects.Removed);
         // The save checks the version this object was loaded from, not the fresh copy's: if the
         // stored character changed since (a GM's XP award, a command, another page's save), the
         // DAL refuses it with a ConcurrencyException instead of overwriting that change
@@ -1597,8 +1622,27 @@ namespace GameMechanics
         }
         await dal.SaveCharacterAsync(existing);
         Version = existing.Version;
+
+        // A light item whose light went out writes back its fuel (burnt out: used up or empty)
+        if (ended.Count > 0)
+          await ItemFuel.WriteBackAsync(ended, CurrentGameTimeSeconds, itemDal);
+
+        // The character's lights changed (a torch lit or put out, a glow ended): its tables' maps
+        // relight, once the save is in
+        if (mapUpdates != null && !SameLights(lightsBefore, GameMechanics.Effects.EffectLights.On(this)))
+        {
+          foreach (var tableId in TableIds)
+            unitOfWork.AfterCommit(() => mapUpdates.Publish(new GameMechanics.Messaging.MapUpdateMessage
+            {
+              TableId = tableId,
+              Kind = GameMechanics.Messaging.MapUpdateKind.VisionChanged
+            }));
+        }
       }
     }
+
+    private static bool SameLights(IReadOnlyList<EffectLightDto> a, IReadOnlyList<EffectLightDto> b) =>
+      JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
 
     [Delete]
     private async Task DeleteAsync(int id, [Inject] ICharacterDal dal, [Inject] ITableDal tableDal,

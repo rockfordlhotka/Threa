@@ -76,6 +76,8 @@ public class ExchangePaymentsTests : TestBase
 
         public Task RunAsync(Func<Task> work) => RunAsync(async () => { await work(); return true; });
 
+        public void AfterCommit(Action action) => inner.AfterCommit(action);
+
         /// <summary>Awaited once, before the next unit starts its transaction (holding no lock).</summary>
         public Func<Task>? PauseBeforeOnce;
 

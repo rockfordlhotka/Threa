@@ -91,6 +91,15 @@ public class ItemEffectState
   public BonusDamageCondition? BonusDamageCondition { get; set; }
 
   /// <summary>
+  /// The light the effect gives its character (design/BATTLE_MAP.md stage 14: a torch, a lantern, a
+  /// flashlight), in meters; written only when set. The same key every effect kind's light has
+  /// (<see cref="EffectLights"/>).
+  /// </summary>
+  [JsonPropertyName(EffectLights.Key)]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public EffectLightDto? Light { get; set; }
+
+  /// <summary>
   /// Anything else in the stored state (from an effect template), kept as it was when the editor
   /// writes the state back.
   /// </summary>

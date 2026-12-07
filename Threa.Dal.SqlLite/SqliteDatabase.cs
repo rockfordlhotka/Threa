@@ -83,17 +83,29 @@ public sealed class SqliteDatabase : IUnitOfWork
         using var transaction = session.Connection.BeginTransaction(deferred: false);
         session.Transaction = transaction;
         _ambient.Value = session;
+        T result;
         try
         {
-            var result = await work();
+            result = await work();
             transaction.Commit();
-            return result;
         }
         finally
         {
             _ambient.Value = null;
             session.Transaction = null;
         }
+        foreach (var action in session.TakeAfterCommit())
+            action();
+        return result;
+    }
+
+    /// <inheritdoc />
+    public void AfterCommit(Action action)
+    {
+        if (_ambient.Value is { IsActive: true } session)
+            session.AddAfterCommit(action);
+        else
+            action();
     }
 
     private SqliteConnection OpenConnection()
@@ -170,6 +182,25 @@ public sealed class DbSession : IDisposable
     }
 
     internal DbSession Join() => new(Connection, ownsConnection: false, owner: this);
+
+    // What runs once the unit commits (IUnitOfWork.AfterCommit)
+    private readonly System.Collections.Generic.List<Action> _afterCommit = [];
+
+    internal void AddAfterCommit(Action action)
+    {
+        lock (_afterCommit)
+            _afterCommit.Add(action);
+    }
+
+    internal Action[] TakeAfterCommit()
+    {
+        lock (_afterCommit)
+        {
+            var actions = _afterCommit.ToArray();
+            _afterCommit.Clear();
+            return actions;
+        }
+    }
 
     /// <summary>Creates a command on this connection, in the unit of work's transaction if any.</summary>
     public SqliteCommand CreateCommand()

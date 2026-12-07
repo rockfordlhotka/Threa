@@ -120,6 +120,15 @@ public class ItemTemplate
     public int ContainerRetrievalAP { get; set; }
 
     /// <summary>
+    /// A light item's burn time when full, in game seconds (design/BATTLE_MAP.md "Carried lights",
+    /// stage 14: a torch, a lantern's oil, a flashlight's batteries); null or 0: it doesn't burn out.
+    /// Its light is a toggleable item effect with a light; while it's on, the effect expires when the
+    /// fuel runs out. A consumable (a torch) is used up then; anything else is empty until the GM sets
+    /// its burn time (<see cref="CharacterItem.BurnSeconds"/>).
+    /// </summary>
+    public int? BurnSeconds { get; set; }
+
+    /// <summary>
     /// Whether this item has durability that can degrade.
     /// </summary>
     public bool HasDurability { get; set; }

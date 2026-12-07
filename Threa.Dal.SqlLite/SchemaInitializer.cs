@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Threa.Dal.Dto;
 
 namespace Threa.Dal.Sqlite;
 
@@ -34,6 +35,7 @@ internal static class SchemaInitializer
         new(12, "Battle maps: what each character has seen of a scene, and the scene's vision mode", CreateSceneExploration),
         new(13, "Battle maps: what NPCs have seen of a scene, kept apart from the party's", AddNpcExploration),
         new(14, "Battle maps: object tokens' layer, item template and light; token images in the image index", AddObjectTokenColumns),
+        new(15, "Battle maps: the Glowing effect template (an effect that gives its character a light)", AddGlowingTemplate),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -463,6 +465,36 @@ internal static class SchemaInitializer
                 SELECT DISTINCT t.ImageId, t.SceneId FROM SceneTokens t
                 WHERE t.ImageId IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM MapImageUses u WHERE u.ImageId = t.ImageId AND u.SceneId = t.SceneId);");
+    }
+
+    // Stage 14 (design/BATTLE_MAP.md "Carried lights"): a system template for a glowing character, its
+    // light in meters as the effect form sets it (EffectState.Light); added unless a template of that
+    // name exists (the GM may have made one)
+    private static void AddGlowingTemplate(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var exists = connection.CreateCommand();
+        exists.Transaction = transaction;
+        exists.CommandText = "SELECT COUNT(*) FROM EffectTemplates WHERE Name = 'Glowing'";
+        if (Convert.ToInt64(exists.ExecuteScalar()) > 0)
+            return;
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        EffectTemplateDal.PrepareInsert(insert, new EffectTemplateDto
+        {
+            Name = "Glowing",
+            EffectType = EffectType.SpellEffect,
+            Description = "Gives off light all round (a light spell, a glowing aura): bright 3 m, dim 6 m.",
+            IconName = "bi-lightbulb-fill",
+            Color = "#ffe066",
+            DefaultDurationValue = 1,
+            DurationType = DurationType.Hours,
+            StateJson = "{\"Light\":{\"BrightMeters\":3,\"DimMeters\":6,\"Color\":\"#CFE8FF\",\"Angle\":360,\"Direction\":0,\"Flicker\":false}}",
+            Tags = "magic,light",
+            IsSystem = true,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        }, withId: false);
+        insert.ExecuteNonQuery();
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

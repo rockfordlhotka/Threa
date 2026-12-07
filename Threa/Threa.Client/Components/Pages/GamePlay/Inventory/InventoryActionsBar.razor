@@ -36,7 +36,7 @@
     @{
         var template = Selected != null ? View.TemplateOf(Selected) : null;
         var showEquip = Selected != null && !Selected.IsEquipped &&
-                        template != null && EquipmentRules.IsEquippableType(template.ItemType);
+                        template != null && EquipmentRules.IsEquippable(template);
         // One possible slot (or all of them): equip straight away; else the player picks a slot
         var equipDirect = showEquip && (template!.OccupiesAllSlots || template.EquipmentSlots.Count <= 1);
     }

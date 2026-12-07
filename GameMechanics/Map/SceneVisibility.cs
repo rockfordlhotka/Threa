@@ -502,13 +502,18 @@ public sealed class SceneVisibility
     private static string GeometryKey(SceneDto scene) =>
         string.Create(CultureInfo.InvariantCulture, $"{scene.Id}|{scene.Version}|{scene.UpdatedAt.Ticks}");
 
-    // The lights tokens carry (stage 6: a torch on the floor), where they are and where they point
-    // (stage 12: a cone aimed by the token's rotation): moving or turning one relights the scene
+    // The lights tokens give (stage 6: a torch on the floor; stage 14: a character's carried lights),
+    // where they are and where they point (stage 12: a cone aimed by the token's rotation; stage 14:
+    // by its facing): moving or turning one, or a character's light going on or off, relights the scene
     private static string LitTokensKey(MapDocumentDto doc, IReadOnlyList<SceneTokenDto> tokens)
     {
         var key = new StringBuilder();
-        foreach (var t in tokens.Where(t => MapLightField.TokenLight(doc, t) != null).OrderBy(t => t.Id))
-            key.Append(CultureInfo.InvariantCulture, $"|L{t.Id:N},{t.X:R},{t.Y:R},{t.Light!.BrightRadius:R},{t.Light.DimRadius:R},{t.Light.Color},{t.Light.Angle:R},{t.Rotation:R},{t.Light.Flicker}");
+        foreach (var t in tokens.OrderBy(t => t.Id))
+        {
+            foreach (var l in MapLightField.TokenLights(doc, t))
+                key.Append(CultureInfo.InvariantCulture,
+                    $"|L{l.Id},{l.Position.X:R},{l.Position.Y:R},{l.BrightRadius:R},{l.DimRadius:R},{l.Color},{l.AngleDegrees:R},{l.RotationDegrees:R},{l.Flicker}");
+        }
         return key.ToString();
     }
 

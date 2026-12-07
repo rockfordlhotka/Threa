@@ -329,6 +329,60 @@ public class WalletSetter : CommandBase<WalletSetter>
 }
 
 /// <summary>
+/// The game master sets a light item's burn time (design/BATTLE_MAP.md stage 14: refilling a lantern's
+/// oil, new batteries, a fresh torch), in game seconds, 0 for empty. While its light is on, the light
+/// lasts that long from now instead (0: it goes out now, burnt out: a torch is used up).
+/// </summary>
+[Serializable]
+public class BurnTimeSetter : CommandBase<BurnTimeSetter>
+{
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(BurnTimeSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>Sets item <paramref name="itemId"/>'s burn time to <paramref name="seconds"/> (0 or more).</summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid itemId, int seconds,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] ICharacterItemDal itemDal)
+    {
+        if (seconds < 0)
+            throw new InvalidOperationException("A burn time can't be less than 0.");
+        return GmCharacterChange.RunAsync(tableId, characterId, async character =>
+        {
+            CharacterItem item;
+            try
+            {
+                item = await itemDal.GetItemAsync(itemId);
+            }
+            catch (NotFoundException)
+            {
+                throw new InvalidOperationException("That item no longer exists.");
+            }
+            if (item.OwnerCharacterId != characterId)
+                throw new InvalidOperationException("That item doesn't belong to this character.");
+            var name = item.CustomName ?? item.Template?.Name ?? "That item";
+            if (!Items.ItemFuel.Burns(item.Template))
+                throw new InvalidOperationException($"{name} doesn't burn out (its item sets no burn time).");
+            if (Items.ItemFuel.LitEffect(character.Effects, item.Id) is { } lit)
+            {
+                // Lit: it lasts that long from now (the character's save writes the fuel back when it goes out)
+                lit.ExpiresAtEpochSeconds = character.CurrentGameTimeSeconds + seconds;
+                if (seconds == 0)
+                    character.Effects.RemoveEffect(lit.Id);
+            }
+            else
+            {
+                await itemDal.SetBurnSecondsAsync(item.Id, seconds);
+            }
+        }, characterPortal, tableDal, unitOfWork, syncClock: true);
+    }
+}
+
+/// <summary>
 /// The game master reveals an NPC at their table to the players, or hides it.
 /// </summary>
 [Serializable]

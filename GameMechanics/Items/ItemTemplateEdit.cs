@@ -306,6 +306,21 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(ContainerRetrievalAPProperty, value);
     }
 
+    public static readonly PropertyInfo<int?> BurnMinutesProperty = RegisterProperty<int?>(nameof(BurnMinutes), "Burns for (minutes)");
+    /// <summary>
+    /// A light item's burn time when full, in minutes (design/BATTLE_MAP.md stage 14: a torch, a lantern's
+    /// oil, a flashlight's batteries; stored as <see cref="ItemTemplate.BurnSeconds"/>); null or 0: it
+    /// doesn't burn out. Its light is a switchable item effect with a light.
+    /// </summary>
+    public int? BurnMinutes
+    {
+        get => GetProperty(BurnMinutesProperty);
+        set => SetProperty(BurnMinutesProperty, value);
+    }
+
+    /// <summary>The burn time to store, in seconds (none for 0 or less).</summary>
+    private int? BurnSecondsToStore => BurnMinutes is > 0 and var minutes ? minutes * 60 : null;
+
     public static readonly PropertyInfo<ItemEffectEditList> EffectsProperty = RegisterProperty<ItemEffectEditList>(nameof(Effects));
     /// <summary>
     /// Magic/tech effects that this item can apply to a character.
@@ -446,6 +461,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = data.ContainerAllowedTypes;
             ContainerWeightReduction = data.ContainerWeightReduction;
             ContainerRetrievalAP = data.ContainerRetrievalAP;
+            BurnMinutes = data.BurnSeconds is > 0 and var burn ? (burn + 59) / 60 : null;
 
             // Load effects child collection
             if (effectsPortal != null)
@@ -502,6 +518,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = ContainerAllowedTypes,
             ContainerWeightReduction = ContainerWeightReduction,
             ContainerRetrievalAP = ContainerRetrievalAP,
+            BurnSeconds = BurnSecondsToStore,
             Effects = Effects?.ToDtoList() ?? []
         };
 
@@ -561,6 +578,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerAllowedTypes = ContainerAllowedTypes;
         dto.ContainerWeightReduction = ContainerWeightReduction;
         dto.ContainerRetrievalAP = ContainerRetrievalAP;
+        dto.BurnSeconds = BurnSecondsToStore;
         dto.Effects = Effects?.ToDtoList() ?? [];
 
         await dal.SaveTemplateAsync(dto);

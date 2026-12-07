@@ -385,7 +385,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [McpServerTool(Name = ToggleEffect, Title = "Turn an item effect on or off", ReadOnly = false, Destructive = false,
         Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Proposes turning a toggleable effect of one of your NPCs' equipped items on or off (an implant such as " +
-                 "wired reflexes, a ring, a visor), as a player does on the Play page. get_inventory lists each item's " +
+                 "wired reflexes, a ring, a visor; lighting or putting out a torch, lantern or flashlight in hand: its light " +
+                 "lights the map around the NPC, its cone where the NPC faces, and burns its fuel), as a player does on the Play page. get_inventory lists each item's " +
                  "Toggles with their AP cost and whether they're on. The cost (often free, sometimes 1 AP) isn't an action: " +
                  "no multiple-action penalty, and concentration goes on." + WaitsForGm)]
     public async Task<AgentActionResult> ToggleEffectAsync(

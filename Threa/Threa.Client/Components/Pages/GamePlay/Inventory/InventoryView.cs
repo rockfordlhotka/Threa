@@ -157,7 +157,7 @@ public sealed class InventoryView
             return false;
         if (template.ItemType == ItemType.SkillChip)
             return IsSkillwire(EquippedIn(slot));
-        return EquipmentRules.IsEquippableType(template.ItemType)
+        return EquipmentRules.IsEquippable(template)
             && EquipmentRules.TargetSlots(template, slot, out _) != null;
     }
 

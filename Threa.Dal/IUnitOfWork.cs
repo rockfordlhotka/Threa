@@ -20,4 +20,11 @@ public interface IUnitOfWork
 
     /// <summary>Runs <paramref name="work"/> in one transaction and returns its result.</summary>
     Task<T> RunAsync<T>(Func<Task<T>> work);
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once the unit this flow is in has committed (at once outside
+    /// a unit; never if the unit rolls back): telling others about a change (a map update) only once
+    /// they can read it.
+    /// </summary>
+    void AfterCommit(Action action) => action();
 }

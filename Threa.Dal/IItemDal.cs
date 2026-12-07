@@ -115,6 +115,12 @@ public interface ICharacterItemDal
     Task MoveToContainerAsync(Guid itemId, Guid? containerItemId);
 
     /// <summary>
+    /// Stores a light item's burn time left (<see cref="CharacterItem.BurnSeconds"/>; null: full),
+    /// that one field in place. Throws <see cref="NotFoundException"/> for a missing item.
+    /// </summary>
+    Task SetBurnSecondsAsync(Guid itemId, int? seconds);
+
+    /// <summary>
     /// Gets equipped items for a character with their templates populated.
     /// Used for bonus calculations where template data is required.
     /// </summary>

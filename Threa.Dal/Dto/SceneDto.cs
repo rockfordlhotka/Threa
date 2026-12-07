@@ -181,6 +181,12 @@ public class SceneTokenCharacterDto
     public bool IsPassedOut { get; set; }
     public int FatValue { get; set; }
     public int VitValue { get; set; }
+
+    /// <summary>
+    /// The lights its active effects give (stage 14: a lit torch, a glowing spell), as stored now, in
+    /// meters; read with the token so vision doesn't load characters. Empty: none.
+    /// </summary>
+    public System.Collections.Generic.List<EffectLightDto> Lights { get; set; } = [];
 }
 
 /// <summary>

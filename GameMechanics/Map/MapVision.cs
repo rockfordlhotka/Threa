@@ -288,25 +288,50 @@ public sealed class MapLightField
 
     /// <summary>
     /// A scene's light field: the document's lights in play (<see cref="MapLayers.LightsInPlay"/>)
-    /// and the lights its tokens carry (<paramref name="tokens"/>: those in play for players, a torch
-    /// on a hidden layer or hidden by the GM lights nothing; <see cref="TokenLight"/>).
+    /// and the lights its tokens give (<paramref name="tokens"/>, <see cref="TokenLights"/>: an object
+    /// token's own light, a character token's carried lights).
     /// </summary>
     public static MapLightField For(MapDocumentDto doc, IReadOnlyList<MapWall> walls, IEnumerable<SceneTokenDto> tokens)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var lights = MapLayers.LightsInPlay(doc).Select(l => ToGeometry(l, mps))
-            .Concat(tokens.Select(t => TokenLight(doc, t)).OfType<MapLight>());
+            .Concat(tokens.SelectMany(t => TokenLights(doc, t)));
         return new MapLightField(doc.AmbientLight, lights, walls);
     }
 
     /// <summary>
-    /// The light a token carries, in meters, around its middle, stopped by walls that stop light, a
-    /// cone (stage 12) pointing where the token's rotation does; null when it carries none (no
-    /// radius) or players may not see it (<see cref="SceneView.PlayersSee(SceneTokenDto, MapDocumentDto)"/>).
+    /// The lights a token gives, in meters: an object token's own light (<see cref="TokenLight"/>) and
+    /// a character token's carried lights (stage 14, <see cref="CarriedLights.For"/>), when the token's
+    /// lights are in play (<see cref="LightsInPlay"/>).
+    /// </summary>
+    public static IEnumerable<MapLight> TokenLights(MapDocumentDto doc, SceneTokenDto token)
+    {
+        if (TokenLight(doc, token) is { } own)
+            yield return own;
+        foreach (var carried in CarriedLights.For(doc, token))
+            yield return carried;
+    }
+
+    /// <summary>
+    /// Whether a token's lights light the scene (design/BATTLE_MAP.md stage 14, Rocky 2026-12-07): a
+    /// carrier players can't see still lights (a hidden NPC, an object the GM hid: players get the glow
+    /// and what it lights, never the token), but an object token on a layer out of play lights nothing
+    /// (as a document light there doesn't), nor does a character token whose character is gone.
+    /// </summary>
+    public static bool LightsInPlay(SceneTokenDto token, MapDocumentDto doc) => token.Kind switch
+    {
+        SceneTokenKind.Character => token.Character != null,
+        _ => MapLayers.InPlay(doc, token.LayerId)
+    };
+
+    /// <summary>
+    /// The light an object token carries or is (a torch on the floor), in meters, around its middle,
+    /// stopped by walls that stop light, a cone (stage 12) pointing where the token's rotation does;
+    /// null when it carries none (no radius) or its lights aren't in play (<see cref="LightsInPlay"/>).
     /// </summary>
     public static MapLight? TokenLight(MapDocumentDto doc, SceneTokenDto token)
     {
-        if (token.Light is not { } light || Math.Max(light.BrightRadius, light.DimRadius) <= 0 || !SceneView.PlayersSee(token, doc))
+        if (token.Light is not { } light || Math.Max(light.BrightRadius, light.DimRadius) <= 0 || !LightsInPlay(token, doc))
             return null;
         var mps = MapWallMapping.MetersPerSquare(doc);
         return ToGeometry(new MapLightDto

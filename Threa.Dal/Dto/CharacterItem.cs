@@ -57,6 +57,13 @@ public class CharacterItem
     public int? CurrentDurability { get; set; }
 
     /// <summary>
+    /// A light item's burn time left, in game seconds, while its light is off (stage 14); null: full
+    /// (its template's <see cref="ItemTemplate.BurnSeconds"/>). While the light is on, what's left is
+    /// its effect's time to expiry; switching it off (or unequipping it) writes that back.
+    /// </summary>
+    public int? BurnSeconds { get; set; }
+
+    /// <summary>
     /// Custom name given to this specific item (e.g., "Grandfather's Sword").
     /// </summary>
     public string? CustomName { get; set; }
