@@ -264,7 +264,7 @@ public class MapEffectTests : TestBase
     // ----- Choosing and naming -----
 
     [TestMethod]
-    public void MapEffectChoice_Ranged_DefaultsNoneAndArea()
+    public void Ranged_UnsetNoneOrArea_DefaultsNothingOrExplosion()
     {
         Assert.AreEqual((MapEffectNames.Shot, MapEffectNames.Impact, (string?)null), MapEffectChoice.Ranged(null, null));
         var silent = new RangedWeaponProperties { ShotEffect = "none" };
@@ -280,7 +280,7 @@ public class MapEffectTests : TestBase
     [DataRow("fire ball", null)]
     [DataRow("", null)]
     [DataRow("javascript:alert(1)", null)]
-    public void Normalize_Names(string input, string? expected) => Assert.AreEqual(expected, MapEffectNames.Normalize(input));
+    public void Normalize_Input_LowerCaseNameOrNull(string input, string? expected) => Assert.AreEqual(expected, MapEffectNames.Normalize(input));
 
     [TestMethod]
     [DataRow("#ABC", "#abc")]
@@ -288,7 +288,7 @@ public class MapEffectTests : TestBase
     [DataRow("red", null)]
     [DataRow("#12345", null)]
     [DataRow("#123456;background:url(x)", null)]
-    public void NormalizeColor_CssHexOnly(string input, string? expected) => Assert.AreEqual(expected, MapEffectNames.NormalizeColor(input));
+    public void NormalizeColor_Input_CssHexOrNull(string input, string? expected) => Assert.AreEqual(expected, MapEffectNames.NormalizeColor(input));
 
     // ----- Who is sent it -----
 
@@ -314,11 +314,25 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
-    public void ForViewer_ShotFromAHiddenNpc_PlayerGetsOnlyTheEndAtTheirToken()
+    [DataRow(MapEffectNames.Shot)]
+    [DataRow(MapEffectNames.Beam)]
+    [DataRow(MapEffectNames.MuzzleFlash)]
+    public void ForViewer_TravellingEffectFromAHiddenNpc_PlayerGetsNothing(string effect)
     {
         var player = new HashSet<Guid> { AliceToken, NpcToken };
+        var shot = Shot(HiddenToken, AliceToken);
 
-        var seen = MapEffectVisibility.ForViewer(Shot(HiddenToken, AliceToken), 7, player);
+        // Its impact or miss still plays at the target; the shot itself would look like a hit
+        Assert.IsNull(MapEffectVisibility.ForViewer(new MapEffectMessage { SceneId = 7, Effect = effect, From = shot.From, To = shot.To }, 7, player));
+    }
+
+    [TestMethod]
+    public void ForViewer_MissFromAHiddenNpc_PlayerGetsOnlyTheEndAtTheirToken()
+    {
+        var player = new HashSet<Guid> { AliceToken, NpcToken };
+        var miss = new MapEffectMessage { SceneId = 7, Effect = MapEffectNames.Miss, From = new MapEffectPoint(5, 1, HiddenToken), To = new MapEffectPoint(1, 1, AliceToken) };
+
+        var seen = MapEffectVisibility.ForViewer(miss, 7, player);
 
         Assert.IsNotNull(seen);
         Assert.IsNull(seen.From, "Where the hidden NPC stands isn't sent");
@@ -360,6 +374,20 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
+    public void ForViewer_BlastJustBehindAWallNearTheEyeInTheDark_Dropped()
+    {
+        // The eye at (2, 2) with a 1-square darkness radius; a wall at x = 2.4 cuts its sight polygon
+        var eye = new SceneFogEye(1, 2, 2, [0, 0, 2.4, 0, 2.4, 4, 0, 4], 1);
+        var dark = new SceneFog(false, 0.5, 40, 40, "", [eye], AllLit: false, LitNow: Convert.ToBase64String(new byte[200]), []);
+        var seen = MapEffectVisibility.PointSeenBy(dark)!;
+        var blast = new MapEffectMessage { SceneId = 7, Effect = MapEffectNames.Explosion, From = new MapEffectPoint(2.8, 2), Radius = 0.3 };
+
+        Assert.IsFalse(seen(2.8, 2), "Within the darkness radius, but behind the wall");
+        Assert.IsNull(MapEffectVisibility.ForViewer(blast, 7, new HashSet<Guid>(), seen, 1.5));
+        Assert.IsTrue(seen(2.2, 2), "On the eye's side of the wall, within the radius");
+    }
+
+    [TestMethod]
     public void ForViewer_FoggedViewer_BlastSeenByItsMiddleOrItsEdge()
     {
         var eye = new SceneFogEye(1, 2, 2, [0, 0, 4, 0, 4, 4, 0, 4], 0);
@@ -375,8 +403,15 @@ public class MapEffectTests : TestBase
 
     // ----- The exchange publishes them, and they never fail it -----
 
+    private static async Task WaitUntilAsync(Func<bool> condition, int ms = 5000)
+    {
+        var end = DateTime.UtcNow.AddMilliseconds(ms);
+        while (!condition() && DateTime.UtcNow < end)
+            await Task.Delay(20);
+    }
+
     [TestMethod]
-    public async Task ExchangeResolves_HitApplied_ShotAndImpactPublishedOnce()
+    public async Task ApplyHitAsync_HitApplied_ImpactPublishedOnce()
     {
         // Attack 4dF+ = 0 against a passive defense: a hit (as ExchangePaymentsTests' sword)
         var w = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7));
@@ -392,6 +427,9 @@ public class MapEffectTests : TestBase
         await payments.LockInDefenseAsync(caller, interaction.InteractionId, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
         await payments.SettleAsync(interaction.InteractionId);
         var again = await payments.ApplyHitAsync(caller, interaction.InteractionId);
+        // Published apart from the exchange's gate: wait for it, and that nothing more comes
+        await WaitUntilAsync(() => { lock (received) return received.Count > 0; });
+        await Task.Delay(200);
 
         Assert.AreEqual(ResultStatus.AlreadyApplied, again.Status);
         lock (received)
@@ -402,7 +440,7 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
-    public async Task ExchangeResolves_PublishingFails_HitStillApplied()
+    public async Task ApplyHitAsync_PublishingFails_HitStillApplied()
     {
         var w = await SetupAsync(new DeterministicDiceRoller().Queue4dFPlusResults(0).QueueDiceRolls(10, 7), failingEffects: true);
         await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 2.5, 1.5));
@@ -418,13 +456,15 @@ public class MapEffectTests : TestBase
         Assert.AreNotEqual(ResultStatus.Unavailable, applied.Status);
         Assert.IsTrue(applied.Outcome!.Applied, "The hit landed");
         Assert.AreEqual(7, (await Characters.FetchAsync(w.Target)).Fatigue.PendingDamage);
-        Assert.AreEqual(1, ((FailingEffects)Services!.GetRequiredService<IMapEffectService>()).Attempts, "It tried, and the failure stayed with the map");
+        var effects = (FailingEffects)Services!.GetRequiredService<IMapEffectService>();
+        await WaitUntilAsync(() => effects.Attempts > 0);
+        Assert.AreEqual(1, effects.Attempts, "It tried, and the failure stayed with the map");
     }
 
     // ----- The GM's "Play effect" on a template -----
 
     [TestMethod]
-    public async Task MapEffectPlayer_Gm_PublishesTheBlastClampedToTheMap()
+    public async Task MapEffectPlayer_GameMaster_PublishesTheBlastClampedToTheMap()
     {
         var w = await SetupAsync();
         var sceneId = await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5));
@@ -454,7 +494,7 @@ public class MapEffectTests : TestBase
     }
 
     [TestMethod]
-    public void BlastOf_CircleItsMiddleConeHalfwayAlong()
+    public void BlastOf_CircleOrCone_MiddleOrHalfwayAlong()
     {
         var circle = new MapTemplate(MapTemplateKind.Circle, 4, 4, 4, 4, 3);
         var cone = new MapTemplate(MapTemplateKind.Cone, 2, 2, 6, 2, 6);
@@ -466,7 +506,7 @@ public class MapEffectTests : TestBase
     // ----- Item template settings -----
 
     [TestMethod]
-    public async Task ItemTemplate_RangedAndAmmoEffectNames_RoundTrip()
+    public async Task SetRangedSettings_EffectNames_RoundTripThroughSaveAndFetch()
     {
         await SetupAsync();
         var portal = Services!.GetRequiredService<IDataPortal<ItemTemplateEdit>>();

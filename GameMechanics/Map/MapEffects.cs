@@ -50,6 +50,10 @@ public static class MapEffectNames
         (None, "nothing")
     ];
 
+    /// <summary>Whether an effect is drawn from its start (a shot, a beam, a muzzle flash): one whose
+    /// start a viewer doesn't see isn't sent to them (<see cref="MapEffectVisibility.ForViewer"/>).</summary>
+    public static bool Travels(string? name) => name is Shot or Beam or MuzzleFlash;
+
     private static readonly Regex NamePattern = new("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled);
     private static readonly Regex ColorPattern = new("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
 
@@ -118,7 +122,9 @@ public static class MapEffectVisibility
     /// point (a template's middle) when <paramref name="pointVisible"/> says so (<see cref="PointSeenBy"/>:
     /// the viewer's fog; null for a viewer who sees everything), an area when its middle or a point
     /// near its edge is (<paramref name="metersPerSquare"/> turns its radius into squares). An effect
-    /// between two points whose start isn't seen (a shot from a hidden NPC) keeps only its end.
+    /// that travels from its start (<see cref="MapEffectNames.Travels"/>: a shot, a beam, a muzzle
+    /// flash) whose start isn't seen (a shot from a hidden NPC) isn't sent at all: its impact or miss
+    /// still plays at the target. Any other effect between two points keeps only its end.
     /// </summary>
     public static MapEffectMessage? ForViewer(MapEffectMessage message, int? viewSceneId, IReadOnlySet<Guid> shownTokens,
         Func<double, double, bool>? pointVisible = null, double metersPerSquare = GameRules.DefaultMetersPerSquare)
@@ -131,6 +137,8 @@ public static class MapEffectVisibility
             return null;
         if (message.To != null && message.From is { } from && !Sees(from))
         {
+            if (MapEffectNames.Travels(message.Effect))
+                return null;
             return new MapEffectMessage
             {
                 TableId = message.TableId,
@@ -165,7 +173,7 @@ public static class MapEffectVisibility
 
     /// <summary>
     /// Whether a viewer with <paramref name="fog"/> (their <c>SceneView.Fog</c>, stage 5) sees a point
-    /// (squares) now: inside one of their eyes' sight polygons where it is lit, or within an eye's
+    /// (squares) now: inside one of their eyes' sight polygons, and there lit or within that eye's
     /// darkness radius, as the fog's "visible now" is worked out. Null for a viewer who sees
     /// everything (no fog, or the GM's tint).
     /// </summary>
@@ -173,9 +181,11 @@ public static class MapEffectVisibility
     {
         if (fog == null || fog.Tint)
             return null;
-        return (x, y) => fog.Eyes.Any(eye =>
-            (x - eye.X) * (x - eye.X) + (y - eye.Y) * (y - eye.Y) <= eye.DarkRadius * eye.DarkRadius
-            || InPolygon(eye.Polygon, x, y) && fog.IsLitNow(x, y));
+        // Always inside the eye's sight polygon (walls stop sight even in its darkness radius), and
+        // then lit or within that radius
+        return (x, y) => fog.Eyes.Any(eye => InPolygon(eye.Polygon, x, y)
+            && ((x - eye.X) * (x - eye.X) + (y - eye.Y) * (y - eye.Y) <= eye.DarkRadius * eye.DarkRadius
+                || fog.IsLitNow(x, y)));
     }
 
     // Even-odd test against a flat x, y list

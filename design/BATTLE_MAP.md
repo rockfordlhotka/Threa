@@ -716,16 +716,19 @@ Blazor hears only finished gestures.
   anything reaches the browser (the browser gets the name, the points, the radius and the color, no
   token ids): another scene's effect is dropped; a point anchored at a token is seen only if the
   viewer was sent that token (a player's view holds only the tokens their characters, or the party,
-  see now, never hidden NPCs: a shot at a token they don't see plays for the GM only, and a shot
-  *from* one shows them only its end, at the target); a bare point (a template's blast) when their
-  fog says they see it now (`MapEffectVisibility.PointSeenBy(view.Fog)`: inside an eye's sight
-  polygon where it is lit, or within its darkness radius, as stage 5 works out "visible now"), an
-  area when its middle or one of 8 points just inside its edge is. The GM's own view (the fog as a
+  see now, never hidden NPCs: a shot at a token they don't see plays for the GM only; a shot, beam
+  or muzzle flash *from* one isn't sent to them at all (`MapEffectNames.Travels`: drawn without its
+  start it would look like a hit), while its impact or miss still plays at the target, which keeps
+  only its end); a bare point (a template's blast) when their fog says they see it now
+  (`MapEffectVisibility.PointSeenBy(view.Fog)`: inside an eye's sight polygon, and there lit or
+  within its darkness radius, as stage 5 works out "visible now": a wall stops it even in the
+  dark), an area when its middle or one of 8 points just inside its edge is. The GM's own view (the fog as a
   tint) and the agent's see every effect; the GM viewing as a character sees what that character
   would.
 - What publishes: `MapEffectPublisher` (scoped, `GameMechanics/Map/MapEffects.cs`). A targeted
   exchange's effects are published by `ExchangePayments` right after its hit is applied (once per
-  exchange, in a scope of its own; any failure is logged, never the exchange's). On the table's
+  exchange, in a scope of its own, started after the hit and not awaited under the exchange's lock;
+  any failure is logged, never the exchange's). On the table's
   active scene, with the tokens concerned (none without a scene or a token): a ranged attack plays
   its shot from the attacker to the target, then `impact` on the target on a hit (`explosion` with
   the blast radius for an area weapon or round) or `miss` beside it; a melee hit `impact`; a
@@ -743,11 +746,14 @@ Blazor hears only finished gestures.
   `explosion` at a circle's middle with its radius, or halfway along a cone or line with half its
   length (`MapEffectPlayer.BlastOf`); every map at the table plays it. Templates stay the placing
   viewer's own; only the blast is shared.
-- Client (`threa-map.js` `playEffect`): a container over the tokens, templates and ruler (under
-  pings), made on first use. The set (`EFFECTS`): `shot` (a tracer with a muzzle flash), `beam`,
+- Client (`threa-map.js` `playEffect`): a container made on first use; for a fogged player just
+  under the fog, so the fog covers an effect as it covers the map (a blast seen only at its edge
+  shows only there), otherwise (no fog, the GM's tint) over the tokens, templates and ruler, under
+  the pings. The set (`EFFECTS`): `shot` (a tracer with a muzzle flash), `beam`,
   `muzzle-flash`, `impact` (a burst and sparks), `miss` (a puff past the target), `explosion` (a
   flash and ring out to the radius, sparks), `heal` (a glow and rising crosses); any other name a
-  plain ringed marker. Each has a duration (0.2–1.3 s) and its Graphics is destroyed at the end. An
+  plain ringed marker; a shot or beam without its start draws nothing (the server never sends one).
+  Each has a duration (0.2–1.3 s) and its Graphics is destroyed at the end. An
   impact on a point a shot is still flying to waits for it to arrive. With `prefers-reduced-motion`
   every effect is a still marker for about a second (a shot or beam: a line to the target).
   `shownEffects()` lists what is playing (for browser tests).

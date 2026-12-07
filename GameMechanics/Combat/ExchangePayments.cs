@@ -733,7 +733,8 @@ public sealed class ExchangePayments : IDisposable
         LogHit(interaction, outcome);
         if (outcome.Applied || outcome.ConcentrationNote != null)
             await PublishAsync(interaction.TableId, interaction.DefenderId, interactionId, "Hit applied");
-        await PublishMapEffectsAsync(interaction);
+        // Once (this point is reached once per exchange), and not under the exchange's gate
+        _ = PublishMapEffectsAsync(interaction);
         return result;
     }
 
@@ -1180,7 +1181,7 @@ public sealed class ExchangePayments : IDisposable
 
     // The resolved exchange's battle map effects (design/BATTLE_MAP.md "Built (stage 11)": the
     // shot, the impact or miss, a heal), once its hit is applied. Read and published apart from
-    // the caller; a failure only logs, never the exchange's
+    // the caller and its gate (started, not awaited: cosmetic); a failure only logs, never the exchange's
     private async Task PublishMapEffectsAsync(TargetingInteraction interaction)
     {
         try

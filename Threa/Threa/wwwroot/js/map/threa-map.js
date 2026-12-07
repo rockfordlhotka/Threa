@@ -1225,10 +1225,14 @@ class ThreaMap {
     }
 
     ensureEffectsLayer() {
-        if (this.effectsLayer) return this.effectsLayer;
-        // Over the tokens, templates and ruler; under the pings
-        this.effectsLayer = new Container();
-        this.world.addChildAt(this.effectsLayer, this.world.getChildIndex(this.layers.pings));
+        if (!this.effectsLayer) this.effectsLayer = new Container();
+        // A player's fog covers effects as it covers the map (a blast seen at its edge shows only
+        // there); without fog, or under the GM's tint, over the tokens, templates and ruler, under
+        // the pings. Placed again each time: the fog comes and goes with the viewer's view
+        const fog = this.vision && this.vision.fog;
+        const under = fog && !fog.tint ? this.layers.fog : this.layers.pings;
+        if (this.effectsLayer.parent) this.effectsLayer.parent.removeChild(this.effectsLayer);
+        this.world.addChildAt(this.effectsLayer, this.world.getChildIndex(under));
         return this.effectsLayer;
     }
 
@@ -1546,7 +1550,8 @@ const EFFECTS = {
     shot: {
         ms: 380, color: 0xffd54f, travels: true,
         draw(g, fx, t, s) {
-            if (!fx.from || !fx.to) return EFFECTS.impact.draw(g, fx, t, s);
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
             const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
             const length = Math.hypot(dx, dy) || 1;
             const head = Math.min(1, t * 1.15);
@@ -1565,7 +1570,8 @@ const EFFECTS = {
     beam: {
         ms: 650, color: 0xff1744, travels: true,
         draw(g, fx, t, s) {
-            if (!fx.from || !fx.to) return EFFECTS.impact.draw(g, fx, t, s);
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
             const grow = Math.min(1, t * 4);
             const x = fx.from.x + (fx.to.x - fx.from.x) * grow, y = fx.from.y + (fx.to.y - fx.from.y) * grow;
             const alpha = t < 0.7 ? 1 : (1 - t) / 0.3;
