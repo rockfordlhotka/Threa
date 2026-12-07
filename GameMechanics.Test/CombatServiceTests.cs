@@ -358,6 +358,76 @@ public class CombatServiceTests : TestBase
 
     #endregion
 
+    #region Sprint
+
+    [TestMethod]
+    public void Sprint_Action_PaysCountsAndEndsParryMode()
+    {
+        var (service, c) = Setup();
+        var fat = c.Fatigue.Value;
+        GameMechanics.Effects.Behaviors.CombatStanceBehavior.EnterParryMode(c,
+            Services!.GetRequiredService<IChildDataPortal<EffectRecord>>(), "Swords");
+
+        var outcome = service.Sprint(c, SprintKind.Sprint, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(9, outcome.Meters);
+        Assert.AreEqual(5, c.ActionPoints.Available);
+        Assert.AreEqual(fat - 1, c.Fatigue.Value);
+        Assert.AreEqual(1, c.ActionPoints.ActionsTakenThisRound);
+        Assert.AreEqual(0, c.ActionPoints.Locked, "a sprint leaves the round's other AP to act with");
+        Assert.IsFalse(GameMechanics.Effects.Behaviors.CombatStanceBehavior.IsInParryMode(c));
+    }
+
+    [TestMethod]
+    public void Sprint_FullRound_HoldsTheRestOfTheRound()
+    {
+        var (service, c) = Setup();
+
+        var outcome = service.Sprint(c, SprintKind.FullRound, ActionCost.For(ActionCostType.TwoAP));
+
+        Assert.AreEqual(25, outcome.Meters);
+        Assert.AreEqual(0, c.ActionPoints.Available);
+        Assert.AreEqual(4, c.ActionPoints.Locked);
+        Assert.IsFalse(c.ActionPoints.CanPay(ActionCost.For(ActionCostType.OneAPOneFat)), "nothing else this round");
+        StringAssert.Contains(outcome.Describe(c.Name), "no other action");
+
+        c.ActionPoints.EndOfRound();
+        Assert.IsTrue(c.ActionPoints.Available >= 4, "the held AP comes back at the end of the round");
+    }
+
+    [TestMethod]
+    [DataRow("passedOut", SprintKind.Sprint, "can't sprint", DisplayName = "Passed out")]
+    [DataRow("noAp", SprintKind.Sprint, "doesn't have the AP", DisplayName = "No AP")]
+    [DataRow("acted", SprintKind.FullRound, "takes the whole round", DisplayName = "Full round after acting")]
+    public void SprintRefusal_CannotSprint_SaysWhy(string condition, SprintKind kind, string reason)
+    {
+        var (service, c) = Setup();
+        switch (condition)
+        {
+            case "passedOut": c.IsPassedOut = true; break;
+            case "noAp": c.ActionPoints.Available = 0; break;
+            case "acted": c.ActionPoints.PayAction(ActionCost.For(ActionCostType.OneAPOneFat)); break;
+        }
+        var cost = ActionCost.For(ActionCostType.OneAPOneFat);
+
+        var refusal = CombatService.SprintRefusal(c, kind, cost);
+
+        Assert.IsNotNull(refusal);
+        StringAssert.Contains(refusal, reason);
+        Assert.ThrowsExactly<InvalidOperationException>(() => service.Sprint(c, kind, cost));
+    }
+
+    [TestMethod]
+    public void SprintRefusal_ActionAfterActing_Allowed()
+    {
+        var (_, c) = Setup();
+        c.ActionPoints.PayAction(ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsNull(CombatService.SprintRefusal(c, SprintKind.Sprint, ActionCost.For(ActionCostType.OneAPOneFat)));
+    }
+
+    #endregion
+
     #region Defender equipment
 
     [TestMethod]

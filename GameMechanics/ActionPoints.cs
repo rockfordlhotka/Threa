@@ -139,6 +139,17 @@ namespace GameMechanics
     }
 
     /// <summary>
+    /// Holds the rest of the character's available AP until the end of the round (it comes back
+    /// in full then, as a rest's does), so nothing else can be paid this round: a full-round
+    /// sprint (MOVEMENT.md "Full-Round Sprint").
+    /// </summary>
+    public void HoldRestOfRound()
+    {
+      Locked += Available;
+      Available = 0;
+    }
+
+    /// <summary>
     /// Whether the character can act (<see cref="CharacterEdit.CanAct"/>: not passed out, FAT
     /// above 0, VIT above 1) and has the AP and FAT to pay <paramref name="cost"/>.
     /// </summary>

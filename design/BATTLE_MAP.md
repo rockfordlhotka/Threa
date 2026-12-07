@@ -470,7 +470,8 @@ One PR each; each leaves the app working.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
    map; area templates.
-8. **Movement**: `CombatService.Sprint`, per-round metering, terrain, moving flags.
+8. **Movement**: `CombatService.Sprint` (built ahead of the map: the Play page's Sprint, see
+   MOVEMENT.md "Implementation Notes"), per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.
 11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect

@@ -70,6 +70,7 @@
                                   OnMedical="() => combatMode = CombatMode.Medical"
                                   OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
                                   OnRest="StartRest"
+                                  OnSprint="() => combatMode = CombatMode.Sprint"
                                   OnActivate="() => combatMode = CombatMode.ActivateImplant"
                                   OnReload="StartReload"
                                   OnUnload="() => combatMode = CombatMode.Unload" />
@@ -211,6 +212,10 @@
     {
         <RestPanel Character="Character" OnConfirm="ConfirmRest" OnCancel="ReturnToDefault" />
     }
+    else if (combatMode == CombatMode.Sprint)
+    {
+        <SprintPanel Character="Character" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
+    }
 </div>
 
 @code {
@@ -250,7 +255,7 @@
     [Parameter]
     public IActivityLogService? ActivityLog { get; set; }
 
-    private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest }
+    private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest, Sprint }
     private CombatMode combatMode = CombatMode.Default;
 
     private List<GameMechanics.SkillEdit> attackSkills = new();
@@ -565,6 +570,33 @@
         }
 
         LogActivity($"{Character.Name} rests with {points} AP, recovering some fatigue.", ActivityCategory.Health);
+
+        Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+
+        combatMode = CombatMode.Default;
+        StateHasChanged();
+    }
+
+    // Sprints through CombatService (MOVEMENT.md): an action that ends concentration and parry
+    // mode; a full-round sprint also holds the round's other AP
+    private async Task ConfirmSprint((GameMechanics.Combat.SprintKind Kind, GameMechanics.Combat.ActionCost Cost) choice)
+    {
+        if (Character == null) return;
+        GameMechanics.Combat.SprintOutcome outcome;
+        try
+        {
+            outcome = CombatService.Sprint(Character, choice.Kind, choice.Cost);
+        }
+        catch (InvalidOperationException ex)
+        {
+            LogActivity(ex.Message, ActivityCategory.Combat);
+            combatMode = CombatMode.Default;
+            return;
+        }
+
+        if (outcome.ConcentrationNote is { } note)
+            LogActivity(note, ActivityCategory.Combat);
+        LogActivity(outcome.Describe(Character.Name), ActivityCategory.Combat);
 
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 

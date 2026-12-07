@@ -58,6 +58,9 @@ Move up to **Range 5 (25 meters)**:
 
 - Character dedicates entire round to movement
 - No other actions possible
+- As built (`CombatService.Sprint`, pending Rocky's confirmation): only before the character has
+  acted or spent AP this round; it is paid as an action (1 AP + 1 FAT, or 2 AP), and the round's
+  other AP is held until the round ends (as a rest holds it), so nothing else can be paid
 - Maximum distance a human can cover in one round
 - Used for fleeing, charging across open ground, or pursuit
 
@@ -157,6 +160,12 @@ Moving from Range 1 (melee) to Range 2+ from an opponent:
 ---
 
 ## Implementation Notes
+
+**Sprinting (built):** `CombatService.Sprint(character, SprintKind, cost)` with refusals from
+`SprintRefusal`, used by the Play page's Sprint (the combat screen's Other tiles). Both sprints are
+actions: they end concentration and parry mode and count for the multiple-action penalty. There
+is no roll: the distance (`Sprinting.Meters`, 9 m or 25 m) is what the character may move this
+round; the battle map, when a table has one, measures moves against it.
 
 The movement system should track:
 - Character position relative to others (range values)
