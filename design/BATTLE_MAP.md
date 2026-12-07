@@ -693,16 +693,20 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   - Its explored cells and last-seen records are kept like a player character's, in
     `SceneExploration` (migration 13: `IsNpc`), and kept apart: `ISceneExplorationDal.GetExplorationAsync`
     gives the party's rows unless asked for the NPCs', so Shared vision, the GM's party fog, the fog
-    brush and view-as never see them. They go with their scene, table and character as the rest do.
+    brush and view-as never see them; a row's `IsNpc` is set when it's added and never changes, the fog
+    brush (`FogEditor`) refuses an NPC ("The fog brush is for the players' characters: an NPC sees for
+    itself.") and `SceneVisibility.EditAsync` leaves NPC rows alone (a party reset too). They go with
+    their scene, table and character as the rest do.
   - Because an NPC looks only when asked, **what happens between two looks isn't noticed** (a player
     character who crosses its view and leaves between them was never seen), and a token it saw at its
     last look and doesn't now was **last seen at that look** (the record is timed with each look that
-    sees it, and keeps that time when it's lost), not at the moment it's noticed missing. In combat the
+    sees it, and keeps that time when it's lost; the cached sight is per game time as well as per
+    state, so a later look with nothing moved still times them), not at the moment it's noticed missing. In combat the
     agent looks every time an NPC decides, so this is close; a decision for Rocky if eager sight (every
     NPC on every state change, as for the party) is wanted.
   - No "seen on the way" for NPCs (a moving NPC looks from where it ends up).
-- **`get_surroundings(npc)`** (`NpcAgentActions.GetSurroundingsAsync` over `NpcMapQueries`; read only,
-  no proposal; `Threa/Mcp/NpcAgentActionTools.cs`): `NpcSurroundings` with each token it sees
+- **`get_surroundings(npc)`** (`NpcAgentActions.GetSurroundingsAsync` over `NpcMapQueries`; no proposal,
+  but not marked read-only: looking updates what the NPC remembers; `Threa/Mcp/NpcAgentActionTools.cs`): `NpcSurroundings` with each token it sees
   (`NpcSeenToken`: character id, name, PlayerCharacter / Npc / Object, position in squares, meters edge to
   edge, range value, bearing in degrees clockwise from north = up the map and compass point, the cover the
   token has against the NPC's ranged attack (`MapCover.Suggest`, Full read as ThreeQuarters as the rules
@@ -727,16 +731,22 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   - **The way** (`MapPathfinding`, pure, meters): a straight line when no wall or closed door that
     stops movement is in the way (as `MapGeometry.PathBlocked` checks a player's move), else A* over
     the middles of the grid's squares, eight ways, each step checked the same way (walls bucketed by
-    square so a step checks only walls near it), at most `MaxExpanded` (10 000) squares looked at, then
-    straightened (each point kept goes straight to the farthest point it can). Other tokens are no
-    obstacle (nothing checks moving through them anywhere); a point on another character's token is
-    refused. **Doors are never opened**: a way only through a closed (or locked, or secret) door is
-    refused as "a closed door is in the way (the GM opens doors)", found by searching again with every
-    door open; no way at all is "can't find a way there". An agent door tool is a later step.
+    square so a step checks only walls near it), then straightened (each point kept goes straight to the
+    farthest point it can). The search looks at up to `MaxExpanded` (40 000) squares, so a map of up to
+    200 × 200 squares is searched whole and "no way" there is certain; past that it gives up and says so
+    ("The way there is too long to work out: move Goblin closer first", `MapPathfinding.Search`'s
+    `GaveUp`). Other tokens are no obstacle on the way (nothing checks moving through them anywhere), but
+    **a move never ends on another character's token** (footprints overlapping): a point there is
+    refused, a cut-short move stops on a free square (`MapPathfinding.Cut`'s `free`), and a last-seen spot
+    someone stands on is approached to the nearest free square. **Doors are never opened**: a way only
+    through a closed (or locked, or secret) door is refused as "a closed door is in the way (the GM
+    opens doors)", found by searching again with every door open; no way at all is "can't find a way
+    there". An agent door tool is a later step.
   - **Toward a character it sees**: the end is the nearest square (along the way) whose middle is
     within melee reach of the target (`MapQueries.MeleeReach` on the grid, as attacks count it), from
-    which it has a line of sight to it, and that no other character's token stands in; already in
-    reach is refused. **Toward one it has lost sight of**: to the last-seen spot (it goes to look). One
+    which it has a line of sight to it, and where its token wouldn't overlap anyone's, the target's
+    included; already in reach is refused, and so is a target with no such square it can get to ("can't
+    get within reach of Alia: no free square in reach of it", a corridor with someone in the way). **Toward one it has lost sight of**: to the last-seen spot (it goes to look). One
     it has never seen (or that isn't on the map) is refused without saying which: "doesn't see Alia and
     hasn't seen it on this map".
   - **Metering, as a player's** (stage 8): out of combat free; in combat the move must fit the round
@@ -747,7 +757,9 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     (`CombatService.SprintRefusal`); if none allows the whole way it takes the highest it may and
     **stops short**: at the round's limit, or at `distance`, cut to the middle of a square within the
     meters (`MapPathfinding.Cut`; else at the exact cut). The summary says how far short and why. A
-    full-round sprint is never taken unasked (it costs the NPC its round).
+    full-round sprint is never taken unasked (it costs the NPC its round). Difficult terrain lowers the
+    limit only when the part walked crosses it: a way that reaches difficult terrain past where the
+    round's movement ends is cut at the ordinary limit (as long as that part stays out of it).
   - **On approval** the way is planned again with fresh state (the target may have moved: "toward" is
     toward where it is now), never with more of a sprint than the GM approved (approved without one:
     policy none), and the token moves through **`TokenMover` as the table's agent**: a new `Execute`
@@ -755,7 +767,8 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     `Check` checks one) and, when the plan needs it, the sprint and its cost. The agent is **not the GM**
     there, so its NPC's move is checked against walls and **metered like a player's** (`MovedThisRound`,
     the round's limit) and the sprint is paid by the NPC through `CombatService.Sprint` in the move's
-    unit of work, the moving flags follow and leaving an opponent's reach is logged; a move the GM makes
+    unit of work (`TokenMover.SprintTaken` says what the move paid, and the agent's result says "it
+    sprinted" only then), the moving flags follow and leaving an opponent's reach is logged; a move the GM makes
     by hand stays free. The lock (`TokensLocked`) refuses the agent as it refuses players (the GM
     unlocks; a question for Rocky: should an approved move pass the lock?), and an NPC that can't act
     can't move in combat. `AccessChecks.CanMoveTokenAsync` lets the table's agent move NPC tokens of its

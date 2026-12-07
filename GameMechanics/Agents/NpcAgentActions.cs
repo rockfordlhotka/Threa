@@ -1505,9 +1505,9 @@ public class NpcAgentActions
         done += moved.Blocked
             ? $", but stopped short: {moved.BlockedReason}"
             : $" ({Map.MapMovement.M(plan.Meters)} m{(plan.EndsInReach ? ", now within reach" : "")})";
-        // Planned as TokenMover checks a move: a sprint in the plan was needed, so it was paid
-        if (plan.Sprint is { } taken)
-            done += taken == SprintKind.FullRound ? "; it took a full-round sprint" : "; it sprinted";
+        // What the move paid (TokenMover charges a sprint only when the move needs it)
+        if (moved.SprintTaken != Threa.Dal.Dto.TokenRoundSprint.None)
+            done += moved.SprintTaken == Threa.Dal.Dto.TokenRoundSprint.FullRound ? "; it took a full-round sprint" : "; it sprinted";
         if (plan.InCombat && moved.LimitMeters > 0)
             done += $". Moved {Map.MapMovement.M(moved.MovedThisRound)} of {moved.LimitMeters} m this round";
         return AgentActionResult.From(AgentActionOutcome.Done, done + ".", proposal.Id);

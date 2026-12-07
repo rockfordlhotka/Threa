@@ -427,6 +427,15 @@ public class TokenMover : CommandBase<TokenMover>
         private set => LoadProperty(SprintCostTypeProperty, value);
     }
 
+    public static readonly PropertyInfo<TokenRoundSprint> SprintTakenProperty = RegisterProperty<TokenRoundSprint>(nameof(SprintTaken));
+    /// <summary>The sprint this move paid for (a move given a sprint pays it only when it needs it), or
+    /// <see cref="TokenRoundSprint.None"/>.</summary>
+    public TokenRoundSprint SprintTaken
+    {
+        get => ReadProperty(SprintTakenProperty);
+        private set => LoadProperty(SprintTakenProperty, value);
+    }
+
     public static readonly PropertyInfo<double> MovedThisRoundProperty = RegisterProperty<double>(nameof(MovedThisRound));
     /// <summary>The token's meters moved this round afterwards (0 when moves aren't metered).</summary>
     public double MovedThisRound
@@ -512,6 +521,7 @@ public class TokenMover : CommandBase<TokenMover>
         {
             log.Clear();
             sprinted = null;
+            SprintTaken = TokenRoundSprint.None;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
             // The log is the table's: an NPC hidden from players (an NPC agent may move one) moves unlogged
@@ -589,6 +599,7 @@ public class TokenMover : CommandBase<TokenMover>
                             log.Add((note, name));
                         log.Add((outcome.Describe(name), name));
                         sprinted = characterId;
+                        SprintTaken = roundSprint;
                     }
                     else if (!check.Allowed)
                     {

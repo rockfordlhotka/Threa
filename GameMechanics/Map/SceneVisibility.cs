@@ -268,6 +268,9 @@ public sealed class SceneVisibility
         {
             await _unitOfWork.RunAsync(async () =>
             {
+                // The brush is the players' fog: an NPC's record (stage 10) is never touched
+                var npcs = (await _explorationDal.GetExplorationAsync(scene.Id, npcs: true)).Select(r => r.CharacterId).ToHashSet();
+                characterIds = characterIds.Where(id => !npcs.Contains(id)).ToList();
                 if (kind == FogEditKind.Reset)
                 {
                     await _explorationDal.DeleteExplorationAsync(scene.Id, characterIds);
@@ -310,7 +313,8 @@ public sealed class SceneVisibility
         if (token == null)
             return null;
         var entry = _cache.For(scene.Id);
-        var key = StateKey(scene, tokens);
+        // Game time too: each look times the records of what it still sees (a later loss dates from the last look)
+        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture);
         await entry.Lock.WaitAsync();
         try
         {

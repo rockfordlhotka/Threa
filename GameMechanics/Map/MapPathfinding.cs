@@ -32,8 +32,11 @@ public sealed record MapPathGoal
 /// </summary>
 public static class MapPathfinding
 {
-    /// <summary>The most squares a search looks at before it gives up (a 100 × 100 map has 10 000).</summary>
-    public const int MaxExpanded = 10_000;
+    /// <summary>
+    /// The most squares a search looks at before it gives up (a 200 × 200 map has 40 000). A smaller
+    /// map is searched whole, so "no way" there is certain.
+    /// </summary>
+    public const int MaxExpanded = 40_000;
 
     /// <summary>
     /// The path from <paramref name="start"/> to <paramref name="goal"/> (its first point is
@@ -44,19 +47,27 @@ public static class MapPathfinding
     /// Other tokens are no obstacle (moving through them isn't checked anywhere).
     /// </summary>
     public static IReadOnlyList<MapPoint>? FindPath(MapPoint start, MapPathGoal goal, IReadOnlyList<MapWall> walls,
+        double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded) =>
+        Search(start, goal, walls, metersPerSquare, widthSquares, heightSquares, maxExpanded).Path;
+
+    /// <summary>
+    /// <see cref="FindPath"/>, saying whether a search that found nothing gave up (it looked at
+    /// <paramref name="maxExpanded"/> squares, fewer than the map has) rather than ran out of places to go.
+    /// </summary>
+    public static MapPathSearch Search(MapPoint start, MapPathGoal goal, IReadOnlyList<MapWall> walls,
         double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded)
     {
         if (metersPerSquare <= 0 || widthSquares <= 0 || heightSquares <= 0)
-            return null;
+            return new MapPathSearch(null, false);
         var index = new WallIndex(walls, metersPerSquare, widthSquares, heightSquares);
         if (goal.Accept == null)
         {
             if (index.IsClear(start, goal.Point))
-                return [start, goal.Point];
+                return new MapPathSearch([start, goal.Point], false);
         }
         else if (goal.Accept(start))
         {
-            return [start];
+            return new MapPathSearch([start], false);
         }
 
         int w = widthSquares, h = heightSquares;
@@ -121,10 +132,10 @@ public static class MapPathfinding
                         break;
                 }
                 path.Reverse();
-                return Straighten(path, index);
+                return new MapPathSearch(Straighten(path, index), false);
             }
             if (++expanded > maxExpanded)
-                return null;
+                return new MapPathSearch(null, true);
             var here = At(node);
             foreach (var next in Neighbours(node))
             {
@@ -141,7 +152,7 @@ public static class MapPathfinding
                 open.Enqueue(next, through + Estimate(there));
             }
         }
-        return null;
+        return new MapPathSearch(null, false);
     }
 
     /// <summary>The length of a path in meters.</summary>
@@ -156,11 +167,14 @@ public static class MapPathfinding
     /// <summary>
     /// <paramref name="path"/> cut to its first <paramref name="meters"/>; where the cut falls between
     /// two points it ends at the middle of a square near the cut instead (one it can reach straight from
-    /// the last point kept, within the meters, as near the path's end as can be), else at the cut.
+    /// the last point kept, within the meters, as near the path's end as can be), else at the cut. With
+    /// <paramref name="free"/>, only where it says a token may stand (not on another token); when neither
+    /// will do, it ends at the last point kept.
     /// </summary>
     public static IReadOnlyList<MapPoint> Cut(IReadOnlyList<MapPoint> path, double meters, IReadOnlyList<MapWall> walls,
-        double metersPerSquare, int widthSquares, int heightSquares)
+        double metersPerSquare, int widthSquares, int heightSquares, Func<MapPoint, bool>? free = null)
     {
+        free ??= _ => true;
         if (path.Count < 2 || meters >= Length(path) - MapGeometry.Epsilon)
             return path;
         var kept = new List<MapPoint> { path[0] };
@@ -187,13 +201,16 @@ public static class MapPathfinding
                     if (c < 0 || r < 0 || c >= widthSquares || r >= heightSquares)
                         continue;
                     var middle = new MapPoint((c + 0.5) * mps, (r + 0.5) * mps);
-                    if (last.DistanceTo(middle) > left + MapMovement.ToleranceMeters / 2 || !index.IsClear(last, middle))
+                    if (last.DistanceTo(middle) > left + MapMovement.ToleranceMeters / 2 || !free(middle) || !index.IsClear(last, middle))
                         continue;
                     if (best == null || middle.DistanceTo(path[^1]) < best.Value.DistanceTo(path[^1]))
                         best = middle;
                 }
             // A square's middle no nearer the end than the last point kept is no progress
-            kept.Add(best is { } b && b.DistanceTo(path[^1]) < last.DistanceTo(path[^1]) - MapGeometry.Epsilon ? b : cut);
+            if (best is { } b && b.DistanceTo(path[^1]) < last.DistanceTo(path[^1]) - MapGeometry.Epsilon)
+                kept.Add(b);
+            else if (free(cut))
+                kept.Add(cut);
             break;
         }
         return kept;
@@ -216,6 +233,9 @@ public static class MapPathfinding
         }
         return result;
     }
+
+    /// <summary>A path search's result: the path (null: none found), and whether the search gave up.</summary>
+    public sealed record MapPathSearch(IReadOnlyList<MapPoint>? Path, bool GaveUp);
 
     /// <summary>The walls in the squares their boxes touch, so a short step checks only the walls near it.</summary>
     private sealed class WallIndex

@@ -63,8 +63,7 @@ public class SceneExplorationDal : ISceneExplorationDal
                 VALUES (@SceneId, @CharacterId, @Columns, @Rows, @CellSize, @Mask, @LastSeen, @Now, @IsNpc)
                 ON CONFLICT (SceneId, CharacterId) DO UPDATE SET
                     Columns = excluded.Columns, Rows = excluded.Rows, CellSize = excluded.CellSize,
-                    Mask = excluded.Mask, LastSeen = excluded.LastSeen, UpdatedAt = excluded.UpdatedAt,
-                    IsNpc = excluded.IsNpc");
+                    Mask = excluded.Mask, LastSeen = excluded.LastSeen, UpdatedAt = excluded.UpdatedAt");
             command.Parameters.AddWithValue("@IsNpc", exploration.IsNpc ? 1 : 0);
             command.Parameters.AddWithValue("@SceneId", exploration.SceneId);
             command.Parameters.AddWithValue("@CharacterId", exploration.CharacterId);

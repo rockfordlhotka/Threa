@@ -17,7 +17,10 @@ public interface ISceneExplorationDal
     /// </summary>
     Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId, bool npcs = false);
 
-    /// <summary>Stores a row, adding it or replacing the scene and character's one.</summary>
+    /// <summary>
+    /// Stores a row, adding it or replacing the scene and character's one. A row's
+    /// <see cref="SceneExplorationDto.IsNpc"/> is set when it is added and never changes.
+    /// </summary>
     Task SaveExplorationAsync(SceneExplorationDto exploration);
 
     /// <summary>Deletes the rows of these characters on a scene (missing ones do nothing).</summary>

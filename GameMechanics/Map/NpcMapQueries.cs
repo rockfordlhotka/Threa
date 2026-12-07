@@ -378,20 +378,27 @@ public sealed class NpcMapQueries
         MapPathGoal goal;
         string destination;
         var towardSeen = false;
+        string? targetName = null;
         MapFootprint targetAt = default;
+        // Another character's token where the NPC would stand (the target's too: it never ends on it)
+        var others = ctx.Tokens.Where(t => t.Id != me.Id && t.Kind == SceneTokenKind.Character).ToList();
+        SceneTokenDto? StandingIn(MapPoint p) => others.FirstOrDefault(t =>
+        {
+            var o = ctx.Footprint(t);
+            return o.Center.DistanceTo(p) < o.Radius + self.Radius - MapMovement.ToleranceMeters;
+        });
+        bool Free(MapPoint p) => StandingIn(p) == null;
         if (request.TowardCharacterId is { } targetId)
         {
             if (targetId == npcId)
                 return new NpcMovePlan { Refusal = $"{npcName} can't move toward itself." };
             var target = ctx.TokenOf(targetId);
             var sight = await SightAsync(ctx, npcId);
-            var targetName = target != null ? NameOf(target) : $"character {targetId}";
+            targetName = target != null ? NameOf(target) : $"character {targetId}";
             if (target != null && sight != null && sight.Eye.Sees.Contains(target.Id))
             {
                 targetAt = ctx.Footprint(target);
                 var reach = MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters);
-                var others = ctx.Tokens.Where(t => t.Id != me.Id && t.Id != target.Id && t.Kind == SceneTokenKind.Character)
-                    .Select(ctx.Footprint).ToList();
                 var walls = ctx.Walls;
                 var size = self;
                 var at = targetAt;
@@ -403,7 +410,7 @@ public sealed class NpcMapQueries
                     {
                         var here = size with { Center = p };
                         return MapQueries.InMeleeReach(MapGeometry.Distance(here, at), reach)
-                            && !others.Any(o => Math.Abs(o.Center.X - p.X) < mps / 2 && Math.Abs(o.Center.Y - p.Y) < mps / 2)
+                            && Free(p)
                             && MapGeometry.HasLineOfSight(here, at, walls);
                     }
                 };
@@ -432,8 +439,7 @@ public sealed class NpcMapQueries
         {
             var (cx, cy) = SceneCommand.Clamp(ctx.Scene, x, y);
             var point = new MapPoint(cx * mps, cy * mps);
-            if (ctx.Tokens.FirstOrDefault(t => t.Id != me.Id && t.Kind == SceneTokenKind.Character
-                    && ctx.Footprint(t).Center.DistanceTo(point) < ctx.Footprint(t).Radius) is { } there)
+            if (StandingIn(point) is { } there)
                 return new NpcMovePlan { Refusal = $"{NameOf(there)} is there." };
             goal = new MapPathGoal { Point = point };
             destination = $"to ({M(cx)}, {M(cy)})";
@@ -445,9 +451,11 @@ public sealed class NpcMapQueries
         if (request.MaxMeters is <= 0)
             return new NpcMovePlan { Refusal = "The distance to move must be more than 0 m." };
 
-        var path = MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height);
-        if (path == null)
+        var search = MapPathfinding.Search(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height);
+        if (search.Path is not { } path)
         {
+            if (search.GaveUp)
+                return new NpcMovePlan { Refusal = $"The way there is too long to work out: move {npcName} closer first (in steps)." };
             // Would it get there with every door open? Then a closed door is in the way
             var opened = ctx.Walls.Select(w => w.Door != DoorKind.None ? w with { DoorState = DoorState.Open } : w).ToList();
             var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height) != null;
@@ -455,80 +463,105 @@ public sealed class NpcMapQueries
             {
                 Refusal = throughDoor
                     ? $"{npcName} can't get there: a closed door is in the way (the GM opens doors)."
-                    : $"{npcName} can't find a way there: walls are in the way."
+                    : towardSeen
+                        ? $"{npcName} can't get within reach of {targetName}: no free square in reach of it that it can get to."
+                        : $"{npcName} can't find a way there: walls are in the way."
             };
         }
 
         var squares = ToSquares(path, mps);
         var (wanted, difficultWay) = MapMovement.Measure(ctx.Scene.Document, squares);
-        var budget = Math.Min(wanted, request.MaxMeters ?? wanted);
-        SprintKind? sprint = null;
-        string? sprintNote = null;
-        if (inCombat)
+        var want = Math.Min(wanted, request.MaxMeters ?? wanted);
+
+        // How far the round lets it go (in combat), with the sprint it takes for it
+        (SprintKind? Sprint, double Budget, string? Note, TokenRoundSprint Allowance) Allow(bool difficult)
         {
-            var difficult = me.RoundDifficultTerrain || difficultWay;
             double Left(TokenRoundSprint s) => MapMovement.LimitMeters(s, difficult) - me.MovedThisRound;
-            if (budget > Left(me.RoundSprint) + MapMovement.ToleranceMeters)
+            if (!inCombat || want <= Left(me.RoundSprint) + MapMovement.ToleranceMeters)
+                return (null, want, null, me.RoundSprint);
+            var candidates = (request.Sprint switch
             {
-                var candidates = (request.Sprint switch
-                {
-                    NpcSprintPolicy.None => [],
-                    NpcSprintPolicy.FullRound => new[] { SprintKind.Sprint, SprintKind.FullRound },
-                    _ => [SprintKind.Sprint]
-                }).Where(k => MapMovement.From(k) > me.RoundSprint).ToList();
-                var payable = new List<SprintKind>();
-                foreach (var kind in candidates)
-                {
-                    if (sprintRefusal(kind) is { } refusal)
-                        sprintNote ??= refusal;
-                    else
-                        payable.Add(kind);
-                }
-                // The lowest sprint that allows the whole way; else the highest it can take, to get nearer
-                var fitting = payable.Where(k => budget <= Left(MapMovement.From(k)) + MapMovement.ToleranceMeters).ToList();
-                if (fitting.Count > 0)
-                    sprint = fitting[0];
-                else if (payable.Count > 0)
-                    sprint = payable[^1];
-                if (request.Sprint == NpcSprintPolicy.None)
-                    sprintNote = "it doesn't sprint (sprint: none)";
-                var allowance = sprint is { } taken ? MapMovement.From(taken) : me.RoundSprint;
-                var cut = budget > Left(allowance) + MapMovement.ToleranceMeters;
-                budget = Math.Min(budget, Left(allowance));
-                // Not asked for, but a full-round sprint would take it further: say so
-                if (cut && request.Sprint == NpcSprintPolicy.Sprint && allowance < TokenRoundSprint.FullRound
-                    && sprintRefusal(SprintKind.FullRound) == null)
-                    sprintNote = (sprintNote != null ? sprintNote + "; " : "") +
-                                 $"sprint \"fullround\" would allow {MapMovement.LimitMeters(TokenRoundSprint.FullRound, difficult)} m this round";
-                if (budget <= MapMovement.ToleranceMeters)
-                    return new NpcMovePlan
-                    {
-                        Refusal = $"{npcName} has no movement left this round ({M(me.MovedThisRound)} of " +
-                                  $"{MapMovement.LimitMeters(allowance, difficult)} m, {MapMovement.Allows(allowance)})" +
-                                  (sprintNote != null ? $"; {sprintNote}" : "") + "."
-                    };
+                NpcSprintPolicy.None => [],
+                NpcSprintPolicy.FullRound => new[] { SprintKind.Sprint, SprintKind.FullRound },
+                _ => [SprintKind.Sprint]
+            }).Where(k => MapMovement.From(k) > me.RoundSprint).ToList();
+            string? note = null;
+            var payable = new List<SprintKind>();
+            foreach (var kind in candidates)
+            {
+                if (sprintRefusal(kind) is { } refusal)
+                    note ??= refusal;
+                else
+                    payable.Add(kind);
             }
+            // The lowest sprint that allows the whole way; else the highest it can take, to get nearer
+            SprintKind? chosen = null;
+            var fitting = payable.Where(k => want <= Left(MapMovement.From(k)) + MapMovement.ToleranceMeters).ToList();
+            if (fitting.Count > 0)
+                chosen = fitting[0];
+            else if (payable.Count > 0)
+                chosen = payable[^1];
+            if (request.Sprint == NpcSprintPolicy.None)
+                note = "it doesn't sprint (sprint: none)";
+            var allowance = chosen is { } taken ? MapMovement.From(taken) : me.RoundSprint;
+            var budget = Math.Min(want, Left(allowance));
+            // Not asked for, but a full-round sprint would take it further: say so
+            if (budget < want - MapMovement.ToleranceMeters && request.Sprint == NpcSprintPolicy.Sprint
+                && allowance < TokenRoundSprint.FullRound && sprintRefusal(SprintKind.FullRound) == null)
+                note = (note != null ? note + "; " : "") +
+                       $"sprint \"fullround\" would allow {MapMovement.LimitMeters(TokenRoundSprint.FullRound, difficult)} m this round";
+            return (chosen, budget, note, allowance);
         }
 
-        var stopsShort = budget < wanted - MapMovement.ToleranceMeters;
+        var difficultRound = me.RoundDifficultTerrain || difficultWay;
+        var allowed = Allow(difficultRound);
+        if (allowed.Budget <= MapMovement.ToleranceMeters)
+            return new NpcMovePlan
+            {
+                Refusal = $"{npcName} has no movement left this round ({M(me.MovedThisRound)} of " +
+                          $"{MapMovement.LimitMeters(allowed.Allowance, difficultRound)} m, {MapMovement.Allows(allowed.Allowance)})" +
+                          (allowed.Note != null ? $"; {allowed.Note}" : "") + "."
+            };
+
+        IReadOnlyList<MapPoint> way = path;
+        var stopsShort = allowed.Budget < wanted - MapMovement.ToleranceMeters;
         if (stopsShort)
+            way = MapPathfinding.Cut(path, allowed.Budget, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+        else if (!Free(path[^1]))
         {
-            path = MapPathfinding.Cut(path, budget, ctx.Walls, mps, ctx.Width, ctx.Height);
-            squares = ToSquares(path, mps);
+            // The spot it heads for is taken (where it last saw someone): the nearest free square short of it
+            way = MapPathfinding.Cut(path, wanted - mps / 2, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+            stopsShort = true;
         }
-        var (meters, difficultPart) = MapMovement.Measure(ctx.Scene.Document, squares);
+        var (meters, difficultPart) = MapMovement.Measure(ctx.Scene.Document, ToSquares(way, mps));
+        // The whole way crosses difficult terrain, but the part walked may not: then the round allows more
+        if (stopsShort && inCombat && difficultWay && !me.RoundDifficultTerrain && !difficultPart)
+        {
+            var easier = Allow(difficult: false);
+            if (easier.Budget > allowed.Budget + MapMovement.ToleranceMeters)
+            {
+                var longer = MapPathfinding.Cut(path, easier.Budget, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+                var measured = MapMovement.Measure(ctx.Scene.Document, ToSquares(longer, mps));
+                if (!measured.Difficult && measured.Meters > meters + MapMovement.ToleranceMeters)
+                {
+                    (way, meters, difficultPart, allowed) = (longer, measured.Meters, false, easier);
+                    stopsShort = meters < wanted - MapMovement.ToleranceMeters;
+                }
+            }
+        }
         if (meters <= MapMovement.ToleranceMeters)
             return new NpcMovePlan { Refusal = $"{npcName} can't get any nearer from where it stands." };
         // Cut short, it may not need the sprint after all (the move is checked as TokenMover checks it)
+        var sprint = allowed.Sprint;
         if (sprint != null && MapMovement.Check(npcName, me.MovedThisRound, meters, me.RoundSprint,
                 me.RoundDifficultTerrain || difficultPart).Allowed)
             sprint = null;
 
-        var end = path[^1];
+        var end = way[^1];
         return new NpcMovePlan
         {
             TokenId = me.Id,
-            Path = squares.Select(p => new MapPoint(p.X, p.Y)).ToList(),
+            Path = ToSquares(way, mps).Select(p => new MapPoint(p.X, p.Y)).ToList(),
             Meters = meters,
             WantedMeters = wanted,
             Sprint = sprint,
@@ -536,7 +569,7 @@ public sealed class NpcMapQueries
             Destination = destination,
             EndsInReach = towardSeen && MapQueries.InMeleeReach(MapGeometry.Distance(self with { Center = end }, targetAt),
                 MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters)),
-            SprintNote = sprintNote,
+            SprintNote = stopsShort ? allowed.Note : null,
             InCombat = inCombat
         };
     }

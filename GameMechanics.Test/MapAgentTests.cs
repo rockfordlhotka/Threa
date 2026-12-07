@@ -284,6 +284,7 @@ public class MapAgentTests : TestBase
         var goblin = await GoblinAsync(w);
         Assert.AreEqual(6, goblin.ActionPoints.Available, "free positioning costs nothing");
         StringAssert.Contains(result.Message, "now within reach");
+        Assert.IsFalse(result.Message.Contains("sprint"), result.Message);
     }
 
     [TestMethod]
@@ -300,6 +301,7 @@ public class MapAgentTests : TestBase
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
         Assert.AreEqual(TokenRoundSprint.Sprint, token.RoundSprint);
+        StringAssert.Contains(result.Message, "it sprinted");
         var goblin = await GoblinAsync(w);
         Assert.AreEqual(5, goblin.ActionPoints.Available);
         Assert.AreEqual(9, goblin.Fatigue.Value);
@@ -464,6 +466,107 @@ public class MapAgentTests : TestBase
             mover.ExecuteAsync(w.TableId, aliaToken, new[] { new MapPoint(6.5, 1.5) }));
     }
 
+    [TestMethod]
+    public async Task Move_TowardTarget_InACorridor_NeverEndsOnItsToken_NoFreeSquareRefused()
+    {
+        var w = await SetupAsync();
+        // A corridor one square high, closed at x 5: Borin stands before Alia, so no free square is in her reach
+        List<MapWallDto> corridor = [Wall(0, 1, 5, 1), Wall(0, 2, 5, 2), Wall(0, 1, 0, 2), Wall(5, 1, 5, 2)];
+        await SceneAsync(w.TableId, corridor, (w.Goblin, 0.5, 1.5), (w.Borin, 3.5, 1.5), (w.Alia, 4.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
+
+        StringAssert.Contains(ex.Message, "can't get within reach of Alia");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Move_CutShortOntoAnotherToken_StopsOnAFreeSquare()
+    {
+        var w = await SetupAsync();
+        // 4 m of free positioning ends on the second square, where Borin stands
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 3, 20, 3)], (w.Goblin, 1.5, 1.5), (w.Borin, 3.5, 1.5), (w.Alia, 12.5, 1.5));
+
+        var (_, result) = await MoveApprovedAsync(w, sceneId,
+            new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreNotEqual((3.5, 1.5), (token.X, token.Y), "not on Borin's square");
+        Assert.IsTrue(token.X > 1.5, "it still moved on");
+    }
+
+    [TestMethod]
+    public async Task Move_DifficultTerrainOnlyFurtherOn_TheWalkedPartGetsTheFullAllowance()
+    {
+        var w = await SetupAsync();
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Marsh",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps },
+                Regions = [new MapRegionDto { Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Difficult, Points = [new() { X = 8, Y = 0 }, new() { X = 10, Y = 4 }] }]
+            }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var (_, result) = await MoveApprovedAsync(w, scene.Id, new NpcMoveRequest { ToX = 12.5, ToY = 1.5, Sprint = NpcSprintPolicy.None });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(scene.Id, w.Goblin);
+        Assert.AreEqual((3.5, 1.5), (token.X, token.Y), "4 m, not the 1 m difficult terrain would allow");
+        Assert.IsFalse(token.RoundDifficultTerrain);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_LooksOverTime_LostTokenDatesFromTheLastLookThatSawIt()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        async Task AtRoundAsync(int round)
+        {
+            var table = await TableDal.GetTableAsync(w.TableId);
+            table.CurrentRound = round;
+            await TableDal.SaveTableAsync(table);
+        }
+
+        Assert.AreEqual(1, (await Actions.GetSurroundingsAsync(w.TableId, w.Goblin)).Sees.Count); // T = 0
+        await AtRoundAsync(21);                                                                     // T = 60 s, nothing moved
+        Assert.AreEqual(1, (await Actions.GetSurroundingsAsync(w.TableId, w.Goblin)).Sees.Count);
+        await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, w.Alia)).Id, 9.5, 8.5);
+        await AtRoundAsync(24);                                                                     // T = 69 s
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.AreEqual(9, s.LastSeen.Single().SecondsAgo, "last seen at the 60 s look, not the first");
+        Assert.AreEqual("3 rounds ago", s.LastSeen.Single().Ago);
+    }
+
+    [TestMethod]
+    public async Task FogEditor_AnNpc_Refused_ItsMemoryStaysItsOwn()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        var fog = Services!.GetRequiredService<IDataPortal<FogEditor>>();
+        var ex = await Assert.ThrowsAsync<DataPortalException>(() =>
+            fog.ExecuteAsync(w.TableId, w.Goblin, FogEditKind.Reveal, new[] { 5.0, 5 }, 1.0));
+        Assert.AreEqual(FogEditor.NpcsNotBrushed, ex.BusinessExceptionMessage);
+        await fog.ExecuteAsync(w.TableId, FogEditor.Party, FogEditKind.Reset, new[] { 1.0, 1 }, 1.0);
+
+        var npcRow = (await ExplorationDal.GetExplorationAsync(sceneId, npcs: true)).Single();
+        Assert.AreEqual(w.Goblin, npcRow.CharacterId);
+        Assert.AreEqual(1, npcRow.LastSeen.Count, "the party's reset leaves the NPC's memory alone");
+        // A row's IsNpc never changes, whoever saves it
+        await ExplorationDal.SaveExplorationAsync(new SceneExplorationDto { SceneId = sceneId, CharacterId = w.Goblin, IsNpc = false, Mask = npcRow.Mask, Columns = npcRow.Columns, Rows = npcRow.Rows, CellSize = npcRow.CellSize });
+        Assert.IsTrue((await ExplorationDal.GetExplorationAsync(sceneId, npcs: true)).Single().IsNpc);
+        Assert.IsFalse((await ExplorationDal.GetExplorationAsync(sceneId)).Any(r => r.CharacterId == w.Goblin));
+    }
+
     // ----- attack -----
 
     [TestMethod]
@@ -532,6 +635,32 @@ public class MapAgentTests : TestBase
         var box = new[] { W(0, 0, 4, 0), W(4, 0, 4, 4), W(4, 4, 0, 4), W(0, 4, 0, 0) };
 
         Assert.IsNull(MapPathfinding.FindPath(new MapPoint(1.5, 1.5), new MapPathGoal { Point = new MapPoint(8.5, 8.5) }, box, 1, 20, 20));
+    }
+
+    [TestMethod]
+    public void Search_GivesUpPastItsBudget_ButAWholeSmallMapIsCertain()
+    {
+        var wall = new MapWall(new MapPoint(5, 0), new MapPoint(5, 18));
+        MapWall W(double ax, double ay, double bx, double by) => new(new MapPoint(ax, ay), new MapPoint(bx, by));
+        var box = new[] { W(0, 0, 4, 0), W(4, 0, 4, 4), W(4, 4, 0, 4), W(0, 4, 0, 0) };
+
+        var limited = MapPathfinding.Search(new MapPoint(2.5, 2.5), new MapPathGoal { Point = new MapPoint(8.5, 2.5) }, [wall], 1, 20, 20, maxExpanded: 5);
+        var closedIn = MapPathfinding.Search(new MapPoint(1.5, 1.5), new MapPathGoal { Point = new MapPoint(8.5, 8.5) }, box, 1, 20, 20);
+
+        Assert.IsNull(limited.Path);
+        Assert.IsTrue(limited.GaveUp);
+        Assert.IsNull(closedIn.Path);
+        Assert.IsFalse(closedIn.GaveUp, "searched the whole map: there is no way");
+    }
+
+    [TestMethod]
+    public void Cut_OntoATakenSquare_ANearbyFreeOneInstead()
+    {
+        var path = new[] { new MapPoint(0.75, 0.75), new MapPoint(15.75, 0.75) };
+
+        var cut = MapPathfinding.Cut(path, 4, NoWalls, 1.5, 20, 20, free: p => p != new MapPoint(3.75, 0.75));
+
+        Assert.AreEqual(new MapPoint(3.75, 2.25), cut[^1]);
     }
 
     [TestMethod]
