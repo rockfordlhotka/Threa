@@ -249,6 +249,33 @@ public sealed class AttackOptions
     }
 
     /// <summary>
+    /// The attack with what the battle map says about its target (design/BATTLE_MAP.md "Range and
+    /// reach"; <see cref="Map.MapTargeting"/>): a ranged attack's range category from the distance and
+    /// its weapon's range values (with <paramref name="fillRange"/>; an agent that named a range keeps
+    /// it), and why the map refuses it, if it does (no line of sight, beyond Extreme, melee out of
+    /// reach). Unchanged when the map doesn't know (no active scene, a token missing) or for a medical
+    /// action.
+    /// </summary>
+    public TargetingAttackerData WithMap(TargetingAttackerData attack, Map.MapTargetFacts? facts, string targetName,
+        bool fillRange = true)
+    {
+        if (facts is not { Known: true } || attack.ActionType == TargetingActionType.Medical)
+            return attack;
+        RangeCategory? category = null;
+        RangedWeaponInfo? weapon = null;
+        if (attack.ActionType == TargetingActionType.RangedAttack)
+        {
+            weapon = RangedWeapons.FirstOrDefault(w => w.ItemId == attack.WeaponItemId);
+            // A weapon without range values set: no category from the map, and never out of range
+            // (line of sight still counts)
+            if (weapon != null)
+                category = Map.MapTargeting.RangeCategory(facts, weapon);
+        }
+        var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon);
+        return attack.WithMap(facts, category, refusal, fillRange);
+    }
+
+    /// <summary>
     /// A medical action (first aid, nursing) with the character's medical skill.
     /// </summary>
     public TargetingAttackerData BuildMedical() => new()
@@ -375,6 +402,7 @@ public sealed class AttackOptions
                     loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded.Template, item.Id, template.Id));
             }
 
+            var ranges = rangedProps?.NormalizedRanges() ?? (0, 0, 0, 0);
             result.Add(new RangedWeaponInfo
             {
                 ItemId = item.Id,
@@ -405,10 +433,11 @@ public sealed class AttackOptions
                 IsAOECapable = rangedProps?.IsInherentAOE ?? false,
                 BlastRadius = rangedProps?.DefaultBlastRadius ?? 0,
                 BlastFalloff = rangedProps?.DefaultBlastFalloff,
-                ShortRange = rangedProps?.ShortRange ?? 10,
-                MediumRange = rangedProps?.MediumRange ?? 20,
-                LongRange = rangedProps?.LongRange ?? 40,
-                ExtremeRange = rangedProps?.ExtremeRange ?? 60
+                // Range values (meters = value²); unset ones are unknown (0), not a guess
+                ShortRange = ranges.Short,
+                MediumRange = ranges.Medium,
+                LongRange = ranges.Long,
+                ExtremeRange = ranges.Extreme
             });
         }
 

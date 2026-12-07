@@ -32,21 +32,51 @@ public class RangedWeaponProperties
     [JsonPropertyName("rangedSkill")]
     public string? RangedSkill { get; set; }
 
-    /// <summary>Short range distance (base TV 8).</summary>
+    /// <summary>
+    /// The top of the Short range category, as a <b>range value</b>, not meters (COMBAT_SYSTEM.md
+    /// "Weapon Range Categories": meters = value², so a Straight bow's 4 is 16 m). 0: not set.
+    /// </summary>
     [JsonPropertyName("shortRange")]
     public int ShortRange { get; set; }
 
-    /// <summary>Medium range distance (base TV 10).</summary>
+    /// <summary>The top of the Medium range category, as a range value (usually Short + 1). 0: not set.</summary>
     [JsonPropertyName("mediumRange")]
     public int MediumRange { get; set; }
 
-    /// <summary>Long range distance (base TV 12).</summary>
+    /// <summary>The top of the Long range category, as a range value (usually Short + 2). 0: not set.</summary>
     [JsonPropertyName("longRange")]
     public int LongRange { get; set; }
 
-    /// <summary>Extreme range distance (base TV 14).</summary>
+    /// <summary>The top of the Extreme range category, as a range value (usually Short + 3): beyond it
+    /// the weapon can't reach. 0: not set.</summary>
     [JsonPropertyName("extremeRange")]
     public int ExtremeRange { get; set; }
+
+    /// <summary>A range value above this (144 m) is more likely meters typed in by mistake: the
+    /// item editor warns (not refuses; a sniper rifle may reach 11 or 12).</summary>
+    public const int UnusualRangeValue = 12;
+
+    /// <summary>The item editor's warning for a range value that looks like meters, or null.</summary>
+    public static string? RangeUnitsWarning(int rangeValue) =>
+        rangeValue > UnusualRangeValue
+            ? $"That's {(long)rangeValue * rangeValue} m: these are range values, not meters (meters = value²)."
+            : null;
+
+    /// <summary>
+    /// The four range values with the rules' defaults filled in (COMBAT_SYSTEM.md "Weapon Range
+    /// Categories": Medium = Short + 1, Long = Short + 2, Extreme = Short + 3, each at least one
+    /// past the one before), or all 0 when Short Range isn't set: the ranges are unknown, and the
+    /// battle map neither fills in a category nor refuses a shot as out of range.
+    /// </summary>
+    public (int Short, int Medium, int Long, int Extreme) NormalizedRanges()
+    {
+        if (ShortRange <= 0)
+            return (0, 0, 0, 0);
+        var medium = MediumRange > ShortRange ? MediumRange : ShortRange + 1;
+        var longRange = LongRange > medium ? LongRange : medium + 1;
+        var extreme = ExtremeRange > longRange ? ExtremeRange : longRange + 1;
+        return (ShortRange, medium, longRange, extreme);
+    }
 
     /// <summary>Magazine/internal capacity (not including chamber).</summary>
     [JsonPropertyName("capacity")]

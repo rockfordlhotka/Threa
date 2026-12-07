@@ -40,4 +40,12 @@ public static class GameRules
 
     /// <summary>The XP difficulty (1-14) used for a skill whose definition wasn't loaded.</summary>
     public const int DefaultSkillDifficulty = 5;
+
+    /// <summary>How far a melee attack reaches: Range 1, 1 m between the two sides' edges (COMBAT_SYSTEM.md
+    /// "Range and Distance"; the battle map's `MapQueries.MeleeReach`).</summary>
+    public const double MeleeReachMeters = 1.0;
+
+    /// <summary>A battle map square's size when a map doesn't set one: the usual 5 ft square
+    /// (design/BATTLE_MAP.md "Coordinates and scale").</summary>
+    public const double DefaultMetersPerSquare = 1.5;
 }
