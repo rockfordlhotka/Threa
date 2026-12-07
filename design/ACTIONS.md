@@ -304,7 +304,7 @@ Movement within combat:
 |--------|------|-------|-------|
 | Free positioning | None | 0-2 (0-4m) | Not an action |
 | Sprint | 1 AP + 1 FAT | 3 (9m) | Standard action |
-| Full-round sprint | Full round | 5 (25m) | No other actions |
+| Full-round sprint | Full round | 5 (25m) | No other actions ([How Long an Action Takes](#how-long-an-action-takes)) |
 
 See [MOVEMENT.md](MOVEMENT.md) for complete movement rules.
 
@@ -341,7 +341,61 @@ General skill use outside combat:
 - Multiple actions allowed, limited by AP
 - No initiative: actions happen simultaneously on a timeline of phases around the primary phase; everyone has a regular action at the primary phase (or held later, free); buying back n phases (n × (1 AP + 1 FAT), or 2 AP each) adds an earlier action; each action after the regular one costs 1 AP + 1 FAT (or 2 AP) extra (see [Rounds and Timing](GAME_RULES_SPECIFICATION.md#rounds-and-timing))
 - -1 AS penalty after first action
-- Actions resolve immediately
+- One-action actions resolve immediately; full-round and longer ones at the end of the round (below)
+
+### How Long an Action Takes
+
+Rocky 2026-12-07. Every action **takes** one of:
+
+| Takes | Examples | When it takes effect | Buying back / forward |
+|-------|----------|----------------------|-----------------------|
+| **One action** (the default) | An attack, a skill check, a sprint | At once, in its phase | Allowed |
+| **Full round** | Lighting a torch, a full-round sprint, resting, a one-round spell | At the end of the round | Not allowed: it must be the character's only action this round |
+| **N rounds** | A ritual, a 3-round casting | At the end of its last round | Not in its first round; later rounds are concentration |
+
+**Full round:**
+
+- Refused once the character has acted, bought back time (phase 0) or spent AP this round.
+- Declared at the character's regular phase (P, or later if they hold it); its cost is paid then.
+- After it, the rest of the character's AP is **held** until the round ends (it comes back in full
+  then, as a rest's does): no buying forward, no other paid action.
+- It **takes effect at the end of the round**, as a casting time of one round does: the app makes it
+  a one-round casting-time concentration ([CONCENTRATION_SYSTEM.md](CONCENTRATION_SYSTEM.md)) that
+  carries out the action when it completes.
+- **Still allowed** (they cost no AP): free positioning (up to 4 m), passive defense, toggles that
+  cost 0 AP, dropping the action.
+- **Active defense spoils it**: a dodge, parry or shield block is still allowed, paid from the held
+  AP, and the action fails (no refund), as an active defense breaks concentration. Any other AP-paid
+  action is refused while the held AP is held (the player can drop the action first, which spoils it).
+
+**N rounds:** the first round is a full round as above; the action then continues as **casting-time
+concentration** for the remaining rounds and takes effect at the end of its last round. In the later
+rounds the character's AP recovers as usual, but any action that costs AP, an active defense
+included, breaks the concentration and the action fails (CONCENTRATION_SYSTEM.md "Voluntary
+Breaking").
+
+**Where it's set** (never a fixed list in code): a skill definition (spells are skills: `Takes`,
+`TakesRounds`), an item's use and an item effect's toggle (lighting a torch: a full round), and the
+GM's ad hoc actions (Action on the Play page, the GM's character modal). The full-round sprint and
+resting are full-round actions under this rule instead of rules of their own.
+
+**Two exceptions** (defaults, see the questions in the PR):
+
+- **Full-round sprint**: the movement *is* the action, so the token moves during the round as it is
+  moved; spoiling it (an active defense) ends its movement for the round.
+- **Rest**: its FAT healing comes at the end of the round anyway; spoiling it drops the healing.
+
+**Not built yet.** Today only the full-round sprint and rest behave this way (each its own rule in
+`CombatService`, `ActionPoints.HoldRestOfRound`), and an active defense can't be paid while their AP
+is held. Plan, one PR each:
+
+1. **The rule**: an action's `Takes` in `CombatService` (refusals for a full-round action after
+   acting, buying back or spending AP; the cost paid, the rest held; a casting-time concentration of
+   1 or N rounds carrying the deferred action); an active defense paid from held AP breaking it;
+   the full-round sprint and rest moved onto it; the round timeline shows "until the end of the round".
+2. **The settings**: `Takes`/`TakesRounds` on skill definitions (the skill editor; existing skills
+   One action), on item uses and toggles (the item effect dialog), and on the GM's ad hoc actions;
+   Use Skill, Activate, the inventory's Use and the NPC agent's tools honor it.
 
 ### Outside Combat
 
@@ -397,6 +451,8 @@ DefaultTV: fixed TV or "Opposed"
 OpposedSkill: if opposed, which skill defends
 CooldownType: None, SkillBased, Fixed, PrepRequired
 CooldownValue: seconds or rounds
+Takes: OneAction, FullRound, Rounds (How Long an Action Takes)
+TakesRounds: for Rounds, how many (2 or more)
 ResultTable: which table to use for SV lookup
 AppliesPhysicalityBonus: bool (for melee/thrown)
 RequiresTarget: bool
