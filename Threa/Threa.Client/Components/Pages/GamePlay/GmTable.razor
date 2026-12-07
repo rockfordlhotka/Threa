@@ -413,30 +413,6 @@ else
         AddLogEntry($"The in-game time is: {timeDisplay}", ActivityCategory.Time);
     }
 
-    private async Task PauseSession()
-    {
-        if (table == null) return;
-        table.PauseSession();
-        if (!await SaveTable()) return;
-        AddLogEntry("Session paused", ActivityCategory.Session);
-    }
-
-    private async Task ResumeSession()
-    {
-        if (table == null) return;
-        table.ResumeSession();
-        if (!await SaveTable()) return;
-        AddLogEntry("Session resumed", ActivityCategory.Session);
-    }
-
-    private async Task EndSession()
-    {
-        if (table == null) return;
-        table.EndSession();
-        if (!await SaveTable()) return;
-        AddLogEntry("Session ended", ActivityCategory.Session);
-    }
-
     // Combat, rounds and the clock go through TableTimeService, which saves the table,
     // processes the characters, writes the activity log and notifies player pages.
     private Task AdvanceRound() => RunTimeControlAsync(() => TableTimeService.AdvanceRoundsAsync(TableId));
@@ -591,21 +567,4 @@ else
 
     private string GetPlayerJoinLink() =>
         NavigationManager.ToAbsoluteUri($"/play/join/{TableId}").ToString();
-
-    private string? GetHealthStatus(GameMechanics.GamePlay.TableCharacterInfo character)
-    {
-        var fatPercent = GetPercent(character.FatValue, character.FatMax);
-        var vitPercent = GetPercent(character.VitValue, character.VitMax);
-
-        if (character.FatValue <= 0) return "UNCONSCIOUS";
-        if (vitPercent <= 25) return "CRITICAL";
-        if (fatPercent <= 25) return "EXHAUSTED";
-        if (vitPercent <= 50) return "INJURED";
-
-        return null;
-    }
-
-
-    private int GetPercent(int value, int max) =>
-        max > 0 ? (value * 100 / max) : 0;
 }
