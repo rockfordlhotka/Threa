@@ -289,7 +289,6 @@
     {
         if (!IsFormValid) return;
 
-        var state = BuildEffectState();
         var durationSeconds = GetDurationSeconds();
 
         var config = new BatchEffectConfig
@@ -299,7 +298,7 @@
             Description = string.IsNullOrWhiteSpace(description) ? null : description,
             DurationSeconds = durationSeconds,
             DurationRounds = durationSeconds.HasValue ? (int?)(durationSeconds.Value / 3) : null,
-            BehaviorStateJson = state.Serialize(),
+            BehaviorStateJson = MergedState(),
             // A permanent effect never runs its course: nothing follows it
             NextEffectJson = durationSeconds.HasValue ? NextEffect.ToJson(nextEffect) : null
         };
@@ -327,6 +326,14 @@
             _ => null
         };
     }
+
+    // The picked template's behavior state and type: its keys the form doesn't set (behavior tags, another
+    // behavior's state) are kept, unless the GM changed the type (EffectForm's rule)
+    private string? templateState;
+    private EffectType? templateType;
+
+    private string MergedState() =>
+        EffectState.ApplyFormSettings(selectedEffectType == templateType ? templateState : null, BuildEffectState());
 
     private EffectState BuildEffectState()
     {
@@ -396,6 +403,8 @@
         effectName = template.Name;
         nextEffect = template.NextEffect;
         selectedEffectType = template.EffectType;
+        templateType = template.EffectType;
+        templateState = template.StateJson;
         description = template.Description ?? "";
 
         // Map DurationType enum to string
@@ -460,8 +469,6 @@
 
         try
         {
-            var state = BuildEffectState();
-
             // Map string durationType back to enum
             var durationTypeEnum = durationType switch
             {
@@ -483,7 +490,7 @@
                 Description = description,
                 DefaultDurationValue = durationVal,
                 DurationType = durationTypeEnum,
-                StateJson = state.Serialize(),
+                StateJson = MergedState(),
                 NextEffect = durationType == "Permanent" ? null : nextEffect,
                 Tags = "",
                 IsSystem = false,

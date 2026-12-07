@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace GameMechanics.Effects;
 
@@ -131,6 +133,41 @@ public class EffectState
     /// Serializes this state to JSON for storage in BehaviorState.
     /// </summary>
     public string Serialize() => JsonSerializer.Serialize(this);
+
+    // What the GM's effect form sets (EffectForm); the rest of a stored state is the behavior's own
+    private static readonly string[] FormKeys =
+    [
+        nameof(Description), nameof(ASModifier), nameof(AttributeModifiers), nameof(SkillModifiers),
+        nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick)
+    ];
+
+    /// <summary>
+    /// <paramref name="storedJson"/> (an effect's or a template's behavior state) with the effect
+    /// form's settings replaced by <paramref name="form"/>'s (a null one removed), every other key
+    /// (behavior tags, custom data, another behavior's own state) kept as it was. A stored state that
+    /// isn't a JSON object starts afresh.
+    /// </summary>
+    public static string ApplyFormSettings(string? storedJson, EffectState form)
+    {
+        JsonObject result;
+        try
+        {
+            result = string.IsNullOrWhiteSpace(storedJson) ? [] : JsonNode.Parse(storedJson) as JsonObject ?? [];
+        }
+        catch (JsonException)
+        {
+            result = [];
+        }
+        var settings = JsonSerializer.SerializeToNode(form)!.AsObject();
+        // Only the exact keys the form writes (and EffectState reads): a differently cased key is another behavior's
+        foreach (var key in FormKeys)
+        {
+            result.Remove(key);
+            if (settings[key] is { } value)
+                result[key] = value.DeepClone();
+        }
+        return result.ToJsonString();
+    }
 
     /// <summary>
     /// Deserializes effect state from BehaviorState JSON.

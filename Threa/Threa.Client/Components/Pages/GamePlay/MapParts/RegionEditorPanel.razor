@@ -8,7 +8,9 @@
 @using GameMechanics.Map
 @using Microsoft.Extensions.Logging
 @using Threa.Dal.Dto
+@using Threa.Client.Components.Shared
 @inject IDataPortal<EffectTemplateList> templatePortal
+@inject Radzen.DialogService DialogService
 @inject ILogger<RegionEditorPanel> Logger
 
 <div class="border rounded p-2 mb-2 small" data-testid="region-editor">
@@ -145,8 +147,10 @@
                             <label class="form-check-label" for="trigger-stop-@index" title="A player's move ends at the region's edge (the GM's moves go where they are dropped)">Stop the token at the edge</label>
                         </div>
                         <div>
-                            <label class="form-label mb-0">Effect on the character</label>
-                            <select class="form-select form-select-sm" value="@(t.EffectTemplateId?.ToString() ?? "")" @onchange="e => SetEffect(t, e)" data-testid="trigger-effect">
+                            <label class="form-label mb-0" title="The effect templates (GM menu: Effect Templates)">Effect on the character</label>
+                            @* Keyed so that a cancelled "New effect..." shows the trigger's effect again *@
+                            <select @key="(t.Id, effectSelectVersion)" class="form-select form-select-sm" value="@(t.EffectTemplateId?.ToString() ?? "")"
+                                    @onchange="e => SetEffectAsync(t, e)" disabled="@addingTemplate" data-testid="trigger-effect">
                                 <option value="">None</option>
                                 @foreach (var template in templates)
                                 {
@@ -156,6 +160,7 @@
                                 {
                                     <option value="@chosen">@(t.EffectName ?? "(deleted template)")</option>
                                 }
+                                <option value="@NewEffectChoice">New effect...</option>
                             </select>
                         </div>
                         <div>
@@ -290,13 +295,30 @@
     /// <summary>Editing a scene at a table (triggers fire), not a library map.</summary>
     [Parameter] public bool ForScene { get; set; }
 
+    // The effect template library, read again whenever another region is picked (a template added or
+    // changed since shows up) and after "New effect..." adds one
     private List<EffectTemplate> templates = [];
+    private Guid? templatesFor;
+    private bool templatesLoaded;
+    private int effectSelectVersion;
+    private bool addingTemplate;
+    private const string NewEffectChoice = "new";
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!templatesLoaded || Selected?.Id != templatesFor)
+        {
+            templatesFor = Selected?.Id;
+            templatesLoaded = true;
+            await LoadTemplatesAsync();
+        }
+    }
+
+    private async Task LoadTemplatesAsync()
     {
         try
         {
-            templates = (await templatePortal.FetchAsync()).OrderBy(t => t.Name).ToList();
+            templates = (await templatePortal.FetchAsync()).OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
         catch (Exception ex)
         {
@@ -326,8 +348,31 @@
 
     private static Guid? ParseGuid(ChangeEventArgs e) => Guid.TryParse((string?)e.Value, out var id) ? id : null;
 
-    private void SetEffect(MapRegionTriggerDto t, ChangeEventArgs e)
+    private async Task SetEffectAsync(MapRegionTriggerDto t, ChangeEventArgs e)
     {
+        if ((string?)e.Value == NewEffectChoice)
+        {
+            // A new template in the library, then on this trigger; cancelled: the trigger keeps its effect
+            addingTemplate = true;
+            try
+            {
+                var result = await DialogService.OpenAsync<EffectTemplateEditModal>("New Effect Template", null,
+                    new Radzen.DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false });
+                if (result is EffectTemplateEditModal.Saved saved)
+                {
+                    // On the trigger whether or not the list reads again (a failed reload shows it by its name)
+                    t.EffectTemplateId = saved.Id;
+                    t.EffectName = saved.Name;
+                    await LoadTemplatesAsync();
+                }
+            }
+            finally
+            {
+                addingTemplate = false;
+                effectSelectVersion++;
+            }
+            return;
+        }
         if (int.TryParse((string?)e.Value, out var id) && templates.FirstOrDefault(x => x.Id == id) is { } template)
         {
             t.EffectTemplateId = id;

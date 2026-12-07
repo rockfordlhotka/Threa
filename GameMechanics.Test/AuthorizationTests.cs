@@ -298,6 +298,86 @@ public class AuthorizationTests : TestBase
     }
 
     [TestMethod]
+    public async Task GameMaster_UpdateEffectTemplate_ChangesItKeepsSystemAndCreatedAt()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var system = NewTemplate("Stunned");
+        system.IsSystem = true;
+        system.StateJson = "{\"ASModifier\":-4,\"BehaviorTags\":[\"condition\"]}";
+        system = await dal.SaveTemplateAsync(system);
+        var created = (await dal.GetTemplateAsync(system.Id))!.CreatedAt;
+        SignIn(Gm, Roles.GameMaster);
+
+        var change = NewTemplate("  Dazed  ");
+        change.Id = system.Id;
+        change.EffectType = EffectType.Condition;
+        change.DurationType = DurationType.Rounds;
+        change.DefaultDurationValue = 2;
+        change.StateJson = "{\"ASModifier\":-2,\"BehaviorTags\":[\"condition\"]}";
+        change.NextEffect = new NextEffect { Name = "Groggy", EffectType = EffectType.Debuff, DurationSeconds = 30 };
+        change.IsSystem = false;
+        change.IsActive = false;
+        await Portal<EffectTemplateUpdater>().ExecuteAsync(change);
+
+        var stored = (await dal.GetTemplateAsync(system.Id))!;
+        Assert.AreEqual("Dazed", stored.Name);
+        Assert.AreEqual(2, stored.DefaultDurationValue);
+        Assert.AreEqual(change.StateJson, stored.StateJson);
+        Assert.AreEqual("Groggy", stored.NextEffect?.Name);
+        Assert.IsTrue(stored.IsSystem, "A change can't make a standard template deletable");
+        Assert.IsTrue(stored.IsActive, "A change can't delete it");
+        Assert.AreEqual(created, stored.CreatedAt);
+    }
+
+    [TestMethod]
+    public async Task GameMaster_UpdateEffectTemplate_DeletedNamelessOrUnknownTypeRefused()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var gone = await dal.SaveTemplateAsync(NewTemplate("Gone"));
+        await dal.DeleteTemplateAsync(gone.Id);
+        var kept = await dal.SaveTemplateAsync(NewTemplate("Kept"));
+        SignIn(Gm, Roles.GameMaster);
+
+        var deleted = await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateUpdater>().ExecuteAsync(gone));
+        Assert.AreEqual(EffectTemplateRules.TemplateGone, deleted.BusinessExceptionMessage);
+        var nameless = NewTemplate(" ");
+        nameless.Id = kept.Id;
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateUpdater>().ExecuteAsync(nameless));
+        var unknownType = NewTemplate("Odd");
+        unknownType.Id = kept.Id;
+        unknownType.EffectType = (EffectType)99;
+        var refused = await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateUpdater>().ExecuteAsync(unknownType));
+        Assert.AreEqual(EffectTemplateRules.UnknownType, refused.BusinessExceptionMessage);
+        var unknownDuration = NewTemplate("Odd");
+        unknownDuration.DurationType = (DurationType)99;
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateCreator>().ExecuteAsync(unknownDuration));
+        // A long name (an item effect's) is fine
+        var longName = new string('x', 120);
+        var created = await Portal<EffectTemplateCreator>().ExecuteAsync(NewTemplate(longName));
+        Assert.AreEqual(longName, (await dal.GetTemplateAsync(created.TemplateId))!.Name);
+
+        Assert.AreEqual("Kept", (await dal.GetTemplateAsync(kept.Id))!.Name);
+        Assert.IsFalse((await dal.GetTemplateAsync(gone.Id))!.IsActive);
+    }
+
+    [TestMethod]
+    public async Task Player_UpdateEffectTemplate_Refused()
+    {
+        await SetupAsync();
+        var dal = Services!.GetRequiredService<IEffectTemplateDal>();
+        var template = await dal.SaveTemplateAsync(NewTemplate("Bless"));
+        SignIn(Alice, Roles.Player);
+
+        var change = NewTemplate("Curse");
+        change.Id = template.Id;
+        await Denied(() => Portal<EffectTemplateUpdater>().ExecuteAsync(change));
+
+        Assert.AreEqual("Bless", (await dal.GetTemplateAsync(template.Id))!.Name);
+    }
+
+    [TestMethod]
     public async Task Anonymous_EffectTemplates_Refused()
     {
         await SetupAsync();
