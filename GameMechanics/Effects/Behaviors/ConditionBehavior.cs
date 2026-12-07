@@ -64,6 +64,15 @@ public class ConditionBehavior : IEffectBehavior
     return EffectTickResult.Continue();
   }
 
+  /// <summary>
+  /// Stunned holds FAT at 0 every round; any other condition acts only through the GM's per-round
+  /// damage or healing.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) =>
+    effect.Name.Equals("stunned", System.StringComparison.OrdinalIgnoreCase)
+      ? 1
+      : Ordinary.RoundsUntilNextAction(effect, character);
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // Conditions expire naturally, FAT will recover during subsequent rounds

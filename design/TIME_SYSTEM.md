@@ -236,6 +236,37 @@ When a time event is triggered:
 4. All shorter time units are also processed as needed
    - Example: EndOfHour triggers 60 EndOfMinute events and 1200 EndOfRound events (or summarized equivalent)
 
+### Time Skips Are Simulated Rounds
+
+Rocky 2026-12-06: "in rounds" the GM advances time one round at a time and each round does its
+bookkeeping (End of Round Processing above). "Out of rounds" the GM skips minutes, turns, hours,
+days or more, and a skip of N rounds must come out **exactly as N rounds would**: the same pools,
+wound damage, effect expiries, next effects, recovery, passing out and death, each at the moment it
+happens. A skip has no rules of its own, and nothing piles up for the end of the skip.
+
+- **Efficiently**: a round in which nothing can happen isn't processed one at a time. A round is
+  *quiet* when no pending damage or healing is waiting, FAT and VIT are both 4+ and the character
+  is conscious (so no Focus roll is due; or knocked out by the GM, who alone brings them round),
+  AP is full, no time mark that recovers something falls in it, and no effect acts in it. A run of
+  quiet rounds is jumped in one step: the clock moves, FAT recovers 1 a round (VIT 5+) up to its
+  maximum, and each effect's counters move on. Every other round is processed as a real round.
+  So a quiet day costs almost nothing, and a wound (damage once a minute) costs about one real
+  round a minute.
+- **Each effect says when it next acts** (its damage or healing tick, a wound's damage every 20
+  rounds, its end, a drug's heal interval). Effects that do nothing per round (a stance, a worn
+  item's modifiers, a buff without ticks) never stop a jump.
+- **Passing out and death happen when they happen**: checked each processed round, as in rounds.
+  A character who dies during a skip is dated at that moment and stops being processed.
+- **Recovery at time marks** (Recovery Summary below) applies in rounds and in skips alike, when a
+  round's end crosses the mark: 1 VIT every hour while VIT is above 0 and below its maximum, and
+  FAT once a minute at VIT 4, once every 30 minutes at VIT 3, once an hour at VIT 2. Marks count
+  from game time 0 (every 60 s, 1,800 s, 3,600 s). (Until 2026-12-06 rounds had none of these
+  and skips approximated them.)
+- A deferred action that completes during a skip (a reload, medical healing) is carried out at
+  that moment, as at the end of a round.
+- Whether anyone would die or pass out is known before the skip is saved: the GM is warned
+  first (a separate change).
+
 ### Combat vs Narrative Time
 
 | Mode | Time Tracking | Event Processing |

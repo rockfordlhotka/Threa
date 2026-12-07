@@ -536,6 +536,18 @@ public class SpellBuffBehavior : IEffectBehavior
     }
   }
 
+  /// <summary>
+  /// A GM-made buff (the effect form's state) every round while it deals damage or healing,
+  /// otherwise nothing until it expires; a spell buff counts its own rounds, so every round.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character)
+  {
+    var state = SpellBuffState.Deserialize(effect.BehaviorState);
+    if (state.TotalDurationRounds == 0 && state.Modifiers.Count == 0)
+      return GenericEffectBehavior.TicksSomething(EffectState.Deserialize(effect.BehaviorState)) ? 1 : null;
+    return 1;
+  }
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // Spell buffs expire cleanly with no negative effects

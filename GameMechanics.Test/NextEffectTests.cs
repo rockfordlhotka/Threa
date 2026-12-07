@@ -138,7 +138,7 @@ public class NextEffectTests : TestBase
       Next("Stim Crash", 60, new EffectState(), then: Next("Hangover", 3600, new EffectState { ASModifier = -1 })));
 
     // Ten minutes: the stim (30 s) and its crash (60 s more) both end; the hangover runs on
-    c.Effects.ProcessTimeSkip(Start + 600);
+    c.AdvanceTime(Start + 600);
 
     Assert.IsFalse(c.Effects.HasEffect("Stim"));
     Assert.IsFalse(c.Effects.HasEffect("Stim Crash"));
@@ -309,7 +309,7 @@ public class NextEffectTests : TestBase
     // As using an item makes it (ItemActivationService)
     var effect = portal.CreateChild(definition, (System.Guid?)null, c.CurrentGameTimeSeconds);
     Assert.IsTrue(c.Effects.AddEffect(effect));
-    c.Effects.ProcessTimeSkip(Start + 30);
+    c.AdvanceTime(Start + 30);
 
     Assert.AreEqual(Start + 30, Single(c, "Autodoc Crash").CreatedAtEpochSeconds);
   }

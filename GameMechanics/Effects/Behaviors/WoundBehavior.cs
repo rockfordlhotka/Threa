@@ -379,6 +379,55 @@ public class WoundBehavior : IEffectBehavior
     return EffectTickResult.Continue();
   }
 
+  /// <summary>
+  /// The round it heals (its expiry, checked first by <see cref="OnTick"/>) or the round its
+  /// damage countdown runs out, whichever comes first; a wound with neither, nothing.
+  /// </summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character)
+  {
+    var state = WoundState.Deserialize(effect.BehaviorState);
+    int? next = null;
+
+    long? expiryTime = effect.ExpiresAtEpochSeconds ?? state.ExpiryTimeSeconds;
+    if (expiryTime is long expiry)
+    {
+      // The first round whose end is at or past the expiry
+      long remaining = expiry - character.CurrentGameTimeSeconds;
+      next = remaining <= GameRules.SecondsPerRound
+        ? 1
+        : (int)Math.Min(int.MaxValue, (remaining + GameRules.SecondsPerRound - 1) / GameRules.SecondsPerRound);
+    }
+
+    bool isCustomWound = state.Severity != null;
+    if ((isCustomWound || state.TotalWounds > 0) && state.RoundsToDamage > 0)
+      next = next is int n ? Math.Min(n, state.RoundsToDamage) : state.RoundsToDamage;
+    return next;
+  }
+
+  /// <summary>
+  /// As that many ticks would: the damage countdown moves on and the cached severity is the one for
+  /// now (the clock has moved on already).
+  /// </summary>
+  public void SkipQuietRounds(EffectRecord effect, CharacterEdit character, int rounds)
+  {
+    if (rounds <= 0)
+      return;
+    var state = WoundState.Deserialize(effect.BehaviorState);
+    bool isCustomWound = state.Severity != null;
+    if (!isCustomWound && state.TotalWounds == 0)
+      return; // its ticks change nothing
+
+    if (isCustomWound && !state.CustomASPenalty.HasValue)
+    {
+      var progress = effect.GetDurationProgress(character.CurrentGameTimeSeconds) ?? 0.0;
+      var originalSeverity = state.OriginalSeverity ?? state.Severity ?? "Minor";
+      state.CurrentSeverity = WoundState.GetCurrentSeverity(originalSeverity, progress);
+    }
+    if (state.RoundsToDamage > 0)
+      state.RoundsToDamage -= rounds;
+    effect.BehaviorState = state.Serialize();
+  }
+
   public void OnExpire(EffectRecord effect, CharacterEdit character)
   {
     // Wounds don't expire naturally - they must be healed

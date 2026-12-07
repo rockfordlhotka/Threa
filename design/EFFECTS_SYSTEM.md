@@ -274,11 +274,9 @@ drug boosts FAT, then costs VIT when it wears off.
   antidote, removed by the GM, its item unequipped, an interrupted concentration) does not set
   off its next effect.
 - **It starts when the first one ended**, not when the round is processed: its duration runs
-  from the first effect's end time. In a time skip, a next effect that would already have ended
-  within the skip ends too, and sets off its own next effect (a chain plays out in order).
-  Effects that start and end inside a time skip don't tick (as for every effect in a time skip),
-  so put a crash's cost on its own effect long enough to tick at least once in rounds, or apply it
-  by hand after a long skip.
+  from the first effect's end time. A time skip is simulated rounds (TIME_SYSTEM.md "Time Skips
+  Are Simulated Rounds"), so a chain plays out in order inside a skip, each effect ticking for
+  exactly its own rounds.
 - **A chain**: the next effect can have a next effect of its own (stim → crash → hangover).
 - **What it is**: a copy, not a link. The GM picks an effect template as the next effect; the
   template's type, name, description, duration, modifiers and its own next effect are copied in,

@@ -187,6 +187,10 @@ public class DebuffBehavior : IEffectBehavior
     return [];
   }
 
+  /// <summary>Only a GM-made debuff's per-round damage or healing acts per round (its penalties don't tick).</summary>
+  public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) =>
+    Ordinary.RoundsUntilNextAction(effect, character);
+
   /// <summary>
   /// Applies the attacker AV penalty from a poor Physicality damage-bonus check
   /// (negative RVs on the RVS chart, e.g. "-2 AV for 2 rounds").

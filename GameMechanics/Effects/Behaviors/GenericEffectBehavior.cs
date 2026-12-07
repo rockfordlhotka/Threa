@@ -148,6 +148,20 @@ public class GenericEffectBehavior : IEffectBehavior
     }
 
     /// <summary>
+    /// Every round while it deals per-round damage or healing; otherwise nothing until it expires.
+    /// </summary>
+    public int? RoundsUntilNextAction(EffectRecord effect, CharacterEdit character) =>
+        TicksSomething(EffectState.Deserialize(effect.BehaviorState)) ? 1 : null;
+
+    /// <summary>Its tick changes nothing of its own: nothing to move on.</summary>
+    public void SkipQuietRounds(EffectRecord effect, CharacterEdit character, int rounds) { }
+
+    /// <summary>Whether a tick of <paramref name="state"/> deals damage or healing.</summary>
+    internal static bool TicksSomething(EffectState state) =>
+        state.FatDamagePerTick > 0 || state.VitDamagePerTick > 0 ||
+        state.FatHealingPerTick > 0 || state.VitHealingPerTick > 0;
+
+    /// <summary>
     /// Generic effects don't modify success values directly.
     /// </summary>
     public IEnumerable<EffectModifier> GetSuccessValueModifiers(EffectRecord effect, string actionType, int currentSV)
