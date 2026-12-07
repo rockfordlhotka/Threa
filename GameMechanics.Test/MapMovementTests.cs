@@ -582,6 +582,61 @@ public class MapMovementTests : TestBase
         Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
     }
 
+    // ----- Moving flags -----
+
+    [TestMethod]
+    public async Task GetFactsAsync_TokensMovedThisRound_SayWhoIsMoving()
+    {
+        var w = await SetupAsync();
+        var goblin = await PlaceAsync(w, w.Npc, 8.5, 2.5);
+        SignInAsPlayer(Alice);
+        await MoveAsync(w, w.AliceToken, 4.5, 2.5);
+
+        var queries = Services!.GetRequiredService<MapQueries>();
+        var aliceAttacks = await queries.GetFactsAsync(w.TableId, w.AlicePc, w.Npc);
+        Assert.IsTrue(aliceAttacks.AttackerMoving);
+        Assert.IsFalse(aliceAttacks.TargetMoving);
+
+        SignInAsGm();
+        await MoveAsync(w, goblin, 9.5, 2.5); // the GM moving the NPC
+        var goblinAttacks = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Npc, w.AlicePc);
+        Assert.IsTrue(goblinAttacks.AttackerMoving);
+        Assert.IsTrue(goblinAttacks.TargetMoving);
+
+        // A new round: nobody has moved
+        await Time.AdvanceRoundsAsync(w.TableId);
+        var nextRound = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Npc, w.AlicePc);
+        Assert.IsFalse(nextRound.AttackerMoving);
+        Assert.IsFalse(nextRound.TargetMoving);
+    }
+
+    [TestMethod]
+    public void WithMap_AttackerMoved_MovingFilledInAndTheAttackerCanChangeIt()
+    {
+        var facts = new MapTargetFacts { Known = true, Meters = 0.5, RangeValue = 1, AttackerMoving = true };
+        var attack = new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack };
+
+        var filled = attack.WithMap(facts, null, null);
+        Assert.IsTrue(filled.IsMoving, "-2 AV, filled in");
+
+        var changed = filled.With(new AttackChoices { IsMoving = false });
+        Assert.IsFalse(changed.IsMoving, "the attacker can change it");
+        Assert.IsFalse(attack.WithMap(facts with { AttackerMoving = false }, null, null).IsMoving);
+    }
+
+    [TestMethod]
+    [DataRow(TargetingActionType.RangedAttack, true, true)]
+    [DataRow(TargetingActionType.RangedAttack, false, false)]
+    [DataRow(TargetingActionType.MeleeAttack, true, false)]
+    public void DefenderMoving_TargetMoved_RangedOnly(TargetingActionType actionType, bool targetMoved, bool expected)
+    {
+        var attack = new TargetingAttackerData { ActionType = actionType }
+            .WithMap(new MapTargetFacts { Known = true, Meters = 3, RangeValue = 2, TargetMoving = targetMoved }, null, null);
+
+        Assert.AreEqual(expected, MapTargeting.DefenderMoving(attack));
+        Assert.IsFalse(MapTargeting.DefenderMoving(new TargetingAttackerData { ActionType = actionType }), "no map, no default");
+    }
+
     // ----- What a viewer is sent -----
 
     [TestMethod]

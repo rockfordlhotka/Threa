@@ -360,15 +360,18 @@ public class TargetingAttackerData
     /// <summary>
     /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
     /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
-    /// only the GM can let that attack go ahead). A medical action is kept as it is.
+    /// only the GM can let that attack go ahead). An attacker whose token has moved this round
+    /// (<see cref="global::GameMechanics.Map.MapTargetFacts.AttackerMoving"/>, stage 8) is moving (-2 AV), a default the
+    /// attacker can change. A medical action is kept as it is.
     /// </summary>
     public TargetingAttackerData WithMap(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal, bool fillRange = true)
     {
         if (ActionType == TargetingActionType.Medical)
             return this;
-        var choices = CurrentChoices();
-        if (fillRange && ActionType == TargetingActionType.RangedAttack && mapRange is { } category)
-            choices = CurrentChoices(category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category);
+        var range = fillRange && ActionType == TargetingActionType.RangedAttack && mapRange is { } category
+            ? category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category
+            : (RangeCategory?)null;
+        var choices = CurrentChoices(range, IsMoving || facts is { Known: true, AttackerMoving: true });
         return WithCore(choices, null, facts, mapRange, refusal, false);
     }
 
@@ -376,9 +379,9 @@ public class TargetingAttackerData
     public TargetingAttackerData AllowedByGm() =>
         WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true);
 
-    private AttackChoices CurrentChoices(RangeCategory? range = null) => new()
+    private AttackChoices CurrentChoices(RangeCategory? range = null, bool? isMoving = null) => new()
     {
-        IsMoving = IsMoving,
+        IsMoving = isMoving ?? IsMoving,
         CostType = ActionCostType,
         APBoost = APBoost,
         FATBoost = FATBoost,

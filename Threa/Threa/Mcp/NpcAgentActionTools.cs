@@ -60,7 +60,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional AP spent for +1 AV each.")] int apBoost = 0,
         [Description("Optional FAT spent for +1 AV each.")] int fatBoost = 0,
         [Description("Optional called shot (-2 AV): Head, Torso, LeftArm, RightArm, LeftLeg or RightLeg.")] string? calledShot = null,
-        [Description("Optional: the NPC is moving (-2 AV).")] bool moving = false,
+        [Description("Optional: the NPC is moving (-2 AV). On anyway when its token has moved this round on the battle map.")] bool moving = false,
         [Description("Ranged only: Short, Medium, Long or Extreme. Default: from the distance on the battle map when one is up (no line of sight, beyond Extreme and melee out of reach are refused), else Medium.")] string? range = null,
         [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
         CancellationToken cancellationToken = default)
@@ -108,7 +108,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description(PayWithDescription)] string? payWith = null,
         [Description("Optional AP spent for +1 TV each (active defenses).")] int apBoost = 0,
         [Description("Optional FAT spent for +1 TV each (active defenses).")] int fatBoost = 0,
-        [Description("Optional, against ranged attacks: the NPC is moving.")] bool moving = false,
+        [Description("Optional, against ranged attacks: the NPC is moving. Default: whether its token has moved this round on the battle map.")] bool? moving = null,
         [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
         [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
@@ -121,12 +121,13 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var costType = ParseCost(payWith);
             int ap = NotNegative(apBoost, nameof(apBoost)), fat = NotNegative(fatBoost, nameof(fatBoost));
             var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
+            var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
             // with these choices
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = moving, IsProne = prone, IsCrouching = crouching, Cover = coverType
+                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType
             });
             if (defenseType is null)
             {
@@ -146,7 +147,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 CostType = costType,
                 APBoost = ap,
                 FATBoost = fat,
-                IsMoving = moving,
+                IsMoving = isMoving,
                 IsProne = prone,
                 IsCrouching = crouching,
                 Cover = coverType

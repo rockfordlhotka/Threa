@@ -58,6 +58,14 @@ public static class MapTargeting
             ? facts.SuggestedCover == CoverType.Full ? CoverType.ThreeQuarters : facts.SuggestedCover
             : CoverType.None;
 
+    /// <summary>
+    /// Whether the defender against <paramref name="attack"/> is moving, as the map says (its token
+    /// has moved this round, stage 8; +2 TV, against a ranged attack only, as the rules have it): the
+    /// defense's starting "moving", which the defender (or the GM) can change. False for melee,
+    /// medical or without a map.
+    /// </summary>
+    public static bool DefenderMoving(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetMoving: true };
 }
 
 /// <summary>The shapes of an area template (design/BATTLE_MAP.md "Area effects").</summary>

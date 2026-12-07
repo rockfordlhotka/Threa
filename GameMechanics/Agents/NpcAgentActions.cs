@@ -414,6 +414,17 @@ public class NpcAgentActions
         return Map.MapTargeting.DefenderCover(interaction.AttackerData);
     }
 
+    /// <summary>
+    /// Whether the battle map says the NPC is moving against an attack on it (its token moved this
+    /// round, against a ranged attack: <see cref="Map.MapTargeting.DefenderMoving"/>): the default when
+    /// the agent doesn't say, as on a player's defense panel.
+    /// </summary>
+    public async Task<bool> GetSuggestedMovingAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
+        return Map.MapTargeting.DefenderMoving(interaction.AttackerData);
+    }
+
     /// <summary>The defenses the NPC can use against an attack on it (passive is always one).</summary>
     public async Task<IReadOnlyList<DefenseType>> GetDefensesAsync(Guid tableId, Guid interactionId)
     {

@@ -453,7 +453,11 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   combat) fills in `IsMoving` on its character's attack (`AttackChoices.IsMoving`, -2 AV) and on its
   defense against an attack (`DefenseChoices.IsMoving`, TV +2), as a default the attacker, defender
   or GM can change, as stage 7 fills in range and cover (`MapTargetFacts.AttackerMoving` /
-  `TargetMoving`).
+  `TargetMoving` from `MapQueries`; `TargetingAttackerData.WithMap` ticks the attack's "moving";
+  `MapTargeting.DefenderMoving`, against a ranged attack only as the rules have it, starts the
+  defense panel's "moving" ticked, and is in the passive defense an exchange settles at round end).
+  An NPC agent's `defend` takes it as the default when it doesn't say; its `attack` is moving when
+  its token moved, whatever it says (the tool's `moving` can only turn it on).
 - Leaving reach: when a player's move in combat takes their token from within an opponent's melee
   reach (`MapQueries.MeleeReach`, stage 7's) to outside it, the activity log says "Alia leaves
   Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
