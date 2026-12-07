@@ -669,6 +669,86 @@ After rolling damage dice, convert the total to FAT/VIT damage:
 
 ---
 
+## Light and Darkness
+
+Rocky 2026-12-07 (BATTLE_MAP.md "Rules gaps" 1). Light matters only for what depends on **seeing**.
+
+### Light Levels
+
+| Level | Where |
+|-------|-------|
+| **Bright** | Daylight, a well-lit room, inside a light's bright radius |
+| **Dim** | Dusk, moonlight, firelight at a distance: inside a light's dim radius, or dim ambient light |
+| **Dark** | No light reaches it |
+
+**Magical darkness** is Dark that no light gets into, and it also **blocks sight through it**: a
+darkness cloud hides what is behind it as a wall would. **Invisibility** is different: an invisible
+creature can't be seen, but others see through and past it as if it weren't there.
+
+### What Counts
+
+- The light on **what the actor acts on**: for an attack, the light on the target as the attacker
+  sees it, not the light on the attacker; for noticing something, the light where it is.
+- For close work (picking a lock, first aid, reading), the light where the actor is.
+- A creature that is **unseen** (in the dark beyond what the viewer can see without light, inside
+  magical darkness, or invisible) can't be targeted as seen: see "Unseen Targets and Attackers".
+
+### Which Skills Light Affects
+
+Each skill says how much it depends on sight, a setting on the skill's definition that the GM can
+change (not a list in the rules):
+
+| Setting | Skills (typical) |
+|---------|------------------|
+| **Not affected** | Most physical, mental and social skills |
+| **Uses sight** | Attacks, noticing (Awareness), aimed spells |
+| **Fine visual work** | Lockpicking, medical treatment, repair, forgery, reading |
+
+### Modifiers
+
+| Action | Dim | Dark |
+|--------|-----|------|
+| Ranged attack | +1 TV | Unseen target: see below |
+| Melee attack | none | +2 TV |
+| Noticing (Awareness and other "uses sight" checks) | -2 AS | -4 AS (sound and touch only) |
+| Fine visual work | -1 AS | -4 AS; reading is impossible |
+| Stealth (hiding, sneaking) | +1 AS | +2 AS |
+
+- **Carrying a lit light** (a torch, a lantern, a flashlight that's on) or glowing: -2 AS to Stealth,
+  whatever the light around.
+- Bright light gives no modifier.
+- Modifiers stack with the others (cover, range, movement), as listed in COMBAT_SYSTEM.md.
+
+### Unseen Targets and Attackers
+
+- **Defending against an attacker you can't see**: passive defense only (no dodge, parry or shield
+  block): you can't defend against what you don't see coming.
+- **Melee against a target you can't see** (an adjacent creature in the dark): +2 TV.
+- **Ranged against a target you can't see**: **firing blind** at a spot (where it was last seen, a
+  noise) at **+4 TV**. If nothing is there, the shot misses; the GM decides what the shot could hit.
+
+### Senses
+
+Effects (from species, implants, spells, items) change what a character counts as seeing:
+
+- **Low-light vision**: Dim counts as Bright.
+- **Darkvision** (a range in meters): Dark counts as Dim within that range.
+- **Thermal sight**: sees warm creatures in the dark (as Dim) but not detail: fine visual work and
+  reading are still in the dark.
+- None of these sees into or through magical darkness, unless the effect says so.
+
+### Light Sources
+
+- A light has a **bright radius** and a **dim radius**, and may be a **cone** (a flashlight, a hooded
+  lantern) pointing where its holder faces.
+- Light is stopped by walls and closed doors; a window lets it through unless shuttered.
+- **Carried lights** come from items (a torch while held, a flashlight while switched on) and from
+  effects (a character glowing from a spell).
+- **Fuel**: a torch, a lantern's oil and a flashlight's batteries run out over game time while the
+  light is on; then it goes out (a torch is used up).
+
+---
+
 ## Equipment Mechanics
 
 ### Weapon Properties
@@ -832,7 +912,7 @@ Characters can equip items in specific slots:
   - Fog Cloud (reduces visibility)
   - Entangle (prevents movement)
   - Consecrate (provides healing bonuses)
-  - Darkness (limits vision)
+  - Darkness (limits vision: magical darkness, see "Light and Darkness")
   - Silence (prevents spellcasting)
 
 ### Mana System

@@ -250,7 +250,7 @@ can also be hidden on their own.
   walls that stop light) where the token is, while players may see the token (a hidden torch, or one on a
   hidden layer, lights nothing): `MapLightField.For(doc, walls, tokens)`; moving it relights (the lit
   tokens are in `SceneVisibility`'s geometry key). Carried lights on character tokens (a torch in hand) and
-  lights on item templates are stage 12's; the GM sets the radii here.
+  lights from items and effects are stage 14's ("Lighting"); the GM sets the radii here.
 - **GM notes** (`AddNote`, `UpdateNote`, `DeleteNote`; up to 500, 2000 characters) are always on a GM
   layer (the one chosen, else the first, a "GM notes" layer made if missing). `SceneView.Notes` and
   `SceneView.Layers` are filled only for the GM's own view: not the agent's, not view-as, never a
@@ -264,11 +264,13 @@ can also be hidden on their own.
   `Overlays`, `Notes`). `threa-map.js`: `setOverlays`, `setNotes`, `setLayerOptions`, the `layer-edit`
   tool (`OverlayMoved`/`OverlayClicked`, `NoteMoved`/`NoteClicked`, `PlaceAt`), walls out of play faded.
 - Known limits: a picture is moved by dragging and sized or turned with numbers; a wall's layer can't
-  be changed once drawn (delete and redraw it on the layer); there is no light editor yet (document
+  be changed once drawn (delete and redraw it on the layer); there is no light editor yet (stage 12; document
   lights still come from imports); an object token is drawn as a disc like a character's.
 - Questions for Rocky: should a hidden layer's walls also not block the GM's NPCs (they don't now: out
   of play is for everybody, and stage 10's NPC sight will follow it)? New layers start hidden: right?
-  A hidden torch lights nothing (otherwise its light would give it away): right?
+  A hidden torch lights nothing (otherwise its light would give it away): right? *Answered (Rocky
+  2026-12-07): no, a hidden token's light shows (its glow, not the token), unless magical darkness
+  swallows it: "Lighting", Hidden carriers (stage 14). A torch on a hidden layer is still out of play.*
 
 ### Scene (a map in play at a table)
 
@@ -290,10 +292,11 @@ Token
   Id, SceneId, LayerId, Kind: Character | Object
   CharacterId?            // PCs and NPCs are both Characters (IsNpc)
   ItemTemplateId?, Name, ImageId?    // Object tokens: loot, a torch on the floor, a barricade
-  X, Y, Elevation, Rotation
+  X, Y, Elevation, Rotation   // Rotation: facing, turned by hand (stage 13); aims carried cones
   SizeMeters              // footprint diameter; 1.0 for a human
   Hidden                  // Object tokens; a Character token follows Character.VisibleToPlayers
-  Light?                  // a carried or placed light: radii, color
+  Light?                  // an Object token's light: radii, color, cone (stage 12); a character's
+                          // lights come from its effects and items (stage 14), not stored here
   MovedThisRound          // meters, for the movement rules (stage 8)
   RoundSprint             // the sprint taken this round: none, sprint, full round (stage 8)
 ```
@@ -441,7 +444,7 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   A token is **seen** (`MapVision.Sees`) when a point of its footprint (sampled across it as
   `Exposure` does) is in range, not hidden by a wall, and lit at least Dim, or, in the dark, when its
   footprint comes within `MapVision.SeesWithoutLightMeters` (1.5 m) of the viewer's middle.
-- **Darkness is one switch** (Rules gap 1 is still open): `MapVision.Darkness` =
+- **Darkness is one switch** (Rules gap 1 is decided, GAME_RULES_SPECIFICATION.md "Light and Darkness"; the map applies it in stages 15-16, "Lighting"): `MapVision.Darkness` =
   `DarknessRule.SeeOnlyNearby` (above) or `IgnoreLight` (everything in sight is seen). The map applies
   nothing else to light: attacks in the dark are unchanged. Ambient 0.25 or more is Dim, so most maps
   (ambient 1) are lit everywhere and only walls limit sight.
@@ -529,6 +532,138 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   cells (the canvas cuts their outer edge to the glows' circles, so only shadow edges cast inside
   sight are soft, and with baked lighting, which sends no glows, the outer edge too); a light's polygon is cut
   to the straight pieces of its reach, so a point at the very edge of its radius may read as dark.
+
+## Lighting
+
+**Designed (Rocky 2026-12-07), not built: stages 12-16.** The rules are GAME_RULES_SPECIFICATION.md
+"Light and Darkness"; this is the map's side. What exists already (stage 5): lights on the document
+(radii, color, cone, on/off, blocked by walls or not), lit area as each light's own visibility
+polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round). What's missing:
+placing lights by hand (document lights only come from imports), lights that move with characters,
+direction for those, darkness, and light in the rules.
+
+### One light, wherever it is
+
+A light is the same thing wherever it comes from: a **bright radius**, a **dim radius**, a
+**color**, a **cone** (a width in degrees, 360 all round, and a direction), and whether **walls stop
+it** (walls and closed doors whose Light restriction stops it, as now). A cosmetic **flicker** for
+fire. Sources:
+
+| Source | Where it is | Direction | On / off |
+|--------|-------------|-----------|----------|
+| **Map light** (a lamp post, a brazier) | On the document, on a layer (as now) | Fixed, set in the editor | The GM's switch; a region trigger |
+| **Object token** (a torch on the floor, a lantern on a table) | Moves with the token | The token's rotation | The GM (the token's light) |
+| **Carried** (a torch in hand, a flashlight, a glowing character) | Moves with the character's token | Relative to the token's **facing** | The item's toggle, the effect's life |
+
+Radii on the document and on object tokens are in grid squares (as now); a carried light's are in
+**meters**, because it belongs to an item or effect, not to a map.
+
+### Placing and switching map lights (stage 12)
+
+- A **Light tool** on the library map's setup page and on the GM table's map: click to place, drag
+  to move, a handle to aim a cone; a panel for radii, color, cone width, walls stop it, on/off,
+  flicker, layer. Lights change only through `MapLightEditor` (library map) and `SceneLightEditor`
+  (scene), sending a change, never a document, as walls do. Imported lights can be changed; a
+  re-import still replaces only `Imported` ones.
+- **At the table**: `LightSetter` switches a scene light on or off in place (as `DoorSetter` sets a
+  door), the table's GM only; publishes a vision change.
+- **Region triggers** get "turn a light on / off" (the light, the state), done as the other trigger
+  actions are; the table's log doesn't name it (a light can give the map away), the players see its
+  effect.
+- **Object tokens'** light gets a cone, aimed by the token's rotation.
+
+### Windows (stage 12)
+
+Walls already restrict movement, sight and light separately and can be one-way. Window kinds:
+
+| Kind | Movement | Sight | Light |
+|------|----------|-------|-------|
+| **Window** (as now) | Blocks | Passes | Passes |
+| **Frosted window** | Blocks | Blocks | Passes |
+| **Shuttered window** | Blocks | Open: passes; closed: blocks | Open: passes; closed: blocks |
+
+Shutters are opened and closed as doors are (`MapDoorKind.Shutter`, `DoorSetter`, a player within
+reach, not while the GM has locked tokens; "locked" bars them); movement is blocked either way
+(climbing through is the GM's call). A lit room behind an open window lights the street, and
+those outside see in: no rule needed, the geometry does it.
+
+### Facing (stage 13)
+
+- A token's **Rotation** is its facing. **Players turn their own character's token, the GM any
+  token**, by hand: a handle on the selected token, or keys. `TokenTurner`, free (no action, never
+  metered: MOVEMENT.md "Free Positioning"); a move doesn't change facing (a side-step keeps it). Not
+  while the GM has locked tokens. NPC agents: `move` takes an optional facing, and a `turn` tool.
+- Drawn as a small notch on the token's ring, for every token players see.
+- Facing does nothing in the rules; it only aims carried cones.
+
+### Carried lights: items and effects (stage 14)
+
+- A light is a setting of an **effect** (`EffectState.Light`: radii in meters, color, cone width,
+  direction relative to facing, flicker). A **glowing** character is an effect with a light (a spell,
+  a GM effect, a template: "Glowing"). The effect form and the item effect dialog get the light
+  fields.
+- **Items give lights through their item effects**: a torch, lantern or flashlight has a toggleable
+  item effect with a light (`IsToggleable`, its `ToggleApCost` the cost of lighting or switching it,
+  the GM's per item), on only while the item is **equipped** (in hand, on a belt clip, a helmet lamp);
+  unequipping or dropping it ends the effect (ITEM_EFFECTS_SYSTEM.md "Activating Items", as now).
+  A dropped lit torch becoming an object token with its light is later.
+- A character token's lights are **its character's active effects' lights**, each centered on the
+  token, its cone turned by the token's facing. Read with the token (`SceneTokenCharacterDto`, as
+  the character's state for movement is), so vision doesn't load characters; part of
+  `SceneVisibility`'s state key, so equipping, toggling or an effect ending relights.
+- **Fuel**: a light item keeps its remaining burn time (seconds, on the item; its template gives a
+  full item's). Turning the light on makes its effect last that long (the effect's expiry, so the
+  time system and time skips run it out with no new machinery); turning it off writes back what's
+  left. When it runs out the light goes out; a torch is used up, a lantern or flashlight is empty
+  until refilled (the GM sets its burn time; batteries as ammunition, `AmmoContainerState`, later).
+- **Hidden carriers** (Rocky): a light carried by a token players can't see (a hidden NPC, a hidden
+  object token) **still lights**: players see the glow and what it lights, never the token. (A light
+  on a layer out of play still lights nothing.)
+
+### Darkness, invisibility and senses (stage 15)
+
+- **Magical darkness** comes from a **region** (a region property, as terrain is) or an **effect**
+  with a darkness radius (moves with its creature, or centered on a token by a spell). Inside it the
+  light level is Dark whatever lights reach it, a light inside it is swallowed (no glow sent), and it
+  **blocks sight through it**: for viewers outside, its edge stops sight as a wall that blocks sight
+  and light (not movement) does. A viewer inside sees nothing (only senses what is within 1.5 m, as
+  in the dark). Senses don't pierce it unless the effect says so.
+- **Invisibility** is an effect: the token is never seen by vision (players aren't sent it; NPC sight
+  doesn't see it) unless a sense sees invisible; it blocks nothing (sight goes through it). A light it
+  carries still shows its glow (as a hidden carrier's).
+- **Senses** are effect settings (from species, implants, spells, items): low-light vision (Dim counts
+  as Bright), darkvision (meters: Dark counts as Dim within it), thermal sight (sees characters in the
+  dark as Dim, not detail; every character is warm until a creature flag says otherwise). Vision
+  computes each viewer's lit-for-them area with its senses; the GM's view-as shows it.
+
+### Light in the rules (stage 16)
+
+- `MapQueries.GetFactsAsync` gives the **light on the target as the attacker sees it** (Bright, Dim,
+  Dark, Unseen: senses applied) and the light at each token; `AttackOptions.WithMap` suggests the
+  modifier (dim ranged +1 TV, unseen melee +2 TV) as it suggests cover: shown, and the defender or GM
+  can change it.
+- **Within 1.5 m in the dark** a token is shown to the player (they sense it) but counts as **unseen**
+  for the rules (+2 TV in melee).
+- **Firing blind** replaces the refusal for an unseen target (`MapTargetFacts.Unseen`): the attacker
+  picks a spot (a last-seen marker, a point); a token whose footprint holds it is attacked at +4 TV,
+  otherwise the shot misses (the GM's call on what else it could hit).
+- **Unseen attackers**: `DefenseOptions` offers only passive defense against an attacker the defender
+  doesn't see (map facts from the defender's side).
+- **Skill checks**: each skill definition gets a **sight setting** (Not affected, Uses sight, Fine
+  visual work; the GM's skill editor; combat skills count as Uses sight). Use Skill and the standard
+  skill tiles suggest the light modifier from the light at the character's token; the GM can change
+  it. Stealth gets the carrying-a-light penalty from the character's lit lights.
+- NPC agents get the same facts and modifiers (`get_surroundings` reports light; `attack` suggests).
+
+### Questions (defaults taken)
+
+1. Turning is refused while the GM has locked tokens (lock means nothing moves).
+2. A viewer inside magical darkness sees nothing beyond 1.5 m, and senses nothing more.
+3. Within 1.5 m in the dark: shown (sensed) but unseen for the rules.
+4. Firing blind: the defender defends as their own sight allows (passive only if they don't see the
+   shooter).
+5. Thermal sight: every character is warm until a creature flag says otherwise (undead, robots).
+6. Lighting or switching a light costs what the GM sets on the item (`ToggleApCost`), not a rule.
 
 ## Using positions in the rules
 
@@ -1217,10 +1352,10 @@ door change or layer reveal (built in stage 5: when a viewer fetches a scene who
 The map makes these questions unavoidable. None is answered here; each is Rocky's, and until
 answered the map reports the fact and applies nothing.
 
-1. **Light and darkness.** What does dim light or darkness do to an attack, to noticing things?
-   Do species see in the dark, and how far? (Vision radius and "sees without light" would live on
-   species / effects, e.g. a Darkvision effect, an implant.) Stage 5 uses one switch until then:
-   in the dark a character sees only within 1.5 m (`MapVision.Darkness`; "Built (stage 5)").
+1. **Light and darkness.** *Decided (Rocky 2026-12-07)*: GAME_RULES_SPECIFICATION.md "Light and
+   Darkness" (levels, modifiers, unseen attackers and targets, senses, fuel); the map's side is
+   "Lighting" below, built in stages 12-16. Until stage 16 the map still uses its one switch (in the
+   dark a character sees only within 1.5 m, `MapVision.Darkness`) and applies no modifier.
 2. **Cover from people.** Does a character between attacker and target give cover? Does firing
    into melee risk the friend?
 3. **Token size.** Footprint by species; do Large targets (-1 TV in `TargetSize`) take more room?
@@ -1229,7 +1364,9 @@ answered the map reports the fact and applies nothing.
    per-exchange declarations.
 6. **Noticing hidden things**: secret doors, traps, hidden NPCs within sight. GM reveals by hand
    until there's a rule.
-7. **Facing.** Assumed not to matter (no flanking or rear arcs in the rules).
+7. **Facing.** *Decided (Rocky 2026-12-07)*: no effect on attacks or defense (no flanking or rear
+   arcs); it only aims carried directional lights. Turned by hand, free (MOVEMENT.md "Free
+   Positioning"): "Lighting", Facing.
 
 ## Stages
 
@@ -1253,8 +1390,20 @@ One PR each; each leaves the app working.
 10. **NPC agents** (built): NPCs' own sight, `get_surroundings`, `move`, attacks on what the NPC sees.
 11. **Effects** (built): the effects layer, `MapEffectMessage`, effect names on item templates, effect
     templates and triggers; a first set (shot, impact, explosion, heal).
-12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
-    (a lit torch in hand), spell locations on regions, per-player image cropping.
+12. **Light editing and windows** ("Lighting"): the Light tool (library map and scene),
+    `LightSetter`, trigger "turn a light on / off", cones on object tokens, frosted and shuttered
+    windows.
+13. **Facing**: `TokenTurner`, the turn handle and keys, the facing notch, the agent's facing.
+14. **Carried lights**: `EffectState.Light` and the effect form / item effect dialog fields, item
+    lights through toggleable item effects, character tokens' lights from effects, hidden carriers'
+    glow, fuel.
+15. **Darkness, invisibility and senses**: darkness regions and effects (blocking sight through),
+    the invisibility effect, low-light vision, darkvision and thermal sight in vision.
+16. **Light in the rules**: light in the map facts, suggested modifiers, firing blind, passive-only
+    defense against unseen attackers, the skills' sight setting and its suggestion in skill checks,
+    stealth while carrying a light; NPC agents too.
+17. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
+    per-player image cropping, a dropped lit torch as an object token, batteries as ammunition.
 
 Stages 1-3 give a usable shared map; 4-6 make it a VTT; 7-10 are what the other VTTs don't do,
 because they don't know the rules.

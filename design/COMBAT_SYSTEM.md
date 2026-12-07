@@ -211,6 +211,8 @@ TV = Dodge Skill AS - 1 (no roll)
 - Applies when:
   - Character has no Available AP
   - Character is surprised
+  - Character can't see the attacker (dark, magical darkness, invisible): passive defense only, no
+    dodge, parry or shield block (GAME_RULES_SPECIFICATION.md "Light and Darkness")
   - Character chooses to save AP for offense
   - Character is incapacitated (low FAT/VIT)
 
@@ -386,6 +388,10 @@ mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifi
 | **Target Size** | |
 | Tiny target | +2 |
 | Small target | +1 |
+| **Light** (on the target as the attacker sees it; GAME_RULES_SPECIFICATION.md "Light and Darkness") | |
+| Ranged, target in dim light | +1 |
+| Melee, target in the dark or otherwise unseen | +2 |
+| Ranged, target unseen: firing blind at a spot | +4 |
 
 Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long range (-2 AV) = effective -2 AV and +2 TV
 
