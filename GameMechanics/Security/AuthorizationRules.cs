@@ -212,6 +212,46 @@ public sealed class TableAccessRule : AuthorizationRuleAsync
     }
 }
 
+/// <summary>
+/// Changing a loaded <see cref="Map.MapEdit"/>: its owner (a game master) or an administrator.
+/// Synchronous for the same reason as <see cref="CharacterEditRule"/>.
+/// </summary>
+public sealed class MapEditRule : AuthorizationRule
+{
+    public MapEditRule(AuthorizationActions action) : base(action)
+    {
+        CacheResult = false;
+    }
+
+    protected override void Execute(IAuthorizationContext context)
+    {
+        var user = context.ApplicationContext.User;
+        context.HasPermission = context.Target is Map.MapEdit map
+            ? AccessChecks.CanManageMap(user, map.OwnerPlayerId)
+            : ThreaPrincipal.IsStaff(user);
+    }
+}
+
+/// <summary>Access to a map by a map id criterion (fetch, delete): its owner or an administrator.</summary>
+public sealed class MapAccessRule : AuthorizationRuleAsync
+{
+    public MapAccessRule(AuthorizationActions action) : base(action)
+    {
+        CacheResult = false;
+    }
+
+    protected override async Task ExecuteAsync(IAuthorizationContext context, CancellationToken ct)
+    {
+        var user = context.ApplicationContext.User;
+        if (context.Target is Map.MapEdit map)
+            context.HasPermission = AccessChecks.CanManageMap(user, map.OwnerPlayerId);
+        else if (Criterion.TryGet<int>(context, 0, out var mapId))
+            context.HasPermission = await AccessChecks.CanManageMapAsync(context.ApplicationContext, mapId);
+        else
+            context.HasPermission = Criterion.IsTypeLevel(context) && ThreaPrincipal.IsStaff(user);
+    }
+}
+
 /// <summary>Only signed-in callers (a player or an NPC agent).</summary>
 public sealed class IsSignedInRule : AuthorizationRule
 {

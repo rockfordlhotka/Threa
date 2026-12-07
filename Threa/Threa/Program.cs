@@ -158,6 +158,8 @@ app.UseAuthorization();
 
 app.MapHealthChecks("/health");
 app.MapMcp("/mcp").RequireAuthorization(AgentKeyAuthenticationHandler.PolicyName);
+// Battle map images from the database, for whoever may see them (the service checks)
+app.MapMapImages();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
