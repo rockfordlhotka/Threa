@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Agents;
@@ -33,6 +35,43 @@ public class MapFacingTests : TestBase
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
+        // The real TokenTurner portal, made to fail as not allowed while FailTurns is set (a turn
+        // refused after an agent's approved move)
+        services.AddTransient<IDataPortal<TokenTurner>>(sp =>
+            RefusingPortal.Wrap(ActivatorUtilities.CreateInstance<DataPortal<TokenTurner>>(sp), () => FailTurns));
+    }
+
+    private bool FailTurns;
+
+    /// <summary>Forwards every call to the real portal, or fails it with a SecurityException while told to.</summary>
+    public class RefusingPortal : DispatchProxy
+    {
+        private object _inner = null!;
+        private Func<bool> _fail = null!;
+
+        public static IDataPortal<TokenTurner> Wrap(IDataPortal<TokenTurner> inner, Func<bool> fail)
+        {
+            var proxy = Create<IDataPortal<TokenTurner>, RefusingPortal>();
+            var self = (RefusingPortal)(object)proxy;
+            self._inner = inner;
+            self._fail = fail;
+            return proxy;
+        }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+        {
+            if (_fail() && method!.ReturnType == typeof(Task<TokenTurner>))
+                return Task.FromException<TokenTurner>(new Csla.Security.SecurityException("Not allowed to turn it."));
+            try
+            {
+                return method!.Invoke(_inner, args);
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
     }
 
     private sealed record World(Guid TableId, int SceneId, int AlicePc, int BobPc, int Goblin,
@@ -411,6 +450,29 @@ public class MapFacingTests : TestBase
         Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
         var token = (await SceneDal.GetTokenAsync(w.GoblinToken))!;
         Assert.AreEqual((5.5, 6.5, 225.0), (token.X, token.Y, token.Rotation));
+    }
+
+    [TestMethod]
+    public async Task AgentMove_TurnNotAllowedAfterTheMove_MoveDone_SaysItCouldntTurn()
+    {
+        var w = await SetupAsync();
+        SignInAsAgent(w.TableId);
+        FailTurns = true;
+        var (_, result) = await MoveApprovedAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 6.5, Facing = 90 });
+        Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "It couldn't turn: it isn't allowed to turn that token.");
+        var token = (await SceneDal.GetTokenAsync(w.GoblinToken))!;
+        Assert.AreEqual((4.5, 6.5, 0.0), (token.X, token.Y, token.Rotation), "The move stands; the facing doesn't change");
+    }
+
+    [TestMethod]
+    public async Task AgentTurn_TurnNotAllowed_AgentActionException()
+    {
+        var w = await SetupAsync();
+        SignInAsAgent(w.TableId);
+        FailTurns = true;
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.TurnAsync(w.TableId, w.Goblin, 90, null));
+        Assert.AreEqual("Goblin can't turn: it isn't allowed to turn that token.", ex.Message);
     }
 
     [TestMethod]

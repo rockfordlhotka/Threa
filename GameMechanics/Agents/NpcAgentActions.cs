@@ -1521,9 +1521,10 @@ public class NpcAgentActions
                 var turned = await _tokenTurner.ExecuteAsync(tableId, plan.TokenId, facing);
                 done += $". It faces {FacingText(turned.Rotation)}";
             }
-            catch (DataPortalException ex)
+            // The move is made: a turn that fails (refused, not allowed) only says so
+            catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
             {
-                done += $". It couldn't turn: {ex.BusinessExceptionMessage ?? ex.Message}";
+                done += $". It couldn't turn: {TurnFailure(ex)}";
             }
         }
         return AgentActionResult.From(AgentActionOutcome.Done, done + ".", proposal.Id);
@@ -1553,9 +1554,9 @@ public class NpcAgentActions
         {
             turned = await _tokenTurner.ExecuteAsync(tableId, plan.TokenId, plan.Facing);
         }
-        catch (DataPortalException ex)
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
         {
-            throw new AgentActionException($"{npc.Name} can't turn: {ex.BusinessExceptionMessage ?? ex.Message}");
+            throw new AgentActionException($"{npc.Name} can't turn: {TurnFailure(ex)}.");
         }
         var toward = plan.Toward is { } t ? $" {t}" : "";
         var message = turned.Turned
@@ -1563,6 +1564,15 @@ public class NpcAgentActions
             : $"{npc.Name} already faces {FacingText(turned.Rotation)}{toward}.";
         return AgentActionResult.From(AgentActionOutcome.Done, message, null);
     }
+
+    /// <summary>Why <see cref="Map.TokenTurner"/> didn't turn the token, for the agent.</summary>
+    private static string TurnFailure(Exception ex) => (ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to turn that token",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        Csla.Security.SecurityException => "it isn't allowed to turn that token",
+        _ => ex.Message
+    }).TrimEnd('.');
 
     /// <summary>"E (90°)".</summary>
     private static string FacingText(double rotation)

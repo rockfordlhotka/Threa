@@ -37,6 +37,10 @@ public partial class MapView
     /// <summary>A token turned (stage 13): only a token this viewer was sent, on the scene it shows.</summary>
     private async Task OnTokenTurnedAsync(MapUpdateMessage message)
     {
+        // A fetch already under way may have read the token before the turn: its tokens would turn it
+        // back on screen when pushed, so fetch once more after it (the single-flight reload's loop)
+        if (reloading)
+            reloadAgain = true;
         if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
             await map.InvokeVoidAsync("turnToken", tokenId, message.Rotation);
     }

@@ -369,6 +369,8 @@ class ThreaMap {
         if (tool !== 'wall-draw') this.cancelWall();
         if (tool !== 'region-draw') this.cancelRegion();
         if (tool !== 'fog-brush') this.clearBrush();
+        // Stage 13: turning is the select tool's; another tool lets go of the token (and its handle)
+        if (tool !== 'select') this.selectToken(null);
         this.updateCursor();
     }
 
@@ -545,6 +547,8 @@ class ThreaMap {
     /** Q / E turn the selected token 45° (Shift: 15°) left / right; Escape lets go of it. */
     turnKeyDown(e) {
         if (!this.selectedTokenId || e.ctrlKey || e.metaKey || e.altKey) return false;
+        // Only with the select tool, and not while a wall or region is being drawn
+        if (this.tool !== 'select' || this.drawing || this.regionDraft) return false;
         const token = this.tokens.get(this.selectedTokenId);
         if (!this.canTurn(token)) return false;
         // Only a map on screen (a hidden tab's map keeps its keys to itself)
@@ -726,7 +730,8 @@ class ThreaMap {
         // Stage 13: the notch and handle follow the token's shape, selection and facing
         this.drawFacing(token, shape);
         if (token.artUrl !== (data.imageUrl || null) || shape) this.updateArt(token, data.imageUrl || null);
-        if (!(this.gesture && this.gesture.token === token)) {
+        // Only this viewer's drag holds the position (a turn doesn't: a move during it still shows)
+        if (!(this.gesture && this.gesture.kind === 'token' && this.gesture.token === token)) {
             if (old) this.slideTo(token, data.x * BASE, data.y * BASE);
             else token.view.position.set(data.x * BASE, data.y * BASE);
         }
