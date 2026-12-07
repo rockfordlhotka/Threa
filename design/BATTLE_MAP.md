@@ -713,13 +713,19 @@ cloud). Checks (does this trap get noticed?) are the GM's until there's a percep
   fired in the move's unit of work; a move refused for the round's limit fires nothing.
 - Round end: `TableTimeService.AdvanceRoundsAsync` (the GM's End round, in combat or out) fires the
   active scene's `TokenEndsRoundInside` triggers for the tokens inside, once per advance however
-  many rounds it is (time skips don't fire them; Rocky to confirm).
+  many rounds it is (time skips don't fire them; Rocky to confirm), **after** the characters' round
+  processing, so an effect a trigger puts on starts at the table's time (fired before it, the
+  effect's clock sync put the character a round ahead of the table).
 - `SceneTriggers` (scoped service; `GameMechanics/Map/SceneTriggers.cs`) dispatches what fired: a
   GM-confirmed trigger becomes a `TriggerPrompt` in the `TriggerPromptQueue` (a singleton, in memory
   as NPC proposals are: a restart drops pending prompts; the same trigger waiting for the same
-  token isn't queued twice); an **automatic** one is done at once and logged in the activity log
-  ("Alia entered Shrine: told the table ..."), unless its token is one players don't see (a hidden
-  NPC): then the GM is asked instead, so nothing gives the NPC away. Doing a trigger reads it as
+  token isn't queued twice); an **automatic** one is done at once, and the GM gets a notice card
+  saying all it did (dismissed with OK), unless its token is one players don't see (a hidden NPC):
+  then the GM is asked instead, so nothing gives the NPC away. **The table's activity log never
+  names a region and never carries a message meant for one player** (Rocky to confirm the wording):
+  it gets only what players could see happen, "Alia sets something off: Prone on Alia." (an effect,
+  a visible token moved; a door or layer is left out, as it could give a secret door or room away);
+  a message to the table is its own announcement; a failure goes to the GM's notice only. Doing a trigger reads it as
   stored now and does: the message (to the table: the activity log, as an announcement, and a
   banner on every map view; to the player: a banner on that player's map only; nothing for an NPC's
   token), the layers (the scene document's `VisibleToPlayers`, saved in a unit of work; until stage
@@ -732,11 +738,13 @@ cloud). Checks (does this trap get noticed?) are the GM's until there's a percep
 - The GM's prompts: a **Map triggers** card at the top of the GM table's map panel (shown even when
   the map is collapsed), in the NPC proposals' style: "Adalet entered Pit trap (stopped at the edge):
   put Stunned on Adalet?" with the GM note under it and **Apply** / **Ignore** (just **OK** when it
-  only tells the GM): `TriggerResolver` (the table's GM) runs it, or drops it. What was applied is
-  logged ("Pit trap: put Stunned on Adalet.") unless the token is hidden from players.
+  only tells the GM): `TriggerResolver` (the table's GM) runs it, or drops it. What was applied goes
+  to the table's log as above ("Adalet sets something off: Stunned on Adalet.").
 - Manual fire: the region list (the Regions tool) has a **Fire** button per trigger: `TriggerFirer`
   (the table's GM) runs it on the active scene for every token inside the region that the trigger is
-  for (none inside: only what concerns the scene), armed or not, without marking it fired.
+  for (none inside: only what concerns the scene), armed or not, without marking it fired; the
+  table's log says "Something happens: ..." for what players could see. Deleting a region clears
+  the triggers that moved tokens to it.
 - Canvas (`threa-map.js`, GM only): regions drawn under the tokens, faint fill and outline (red with
   an armed trigger, brown for difficult terrain, else blue), their names; `region-draw` (rectangle:
   drag corner to corner; circle: press at the middle, drag the radius; polygon: click corners, a

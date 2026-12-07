@@ -1360,7 +1360,9 @@ class ThreaMap {
             const points = this.regionDraft.points;
             const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
             if (points.length > 0 && same(points[points.length - 1], p)) {
-                this.finishRegion();
+                // The last corner again (a double click) ends a polygon that has an area; before
+                // that it's just a repeated click
+                if (points.length >= 3) this.finishRegion();
                 return true;
             }
             if (points.length > 2 && same(points[0], p)) {

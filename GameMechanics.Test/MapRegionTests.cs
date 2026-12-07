@@ -581,9 +581,64 @@ public class MapRegionTests : TestBase
 
         var log = await CollectLogAsync(w.TableId, () => MoveAsAliceAsync(w, 6, 2.5));
 
-        Assert.AreEqual(0, Prompts.GetPending(w.TableId).Count);
         Assert.IsTrue((await CharacterAsync(w.AlicePc)).Effects.Any(e => e.Name == "Prone"));
-        Assert.IsTrue(log.Any(m => m.Contains("Alia entered Pit trap") && m.Contains("put Prone on Alia")), string.Join(" | ", log));
+        // The table reads what it saw happen; the GM's panel gets the whole of it, as a notice
+        CollectionAssert.Contains(log, "Alia sets something off: Prone on Alia.");
+        var notice = Prompts.GetPending(w.TableId).Single();
+        Assert.IsTrue(notice.IsNotice);
+        StringAssert.Contains(notice.Summary, "Alia entered Pit trap (automatic)");
+        CollectionAssert.Contains(notice.Actions.ToList(), "put Prone on Alia");
+        SignInAsGm();
+        await Portal<TriggerResolver>().ExecuteAsync(w.TableId, notice.Id, true);
+        Assert.AreEqual(1, (await CharacterAsync(w.AlicePc)).Effects.Count(e => e.Name == "Prone"), "dismissing a notice applies nothing again");
+        Assert.AreEqual(0, Prompts.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Log_NeverNamesTheRegion_NorAPlayersMessage()
+    {
+        var w = await SetupAsync();
+        var auto = Trigger();
+        auto.Automatic = true;
+        auto.Message = "Only you hear the whisper.";
+        auto.MessageTo = MapTriggerMessageTo.Player;
+        auto.EffectTemplateId = w.ProneId;
+        auto.EffectName = "Prone";
+        var confirm = Trigger(MapTriggerWhen.TokenLeaves);
+        confirm.EffectTemplateId = w.ProneId;
+        confirm.EffectName = "Prone";
+        var region = await BandAsync(w, auto, confirm);
+
+        var log = await CollectLogAsync(w.TableId, async () =>
+        {
+            await MoveAsAliceAsync(w, 6, 2.5);   // the automatic one
+            await MoveAsAliceAsync(w, 9.5, 2.5); // the GM-confirmed one, on leaving
+            SignInAsGm();
+            var prompt = Prompts.GetPending(w.TableId).Single(p => !p.IsNotice);
+            await Portal<TriggerResolver>().ExecuteAsync(w.TableId, prompt.Id, true);
+            await PlaceAsync(w, w.BobPc, 6.5, 6.5);
+            await Portal<TriggerFirer>().ExecuteAsync(w.TableId, region.Id, auto.Id);
+        });
+
+        Assert.IsFalse(log.Any(m => m.Contains("Pit trap")), string.Join(" | ", log));
+        Assert.IsFalse(log.Any(m => m.Contains("whisper")), string.Join(" | ", log));
+        CollectionAssert.Contains(log, "Alia sets something off: Prone on Alia.");
+        CollectionAssert.Contains(log, "Something happens: Prone on Borin.");
+        // The GM's notice has the whole of it
+        StringAssert.Contains(string.Join(" | ", Prompts.GetPending(w.TableId).SelectMany(p => p.Actions)), "told Alia's player \"Only you hear the whisper.\"");
+    }
+
+    [TestMethod]
+    public void Delete_ClearsMovesToTheDeletedRegion()
+    {
+        var doc = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 10 } };
+        var landing = MapRegionChanges.Add(doc, MapRegionShape.Circle, [15, 5], 1);
+        var pit = MapRegionChanges.Add(doc, MapRegionShape.Rectangle, [5, 0, 7, 10], 0);
+        pit.Triggers.Add(new MapRegionTriggerDto { Id = Guid.NewGuid(), MoveToRegionId = landing.Id });
+
+        Assert.IsTrue(MapRegionChanges.Delete(doc, landing.Id));
+
+        Assert.IsNull(doc.Regions.Single().Triggers.Single().MoveToRegionId);
     }
 
     [TestMethod]
@@ -654,5 +709,25 @@ public class MapRegionTests : TestBase
         Assert.AreEqual(w.AliceToken, prompt.TokenId);
         Assert.AreEqual(MapTriggerWhen.TokenEndsRoundInside, prompt.When);
         StringAssert.Contains(prompt.Summary, "Alia ended the round in Pit trap");
+    }
+    [TestMethod]
+    public async Task RoundEnd_AutomaticEffect_CharacterClockStaysWithTheTable()
+    {
+        var w = await SetupAsync();
+        var trigger = Trigger(MapTriggerWhen.TokenEndsRoundInside);
+        trigger.Automatic = true;
+        trigger.EffectTemplateId = w.ProneId;
+        trigger.EffectName = "Prone";
+        await BandAsync(w, trigger);
+        await MoveAsAliceAsync(w, 6, 2.5);
+
+        SignInAsGm();
+        await Time.AdvanceRoundsAsync(w.TableId);
+
+        var table = await TableDal.GetTableAsync(w.TableId);
+        var alia = await CharacterAsync(w.AlicePc);
+        var prone = alia.Effects.Single(e => e.Name == "Prone");
+        Assert.AreEqual(CharacterChronicle.TableTime(table), alia.CurrentGameTimeSeconds, "the trigger's effect doesn't put the character a round ahead");
+        Assert.AreEqual(CharacterChronicle.TableTime(table), prone.CreatedAtEpochSeconds, "the effect starts at the table's time");
     }
 }

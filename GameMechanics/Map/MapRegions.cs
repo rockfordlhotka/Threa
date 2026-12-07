@@ -164,8 +164,15 @@ public static class MapRegionChanges
         return changed;
     }
 
-    /// <summary>Takes a region off the document; false when it was already gone.</summary>
-    public static bool Delete(MapDocumentDto doc, Guid regionId) => doc.Regions.RemoveAll(r => r.Id == regionId) > 0;
+    /// <summary>Takes a region off the document (and off the triggers that move tokens to it); false when it was already gone.</summary>
+    public static bool Delete(MapDocumentDto doc, Guid regionId)
+    {
+        if (doc.Regions.RemoveAll(r => r.Id == regionId) == 0)
+            return false;
+        foreach (var trigger in doc.Regions.SelectMany(r => r.Triggers).Where(t => t.MoveToRegionId == regionId))
+            trigger.MoveToRegionId = null;
+        return true;
+    }
 
     // A trigger as the editor may set it: known values, texts trimmed and capped, a point on the map
     private static MapRegionTriggerDto Clean(MapDocumentDto doc, MapRegionTriggerDto t) => new()

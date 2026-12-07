@@ -234,7 +234,6 @@ public class TableTimeService
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId); // the next round starts a fresh timeline
         await ClearRoundMovementAsync(tableId, source); // ...and fresh movement on the map
-        await FireRoundEndTriggersAsync(tableId, source); // tokens that end it in a region (stage 9)
 
         log.AddRange(new List<string>
         {
@@ -245,6 +244,9 @@ public class TableTimeService
 
         var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
         log.AddRange(LogErrors(tableId, advancement, source));
+        // Tokens that ended the round in a region (stage 9): after the characters' round processing,
+        // so an effect a trigger puts on starts at the table's time, not a round ahead of it
+        await FireRoundEndTriggersAsync(tableId, source);
 
         await EnsureConnectedAsync();
 

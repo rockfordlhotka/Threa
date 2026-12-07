@@ -29,15 +29,15 @@
                 <div class="d-flex justify-content-between align-items-center gap-2 mb-2 p-2 rounded npc-proposal"
                      style="background: var(--color-bg-tertiary);" data-testid="trigger-prompt">
                     <div class="small">
-                        <span class="badge bg-secondary me-1">@WhenLabel(p.When)</span>
-                        @p.Summary@(p.Actions.Count > 0 ? ": " + string.Join("; ", p.Actions) + "?" : ".")
+                        <span class="badge @(p.IsNotice ? "bg-info text-dark" : "bg-secondary") me-1">@(p.IsNotice ? "Done" : WhenLabel(p.When))</span>
+                        @p.Summary@(p.Actions.Count > 0 ? ": " + string.Join("; ", p.Actions) + (p.IsNotice ? "." : "?") : ".")
                         @if (!string.IsNullOrWhiteSpace(p.GmNote))
                         {
                             <div class="item-meta"><i class="bi bi-journal-text me-1"></i>@p.GmNote</div>
                         }
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0">
-                        @if (p.Actions.Count > 0)
+                        @if (!p.IsNotice && p.Actions.Count > 0)
                         {
                             <button class="btn btn-sm btn-success" title="Do what the trigger says" disabled="@busy"
                                     @onclick="() => AnswerAsync(p, true)" data-testid="trigger-apply">
