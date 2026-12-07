@@ -96,7 +96,9 @@ imports one into that map. Decisions:
   and the background is placed at (0, 0) at the image's own size over `pixels_per_grid`.
 - Walls and lights from a file are marked `Imported`. Importing into a map replaces the image, the
   grid and the imported walls, doors and lights; walls drawn in Threa, regions, notes, layers and the
-  meters per square are kept.
+  meters per square are kept. A re-imported wall with the same two ends as an imported one keeps its
+  id and what the GM set on it (door kind and state, Move/Sight/Light, direction, cover): the GM's
+  edits win over the file's for that wall.
 - `line_of_sight` → walls (Normal for everything); `objects_line_of_sight` → object walls (Normal for
   everything, no cover: the GM changes them in the editor); a closed portal → a closed door; an
   open portal → a window (Move Normal, Sight and Light None). Walls go on a Walls layer and lights on

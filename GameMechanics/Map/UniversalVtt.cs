@@ -173,6 +173,11 @@ public static class UniversalVtt
         background.Height = imageHeightPixels / ppg;
         background.Rotation = 0;
 
+        // A re-imported wall where an imported one was keeps what the GM set on it (a door made
+        // secret or locked, cover on an object, a one-way wall) and its id
+        var previous = new Dictionary<(long, long, long, long), MapWallDto>();
+        foreach (var old in document.Walls.Where(w => w.Imported))
+            previous.TryAdd(EndsKey(old.A, old.B), old);
         var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
         var replacedLights = document.Lights.RemoveAll(l => l.Imported);
 
@@ -201,8 +206,10 @@ public static class UniversalVtt
                 wall.Light = MapWallRestriction.None;
                 windows++;
             }
-            document.Walls.Add(wall);
+            document.Walls.Add(KeepGmSettings(wall, previous));
         }
+        foreach (var wall in document.Walls.Where(w => w.Imported).ToList())
+            KeepGmSettings(wall, previous);
 
         var lightLayer = file.Lights.Count > 0 ? Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MaxOrder(document) + 1) : null;
         foreach (var light in file.Lights)
@@ -251,6 +258,31 @@ public static class UniversalVtt
         if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var argb))
             return null;
         return ((int)(argb >> 24) & 0xFF, (int)(argb >> 16) & 0xFF, (int)(argb >> 8) & 0xFF, (int)argb & 0xFF);
+    }
+
+    // The same two ends either way round, to a thousandth of a square
+    private static (long, long, long, long) EndsKey(MapPointDto a, MapPointDto b)
+    {
+        var p = (X: (long)Math.Round(a.X * 1000), Y: (long)Math.Round(a.Y * 1000));
+        var q = (X: (long)Math.Round(b.X * 1000), Y: (long)Math.Round(b.Y * 1000));
+        return p.X < q.X || (p.X == q.X && p.Y <= q.Y) ? (p.X, p.Y, q.X, q.Y) : (q.X, q.Y, p.X, p.Y);
+    }
+
+    // Copies the GM's settings from the imported wall that had these ends before (once)
+    private static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), MapWallDto> previous)
+    {
+        var key = EndsKey(wall.A, wall.B);
+        if (!previous.Remove(key, out var old))
+            return wall;
+        wall.Id = old.Id;
+        wall.Move = old.Move;
+        wall.Sight = old.Sight;
+        wall.Light = old.Light;
+        wall.Direction = old.Direction;
+        wall.Door = old.Door;
+        wall.DoorState = old.DoorState;
+        wall.Cover = old.Cover;
+        return wall;
     }
 
     private static int Squares(double size) => Math.Clamp((int)Math.Ceiling(Math.Round(size, 3)), 1, MapEdit.MaxSquares);

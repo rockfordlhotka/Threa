@@ -208,6 +208,31 @@ public class UniversalVttTests : TestBase
     }
 
     [TestMethod]
+    public async Task ApplyTo_ReImport_KeepsGmEditsOnImportedWalls()
+    {
+        var file = await UniversalVtt.ParseAsync(StreamOf(File()));
+        var doc = MapEdit.NewDocument();
+        UniversalVtt.ApplyTo(doc, file, 7, 400, 300, merged: false);
+        var door = doc.Walls.Single(w => w.Door == MapDoorKind.Door);
+        door.Door = MapDoorKind.Secret;
+        door.DoorState = MapDoorState.Locked;
+        var crate = doc.Walls.First(w => w.IsObject);
+        crate.Cover = MapWallCover.Half;
+        crate.Move = MapWallRestriction.None;
+
+        UniversalVtt.ApplyTo(doc, file, 8, 400, 300, merged: true);
+
+        var doorAgain = doc.Walls.Single(w => w.Id == door.Id);
+        Assert.AreEqual(MapDoorKind.Secret, doorAgain.Door);
+        Assert.AreEqual(MapDoorState.Locked, doorAgain.DoorState);
+        var crateAgain = doc.Walls.Single(w => w.Id == crate.Id);
+        Assert.AreEqual(MapWallCover.Half, crateAgain.Cover);
+        Assert.AreEqual(MapWallRestriction.None, crateAgain.Move);
+        Assert.AreEqual(8, doc.Walls.Count);
+        Assert.AreEqual(8, doc.Walls.Select(w => w.Id).Distinct().Count());
+    }
+
+    [TestMethod]
     public async Task ApplyTo_NoGeometry_SaysToDrawWalls()
     {
         var file = await UniversalVtt.ParseAsync(StreamOf(File(withGeometry: false)));
