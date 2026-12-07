@@ -1,0 +1,308 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+using Threa.Dal.Dto;
+
+namespace Threa.Dal.Sqlite;
+
+public class SceneDal : ISceneDal
+{
+    private const string TokenColumns = @"
+        t.Id, t.SceneId, t.Kind, t.CharacterId, t.Name, t.ImageId, t.X, t.Y, t.Elevation, t.Rotation,
+        t.SizeMeters, t.Hidden, t.MovedThisRound,
+        c.Id, c.PlayerId, json_extract(c.Json, '$.Name'), json_extract(c.Json, '$.IsNpc'),
+        json_extract(c.Json, '$.VisibleToPlayers'), json_extract(c.Json, '$.ImageUrl')
+        FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
+
+    private readonly SqliteDatabase _db;
+
+    public SceneDal(SqliteDatabase db)
+    {
+        _db = db;
+    }
+
+    public async Task<SceneDto> AddSceneAsync(SceneDto scene)
+    {
+        try
+        {
+            // The scene and its entries in the image index, together
+            return await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                var now = DateTime.UtcNow;
+                using var insert = connection.CreateCommand(@"
+                    INSERT INTO Scenes (TableId, SourceMapId, Name, Json, TokensLocked, Version, CreatedAt, UpdatedAt)
+                    VALUES (@TableId, @SourceMapId, @Name, @Json, @TokensLocked, 1, @Now, @Now) RETURNING Id");
+                insert.Parameters.AddWithValue("@TableId", scene.TableId.ToString());
+                insert.Parameters.AddWithValue("@SourceMapId", (object?)scene.SourceMapId ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@Name", scene.Name ?? string.Empty);
+                insert.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(scene.Document ?? new MapDocumentDto()));
+                insert.Parameters.AddWithValue("@TokensLocked", scene.TokensLocked ? 1 : 0);
+                insert.Parameters.AddWithValue("@Now", MapDal.WriteDate(now));
+                scene.Id = Convert.ToInt32(await insert.ExecuteScalarAsync());
+                scene.Version = 1;
+                scene.CreatedAt = now;
+                scene.UpdatedAt = now;
+                await MapDal.IndexImagesAsync(connection, "SceneId", scene.Id, scene.Document);
+                return scene;
+            });
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error adding scene", ex);
+        }
+    }
+
+    public async Task<SceneDto> GetSceneAsync(int id)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json
+                FROM Scenes WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id);
+            using var reader = await command.ExecuteReaderAsync();
+            if (!reader.Read())
+                throw new NotFoundException($"Scene {id}");
+            return new SceneDto
+            {
+                Id = reader.GetInt32(0),
+                TableId = Guid.Parse(reader.GetString(1)),
+                SourceMapId = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                Name = reader.GetString(3),
+                Version = reader.GetInt32(4),
+                CreatedAt = MapDal.ReadDate(reader.GetString(5)),
+                UpdatedAt = MapDal.ReadDate(reader.GetString(6)),
+                TokensLocked = reader.GetInt64(7) != 0,
+                Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto()
+            };
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException($"Error getting scene {id}", ex);
+        }
+    }
+
+    public async Task<List<SceneSummaryDto>> GetScenesByTableAsync(Guid tableId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                SELECT s.Id, s.TableId, s.SourceMapId, s.Name, s.CreatedAt,
+                       COALESCE(json_extract(s.Json, '$.Grid.WidthSquares'), 0),
+                       COALESCE(json_extract(s.Json, '$.Grid.HeightSquares'), 0),
+                       (SELECT COUNT(*) FROM SceneTokens t WHERE t.SceneId = s.Id)
+                FROM Scenes s WHERE s.TableId = @TableId
+                ORDER BY s.CreatedAt DESC, s.Id DESC");
+            command.Parameters.AddWithValue("@TableId", tableId.ToString());
+            using var reader = await command.ExecuteReaderAsync();
+            var scenes = new List<SceneSummaryDto>();
+            while (reader.Read())
+            {
+                scenes.Add(new SceneSummaryDto
+                {
+                    Id = reader.GetInt32(0),
+                    TableId = Guid.Parse(reader.GetString(1)),
+                    SourceMapId = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    Name = reader.GetString(3),
+                    CreatedAt = MapDal.ReadDate(reader.GetString(4)),
+                    WidthSquares = reader.GetInt32(5),
+                    HeightSquares = reader.GetInt32(6),
+                    TokenCount = reader.GetInt32(7)
+                });
+            }
+            return scenes;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the table's scenes", ex);
+        }
+    }
+
+    public async Task SetTokensLockedAsync(int sceneId, bool locked)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // One field, in place; the scene's version is for its document
+            using var command = connection.CreateCommand("UPDATE Scenes SET TokensLocked = @Locked WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@Locked", locked ? 1 : 0);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error locking the scene's tokens", ex);
+        }
+    }
+
+    public async Task DeleteSceneAsync(int id)
+    {
+        try
+        {
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand(@"
+                    UPDATE GameTables SET ActiveSceneId = NULL WHERE ActiveSceneId = @Id;
+                    DELETE FROM SceneTokens WHERE SceneId = @Id;
+                    DELETE FROM MapImageUses WHERE SceneId = @Id;
+                    DELETE FROM Scenes WHERE Id = @Id;");
+                command.Parameters.AddWithValue("@Id", id);
+                await command.ExecuteNonQueryAsync();
+            });
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException($"Error deleting scene {id}", ex);
+        }
+    }
+
+    public async Task<List<SceneTokenDto>> GetTokensAsync(int sceneId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand($"SELECT {TokenColumns} WHERE t.SceneId = @SceneId ORDER BY t.Name, t.Id");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            using var reader = await command.ExecuteReaderAsync();
+            var tokens = new List<SceneTokenDto>();
+            while (reader.Read())
+                tokens.Add(ReadToken(reader));
+            return tokens;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the scene's tokens", ex);
+        }
+    }
+
+    public async Task<SceneTokenDto?> GetTokenAsync(Guid id)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand($"SELECT {TokenColumns} WHERE t.Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            using var reader = await command.ExecuteReaderAsync();
+            return reader.Read() ? ReadToken(reader) : null;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the token", ex);
+        }
+    }
+
+    public async Task<SceneTokenDto> AddTokenAsync(SceneTokenDto token)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            if (token.Id == Guid.Empty)
+                token.Id = Guid.NewGuid();
+            using var command = connection.CreateCommand(@"
+                INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound)
+                VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound)");
+            command.Parameters.AddWithValue("@Id", token.Id.ToString());
+            command.Parameters.AddWithValue("@SceneId", token.SceneId);
+            command.Parameters.AddWithValue("@Kind", (int)token.Kind);
+            command.Parameters.AddWithValue("@CharacterId", (object?)token.CharacterId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Name", token.Name ?? string.Empty);
+            command.Parameters.AddWithValue("@ImageId", (object?)token.ImageId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@X", token.X);
+            command.Parameters.AddWithValue("@Y", token.Y);
+            command.Parameters.AddWithValue("@Elevation", token.Elevation);
+            command.Parameters.AddWithValue("@Rotation", token.Rotation);
+            command.Parameters.AddWithValue("@SizeMeters", token.SizeMeters);
+            command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
+            command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
+            await command.ExecuteNonQueryAsync();
+            return token;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19) // SQLITE_CONSTRAINT
+        {
+            throw new DuplicateKeyException($"Character {token.CharacterId} already has a token on scene {token.SceneId}", ex);
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error adding the token", ex);
+        }
+    }
+
+    public async Task MoveTokenAsync(Guid id, double x, double y)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET X = @X, Y = @Y WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@X", x);
+            command.Parameters.AddWithValue("@Y", y);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error moving the token", ex);
+        }
+    }
+
+    public async Task RemoveTokenAsync(Guid id)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("DELETE FROM SceneTokens WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error removing the token", ex);
+        }
+    }
+
+    /// <summary>A token from a row of <see cref="TokenColumns"/>.</summary>
+    private static SceneTokenDto ReadToken(SqliteDataReader reader) => new()
+    {
+        Id = Guid.Parse(reader.GetString(0)),
+        SceneId = reader.GetInt32(1),
+        Kind = (SceneTokenKind)reader.GetInt32(2),
+        CharacterId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+        Name = reader.GetString(4),
+        ImageId = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+        X = reader.GetDouble(6),
+        Y = reader.GetDouble(7),
+        Elevation = reader.GetDouble(8),
+        Rotation = reader.GetDouble(9),
+        SizeMeters = reader.GetDouble(10),
+        Hidden = reader.GetInt64(11) != 0,
+        MovedThisRound = reader.GetDouble(12),
+        Character = reader.IsDBNull(13) ? null : new SceneTokenCharacterDto
+        {
+            PlayerId = reader.GetInt32(14),
+            Name = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+            IsNpc = !reader.IsDBNull(16) && reader.GetInt64(16) != 0,
+            // Older rows may not have it: visible, as the DTO's default
+            VisibleToPlayers = reader.IsDBNull(17) || reader.GetInt64(17) != 0,
+            ImageUrl = reader.IsDBNull(18) ? string.Empty : reader.GetString(18)
+        }
+    };
+}

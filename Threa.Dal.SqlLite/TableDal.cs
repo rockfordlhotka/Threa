@@ -31,7 +31,7 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json, Version FROM GameTables WHERE GameMasterId = @GameMasterId";
+            var sql = "SELECT Json, Version, ActiveSceneId FROM GameTables WHERE GameMasterId = @GameMasterId";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@GameMasterId", gameMasterId);
@@ -56,7 +56,7 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json, Version FROM GameTables";
+            var sql = "SELECT Json, Version, ActiveSceneId FROM GameTables";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             using var reader = await command.ExecuteReaderAsync();
@@ -80,7 +80,7 @@ public class TableDal : ITableDal
         using var connection = _db.Open();
         try
         {
-            var sql = "SELECT Json, Version FROM GameTables WHERE Id = @Id";
+            var sql = "SELECT Json, Version, ActiveSceneId FROM GameTables WHERE Id = @Id";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", id.ToString());
@@ -155,20 +155,47 @@ public class TableDal : ITableDal
         }
     }
 
-    /// <summary>A table from a row whose columns are Json, Version.</summary>
+    /// <summary>A table from a row whose columns are Json, Version, ActiveSceneId.</summary>
     private static GameTable? ReadTable(SqliteDataReader reader)
     {
         var table = JsonSerializer.Deserialize<GameTable>(reader.GetString(0));
         if (table != null)
+        {
             table.Version = reader.GetInt32(1);
+            table.ActiveSceneId = reader.IsDBNull(2) ? null : reader.GetInt32(2);
+        }
         return table;
+    }
+
+    public async Task SetActiveSceneAsync(Guid tableId, int? sceneId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // Its own column, changed in place: table saves don't write it, and the table's
+            // version stays (a GM page holding the table can still save it)
+            using var command = connection.CreateCommand("UPDATE GameTables SET ActiveSceneId = @SceneId WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", tableId.ToString());
+            command.Parameters.AddWithValue("@SceneId", (object?)sceneId ?? DBNull.Value);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"GameTable {tableId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the table's active scene", ex);
+        }
     }
 
     public async Task DeleteTableAsync(Guid id)
     {
         try
         {
-            // The table's roster, NPCs and join requests go with it, all or nothing
+            // The table's roster, NPCs, join requests and scenes (with their tokens and image
+            // uses) go with it, all or nothing
             await _db.RunAsync(async () =>
             {
                 using var connection = _db.Open();
@@ -176,6 +203,9 @@ public class TableDal : ITableDal
                     DELETE FROM TableCharacters WHERE TableId = @Id;
                     DELETE FROM TableNpcs WHERE TableId = @Id;
                     DELETE FROM JoinRequests WHERE TableId = @Id;
+                    DELETE FROM SceneTokens WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
+                    DELETE FROM MapImageUses WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
+                    DELETE FROM Scenes WHERE TableId = @Id;
                     DELETE FROM GameTables WHERE Id = @Id;");
                 command.Parameters.AddWithValue("@Id", id.ToString());
                 await command.ExecuteNonQueryAsync();
@@ -210,15 +240,20 @@ public class TableDal : ITableDal
 
     public async Task RemoveCharacterFromTableAsync(Guid tableId, int characterId)
     {
-        using var connection = _db.Open();
         try
         {
-            var sql = "DELETE FROM TableCharacters WHERE TableId = @TableId AND CharacterId = @CharacterId";
-            using var command = connection.CreateCommand();
-            command.CommandText = sql;
-            command.Parameters.AddWithValue("@TableId", tableId.ToString());
-            command.Parameters.AddWithValue("@CharacterId", characterId);
-            await command.ExecuteNonQueryAsync();
+            // The character's tokens on the table's scenes go with it
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand(@"
+                    DELETE FROM SceneTokens WHERE CharacterId = @CharacterId
+                        AND SceneId IN (SELECT Id FROM Scenes WHERE TableId = @TableId);
+                    DELETE FROM TableCharacters WHERE TableId = @TableId AND CharacterId = @CharacterId;");
+                command.Parameters.AddWithValue("@TableId", tableId.ToString());
+                command.Parameters.AddWithValue("@CharacterId", characterId);
+                await command.ExecuteNonQueryAsync();
+            });
         }
         catch (Exception ex)
         {
@@ -388,7 +423,7 @@ public class TableDal : ITableDal
         try
         {
             var sql = @"
-                SELECT gt.Json, gt.Version FROM GameTables gt
+                SELECT gt.Json, gt.Version, gt.ActiveSceneId FROM GameTables gt
                 INNER JOIN TableCharacters tc ON gt.Id = tc.TableId
                 WHERE tc.CharacterId = @CharacterId";
             using var command = connection.CreateCommand();
@@ -416,7 +451,7 @@ public class TableDal : ITableDal
         try
         {
             var sql = @"
-                SELECT gt.Json, gt.Version FROM GameTables gt
+                SELECT gt.Json, gt.Version, gt.ActiveSceneId FROM GameTables gt
                 INNER JOIN TableCharacters tc ON gt.Id = tc.TableId
                 WHERE tc.CharacterId = @CharacterId
                 LIMIT 1";

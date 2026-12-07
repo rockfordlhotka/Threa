@@ -1,0 +1,376 @@
+@* The battle map for one viewer (design/BATTLE_MAP.md "Client"): hosts the PixiJS canvas module
+   (wwwroot/js/map/threa-map.js), fetches this viewer's SceneView (the server leaves out what they
+   may not see) and pushes it to the module, follows the table's MapUpdateMessages, and turns the
+   module's finished gestures (a token dropped, a point pinged) into commands. *@
+
+@implements IAsyncDisposable
+
+@using GameMechanics.Map
+@using GameMechanics.Messaging
+@using Microsoft.Extensions.Logging
+@using Threa.Services
+
+@inject IJSRuntime JS
+@inject IDataPortal<SceneView> viewPortal
+@inject IDataPortal<TokenMover> moverPortal
+@inject IDataPortal<MapPinger> pingerPortal
+@inject IMapUpdateService MapUpdates
+@inject RenderModeProvider RenderModeProvider
+@inject ILogger<MapView> Logger
+
+<div class="threa-map" data-testid="map-view">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
+            @foreach (var (tool, icon, label) in Tools)
+            {
+                <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
+                        title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
+                    <i class="bi @icon"></i> @label
+                </button>
+            }
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="FitAsync" disabled="@(!HasScene)" title="Show the whole map">
+            <i class="bi bi-arrows-fullscreen"></i> Fit
+        </button>
+        @if (view?.HasScene == true)
+        {
+            <span class="item-meta ms-1" data-testid="map-scene-name">@view.Name</span>
+            @if (view.TokensLocked)
+            {
+                <span class="badge bg-warning text-dark" data-testid="map-locked"><i class="bi bi-lock-fill"></i> Tokens locked</span>
+            }
+        }
+        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.</span>
+    </div>
+
+    @if (error != null)
+    {
+        <div class="alert alert-warning py-1 px-2 mb-2 d-flex justify-content-between align-items-center" data-testid="map-error">
+            <span>@error</span>
+            <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
+        </div>
+    }
+
+    @if (loaded && view?.HasScene != true)
+    {
+        <div class="card" data-testid="map-none">
+            <div class="card-body text-center py-4 item-meta">
+                @(view == null ? "The map couldn't be loaded." : "There is no map up at this table.")
+            </div>
+        </div>
+    }
+
+    @* Always rendered, so the canvas outlives a scene coming and going; hidden without one *@
+    <div @ref="host" class="threa-map-host @(HasScene ? "" : "d-none")" style="height: @Height;"
+         data-testid="map-canvas-host"></div>
+</div>
+
+@code {
+    /// <summary>The table whose active scene to show.</summary>
+    [Parameter, EditorRequired]
+    public Guid TableId { get; set; }
+
+    /// <summary>Whether tokens the viewer may move can be dragged (off for the table-facing screen).</summary>
+    [Parameter]
+    public bool AllowDrag { get; set; } = true;
+
+    /// <summary>The canvas's CSS height.</summary>
+    [Parameter]
+    public string Height { get; set; } = "65vh";
+
+    /// <summary>The viewer's scene was fetched again (e.g. for the GM's token list).</summary>
+    [Parameter]
+    public EventCallback<SceneView?> OnViewChanged { get; set; }
+
+    private static readonly (string Tool, string Icon, string Label)[] Tools =
+    [
+        ("select", "bi-cursor", "Move"),
+        ("ruler", "bi-rulers", "Ruler"),
+        ("ping", "bi-broadcast", "Ping")
+    ];
+
+    private ElementReference host;
+    private IJSObjectReference? module;
+    private IJSObjectReference? map;
+    private DotNetObjectReference<MapView>? selfRef;
+    private IDisposable? subscription;
+    private SceneView? view;
+    private bool loaded;
+    private string? error;
+    private string activeTool = "select";
+    private bool disposed;
+    // The tokens this viewer was sent: a move of any other token isn't theirs to hear about
+    private HashSet<Guid> shownTokens = [];
+    // Reloads in flight: one at a time, and one more if updates came in meanwhile
+    private bool reloading;
+    private bool reloadAgain;
+
+    private bool HasScene => view?.HasScene == true;
+
+    /// <summary>The viewer's current view (null until loaded or when it couldn't be).</summary>
+    public SceneView? View => view;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        subscription = MapUpdates.Subscribe(TableId, OnMapUpdate);
+        await LoadViewAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "/" + Assets["js/map/threa-map.js"].ToString().TrimStart('/'));
+            selfRef = DotNetObjectReference.Create(this);
+            map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new { allowDrag = AllowDrag });
+            if (disposed)
+            {
+                await DestroyMapAsync();
+                return;
+            }
+            await PushViewAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Starting the map canvas failed at table {TableId}", TableId);
+            error = "The map couldn't start in this browser.";
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Fetches the viewer's scene again and shows it.</summary>
+    public async Task ReloadAsync()
+    {
+        if (reloading)
+        {
+            reloadAgain = true;
+            return;
+        }
+        reloading = true;
+        try
+        {
+            do
+            {
+                reloadAgain = false;
+                await LoadViewAsync();
+                await PushViewAsync();
+            } while (reloadAgain && !disposed);
+        }
+        finally
+        {
+            reloading = false;
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>The middle of what's on screen, in squares (null before the canvas has started).</summary>
+    public async Task<(double X, double Y)?> GetViewCenterAsync()
+    {
+        if (map == null)
+            return null;
+        try
+        {
+            var center = await map.InvokeAsync<ViewPoint>("getViewCenter");
+            return (center.X, center.Y);
+        }
+        catch (JSDisconnectedException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record ViewPoint(double X, double Y);
+
+    private async Task LoadViewAsync()
+    {
+        try
+        {
+            view = await viewPortal.FetchAsync(TableId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the map failed at table {TableId}", TableId);
+            view = null;
+            error = $"The map couldn't be loaded: {UserErrors.Describe(ex)}";
+        }
+        loaded = true;
+        shownTokens = view?.Tokens?.Select(t => t.Id).ToHashSet() ?? [];
+        await OnViewChanged.InvokeAsync(view);
+    }
+
+    private async Task PushViewAsync()
+    {
+        if (map == null || disposed)
+            return;
+        try
+        {
+            if (view?.HasScene != true)
+            {
+                await map.InvokeVoidAsync("setScene", (object?)null);
+                await map.InvokeVoidAsync("setTokens", (object)Array.Empty<object>());
+                return;
+            }
+            await map.InvokeVoidAsync("setScene", new
+            {
+                sceneId = view.SceneId,
+                name = view.Name,
+                widthSquares = view.WidthSquares,
+                heightSquares = view.HeightSquares,
+                metersPerSquare = view.MetersPerSquare,
+                gridKind = view.GridKind.ToString(),
+                backgroundUrl = view.BackgroundUrl,
+                backgroundX = view.BackgroundX,
+                backgroundY = view.BackgroundY,
+                backgroundWidth = view.BackgroundWidth,
+                backgroundHeight = view.BackgroundHeight,
+                tokensLocked = view.TokensLocked
+            });
+            // One argument: an array passed alone would be spread into the arguments
+            await map.InvokeVoidAsync("setTokens", (object)(view.Tokens ?? Enumerable.Empty<SceneTokenInfo>()).Select(t => new
+            {
+                id = t.Id,
+                kind = t.Kind.ToString(),
+                name = t.Name,
+                imageUrl = t.ImageUrl,
+                x = t.X,
+                y = t.Y,
+                sizeMeters = t.SizeMeters,
+                isNpc = t.IsNpc,
+                hiddenFromPlayers = t.HiddenFromPlayers,
+                isMine = t.IsMine,
+                canMove = t.CanMove && AllowDrag
+            }).ToArray());
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    /// <summary>A change at the table (on the publisher's thread).</summary>
+    private void OnMapUpdate(MapUpdateMessage message)
+    {
+        if (disposed)
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+            try
+            {
+                switch (message.Kind)
+                {
+                    case MapUpdateKind.TokenMoved:
+                        // Only a token this viewer was sent; the position is the stored one
+                        if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
+                            await map.InvokeVoidAsync("moveToken", tokenId, message.X, message.Y);
+                        break;
+                    case MapUpdateKind.Ping:
+                        if (map != null && message.SceneId == view?.SceneId)
+                            await map.InvokeVoidAsync("ping", message.X, message.Y, message.By, message.ByPlayerId);
+                        break;
+                    default:
+                        await ReloadAsync();
+                        break;
+                }
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit went away
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Handling a map update failed at table {TableId}", TableId);
+            }
+        });
+    }
+
+    /// <summary>The module: a token this viewer may move was dropped at (x, y) squares.</summary>
+    [JSInvokable]
+    public async Task MoveToken(string tokenId, double x, double y)
+    {
+        if (!Guid.TryParse(tokenId, out var id))
+            return;
+        try
+        {
+            await moverPortal.ExecuteAsync(TableId, id, x, y);
+            // Everyone's view (this one too) moves it to where it ended up, from the update
+        }
+        catch (Exception ex)
+        {
+            error = $"The token wasn't moved: {UserErrors.Describe(ex)}";
+            // Put it back where it is stored
+            await ReloadAsync();
+        }
+    }
+
+    /// <summary>The module: the viewer pinged (x, y) squares.</summary>
+    [JSInvokable]
+    public async Task Ping(double x, double y)
+    {
+        try
+        {
+            await pingerPortal.ExecuteAsync(TableId, x, y);
+        }
+        catch (Exception ex)
+        {
+            error = $"The ping wasn't sent: {UserErrors.Describe(ex)}";
+            StateHasChanged();
+        }
+    }
+
+    private async Task SetToolAsync(string tool)
+    {
+        activeTool = tool;
+        if (map != null)
+            await map.InvokeVoidAsync("setTool", tool);
+    }
+
+    private async Task FitAsync()
+    {
+        if (map != null)
+            await map.InvokeVoidAsync("fit");
+    }
+
+    private async Task DestroyMapAsync()
+    {
+        try
+        {
+            if (map != null)
+            {
+                await map.InvokeVoidAsync("destroy");
+                await map.DisposeAsync();
+            }
+            if (module != null)
+                await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser is gone, and the canvas with it
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Disposing the map canvas failed at table {TableId}", TableId);
+        }
+        map = null;
+        module = null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed)
+            return;
+        disposed = true;
+        subscription?.Dispose();
+        await DestroyMapAsync();
+        selfRef?.Dispose();
+    }
+}

@@ -1,0 +1,120 @@
+using System;
+
+namespace Threa.Dal.Dto;
+
+/// <summary>
+/// A map in play at a table (design/BATTLE_MAP.md "Scene"): one row of the <c>Scenes</c> table. The
+/// <see cref="Document"/> is a snapshot of the library map's document taken when the scene was made,
+/// so editing the library map later doesn't change a running scene. Tokens are rows of their own
+/// (<see cref="SceneTokenDto"/>).
+/// </summary>
+public class SceneDto
+{
+    public int Id { get; set; }
+
+    /// <summary>The table the scene belongs to.</summary>
+    public Guid TableId { get; set; }
+
+    /// <summary>The library map it was made from (null if made otherwise; the map may since be deleted).</summary>
+    public int? SourceMapId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The stored row's version (changes with the document, not with tokens or the lock).</summary>
+    public int Version { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+
+    /// <summary>The GM has locked token movement: players can't move their tokens.</summary>
+    public bool TokensLocked { get; set; }
+
+    /// <summary>The map document (grid, layers, images, walls...), coordinates in grid squares.</summary>
+    public MapDocumentDto Document { get; set; } = new();
+}
+
+/// <summary>A scene in a table's list of scenes: the row without its document.</summary>
+public class SceneSummaryDto
+{
+    public int Id { get; set; }
+    public Guid TableId { get; set; }
+    public int? SourceMapId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+    public int WidthSquares { get; set; }
+    public int HeightSquares { get; set; }
+    public int TokenCount { get; set; }
+}
+
+/// <summary>What a token stands for.</summary>
+public enum SceneTokenKind
+{
+    /// <summary>A player character or NPC (<see cref="SceneTokenDto.CharacterId"/>).</summary>
+    Character = 0,
+
+    /// <summary>A thing: loot, a torch on the floor, a barricade.</summary>
+    Object = 1
+}
+
+/// <summary>
+/// A token on a scene (design/BATTLE_MAP.md "Tokens"): one row of <c>SceneTokens</c>, so a move is a
+/// single-row write. Positions are the token's middle, in grid squares from the map's top-left.
+/// </summary>
+public class SceneTokenDto
+{
+    public Guid Id { get; set; }
+    public int SceneId { get; set; }
+    public SceneTokenKind Kind { get; set; }
+
+    /// <summary>The character a Character token stands for. A character has at most one token per scene.</summary>
+    public int? CharacterId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>A stored map image to draw instead of the character's portrait (null: the portrait).</summary>
+    public int? ImageId { get; set; }
+
+    public double X { get; set; }
+    public double Y { get; set; }
+
+    /// <summary>Meters above the ground (counts in distance only).</summary>
+    public double Elevation { get; set; }
+
+    /// <summary>Degrees clockwise.</summary>
+    public double Rotation { get; set; }
+
+    /// <summary>The footprint's diameter in meters: 1.0 for a human.</summary>
+    public double SizeMeters { get; set; } = 1.0;
+
+    /// <summary>Hidden from players (Object tokens; a Character token follows <c>Character.VisibleToPlayers</c>).</summary>
+    public bool Hidden { get; set; }
+
+    /// <summary>Meters moved this round, for the movement rules (stage 8).</summary>
+    public double MovedThisRound { get; set; }
+
+    /// <summary>
+    /// The token's character as stored now (read with the token, not stored with it); null for an
+    /// Object token or a character that no longer exists.
+    /// </summary>
+    public SceneTokenCharacterDto? Character { get; set; }
+}
+
+/// <summary>What a token's reader needs of its character.</summary>
+public class SceneTokenCharacterDto
+{
+    public string Name { get; set; } = string.Empty;
+    public int PlayerId { get; set; }
+    public bool IsNpc { get; set; }
+    public bool VisibleToPlayers { get; set; } = true;
+    public string ImageUrl { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Who uses a stored map image (the <c>MapImageUses</c> index kept by map saves and scene creation):
+/// the owners of library maps that place it and the tables with a scene that does.
+/// </summary>
+public class MapImageUsesDto
+{
+    public System.Collections.Generic.List<int> MapOwnerIds { get; set; } = [];
+    public System.Collections.Generic.List<Guid> SceneTableIds { get; set; } = [];
+}

@@ -327,9 +327,11 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
 
     /// <summary>Makes NPC <paramref name="characterId"/> visible to the players, or hides it.</summary>
     [Execute]
-    private Task ExecuteAsync(Guid tableId, int characterId, bool visible,
-        [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
-        unitOfWork.RunAsync(async () =>
+    private async Task ExecuteAsync(Guid tableId, int characterId, bool visible,
+        [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+    {
+        await unitOfWork.RunAsync(async () =>
         {
             if (!(await tableDal.GetTableCharactersAsync(tableId)).Exists(tc => tc.CharacterId == characterId))
                 throw new InvalidOperationException(GmCharacterChange.NotAtTable);
@@ -339,4 +341,7 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
             character.VisibleToPlayers = visible;
             await characterDal.SaveCharacterAsync(character);
         });
+        // The same flag hides its token on the players' maps (design/BATTLE_MAP.md "Tokens")
+        GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, tableId);
+    }
 }

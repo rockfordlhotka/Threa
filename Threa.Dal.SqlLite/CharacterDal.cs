@@ -33,6 +33,7 @@ namespace Threa.Dal.Sqlite
                     using var connection = _db.Open();
                     using var command = connection.CreateCommand(@"
                         DELETE FROM TableCharacters WHERE CharacterId = @Id;
+                        DELETE FROM SceneTokens WHERE CharacterId = @Id;
                         DELETE FROM JoinRequests WHERE CharacterId = @Id;
                         DELETE FROM ItemEffects WHERE ItemId IN
                             (SELECT Id FROM CharacterItems WHERE OwnerCharacterId = @Id);

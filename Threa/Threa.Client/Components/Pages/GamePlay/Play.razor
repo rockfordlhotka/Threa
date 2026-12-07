@@ -122,6 +122,10 @@ else
                         ActivityEntries="@activityLog"
                         GetActivityCssClass="PlayView.ActivityClass" />
         }
+        else if (activeTab == "Map" && table != null)
+        {
+            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" />
+        }
         else if (activeTab == "Skills")
         {
             <TabPlaySkills Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
@@ -183,7 +187,7 @@ public int CharacterId { get; set; }
 public Guid TableId { get; set; }
 
 private bool isLoading = true;
-private static readonly string[] AllTabNames = new[] { "Status", "Actions", "Skills", "Magic", "Inventory", "Narrative" };
+private static readonly string[] AllTabNames = new[] { "Status", "Actions", "Map", "Skills", "Magic", "Inventory", "Narrative" };
 private string[] tabNames => GetTabNamesForTheme();
 private string activeTab = "Status";
 
@@ -191,11 +195,13 @@ private string[] GetTabNamesForTheme()
 {
     // Use table theme as authoritative setting during gameplay (character.Setting may be stale)
     var setting = table?.Theme ?? character?.Setting ?? "fantasy";
+    // The battle map is a table's (design/BATTLE_MAP.md "Client"); solo play has none
+    var tabs = AllTabNames.Where(t => t != "Map" || table != null);
     if (setting == GameMechanics.GameSettings.SciFi)
     {
-        return AllTabNames.Where(t => t != "Magic").ToArray();
+        return tabs.Where(t => t != "Magic").ToArray();
     }
-    return AllTabNames;
+    return tabs.ToArray();
 }
 
 private void EnsureValidActiveTab()

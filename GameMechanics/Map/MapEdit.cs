@@ -324,15 +324,16 @@ public class MapEdit : BusinessBase<MapEdit>
     }
 
     /// <summary>
-    /// A background image new to this map must exist and be one the caller may see (they uploaded
-    /// it, or it is on another of their maps), so a map can't be used to reach someone else's image.
+    /// A background image new to this map must exist and be one the caller may use (they uploaded
+    /// it, or it is on another of their maps: seeing it on a table's scene isn't enough), so a map
+    /// can't be used to reach someone else's image.
     /// </summary>
     private async Task CheckBackgroundImageAsync(int? storedImageId, IMapImageDal imageDal, ApplicationContext applicationContext)
     {
         if (BackgroundImageId is not { } imageId || imageId == storedImageId)
             return;
         var image = await imageDal.GetInfoAsync(imageId);
-        if (image == null || !await AccessChecks.CanReadMapImageAsync(applicationContext, image))
+        if (image == null || !await AccessChecks.CanUseMapImageAsync(applicationContext, image))
             throw new Csla.Security.SecurityException("You can't use that image on a map.");
     }
 

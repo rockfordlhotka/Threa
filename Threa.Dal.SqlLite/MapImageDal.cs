@@ -177,6 +177,36 @@ public class MapImageDal : IMapImageDal
         }
     }
 
+    public async Task<MapImageUsesDto> GetUsesAsync(int imageId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // The index map saves and new scenes keep (no document scan)
+            using var command = connection.CreateCommand(@"
+                SELECT DISTINCT m.OwnerPlayerId, NULL FROM MapImageUses u JOIN Maps m ON m.Id = u.MapId
+                    WHERE u.ImageId = @ImageId
+                UNION
+                SELECT DISTINCT NULL, s.TableId FROM MapImageUses u JOIN Scenes s ON s.Id = u.SceneId
+                    WHERE u.ImageId = @ImageId");
+            command.Parameters.AddWithValue("@ImageId", imageId);
+            using var reader = await command.ExecuteReaderAsync();
+            var uses = new MapImageUsesDto();
+            while (reader.Read())
+            {
+                if (!reader.IsDBNull(0))
+                    uses.MapOwnerIds.Add(reader.GetInt32(0));
+                else if (!reader.IsDBNull(1))
+                    uses.SceneTableIds.Add(Guid.Parse(reader.GetString(1)));
+            }
+            return uses;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException($"Error finding who uses map image {imageId}", ex);
+        }
+    }
+
     private static MapImageDto ReadInfo(SqliteDataReader reader) => new()
     {
         Id = reader.GetInt32(0),

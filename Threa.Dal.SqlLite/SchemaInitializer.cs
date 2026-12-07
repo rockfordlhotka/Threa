@@ -29,6 +29,7 @@ internal static class SchemaInitializer
         new(7, "Characters at a table take its theme as their setting", AlignSettingsWithTables),
         new(8, "Effect templates can set off a next effect when the effect ends", AddTemplateNextEffect),
         new(9, "Battle maps: the GMs' map library and map images", CreateMapTables),
+        new(10, "Battle maps: scenes at tables, their tokens, and which maps and scenes use each image", CreateSceneTables),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -334,6 +335,66 @@ internal static class SchemaInitializer
                 CreatedAt TEXT NOT NULL
             );
             CREATE UNIQUE INDEX IF NOT EXISTS IX_MapImages_Hash ON MapImages(Hash, UploadedByPlayerId);");
+    }
+
+    // design/BATTLE_MAP.md "Scene", "Tokens": a scene is a snapshot of a map's document at a table
+    // (one JSON document per row, a row version) and each token is its own row, so a move is a
+    // single-row write; one token per character per scene. A table's active scene is a column of
+    // its own (table saves write the JSON and never touch it). MapImageUses indexes which maps and
+    // scenes place each image, so the image endpoint's access check doesn't scan every document;
+    // existing maps are indexed here once
+    private static void CreateSceneTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS Scenes (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                TableId TEXT NOT NULL,
+                SourceMapId INTEGER,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL,
+                TokensLocked INTEGER NOT NULL DEFAULT 0,
+                Version INTEGER NOT NULL DEFAULT 1,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_Scenes_TableId ON Scenes(TableId);
+
+            CREATE TABLE IF NOT EXISTS SceneTokens (
+                Id TEXT NOT NULL PRIMARY KEY,
+                SceneId INTEGER NOT NULL,
+                Kind INTEGER NOT NULL,
+                CharacterId INTEGER,
+                Name TEXT NOT NULL,
+                ImageId INTEGER,
+                X REAL NOT NULL,
+                Y REAL NOT NULL,
+                Elevation REAL NOT NULL DEFAULT 0,
+                Rotation REAL NOT NULL DEFAULT 0,
+                SizeMeters REAL NOT NULL DEFAULT 1,
+                Hidden INTEGER NOT NULL DEFAULT 0,
+                MovedThisRound REAL NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS IX_SceneTokens_SceneId ON SceneTokens(SceneId);
+            CREATE INDEX IF NOT EXISTS IX_SceneTokens_CharacterId ON SceneTokens(CharacterId);
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_SceneTokens_SceneCharacter ON SceneTokens(SceneId, CharacterId)
+                WHERE CharacterId IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS MapImageUses (
+                ImageId INTEGER NOT NULL,
+                MapId INTEGER,
+                SceneId INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS IX_MapImageUses_ImageId ON MapImageUses(ImageId);
+            CREATE INDEX IF NOT EXISTS IX_MapImageUses_MapId ON MapImageUses(MapId);
+            CREATE INDEX IF NOT EXISTS IX_MapImageUses_SceneId ON MapImageUses(SceneId);
+
+            INSERT INTO MapImageUses (ImageId, MapId)
+                SELECT DISTINCT json_extract(i.value, '$.ImageId'), m.Id
+                FROM Maps m, json_each(m.Json, '$.Images') i
+                WHERE json_extract(i.value, '$.ImageId') IS NOT NULL;");
+
+        if (!ColumnExists(connection, transaction, "GameTables", "ActiveSceneId"))
+            Execute(connection, transaction, "ALTER TABLE GameTables ADD COLUMN ActiveSceneId INTEGER");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

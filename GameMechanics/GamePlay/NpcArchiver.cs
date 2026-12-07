@@ -22,14 +22,19 @@ public class NpcArchiver : CommandBase<NpcArchiver>
 
     /// <summary>Archives NPC <paramref name="characterId"/> and removes it from table <paramref name="tableId"/>.</summary>
     [Execute]
-    private Task ExecuteAsync(int characterId, Guid tableId, [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
-        unitOfWork.RunAsync(async () =>
+    private async Task ExecuteAsync(int characterId, Guid tableId, [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+    {
+        await unitOfWork.RunAsync(async () =>
         {
             var character = await NpcAt(characterId, tableId, characterDal, tableDal);
             character.IsArchived = true;
             await characterDal.SaveCharacterAsync(character);
             await tableDal.RemoveCharacterFromTableAsync(tableId, characterId);
         });
+        // Its tokens went with it
+        GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, tableId);
+    }
 
     /// <summary>The NPC, if it is one and it's at the table; otherwise a refusal.</summary>
     internal static async Task<Threa.Dal.Dto.Character> NpcAt(int characterId, Guid tableId, ICharacterDal characterDal, ITableDal tableDal)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Threa.Dal.Dto;
@@ -102,6 +103,49 @@ public class MapDal : IMapDal
 
     public async Task<MapDto> SaveMapAsync(MapDto map)
     {
+        try
+        {
+            // The map and its entries in the image index, together
+            return await _db.RunAsync(async () =>
+            {
+                var saved = await SaveMapRowAsync(map);
+                using var connection = _db.Open();
+                await IndexImagesAsync(connection, "MapId", saved.Id, saved.Document);
+                return saved;
+            });
+        }
+        catch (Exception ex) when (ex is ConcurrencyException or NotFoundException or OperationFailedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error saving map", ex);
+        }
+    }
+
+    /// <summary>
+    /// Replaces the <c>MapImageUses</c> rows of a map or scene (<paramref name="ownerColumn"/>
+    /// MapId or SceneId) with the images its document places. Inside the caller's unit of work.
+    /// </summary>
+    internal static async Task IndexImagesAsync(DbSession connection, string ownerColumn, int ownerId, MapDocumentDto? document)
+    {
+        using (var clear = connection.CreateCommand($"DELETE FROM MapImageUses WHERE {ownerColumn} = @OwnerId"))
+        {
+            clear.Parameters.AddWithValue("@OwnerId", ownerId);
+            await clear.ExecuteNonQueryAsync();
+        }
+        foreach (var imageId in (document?.Images ?? []).Select(i => i.ImageId).Distinct())
+        {
+            using var add = connection.CreateCommand($"INSERT INTO MapImageUses (ImageId, {ownerColumn}) VALUES (@ImageId, @OwnerId)");
+            add.Parameters.AddWithValue("@ImageId", imageId);
+            add.Parameters.AddWithValue("@OwnerId", ownerId);
+            await add.ExecuteNonQueryAsync();
+        }
+    }
+
+    private async Task<MapDto> SaveMapRowAsync(MapDto map)
+    {
         using var connection = _db.Open();
         try
         {
@@ -160,37 +204,22 @@ public class MapDal : IMapDal
 
     public async Task DeleteMapAsync(int id)
     {
-        using var connection = _db.Open();
         try
         {
-            using var command = connection.CreateCommand("DELETE FROM Maps WHERE Id = @Id");
-            command.Parameters.AddWithValue("@Id", id);
-            await command.ExecuteNonQueryAsync();
+            // Its image index entries go with it (scenes made from it keep theirs)
+            await _db.RunAsync(async () =>
+            {
+                using var connection = _db.Open();
+                using var command = connection.CreateCommand(@"
+                    DELETE FROM MapImageUses WHERE MapId = @Id;
+                    DELETE FROM Maps WHERE Id = @Id;");
+                command.Parameters.AddWithValue("@Id", id);
+                await command.ExecuteNonQueryAsync();
+            });
         }
         catch (Exception ex)
         {
             throw new OperationFailedException($"Error deleting map {id}", ex);
-        }
-    }
-
-    public async Task<List<int>> GetOwnersOfMapsUsingImageAsync(int imageId)
-    {
-        using var connection = _db.Open();
-        try
-        {
-            using var command = connection.CreateCommand(@"
-                SELECT DISTINCT m.OwnerPlayerId FROM Maps m, json_each(m.Json, '$.Images') i
-                WHERE json_extract(i.value, '$.ImageId') = @ImageId");
-            command.Parameters.AddWithValue("@ImageId", imageId);
-            using var reader = await command.ExecuteReaderAsync();
-            var owners = new List<int>();
-            while (reader.Read())
-                owners.Add(reader.GetInt32(0));
-            return owners;
-        }
-        catch (Exception ex)
-        {
-            throw new OperationFailedException($"Error finding the maps that use image {imageId}", ex);
         }
     }
 

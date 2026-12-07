@@ -41,7 +41,8 @@ public class TableCharacterDetacher : CommandBase<TableCharacterDetacher>
     }
 
     [Execute]
-    private async Task ExecuteAsync(int characterId, [Inject] ITableDal tableDal)
+    private async Task ExecuteAsync(int characterId, [Inject] ITableDal tableDal,
+        [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
         try
         {
@@ -62,6 +63,8 @@ public class TableCharacterDetacher : CommandBase<TableCharacterDetacher>
             await tableDal.RemoveCharacterFromTableAsync(table.Id, characterId);
 
             LoadProperty(SuccessProperty, true);
+            // Its tokens on the table's scenes went with it
+            GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, table.Id);
         }
         catch (Exception ex)
         {

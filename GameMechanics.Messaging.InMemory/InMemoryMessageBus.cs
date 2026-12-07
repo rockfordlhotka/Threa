@@ -23,7 +23,19 @@ public class InMemoryMessageBus : IDisposable
     private readonly Subject<TargetingUpdateMessage> _targetingUpdates = new();
     private readonly Subject<TargetingResultMessage> _targetingResults = new();
     private readonly Subject<TargetingCancelledMessage> _targetingCancelled = new();
+    private readonly Subject<MapUpdateMessage> _mapUpdates = new();
     private bool _disposed;
+
+    /// <summary>
+    /// Observable stream of battle map updates (every table's; <see cref="InMemoryMapUpdateService"/> filters).
+    /// </summary>
+    public IObservable<MapUpdateMessage> MapUpdates => _mapUpdates.AsObservable();
+
+    /// <summary>Publishes a battle map update to all subscribers.</summary>
+    public void PublishMapUpdate(MapUpdateMessage message)
+    {
+        _mapUpdates.OnNext(message);
+    }
 
     /// <summary>
     /// Observable stream of time event messages.
@@ -226,5 +238,6 @@ public class InMemoryMessageBus : IDisposable
         _targetingUpdates.Dispose();
         _targetingResults.Dispose();
         _targetingCancelled.Dispose();
+        _mapUpdates.Dispose();
     }
 }

@@ -30,6 +30,9 @@ public static class ServiceCollectionExtensions
         // Register the activity log service
         services.AddSingleton<IActivityLogService, InMemoryActivityLogService>();
 
+        // Battle map updates, per table (the map commands publish, map views subscribe)
+        services.AddSingleton<IMapUpdateService, InMemoryMapUpdateService>();
+
         return services;
     }
 }

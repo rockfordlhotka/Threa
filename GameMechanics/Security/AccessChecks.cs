@@ -111,10 +111,89 @@ public static class AccessChecks
     }
 
     /// <summary>
-    /// Whether the caller may see a stored map image: administrators, the player who uploaded it,
-    /// and the owner of a map that places it.
+    /// Whether the caller is a member of a table: an administrator, its game master, a player with a
+    /// character at it, or its NPC agent. Unlike <see cref="CanReadTableAsync"/>, another table's
+    /// game master isn't (the battle map's readers: design/BATTLE_MAP.md "Server shape").
     /// </summary>
-    /// <remarks>Stage 3 (scenes) adds: a member of a table with a scene that uses it.</remarks>
+    public static async Task<bool> IsTableMemberAsync(ApplicationContext applicationContext, Guid tableId)
+    {
+        var user = applicationContext.User;
+        if (ThreaPrincipal.IsAdministrator(user))
+            return true;
+        if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
+            return agentTable == tableId;
+        if (ThreaPrincipal.PlayerId(user) is not { } me)
+            return false;
+        var tableDal = Dal<ITableDal>(applicationContext);
+        try
+        {
+            if ((await tableDal.GetTableAsync(tableId)).GameMasterId == me)
+                return true;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
+        return (await tableDal.GetTableCharactersAsync(tableId)).Any(tc => tc.PlayerId == me);
+    }
+
+    /// <summary>
+    /// Whether a token stands for the caller's own player character (no database access): the
+    /// token a player may move. The table's GM (or an administrator) may move any.
+    /// </summary>
+    public static bool IsOwnToken(IPrincipal? user, Threa.Dal.Dto.SceneTokenDto token) =>
+        token.Kind == Threa.Dal.Dto.SceneTokenKind.Character
+        && token.Character is { IsNpc: false } character
+        && ThreaPrincipal.AgentTableId(user) == null
+        && ThreaPrincipal.PlayerId(user) is { } me && character.PlayerId == me;
+
+    /// <summary>
+    /// Whether the caller may move token <paramref name="tokenId"/> at table <paramref name="tableId"/>:
+    /// the table's game master or an administrator (any of its tokens), or the player whose
+    /// character it stands for (<see cref="IsOwnToken"/>), when it's on one of that table's scenes.
+    /// A token that doesn't exist (any more) is the table members' to be told so.
+    /// </summary>
+    public static async Task<bool> CanMoveTokenAsync(ApplicationContext applicationContext, Guid tableId, Guid tokenId)
+    {
+        if (await IsTableGameMasterAsync(applicationContext, tableId))
+            return true;
+        var token = await Dal<ISceneDal>(applicationContext).GetTokenAsync(tokenId);
+        if (token == null)
+            return await IsTableMemberAsync(applicationContext, tableId);
+        if (!IsOwnToken(applicationContext.User, token))
+            return false;
+        try
+        {
+            return (await Dal<ISceneDal>(applicationContext).GetSceneAsync(token.SceneId)).TableId == tableId;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the caller may put a stored map image on a map of theirs: administrators, the player
+    /// who uploaded it, and the owner of a map that places it (an upload is what lets a GM use an image).
+    /// </summary>
+    public static async Task<bool> CanUseMapImageAsync(ApplicationContext applicationContext, Threa.Dal.Dto.MapImageDto image)
+    {
+        var user = applicationContext.User;
+        if (ThreaPrincipal.IsAdministrator(user))
+            return true;
+        if (ThreaPrincipal.PlayerId(user) is not { } me)
+            return false;
+        if (image.UploadedByPlayerId == me)
+            return true;
+        return (await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id)).MapOwnerIds.Contains(me);
+    }
+
+    /// <summary>
+    /// Whether the caller may see a stored map image: whoever may use it
+    /// (<see cref="CanUseMapImageAsync"/>), and the members of a table with a scene that places it
+    /// (<see cref="IsTableMemberAsync"/>). Which maps and scenes place an image comes from the
+    /// <c>MapImageUses</c> index (<see cref="IMapImageDal.GetUsesAsync"/>), not a scan of the documents.
+    /// </summary>
     public static async Task<bool> CanReadMapImageAsync(ApplicationContext applicationContext, Threa.Dal.Dto.MapImageDto image)
     {
         var user = applicationContext.User;
@@ -124,7 +203,15 @@ public static class AccessChecks
             return false;
         if (image.UploadedByPlayerId == me)
             return true;
-        return (await Dal<IMapDal>(applicationContext).GetOwnersOfMapsUsingImageAsync(image.Id)).Contains(me);
+        var uses = await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id);
+        if (uses.MapOwnerIds.Contains(me))
+            return true;
+        foreach (var tableId in uses.SceneTableIds)
+        {
+            if (await IsTableMemberAsync(applicationContext, tableId))
+                return true;
+        }
+        return false;
     }
 
     private static async Task<Threa.Dal.Dto.Character?> FindCharacterAsync(ApplicationContext applicationContext, int characterId)

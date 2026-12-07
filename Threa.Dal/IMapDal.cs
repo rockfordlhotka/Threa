@@ -28,7 +28,4 @@ public interface IMapDal
 
     /// <summary>Deletes a map. Its images stay (other maps and scenes may use them).</summary>
     Task DeleteMapAsync(int id);
-
-    /// <summary>The owners of the maps whose document places image <paramref name="imageId"/>.</summary>
-    Task<List<int>> GetOwnersOfMapsUsingImageAsync(int imageId);
 }

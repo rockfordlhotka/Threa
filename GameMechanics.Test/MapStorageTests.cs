@@ -154,7 +154,7 @@ public class MapStorageTests : TestBase
     }
 
     [TestMethod]
-    public async Task GetOwnersOfMapsUsingImageAsync_ImagePlaced_ReturnsOwners()
+    public async Task GetUsesAsync_ImagePlaced_ReturnsOwnersOfMapsUsingIt()
     {
         Init();
         var doc = MapEdit.NewDocument();
@@ -162,8 +162,8 @@ public class MapStorageTests : TestBase
         await MapDal.SaveMapAsync(new MapDto { OwnerPlayerId = OtherGm, Name = "Uses 7", Document = doc });
         await MapDal.SaveMapAsync(new MapDto { OwnerPlayerId = Gm, Name = "No image" });
 
-        CollectionAssert.AreEqual(new[] { OtherGm }, await MapDal.GetOwnersOfMapsUsingImageAsync(7));
-        Assert.IsEmpty(await MapDal.GetOwnersOfMapsUsingImageAsync(8));
+        CollectionAssert.AreEqual(new[] { OtherGm }, (await ImageDal.GetUsesAsync(7)).MapOwnerIds);
+        Assert.IsEmpty((await ImageDal.GetUsesAsync(8)).MapOwnerIds);
     }
 
     // ----- IMapImageDal -----

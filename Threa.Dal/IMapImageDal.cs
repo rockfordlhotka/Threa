@@ -36,4 +36,12 @@ public interface IMapImageDal
 
     /// <summary>Deletes an image. Nothing checks whether a map uses it.</summary>
     Task DeleteAsync(int id);
+
+    /// <summary>
+    /// Who uses image <paramref name="imageId"/>: the owners of the library maps that place it and
+    /// the tables with a scene that does. Read from the <c>MapImageUses</c> index that map saves
+    /// (<see cref="IMapDal.SaveMapAsync"/>) and new scenes (<see cref="ISceneDal.AddSceneAsync"/>)
+    /// keep, not from the documents.
+    /// </summary>
+    Task<MapImageUsesDto> GetUsesAsync(int imageId);
 }

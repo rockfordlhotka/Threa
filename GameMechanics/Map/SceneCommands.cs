@@ -1,0 +1,512 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Messaging;
+using GameMechanics.Security;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+// The battle map at a table (design/BATTLE_MAP.md "Scene", "Tokens", "Server shape"): commands that
+// activate scenes and place, move and remove tokens, each a unit of work on the stored rows, then a
+// MapUpdateMessage for the table's map views (which fetch their own SceneView again, or move a
+// token they already show). Stage 3: everyone sees everything but hidden NPCs; movement is free
+// (no walls or costs), kept on the map.
+
+/// <summary>The refusals the map commands give, for the user.</summary>
+public static class SceneMessages
+{
+    public const string NoActiveScene = "There is no map up at this table.";
+    public const string SceneNotAtTable = "That scene isn't at this table.";
+    public const string TokenGone = "That token is no longer on the map.";
+    public const string TokensLocked = "The GM has locked token movement.";
+    public const string NoParty = "There are no player characters at this table to place.";
+}
+
+/// <summary>Shared by the map commands.</summary>
+internal static class SceneCommand
+{
+    /// <summary>The table's active scene, or a refusal when it has none.</summary>
+    public static async Task<SceneDto> ActiveSceneAsync(Guid tableId, ITableDal tableDal, ISceneDal sceneDal)
+    {
+        var table = await tableDal.GetTableAsync(tableId);
+        if (table.ActiveSceneId is not { } sceneId)
+            throw new InvalidOperationException(SceneMessages.NoActiveScene);
+        try
+        {
+            return await sceneDal.GetSceneAsync(sceneId);
+        }
+        catch (NotFoundException)
+        {
+            throw new InvalidOperationException(SceneMessages.NoActiveScene);
+        }
+    }
+
+    /// <summary>A position kept on the map: the token's middle within its width and height (squares).</summary>
+    public static (double X, double Y) Clamp(SceneDto scene, double x, double y)
+    {
+        var grid = scene.Document.Grid;
+        return (ClampOne(x, grid.WidthSquares), ClampOne(y, grid.HeightSquares));
+    }
+
+    private static double ClampOne(double value, int size) =>
+        double.IsFinite(value) ? Math.Clamp(value, 0, Math.Max(size, 0)) : size / 2.0;
+
+    /// <summary>Publishes an update, if there is a service to publish it (tests may have none).</summary>
+    public static void Publish(IMapUpdateService? updates, MapUpdateMessage message) => updates?.Publish(message);
+}
+
+/// <summary>How <see cref="SceneActivator"/> changes the table's active scene.</summary>
+public enum SceneActivation
+{
+    /// <summary>A new scene from a library map (the id is the map's), made active.</summary>
+    FromMap,
+
+    /// <summary>One of the table's scenes, made active again (the id is the scene's).</summary>
+    Scene,
+
+    /// <summary>No active scene (the id is ignored).</summary>
+    None
+}
+
+/// <summary>
+/// The table's game master puts a map up at the table: a new scene from a library map (a snapshot
+/// of its document: editing the map later doesn't change the scene), one of the table's earlier
+/// scenes again, or none.
+/// </summary>
+[Serializable]
+public class SceneActivator : CommandBase<SceneActivator>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(SceneActivator), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    public static readonly PropertyInfo<int?> SceneIdProperty = RegisterProperty<int?>(nameof(SceneId));
+    /// <summary>The table's active scene afterwards (null for none).</summary>
+    public int? SceneId
+    {
+        get => ReadProperty(SceneIdProperty);
+        private set => LoadProperty(SceneIdProperty, value);
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, SceneActivation activation, int id,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IMapDal mapDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        // A map must be one the GM may manage (their own; an administrator any)
+        if (activation == SceneActivation.FromMap && !await AccessChecks.CanManageMapAsync(applicationContext, id))
+            throw new Csla.Security.SecurityException("You can't put that map up.");
+
+        SceneId = await unitOfWork.RunAsync(async () =>
+        {
+            int? sceneId = null;
+            switch (activation)
+            {
+                case SceneActivation.FromMap:
+                    var map = await mapDal.GetMapAsync(id);
+                    var scene = await sceneDal.AddSceneAsync(new SceneDto
+                    {
+                        TableId = tableId,
+                        SourceMapId = map.Id,
+                        Name = map.Name,
+                        // Freshly read, so the scene's copy shares nothing with the library's
+                        Document = map.Document
+                    });
+                    sceneId = scene.Id;
+                    break;
+                case SceneActivation.Scene:
+                    try
+                    {
+                        if ((await sceneDal.GetSceneAsync(id)).TableId != tableId)
+                            throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
+                    }
+                    catch (NotFoundException)
+                    {
+                        throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
+                    }
+                    sceneId = id;
+                    break;
+            }
+            await tableDal.SetActiveSceneAsync(tableId, sceneId);
+            return sceneId;
+        });
+
+        SceneCommand.Publish(updates, new MapUpdateMessage
+        {
+            TableId = tableId,
+            Kind = SceneId == null ? MapUpdateKind.SceneDeactivated : MapUpdateKind.SceneActivated,
+            SceneId = SceneId
+        });
+    }
+}
+
+/// <summary>
+/// The table's game master deletes one of the table's scenes with its tokens (the library map it
+/// came from stays). Deleting the active scene leaves the table with none.
+/// </summary>
+[Serializable]
+public class SceneDeleter : CommandBase<SceneDeleter>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(SceneDeleter), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int sceneId,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var wasActive = await unitOfWork.RunAsync(async () =>
+        {
+            try
+            {
+                if ((await sceneDal.GetSceneAsync(sceneId)).TableId != tableId)
+                    throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
+            }
+            catch (NotFoundException)
+            {
+                return false;
+            }
+            var active = (await tableDal.GetTableAsync(tableId)).ActiveSceneId == sceneId;
+            await sceneDal.DeleteSceneAsync(sceneId);
+            return active;
+        });
+        if (wasActive)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.SceneDeactivated });
+    }
+}
+
+/// <summary>
+/// The table's game master puts characters at the table on the active scene: one character in the
+/// nearest free square to a point, or the party (every player character at the table) spread
+/// around a point (<see cref="TokenLayout.Spread"/>). A character already on the scene is moved
+/// there: a character has at most one token per scene.
+/// </summary>
+[Serializable]
+public class TokenPlacer : CommandBase<TokenPlacer>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TokenPlacer), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    public static readonly PropertyInfo<int> PlacedProperty = RegisterProperty<int>(nameof(Placed));
+    /// <summary>How many tokens were placed or moved.</summary>
+    public int Placed
+    {
+        get => ReadProperty(PlacedProperty);
+        private set => LoadProperty(PlacedProperty, value);
+    }
+
+    /// <summary>
+    /// Places character <paramref name="characterId"/> in the middle of the free square nearest
+    /// (<paramref name="x"/>, <paramref name="y"/>), in squares.
+    /// </summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int characterId, double x, double y,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var sceneId = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            var atTable = (await tableDal.GetTableCharactersAsync(tableId)).FirstOrDefault(tc => tc.CharacterId == characterId)
+                ?? throw new InvalidOperationException(GamePlay.GmCharacterChange.NotAtTable);
+            var tokens = await sceneDal.GetTokensAsync(scene.Id);
+            // The middle of the nearest square no other token stands on (the point itself on a
+            // full map), so a new token doesn't hide under another
+            var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+            var occupied = tokens.Where(t => t.CharacterId != characterId).Select(t => new MapPoint(t.X, t.Y));
+            var spot = TokenLayout.Spread(new MapPoint(cx, cy), 1, scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares, occupied);
+            var at = spot.Count > 0 ? (spot[0].X, spot[0].Y) : (cx, cy);
+            await PlaceAsync(scene, characterId, atTable.CharacterName, at, tokens, sceneDal);
+            return scene.Id;
+        });
+        Placed = 1;
+        SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = sceneId });
+    }
+
+    /// <summary>Places the party (every player character at the table) around (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, double x, double y,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] ICharacterDal characterDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var (sceneId, placed) = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            var party = new List<TableCharacter>();
+            foreach (var tc in (await tableDal.GetTableCharactersAsync(tableId)).OrderBy(tc => tc.CharacterName).ThenBy(tc => tc.CharacterId))
+            {
+                try
+                {
+                    if (!(await characterDal.GetCharacterAsync(tc.CharacterId)).IsNpc)
+                        party.Add(tc);
+                }
+                catch (NotFoundException)
+                {
+                    // Deleted meanwhile
+                }
+            }
+            if (party.Count == 0)
+                throw new InvalidOperationException(SceneMessages.NoParty);
+
+            var tokens = await sceneDal.GetTokensAsync(scene.Id);
+            var partyIds = party.Select(p => p.CharacterId).ToHashSet();
+            // The party gathers here: their own tokens don't block the squares
+            var occupied = tokens.Where(t => t.CharacterId is not { } id || !partyIds.Contains(id)).Select(t => new MapPoint(t.X, t.Y));
+            var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+            var spots = TokenLayout.Spread(new MapPoint(cx, cy), party.Count, scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares, occupied);
+            for (var i = 0; i < spots.Count; i++)
+                await PlaceAsync(scene, party[i].CharacterId, party[i].CharacterName, (spots[i].X, spots[i].Y), tokens, sceneDal);
+            return (scene.Id, spots.Count);
+        });
+        Placed = placed;
+        SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = sceneId });
+    }
+
+    private static async Task PlaceAsync(SceneDto scene, int characterId, string name, (double X, double Y) at,
+        List<SceneTokenDto> tokens, ISceneDal sceneDal)
+    {
+        var existing = tokens.FirstOrDefault(t => t.CharacterId == characterId);
+        if (existing != null)
+        {
+            await sceneDal.MoveTokenAsync(existing.Id, at.X, at.Y);
+            return;
+        }
+        var token = await sceneDal.AddTokenAsync(new SceneTokenDto
+        {
+            SceneId = scene.Id,
+            Kind = SceneTokenKind.Character,
+            CharacterId = characterId,
+            Name = name,
+            X = at.X,
+            Y = at.Y,
+            SizeMeters = 1.0
+        });
+        tokens.Add(token);
+    }
+}
+
+/// <summary>The table's game master takes a token off the map. One already gone does nothing.</summary>
+[Serializable]
+public class TokenRemover : CommandBase<TokenRemover>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TokenRemover), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, Guid tokenId,
+        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var sceneId = await unitOfWork.RunAsync(async () =>
+        {
+            if (await sceneDal.GetTokenAsync(tokenId) is not { } token)
+                return (int?)null;
+            if ((await sceneDal.GetSceneAsync(token.SceneId)).TableId != tableId)
+                throw new InvalidOperationException(SceneMessages.TokenGone);
+            await sceneDal.RemoveTokenAsync(tokenId);
+            return token.SceneId;
+        });
+        if (sceneId != null)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = sceneId });
+    }
+}
+
+/// <summary>
+/// Moves a token (design/BATTLE_MAP.md "Movement": a player moves their own token at any time, the
+/// game master any token; the GM can lock token movement for the scene, which refuses players).
+/// Stage 3: free movement, no walls or costs; the token is kept on the map. <see cref="X"/> and
+/// <see cref="Y"/> are where it ended up.
+/// </summary>
+[Serializable]
+public class TokenMover : CommandBase<TokenMover>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TokenMover), new TokenMoveRule(Csla.Rules.AuthorizationActions.EditObject));
+    }
+
+    public static readonly PropertyInfo<double> XProperty = RegisterProperty<double>(nameof(X));
+    public double X
+    {
+        get => ReadProperty(XProperty);
+        private set => LoadProperty(XProperty, value);
+    }
+
+    public static readonly PropertyInfo<double> YProperty = RegisterProperty<double>(nameof(Y));
+    public double Y
+    {
+        get => ReadProperty(YProperty);
+        private set => LoadProperty(YProperty, value);
+    }
+
+    /// <summary>Moves token <paramref name="tokenId"/>'s middle to (<paramref name="x"/>, <paramref name="y"/>), in squares.</summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, Guid tokenId, double x, double y,
+        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
+        var sceneId = await unitOfWork.RunAsync(async () =>
+        {
+            var token = await sceneDal.GetTokenAsync(tokenId)
+                ?? throw new InvalidOperationException(SceneMessages.TokenGone);
+            SceneDto scene;
+            try
+            {
+                scene = await sceneDal.GetSceneAsync(token.SceneId);
+            }
+            catch (NotFoundException)
+            {
+                throw new InvalidOperationException(SceneMessages.TokenGone);
+            }
+            if (scene.TableId != tableId)
+                throw new InvalidOperationException(SceneMessages.TokenGone);
+            if (scene.TokensLocked && !isGm)
+                throw new InvalidOperationException(SceneMessages.TokensLocked);
+            var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+            await sceneDal.MoveTokenAsync(tokenId, cx, cy);
+            X = cx;
+            Y = cy;
+            return scene.Id;
+        });
+        SceneCommand.Publish(updates, new MapUpdateMessage
+        {
+            TableId = tableId,
+            Kind = MapUpdateKind.TokenMoved,
+            SceneId = sceneId,
+            TokenId = tokenId,
+            X = X,
+            Y = Y
+        });
+    }
+}
+
+/// <summary>The table's game master locks token movement on the active scene (players can't move theirs), or unlocks it.</summary>
+[Serializable]
+public class TokenLockSetter : CommandBase<TokenLockSetter>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(TokenLockSetter), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, bool locked,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var sceneId = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            await sceneDal.SetTokensLockedAsync(scene.Id, locked);
+            return scene.Id;
+        });
+        SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.LockChanged, SceneId = sceneId });
+    }
+}
+
+/// <summary>
+/// A member of the table pings a point on the active scene: every map view at the table shows it
+/// briefly. Nothing is stored.
+/// </summary>
+[Serializable]
+public class MapPinger : CommandBase<MapPinger>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(MapPinger), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.Member, criteriaIndex: 0));
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, double x, double y,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] ApplicationContext applicationContext,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+        var user = applicationContext.User;
+        var me = ThreaPrincipal.PlayerId(user) ?? 0;
+        string by;
+        if (ThreaPrincipal.AgentTableId(user) != null)
+            by = "NPC agent";
+        else if (await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId))
+            by = "GM";
+        else
+            by = (await tableDal.GetTableCharactersAsync(tableId)).Where(tc => tc.PlayerId == me)
+                .Select(tc => tc.CharacterName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? "A player";
+        var (cx, cy) = SceneCommand.Clamp(scene, x, y);
+        SceneCommand.Publish(updates, new MapUpdateMessage
+        {
+            TableId = tableId,
+            Kind = MapUpdateKind.Ping,
+            SceneId = scene.Id,
+            X = cx,
+            Y = cy,
+            By = by,
+            ByPlayerId = me
+        });
+    }
+}
+
+/// <summary>Where tokens go when several are placed at once.</summary>
+public static class TokenLayout
+{
+    /// <summary>
+    /// Up to <paramref name="count"/> square middles around <paramref name="center"/>: its own square
+    /// first, then the squares around it, nearest first (ties clockwise from the right), skipping
+    /// squares off the map (<paramref name="widthSquares"/> × <paramref name="heightSquares"/>) and
+    /// squares whose middle has a token within half a square (<paramref name="occupied"/>). Fewer
+    /// when the map runs out of room.
+    /// </summary>
+    public static List<MapPoint> Spread(MapPoint center, int count, int widthSquares, int heightSquares, IEnumerable<MapPoint> occupied)
+    {
+        var result = new List<MapPoint>();
+        if (count <= 0 || widthSquares <= 0 || heightSquares <= 0)
+            return result;
+        var taken = occupied.ToList();
+        var cx = (int)Math.Clamp(Math.Floor(center.X), 0, widthSquares - 1);
+        var cy = (int)Math.Clamp(Math.Floor(center.Y), 0, heightSquares - 1);
+        var maxRing = Math.Max(widthSquares, heightSquares);
+        for (var ring = 0; ring <= maxRing && result.Count < count; ring++)
+        {
+            var cells = new List<(int X, int Y)>();
+            for (var dx = -ring; dx <= ring; dx++)
+                for (var dy = -ring; dy <= ring; dy++)
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == ring)
+                        cells.Add((dx, dy));
+            foreach (var (dx, dy) in cells
+                .OrderBy(c => c.X * c.X + c.Y * c.Y)
+                .ThenBy(c => (Math.Atan2(c.Y, c.X) + 2 * Math.PI) % (2 * Math.PI)))
+            {
+                int sx = cx + dx, sy = cy + dy;
+                if (sx < 0 || sy < 0 || sx >= widthSquares || sy >= heightSquares)
+                    continue;
+                var middle = new MapPoint(sx + 0.5, sy + 0.5);
+                if (taken.Any(p => Math.Abs(p.X - middle.X) < 0.5 && Math.Abs(p.Y - middle.Y) < 0.5))
+                    continue;
+                result.Add(middle);
+                taken.Add(middle);
+                if (result.Count == count)
+                    break;
+            }
+        }
+        return result;
+    }
+}
