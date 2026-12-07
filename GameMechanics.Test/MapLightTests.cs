@@ -660,6 +660,27 @@ public class MapLightTests : TestBase
         Assert.IsTrue(lit.Lights!.Single().Flicker);
     }
 
+    [TestMethod]
+    public async Task TokenTurner_ObjectTokenWithACone_RelightsTheScene()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await PlaceAsync(w, w.Guard, 9.5, 5.5);
+        await DarkAsync(w);
+        // A lantern below the guard, its shutter open to the south (away from him)
+        var lantern = (await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, new ObjectTokenSpec
+        {
+            Name = "Lantern", X = 9.5, Y = 7.5, LightBrightRadius = 2, LightDimRadius = 3, LightAngle = 40, Rotation = 180
+        })).TokenId;
+        Assert.IsFalse(Names(await ViewAsync(w, Alice)).Contains("Guard"));
+
+        // Stage 13: the GM turns it on the map
+        var updates = await CollectUpdatesAsync(w.TableId, () => Portal<TokenTurner>().ExecuteAsync(w.TableId, lantern, 0.0));
+
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.TokensChanged), "every view fetches its light again");
+        Assert.IsTrue(Names(await ViewAsync(w, Alice)).Contains("Guard"), "turned to the guard: the cone lights him");
+    }
+
     // ----- Shutters at the table -----
 
     /// <summary>A wall down x = 6 with shutters from y = 5 to 6; Alice at (5.5, 5.5), the guard beyond at (9.5, 5.5).</summary>
