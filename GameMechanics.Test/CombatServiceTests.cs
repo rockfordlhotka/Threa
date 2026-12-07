@@ -418,6 +418,36 @@ public class CombatServiceTests : TestBase
     }
 
     [TestMethod]
+    public void Sprint_WhileConcentrating_EndsTheConcentration()
+    {
+        var (service, c) = Setup();
+        c.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Spell", null, (int?)null,
+            GameMechanics.Effects.Behaviors.ConcentrationBehavior.CreatePreUseSkillState("spell", "Spell", 3)));
+
+        var outcome = service.Sprint(c, SprintKind.Sprint, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.IsNotNull(outcome.ConcentrationNote);
+        Assert.IsFalse(GameMechanics.Effects.Behaviors.ConcentrationBehavior.IsConcentrating(c));
+    }
+
+    [TestMethod]
+    [DataRow("passedOut", "can't sprint")]
+    [DataRow("noAp", "doesn't have the AP")]
+    [DataRow("", "Sprint: up to 9 m")]
+    public void SprintTitle_SaysWhyOrWhat(string condition, string expected)
+    {
+        var (_, c) = Setup();
+        switch (condition)
+        {
+            case "passedOut": c.IsPassedOut = true; break;
+            case "noAp": c.ActionPoints.Available = 0; break;
+        }
+
+        StringAssert.Contains(CombatService.SprintTitle(c), expected);
+    }
+
+    [TestMethod]
     public void SprintRefusal_ActionAfterActing_Allowed()
     {
         var (_, c) = Setup();

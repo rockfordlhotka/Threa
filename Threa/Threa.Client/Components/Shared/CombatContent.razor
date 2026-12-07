@@ -594,11 +594,17 @@
             return;
         }
 
-        if (outcome.ConcentrationNote is { } note)
-            LogActivity(note, ActivityCategory.Combat);
-        LogActivity(outcome.Describe(Character.Name), ActivityCategory.Combat);
-
+        var sprinter = Character;
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+        // Only a saved sprint is announced: a save returns a new copy (clone on save) with the
+        // sprint counted; a failed one returns the unsaved copy or the reloaded one without it
+        if (Character != null && !ReferenceEquals(Character, sprinter)
+            && Character.ActionPoints.ActionsTakenThisRound >= sprinter.ActionPoints.ActionsTakenThisRound)
+        {
+            if (outcome.ConcentrationNote is { } note)
+                LogActivity(note, ActivityCategory.Combat);
+            LogActivity(outcome.Describe(Character.Name), ActivityCategory.Combat);
+        }
 
         combatMode = CombatMode.Default;
         StateHasChanged();

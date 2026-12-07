@@ -660,6 +660,16 @@ public class CombatService
     }
 
     /// <summary>
+    /// The Sprint tile's tooltip: why the character can't sprint now (at the cost a screen offers
+    /// first, <see cref="ActionCost.DefaultType"/>), or what a sprint does.
+    /// </summary>
+    public static string SprintTitle(CharacterEdit character) =>
+        SprintRefusal(character, SprintKind.Sprint,
+            ActionCost.For(ActionCost.DefaultType(character.ActionPoints.Available, character.Fatigue.Value))) is { } refusal
+            ? refusal
+            : $"Sprint: up to {Sprinting.SprintMeters} m as an action, or {Sprinting.FullRoundMeters} m taking the whole round";
+
+    /// <summary>
     /// Sprints, as the Play page's Sprint does (MOVEMENT.md): an action paid with
     /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode.
     /// A sprint moves up to <see cref="Sprinting.SprintMeters"/>; a full-round sprint up to

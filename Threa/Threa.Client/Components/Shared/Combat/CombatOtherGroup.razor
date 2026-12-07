@@ -29,7 +29,7 @@
             <button class="btn combat-tile combat-tile-other @(!CanSprint ? "combat-tile-dimmed" : "")"
                     @onclick="OnSprint"
                     disabled="@(!CanSprint)"
-                    title="@(CanSprint ? "Sprint: up to 9 m as an action, or 25 m taking the whole round" : "Sprint requires 1 AP + 1 FAT")">
+                    title="@(Character == null ? "" : GameMechanics.Combat.CombatService.SprintTitle(Character))">
                 <i class="bi bi-person-walking"></i>
                 <span>Sprint</span>
             </button>
