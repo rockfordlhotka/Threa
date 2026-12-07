@@ -253,6 +253,7 @@ public class TimeAdvancementService
                         // Pass loadedCharacters so linked effects can be removed from other characters
                         if (!character.IsDead && character.LastConcentrationResult != null) // the dead finish nothing
                         {
+                            // The table's time (from before the skip): it only brings a patient's clock up to the table's
                             var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
                             if (!string.IsNullOrEmpty(concentrationMessage))
                                 result.Messages.Add(concentrationMessage);

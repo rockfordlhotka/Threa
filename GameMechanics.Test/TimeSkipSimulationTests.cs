@@ -97,7 +97,10 @@ public class TimeSkipSimulationTests : TestBase
 
         var advance = AssertSkipEqualsRounds(c, 600);
 
-        Assert.AreEqual(c.Fatigue.BaseValue, c.Clone().Fatigue.BaseValue);
+        // And it did recover: FAT back to its maximum, AP refilled
+        c.AdvanceTime(Start + 600 * (long)GameRules.SecondsPerRound, _effects, DeterministicDiceRoller.WithFixed4dFPlus(0));
+        Assert.AreEqual(c.Fatigue.BaseValue, c.Fatigue.Value);
+        Assert.AreEqual(c.ActionPoints.Max, c.ActionPoints.Available);
         Assert.IsTrue(advance.RoundsSkipped > 500);
     }
 

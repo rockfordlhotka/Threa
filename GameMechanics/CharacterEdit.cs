@@ -1152,10 +1152,12 @@ namespace GameMechanics
     /// <see cref="EndOfRound"/>s would (design/TIME_SYSTEM.md "Time Skips Are Simulated Rounds"),
     /// jumping over runs of quiet rounds in one step. Stops early, after the round, when a
     /// concentration completes (<see cref="LastConcentrationResult"/>: the caller carries out its
-    /// deferred action and calls again) or the character dies. A part round left at the end moves
+    /// deferred action and calls again; with <paramref name="stopForConcentration"/> false it goes
+    /// on, leaving only the last result) or the character dies. A part round left at the end moves
     /// the clock without processing.
     /// </summary>
-    public TimeAdvance AdvanceTime(long targetSeconds, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    public TimeAdvance AdvanceTime(long targetSeconds, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null,
+      bool stopForConcentration = true)
     {
       dice ??= new RandomDiceRoller();
       var result = new TimeAdvance();
@@ -1177,7 +1179,7 @@ namespace GameMechanics
           result.Events.Add(new TimeAdvanceEvent(CurrentGameTimeSeconds, outcome));
         if (outcome.Died)
           break;
-        if (LastConcentrationResult != null)
+        if (stopForConcentration && LastConcentrationResult != null)
         {
           result.StoppedForConcentration = true;
           return result;
@@ -1268,15 +1270,8 @@ namespace GameMechanics
     public RoundOutcome ProcessTimeSkip(GameMechanics.Time.TimeEventType skipUnit, int count, IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
     {
       long target = CurrentGameTimeSeconds + SkipSeconds(skipUnit, count);
-      RoundOutcome last = RoundOutcome.Unchanged;
-      do
-      {
-        var advance = AdvanceTime(target, effectPortal, dice);
-        if (advance.Events.Count > 0)
-          last = advance.Events[^1].Outcome;
-      }
-      while (!IsDead && CurrentGameTimeSeconds < target);
-      return last;
+      var advance = AdvanceTime(target, effectPortal, dice, stopForConcentration: false);
+      return advance.Events.Count > 0 ? advance.Events[^1].Outcome : RoundOutcome.Unchanged;
     }
 
     /// <summary>The length of a time skip in game seconds.</summary>
