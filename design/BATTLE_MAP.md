@@ -814,7 +814,10 @@ those outside see in: no rule needed, the geometry does it.
 - **Fuel**: `ItemTemplate.BurnSeconds` (a full item's; the item editor's Basic tab, "Burns for (minutes)",
   `ItemTemplateEdit.BurnMinutes`) and `CharacterItem.BurnSeconds` (what's left while off; null = full;
   `ICharacterItemDal.SetBurnSecondsAsync`, `json_set`), at most `ItemFuel.MaxBurnMinutes` (10,000,000
-  minutes, so seconds fit an int; the template's a validation rule). No migration (both in the JSON). `ItemFuel`
+  minutes, so seconds fit an int; the template's a validation rule; a burn time needs a switchable light
+  effect on the template, another rule, checked again when an effect changes; the template keeps the
+  seconds it was loaded with unless the GM changes the minutes, so a 90 s burn time isn't grown to 2 min
+  by an unrelated edit). No migration (both in the JSON). `ItemFuel`
   (GameMechanics/Items): lighting a burning item's light (`ItemActivationService`) sets its effect's
   `ExpiresAtEpochSeconds` to now + what's left ("1 h of burn time" in the log line) and marks it the
   **fuel light** (`"BurnsFuel": true` in its state, `ItemFuel.IsFuelLight`): only that effect burns the item's
@@ -826,8 +829,10 @@ those outside see in: no rule needed, the geometry does it.
   goes (switched off, unequipped, dropped, the GM's removal, running out) writes back what its effect had
   left by the character's clock; one that ran out burned the item out: a consumable (`ItemActivationService.IsUsedUp`:
   a torch) is used up (one from its stack, the next one full; deleted with the last, its other effects, a
-  while-carried one, leaving the character with it), anything else is
-  left at 0. The time system's log says "Alia's Torch burned out" / "Alia's Lantern ran out".
+  while-carried one, leaving the character with it; an item no longer the character's, handed over while
+  lit, only gets the time it had left back, never burnt out through the old owner's save), anything else is
+  left at 0. The time system's log says "Alia's Torch burned out" / "Alia's Lantern ran out" (only once
+  every character's save succeeded: a rolled-back batch logs none).
 - **The GM's burn time**: `BurnTimeSetter` (GmCharacterCommands, the table's GM) through
   `ItemManagementService.SetBurnTimeAsync` (its rights checks): sets an item's burn time (more than a full
   one is the GM's call); on a lit one, its light lasts that long from now; 0 burns it out, lit or not (a

@@ -254,9 +254,6 @@ public class DrugState
   public bool IsOverSafeLimit => CurrentDoses > SafeDoses;
 
   /// <summary>
-  /// Serializes this state to JSON for storage in BehaviorState.
-  /// </summary>
-  /// <summary>
   /// Keys of the stored state this class doesn't know (another setting on the same effect, such as
   /// its light, design/BATTLE_MAP.md stage 14: <see cref="GameMechanics.Effects.EffectLights"/>), kept
   /// when the behavior writes its state back.
@@ -264,6 +261,9 @@ public class DrugState
   [System.Text.Json.Serialization.JsonExtensionData]
   public Dictionary<string, JsonElement>? Extra { get; set; }
 
+  /// <summary>
+  /// Serializes this state to JSON for storage in BehaviorState.
+  /// </summary>
   public string Serialize() => JsonSerializer.Serialize(this);
 
   /// <summary>

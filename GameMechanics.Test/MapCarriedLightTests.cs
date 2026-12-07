@@ -586,7 +586,7 @@ public class MapCarriedLightTests : TestBase
 
         Assert.IsFalse(template.IsValid, "past the most burn time");
         template.BurnMinutes = ItemFuel.MaxBurnMinutes;
-        Assert.IsTrue(template.BrokenRulesCollection.All(r => r.Property != nameof(ItemTemplateEdit.BurnMinutes)));
+        Assert.IsFalse(template.BrokenRulesCollection.Any(r => r.Description.Contains("must be 0 to")), "the most is allowed");
         Assert.IsTrue(ItemFuel.MaxBurnSeconds > 0, "the most, in seconds, fits an int");
     }
 
@@ -737,6 +737,94 @@ public class MapCarriedLightTests : TestBase
         }));
 
         CollectionAssert.AreEqual(new[] { "second" }, ran, "a failing action neither fails the unit nor stops the rest; a rolled-back unit's never run");
+    }
+
+    // ----- Review round 2 -----
+
+    [TestMethod]
+    public async Task WriteBackFuelAsync_LitTorchHandedToAnother_OnlyItsTimeLeftWrittenBack()
+    {
+        var w = await SetupAsync();
+        var torch = await GiveAsync(w.AlicePc, "Torch", ItemType.Consumable, 3600, Torchlight);
+        await EquipAsync(w.AlicePc, torch.Id);
+        await SwitchAsync(w, w.AlicePc, torch.Id, on: true);
+        var items = Services!.GetRequiredService<ItemManagementService>();
+        var alice = await FetchAsync(w.AlicePc);
+        var guard = await FetchAsync(w.Guard);
+
+        var handed = await items.TransferItemAsync(alice, guard, torch.Id);
+        alice = await alice.SaveAsync();
+        guard = await guard.SaveAsync();
+
+        Assert.IsTrue(handed.Success, handed.ErrorMessage);
+        var stored = await ItemDal.GetItemAsync(torch.Id);
+        Assert.AreEqual((w.Guard, 3600), (stored.OwnerCharacterId, stored.BurnSeconds ?? -1), "the guard's now, with the time it had left");
+        Assert.IsNull(ItemFuel.LitEffect(alice.Effects, torch.Id), "out on Alice");
+    }
+
+    [TestMethod]
+    public async Task AdvanceRoundsAsync_LitTorchNowSomeoneElses_NeverBurntOutThroughTheOldOwner()
+    {
+        var w = await SetupAsync();
+        var torch = await GiveAsync(w.AlicePc, "Torch", ItemType.Consumable, 30, Torchlight);
+        await EquipAsync(w.AlicePc, torch.Id);
+        await SwitchAsync(w, w.AlicePc, torch.Id, on: true);
+        // The guard has it now (her light is still on her, as stored)
+        var stored = await ItemDal.GetItemAsync(torch.Id);
+        stored.OwnerCharacterId = w.Guard;
+        await ItemDal.UpdateItemAsync(stored);
+
+        var result = await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(w.TableId, 11);
+
+        Assert.IsNull(ItemFuel.LitEffect((await FetchAsync(w.AlicePc)).Effects, torch.Id), "her light ran out");
+        var torchNow = (await ItemDal.GetCharacterItemsAsync(w.Guard)).SingleOrDefault(i => i.Id == torch.Id);
+        Assert.IsNotNull(torchNow, "not used up through Alice's save");
+        Assert.AreEqual(0, torchNow.BurnSeconds, "only the time it had left");
+        Assert.IsFalse(result.Advancement!.ItemChanges.Any(c => c.Contains("burned out")));
+    }
+
+    private async Task<ItemTemplateEdit> TemplateEditAsync(int? burnSeconds, params ItemEffectDefinition[] effects)
+    {
+        var saved = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Lantern", ItemType = ItemType.Tool, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true,
+            BurnSeconds = burnSeconds, Effects = [.. effects]
+        });
+        return await Portal<ItemTemplateEdit>().FetchAsync(saved.Id);
+    }
+
+    [TestMethod]
+    [DataRow(true, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(false, false, false)]
+    public async Task BurnMinutes_WithOrWithoutASwitchableLight_ValidOnlyWithOne(bool light, bool switchable, bool valid)
+    {
+        InitServices(seedData: false);
+        var effect = LightToggle(Torchlight);
+        effect.IsToggleable = switchable;
+        var template = await TemplateEditAsync(null, light ? [effect] : []);
+
+        template.BurnMinutes = 60;
+
+        Assert.AreEqual(valid, template.BrokenRulesCollection.All(r => r.Property != nameof(ItemTemplateEdit.BurnMinutes)),
+            "a burn time burns only while a switchable light is lit");
+    }
+
+    [TestMethod]
+    public async Task Update_UnrelatedEditOfA90SecondBurnTime_KeepsTheSeconds()
+    {
+        InitServices(seedData: false);
+        var dal = Services!.GetRequiredService<IItemTemplateDal>();
+        var template = await TemplateEditAsync(90, LightToggle(Torchlight));
+        Assert.AreEqual(2, template.BurnMinutes, "shown rounded up");
+
+        template.Name = "Old lantern";
+        template = await template.SaveAsync();
+        Assert.AreEqual(90, (await dal.GetTemplateAsync(template.Id)).BurnSeconds, "not grown to 120 s");
+
+        template.BurnMinutes = 3;
+        template = await template.SaveAsync();
+        Assert.AreEqual(180, (await dal.GetTemplateAsync(template.Id)).BurnSeconds, "the GM's minutes once changed");
     }
 
     [TestMethod]

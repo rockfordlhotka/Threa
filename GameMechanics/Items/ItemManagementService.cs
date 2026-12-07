@@ -184,7 +184,7 @@ public class ItemManagementService
   /// Writes back the fuel of <paramref name="character"/>'s items whose fuel lights went out
   /// (<paramref name="ended"/>, <see cref="ItemFuel.Ended"/>), at its clock: what each had left; one
   /// that ran out is burnt out (<see cref="BurnOutAsync"/>). An item that is gone, or doesn't burn
-  /// fuel, is left alone. Called by the character's own save (<c>CharacterEdit</c>, inside its unit of
+  /// fuel, is left alone; one no longer the character's only gets the time it had left back. Called by the character's own save (<c>CharacterEdit</c>, inside its unit of
   /// work, before its effects are stored: a burnt-out item's other effects go with it), which the
   /// caller was already allowed to make, so it checks no rights of its own.
   /// </summary>
@@ -206,6 +206,13 @@ public class ItemManagementService
       if (item.Template is not { } template || !ItemFuel.Burns(template))
         continue;
       var left = (int)Math.Clamp(light.ExpiresAt - character.CurrentGameTimeSeconds, 0, ItemFuel.MaxBurnSeconds);
+      // Handed over (or taken) since it was lit: this character's save writes back only the time it had
+      // left; it never burns out, deletes or strips the effects of someone else's item
+      if (item.OwnerCharacterId != character.Id)
+      {
+        await _itemDal.SetBurnSecondsAsync(item.Id, left);
+        continue;
+      }
       if (left > 0)
         await _itemDal.SetBurnSecondsAsync(item.Id, left);
       else

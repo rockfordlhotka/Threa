@@ -376,6 +376,8 @@ public class TimeAdvancementService
         TimeAdvancementResult result, Func<CharacterEdit, Task> process)
     {
         var failed = new List<int>();
+        // Logged only once everything is saved (a rolled-back batch burned nothing out)
+        var itemChanges = new List<string>();
         foreach (var (id, character) in loadedCharacters)
         {
             try
@@ -387,7 +389,7 @@ public class TimeAdvancementService
                 foreach (var (effectId, expires, what) in burning)
                 {
                     if (expires <= character.CurrentGameTimeSeconds && !character.Effects.Any(e => e.Id == effectId))
-                        result.ItemChanges.Add($"{character.Name}'s {what}");
+                        itemChanges.Add($"{character.Name}'s {what}");
                 }
             }
             catch (Exception ex)
@@ -420,6 +422,7 @@ public class TimeAdvancementService
                 throw new BatchRolledBackException();
             }
         }
+        result.ItemChanges.AddRange(itemChanges);
     }
 
     // The character's lit fuel-burning lights (stage 14), each with when it runs out and what the log

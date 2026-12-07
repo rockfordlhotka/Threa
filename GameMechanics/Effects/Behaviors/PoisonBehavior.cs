@@ -158,9 +158,6 @@ public class PoisonState
   public bool IsInWoundPhase => CanCreateWounds && EffectivenessMultiplier >= (1.0 - WoundThreshold);
 
   /// <summary>
-  /// Serializes this state to JSON for storage in BehaviorState.
-  /// </summary>
-  /// <summary>
   /// Keys of the stored state this class doesn't know (another setting on the same effect, such as
   /// its light, design/BATTLE_MAP.md stage 14: <see cref="GameMechanics.Effects.EffectLights"/>), kept
   /// when the behavior writes its state back.
@@ -168,6 +165,9 @@ public class PoisonState
   [System.Text.Json.Serialization.JsonExtensionData]
   public Dictionary<string, JsonElement>? Extra { get; set; }
 
+  /// <summary>
+  /// Serializes this state to JSON for storage in BehaviorState.
+  /// </summary>
   public string Serialize() => JsonSerializer.Serialize(this);
 
   /// <summary>
