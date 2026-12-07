@@ -17,10 +17,13 @@ namespace GameMechanics.Map;
 /// </summary>
 public static class MapTargeting
 {
-    /// <summary>The weapon's range category at the map's distance; OutOfRange beyond its Extreme range.</summary>
-    public static RangeCategory RangeCategory(MapTargetFacts facts, RangedWeaponInfo weapon) =>
-        RangeModifiers.DetermineRangeCategory(facts.RangeValue,
-            weapon.ShortRange, weapon.MediumRange, weapon.LongRange, weapon.ExtremeRange);
+    /// <summary>The weapon's range category at the map's distance (its range values, COMBAT_SYSTEM.md);
+    /// OutOfRange beyond its Extreme range; null when the weapon's range values aren't set.</summary>
+    public static RangeCategory? RangeCategory(MapTargetFacts facts, RangedWeaponInfo weapon) =>
+        weapon.HasRanges
+            ? RangeModifiers.DetermineRangeCategory(facts.RangeValue,
+                weapon.ShortRange, weapon.MediumRange, weapon.LongRange, weapon.ExtremeRange)
+            : null;
 
     /// <summary>
     /// Why the map refuses an attack, or null when it doesn't (or doesn't know). A medical action is
@@ -40,7 +43,8 @@ public static class MapTargeting
             return $"{targetName} is out of range: {meters} m away (Range {facts.RangeValue}), beyond " +
                    $"{(weapon != null ? $"the {weapon.Name}'s Extreme range ({weapon.ExtremeRange})" : "the weapon's Extreme range")}.";
         if (actionType == TargetingActionType.MeleeAttack && !facts.InMeleeReach)
-            return $"{targetName} is out of reach: {meters} m away; a melee attack needs them within Range 1 (1 m between them).";
+            return $"{targetName} is out of reach: {meters} m away; a melee attack reaches " +
+                   $"{facts.MeleeReachMeters.ToString("0.##", CultureInfo.InvariantCulture)} m (Range 1, or the next square).";
         return null;
     }
 

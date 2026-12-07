@@ -17,6 +17,7 @@
 @inject GameMechanics.Combat.CombatService CombatService
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
 @inject GameMechanics.Map.MapQueries MapQueries
+@inject Microsoft.Extensions.Logging.ILogger<CombatContent> Logger
 
 @* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
    CombatOtherGroup, HealthPoolsCard, ArmorCard, CombatActivityFeed, RestPanel) and what they show
@@ -27,6 +28,10 @@
     @if (equipmentError != null)
     {
         <div class="alert alert-warning py-1">@equipmentError</div>
+    }
+    @if (mapError != null)
+    {
+        <div class="alert alert-warning py-1" data-testid="map-error">@mapError</div>
     }
     @if (combatMode == CombatMode.Default)
     {
@@ -326,6 +331,7 @@
     // allows it or another target is picked
     private IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>? targetMapFacts;
     private string? mapRefusal;
+    private string? mapError;
     private TargetingAttackerData? refusedAttack;
     private TargetSelectionModal.TargetInfo? refusedTarget;
 
@@ -415,11 +421,28 @@
 
         pendingTargetingActionType = actionType;
         ClearMapRefusal();
+        mapError = null;
         targetMapFacts = null;
         combatMode = CombatMode.SelectTarget;
         // Distance, sight and cover to each target when the table has a map up
         if (Table != null && Character != null && AvailableTargets != null)
-            targetMapFacts = await MapQueries.GetFactsAsync(Table.Id, Character.Id, AvailableTargets.Select(t => t.CharacterId));
+            targetMapFacts = await MapFactsAsync<IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>?>(async () =>
+                await MapQueries.GetFactsAsync(Table.Id, Character.Id, AvailableTargets.Select(t => t.CharacterId)), null);
+    }
+
+    // A map read that failed: the attack goes on as without a map (the error shown and logged)
+    private async Task<T> MapFactsAsync<T>(Func<Task<T>> read, T unknown)
+    {
+        try
+        {
+            return await read();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the battle map failed for character {CharacterId}", Character?.Id);
+            mapError = $"The map couldn't be read (attacking as without a map): {Threa.Services.UserErrors.Describe(ex)}";
+            return unknown;
+        }
     }
 
     private void ClearMapRefusal()
@@ -584,7 +607,8 @@
         ClearMapRefusal();
         if (Table != null && attackOptions != null)
         {
-            var facts = await MapQueries.GetFactsAsync(Table.Id, Character.Id, target.CharacterId);
+            var facts = await MapFactsAsync(() => MapQueries.GetFactsAsync(Table.Id, Character.Id, target.CharacterId),
+                GameMechanics.Map.MapTargetFacts.Unknown);
             attackerData = attackOptions.WithMap(attackerData, facts, target.CharacterName);
             if (attackerData.IsRefusedByMap)
             {

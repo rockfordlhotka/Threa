@@ -55,14 +55,14 @@
             <label class="d-flex align-items-center gap-1">
                 @(templateKind == MapTemplateKind.Circle ? "Radius" : "Length")
                 <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0.5" step="0.5"
-                       value="@templateSize" @onchange="e => SetTemplateNumberAsync(e, v => templateSize = v)" data-testid="map-template-size" /> m
+                       value="@templateSize" @onchange="e => SetTemplateNumberAsync(e, MinTemplateMeters, MaxTemplateMeters, v => templateSize = v)" data-testid="map-template-size" /> m
             </label>
             @if (templateKind == MapTemplateKind.Line)
             {
                 <label class="d-flex align-items-center gap-1">
                     Width
                     <input type="number" class="form-control form-control-sm" style="width: 5em" min="0.5" step="0.5"
-                           value="@templateWidth" @onchange="e => SetTemplateNumberAsync(e, v => templateWidth = v)" /> m
+                           value="@templateWidth" @onchange="e => SetTemplateNumberAsync(e, MinTemplateMeters, MaxTemplateMeters, v => templateWidth = v)" /> m
                 </label>
             }
             @if (templateKind == MapTemplateKind.Cone)
@@ -70,7 +70,7 @@
                 <label class="d-flex align-items-center gap-1">
                     Angle
                     <input type="number" class="form-control form-control-sm" style="width: 5em" min="5" max="360" step="5"
-                           value="@templateAngle" @onchange="e => SetTemplateNumberAsync(e, v => templateAngle = v)" /> °
+                           value="@templateAngle" @onchange="e => SetTemplateNumberAsync(e, 5, 360, v => templateAngle = v)" /> °
                 </label>
             }
             <span class="item-meta">@(templateKind == MapTemplateKind.Circle ? "Click where it lands." : "Press where it starts and drag the way it points.")</span>
@@ -516,14 +516,18 @@
         }
     }
 
-    private async Task SetTemplateNumberAsync(ChangeEventArgs e, Action<double> set)
+    // A template's sizes: half a meter up to a long line of sight's worth (Range 22)
+    private const double MinTemplateMeters = 0.5, MaxTemplateMeters = 500;
+
+    // A template setting from its box, kept within [min, max]; anything else (blank, not a number)
+    // leaves it as it was
+    private async Task SetTemplateNumberAsync(ChangeEventArgs e, double min, double max, Action<double> set)
     {
         if (double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0)
-        {
-            set(Math.Min(value, 1000));
-            await TemplateSettingsChangedAsync();
-        }
+                System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value))
+            set(Math.Clamp(value, min, max));
+        // Also when nothing changed: the box shows the value kept
+        await TemplateSettingsChangedAsync();
     }
 
     // The placed template takes the new shape or size where it is

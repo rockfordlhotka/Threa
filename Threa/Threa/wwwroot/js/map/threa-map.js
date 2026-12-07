@@ -782,7 +782,8 @@ class ThreaMap {
         for (const id of this.markedIds || []) {
             const token = this.tokens.get(id);
             if (!token) continue;
-            marks.circle(token.view.x, token.view.y, token.radius + 4 / this.world.scale.x)
+            // Where the token is (or is sliding to), not where it is mid-slide
+            marks.circle(token.data.x * BASE, token.data.y * BASE, token.radius + 4 / this.world.scale.x)
                 .stroke({ width: 3 / this.world.scale.x, color: 0xffeb3b });
         }
         layer.addChild(marks);

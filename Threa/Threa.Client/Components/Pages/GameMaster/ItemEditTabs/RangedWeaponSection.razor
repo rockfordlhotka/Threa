@@ -63,35 +63,38 @@
             </tr>
         }
         <tr>
-            <td>Short Range (m)</td>
+            <td colspan="2"><small class="text-muted">Ranges are <strong>range values</strong>, not meters (COMBAT_SYSTEM.md: meters = value²; a Straight bow is 4 / 5 / 6 / 7 = 16 / 25 / 36 / 49 m). Leave Medium, Long and Extreme at 0 for Short + 1, + 2, + 3; leave Short at 0 if the weapon's ranges are unknown.</small></td>
+        </tr>
+        <tr>
+            <td>Short Range (range value)</td>
             <td>
                 <input type="number" class="form-control" @bind="RangedProps.ShortRange"
                        @bind:after="RangedChanged" min="0" />
-                <small class="text-muted">Base TV 8</small>
+                <small class="text-muted">@RangeHint(RangedProps.ShortRange) · base TV 6</small>
             </td>
         </tr>
         <tr>
-            <td>Medium Range (m)</td>
+            <td>Medium Range (range value)</td>
             <td>
                 <input type="number" class="form-control" @bind="RangedProps.MediumRange"
                        @bind:after="RangedChanged" min="0" />
-                <small class="text-muted">Base TV 10</small>
+                <small class="text-muted">@RangeHint(RangedProps.MediumRange) · base TV 8</small>
             </td>
         </tr>
         <tr>
-            <td>Long Range (m)</td>
+            <td>Long Range (range value)</td>
             <td>
                 <input type="number" class="form-control" @bind="RangedProps.LongRange"
                        @bind:after="RangedChanged" min="0" />
-                <small class="text-muted">Base TV 12</small>
+                <small class="text-muted">@RangeHint(RangedProps.LongRange) · base TV 10</small>
             </td>
         </tr>
         <tr>
-            <td>Extreme Range (m)</td>
+            <td>Extreme Range (range value)</td>
             <td>
                 <input type="number" class="form-control" @bind="RangedProps.ExtremeRange"
                        @bind:after="RangedChanged" min="0" />
-                <small class="text-muted">Base TV 14</small>
+                <small class="text-muted">@RangeHint(RangedProps.ExtremeRange) · base TV 12</small>
             </td>
         </tr>
         <tr>
@@ -284,6 +287,9 @@
     private const string FireModeSuppression = "Suppression";
 
     private Task RangedChanged() => OnRangedChanged.InvokeAsync();
+
+    // A range value's distance (meters = value², COMBAT_SYSTEM.md)
+    private static string RangeHint(int rangeValue) => rangeValue > 0 ? $"up to {rangeValue * rangeValue} m" : "not set";
 
     private Task RangedDamageChanged() => OnRangedDamageChanged.InvokeAsync();
 

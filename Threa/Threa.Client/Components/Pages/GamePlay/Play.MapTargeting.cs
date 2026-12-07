@@ -92,8 +92,9 @@ public partial class Play
                 return;
             }
             targetingAttackerWeapons = actionType == TargetingActionType.MeleeAttack ? attack.AvailableWeapons : null;
-            mapTarget = null;
             await InitiateTargeting(actionType, fresh.CharacterId, fresh.Name, attack);
+            // Started: the card goes (a failure keeps it, with the error)
+            mapTarget = null;
         }
         catch (Exception ex)
         {

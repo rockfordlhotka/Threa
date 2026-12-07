@@ -68,7 +68,10 @@ public class MapCombatTests : TestBase
     }
 
     /// <summary>Puts up a 60 × 20 scene (1.5 m squares) with these walls and tokens (positions in squares).</summary>
-    private async Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens)
+    private Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens) =>
+        SceneOnGridAsync(tableId, walls, Mps, tokens);
+
+    private async Task<int> SceneOnGridAsync(Guid tableId, IEnumerable<MapWallDto> walls, double metersPerSquare, params (int CharacterId, double X, double Y)[] tokens)
     {
         var scene = await SceneDal.AddSceneAsync(new SceneDto
         {
@@ -76,7 +79,7 @@ public class MapCombatTests : TestBase
             Name = "Field",
             Document = new MapDocumentDto
             {
-                Grid = new MapGridDto { WidthSquares = 60, HeightSquares = 20, MetersPerSquare = Mps },
+                Grid = new MapGridDto { WidthSquares = 60, HeightSquares = 20, MetersPerSquare = metersPerSquare },
                 Walls = walls.ToList()
             }
         });
@@ -199,6 +202,91 @@ public class MapCombatTests : TestBase
     public void InMeleeReach_Meters_RangeOneWithTolerance(double meters, bool inReach) =>
         Assert.AreEqual(inReach, MapQueries.InMeleeReach(meters));
 
+    [TestMethod]
+    [DataRow(0.0, 1.25)]                       // no grid: Range 1 and the tolerance
+    [DataRow(1.5, 1.25)]                       // diagonal neighbours 1.12 m apart: the tolerance covers them
+    [DataRow(3.0, 3 * 1.4142135623730951 - 1 + 0.05)] // diagonal neighbours 3.24 m apart
+    public void MeleeReach_GridSquares_AdjacentSquaresAlwaysInReach(double metersPerSquare, double expected) =>
+        Assert.AreEqual(expected, MapQueries.MeleeReach(metersPerSquare), 1e-9);
+
+    [TestMethod]
+    public async Task GetFactsAsync_ThreeMeterSquares_NeighboursInReachTwoSquaresNot()
+    {
+        var w = await SetupAsync();
+        await SceneOnGridAsync(w.TableId, [], 3, (w.Archer, 1.5, 1.5), (w.Target, 2.5, 2.5), (w.Other, 3.5, 1.5));
+
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Archer, [w.Target, w.Other]);
+
+        Assert.AreEqual(3 * Math.Sqrt(2) - 1, facts[w.Target].Meters, 1e-9);
+        Assert.IsTrue(facts[w.Target].InMeleeReach, "A diagonal neighbour on 3 m squares");
+        Assert.AreEqual(5.0, facts[w.Other].Meters, 1e-9);
+        Assert.IsFalse(facts[w.Other].InMeleeReach, "Two squares away");
+    }
+
+    // ----- Who may ask -----
+
+    private const int Gm = 42, Alice = 101, Bob = 102;
+
+    /// <summary>A table (GM 42) with Alice's PC, a visible NPC and a hidden NPC on the map, in a row.</summary>
+    private async Task<(Guid TableId, int AlicePc, int VisibleNpc, int HiddenNpc)> PlayerSetupAsync()
+    {
+        InitServices();
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        async Task<int> NewAsync(int playerId, string name, bool npc = false, bool visible = true)
+        {
+            var c = portal.Create(playerId);
+            c.Name = name;
+            c.IsNpc = npc;
+            c.VisibleToPlayers = visible;
+            return (await c.SaveAsync()).Id;
+        }
+        var alice = await NewAsync(Alice, "Alia");
+        var visible = await NewAsync(Gm, "Innkeeper", npc: true);
+        var hidden = await NewAsync(Gm, "Lurker", npc: true, visible: false);
+        var table = await TableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Keep", GameMasterId = Gm, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active
+        });
+        foreach (var (id, playerId) in new[] { (alice, Alice), (visible, Gm), (hidden, Gm) })
+            await TableDal.AddCharacterToTableAsync(new TableCharacter { TableId = table.Id, CharacterId = id, PlayerId = playerId, JoinedAt = DateTime.UtcNow });
+        await SceneAsync(table.Id, [], (alice, 1.5, 1.5), (visible, 3.5, 1.5), (hidden, 5.5, 1.5));
+        return (table.Id, alice, visible, hidden);
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_PlayerAtTheTable_HiddenNpcIsUnknown()
+    {
+        var (tableId, alice, visible, hidden) = await PlayerSetupAsync();
+        SignIn(Alice, GameMechanics.Player.Roles.Player);
+
+        var facts = await Queries.GetFactsAsync(tableId, alice, [visible, hidden]);
+        var fromHidden = await Queries.GetFactsAsync(tableId, hidden, alice);
+
+        Assert.IsTrue(facts[visible].Known);
+        Assert.IsFalse(facts[hidden].Known, "A player isn't told where a hidden NPC is");
+        Assert.IsFalse(fromHidden.Known, "...nor from it");
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_GameMaster_SeesTheHiddenNpc()
+    {
+        var (tableId, alice, _, hidden) = await PlayerSetupAsync();
+        SignIn(Gm, GameMechanics.Player.Roles.GameMaster);
+
+        Assert.IsTrue((await Queries.GetFactsAsync(tableId, alice, hidden)).Known);
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_NotAtTheTable_Refused()
+    {
+        var (tableId, alice, visible, _) = await PlayerSetupAsync();
+        SignIn(Bob, GameMechanics.Player.Roles.Player);
+
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(() => Queries.GetFactsAsync(tableId, alice, visible));
+    }
+
     // ----- AttackOptions.WithMap -----
 
     private static MapTargetFacts Facts(double meters, bool sight = true, CoverType cover = CoverType.None) => new()
@@ -208,7 +296,8 @@ public class MapCombatTests : TestBase
         RangeValue = MapRange.RangeValue(meters),
         HasLineOfSight = sight,
         SuggestedCover = sight ? cover : CoverType.Full,
-        InMeleeReach = MapQueries.InMeleeReach(meters)
+        InMeleeReach = MapQueries.InMeleeReach(meters, MapQueries.MeleeReach(Mps)),
+        MeleeReachMeters = MapQueries.MeleeReach(Mps)
     };
 
     /// <summary>Attack options with a straight bow (range values 4/5/6/7, COMBAT_SYSTEM.md) and a sword.</summary>
@@ -358,6 +447,59 @@ public class MapCombatTests : TestBase
 
         Assert.AreSame(medical, options.WithMap(medical, Facts(40, sight: false), "Target"));
     }
+
+    /// <summary>Attack options with one bow whose ranged settings are <paramref name="customProperties"/>.</summary>
+    private AttackOptions BowWith(string customProperties)
+    {
+        InitServices();
+        var character = Services!.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var bow = new ItemTemplate
+        {
+            Id = 9103, Name = "Odd bow", ItemType = ItemType.Weapon, WeaponType = WeaponType.Bow,
+            EquipmentSlot = EquipmentSlot.MainHand, DamageClass = 1, DamageType = "Piercing", CustomProperties = customProperties
+        };
+        var item = new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = bow.Id, Template = bow, IsEquipped = true, EquippedSlot = EquipmentSlot.MainHand, CustomProperties = "{\"loadedAmmo\":1}" };
+        return AttackOptions.ForCharacter(character, [item], [bow]);
+    }
+
+    [TestMethod]
+    [DataRow("{\"isRangedWeapon\":true,\"ammoType\":\"Arrow\"}")]
+    [DataRow("{\"isRangedWeapon\":true,\"rangeShort\":10,\"rangeMedium\":25,\"rangeLong\":50,\"rangeExtreme\":100}")]
+    public void WithMap_WeaponRangesNotSet_NoCategoryAndNeverOutOfRange(string settings)
+    {
+        var options = BowWith(settings);
+        Assert.IsFalse(options.RangedWeapons[0].HasRanges);
+
+        var far = options.WithMap(options.Build(TargetingActionType.RangedAttack), Facts(500), "Target");
+        var hidden = options.WithMap(options.Build(TargetingActionType.RangedAttack), Facts(10, sight: false), "Target");
+
+        Assert.IsNull(far.MapRangeCategory);
+        Assert.AreEqual(RangeCategory.Medium, far.Range, "Left as without a map");
+        Assert.IsFalse(far.IsRefusedByMap);
+        Assert.IsTrue(far.Map!.Known, "The facts still show");
+        StringAssert.Contains(hidden.MapRefusal, "no line of sight", "Line of sight still counts");
+    }
+
+    [TestMethod]
+    public void WithMap_OnlyShortRangeSet_TheRestFollowTheRules()
+    {
+        // COMBAT_SYSTEM.md "Weapon Range Categories": Medium = Short + 1, Long + 2, Extreme + 3
+        var options = BowWith("{\"isRangedWeapon\":true,\"shortRange\":4}");
+        var bow = options.RangedWeapons[0];
+
+        Assert.AreEqual((4, 5, 6, 7), (bow.ShortRange, bow.MediumRange, bow.LongRange, bow.ExtremeRange));
+        Assert.AreEqual(RangeCategory.Long, options.WithMap(options.Build(TargetingActionType.RangedAttack), Facts(36), "Target").Range);
+        Assert.IsTrue(options.WithMap(options.Build(TargetingActionType.RangedAttack), Facts(50), "Target").IsRefusedByMap);
+    }
+
+    [TestMethod]
+    [DataRow(0, 0, 0, 0, 0, 0, 0, 0)]
+    [DataRow(4, 5, 6, 7, 4, 5, 6, 7)]
+    [DataRow(4, 0, 0, 0, 4, 5, 6, 7)]
+    [DataRow(4, 6, 0, 9, 4, 6, 7, 9)]
+    [DataRow(0, 5, 6, 7, 0, 0, 0, 0)]
+    public void NormalizedRanges_Settings_RangeValuesWithTheRulesDefaults(int s, int m, int l, int e, int es, int em, int el, int ee) =>
+        Assert.AreEqual((es, em, el, ee), new RangedWeaponProperties { ShortRange = s, MediumRange = m, LongRange = l, ExtremeRange = e }.NormalizedRanges());
 
     // ----- NPC agents -----
 

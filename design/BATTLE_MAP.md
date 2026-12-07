@@ -420,21 +420,32 @@ is how environmental spells get a place once magic is wired up.
   walls (`MapWallMapping.ToGeometry`, shared with stage 4b: every wall, whatever its layer; an open
   door restricts nothing), the suggested cover (`MapCover.Suggest`) and whether the target is in
   melee reach. No active scene or a token missing is `Unknown`, and then nothing changes: attacks
-  are built exactly as before. It reads; it checks no permissions (callers pass characters they
-  were already offered).
+  are built exactly as before. Only the table's members may ask (`AccessChecks.IsTableMemberAsync`,
+  as `SceneView` is read; anyone else gets a `SecurityException`), and a caller who doesn't see
+  every token (a player) gets `Unknown` for a pair where either token is one players aren't shown
+  (a hidden NPC), so a distance never gives a hidden token away. It is a service rather than a
+  read-only business object because its answer is about two tokens, not one stored thing, and the
+  same rule as `SceneView`'s is checked in it.
 - `AttackOptions.WithMap(attack, facts, targetName, fillRange)` and `MapTargeting` (static) turn
   the facts into the attack: a ranged attack's `RangeCategory` is
   `RangeModifiers.DetermineRangeCategory(rangeValue, short, medium, long, extreme)` with the
-  weapon's four range values (filled in unless an NPC agent named a range); `TargetingAttackerData`
+  weapon's four range values (filled in unless an NPC agent named a range). The four are **range
+  values**, not meters (COMBAT_SYSTEM.md "Weapon Range Categories": a Straight bow is 4/5/6/7; the
+  item editor said "(m)" and now says range value, with the meters beside it).
+  `RangedWeaponProperties.NormalizedRanges` fills unset Medium/Long/Extreme in as Short + 1/+2/+3;
+  a weapon without a Short Range has unknown ranges: no category from the map and never out of
+  range (line of sight still counts). There are no metric fallbacks any more. `TargetingAttackerData`
   carries `Map` (the facts), `MapRangeCategory`, `MapRefusal` and `MapOverride`, and keeps them
   through the targeting panel's edits (`With`). The panel shows "On the map: 14 m (Range 4), in
   sight" and "Short on the map" (or "changed to Medium"); the range stays the attacker's to change.
   The range → TV conversion (`RangeModifiers.GetBaseTV`) is untouched.
 - Refusals (Rocky 2026-12-06): no line of sight (melee and ranged), beyond the weapon's Extreme
-  range, and melee out of reach. Melee reach is Range 1 (1 m) plus `MeleeReachToleranceMeters`
-  (0.25 m), so tokens in touching squares, diagonals included, are in reach on a 1.5 m grid (1.12 m
-  apart); two squares away (2 m) is not. On larger squares (3 m) diagonal neighbours are out of
-  reach. A medical action is never refused by the map. Players: the Actions tab's target list
+  range, and melee out of reach. Melee reach (`MapQueries.MeleeReach`) is Range 1 (1 m) plus
+  `MeleeReachToleranceMeters` (0.25 m), and on a square grid at least the edge gap between the two
+  tokens in diagonal squares (plus 5 cm): tokens in squares that touch, diagonals included, are
+  always in reach. On 1.5 m squares that is 1.25 m (diagonal neighbours are 1.12 m apart; two
+  squares away, 2 m, is out), on 3 m squares 3.29 m (diagonal neighbours 3.24 m; two squares away,
+  5 m, is out). A medical action is never refused by the map. Players: the Actions tab's target list
   shows the refusal and starts nothing; NPC agents: `attack` fails with the reason before anything
   reaches the GM. The GM: the GM table's character modal shows the refusal with **Allow anyway**
   (`TargetingAttackerData.AllowedByGm`); the attack panel then says "Allowed by the GM: ...". An

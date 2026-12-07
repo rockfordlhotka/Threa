@@ -266,6 +266,8 @@ public sealed class AttackOptions
         if (attack.ActionType == TargetingActionType.RangedAttack)
         {
             weapon = RangedWeapons.FirstOrDefault(w => w.ItemId == attack.WeaponItemId);
+            // A weapon without range values set: no category from the map, and never out of range
+            // (line of sight still counts)
             if (weapon != null)
                 category = Map.MapTargeting.RangeCategory(facts, weapon);
         }
@@ -400,6 +402,7 @@ public sealed class AttackOptions
                     loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded.Template, item.Id, template.Id));
             }
 
+            var ranges = rangedProps?.NormalizedRanges() ?? (0, 0, 0, 0);
             result.Add(new RangedWeaponInfo
             {
                 ItemId = item.Id,
@@ -430,10 +433,11 @@ public sealed class AttackOptions
                 IsAOECapable = rangedProps?.IsInherentAOE ?? false,
                 BlastRadius = rangedProps?.DefaultBlastRadius ?? 0,
                 BlastFalloff = rangedProps?.DefaultBlastFalloff,
-                ShortRange = rangedProps?.ShortRange ?? 10,
-                MediumRange = rangedProps?.MediumRange ?? 20,
-                LongRange = rangedProps?.LongRange ?? 40,
-                ExtremeRange = rangedProps?.ExtremeRange ?? 60
+                // Range values (meters = value²); unset ones are unknown (0), not a guess
+                ShortRange = ranges.Short,
+                MediumRange = ranges.Medium,
+                LongRange = ranges.Long,
+                ExtremeRange = ranges.Extreme
             });
         }
 

@@ -294,16 +294,18 @@ a weapon: the range value is √meters rounded up, so 17 m is Range 5, past a Sh
 down.
 
 On the battle map (design/BATTLE_MAP.md "Built (stage 7)"), distances are between the tokens'
-edges. A melee attack reaches **Range 1** (1 m edge to edge); tokens in squares that touch,
-diagonals included, count as in reach (on a 1.5 m grid diagonal neighbours are 1.12 m apart, so
-reach has a 0.25 m tolerance). A target the map shows no line of sight to, a ranged target beyond
+edges. A melee attack reaches **Range 1** (1 m edge to edge, with a 0.25 m tolerance), and tokens in
+squares that touch, diagonals included, are always in reach, whatever the squares' size (on a
+1.5 m grid diagonal neighbours are 1.12 m apart; on 3 m squares 3.24 m). A target the map shows no line of sight to, a ranged target beyond
 the weapon's Extreme range and a melee target out of reach are **refused** for players and NPC
 agents; the GM can allow the attack anyway from the GM table (Rocky 2026-12-06). Reach weapons
 (Range 2, "extended melee") aren't modelled yet: every melee attack reaches Range 1.
 
 ### Weapon Range Categories
 
-Each ranged weapon has a **Short Range** value. Range categories are derived from this:
+Each ranged weapon has a **Short Range** value, a **range value** (not meters: meters = value²).
+Range categories are derived from this (an item template stores all four range values; unset ones
+are filled in as below, and a weapon with no Short Range has unknown ranges):
 
 | Category | Range Values | AV Modifier |
 |----------|--------------|-------------|
