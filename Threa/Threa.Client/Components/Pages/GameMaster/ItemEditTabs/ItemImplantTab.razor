@@ -1,4 +1,6 @@
-@* The item editor's Implant tab: whether the implant is a weapon, and its weapon settings if so *@
+@* The item editor's Implant tab: whether the implant is a weapon, and its weapon settings if so. A ranged
+   implant weapon (IMPLANTS_SYSTEM.md "Arm-Mounted Weapons": pop-up gun, SMG mount...) has the Weapon tab's
+   ranged settings (RangedWeaponSection, the page's settings objects, written back by the page) *@
 @using GameMechanics.Items
 @using GameMechanics.Combat
 @using GameMechanics.Reference
@@ -23,10 +25,11 @@
         <tr>
             <td>Weapon Type</td>
             <td>
-                <select @bind="Item.WeaponType" class="form-control">
+                <select @bind="Item.WeaponType" @bind:after="() => OnWeaponTypeChanged.InvokeAsync()" class="form-control">
                     @foreach (WeaponType wtype in Enum.GetValues(typeof(WeaponType)))
                     {
-                        @if (wtype != WeaponType.None)
+                        @* No thrown implant (an implant isn't thrown away); one stored as Thrown still shows *@
+                        @if (wtype != WeaponType.None && (wtype != WeaponType.Thrown || Item.WeaponType == WeaponType.Thrown))
                         {
                             <option value="@wtype">@wtype</option>
                         }
@@ -35,7 +38,7 @@
             </td>
         </tr>
         <tr>
-            <td>Related Skill</td>
+            <td>@(IsRangedWeaponType ? "Melee Skill (Optional)" : "Related Skill")</td>
             <td>
                 <select @bind="Item.RelatedSkill" class="form-control">
                     <option value="">-- None --</option>
@@ -47,6 +50,10 @@
                         }
                     }
                 </select>
+                @if (IsRangedWeaponType)
+                {
+                    <small class="text-muted">Skill for melee use, if it can strike as well as shoot</small>
+                }
             </td>
         </tr>
         <tr>
@@ -78,6 +85,14 @@
 </tbody>
 </table>
 
+@if (Item.WeaponType != WeaponType.None && IsRangedWeaponType)
+{
+    @* Not thrown: an implant isn't used up when it fires, and it can't stack *@
+    <RangedWeaponSection RangedProps="RangedProps" RangedWeaponDamage="RangedWeaponDamage"
+                         AvailableSkills="AvailableSkills" ShowThrown="false"
+                         OnRangedChanged="OnRangedChanged" OnRangedDamageChanged="OnRangedDamageChanged" />
+}
+
 @code {
     /// <summary>The page's view model (the rows read their property info from it).</summary>
     [Parameter, EditorRequired]
@@ -86,12 +101,34 @@
     [Parameter]
     public SkillNameList? AvailableSkills { get; set; }
 
+    /// <summary>Whether the weapon type is a ranged one (the page decides).</summary>
+    [Parameter]
+    public bool IsRangedWeaponType { get; set; }
+
+    /// <summary>The page's ranged settings (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public RangedWeaponProperties RangedProps { get; set; } = default!;
+
+    /// <summary>The page's ranged damage values (changed in place).</summary>
+    [Parameter, EditorRequired]
+    public DamageTypeValues RangedWeaponDamage { get; set; } = default!;
+
+    /// <summary>After the weapon type changed (including the implant becoming, or ceasing to be, a weapon).</summary>
+    [Parameter]
+    public EventCallback OnWeaponTypeChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnRangedChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnRangedDamageChanged { get; set; }
+
     private ItemTemplateEdit Item => Vm.Model!;
 
-    private void OnImplantWeaponToggle(ChangeEventArgs e)
+    private Task OnImplantWeaponToggle(ChangeEventArgs e)
     {
         var isWeapon = (bool)e.Value!;
         Item.WeaponType = isWeapon ? WeaponType.Dagger : WeaponType.None;
-        StateHasChanged();
+        return OnWeaponTypeChanged.InvokeAsync();
     }
 }

@@ -158,12 +158,18 @@ else
                                                 </div>
                                             }
                                             <div class="d-flex gap-2">
-                                                <RadzenTextBox @bind-Value="@newTagInput" Placeholder="Add tag..."
-                                                    @onkeydown="@OnTagKeyDown" Style="width: 200px" />
+                                                @* Bound as it's typed (oninput), so Enter adds the tag at once; Blazor's own
+                                                   bind, which also clears the box after adding *@
+                                                <input type="text" class="rz-textbox" placeholder="Add tag..." style="width: 200px"
+                                                       @bind="newTagInput" @bind:event="oninput" @onkeydown="@OnTagKeyDown" />
                                                 <RadzenButton Text="Add" Icon="add" Click="@AddTag"
-                                                    Disabled="@string.IsNullOrWhiteSpace(newTagInput)" Size="Radzen.ButtonSize.Small" />
+                                                    Disabled="@(string.IsNullOrWhiteSpace(newTagInput) || TemplateTags.Refusal(newTagInput) != null)" Size="Radzen.ButtonSize.Small" />
                                             </div>
-                                            <small class="text-muted">Press Enter to add tag. Tags help with filtering and search.</small>
+                                            @if (TemplateTags.Refusal(newTagInput) is { } tagRefusal)
+                                            {
+                                                <small class="text-danger d-block">@tagRefusal</small>
+                                            }
+                                            <small class="text-muted">Press Enter to add tag (no commas). Tags help with filtering and search.</small>
                                         </div>
                                     </td>
                                 </tr>
@@ -491,27 +497,19 @@ else
         }
     }
 
-    // Tag management methods
-    private void LoadTags()
-    {
-        tagList = string.IsNullOrWhiteSpace(vm.Model?.Tags)
-            ? new List<string>()
-            : vm.Model.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(t => t.Trim())
-                .ToList();
-    }
+    // Tag management methods (stored comma-joined: TemplateTags)
+    private void LoadTags() => tagList = TemplateTags.Parse(vm.Model?.Tags);
 
     private void SaveTags()
     {
         if (vm.Model != null)
-            vm.Model.Tags = tagList.Any() ? string.Join(",", tagList) : null;
+            vm.Model.Tags = TemplateTags.Join(tagList);
     }
 
     private void AddTag()
     {
-        if (!string.IsNullOrWhiteSpace(newTagInput) && !tagList.Contains(newTagInput.Trim(), StringComparer.OrdinalIgnoreCase))
+        if (TemplateTags.TryAdd(tagList, newTagInput))
         {
-            tagList.Add(newTagInput.Trim().ToLowerInvariant());
             SaveTags();
             newTagInput = "";
         }

@@ -71,7 +71,10 @@ else
                     @if (vm.Model.ItemType == ItemType.Implant)
                     {
                         <RadzenTabsItem Text="Implant">
-                            <ItemImplantTab Vm="vm" AvailableSkills="availableSkills" />
+                            <ItemImplantTab Vm="vm" AvailableSkills="availableSkills" IsRangedWeaponType="IsRangedWeaponType"
+                                            RangedProps="rangedProps" RangedWeaponDamage="rangedWeaponDamage"
+                                            OnWeaponTypeChanged="OnWeaponTypeChanged" OnRangedChanged="UpdateCustomProperties"
+                                            OnRangedDamageChanged="UpdateRangedWeaponDamageModifiers" />
                         </RadzenTabsItem>
                     }
 
@@ -168,9 +171,7 @@ else
     private DamageTypeValues ammoDamage = new();
     private AmmoContainerProperties ammoContainerProps = new();
 
-    private bool IsRangedWeaponType => vm.Model?.WeaponType is WeaponType.Bow or WeaponType.Crossbow
-        or WeaponType.Pistol or WeaponType.Rifle or WeaponType.Shotgun or WeaponType.SMG
-        or WeaponType.Thrown or WeaponType.Wand;
+    private bool IsRangedWeaponType => vm.Model != null && ItemTemplateEdit.IsRangedWeaponType(vm.Model.WeaponType);
 
     protected override async Task OnInitializedAsync()
     {
@@ -265,13 +266,11 @@ else
 
     private void OnWeaponTypeChanged()
     {
-        // Initialize ranged properties when switching to a ranged weapon type
-        if (IsRangedWeaponType && !rangedProps.IsRangedWeapon)
-        {
-            // Single fire, magazine, burst 3, suppression 10
-            rangedProps = new RangedWeaponProperties { IsRangedWeapon = true };
-            UpdateCustomProperties();
-        }
+        // A ranged type gets ranged settings (the ones shown here, which are the defaults until the GM
+        // changes them: single fire, magazine, burst 3, suppression 10); a melee type (or an implant that
+        // isn't a weapon) loses them. The settings shown stay as they are, so a weapon given a melee type
+        // and then a ranged one again gets back what the GM entered
+        vm.Model?.MatchRangedSettingsToWeaponType(rangedProps);
         StateHasChanged();
     }
 
@@ -347,27 +346,19 @@ else
         NavigationManager.NavigateTo("/gamemaster/items");
     }
 
-    // Tag management methods
-    private void LoadTags()
-    {
-        tagList = string.IsNullOrWhiteSpace(vm.Model?.Tags)
-            ? new List<string>()
-            : vm.Model.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(t => t.Trim())
-                .ToList();
-    }
+    // Tag management methods (stored comma-joined: TemplateTags)
+    private void LoadTags() => tagList = GameMechanics.TemplateTags.Parse(vm.Model?.Tags);
 
     private void SaveTags()
     {
         if (vm.Model != null)
-            vm.Model.Tags = tagList.Any() ? string.Join(",", tagList) : null;
+            vm.Model.Tags = GameMechanics.TemplateTags.Join(tagList);
     }
 
     private void AddTag()
     {
-        if (!string.IsNullOrWhiteSpace(newTagInput) && !tagList.Contains(newTagInput.Trim(), StringComparer.OrdinalIgnoreCase))
+        if (GameMechanics.TemplateTags.TryAdd(tagList, newTagInput))
         {
-            tagList.Add(newTagInput.Trim().ToLowerInvariant());
             SaveTags();
             newTagInput = "";
         }

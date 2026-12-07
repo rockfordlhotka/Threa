@@ -1,6 +1,7 @@
-@* A ranged weapon's settings on the item editor's Weapon tab. RangedProps and RangedWeaponDamage are the
-   page's settings objects: an edit here changes them and the page writes them back to the template
-   (OnRangedChanged, OnRangedDamageChanged; OnThrownChanged applies the thrown defaults first) *@
+@* A ranged weapon's settings on the item editor's Weapon tab (and a ranged implant weapon's on the Implant
+   tab, without Is Thrown). RangedProps and RangedWeaponDamage are the page's settings objects: an edit here
+   changes them and the page writes them back to the template (OnRangedChanged, OnRangedDamageChanged;
+   OnThrownChanged applies the thrown defaults first) *@
 @using GameMechanics.Combat
 @using GameMechanics.Reference
 
@@ -25,14 +26,17 @@
                 <small class="text-muted">Skill for ranged use (e.g., Archery, Pistols, Throwing - Light)</small>
             </td>
         </tr>
-        <tr>
-            <td>Is Thrown Weapon</td>
-            <td>
-                <input type="checkbox" class="form-check-input" @bind="RangedProps.IsThrown"
-                       @bind:after="() => OnThrownChanged.InvokeAsync()" />
-                <small class="text-muted ms-2">Thrown weapons (knives, javelins) are consumed when thrown</small>
-            </td>
-        </tr>
+        @if (ShowThrown)
+        {
+            <tr>
+                <td>Is Thrown Weapon</td>
+                <td>
+                    <input type="checkbox" class="form-check-input" @bind="RangedProps.IsThrown"
+                           @bind:after="() => OnThrownChanged.InvokeAsync()" />
+                    <small class="text-muted ms-2">Thrown weapons (knives, javelins) are consumed when thrown</small>
+                </td>
+            </tr>
+        }
         @if (!RangedProps.IsThrown)
         {
             <tr>
@@ -257,6 +261,10 @@
 
     [Parameter]
     public SkillNameList? AvailableSkills { get; set; }
+
+    /// <summary>Whether the weapon can be a thrown one (a weapon can; an implant can't).</summary>
+    [Parameter]
+    public bool ShowThrown { get; set; } = true;
 
     /// <summary>After a ranged setting changed: the page writes the settings back.</summary>
     [Parameter]

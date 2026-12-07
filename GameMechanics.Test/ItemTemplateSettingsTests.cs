@@ -138,6 +138,104 @@ public class ItemTemplateSettingsTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(WeaponType.Bow, true)]
+    [DataRow(WeaponType.Crossbow, true)]
+    [DataRow(WeaponType.Pistol, true)]
+    [DataRow(WeaponType.Rifle, true)]
+    [DataRow(WeaponType.Shotgun, true)]
+    [DataRow(WeaponType.SMG, true)]
+    [DataRow(WeaponType.Thrown, true)]
+    [DataRow(WeaponType.Wand, true)]
+    [DataRow(WeaponType.None, false)]
+    [DataRow(WeaponType.Sword, false)]
+    [DataRow(WeaponType.Dagger, false)]
+    [DataRow(WeaponType.Unarmed, false)]
+    public void IsRangedWeaponType_ByType(WeaponType type, bool ranged)
+    {
+        Assert.AreEqual(ranged, ItemTemplateEdit.IsRangedWeaponType(type));
+    }
+
+    [TestMethod]
+    public async Task MatchRangedSettingsToWeaponType_RangedToMelee_ClearsRangedSettings()
+    {
+        var template = await NewTemplateAsync();
+        template.ItemType = ItemType.Weapon;
+        template.WeaponType = WeaponType.Rifle;
+        template.SetRangedSettings(new RangedWeaponProperties { AmmoType = "5mm", Capacity = 30 });
+
+        template.WeaponType = WeaponType.Sword;
+        template.MatchRangedSettingsToWeaponType();
+
+        Assert.IsNull(template.GetRangedSettings(), "a melee weapon isn't treated as ranged");
+        Assert.IsTrue(string.IsNullOrEmpty(template.CustomProperties));
+    }
+
+    [TestMethod]
+    public async Task MatchRangedSettingsToWeaponType_MeleeToRanged_StoresGivenSettingsOrDefaults()
+    {
+        var template = await NewTemplateAsync();
+        template.ItemType = ItemType.Weapon;
+        template.WeaponType = WeaponType.Pistol;
+
+        template.MatchRangedSettingsToWeaponType();
+        var defaults = template.GetRangedSettings();
+        Assert.IsNotNull(defaults);
+        Assert.AreEqual(new RangedWeaponProperties().ReloadType, defaults.ReloadType);
+
+        // Briefly melee, then ranged again: the editor's settings come back
+        var kept = new RangedWeaponProperties { AmmoType = "9mm", Capacity = 15 };
+        template.WeaponType = WeaponType.Mace;
+        template.MatchRangedSettingsToWeaponType(kept);
+        template.WeaponType = WeaponType.Pistol;
+        template.MatchRangedSettingsToWeaponType(kept);
+
+        var read = template.GetRangedSettings()!;
+        Assert.AreEqual("9mm", read.AmmoType);
+        Assert.AreEqual(15, read.Capacity);
+    }
+
+    [TestMethod]
+    public async Task MatchRangedSettingsToWeaponType_RangedToRanged_KeepsStoredSettings()
+    {
+        var template = await NewTemplateAsync();
+        template.ItemType = ItemType.Weapon;
+        template.WeaponType = WeaponType.Pistol;
+        template.SetRangedSettings(new RangedWeaponProperties { AmmoType = "9mm", Capacity = 15 });
+
+        template.WeaponType = WeaponType.SMG;
+        template.MatchRangedSettingsToWeaponType(new RangedWeaponProperties { AmmoType = "other" });
+
+        Assert.AreEqual("9mm", template.GetRangedSettings()!.AmmoType);
+    }
+
+    [TestMethod]
+    public async Task MatchRangedSettingsToWeaponType_ImplantNoLongerWeapon_ClearsRangedSettings()
+    {
+        var template = await NewTemplateAsync();
+        template.ItemType = ItemType.Implant;
+        template.WeaponType = WeaponType.Pistol;
+        template.MatchRangedSettingsToWeaponType(new RangedWeaponProperties { AmmoType = "9mm", Capacity = 10 });
+        Assert.AreEqual(10, template.GetRangedSettings()!.Capacity, "a ranged implant weapon has ranged settings");
+
+        template.WeaponType = WeaponType.None;
+        template.MatchRangedSettingsToWeaponType();
+
+        Assert.IsNull(template.GetRangedSettings());
+    }
+
+    [TestMethod]
+    public async Task MatchRangedSettingsToWeaponType_MeleeWithOtherSettings_LeavesThem()
+    {
+        var template = await NewTemplateAsync();
+        template.CustomProperties = """{"ammoType":"9mm","damageModifier":5}""";
+        template.WeaponType = WeaponType.Sword;
+
+        template.MatchRangedSettingsToWeaponType();
+
+        Assert.AreEqual("""{"ammoType":"9mm","damageModifier":5}""", template.CustomProperties);
+    }
+
+    [TestMethod]
     public void RangedSettings_LegacyModifier_ReadsAsProjectile()
     {
         var props = RangedWeaponProperties.FromJson("""{"isRangedWeapon":true,"baseSVModifier":5}""")!;
