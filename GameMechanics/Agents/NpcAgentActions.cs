@@ -1128,7 +1128,7 @@ public class NpcAgentActions
             .Select(i =>
             {
                 var template = i.Template;
-                bool equippable = template != null && EquipmentRules.IsEquippableType(template.ItemType);
+                bool equippable = template != null && EquipmentRules.IsEquippable(template);
                 bool chip = template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip;
                 var slots = i.IsEquipped ? EquipmentService.SlotsOf(i) : equippable ? EquipmentRules.TemplateSlots(template!) : [];
                 return new AgentInventoryItem(

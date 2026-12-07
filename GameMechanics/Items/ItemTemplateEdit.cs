@@ -306,6 +306,63 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(ContainerRetrievalAPProperty, value);
     }
 
+    public static readonly PropertyInfo<int?> BurnMinutesProperty = RegisterProperty<int?>(nameof(BurnMinutes), "Burns for (minutes)");
+    /// <summary>
+    /// A light item's burn time when full, in minutes (design/BATTLE_MAP.md stage 14: a torch, a lantern's
+    /// oil, a flashlight's batteries; stored as <see cref="ItemTemplate.BurnSeconds"/>); null or 0: it
+    /// doesn't burn out. Its light is a switchable item effect with a light.
+    /// </summary>
+    public int? BurnMinutes
+    {
+        get => GetProperty(BurnMinutesProperty);
+        set => SetProperty(BurnMinutesProperty, value);
+    }
+
+    // The burn time as stored when loaded (seconds): kept as it was unless the GM changed the minutes
+    public static readonly PropertyInfo<int?> LoadedBurnSecondsProperty = RegisterProperty<int?>("LoadedBurnSeconds");
+
+    /// <summary>Whole minutes for a burn time in seconds, rounded up (as the editor shows it).</summary>
+    private static int? MinutesOf(int? seconds) => seconds is > 0 and var s ? (int)Math.Min(ItemFuel.MaxBurnMinutes, (s + 59L) / 60) : null;
+
+    /// <summary>
+    /// The burn time to store, in seconds: as loaded while the minutes shown are the loaded ones (a stored
+    /// 90 s isn't grown to 120 s by an unrelated edit); otherwise the minutes (none for 0 or less; at most
+    /// <see cref="ItemFuel.MaxBurnMinutes"/>, so it can't overflow).
+    /// </summary>
+    private int? BurnSecondsToStore
+    {
+        get
+        {
+            var loaded = ReadProperty(LoadedBurnSecondsProperty);
+            if (BurnMinutes == MinutesOf(loaded))
+                return loaded is > 0 ? loaded : null;
+            return BurnMinutes is > 0 and var minutes ? Math.Min(minutes, ItemFuel.MaxBurnMinutes) * 60 : null;
+        }
+    }
+
+    /// <summary>
+    /// Whether the template has a switchable while-equipped effect that gives a light: what a burn time
+    /// burns (stage 14; <see cref="ItemActivationService"/> lights only a switchable one).
+    /// </summary>
+    public bool HasSwitchableLight =>
+        Effects?.Any(e => e.IsActive && e.IsToggleable && e.Trigger == ItemEffectTrigger.WhileEquipped
+            && GameMechanics.Effects.EffectLights.Of(e.BehaviorState) != null) == true;
+
+    /// <summary>
+    /// Whether the template has a while-equipped effect that gives a light (stage 14: a torch, a lantern):
+    /// then it is equippable whatever its type (<see cref="EquipmentRules.IsEquippable"/>), so the editor
+    /// offers its slots.
+    /// </summary>
+    public bool GivesLightWhenEquipped =>
+        Effects?.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && GameMechanics.Effects.EffectLights.Of(e.BehaviorState) != null) == true;
+
+    /// <summary>An effect changed (added, edited, removed): whether a burn time has a switchable light to burn is checked again.</summary>
+    protected override void OnChildChanged(Csla.Core.ChildChangedEventArgs e)
+    {
+        base.OnChildChanged(e);
+        BusinessRules.CheckRules(BurnMinutesProperty);
+    }
+
     public static readonly PropertyInfo<ItemEffectEditList> EffectsProperty = RegisterProperty<ItemEffectEditList>(nameof(Effects));
     /// <summary>
     /// Magic/tech effects that this item can apply to a character.
@@ -329,6 +386,17 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         BusinessRules.AddRule(new MinValue<decimal>(WeightProperty, 0) { MessageText = "Weight must be non-negative." });
         BusinessRules.AddRule(new MinValue<decimal>(VolumeProperty, 0) { MessageText = "Volume must be non-negative." });
         BusinessRules.AddRule(new MinValue<int>(ContainerRetrievalAPProperty, 0) { MessageText = "Retrieval AP must be non-negative." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(BurnMinutesProperty, context =>
+        {
+            if (context.Target is not ItemTemplateEdit template)
+                return;
+            var minutes = template.ReadProperty(BurnMinutesProperty);
+            if (minutes is < 0 or > ItemFuel.MaxBurnMinutes)
+                context.AddErrorResult($"The burn time must be 0 to {ItemFuel.MaxBurnMinutes:N0} minutes.");
+            // A burn time burns only while a switchable light is lit: without one it would do nothing
+            else if (minutes > 0 && !template.HasSwitchableLight)
+                context.AddErrorResult("A burn time needs a switchable light (Effects tab: while equipped, gives light, the wearer can switch it on and off).");
+        }));
 
         // Container capacity validation - warning when container has no capacity set
         BusinessRules.AddRule(new ContainerCapacityWarningRule(IsContainerProperty, ContainerMaxWeightProperty, ContainerMaxVolumeProperty));
@@ -446,6 +514,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = data.ContainerAllowedTypes;
             ContainerWeightReduction = data.ContainerWeightReduction;
             ContainerRetrievalAP = data.ContainerRetrievalAP;
+            LoadProperty(LoadedBurnSecondsProperty, data.BurnSeconds is > 0 ? data.BurnSeconds : null);
+            BurnMinutes = MinutesOf(data.BurnSeconds);
 
             // Load effects child collection
             if (effectsPortal != null)
@@ -502,6 +572,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = ContainerAllowedTypes,
             ContainerWeightReduction = ContainerWeightReduction,
             ContainerRetrievalAP = ContainerRetrievalAP,
+            BurnSeconds = BurnSecondsToStore,
             Effects = Effects?.ToDtoList() ?? []
         };
 
@@ -510,6 +581,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         {
             Id = result.Id;
         }
+        LoadProperty(LoadedBurnSecondsProperty, dto.BurnSeconds);
     }
 
     [Update]
@@ -561,9 +633,11 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerAllowedTypes = ContainerAllowedTypes;
         dto.ContainerWeightReduction = ContainerWeightReduction;
         dto.ContainerRetrievalAP = ContainerRetrievalAP;
+        dto.BurnSeconds = BurnSecondsToStore;
         dto.Effects = Effects?.ToDtoList() ?? [];
 
         await dal.SaveTemplateAsync(dto);
+        LoadProperty(LoadedBurnSecondsProperty, dto.BurnSeconds);
     }
 
     [Delete]

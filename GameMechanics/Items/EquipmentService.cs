@@ -178,7 +178,7 @@ public class EquipmentService
         ItemTemplate template, EquipmentSlot? slot, bool inCombat, ActionCost cost)
     {
         string name = NameOf(item, template);
-        if (!EquipmentRules.IsEquippableType(template.ItemType))
+        if (!EquipmentRules.IsEquippable(template))
             throw new InvalidOperationException($"{name} can't be equipped ({template.ItemType}).");
         var slots = EquipmentRules.TargetSlots(template, slot, out var slotRefusal)
             ?? throw new InvalidOperationException(slotRefusal!);

@@ -69,6 +69,13 @@ public class EffectState
     public int? VitHealingPerTick { get; set; }
 
     /// <summary>
+    /// The light the effect gives its character (design/BATTLE_MAP.md stage 14: a glowing spell, a
+    /// torch's item effect), in meters; null: none. Read by the map from any effect's state
+    /// (<see cref="EffectLights"/>), whatever its kind.
+    /// </summary>
+    public Threa.Dal.Dto.EffectLightDto? Light { get; set; }
+
+    /// <summary>
     /// Behavior tags that activate different handlers.
     /// Examples: ["modifier", "end-of-round-trigger", "narrative", "equipment-driven"]
     /// </summary>
@@ -138,7 +145,8 @@ public class EffectState
     private static readonly string[] FormKeys =
     [
         nameof(Description), nameof(ASModifier), nameof(AttributeModifiers), nameof(SkillModifiers),
-        nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick)
+        nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick),
+        nameof(Light)
     ];
 
     /// <summary>

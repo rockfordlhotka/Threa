@@ -181,6 +181,18 @@
             }
         </RadzenFieldset>
 
+        @* Stage 14: the light it gives (a torch, a lantern, a flashlight: make it switchable; a glowing potion) *@
+        <RadzenFieldset Text="Light" class="mb-3">
+            <Threa.Client.Components.Shared.EffectLightFields Value="@_light" ValueChanged="@LightChanged" Id="item-effect-light" />
+            @if (_light != null && Effect.Trigger == ItemEffectTrigger.WhileEquipped && !Effect.IsToggleable)
+            {
+                <div class="small text-muted mt-1">
+                    A torch or lantern is usually switchable: lit and put out by the wearer (its fuel, if the item burns for a time,
+                    runs only while it's lit).
+                </div>
+            }
+        </RadzenFieldset>
+
         @if (Effect.Trigger == ItemEffectTrigger.WhileEquipped)
         {
             <RadzenFieldset Text="Switchable" class="mb-3">
@@ -262,6 +274,7 @@
     public ItemType ItemType { get; set; }
 
     private ItemEffectState _state = new();
+    private EffectLightDto? _light;
     private bool _isItemEffect;
     private bool _targetEffect;
     private string? nameError;
@@ -278,6 +291,7 @@
         _isItemEffect = Effect.EffectType == EffectType.ItemEffect;
         _state = _isItemEffect ? ItemEffectState.Deserialize(Effect.BehaviorState) : new ItemEffectState();
         _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue || !_isItemEffect;
+        _light = GameMechanics.Effects.EffectLights.Of(Effect.BehaviorState);
 
         var triggers = ItemEffectSummary.Triggers(ItemType).ToList();
         if (!triggers.Contains(Effect.Trigger))
@@ -302,8 +316,23 @@
         if (!_isItemEffect)
             return;
         bool keep = _state.Modifiers.Count > 0 || _state.BonusDamage > 0 || Effect.IsCursed || _state.AppliesToAttacker
-            || _state.Extra is { Count: > 0 };
+            || _state.Extra is { Count: > 0 } || _state.Light != null;
         Effect.BehaviorState = keep ? _state.Serialize() : null;
+    }
+
+    /// <summary>The light it gives: in an item effect's state, or set into a template kind's own state.</summary>
+    private void LightChanged(EffectLightDto? light)
+    {
+        _light = light;
+        if (_isItemEffect)
+        {
+            _state.Light = light is { GivesLight: true } ? GameMechanics.Effects.EffectLights.Normalize(light) : null;
+            StateChanged();
+        }
+        else
+        {
+            Effect.BehaviorState = GameMechanics.Effects.EffectLights.With(Effect.BehaviorState, light);
+        }
     }
 
     private void TriggerChanged(ItemEffectTrigger trigger)
@@ -320,6 +349,9 @@
         {
             Effect.IsCursed = false;
             Effect.IsToggleable = false;
+            // An attack's effect gives no light here (the dialog doesn't show one for it)
+            if (_light != null)
+                LightChanged(null);
             // Modifiers already set now go to the target: show them there, never hidden
             if (!wasAttack)
                 _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue;
@@ -392,6 +424,8 @@
         Effect.BehaviorState = null;
         _state = new ItemEffectState();
         _isItemEffect = true;
+        // The light it gives stays
+        LightChanged(_light);
     }
 
     private void Save()

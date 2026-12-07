@@ -21,7 +21,7 @@ public enum EffectFormDuration
 /// The values of the GM's effect form, for an effect on a character (<c>EffectFormModal</c>) and for a
 /// template in the effect library (<c>EffectTemplateEditModal</c>): name, type, description,
 /// duration, the next effect, and the <see cref="EffectState"/> settings (AS, attribute and skill
-/// modifiers, damage and healing per tick). What the form doesn't show is carried through untouched:
+/// modifiers, damage and healing per tick, the light it gives). What the form doesn't show is carried through untouched:
 /// the rest of the stored behavior state (<see cref="BaseState"/>, merged by
 /// <see cref="EffectState.ApplyFormSettings"/>) and a template's icon, color and tags.
 /// </summary>
@@ -54,6 +54,9 @@ public sealed class EffectForm
     public int VitDamagePerTick { get; set; }
     public int FatHealingPerTick { get; set; }
     public int VitHealingPerTick { get; set; }
+
+    /// <summary>The light the effect gives its character (stage 14: a glowing spell; meters), or null.</summary>
+    public EffectLightDto? Light { get; set; }
 
     /// <summary>What starts when the effect runs its course (null: nothing; a permanent effect never does).</summary>
     public NextEffect? NextEffect { get; set; }
@@ -101,7 +104,8 @@ public sealed class EffectForm
         FatDamagePerTick = FatDamagePerTick > 0 ? FatDamagePerTick : null,
         VitDamagePerTick = VitDamagePerTick > 0 ? VitDamagePerTick : null,
         FatHealingPerTick = FatHealingPerTick > 0 ? FatHealingPerTick : null,
-        VitHealingPerTick = VitHealingPerTick > 0 ? VitHealingPerTick : null
+        VitHealingPerTick = VitHealingPerTick > 0 ? VitHealingPerTick : null,
+        Light = Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null
     };
 
     /// <summary>The behavior state to store: <see cref="BaseState"/> with the form's settings in it.</summary>
@@ -211,6 +215,7 @@ public sealed class EffectForm
         VitDamagePerTick = state.VitDamagePerTick ?? 0;
         FatHealingPerTick = state.FatHealingPerTick ?? 0;
         VitHealingPerTick = state.VitHealingPerTick ?? 0;
+        Light = state.Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null;
     }
 
     private void SetDurationSeconds(long seconds)

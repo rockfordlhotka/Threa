@@ -1,5 +1,5 @@
-@* The fields of the GM's effect form (name, type, description, duration, next effect, modifiers and
-   tick effects), over an EffectForm: an effect on a character (EffectFormModal) or a template in the
+@* The fields of the GM's effect form (name, type, description, duration, next effect, the light it
+   gives, modifiers and tick effects), over an EffectForm: an effect on a character (EffectFormModal) or a template in the
    effect library (EffectTemplateEditModal). *@
 
 @using GameMechanics.Effects
@@ -69,6 +69,13 @@
         <NextEffectPicker @bind-Value="Form.NextEffect" Disabled="@Disabled" />
     </div>
 }
+
+<hr class="my-3" />
+
+@* The light it gives its character (stage 14: a glowing spell) *@
+<div class="mb-3">
+    <EffectLightFields @bind-Value="Form.Light" Disabled="@Disabled" />
+</div>
 
 <hr class="my-3" />
 

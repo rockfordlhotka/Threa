@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
+using GameMechanics.Items;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
 using Threa.Dal;
@@ -55,6 +56,9 @@ public class TimeAdvancementResult
     /// Characters who died, passed out or came to (one line each, for the activity log).
     /// </summary>
     public List<string> HealthChanges { get; init; } = new();
+
+    /// <summary>What happened to items as time passed, for the table's log: a light that burned out (stage 14, "Alia's Torch burned out").</summary>
+    public List<string> ItemChanges { get; init; } = new();
 
     /// <summary>
     /// Whether all characters were successfully updated.
@@ -372,11 +376,21 @@ public class TimeAdvancementService
         TimeAdvancementResult result, Func<CharacterEdit, Task> process)
     {
         var failed = new List<int>();
+        // Logged only once everything is saved (a rolled-back batch burned nothing out)
+        var itemChanges = new List<string>();
         foreach (var (id, character) in loadedCharacters)
         {
             try
             {
+                // Stage 14: a light item whose fuel runs out on the way goes out (the character's
+                // save uses a torch up, ItemFuel); the GM's log says so
+                var burning = Burning(character);
                 await process(character);
+                foreach (var (effectId, expires, what) in burning)
+                {
+                    if (expires <= character.CurrentGameTimeSeconds && !character.Effects.Any(e => e.Id == effectId))
+                        itemChanges.Add($"{character.Name}'s {what}");
+                }
             }
             catch (Exception ex)
             {
@@ -408,6 +422,28 @@ public class TimeAdvancementService
                 throw new BatchRolledBackException();
             }
         }
+        result.ItemChanges.AddRange(itemChanges);
+    }
+
+    // The character's lit fuel-burning lights (stage 14), each with when it runs out and what the log
+    // says then ("torch burned out")
+    private static List<(Guid EffectId, long Expires, string What)> Burning(CharacterEdit character)
+    {
+        var burning = new List<(Guid, long, string)>();
+        var equipped = character.GetEquippedItems() ?? [];
+        foreach (var effect in character.Effects)
+        {
+            // Only the fuel light lit on the item (not an On Use flare from it)
+            if (!effect.IsActive || !ItemFuel.IsFuelLight(effect))
+                continue;
+            var itemId = effect.SourceItemId!.Value;
+            var expires = effect.ExpiresAtEpochSeconds!.Value;
+            if (equipped.FirstOrDefault(e => e.Item.Id == itemId) is not { } held || !ItemFuel.Burns(held.Template))
+                continue;
+            var name = held.Item.CustomName ?? held.Template.Name;
+            burning.Add((effect.Id, expires, ItemFuel.UsedUpWhenBurnedOut(held.Template) ? $"{name} burned out" : $"{name} ran out"));
+        }
+        return burning;
     }
 
     /// <summary>Runs a batch in one unit of work; a save failure (already reported) rolls it back.</summary>

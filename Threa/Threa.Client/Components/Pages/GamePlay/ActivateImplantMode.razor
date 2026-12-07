@@ -67,6 +67,15 @@
                                     {
                                         <span class="badge bg-secondary">OFF</span>
                                     }
+                                    @* Stage 14: a light's fuel *@
+                                    @if (GameMechanics.Effects.EffectLights.Of(effect.BehaviorState) != null
+                                        && ItemFuel.Remaining(implant.Item, implant.Item.Template, Character) is { } burn)
+                                    {
+                                        <span class="badge @(burn > 0 ? "bg-light text-dark border" : "bg-danger") ms-1" data-testid="burn-time"
+                                              title="Burn time left">
+                                            <i class="bi bi-fire"></i> @ItemFuel.Describe(burn)
+                                        </span>
+                                    }
                                 </div>
                             </div>
                             <div>

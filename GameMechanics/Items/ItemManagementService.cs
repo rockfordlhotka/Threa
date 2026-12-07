@@ -132,6 +132,125 @@ public class ItemManagementService
   }
 
   /// <summary>
+  /// Sets a light item's burn time (design/BATTLE_MAP.md stage 14: refilling a lantern, new batteries),
+  /// in game seconds (0 to <see cref="ItemFuel.MaxBurnSeconds"/>; more than a full item's is allowed).
+  /// Lit, its fuel light lasts that long from the character's clock instead (0: it goes out now, burnt
+  /// out, when <paramref name="character"/> is saved). Unlit, 0 burns it out at once as running out does
+  /// (<see cref="BurnOutAsync"/>: a consumable is used up, one from its stack; anything else is empty).
+  /// <paramref name="character"/> is the item's owner, loaded by the caller, who saves it afterwards
+  /// when it changed (in the same unit of work).
+  /// </summary>
+  public async Task<ItemOperationResult> SetBurnTimeAsync(CharacterEdit character, Guid itemId, int seconds)
+  {
+    if (seconds < 0)
+      return ItemOperationResult.Failed("A burn time can't be less than 0.");
+    if (seconds > ItemFuel.MaxBurnSeconds)
+      return ItemOperationResult.Failed($"A burn time can be at most {ItemFuel.MaxBurnMinutes:N0} minutes.");
+    try
+    {
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        var item = await _itemDal.GetItemAsync(itemId);
+        if (await RefusalAsync(character.Id, item) is { } refusal)
+          return ItemOperationResult.Failed(refusal);
+        var name = item.CustomName ?? item.Template?.Name ?? "That item";
+        if (!ItemFuel.Burns(item.Template))
+          return ItemOperationResult.Failed($"{name} doesn't burn out (its item sets no burn time).");
+        if (ItemFuel.LitEffect(character.Effects, item.Id) is { } lit)
+        {
+          // The character's save writes the fuel back when it goes out
+          lit.ExpiresAtEpochSeconds = character.CurrentGameTimeSeconds + seconds;
+          if (seconds == 0)
+            character.Effects.RemoveEffect(lit.Id);
+        }
+        else if (seconds == 0)
+        {
+          await BurnOutAsync(character, item, item.Template!);
+        }
+        else
+        {
+          await _itemDal.SetBurnSecondsAsync(item.Id, seconds);
+        }
+        return ItemOperationResult.Succeeded(item);
+      });
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
+  }
+
+  /// <summary>
+  /// Writes back the fuel of <paramref name="character"/>'s items whose fuel lights went out
+  /// (<paramref name="ended"/>, <see cref="ItemFuel.Ended"/>), at its clock: what each had left; one
+  /// that ran out is burnt out (<see cref="BurnOutAsync"/>). An item that is gone, or doesn't burn
+  /// fuel, is left alone; one no longer the character's only gets the time it had left back. Called by the character's own save (<c>CharacterEdit</c>, inside its unit of
+  /// work, before its effects are stored: a burnt-out item's other effects go with it), which the
+  /// caller was already allowed to make, so it checks no rights of its own.
+  /// </summary>
+  /// <returns>What happened ("Torch burned out").</returns>
+  internal async Task<IReadOnlyList<string>> WriteBackFuelAsync(CharacterEdit character, IReadOnlyList<ItemFuel.EndedLight> ended)
+  {
+    var notes = new List<string>();
+    foreach (var light in ended)
+    {
+      CharacterItem item;
+      try
+      {
+        item = await _itemDal.GetItemAsync(light.ItemId);
+      }
+      catch (NotFoundException)
+      {
+        continue;
+      }
+      if (item.Template is not { } template || !ItemFuel.Burns(template))
+        continue;
+      var left = (int)Math.Clamp(light.ExpiresAt - character.CurrentGameTimeSeconds, 0, ItemFuel.MaxBurnSeconds);
+      // Handed over (or taken) since it was lit: this character's save writes back only the time it had
+      // left; it never burns out, deletes or strips the effects of someone else's item
+      if (item.OwnerCharacterId != character.Id)
+      {
+        await _itemDal.SetBurnSecondsAsync(item.Id, left);
+        continue;
+      }
+      if (left > 0)
+        await _itemDal.SetBurnSecondsAsync(item.Id, left);
+      else
+        notes.Add(await BurnOutAsync(character, item, template));
+    }
+    return notes;
+  }
+
+  /// <summary>
+  /// A light item burnt out: a consumable (a torch, <see cref="ItemFuel.UsedUpWhenBurnedOut"/>) is
+  /// used up, one from its stack (the next one full), or with the last the item is deleted and its
+  /// other effects leave <paramref name="character"/> (in memory: the caller saves it); anything else is
+  /// left empty (0).
+  /// </summary>
+  private async Task<string> BurnOutAsync(CharacterEdit character, CharacterItem item, ItemTemplate template)
+  {
+    var name = item.CustomName ?? template.Name;
+    if (!ItemFuel.UsedUpWhenBurnedOut(template))
+    {
+      await _itemDal.SetBurnSecondsAsync(item.Id, 0);
+      return $"{name} ran out";
+    }
+    if (item.StackSize > 1)
+    {
+      item.StackSize -= 1;
+      item.BurnSeconds = null;
+      await _itemDal.UpdateItemAsync(item);
+    }
+    else
+    {
+      // Burnt away in hand: whatever else it gave goes with it (a curse can't keep ash)
+      character.Effects.RemoveEffectsFromItem(item.Id);
+      await _itemDal.DeleteItemAsync(item.Id);
+    }
+    return $"{name} burned out";
+  }
+
+  /// <summary>
   /// Adds a new item to a character's inventory and applies any possession-triggered effects.
   /// </summary>
   /// <param name="character">The character receiving the item.</param>

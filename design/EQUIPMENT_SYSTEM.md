@@ -38,6 +38,10 @@ Characters can equip items in the following slots:
 - What an item replaces comes off with it (and its "while equipped" effects end); a cursed item can't be swapped out
 - A one-handed item goes in either hand, a ring on any finger (`EquipmentRules.TargetSlots`)
 - An item inside a container is taken out first when it's equipped
+- What can be equipped (`EquipmentRules.IsEquippable`): weapons, armor, shields, jewelry, clothing and
+  implants, and **a light of any type with a slot** (BATTLE_MAP.md stage 14: a torch made a Consumable, a
+  lantern or flashlight a Tool, whose while-equipped effect gives a light), since its light is on only
+  while it's equipped
 
 ### Changing Equipment in Combat
 

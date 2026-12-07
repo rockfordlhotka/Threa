@@ -26,7 +26,7 @@ Effects can be triggered by different item states:
 
 The item page's Effects tab lists each effect with **When** and **What it does** in plain words (`ItemEffectSummary`). The effect dialog asks **When** first and shows only what that trigger uses:
 
-- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
+- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; the **light** it gives (stage 14: radii in meters, color, cone, flicker; a torch's or lantern's is switchable); switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
 - **When used**: "Gives the user" modifiers and how long they last.
 - **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit) **or on the attacker** (a self-buff or life-steal: how long, its modifiers; `appliesToAttacker` in its state). An effect goes to one of them; for both, add two effects.
 
@@ -166,6 +166,16 @@ Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
   (one from its stack) and its effects no longer point at it (`SourceItemId` null), so using a
   second one of the same name replaces the first rather than stacking. An item with no recorded
   effects is still used; the GM applies what it does.
+- **Lights and fuel** (BATTLE_MAP.md "Carried lights", stage 14; built): a torch, lantern or flashlight is an
+  item with a **switchable while-equipped effect that gives a light** (the dialog's "Light" fieldset, in
+  meters; `ItemEffectState.Light`). Lighting it or putting it out is the toggle (its `ToggleApCost`, the
+  GM's per item); it's on only while the item is equipped (unequipping, dropping or handing it over ends
+  it). Such an item can be equipped whatever its type (`EquipmentRules.IsEquippable`). A template's
+  **burn time** (`ItemTemplate.BurnSeconds`, "Burns for (minutes)") is a full item's fuel; the item keeps
+  what's left while off (`CharacterItem.BurnSeconds`). Lit, its effect expires when the fuel runs out (the
+  time system and time skips run it out); however it goes out sooner, the character's save writes back
+  what was left (`ItemFuel`). Run out, a consumable (a torch) is used up (one from its stack), anything
+  else is empty and won't light until the GM sets its burn time (`BurnTimeSetter`, the GM's inventory).
 - **How long it takes** (Rocky 2026-12-07; ACTIONS.md "How Long an Action Takes"): using an item and
   turning a toggleable effect on can each be set to take **one action** (the default), a **full
   round** (lighting a torch) or **N rounds**. A full-round or longer one must be the character's only

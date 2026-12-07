@@ -441,6 +441,18 @@ Impacts:
 RemovalMethods: [Dispel, Time]
 ```
 
+### Glowing: an Effect's Light (built, BATTLE_MAP.md stage 14)
+
+Any effect on a character can give it a **light**: the `Light` key of its behavior state
+(`EffectLightDto`: bright and dim radii in meters, color, cone width, where the cone points from the way
+the character faces, flicker), whatever the effect's kind: `EffectState.Light` (the GM's effect form and
+templates, "Gives light"), `ItemEffectState.Light` (an item's effect: a torch, a lantern, a flashlight).
+`EffectLights` reads it. While the effect is on the character (active, not expired) its light is
+centered on the character's token on the battle map, a cone turned by the token's facing; when the
+effect ends the light goes out. The system template **Glowing** (Spell Effect, an hour, 3 m bright / 6 m
+dim) is a glowing character. The Stealth penalty for carrying a light (GAME_RULES_SPECIFICATION.md
+"Light and Darkness") is stage 16.
+
 ---
 
 ## Implementation Notes

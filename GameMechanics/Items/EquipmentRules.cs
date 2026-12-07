@@ -25,6 +25,19 @@ public static class EquipmentRules
         itemType is ItemType.Weapon or ItemType.Armor or ItemType.Shield or ItemType.Jewelry
             or ItemType.Clothing or ItemType.Implant;
 
+    /// <summary>
+    /// Whether items of <paramref name="template"/> go in an equipment slot: an equippable type
+    /// (<see cref="IsEquippableType"/>), or a light (design/BATTLE_MAP.md stage 14: a torch, a lantern, a
+    /// flashlight, whatever its type) with a slot: its light is a while-equipped effect, on only while it's
+    /// equipped (in hand, on a belt clip, a helmet lamp).
+    /// </summary>
+    public static bool IsEquippable(ItemTemplate template) =>
+        IsEquippableType(template.ItemType) || IsLight(template) && TemplateSlots(template).Count > 0;
+
+    /// <summary>Whether an item of <paramref name="template"/> gives a light while equipped (its effect's light, stage 14).</summary>
+    public static bool IsLight(ItemTemplate template) =>
+        template.Effects.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && Effects.EffectLights.Of(e.BehaviorState) != null);
+
 #pragma warning disable CS0618 // TwoHand is obsolete, but stored data and the slot picker still use it
     /// <summary>The slots a held item is in: main hand, off hand (and the old two-hand slot).</summary>
     public static bool IsHandSlot(EquipmentSlot slot) =>

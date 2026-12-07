@@ -1,0 +1,125 @@
+@* The light an effect gives its character (design/BATTLE_MAP.md "Carried lights: items and effects
+   (stage 14)"), in the GM's effect form (EffectFormFields) and the item effect dialog: radii in meters,
+   color, cone and where it points from the way the character faces, flicker. Null: no light. The number
+   inputs take any value (step "any"): in the effect form, a <form>, a step would make the browser refuse 360. *@
+
+@using GameMechanics.Effects
+@using Threa.Dal.Dto
+
+<div data-testid="@($"{Id}")">
+    <div class="form-check mb-2">
+        <input id="@($"{Id}-on")" type="checkbox" class="form-check-input" checked="@(Value != null)" @onchange="ToggleAsync"
+               disabled="@Disabled" data-testid="@($"{Id}-on")" />
+        <label class="form-check-label" for="@($"{Id}-on")">Gives light (a torch, a lantern, a flashlight, a glow)</label>
+    </div>
+    @if (Value is { } light)
+    {
+        <div class="d-flex flex-wrap align-items-end gap-2 small">
+            <label class="mb-0">
+                <span class="d-block text-muted">Like</span>
+                <select class="form-select form-select-sm w-auto" value="@preset" @onchange="PresetAsync" disabled="@Disabled" data-testid="@($"{Id}-preset")">
+                    @foreach (var p in EffectLights.Presets)
+                    {
+                        <option value="@p.Name">@p.Name</option>
+                    }
+                    <option value="Custom">Custom</option>
+                </select>
+            </label>
+            <label class="mb-0">
+                <span class="d-block text-muted">Bright (m)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0" max="@EffectLights.MaxMeters" step="any"
+                       @bind="light.BrightMeters" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-bright")" />
+            </label>
+            <label class="mb-0">
+                <span class="d-block text-muted">Dim (m)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5.5em" min="0" max="@EffectLights.MaxMeters" step="any"
+                       @bind="light.DimMeters" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-dim")" />
+            </label>
+            <label class="mb-0">
+                <span class="d-block text-muted">Color</span>
+                <input type="color" class="form-control form-control-sm form-control-color" @bind="light.Color" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-color")" />
+            </label>
+            <label class="mb-0" title="360 lights all round; less makes a cone (a flashlight, a hooded lantern)">
+                <span class="d-block text-muted">Cone (°)</span>
+                <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="360" step="any"
+                       @bind="light.Angle" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-angle")" />
+            </label>
+            @if (light.Angle is > 0 and < 360)
+            {
+                <label class="mb-0" title="Degrees clockwise from the way the character faces: 0 straight ahead, 180 behind">
+                    <span class="d-block text-muted">Points (° from facing)</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="359" step="any"
+                           @bind="light.Direction" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-direction")" />
+                </label>
+            }
+            <div class="form-check mb-1" title="Drawn flickering, as fire (the light it gives doesn't change)">
+                <input id="@($"{Id}-flicker")" type="checkbox" class="form-check-input" @bind="light.Flicker" @bind:after="CustomAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-flicker")" />
+                <label class="form-check-label" for="@($"{Id}-flicker")">Flickers</label>
+            </div>
+        </div>
+        <small class="text-muted d-block mt-1">
+            In meters: the battle map turns them into squares at its own scale. Centered on the character's token;
+            a cone points where the token faces.
+        </small>
+    }
+</div>
+
+@code {
+    /// <summary>The light (null: none); changed in place, then <see cref="ValueChanged"/>.</summary>
+    [Parameter] public EffectLightDto? Value { get; set; }
+
+    [Parameter] public EventCallback<EffectLightDto?> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The fields' ids and test ids start with this.</summary>
+    [Parameter] public string Id { get; set; } = "effect-light";
+
+    private string preset = "Custom";
+
+    protected override void OnParametersSet()
+    {
+        if (Value is { } light)
+            preset = EffectLights.Presets.FirstOrDefault(p => Same(p, light))?.Name ?? "Custom";
+    }
+
+    private static bool Same(EffectLights.Preset p, EffectLightDto l) =>
+        p.Bright == l.BrightMeters && p.Dim == l.DimMeters && string.Equals(p.Color, l.Color, StringComparison.OrdinalIgnoreCase)
+        && p.Angle == l.Angle && p.Flicker == l.Flicker;
+
+    private async Task ToggleAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (on)
+        {
+            preset = EffectLights.Presets[0].Name;
+            Value = EffectLights.From(EffectLights.Presets[0]);
+        }
+        else
+        {
+            Value = null;
+        }
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task PresetAsync(ChangeEventArgs e)
+    {
+        preset = e.Value?.ToString() ?? "Custom";
+        if (EffectLights.Presets.FirstOrDefault(p => p.Name == preset) is { } p)
+        {
+            var direction = Value?.Direction ?? 0;
+            Value = EffectLights.From(p);
+            Value.Direction = direction;
+            await ValueChanged.InvokeAsync(Value);
+        }
+    }
+
+    private async Task CustomAsync()
+    {
+        if (Value is { } light && !EffectLights.Presets.Any(p => Same(p, light)))
+            preset = "Custom";
+        await ValueChanged.InvokeAsync(Value);
+    }
+}

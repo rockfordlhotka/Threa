@@ -228,6 +228,27 @@ public class CharacterItemDal : ICharacterItemDal
         }
     }
 
+    public async Task SetBurnSecondsAsync(Guid itemId, int? seconds)
+    {
+        try
+        {
+            using var connection = _db.Open();
+            using var command = connection.CreateCommand("UPDATE CharacterItems SET Json = json_set(Json, '$.BurnSeconds', @Seconds) WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", itemId.ToString());
+            command.Parameters.AddWithValue("@Seconds", (object?)seconds ?? DBNull.Value);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"CharacterItem {itemId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the item's burn time", ex);
+        }
+    }
+
     /// <summary>
     /// Stores the item as equipped in <paramref name="slots"/>. Only this item changes: what may be
     /// equipped and what comes off a taken slot are ItemManagementService's rules.

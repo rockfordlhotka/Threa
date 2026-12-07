@@ -492,10 +492,11 @@ public class TableTimeService
         return message;
     }
 
-    // Who died, passed out or came to, then any errors
+    // Who died, passed out or came to, a light that burned out (stage 14), then any errors
     private IEnumerable<string> LogErrors(Guid tableId, TimeAdvancementResult? advancement, string source) =>
         advancement == null ? [] :
         advancement.HealthChanges.Select(c => Log(tableId, c, source, ActivityCategory.Health))
+            .Concat(advancement.ItemChanges.Select(c => Log(tableId, c, source, ActivityCategory.Effect)))
             .Concat(advancement.Errors.Select(e => Log(tableId, $"Error: {e}", source, ActivityCategory.General)))
             .ToList();
 }

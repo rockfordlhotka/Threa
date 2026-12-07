@@ -226,7 +226,10 @@ like a character"):
   inventory Use do, both through `ItemActivationService` (ITEM_EFFECTS_SYSTEM.md "Activating Items",
   Rocky 2026-12-03): a toggle costs its AP and isn't an action; using an item is an action that
   applies its On Use effects, and a consumable is used up. `get_inventory` lists each item's
-  `Toggles` (AP cost, on or off) and whether it's `Usable`.
+  `Toggles` (AP cost, on or off) and whether it's `Usable`. Stage 14 (BATTLE_MAP.md "Carried lights"):
+  lighting a torch, lantern or flashlight in hand is such a toggle; its light lights the map around the
+  NPC (a cone where it faces), so players, and other NPCs' sight, see by it, and it burns its fuel while lit.
+  A light item is equippable whatever its type (`get_inventory`'s slots).
 - Kinds `Toggle` and `UseItem`, checked again on approval with fresh state.
 ### 5. Waiting for the NPCs' turn (done)
 

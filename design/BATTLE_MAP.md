@@ -535,7 +535,7 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 
 ## Lighting
 
-**Designed (Rocky 2026-12-07): stages 12-16; stage 12 built.** The rules are GAME_RULES_SPECIFICATION.md
+**Designed (Rocky 2026-12-07): stages 12-16; stages 12-14 built.** The rules are GAME_RULES_SPECIFICATION.md
 "Light and Darkness"; this is the map's side. What exists already (stage 5): lights on the document
 (radii, color, cone, on/off, blocked by walls or not), lit area as each light's own visibility
 polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round); stage 12 added
@@ -755,6 +755,113 @@ those outside see in: no rule needed, the geometry does it.
 - **Hidden carriers** (Rocky): a light carried by a token players can't see (a hidden NPC, a hidden
   object token) **still lights**: players see the glow and what it lights, never the token. (A light
   on a layer out of play still lights nothing.)
+
+**Built (stage 14): carried lights from effects and items, hidden carriers' glow, fuel.**
+
+- **The light on an effect**: `EffectLightDto` (`Threa.Dal`: `BrightMeters`, `DimMeters`, `Color`, `Angle`
+  (the cone, 360 all round), `Direction` (degrees clockwise from the way the character faces, 0 ahead),
+  `Flicker`), stored as the **`Light` key of the effect's behavior state**, whatever its kind:
+  `EffectState.Light` (the GM's effect form and templates; a form key, so `ApplyFormSettings` keeps
+  behavior tags and other state), `ItemEffectState.Light` (the item effect dialog's ItemEffect kind), or
+  set into a template kind's own state (`EffectLights.With`; the behavior states that write themselves back
+  each tick, `SpellBuffState`, `PoisonState`, `WoundState`, `DrugState`, `DebuffState`, keep keys they don't
+  know in `Extra`, `[JsonExtensionData]`, as `ItemEffectState` does, so the light survives). `EffectLights` (GameMechanics/Effects) reads
+  it from any state (`Of`), keeps it in bounds (`Normalize`: radii 0-300 m, dim at least bright,
+  `#RRGGBB`, a cone 1°-360°, a direction in [0, 360)), lists a character's active, unexpired lights
+  (`On`), and describes it ("light 3/6 m, flickers"; `ItemEffectSummary` adds it). Presets (meters):
+  Torch 3/6 flickering, Candle 0.5/1.5, Lantern 4.5/9, Hooded lantern 6/12 in a 90° cone, Flashlight 12/24
+  in a 45° cone, Glow 2/4.
+- **The effect form and the item effect dialog** get `EffectLightFields` (Shared): "Gives light", a
+  preset, radii in meters, color, cone, "Points (° from facing)" for a cone, flickers. The item dialog shows
+  it for a worn, carried, used or picked-up item's effect (not an attack's: an attack trigger clears it),
+  with a hint to make a worn light switchable; "Make it a plain item effect" keeps the light.
+- **The "Glowing" template** (migration 15, `AddGlowingTemplate`: system, Spell Effect, an hour, a 3/6 m
+  pale glow), added unless a template of that name exists. Effect templates live only in the database, so a
+  migration is how existing databases get it.
+- **On the map**: `SceneTokenCharacterDto.Lights` is read with the token (`SceneDal`: the `Light` key of
+  each effect in the character's JSON that is active and not expired by its clock, malformed states
+  skipped), so vision never loads characters. `CarriedLights` (GameMechanics/Map) turns each into the one
+  light shape: `ToMapLight` makes a document light in squares (meters over the map's scale) on the token's
+  middle, rotation = facing + the light's direction, and `MapLightField.ToGeometry` makes the geometry's
+  light, its cone aimed with `MapFacing.ConeDirection(MapFacing.Of(token), direction)` (`For`; ids
+  `{token}:{n}`, never sent: glows carry no ids). `MapLightField.For` takes `TokenLights` (an object
+  token's own light and a character token's carried lights). `SceneVisibility`'s lit-tokens key lists
+  every token light as the geometry has it (position, radii, color, cone, rotation, flicker), so lighting,
+  putting out, moving or turning a carrier relights, and NPC sight (`GetNpcSightAsync`, same light field)
+  counts carried lights: an agent's NPC sees a player by her torch.
+- **Relighting when a character's lights change**: `CharacterEdit`'s save compares the lights as stored
+  with the lights it saves (`EffectLights.On`) and, when they differ, publishes `MapUpdateKind.VisionChanged`
+  for each table the character is at, **after the commit** (`IUnitOfWork.AfterCommit`, new: queued on the
+  unit, run once it commits, dropped on rollback, at once outside a unit; the interface's default runs it
+  at once; `SqliteDatabase` logs an action that throws and runs the rest, never failing the committed unit). So equipping, switching, unequipping, the GM's effect form and an effect running out in round
+  or time-skip processing all relight with no caller doing anything. `TokenTurner` publishes
+  `TokensChanged` for a token with carried lights too (a hidden carrier's turn names no token).
+- **Hidden carriers** (`MapLightField.LightsInPlay`): a character token's lights are in play while its
+  character exists (hidden NPCs too); an object token's while its layer is in play (`MapLayers.InPlay`),
+  hidden by the GM or not. **Changed from stage 6**: an object token the GM hid used to light nothing; it
+  lights now. Players get the glow (`SceneView.Lights`, where its area meets an eye's sight) and the lit
+  cells, never the token or a marker.
+- **Items**: a light item is a template with a **switchable while-equipped item effect with a light**
+  (`IsToggleable`, its `ToggleApCost` the cost of lighting or putting it out, existing mechanics,
+  `ItemActivationService`); equipping doesn't light it, unequipping, dropping or handing it over removes
+  the effect (`ItemEffectService.OnItemUnequipped`/`OnItemDropped`, as before). **Light items are
+  equippable whatever their type** (`EquipmentRules.IsEquippable(template)`: an equippable type, or a
+  template with a slot and a while-equipped light effect: a torch can be a Consumable, a lantern or a
+  flashlight a Tool), used by `EquipmentService`, the Play inventory and the agent's inventory. The item
+  editor's Basic tab offers the slots for an equippable type, for a template with a while-equipped light
+  (`ItemTemplateEdit.GivesLightWhenEquipped`), whatever its type, and for one that already has slots; a
+  light without a slot gets a hint to pick one.
+- **Fuel**: `ItemTemplate.BurnSeconds` (a full item's; the item editor's Basic tab, "Burns for (minutes)",
+  `ItemTemplateEdit.BurnMinutes`) and `CharacterItem.BurnSeconds` (what's left while off; null = full;
+  `ICharacterItemDal.SetBurnSecondsAsync`, `json_set`), at most `ItemFuel.MaxBurnMinutes` (10,000,000
+  minutes, so seconds fit an int; the template's a validation rule; a burn time needs a switchable light
+  effect on the template, another rule, checked again when an effect changes; the template keeps the
+  seconds it was loaded with unless the GM changes the minutes, so a 90 s burn time isn't grown to 2 min
+  by an unrelated edit). No migration (both in the JSON). `ItemFuel`
+  (GameMechanics/Items): lighting a burning item's light (`ItemActivationService`) sets its effect's
+  `ExpiresAtEpochSeconds` to now + what's left ("1 h of burn time" in the log line) and marks it the
+  **fuel light** (`"BurnsFuel": true` in its state, `ItemFuel.IsFuelLight`): only that effect burns the item's
+  fuel, never another timed light from the item (an On Use flare), so round processing and
+  time skips run it out with the existing expiry. An empty one won't light ("is empty: the GM sets its burn
+  time", "has burned out"). **Write-back is in `CharacterEdit`'s save** (`ItemFuel.Ended` over
+  `EffectList.Removed`, the stored effects removed since the load, as they were, before the effects are
+  stored; the writes go through `ItemManagementService.WriteBackFuelAsync`): every way a lit light
+  goes (switched off, unequipped, dropped, the GM's removal, running out) writes back what its effect had
+  left by the character's clock; one that ran out burned the item out: a consumable (`ItemActivationService.IsUsedUp`:
+  a torch) is used up (one from its stack, the next one full; deleted with the last, its other effects, a
+  while-carried one, leaving the character with it; an item no longer the character's, handed over while
+  lit, only gets the time it had left back, never burnt out through the old owner's save), anything else is
+  left at 0. The time system's log says "Alia's Torch burned out" / "Alia's Lantern ran out" (only once
+  every character's save succeeded: a rolled-back batch logs none).
+- **The GM's burn time**: `BurnTimeSetter` (GmCharacterCommands, the table's GM) through
+  `ItemManagementService.SetBurnTimeAsync` (its rights checks): sets an item's burn time (more than a full
+  one is the GM's call); on a lit one, its light lasts that long from now; 0 burns it out, lit or not (a
+  torch used up, one from its stack; a lantern empty). The GM's inventory shows a burning item's time left (a flame by an equipped
+  one, "Burn time" in a carried one's menu) and edits it in whole minutes (rounded up, the same way for
+  "Full"; worked in seconds, so Set with nothing changed sends nothing). The Play page's
+  Activate screen shows each light's burn time left.
+- Tests: `MapCarriedLightTests` (meters to squares, cones by facing, the form's and item state's light,
+  the summary, a glowing token lighting a dark scene with its glow in squares, a cone turned by
+  `TokenTurner`, what `SceneDal` reads, equip/light/put out/unequip relighting, not equipped refused, a
+  hidden NPC's glow without its token, a GM-hidden object lighting and a hidden layer's not, NPC sight by a
+  carried light, a lantern running out in a time skip, torches used up from a stack, write-back on putting
+  out, the GM's burn time, the Glowing template; review round 1: the editor's slots for a light, the burn
+  time's cap, a light surviving each rewriting kind's tick, an On Use flare not burning the lantern's fuel,
+  a burnt-out torch's other effects going with it, the GM's 0 on an unlit torch using one up, after-commit
+  actions that throw).
+- Decisions (Rocky to confirm): the light is a key of any effect's state, not a column; meters on effects
+  and items, converted at the map's scale; a GM-hidden object token's light now lights (Rocky's
+  hidden-carrier rule, which stage 6 didn't have) while a GM-layer object's light, in play, lights as a
+  GM-layer document light does; light items are equippable whatever their type; a torch is "used up"
+  because it is a consumable (`IsUsedUp`: Consumable, Food, Drink), not by a flag of its own; when a torch
+  of a stack burns out, the next one is a full one; fuel is written back in the character's save, so any
+  way the light goes counts; the GM can set more than a full item's burn time; the Glowing template is a
+  Spell Effect lasting an hour.
+- Known limits: the glow of a hidden carrier is sent where it is (the light's own position: players see a
+  light moving in the dark, as they would); a lit item handed over keeps the fuel it had left, unlit; the
+  Play inventory doesn't show burn time (the Activate screen does); turning a light on still takes the
+  toggle's AP only (how long it takes, ACTIONS.md, is issue #309); a dropped lit torch isn't an object
+  token (stage 17); batteries as ammunition are stage 17.
 
 ### Darkness, invisibility and senses (stage 15)
 
@@ -1531,7 +1638,7 @@ One PR each; each leaves the app working.
     `LightSetter`, trigger "turn a light on / off", cones on object tokens, frosted and shuttered
     windows.
 13. **Facing** (built): `TokenTurner`, the turn handle and keys, the facing notch, the agent's facing.
-14. **Carried lights**: `EffectState.Light` and the effect form / item effect dialog fields, item
+14. **Carried lights** (built): `EffectState.Light` and the effect form / item effect dialog fields, item
     lights through toggleable item effects, character tokens' lights from effects, hidden carriers'
     glow, fuel.
 15. **Darkness, invisibility and senses**: darkness regions and effects (blocking sight through),

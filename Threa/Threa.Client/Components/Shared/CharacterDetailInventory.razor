@@ -14,6 +14,7 @@
 @inject ITimeEventPublisher timeEventPublisher
 @inject IDataPortal<CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.WalletSetter> walletSetterPortal
+@inject IDataPortal<GameMechanics.GamePlay.BurnTimeSetter> burnTimeSetterPortal
 @inject DialogService DialogService
 
 <style>
@@ -135,6 +136,26 @@
     </div>
 }
 
+@if (editingBurnItem != null)
+{
+    @* Stage 14: a light item's burn time (refilling a lantern, new batteries) *@
+    <div class="alert alert-info mb-3" data-testid="burn-time-editor">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span><i class="bi bi-fire me-1"></i>Burn time for <strong>@GetItemName(editingBurnItem)</strong>:</span>
+            <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="EditingBurnMinutes" min="0" max="@ItemFuel.MaxBurnMinutes"
+                   data-testid="burn-time-minutes" />
+            <span>minutes</span>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingBurnSeconds = FullBurnSeconds(editingBurnItem)"
+                    title="A full one's">Full (@MinutesOf(FullBurnSeconds(editingBurnItem)))</button>
+            <button class="btn btn-sm btn-success" @onclick="SaveBurnTimeAsync" disabled="@isProcessing" data-testid="burn-time-save">
+                <i class="bi bi-check me-1"></i>Set
+            </button>
+            <button class="btn btn-sm btn-secondary" @onclick="() => editingBurnItem = null">Cancel</button>
+            <span class="small text-muted">0 is empty. While it's lit, its light lasts that long from now.</span>
+        </div>
+    </div>
+}
+
 @if (showAddQuantityPrompt && pendingAddTemplate != null)
 {
     <div class="alert alert-info mb-3">
@@ -170,6 +191,14 @@
                             {
                                 <div class="d-flex align-items-center gap-1">
                                     <span class="flex-grow-1">@GetItemName(equipped)</span>
+                                    @if (BurnTimeOf(equipped) is { } burn)
+                                    {
+                                        <button class="btn btn-sm btn-link p-0 text-nowrap @(burn > 0 ? "text-warning" : "text-danger")"
+                                                @onclick="() => StartEditBurnTime(equipped)" disabled="@isProcessing"
+                                                title="Burn time left: set it (refill)" data-testid="burn-time-badge">
+                                            <i class="bi bi-fire"></i><small>@ItemFuel.Describe(burn)</small>
+                                        </button>
+                                    }
                                     @if (HoldsItems(equipped))
                                     {
                                         <button class="btn btn-sm btn-link p-0" @onclick="() => OpenContainer(equipped)"
@@ -253,6 +282,12 @@
                                             {
                                                 <button class="dropdown-item" @onclick="() => ReloadAmmoContainerAndCloseMenu(item)" disabled="@isProcessing">
                                                     <i class="bi bi-box-arrow-in-down me-2"></i>Reload
+                                                </button>
+                                            }
+                                            @if (BurnTimeOf(item) is { } burnLeft)
+                                            {
+                                                <button class="dropdown-item" @onclick="() => { CloseMenu(); StartEditBurnTime(item); }" disabled="@isProcessing">
+                                                    <i class="bi bi-fire me-2"></i>Burn time (@ItemFuel.Describe(burnLeft))
                                                 </button>
                                             }
                                             <hr class="dropdown-divider" />
@@ -1191,6 +1226,79 @@
             {
                 isProcessing = false;
             }
+        }
+    }
+
+    // ----- Stage 14: a light item's burn time -----
+
+    private CharacterItem? editingBurnItem;
+    // Worked in seconds (as stored); shown in whole minutes, rounded up the same way everywhere
+    private int editingBurnSeconds;
+    private int burnSecondsAtStart;
+
+    private int EditingBurnMinutes
+    {
+        get => MinutesOf(editingBurnSeconds);
+        set => editingBurnSeconds = Math.Clamp(value, 0, ItemFuel.MaxBurnMinutes) * 60;
+    }
+
+    private static int MinutesOf(long seconds) => (int)Math.Min(ItemFuel.MaxBurnMinutes, (Math.Max(0, seconds) + 59) / 60);
+
+    /// <summary>The burn time an item has now (lit: what its light has left), or null when it doesn't burn fuel.</summary>
+    private long? BurnTimeOf(CharacterItem item) =>
+        ItemFuel.Remaining(item, item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId), Character);
+
+    private int FullBurnSeconds(CharacterItem item) =>
+        Math.Max(0, (item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId))?.BurnSeconds ?? 0);
+
+    private void StartEditBurnTime(CharacterItem item)
+    {
+        editingBurnItem = item;
+        editingBurnSeconds = (int)Math.Clamp(BurnTimeOf(item) ?? 0, 0, ItemFuel.MaxBurnSeconds);
+        burnSecondsAtStart = editingBurnSeconds;
+    }
+
+    private async Task SaveBurnTimeAsync()
+    {
+        if (editingBurnItem is not { } item)
+            return;
+        var seconds = Math.Clamp(editingBurnSeconds, 0, ItemFuel.MaxBurnSeconds);
+        if (seconds == burnSecondsAtStart)
+        {
+            // Nothing changed: no fuel added by rounding to minutes
+            editingBurnItem = null;
+            return;
+        }
+        isProcessing = true;
+        ClearFeedback();
+        try
+        {
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => burnTimeSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, seconds));
+            if (error != null)
+            {
+                ShowFeedback(Threa.Services.UserErrors.Describe(error) ?? "The burn time wasn't set.", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
+            await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = CharacterId,
+                UpdateType = CharacterUpdateType.InventoryChanged,
+                CampaignId = TableId.ToString(),
+                SourceId = "GM",
+                Description = $"Set {GetItemName(item)}'s burn time to {ItemFuel.Describe(seconds)}"
+            });
+            ShowFeedback($"{GetItemName(item)}: {ItemFuel.Describe(seconds)} of burn time", "alert-success", "bi-check-circle");
+            editingBurnItem = null;
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
+        finally
+        {
+            isProcessing = false;
         }
     }
 

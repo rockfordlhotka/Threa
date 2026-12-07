@@ -17,8 +17,20 @@ public class SceneDal : ISceneDal
         t.RoundSprint, t.RoundDifficultTerrain,
         json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
         json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
-        t.LayerId, t.ItemTemplateId, t.Light
+        t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @"
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
+
+    // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
+    // Light key of each effect's behavior state, stored as the effect's CustomProperties text), as a
+    // JSON array; a state that isn't JSON is skipped
+    private const string EffectState = "CASE WHEN json_valid(json_extract(e.value, '$.CustomProperties')) THEN json_extract(e.value, '$.CustomProperties') END";
+    private const string CharacterLights = @"(
+        SELECT json_group_array(json(json_extract(" + EffectState + @", '$.Light')))
+        FROM json_each(c.Json, '$.Effects') e
+        WHERE json_type(" + EffectState + @", '$.Light') = 'object'
+          AND coalesce(json_extract(e.value, '$.IsActive'), 1) <> 0
+          AND (json_extract(e.value, '$.ExpiresAtEpochSeconds') IS NULL
+               OR json_extract(e.value, '$.ExpiresAtEpochSeconds') > coalesce(json_extract(c.Json, '$.CurrentGameTimeSeconds'), 0)))";
 
     private readonly SqliteDatabase _db;
 
@@ -600,7 +612,8 @@ public class SceneDal : ISceneDal
             IsDead = !reader.IsDBNull(22) && reader.GetInt64(22) != 0,
             IsPassedOut = !reader.IsDBNull(23) && reader.GetInt64(23) != 0,
             FatValue = reader.IsDBNull(24) ? 0 : reader.GetInt32(24),
-            VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25)
+            VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25),
+            Lights = ReadLights(reader, 29)
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
         RoundDifficultTerrain = reader.GetInt64(20) != 0,
@@ -608,4 +621,26 @@ public class SceneDal : ISceneDal
         ItemTemplateId = reader.IsDBNull(27) ? null : reader.GetInt32(27),
         Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28))
     };
+
+    // The character's effects' lights (CharacterLights); one that doesn't read as a light is left out
+    private static List<EffectLightDto> ReadLights(SqliteDataReader reader, int column)
+    {
+        if (reader.IsDBNull(column))
+            return [];
+        var lights = new List<EffectLightDto>();
+        using var array = JsonDocument.Parse(reader.GetString(column));
+        foreach (var element in array.RootElement.EnumerateArray())
+        {
+            try
+            {
+                if (element.Deserialize<EffectLightDto>() is { } light)
+                    lights.Add(light);
+            }
+            catch (JsonException)
+            {
+                // A light with values of the wrong kind lights nothing
+            }
+        }
+        return lights;
+    }
 }

@@ -171,6 +171,13 @@ public class ItemActivationService
 
         if (IsOn(character, item.Id, effect) == on)
             throw new InvalidOperationException($"{effect.Name} is already {(on ? "on" : "off")}.");
+        // A light item's fuel (stage 14): lit, its light lasts as long as the fuel; empty, it won't light
+        var burns = on && ItemFuel.Burns(template) && EffectLights.Of(effect.BehaviorState) != null;
+        var fuel = burns ? ItemFuel.Stored(item, template) : 0;
+        if (burns && fuel <= 0)
+            throw new InvalidOperationException(ItemFuel.UsedUpWhenBurnedOut(template)
+                ? $"{name} has burned out."
+                : $"{name} is empty: the GM sets its burn time when it's refilled.");
         if (effect.ToggleApCost > 0)
         {
             if (character.CannotActReason is { } cannotAct)
@@ -189,7 +196,17 @@ public class ItemActivationService
             if (!result.Success)
                 throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned {(on ? "on" : "off")}.");
             string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
-            return new ActivationOutcome($"{character.Name} turns {effect.Name} {(on ? "on" : "off")} ({name}){paid}", false, null);
+            string burning = "";
+            if (burns && result.AppliedEffects.FirstOrDefault() is { CreatedAtEpochSeconds: { } lit } applied)
+            {
+                // It goes out when the fuel runs out: the time system ends it then (the character's
+                // save writes back what's left if it goes out sooner, ItemFuel)
+                applied.ExpiresAtEpochSeconds = lit + fuel;
+                // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
+                applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
+                burning = $", {ItemFuel.Describe(fuel)} of burn time";
+            }
+            return new ActivationOutcome($"{character.Name} turns {effect.Name} {(on ? "on" : "off")} ({name}{burning}){paid}", false, null);
         };
     }
 

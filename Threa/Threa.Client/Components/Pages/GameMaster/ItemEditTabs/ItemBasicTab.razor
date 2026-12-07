@@ -50,6 +50,19 @@
         <NumericSelectorRow Property="Vm.GetPropertyInfo<int?>(() => Item.MaxDurability)" />
     }
 
+    @* Stage 14: a light item's fuel (a torch, a lantern's oil, a flashlight's batteries) *@
+    <tr>
+        <td>@(Vm.GetPropertyInfo(() => Item.BurnMinutes).FriendlyName)</td>
+        <td>
+            <RadzenNumeric TValue="int?" @bind-Value="Item.BurnMinutes" Min="0" Max="GameMechanics.Items.ItemFuel.MaxBurnMinutes" Placeholder="Doesn't burn out" Style="width: 10em" Name="burnMinutes" />
+            <span class="text-danger">@(Vm.GetPropertyInfo(() => Item.BurnMinutes).ErrorText)</span>
+            <small class="text-muted ms-2">
+                A light's fuel when full (a torch: 60). Its light is a switchable effect with a light (Effects tab); lit, it
+                burns down with game time. Run out, a consumable is used up; anything else is empty until the GM sets its burn time.
+            </small>
+        </td>
+    </tr>
+
     <tr>
         <td>Rarity</td>
         <td>
@@ -135,6 +148,10 @@
                     }
                 </div>
                 <small class="text-muted">Select all slots this item can be equipped in.</small>
+                @if (!EquipmentRules.IsEquippableType(Item.ItemType) && Item.GivesLightWhenEquipped && Item.EquipmentSlots.Count == 0)
+                {
+                    <div class="small text-warning" data-testid="light-needs-slot">A light is equipped to be lit: pick where it's carried (a hand, the belt, the head).</div>
+                }
             </td>
         </tr>
         <tr>
@@ -183,8 +200,10 @@
     /// <summary>Why the typed tag can't be added (a comma), or null.</summary>
     private string? TagRefusal => GameMechanics.TemplateTags.Refusal(NewTagInput);
 
-    private bool ShowEquipmentSection => Item.ItemType is ItemType.Weapon or ItemType.Armor
-        or ItemType.Shield or ItemType.Jewelry or ItemType.Clothing or ItemType.Implant;
+    // An equippable type, or (stage 14) a light of any type (a Consumable torch, a Tool lantern: equippable
+    // by its while-equipped light, EquipmentRules.IsEquippable), or one that already has slots (never hidden)
+    private bool ShowEquipmentSection => EquipmentRules.IsEquippableType(Item.ItemType)
+        || Item.GivesLightWhenEquipped || Item.EquipmentSlots.Count > 0;
 
     /// <summary>Returns the available equipment slots for the current item type.</summary>
     private IEnumerable<EquipmentSlot> GetAvailableEquipmentSlots()
