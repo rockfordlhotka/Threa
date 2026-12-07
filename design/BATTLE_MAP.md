@@ -1,7 +1,7 @@
 # Battle Map
 
-**Status: proposal.** Nothing here is built. Sections marked **Decision** need Rocky's answer before
-the stage that depends on them; each has a recommendation.
+**Status: proposal.** Nothing here is built. Points marked **Decided** are Rocky's; those marked
+**Open**, and the [Rules gaps](#rules-gaps), need his answer before the stage that depends on them.
 
 A two-dimensional surface for a table: the GM loads a map image, places tokens for characters, NPCs
 and things, and the game knows where everything is. From positions the game works out distance and
@@ -176,7 +176,7 @@ Editing the library map later doesn't change a running scene; the GM edits the s
 |-------|-----|-----------------|
 | `Scenes` | The snapshot, layer visibility, door states, trigger state, `Version` | GM edits; concurrency as tables have it |
 | `SceneTokens` | One per token | Moves are frequent single-row writes; no whole-scene save, no conflicts between two players moving |
-| `SceneExploration` | One per scene and character | What that character has seen (fog memory) |
+| `SceneExploration` | One per scene and character | What that character has seen (fog memory) and where it last saw each token |
 | `MapImages` | Binary image, content type, hash | See below |
 
 ### Tokens
@@ -202,11 +202,11 @@ Token
 
 Map images are 2-30 MB; the `Images` table's string column isn't for that.
 
-**Decision: where image bytes live.** Recommended: a `MapImages` table with a BLOB column in the
-same SQLite database, read and written as streams, capped (e.g. 8192 px a side, 30 MB), keyed by
-hash so re-imports don't duplicate. One file still backs up and restores the whole game
-(`k8s/db-pull.sh`). The alternative, files on the pod's volume next to the database, keeps the
-database small but makes backup two things. Images are served by an authorized endpoint
+**Decided (Rocky 2026-12-06): image bytes are BLOBs in the database.** A `MapImages` table with a
+BLOB column in the same SQLite database, read and written as streams, capped (e.g. 8192 px a
+side, 30 MB), keyed by hash so re-imports don't duplicate. One file still backs up and restores
+the whole game (`k8s/db-pull.sh`). `IMapImageDal` deals in streams and ids only, so a Postgres
+DAL (`bytea` / large objects) would fit behind it unchanged. Images are served by an authorized endpoint
 (`GET /maps/images/{id}`: the map's GM, or a member of a table with a scene that uses it) with
 long cache headers.
 
@@ -238,13 +238,29 @@ For each player character token, the server computes:
 3. **Visible now** = sight polygon ∩ (lit area ∪ whatever the character sees without light).
 4. **Explored** = everything ever visible, kept per character in `SceneExploration` as a coarse
    bitmask (a quarter square per bit): cheap to union, bounded in size.
+5. **Last seen**: when a token that was visible stops being visible (it moved out of sight, or
+   the viewer did), the viewer keeps a marker where it was last seen, with the game time. The
+   marker goes when the token is seen again, or when the viewer sees that spot and the token
+   isn't there. Kept per character with the exploration.
 
 A player's view is then: visible now (map, visible tokens, open/closed doors); explored (map
-dimmed, no tokens); the rest black. Tokens are sent only if in "visible now" and not hidden.
+dimmed, with last-seen markers drawn as ghosts, no live tokens); the rest black. A token's real
+position is sent only while it is in "visible now" and not hidden, so **sneaking works**: an NPC
+that slips out of sight is known only by where it was. The same holds the other way round for NPC
+agents (`get_surroundings` gives an NPC last-seen positions, not the truth).
 
-- **Decision: party vision.** Recommended default: each player sees what **any** player character
-  at the table sees (one shared view; less "what do you see?" relay, and it suits a table that
-  talks). Per-character vision is a scene setting for when it matters (a split party, a scout).
+**Decided (Rocky 2026-12-06): shared or per-character, the GM switches.** A scene has a
+`VisionMode`:
+
+- **Shared** (the default, right outside rounds): every player sees what any player character at
+  the table sees, has explored, or last saw.
+- **PerCharacter** (for rounds, "when time and details matter", or a split party): each player
+  sees only their own character's.
+
+The GM switches at any time from the map toolbar, and Start Combat offers the switch. Exploration
+and last-seen are **always recorded per character**; Shared is the union of the party's (the most
+recent last-seen wins), so switching either way loses nothing and nothing has to be recomputed.
+
 - The GM sees everything, with fog drawn as a tint, and can **view as** any character.
 - The GM can reveal or re-hide areas by hand (a brush), and reset exploration.
 - **The background image itself is sent whole.** Fog is drawn over it in the browser, so a player
@@ -265,13 +281,19 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
 - Beyond Extreme: the attack is refused with a message (RANGED_WEAPONS_SCIFI.md notes the
   Extreme-range limit as not implemented; the map makes it implementable).
 - Melee needs the target within reach (Range 1, plus the weapon's reach if weapons gain one).
-- **Decision: rounding.** `Movement.MetersToRange` rounds down (5 m is Range 2). For range
-  *categories* rounding up is the natural reading (17 m is past a bow's Short Range of 4 = 16 m).
-  Recommended: round up for weapon range, and say so in COMBAT_SYSTEM.md.
-- **Decision: warn or refuse.** Recommended: no line of sight, out of reach and beyond Extreme are
-  **refusals** for players and agents, with a GM "allow anyway" on the GM table (the map can be
-  wrong or behind the fiction). Range category and cover are **filled in** and shown; the GM can
-  change them.
+- **Decided (Rocky 2026-12-06): round up.** A distance past a range value's meters is the next
+  range value (17 m is past a bow's Short Range of 4 = 16 m). `Movement.MetersToRange` rounds
+  down today; weapon range gets its own conversion, and COMBAT_SYSTEM.md says so.
+- **Open: the range scale itself.** COMBAT_SYSTEM.md and MOVEMENT.md say Distance = Range²
+  (1 m, 4 m, 9 m, 16 m ...; a pistol's Short Range is 4 = 16 m). Rocky described it on 2026-12-06
+  as exponential: Range 0 is touch (swords, spears), Range 1 is 16 m, 2 is 32 m, 3 is 64 m. Those
+  are different scales, and weapon Short Range values and the movement ranges depend on which
+  holds. The map works in meters and converts in one function, so it waits on this without
+  changing shape; the rules documents need to be settled first.
+- **Decided (Rocky 2026-12-06): refuse, with a GM override.** No line of sight, out of reach and
+  beyond Extreme are **refusals** for players and agents, with a GM "allow anyway" on the GM table
+  (the map can be wrong or behind the fiction). Range category and cover are **filled in** and
+  shown; the GM can change them.
 
 ### Cover
 
@@ -301,8 +323,8 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   attack, GM discretion"), nothing more.
 - The GM moves any token without checks or cost (and can undo a player's move). Round end
   (`TableTimeService`) clears `MovedThisRound`.
-- **Decision: who may move when.** Recommended: a player moves their own token at any time, as
-  acting outside your phase isn't blocked today; the GM can lock token movement for the scene.
+- **Decided (Rocky 2026-12-06):** a player moves their own token at any time, as acting outside
+  your phase isn't blocked today; the GM can lock token movement for the scene.
 
 ### Area effects and locations
 
@@ -342,11 +364,28 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
 
 ## Client
 
-**Decision: rendering.** Recommended: one ES module (`wwwroot/js/map/`), plain Canvas 2D on
-stacked canvases (map, grid, tokens, fog, tools), no build step and no framework, matching a repo
-that has no JS toolchain. Panning, zooming and dragging happen entirely in the browser; Blazor
-hears only finished gestures. If lighting effects or very large maps outgrow Canvas 2D, PixiJS
-(what Foundry draws with) is the step up, behind the same interop.
+**Decided (Rocky 2026-12-06): a GPU renderer, with room for spell and explosion effects.** The
+map is drawn with **PixiJS** (WebGL / WebGPU; what Foundry draws with): a scene graph of
+containers that maps onto the layers, sprites for tokens and art, masks and blend modes for fog
+and light, filters and shaders for glow, blur and distortion, and particle emitters. It is
+vendored as one pinned ES module under `wwwroot/js/map/` and loaded by Threa's own module, so
+there is still no JS build step. Panning, zooming and dragging happen entirely in the browser;
+Blazor hears only finished gestures.
+
+**Effects** are a layer above the tokens, driven by the server like everything else:
+
+- An effect is a named, data-described animation (`fireball`, `explosion`, `muzzle-flash`,
+  `heal`, `beam`): particles, a sprite sequence or a shader, with a duration. The set lives in
+  the module and grows without touching the server.
+- The server publishes `MapEffectMessage { Effect, From?, To?, Radius?, Color? }` when something
+  that has one happens: a resolved exchange (a shot from attacker to target, hit or miss), an
+  area template going off, an effect template applied, a trap. A viewer is sent it only if they
+  can see where it happens.
+- Which effect goes with what is data on the thing: an item template (a weapon or ammo's shot and
+  impact), a spell definition, an effect template, a region trigger. Nothing is hard-coded by name.
+- Lasting effects (a wall of fire, a fog cloud, a burning torch) are a region or a light with a
+  looping effect attached, so they persist for late joiners and end with the region.
+- A "reduce motion" setting on the client turns animations into a brief static marker.
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
@@ -408,14 +447,17 @@ One PR each; each leaves the app working.
    tokens; everyone sees everything; ruler and ping; live updates.
 4. **Universal VTT import, walls and doors**: importer; wall/door editor; moves stop at walls;
    doors open and close.
-5. **Vision**: sight, lights, fog and exploration, hidden tokens, view-as, the fog brush.
+5. **Vision**: sight, lights, fog and exploration, last-seen markers, shared / per-character
+   switch, hidden tokens, view-as, the fog brush.
 6. **Layers**: overlay / object / GM layers, reveal, object tokens, GM notes.
 7. **Combat**: range, line of sight and cover into the targeted exchange; pick targets on the
    map; area templates.
 8. **Movement**: `CombatService.Sprint`, per-round metering, terrain, moving flags.
 9. **Regions and triggers**: traps, GM prompts, automatic triggers.
 10. **NPC agents**: `get_surroundings`, `move`.
-11. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
+11. **Effects**: the effects layer, `MapEffectMessage`, effect names on item templates, effect
+    templates and triggers; a first set (shot, impact, explosion, heal).
+12. **Later**: Foundry scene import, Universal VTT export, hex grids, light sources from items
     (a lit torch in hand), spell locations on regions, per-player image cropping.
 
 Stages 1-3 give a usable shared map; 4-6 make it a VTT; 7-10 are what the other VTTs don't do,
