@@ -427,6 +427,11 @@ internal static class SchemaInitializer
     {
         if (!ColumnExists(connection, transaction, "SceneExploration", "IsNpc"))
             Execute(connection, transaction, "ALTER TABLE SceneExploration ADD COLUMN IsNpc INTEGER NOT NULL DEFAULT 0");
+        // Rows stage 5 made for NPCs (the GM's fog brush on an NPC) are NPC rows: a row's IsNpc never
+        // changes once written, so they would feed the party's Shared vision for good
+        Execute(connection, transaction, @"
+            UPDATE SceneExploration SET IsNpc = 1
+            WHERE IsNpc = 0 AND CharacterId IN (SELECT Id FROM Characters WHERE json_extract(Json, '$.IsNpc') = 1)");
     }
 
     // design/BATTLE_MAP.md "Built (stage 8)": the sprint a token's character took this round

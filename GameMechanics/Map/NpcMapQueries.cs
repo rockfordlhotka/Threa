@@ -439,8 +439,14 @@ public sealed class NpcMapQueries
         {
             var (cx, cy) = SceneCommand.Clamp(ctx.Scene, x, y);
             var point = new MapPoint(cx * mps, cy * mps);
+            // Named only when the NPC sees who it is: an unseen token's square is just taken
             if (StandingIn(point) is { } there)
-                return new NpcMovePlan { Refusal = $"{NameOf(there)} is there." };
+                return new NpcMovePlan
+                {
+                    Refusal = (await SightAsync(ctx, npcId))?.Eye.Sees.Contains(there.Id) == true
+                        ? $"{NameOf(there)} is there."
+                        : "That square is taken."
+                };
             goal = new MapPathGoal { Point = point };
             destination = $"to ({M(cx)}, {M(cy)})";
         }
@@ -456,8 +462,11 @@ public sealed class NpcMapQueries
         {
             if (search.GaveUp)
                 return new NpcMovePlan { Refusal = $"The way there is too long to work out: move {npcName} closer first (in steps)." };
-            // Would it get there with every door open? Then a closed door is in the way
-            var opened = ctx.Walls.Select(w => w.Door != DoorKind.None ? w with { DoorState = DoorState.Open } : w).ToList();
+            // Would it get there with the doors it sees open? Then a closed door is in the way (a door
+            // it doesn't see, a secret one above all, stays shut: the answer mustn't give it away)
+            var eye = (await SightAsync(ctx, npcId))?.Eye;
+            var opened = ctx.Walls.Select(w => w.Door != DoorKind.None && eye != null && SeesDoor(eye, w, mps)
+                ? w with { DoorState = DoorState.Open } : w).ToList();
             var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height) != null;
             return new NpcMovePlan
             {
@@ -632,12 +641,12 @@ public sealed class NpcMapQueries
             var rounds = seconds / GameRules.SecondsPerRound;
             return rounds == 1 ? "1 round ago" : $"{rounds} rounds ago";
         }
-        if (seconds < 3600)
+        if (seconds < GameRules.SecondsPerHour)
         {
             var minutes = seconds / GameRules.SecondsPerMinute;
             return minutes == 1 ? "1 minute ago" : $"{minutes} minutes ago";
         }
-        var hours = seconds / 3600;
+        var hours = seconds / GameRules.SecondsPerHour;
         return hours == 1 ? "1 hour ago" : $"{hours} hours ago";
     }
 }

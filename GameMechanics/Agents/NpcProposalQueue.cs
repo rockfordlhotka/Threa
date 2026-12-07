@@ -156,6 +156,7 @@ public class NpcProposalQueue
         ProposalKind.Unequip => "equipment change",
         ProposalKind.Toggle => "item effect toggle",
         ProposalKind.UseItem => "item use",
+        ProposalKind.Move => "move",
         _ => "buy-forward declaration"
     };
 }

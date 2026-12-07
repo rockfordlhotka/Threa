@@ -791,7 +791,8 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   last look (per NPC in `SceneVisionCache`; its sight polygon kept while it and the walls stay put), so
   scenes cost nothing more for NPCs nobody asks about, and what players are sent is unchanged.
   - Its explored cells and last-seen records are kept like a player character's, in
-    `SceneExploration` (migration 13: `IsNpc`), and kept apart: `ISceneExplorationDal.GetExplorationAsync`
+    `SceneExploration` (migration 13: `IsNpc`, set too on rows stage 5 had made for NPCs, the GM's
+    fog brush on one), and kept apart: `ISceneExplorationDal.GetExplorationAsync`
     gives the party's rows unless asked for the NPCs', so Shared vision, the GM's party fog, the fog
     brush and view-as never see them; a row's `IsNpc` is set when it's added and never changes, the fog
     brush (`FogEditor`) refuses an NPC ("The fog brush is for the players' characters: an NPC sees for
@@ -837,11 +838,13 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     ("The way there is too long to work out: move Goblin closer first", `MapPathfinding.Search`'s
     `GaveUp`). Other tokens are no obstacle on the way (nothing checks moving through them anywhere), but
     **a move never ends on another character's token** (footprints overlapping): a point there is
-    refused, a cut-short move stops on a free square (`MapPathfinding.Cut`'s `free`), and a last-seen spot
-    someone stands on is approached to the nearest free square. **Doors are never opened**: a way only
-    through a closed (or locked, or secret) door is refused as "a closed door is in the way (the GM
-    opens doors)", found by searching again with every door open; no way at all is "can't find a way
-    there". An agent door tool is a later step.
+    refused ("Borin is there." only when the NPC sees Borin; else "That square is taken.", so the agent
+    can't probe squares for hidden tokens), a cut-short move stops on a free square
+    (`MapPathfinding.Cut`'s `free`), and a last-seen spot someone stands on is approached to the
+    nearest free square. **Doors are never opened**: a way only through a closed (or locked, or
+    secret) door the NPC sees is refused as "a closed door is in the way (the GM opens doors)", found by
+    searching again with the doors it sees open (a door it doesn't see, a secret one above all, is
+    never named); no way at all is "can't find a way there". An agent door tool is a later step.
   - **Toward a character it sees**: the end is the nearest square (along the way) whose middle is
     within melee reach of the target (`MapQueries.MeleeReach` on the grid, as attacks count it), from
     which it has a line of sight to it, and where its token wouldn't overlap anyone's, the target's

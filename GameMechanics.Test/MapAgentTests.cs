@@ -390,6 +390,54 @@ public class MapAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task Move_ToATakenSquare_NamesOnlyWhoTheNpcSees()
+    {
+        var w = await SetupAsync();
+        // Borin in sight; Alia behind a wall
+        await SceneAsync(w.TableId, [Wall(0, 4, 20, 4)], (w.Goblin, 1.5, 1.5), (w.Borin, 5.5, 1.5), (w.Alia, 5.5, 8.5));
+
+        var seen = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 }, null));
+        var unseen = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 5.5, ToY = 8.5 }, null));
+
+        Assert.AreEqual("Borin is there.", seen.Message);
+        Assert.AreEqual("That square is taken.", unseen.Message, "an unseen token isn't named");
+    }
+
+    [TestMethod]
+    public async Task Move_OutOfADarkRoom_ADoorItDoesntSee_NotNamed()
+    {
+        var w = await SetupAsync();
+        // The room's door is 2.5 m off in the dark: the Goblin doesn't see it, so it isn't told of it
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Cell",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps }, AmbientLight = 0,
+                Walls = Room(MapDoorState.Closed)
+            }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 6.5, ToY = 2 }, null));
+
+        StringAssert.Contains(ex.Message, "can't find a way there");
+        Assert.IsFalse(ex.Message.Contains("door"), ex.Message);
+    }
+
+    [TestMethod]
+    [DataRow(0L, "just now")]
+    [DataRow(3L, "1 round ago")]
+    [DataRow(120L, "2 minutes ago")]
+    [DataRow(3600L, "1 hour ago")]
+    [DataRow(7300L, "2 hours ago")]
+    public void Ago_Seconds_Words(long seconds, string words) => Assert.AreEqual(words, NpcMapQueries.Ago(seconds));
+
+    [TestMethod]
     public async Task Move_OutOfAClosedRoom_ThroughALockedDoor_Refused()
     {
         var w = await SetupAsync();
