@@ -265,7 +265,26 @@ happens. A skip has no rules of its own, and nothing piles up for the end of the
 - A deferred action that completes during a skip (a reload, medical healing) is carried out at
   that moment, as at the end of a round.
 - Whether anyone would die or pass out is known before the skip is saved: the GM is warned
-  first (a separate change).
+  first (below).
+
+### Warning the GM Before a Skip
+
+Rocky 2026-12-06: a wounded character really can die over a skip of turns or hours; watching for
+that is the GM's job, and the assistant warns them first. Before advancing time or setting the
+clock forward on an active table, the GM table runs the skip on freshly loaded copies of the
+table's characters (the same simulation, never saved; deferred actions of concentrations that would
+complete aren't carried out) and, if anyone would **die** or **pass out**, asks first:
+
+> During this time skip: Tired may pass out after 1 round; Wounded dies after about 47 minutes.
+> [Skip anyway] [Cancel]
+
+Deaths come from the pools and are what will happen; passing out depends on Focus rolls, so it
+"may" happen (the check rolls them once). Nothing to warn about: no question. A character the check
+couldn't load, or a check that fails, is said too. The check runs on the characters as stored: a
+skip taken while targeted exchanges are still open settles them first (their hits land in the
+pending pools), and the check doesn't count those hits, so end the round first in combat. Ending a round doesn't ask (the GM watches
+rounds as they go). `TableTimeService.PreviewAdvanceAsync`/`PreviewSetTimeAsync` →
+`TimeAdvancementService.PreviewTimeSkipAsync` → `TimeSkipPreview`.
 
 ### Combat vs Narrative Time
 

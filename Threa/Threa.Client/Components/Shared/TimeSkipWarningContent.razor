@@ -1,0 +1,17 @@
+@* The body of the "Before skipping time" question: who would die or pass out during the skip
+   (design/TIME_SYSTEM.md "Warning the GM Before a Skip"). *@
+
+<div class="time-skip-warning">
+    <p class="mb-2">During this time skip:</p>
+    <ul class="mb-2">
+        @foreach (var line in Lines)
+        {
+            <li>@line</li>
+        }
+    </ul>
+    <p class="small text-muted mb-0">Treat or move them first, or skip anyway.</p>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<string> Lines { get; set; } = [];
+}

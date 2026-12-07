@@ -318,6 +318,38 @@ public class TableTimeService
     }
 
     /// <summary>
+    /// What <see cref="AdvanceTimeAsync"/> by <paramref name="seconds"/> would do to the characters
+    /// (who would die or pass out, and when), without doing it: the GM is asked first when there's
+    /// anything to warn about. Nothing for a table that can't advance.
+    /// </summary>
+    public async Task<TimeSkipPreview> PreviewAdvanceAsync(Guid tableId, long seconds)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        if (table.Status != TableStatus.Active || seconds < GameRules.SecondsPerRound)
+            return TimeSkipPreview.None;
+        // The time the skip itself processes (whole minutes over a minute: GetSkipUnits)
+        if (GetSkipUnits(seconds) is not { } skip)
+            return TimeSkipPreview.None;
+        return await _timeAdvancement.PreviewTimeSkipAsync(tableId, skip.Seconds, table.CurrentTimeSeconds);
+    }
+
+    /// <summary>
+    /// What <see cref="SetTimeAsync"/> to <paramref name="epochSeconds"/> would do to the characters
+    /// (moving the clock forward on an active table), without doing it.
+    /// </summary>
+    public async Task<TimeSkipPreview> PreviewSetTimeAsync(Guid tableId, long epochSeconds)
+    {
+        var table = await _tablePortal.FetchAsync(tableId);
+        long seconds = epochSeconds - table.CurrentTimeSeconds;
+        if (table.Status != TableStatus.Active || seconds < GameRules.SecondsPerRound)
+            return TimeSkipPreview.None;
+        // The time the skip itself processes (whole minutes over a minute: GetSkipUnits)
+        if (GetSkipUnits(seconds) is not { } skip)
+            return TimeSkipPreview.None;
+        return await _timeAdvancement.PreviewTimeSkipAsync(tableId, skip.Seconds, table.CurrentTimeSeconds);
+    }
+
+    /// <summary>
     /// The time skip that processes <paramref name="seconds"/> on the characters: the largest
     /// unit that divides it evenly, else whole minutes (under a minute: whole rounds). Seconds
     /// left over aren't processed; characters' clocks catch up to the table's on the next

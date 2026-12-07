@@ -421,8 +421,32 @@ else
 
     private Task ExitCombat() => RunTimeControlAsync(() => TableTimeService.EndCombatAsync(TableId));
 
-    private Task AdvanceTime(int seconds) => RunTimeControlAsync(() => TableTimeService.AdvanceTimeAsync(TableId, seconds));
+    private async Task AdvanceTime(int seconds)
+    {
+        if (await ConfirmTimeSkipAsync(() => TableTimeService.PreviewAdvanceAsync(TableId, seconds)))
+            await RunTimeControlAsync(() => TableTimeService.AdvanceTimeAsync(TableId, seconds));
+    }
 
+    /// <summary>
+    /// Rocky 2026-12-06: before a time skip the GM is told who would die or pass out during it
+    /// (the skip run on copies, nothing saved) and chooses to skip anyway or not. Nothing to warn
+    /// about: no question. A check that fails is said, and asked about too.
+    /// </summary>
+    private async Task<bool> ConfirmTimeSkipAsync(Func<Task<GameMechanics.Time.TimeSkipPreview>> preview)
+    {
+        GameMechanics.Time.TimeSkipPreview? result = null;
+        Exception? checkError = null;
+        try
+        {
+            result = await preview();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Checking a time skip failed at table {TableId}", TableId);
+            checkError = ex;
+        }
+        return await Threa.Services.TimeSkipConfirmation.AskAsync(DialogService, result, checkError);
+    }
     private async Task RunTimeControlAsync(Func<Task<GameMechanics.Time.TableTimeResult>> call)
     {
         if (table == null) return;
@@ -522,7 +546,8 @@ else
     private async Task HandleActiveTimeSet(long epochSeconds)
     {
         showSetTimeModal = false;
-        await RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
+        if (await ConfirmTimeSkipAsync(() => TableTimeService.PreviewSetTimeAsync(TableId, epochSeconds)))
+            await RunTimeControlAsync(() => TableTimeService.SetTimeAsync(TableId, epochSeconds));
     }
 
 
