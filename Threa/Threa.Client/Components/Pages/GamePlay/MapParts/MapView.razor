@@ -19,6 +19,8 @@
 @inject IDataPortal<VisionModeSetter> visionPortal
 @inject IDataPortal<FogEditor> fogPortal
 @inject IMapUpdateService MapUpdates
+@inject IMapEffectService MapEffects
+@inject IDataPortal<MapEffectPlayer> effectPlayerPortal
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
 
@@ -183,6 +185,14 @@
         <div class="alert alert-secondary py-1 px-2 mb-2 small d-flex align-items-center gap-2" data-testid="map-template-tokens">
             <button type="button" class="btn btn-sm btn-outline-secondary py-0 order-last ms-auto" @onclick="ClearTemplateAsync"
                     title="Take the area off the map" data-testid="map-template-clear">Clear</button>
+            @if (view?.IsGameMaster == true)
+            {
+                @* Stage 11: the GM sets the area off; every map at the table shows the blast *@
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 order-last" @onclick="PlayTemplateEffectAsync"
+                        title="Show an explosion over the area on every map at the table" data-testid="map-template-play">
+                    <i class="bi bi-stars"></i> Play effect
+                </button>
+            }
             <span>
                 <i class="bi bi-bullseye"></i>
                 @if (templateTokens.Count == 0)
@@ -415,6 +425,7 @@
         if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
             return;
         subscription = MapUpdates.Subscribe(TableId, OnMapUpdate);
+        effectSubscription = MapEffects.Subscribe(TableId, OnMapEffect);
         // Through the single-flight reload, which also pushes the view to the canvas: the canvas
         // may already exist when the fetch finishes (and an update arriving meanwhile queues
         // another fetch instead of racing this one)
@@ -1137,7 +1148,68 @@
             return;
         disposed = true;
         subscription?.Dispose();
+        effectSubscription?.Dispose();
         await DestroyMapAsync();
         selfRef?.Dispose();
+    }
+
+    // ----- Effects (design/BATTLE_MAP.md "Built (stage 11)") -----
+
+    private IDisposable? effectSubscription;
+
+    /// <summary>
+    /// A map effect at the table (on the publisher's thread): played if this viewer may see where it
+    /// happens (<see cref="MapEffectVisibility.ForViewer"/>, here on the server: what the browser
+    /// gets has no token ids and nothing about a token it wasn't sent).
+    /// </summary>
+    private void OnMapEffect(MapEffectMessage message)
+    {
+        if (disposed)
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed || map == null)
+                return;
+            // The tokens this viewer was sent, and for a bare point what their fog says they see now
+            if (MapEffectVisibility.ForViewer(message, view?.SceneId, shownTokens,
+                    MapEffectVisibility.PointSeenBy(view?.Fog), view?.MetersPerSquare ?? GameMechanics.GameRules.DefaultMetersPerSquare) is not { } seen)
+                return;
+            try
+            {
+                await map.InvokeVoidAsync("playEffect", new
+                {
+                    effect = seen.Effect,
+                    from = seen.From is { } f ? new { x = f.X, y = f.Y } : null,
+                    to = seen.To is { } t ? new { x = t.X, y = t.Y } : null,
+                    radius = seen.Radius,
+                    color = seen.Color
+                });
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit went away
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Playing a map effect failed at table {TableId}", TableId);
+            }
+        });
+    }
+
+    // The GM sets the placed area template off: an explosion over it on every map at the table
+    private async Task PlayTemplateEffectAsync()
+    {
+        if (template == null || view?.HasScene != true)
+            return;
+        var (x, y, radius) = MapEffectPlayer.BlastOf(template, view.MetersPerSquare);
+        try
+        {
+            await effectPlayerPortal.ExecuteAsync(TableId, MapEffectNames.Explosion, x, y, radius, ""); // "": the effect's own color
+        }
+        catch (Exception ex)
+        {
+            actionError = $"The effect wasn't played: {UserErrors.Describe(ex)}";
+            StateHasChanged();
+        }
     }
 }

@@ -9,8 +9,22 @@ namespace GameMechanics.Combat;
 /// <summary>
 /// Properties for ammunition items stored in ItemTemplate.CustomProperties.
 /// </summary>
-public class AmmunitionProperties
+public class AmmunitionProperties : Map.IMapEffectSettings
 {
+    // ========== Battle map effects (design/BATTLE_MAP.md "Effects"; null: the weapon's) ==========
+
+    /// <summary>The map effect a shot with this round plays (<see cref="Map.MapEffectNames"/>; null: the weapon's).</summary>
+    [JsonPropertyName("shotEffect")]
+    public string? ShotEffect { get; set; }
+
+    /// <summary>The map effect a hit with this round plays on the target (null: the weapon's).</summary>
+    [JsonPropertyName("impactEffect")]
+    public string? ImpactEffect { get; set; }
+
+    /// <summary>The effects' color, CSS hex (null: the weapon's).</summary>
+    [JsonPropertyName("effectColor")]
+    public string? EffectColor { get; set; }
+
     /// <summary>Whether this item is ammunition.</summary>
     [JsonPropertyName("isAmmunition")]
     public bool IsAmmunition { get; set; }

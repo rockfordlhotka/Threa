@@ -235,6 +235,7 @@ public sealed class AttackOptions
             WeaponItemId = weapon.ItemId,
 
             AmmoDamageModifier = weapon.AmmoDamageModifier,
+            MapEffects = weapon.MapEffects,
             SupportsSingle = weapon.SupportsSingle,
             SupportsBurst = weapon.SupportsBurst,
             SupportsSuppression = weapon.SupportsSuppression,
@@ -390,6 +391,7 @@ public sealed class AttackOptions
 
             // Damage modifier and on-hit effects of the loaded ammo type (the round, not the magazine)
             int ammoDamageModifier = 0;
+            AmmunitionProperties? loadedProps = null;
             if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
             {
                 var loaded = ammoTemplates
@@ -397,6 +399,7 @@ public sealed class AttackOptions
                     .FirstOrDefault(a => a.Props != null && !a.Props.IsContainer &&
                         string.Equals(a.Props.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
                 ammoDamageModifier = loaded.Props?.DamageModifier ?? 0;
+                loadedProps = loaded.Props;
                 // The round's own on-hit effects (its ammunition settings and item effects) go with a
                 // shot from this weapon
                 if (loaded.Template != null)
@@ -407,6 +410,8 @@ public sealed class AttackOptions
             result.Add(new RangedWeaponInfo
             {
                 ItemId = item.Id,
+                // What a shot plays on the battle map, from the round loaded now (stage 11)
+                MapEffects = Map.MapEffectChoice.ForWeapon(rangedProps, loadedProps),
                 TemplateId = template.Id,
                 Name = template.Name,
                 SkillName = skillName,

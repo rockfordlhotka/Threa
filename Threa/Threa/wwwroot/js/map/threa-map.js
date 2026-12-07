@@ -12,6 +12,8 @@
 // explored, dimmed where explored, clear where a character of theirs sees now; the GM's as a tint),
 // last-seen markers as ghosts, and the lights as glows. With editFog on, the 'fog-brush' tool paints
 // a stroke that goes to .NET once, when the press ends (FogBrushed).
+// Effects (stage 11): playEffect draws a named, transient animation (shot, impact, explosion...)
+// the server sent this viewer; nothing persists after it ends.
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -1137,6 +1139,191 @@ class ThreaMap {
         // For tests and the page: where the template is, in squares
         if (this.host) this.host.dataset.template = `${spec.kind} ${from.x.toFixed(2)},${from.y.toFixed(2)}`;
     }
+
+    // ----- Effects (stage 11) -----
+    // Named, transient animations the server sends (MapEffectMessage, already filtered for this
+    // viewer): drawn with Graphics on a layer over the tokens, each for its duration, then gone.
+    // EFFECTS below is the set; a name it doesn't have gets a plain marker.
+
+    /**
+     * Plays an effect: { effect, from?: {x, y}, to?: {x, y} (squares), radius? (meters), color? ('#rrggbb') }.
+     * A hit's impact waits for a shot still flying to the same point. With reduced motion, a brief
+     * static marker instead.
+     */
+    playEffect(spec) {
+        if (this.destroyed || !this.app || !this.scene || !spec) return;
+        const name = String(spec.effect || '');
+        // Own names only ('constructor' and the like aren't effects)
+        const def = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : EFFECTS.generic;
+        const from = spec.from ? { x: spec.from.x * BASE, y: spec.from.y * BASE } : null;
+        const to = spec.to ? { x: spec.to.x * BASE, y: spec.to.y * BASE } : null;
+        const at = to || from;
+        if (!at) return;
+        const mps = this.scene.metersPerSquare > 0 ? this.scene.metersPerSquare : 1.5;
+        const fx = {
+            name, def, from, to, at,
+            radius: spec.radius > 0 ? spec.radius / mps * BASE : null,
+            color: parseColor(spec.color, def.color),
+            seed: Array.from({ length: 24 }, () => Math.random())
+        };
+        const layer = this.ensureEffectsLayer();
+        const g = new Graphics();
+        g.threaEffect = name;
+        layer.addChild(g);
+        this.effectLog = [...(this.effectLog || []).slice(-19), name];
+        if (this.host) this.host.dataset.lastEffect = name;
+
+        const reduced = reducedMotion();
+        if (reduced) {
+            // A brief static marker where it happens (a shot: a line to the target)
+            g.threaReduced = true;
+            if (def.travels && from && to) {
+                // A shot or beam: a still line to the target
+                const s = 1 / this.world.scale.x;
+                g.moveTo(from.x, from.y).lineTo(to.x, to.y).stroke({ width: Math.max(3 * s, BASE * 0.05), color: fx.color, alpha: 0.85 })
+                    .circle(to.x, to.y, Math.max(4 * s, BASE * 0.08)).fill({ color: fx.color });
+            } else {
+                this.drawEffectFrame(g, fx, def.still ?? 0.5);
+            }
+            setTimeout(() => { if (!g.destroyed) g.destroy(); }, Math.max(900, def.ms));
+            return;
+        }
+        // An impact on a point a shot is still flying to starts when it arrives
+        const now = performance.now();
+        let delay = 0;
+        if (!def.travels && to) {
+            for (const f of this.inFlight || [])
+                if (f.end > now && Math.abs(f.x - to.x) < 1 && Math.abs(f.y - to.y) < 1) delay = Math.max(delay, f.end - now);
+        }
+        if (def.travels && to) {
+            this.inFlight = (this.inFlight || []).filter(f => f.end > now);
+            this.inFlight.push({ x: to.x, y: to.y, end: now + def.ms });
+        }
+        const start = now + delay;
+        g.visible = delay <= 0;
+        const tick = () => {
+            if (g.destroyed || this.destroyed) {
+                this.app?.ticker?.remove(tick);
+                return;
+            }
+            const elapsed = performance.now() - start;
+            if (elapsed < 0) return;
+            if (elapsed >= def.ms) {
+                this.app.ticker.remove(tick);
+                g.destroy();
+                return;
+            }
+            g.visible = true;
+            this.drawEffectFrame(g, fx, elapsed / def.ms);
+        };
+        this.app.ticker.add(tick);
+    }
+
+    /** The effects on the map now (for browser tests): { name, reduced, visible } (an impact waiting for its shot isn't visible yet). */
+    shownEffects() {
+        if (!this.effectsLayer) return [];
+        return this.effectsLayer.children.map(c => ({ name: c.threaEffect, reduced: !!c.threaReduced, visible: c.visible }));
+    }
+
+    // The effects go over the tokens, templates and ruler, under the pings, for everyone; a fogged
+    // player's are masked to what they see now (maskEffects)
+    ensureEffectsLayer() {
+        if (!this.effectsRoot) {
+            this.effectsRoot = new Container();
+            this.effectsLayer = new Container();
+            this.effectsRoot.addChild(this.effectsLayer);
+        }
+        const pings = this.world.getChildIndex(this.layers.pings);
+        if (this.effectsRoot.parent !== this.world || this.world.getChildIndex(this.effectsRoot) !== pings - 1) {
+            // Not placed yet, or a layer made since (a template's) went in above it
+            if (this.effectsRoot.parent) this.effectsRoot.parent.removeChild(this.effectsRoot);
+            this.world.addChildAt(this.effectsRoot, this.world.getChildIndex(this.layers.pings));
+        }
+        this.maskEffects();
+        return this.effectsLayer;
+    }
+
+    // A fogged player sees an effect only where they see the map now: the effects are masked with
+    // the fog's "seen now" area (each eye's sight polygon, where it is lit or within its darkness
+    // radius, as drawFog clears it), so nothing draws over the fog while effects stay above the
+    // tokens. The GM's tint and views without fog aren't masked. Made again when the fog changes
+    maskEffects() {
+        const fog = this.vision && this.vision.fog;
+        const want = fog && !fog.tint && this.scene ? fog : null;
+        if (this.effectsMaskOf === want && (want === null || this.effectsMask)) return;
+        if (this.effectsMask) {
+            this.effectsLayer.mask = null;
+            this.effectsMask.destroy({ texture: true, textureSource: true });
+            this.effectsMask = null;
+        }
+        this.effectsMaskOf = want;
+        if (!want) return;
+
+        const w = Math.max(1, this.scene.widthSquares), h = Math.max(1, this.scene.heightSquares);
+        const pps = Math.max(4, Math.min(32, Math.floor(4096 / Math.max(w, h))));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(w * pps);
+        canvas.height = Math.ceil(h * pps);
+        const ctx = canvas.getContext('2d');
+        // The lit cells in sight now, scaled up as the fog draws them
+        let lit = null;
+        if (!want.allLit && want.litNow) {
+            const cells = document.createElement('canvas');
+            cells.width = Math.max(1, want.columns);
+            cells.height = Math.max(1, want.rows);
+            const cctx = cells.getContext('2d');
+            const image = cctx.createImageData(cells.width, cells.height);
+            const bits = atob(want.litNow);
+            for (let i = 0; i < want.columns * want.rows; i++)
+                if ((bits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) image.data[i * 4 + 3] = 255;
+            cctx.putImageData(image, 0, 0);
+            lit = cells;
+        }
+        ctx.fillStyle = '#ffffff';
+        for (const eye of want.eyes || []) {
+            ctx.save();
+            ctx.beginPath();
+            const flat = eye.polygon || [];
+            for (let i = 0; i + 1 < flat.length; i += 2) {
+                if (i === 0) ctx.moveTo(flat[i] * pps, flat[i + 1] * pps);
+                else ctx.lineTo(flat[i] * pps, flat[i + 1] * pps);
+            }
+            ctx.closePath();
+            ctx.clip();
+            if (want.allLit) {
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else {
+                if (lit) {
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.drawImage(lit, 0, 0, want.columns * want.cellSize * pps, want.rows * want.cellSize * pps);
+                }
+                ctx.beginPath();
+                ctx.arc(eye.x * pps, eye.y * pps, eye.darkRadius * pps, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+        const mask = new Sprite(Texture.from(canvas));
+        mask.width = w * BASE;
+        mask.height = h * BASE;
+        this.effectsRoot.addChildAt(mask, 0);
+        this.effectsLayer.mask = mask;
+        this.effectsMask = mask;
+    }
+
+    /** Whether the effects are masked to what the viewer sees now (for browser tests). */
+    effectsMasked() {
+        return !!(this.effectsLayer && this.effectsLayer.mask);
+    }
+
+    // One frame of an effect at t (0 to 1 through its duration)
+    drawEffectFrame(g, fx, t) {
+        g.clear();
+        const s = 1 / this.world.scale.x; // one screen pixel
+        const draw = fx.def.draw || EFFECTS.generic.draw;
+        draw(g, fx, Math.min(1, Math.max(0, t)), s);
+    }
+
     // ----- Vision (stage 5) -----
 
     /** The viewer's fog, last-seen markers and light glows: { fog, lights } (null: none, all clear). */
@@ -1415,3 +1602,154 @@ class ThreaMap {
         if (this.layers) this.layers.brush.removeChildren().forEach(c => c.destroy());
     }
 }
+
+/** '#rgb' / '#rrggbb' to a number; the fallback for anything else. */
+function parseColor(text, fallback) {
+    if (typeof text !== 'string') return fallback;
+    let hex = text.trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(hex)) hex = hex.split('').map(c => c + c).join('');
+    return /^[0-9a-f]{6}$/i.test(hex) ? parseInt(hex, 16) : fallback;
+}
+
+const ease = t => 1 - (1 - t) * (1 - t);
+
+/** A burst of sparks around (x, y) out to r, fading with t. */
+function sparks(g, fx, x, y, r, t, s, count) {
+    for (let i = 0; i < count; i++) {
+        const a = fx.seed[i % fx.seed.length] * Math.PI * 2 + i;
+        const reach = r * (0.5 + 0.5 * fx.seed[(i + 7) % fx.seed.length]) * ease(t);
+        const tail = reach * 0.6;
+        g.moveTo(x + Math.cos(a) * tail, y + Math.sin(a) * tail).lineTo(x + Math.cos(a) * reach, y + Math.sin(a) * reach);
+    }
+    g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 1 - t, cap: 'round' });
+}
+
+// The effects: duration (ms), default color, whether it travels to its end (an impact there
+// waits for it), how far through a reduced-motion marker is drawn (still), and a frame
+const EFFECTS = {
+    shot: {
+        ms: 380, color: 0xffd54f, travels: true,
+        draw(g, fx, t, s) {
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
+            const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+            const length = Math.hypot(dx, dy) || 1;
+            const head = Math.min(1, t * 1.15);
+            const tail = Math.max(0, head - Math.min(1, BASE * 1.2 / length));
+            const hx = fx.from.x + dx * head, hy = fx.from.y + dy * head;
+            // A faint line the whole way, and the bright tracer on it
+            g.moveTo(fx.from.x, fx.from.y).lineTo(fx.to.x, fx.to.y)
+                .stroke({ width: Math.max(1 * s, BASE * 0.02), color: fx.color, alpha: 0.25 * (1 - t) });
+            g.moveTo(fx.from.x + dx * tail, fx.from.y + dy * tail).lineTo(hx, hy)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(hx, hy, Math.max(3 * s, BASE * 0.07)).fill({ color: 0xffffff, alpha: 0.9 });
+            // The muzzle flash at the start
+            if (t < 0.3) EFFECTS['muzzle-flash'].draw(g, fx, t / 0.3, s);
+        }
+    },
+    beam: {
+        ms: 650, color: 0xff1744, travels: true,
+        draw(g, fx, t, s) {
+            // Never without its start: the server sends none (its impact or miss plays alone)
+            if (!fx.from || !fx.to) return;
+            const grow = Math.min(1, t * 4);
+            const x = fx.from.x + (fx.to.x - fx.from.x) * grow, y = fx.from.y + (fx.to.y - fx.from.y) * grow;
+            const alpha = t < 0.7 ? 1 : (1 - t) / 0.3;
+            const pulse = 1 + 0.25 * Math.sin(t * 40);
+            g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
+                .stroke({ width: Math.max(8 * s, BASE * 0.2) * pulse, color: fx.color, alpha: 0.35 * alpha, cap: 'round' });
+            g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: 0xffffff, alpha: 0.9 * alpha, cap: 'round' });
+        }
+    },
+    'muzzle-flash': {
+        ms: 200, color: 0xfff59d, still: 0.2,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const toward = fx.to && fx.from ? Math.atan2(fx.to.y - fx.from.y, fx.to.x - fx.from.x) : -Math.PI / 2;
+            const r = BASE * 0.45 * (1 - t * 0.5);
+            const points = [];
+            for (let i = 0; i < 10; i++) {
+                const a = toward + (i / 10) * Math.PI * 2;
+                const facing = Math.max(0, Math.cos(a - toward));
+                const len = (i % 2 === 0 ? r * (0.5 + facing) : r * 0.25);
+                points.push(p.x + Math.cos(a) * len, p.y + Math.sin(a) * len);
+            }
+            g.poly(points).fill({ color: fx.color, alpha: 0.9 * (1 - t) });
+            g.circle(p.x, p.y, r * 0.25).fill({ color: 0xffffff, alpha: 1 - t });
+        }
+    },
+    impact: {
+        ms: 700, color: 0xffab40, still: 0.35,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            const r = BASE * 0.55;
+            g.circle(p.x, p.y, r * (0.2 + 0.8 * ease(t))).fill({ color: fx.color, alpha: 0.45 * (1 - t) })
+                .stroke({ width: Math.max(2 * s, BASE * 0.05), color: 0xffffff, alpha: 0.8 * (1 - t) });
+            sparks(g, fx, p.x, p.y, r * 1.2, t, s, 10);
+        }
+    },
+    miss: {
+        ms: 700, color: 0xb0bec5, still: 0.4,
+        draw(g, fx, t, s) {
+            // Beside the target, past it on the shot's line
+            const p = fx.at;
+            let ox = 0.45, oy = -0.45;
+            if (fx.from && fx.to) {
+                const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y, l = Math.hypot(dx, dy) || 1;
+                ox = (dx / l) * 0.6 - (dy / l) * 0.35;
+                oy = (dy / l) * 0.6 + (dx / l) * 0.35;
+            }
+            const x = p.x + ox * BASE, y = p.y + oy * BASE;
+            for (let i = 0; i < 3; i++) {
+                const a = fx.seed[i] * Math.PI * 2;
+                g.circle(x + Math.cos(a) * BASE * 0.12 * ease(t), y + Math.sin(a) * BASE * 0.12 * ease(t) - BASE * 0.2 * t,
+                    BASE * (0.1 + 0.15 * ease(t))).fill({ color: fx.color, alpha: 0.6 * (1 - t) });
+            }
+            g.circle(x, y, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 1 - t });
+        }
+    },
+    explosion: {
+        ms: 1100, color: 0xff6d00, still: 0.45,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            const R = fx.radius || BASE;
+            const grow = ease(Math.min(1, t * 1.6));
+            // The flash fills the area, then fades; the ring runs out to the edge
+            g.circle(p.x, p.y, R * grow).fill({ color: fx.color, alpha: 0.4 * (1 - t) });
+            g.circle(p.x, p.y, R * grow * 0.55).fill({ color: 0xffeb3b, alpha: 0.5 * Math.max(0, 1 - t * 1.8) });
+            g.circle(p.x, p.y, R * grow).stroke({ width: Math.max(3 * s, R * 0.06), color: 0xffffff, alpha: 0.8 * (1 - t) });
+            sparks(g, fx, p.x, p.y, R * 1.05, t, s, 24);
+        }
+    },
+    heal: {
+        ms: 1300, color: 0x69f0ae, still: 0.3,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const r = BASE * 0.6;
+            const alpha = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
+            g.circle(p.x, p.y, r).fill({ color: fx.color, alpha: 0.25 * alpha })
+                .stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 0.8 * alpha });
+            // Little crosses rising from the token
+            for (let i = 0; i < 6; i++) {
+                const phase = (t * 1.4 + fx.seed[i]) % 1;
+                const x = p.x + (fx.seed[i + 6] - 0.5) * r * 1.4;
+                const y = p.y + r * 0.4 - phase * BASE * 1.1;
+                const k = BASE * 0.08;
+                g.moveTo(x - k, y).lineTo(x + k, y).moveTo(x, y - k).lineTo(x, y + k);
+            }
+            g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: 0xffffff, alpha: alpha, cap: 'round' });
+        }
+    },
+    generic: {
+        ms: 1200, color: 0xffffff, still: 0.5,
+        draw(g, fx, t, s) {
+            const p = fx.at;
+            for (let i = 0; i < 2; i++) {
+                const phase = (t * 1.5 + i / 2) % 1;
+                g.circle(p.x, p.y, BASE * (0.2 + phase * 0.6)).stroke({ width: Math.max(3 * s, BASE * 0.05), color: fx.color, alpha: 1 - phase });
+            }
+            g.circle(p.x, p.y, Math.max(4 * s, BASE * 0.06)).fill({ color: fx.color });
+        }
+    }
+};

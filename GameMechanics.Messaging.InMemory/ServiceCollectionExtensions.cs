@@ -33,6 +33,9 @@ public static class ServiceCollectionExtensions
         // Battle map updates, per table (the map commands publish, map views subscribe)
         services.AddSingleton<IMapUpdateService, InMemoryMapUpdateService>();
 
+        // Battle map effects (stage 11): shots, impacts, explosions; transient, per table
+        services.AddSingleton<IMapEffectService, InMemoryMapEffectService>();
+
         return services;
     }
 }

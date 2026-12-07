@@ -92,6 +92,8 @@ public static class ServiceCollectionExtensions
         // ...and what the party sees on a scene (vision, fog, exploration; cached per scene in memory)
         services.AddSingleton<Map.SceneVisionCache>();
         services.AddScoped<Map.SceneVisibility>();
+        // ...and the map effects of what happens at the table (stage 11: a resolved exchange's shot)
+        services.AddScoped<Map.MapEffectPublisher>();
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
