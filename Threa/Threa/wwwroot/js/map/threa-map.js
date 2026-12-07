@@ -4,6 +4,10 @@
 // zooming, dragging and the ruler happen here; nothing per mouse move crosses the Blazor circuit.
 // Positions from and to .NET are in grid squares (the token's middle); one square is BASE pixels
 // in the world container at zoom 1.
+// Walls and doors (stage 4): setWalls draws what the viewer was sent (every wall for the GM, only
+// ordinary doors for a player). A click on a door calls DoorClicked; with editWalls on, the
+// 'wall-draw' tool collects a line (WallsDrawn, once it ends) and 'wall-select' picks a wall
+// (WallClicked).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -24,6 +28,19 @@ const COLORS = {
     ruler: 0xffeb3b,
     label: 0xffffff
 };
+
+const WALL_COLORS = {
+    outline: 0x000000,
+    wall: 0xf2f2f2,
+    object: 0xffa726,
+    window: 0x4dd0e1,
+    door: 0xa1887f,
+    locked: 0xe53935,
+    secret: 0xce93d8,
+    selected: 0xffeb3b,
+    draft: 0x76ff03
+};
+const WALL_HIT_PX = 8; // how near (screen pixels) a click must be to pick a wall or door
 
 const PING_COLORS = [0xff5252, 0x40c4ff, 0x69f0ae, 0xffd740, 0xe040fb, 0xff6e40, 0x18ffff, 0xeeff41];
 
@@ -66,6 +83,15 @@ function shortName(name) {
 export function rangeValue(meters) {
     if (!(meters > 1e-9)) return 0;
     return Math.ceil(Math.sqrt(meters) - 1e-9);
+}
+
+/** The distance from (px, py) to the segment (ax, ay)-(bx, by). */
+function distanceToSegment(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    let t = lengthSquared > 1e-12 ? ((px - ax) * dx + (py - ay) * dy) / lengthSquared : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 /** Loads an image as a texture; null when it can't be loaded (or, cross-origin, used by WebGL). */
@@ -115,6 +141,11 @@ class ThreaMap {
         this.textures = new Map();     // url -> Promise<Texture|null>
         this.gesture = null;
         this.destroyed = false;
+        this.walls = [];               // as sent: { id, ax, ay, bx, by, kind, doorState, direction, ... }
+        this.editWalls = false;        // the GM's wall editor tools
+        this.snap = true;              // drawn points go to grid corners
+        this.drawing = null;           // the line being drawn: { points: [{x, y}], cursor }
+        this.selectedWallId = null;
     }
 
     async init() {
@@ -141,7 +172,9 @@ class ThreaMap {
             board: new Container(),
             background: new Container(),
             grid: new Container(),
+            walls: new Container(),
             tokens: new Container(),
+            editor: new Container(),
             ruler: new Container(),
             pings: new Container()
         };
@@ -161,6 +194,8 @@ class ThreaMap {
         this.app.canvas.addEventListener('wheel', this.onWheel, { passive: false });
         this.onContextMenu = e => e.preventDefault();
         this.app.canvas.addEventListener('contextmenu', this.onContextMenu);
+        this.onKeyDown = e => this.keyDown(e);
+        window.addEventListener('keydown', this.onKeyDown);
         // The host's size follows the page's layout, not only the window's
         this.resizeObserver = new ResizeObserver(() => {
             if (!this.app || this.destroyed) return;
@@ -183,9 +218,11 @@ class ThreaMap {
         this.drawGrid();
         this.drawBackground();
         this.layoutTokens();
+        this.drawWalls();
         if (key !== this.sceneKey) {
             this.sceneKey = key;
             this.clearRuler();
+            this.cancelWall();
             this.fit();
         }
     }
@@ -277,6 +314,7 @@ class ThreaMap {
     setTool(tool) {
         this.tool = tool;
         if (tool !== 'ruler') this.clearRuler();
+        if (tool !== 'wall-draw') this.cancelWall();
         this.updateCursor();
     }
 
@@ -324,6 +362,8 @@ class ThreaMap {
         if (this.destroyed) return;
         this.destroyed = true;
         this.resizeObserver?.disconnect();
+        window.removeEventListener('keydown', this.onKeyDown);
+        if (this.wallRedraw) clearTimeout(this.wallRedraw);
         if (this.host) delete this.host.threaMap;
         if (this.app) {
             this.app.canvas?.removeEventListener('wheel', this.onWheel);
@@ -501,11 +541,23 @@ class ThreaMap {
         const s = 1 / this.world.scale.x;
         for (const marker of this.layers.pings.children) marker.scale.set(s);
         if (this.ruler) this.drawRuler();
+        // Wall lines keep their width on screen: redrawn once the zoom settles (a map can have
+        // thousands), the line being drawn at once
+        this.scheduleWallRedraw();
+        this.drawDraft();
+    }
+
+    scheduleWallRedraw() {
+        if (this.wallRedraw) clearTimeout(this.wallRedraw);
+        this.wallRedraw = setTimeout(() => {
+            this.wallRedraw = null;
+            if (!this.destroyed) this.drawWalls();
+        }, 120);
     }
 
     updateCursor() {
         if (!this.app) return;
-        this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' ? 'crosshair' : 'default';
+        this.app.canvas.style.cursor = this.tool === 'ruler' || this.tool === 'ping' || this.tool === 'wall-draw' ? 'crosshair' : 'default';
         for (const token of this.tokens.values())
             token.view.cursor = token.data.canMove && this.allowDrag && this.tool === 'select' ? 'grab' : this.app.canvas.style.cursor;
     }
@@ -554,6 +606,17 @@ class ThreaMap {
             this.drawRuler();
             return;
         }
+        if (this.editWalls && this.tool === 'wall-draw') {
+            this.addWallPoint(at, e.shiftKey);
+            return;
+        }
+        if (this.editWalls && this.tool === 'wall-select') {
+            const wall = this.wallAt(at, () => true);
+            this.selectWall(wall ? wall.id : null);
+            this.dotnet?.invokeMethodAsync('WallClicked', wall ? wall.id : null).catch(() => { });
+            if (!wall) this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
+            return;
+        }
         this.clearRuler();
         let token = this.tokenAt(e.target);
         // Under a token the viewer can't move (a guard standing on them), one they can
@@ -574,14 +637,22 @@ class ThreaMap {
             this.layers.tokens.addChild(token.view);
             return;
         }
-        this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y } };
+        // A door under the pointer is clicked if the press doesn't become a pan
+        const door = this.tool === 'select' ? this.wallAt(at, w => w.kind === 'Door' || w.kind === 'SecretDoor') : null;
+        this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, door: door ? door.id : null };
     }
 
     onPointerMove(e) {
+        if (this.drawing && !this.gesture) {
+            this.drawing.cursor = this.snapPoint(this.toSquares({ x: e.global.x, y: e.global.y }), e.shiftKey);
+            this.drawDraft();
+        }
         const g = this.gesture;
         if (!g) return;
         const global = { x: e.global.x, y: e.global.y };
         if (g.kind === 'pan') {
+            if (!g.moved && Math.hypot(global.x - g.start.x, global.y - g.start.y) < DRAG_THRESHOLD) return;
+            g.moved = true;
             this.userMoved = true;
             this.world.position.set(g.origin.x + global.x - g.start.x, g.origin.y + global.y - g.start.y);
         } else if (g.kind === 'ruler') {
@@ -601,6 +672,11 @@ class ThreaMap {
         if (!g) return;
         if (g.kind === 'ruler') {
             // The measurement stays until the next press
+            return;
+        }
+        if (g.kind === 'pan' && !g.moved && g.door) {
+            // Where on the host, for the page's door menu
+            this.dotnet?.invokeMethodAsync('DoorClicked', g.door, g.start.x, g.start.y).catch(() => { });
             return;
         }
         if (g.kind === 'token') {
@@ -638,6 +714,215 @@ class ThreaMap {
         this.world.scale.set(scale);
         this.world.position.set(point.x - before.x * scale, point.y - before.y * scale);
         this.rescaleOverlays();
+    }
+
+    // ----- Walls and doors -----
+
+    /** The walls and doors the viewer may see (all of them, each time; squares). */
+    setWalls(walls) {
+        if (this.destroyed || !this.app) return;
+        this.walls = (walls || []).map(w => ({ ...w }));
+        if (this.selectedWallId && !this.walls.some(w => w.id === this.selectedWallId)) this.selectedWallId = null;
+        this.drawWalls();
+    }
+
+    /** { editWalls, snap }: the GM's wall editor tools and snapping drawn points to grid corners. */
+    setEditOptions(options) {
+        if (!options) return;
+        if ('editWalls' in options) this.editWalls = !!options.editWalls;
+        if ('snap' in options) this.snap = !!options.snap;
+        if (!this.editWalls) this.cancelWall();
+        this.drawDraft();
+    }
+
+    /** Highlights a wall (null for none). */
+    selectWall(id) {
+        this.selectedWallId = id || null;
+        this.drawWalls();
+    }
+
+    /** Ends the line being drawn: two points or more go to .NET (WallsDrawn), fewer are dropped. */
+    finishWall() {
+        const drawing = this.drawing;
+        this.drawing = null;
+        this.drawDraft();
+        if (!drawing || drawing.points.length < 2) return;
+        const flat = [];
+        for (const p of drawing.points) flat.push(p.x, p.y);
+        this.dotnet?.invokeMethodAsync('WallsDrawn', flat).catch(() => { });
+    }
+
+    /** Drops the line being drawn. */
+    cancelWall() {
+        if (!this.drawing) return;
+        this.drawing = null;
+        this.drawDraft();
+    }
+
+    /** The walls shown, as the server sent them (for browser tests). */
+    shownWalls() {
+        return this.walls.map(w => ({ ...w }));
+    }
+
+    /** Where a wall's middle is on the canvas, in CSS pixels (for browser tests); null if not shown. */
+    screenPointOfWall(id) {
+        const w = this.walls.find(x => x.id === id);
+        if (!w) return null;
+        const p = this.world.toGlobal({ x: (w.ax + w.bx) / 2 * BASE, y: (w.ay + w.by) / 2 * BASE });
+        return { x: p.x, y: p.y };
+    }
+
+    /** A point on the map, at the nearest grid corner when snapping (Shift does the opposite). */
+    snapPoint(at, invert) {
+        let { x, y } = at;
+        const snap = this.snap !== !!invert && this.scene && this.scene.gridKind === 'Square';
+        if (snap) {
+            x = Math.round(x);
+            y = Math.round(y);
+        }
+        if (this.scene) {
+            x = Math.min(Math.max(x, 0), this.scene.widthSquares);
+            y = Math.min(Math.max(y, 0), this.scene.heightSquares);
+        }
+        return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+    }
+
+    addWallPoint(at, invert) {
+        const p = this.snapPoint(at, invert);
+        if (!this.drawing) this.drawing = { points: [], cursor: p };
+        const points = this.drawing.points;
+        const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+        if (points.length > 0 && same(points[points.length - 1], p)) {
+            // The last point again (a double click) ends the line
+            this.finishWall();
+            return;
+        }
+        points.push(p);
+        // Back to the first point closes the shape and ends it
+        if (points.length > 2 && same(points[0], p)) {
+            this.finishWall();
+            return;
+        }
+        this.drawing.cursor = p;
+        this.drawDraft();
+    }
+
+    keyDown(e) {
+        if (this.destroyed) return;
+        const target = e.target;
+        if (target && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(target.tagName))) return;
+        if (!this.drawing) return;
+        if (e.key === 'Escape' || e.key === 'Enter') {
+            e.preventDefault();
+            this.finishWall();
+        } else if (e.key === 'Backspace') {
+            e.preventDefault();
+            this.drawing.points.pop();
+            if (this.drawing.points.length === 0) this.drawing = null;
+            this.drawDraft();
+        }
+    }
+
+    /** The nearest wall that `filter` accepts within a few screen pixels of `at` (squares). */
+    wallAt(at, filter) {
+        if (!this.walls.length) return null;
+        const tolerance = WALL_HIT_PX / (BASE * this.world.scale.x);
+        let best = null, bestDistance = tolerance;
+        for (const w of this.walls) {
+            if (!filter(w)) continue;
+            const d = distanceToSegment(at.x, at.y, w.ax, w.ay, w.bx, w.by);
+            if (d <= bestDistance) {
+                best = w;
+                bestDistance = d;
+            }
+        }
+        return best;
+    }
+
+    drawWalls() {
+        const layer = this.layers && this.layers.walls;
+        if (!layer) return;
+        layer.removeChildren().forEach(c => c.destroy());
+        if (!this.scene || this.walls.length === 0) return;
+        const s = 1 / this.world.scale.x;
+        const g = new Graphics();
+        const selected = this.walls.find(w => w.id === this.selectedWallId);
+        if (selected) {
+            g.moveTo(selected.ax * BASE, selected.ay * BASE).lineTo(selected.bx * BASE, selected.by * BASE)
+                .stroke({ width: 12 * s, color: WALL_COLORS.selected, alpha: 0.6, cap: 'round' });
+        }
+        // Outlines first, so lines that meet look joined
+        for (const w of this.walls) {
+            if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
+            g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE);
+        }
+        g.stroke({ width: 6 * s, color: WALL_COLORS.outline, alpha: 0.7, cap: 'round' });
+        for (const w of this.walls) {
+            if (w.kind === 'Door' || w.kind === 'SecretDoor') continue;
+            const color = w.kind === 'Object' ? WALL_COLORS.object : w.kind === 'Window' ? WALL_COLORS.window : WALL_COLORS.wall;
+            g.moveTo(w.ax * BASE, w.ay * BASE).lineTo(w.bx * BASE, w.by * BASE)
+                .stroke({ width: (w.kind === 'Window' ? 2.5 : 3.5) * s, color, cap: 'round' });
+            if (w.direction && w.direction !== 'Both') this.drawOneWay(g, w, s, color);
+        }
+        for (const w of this.walls) {
+            if (w.kind === 'Door' || w.kind === 'SecretDoor') this.drawDoor(g, w, s);
+        }
+        layer.addChild(g);
+    }
+
+    // A one-way wall: a tick on the side it restricts from
+    drawOneWay(g, w, s, color) {
+        const dx = w.bx - w.ax, dy = w.by - w.ay;
+        const length = Math.hypot(dx, dy);
+        if (length < 1e-9) return;
+        // Y grows downwards: (-dy, dx) points to the right of A -> B
+        const side = w.direction === 'Right' ? 1 : -1;
+        const nx = -dy / length * side, ny = dx / length * side;
+        const mx = (w.ax + w.bx) / 2 * BASE, my = (w.ay + w.by) / 2 * BASE;
+        g.moveTo(mx, my).lineTo(mx + nx * 10 * s, my + ny * 10 * s).stroke({ width: 3 * s, color });
+    }
+
+    // Closed: a bar; open: the frame's ends and the door swung on its hinge (A); locked: red with a
+    // dot; secret (the GM only ever gets them): violet
+    drawDoor(g, w, s) {
+        const ax = w.ax * BASE, ay = w.ay * BASE, bx = w.bx * BASE, by = w.by * BASE;
+        const color = w.doorState === 'Locked' ? WALL_COLORS.locked : w.kind === 'SecretDoor' ? WALL_COLORS.secret : WALL_COLORS.door;
+        if (w.doorState === 'Open') {
+            const dx = bx - ax, dy = by - ay;
+            const angle = Math.atan2(dy, dx) - Math.PI * 0.4;
+            const length = Math.hypot(dx, dy);
+            const tx = -dy / (length || 1) * 5 * s, ty = dx / (length || 1) * 5 * s;
+            g.moveTo(ax - tx, ay - ty).lineTo(ax + tx, ay + ty).moveTo(bx - tx, by - ty).lineTo(bx + tx, by + ty)
+                .stroke({ width: 3 * s, color: WALL_COLORS.outline, alpha: 0.8 });
+            const ex = ax + Math.cos(angle) * length, ey = ay + Math.sin(angle) * length;
+            g.moveTo(ax, ay).lineTo(ex, ey).stroke({ width: 7 * s, color: WALL_COLORS.outline, alpha: 0.8, cap: 'round' });
+            g.moveTo(ax, ay).lineTo(ex, ey).stroke({ width: 4 * s, color, cap: 'round' });
+            return;
+        }
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 10 * s, color: WALL_COLORS.outline, alpha: 0.8 });
+        g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 7 * s, color });
+        if (w.doorState === 'Locked') g.circle((ax + bx) / 2, (ay + by) / 2, 4 * s).fill({ color: 0xffffff });
+    }
+
+    // The line being drawn, and where the next point would go
+    drawDraft() {
+        const layer = this.layers && this.layers.editor;
+        if (!layer) return;
+        layer.removeChildren().forEach(c => c.destroy());
+        const d = this.drawing;
+        if (!d || !this.scene) return;
+        const s = 1 / this.world.scale.x;
+        const g = new Graphics();
+        const pts = d.points;
+        if (pts.length > 0) {
+            g.moveTo(pts[0].x * BASE, pts[0].y * BASE);
+            for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x * BASE, pts[i].y * BASE);
+            if (d.cursor) g.lineTo(d.cursor.x * BASE, d.cursor.y * BASE);
+            g.stroke({ width: 3 * s, color: WALL_COLORS.draft, alpha: 0.9 });
+        }
+        for (const p of pts) g.circle(p.x * BASE, p.y * BASE, 4 * s).fill({ color: WALL_COLORS.draft });
+        if (d.cursor) g.circle(d.cursor.x * BASE, d.cursor.y * BASE, 3 * s).stroke({ width: 2 * s, color: WALL_COLORS.draft });
+        layer.addChild(g);
     }
 
     // ----- Ruler -----
