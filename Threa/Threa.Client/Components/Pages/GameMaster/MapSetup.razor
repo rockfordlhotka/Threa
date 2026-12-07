@@ -13,6 +13,7 @@
 @inject ViewModel<MapEdit> vm
 @inject MapImageService imageService
 @inject MapImportService importService
+@inject NavigationManager Navigation
 @inject RenderModeProvider RenderModeProvider
 
 <PageTitle>@(vm.Model?.Name ?? "Map")</PageTitle>
@@ -247,6 +248,8 @@ else
         {
             message = Imported;
             messageIsError = false;
+            // Once: take it out of the address so a reload doesn't show it again
+            Navigation.NavigateTo($"/gamemaster/maps/{Id}", replace: true);
         }
     }
 

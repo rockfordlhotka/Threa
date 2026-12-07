@@ -285,6 +285,22 @@ public class UniversalVttTests : TestBase
     }
 
     [TestMethod]
+    public async Task ImportAsync_IntoDeletedMap_StoresNoImage()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var map = await Import.ImportAsync(StreamOf(File()), null, "Gone");
+        await MapDal.DeleteMapAsync(map.MapId!.Value);
+
+        var result = await Import.ImportAsync(StreamOf(File(640, 480)), map.MapId, null);
+
+        // A GM is told they can't change it (as for a map that isn't theirs); an administrator that it's gone
+        Assert.AreEqual(MapImportService.NotYourMapMessage, result.Error);
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(MapImageHeaderTests.Png(640, 480)));
+        Assert.IsNull(await Services!.GetRequiredService<IMapImageDal>().GetInfoByHashAsync(hash, Gm));
+    }
+
+    [TestMethod]
     public async Task ImportAsync_BadFile_SaysWhyAndStoresNothing()
     {
         Init();
@@ -314,10 +330,10 @@ public class UniversalVttTests : TestBase
     [TestMethod]
     public async Task ParseAsync_RealInkarnateExport_HasImageAndGridOnly()
     {
-        // Rocky's Chirfa level 1 export (2026-12-06), when it is on this machine
-        const string path = @"C:\Users\rocky\.claude\uploads\3deb956c-c5e4-52f5-8c02-ca5aa6528df4\bf712dde-Chirfa_level_1.dd2vtt";
-        if (!System.IO.File.Exists(path))
-            Assert.Inconclusive("The sample export isn't on this machine.");
+        // A real Inkarnate export (Chirfa level 1, 2026-12-06): set THREA_UVTT_SAMPLE to its path
+        var path = Environment.GetEnvironmentVariable("THREA_UVTT_SAMPLE");
+        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+            Assert.Inconclusive("Set THREA_UVTT_SAMPLE to an Inkarnate .dd2vtt export to run this.");
         await using var stream = System.IO.File.OpenRead(path);
 
         var map = await UniversalVtt.ParseAsync(stream);

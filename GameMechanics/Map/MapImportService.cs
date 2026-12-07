@@ -29,6 +29,7 @@ public class MapImportService
 {
     public const string NotAllowedMessage = "Only game masters can import maps.";
     public const string NotYourMapMessage = "You can't change that map.";
+    public const string MapGoneMessage = "That map no longer exists.";
     public static string TooLargeMessage => $"Map files can be at most {UniversalVtt.MaxFileBytes / (1024 * 1024)} MB.";
 
     private readonly IMapDal _maps;
@@ -57,8 +58,14 @@ public class MapImportService
         var user = _applicationContext.User;
         if (!ThreaPrincipal.IsStaff(user) || ThreaPrincipal.PlayerId(user) is not { } me)
             return MapImportResult.Refused(NotAllowedMessage);
-        if (intoMapId is { } mapId && !await AccessChecks.CanManageMapAsync(_applicationContext, mapId))
-            return MapImportResult.Refused(NotYourMapMessage);
+        if (intoMapId is { } mapId)
+        {
+            if (!await AccessChecks.CanManageMapAsync(_applicationContext, mapId))
+                return MapImportResult.Refused(NotYourMapMessage);
+            // Checked before the image is stored, so an import into a deleted map leaves nothing behind
+            if (await _maps.GetMapOwnerAsync(mapId) == null)
+                return MapImportResult.Refused(MapGoneMessage);
+        }
 
         UniversalVttMap parsed;
         try
@@ -75,6 +82,8 @@ public class MapImportService
             return MapImportResult.Refused(ex.Message);
         }
 
+        // The file carries the image as base64 in its JSON, so it arrives whole; the upload still
+        // checks it and the DAL writes it as a stream
         var upload = await _images.UploadAsync(new MemoryStream(parsed.Image, writable: false), cancellationToken);
         if (upload.Image is not { } image)
             return MapImportResult.Refused("The map file's image: " + upload.Error);

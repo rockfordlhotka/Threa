@@ -304,6 +304,13 @@ public static class UniversalVtt
     {
         if (!root.TryGetProperty("image", out var image) || image.ValueKind != JsonValueKind.String)
             throw new UniversalVttFormatException("The map file has no image.");
+        // Straight from the JSON's bytes, without a UTF-16 copy of a base64 string that can be 40 MB
+        if (image.TryGetBytesFromBase64(out var direct))
+        {
+            if (direct.Length == 0)
+                throw new UniversalVttFormatException("The map file's image is empty.");
+            return direct;
+        }
         var text = image.GetString() ?? string.Empty;
         // Some tools write a data URL
         var comma = text.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? text.IndexOf(',') : -1;
