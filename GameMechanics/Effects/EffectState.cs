@@ -159,10 +159,10 @@ public class EffectState
             result = [];
         }
         var settings = JsonSerializer.SerializeToNode(form)!.AsObject();
+        // Only the exact keys the form writes (and EffectState reads): a differently cased key is another behavior's
         foreach (var key in FormKeys)
         {
-            foreach (var same in result.Select(p => p.Key).Where(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)).ToList())
-                result.Remove(same);
+            result.Remove(key);
             if (settings[key] is { } value)
                 result[key] = value.DeepClone();
         }

@@ -31,7 +31,7 @@ public class EffectTemplateCreator : CommandBase<EffectTemplateCreator>
     [Execute]
     private async Task ExecuteAsync(EffectTemplateDto template, [Inject] IEffectTemplateDal dal)
     {
-        template.Name = EffectTemplateRules.CheckName(template.Name);
+        template.Name = EffectTemplateRules.Check(template);
         template.Id = 0;
         template.IsSystem = false;
         template.IsActive = true;
@@ -40,19 +40,24 @@ public class EffectTemplateCreator : CommandBase<EffectTemplateCreator>
     }
 }
 
-/// <summary>What a template's name must be, for <see cref="EffectTemplateCreator"/> and <see cref="EffectTemplateUpdater"/>.</summary>
+/// <summary>What a template must be, for <see cref="EffectTemplateCreator"/> and <see cref="EffectTemplateUpdater"/>.</summary>
 public static class EffectTemplateRules
 {
     public const string TemplateGone = "That effect template has been deleted.";
+    public const string UnknownType = "That isn't a known effect or duration type.";
 
-    /// <summary>The name trimmed; throws <see cref="InvalidOperationException"/> (a message for the user) when it's missing or too long.</summary>
-    public static string CheckName(string? name)
+    /// <summary>
+    /// Checks <paramref name="template"/> and returns its name trimmed; throws
+    /// <see cref="InvalidOperationException"/> (a message for the user) when the name is missing or
+    /// its effect or duration type isn't a known one.
+    /// </summary>
+    public static string Check(EffectTemplateDto template)
     {
-        var trimmed = name?.Trim() ?? string.Empty;
+        var trimmed = template.Name?.Trim() ?? string.Empty;
         if (trimmed.Length < Effects.EffectForm.MinNameLength)
             throw new InvalidOperationException($"A template needs a name of at least {Effects.EffectForm.MinNameLength} characters.");
-        if (trimmed.Length > Effects.EffectForm.MaxNameLength)
-            throw new InvalidOperationException($"A template's name can be at most {Effects.EffectForm.MaxNameLength} characters.");
+        if (!Enum.IsDefined(template.EffectType) || !Enum.IsDefined(template.DurationType))
+            throw new InvalidOperationException(UnknownType);
         return trimmed;
     }
 }
@@ -77,7 +82,7 @@ public class EffectTemplateUpdater : CommandBase<EffectTemplateUpdater>
     [Execute]
     private async Task ExecuteAsync(EffectTemplateDto template, [Inject] IEffectTemplateDal dal, [Inject] IUnitOfWork unitOfWork)
     {
-        var name = EffectTemplateRules.CheckName(template.Name);
+        var name = EffectTemplateRules.Check(template);
         await unitOfWork.RunAsync(async () =>
         {
             var stored = await dal.GetTemplateAsync(template.Id);

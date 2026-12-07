@@ -358,14 +358,12 @@
             {
                 var result = await DialogService.OpenAsync<EffectTemplateEditModal>("New Effect Template", null,
                     new Radzen.DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false });
-                if (result is int newId)
+                if (result is EffectTemplateEditModal.Saved saved)
                 {
+                    // On the trigger whether or not the list reads again (a failed reload shows it by its name)
+                    t.EffectTemplateId = saved.Id;
+                    t.EffectName = saved.Name;
                     await LoadTemplatesAsync();
-                    if (templates.FirstOrDefault(x => x.Id == newId) is { } added)
-                    {
-                        t.EffectTemplateId = added.Id;
-                        t.EffectName = added.Name;
-                    }
                 }
             }
             finally

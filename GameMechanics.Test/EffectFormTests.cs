@@ -123,6 +123,40 @@ public class EffectFormTests : TestBase
     [DataRow("", false)]
     [DataRow(" a ", false)]
     [DataRow("Ok", true)]
-    public void IsValid_NameLength(string name, bool valid) =>
+    [DataRow("A very long item effect name that goes well past eighty characters, as item effects may", true)]
+    public void IsValid_NameLength_TrueFromTwoCharactersWithNoUpperLimit(string name, bool valid) =>
         Assert.AreEqual(valid, new EffectForm { Name = name }.IsValid);
+
+    [TestMethod]
+    public void EffectType_ChangedAfterATemplate_DropsTheTemplatesHiddenState()
+    {
+        InitServices(seedData: false);
+        var template = Template(new EffectTemplateDto
+        {
+            Name = "Stunned", EffectType = EffectType.Condition, DurationType = DurationType.Rounds, DefaultDurationValue = 1,
+            StateJson = "{\"ASModifier\":-4,\"BehaviorTags\":[\"condition\",\"end-of-turn-remove\"]}", IsActive = true
+        });
+
+        var kept = EffectForm.FromTemplate(template);
+        kept.EffectType = EffectType.Condition;
+        var changed = EffectForm.FromTemplate(template);
+        changed.Name = "Inspired";
+        changed.EffectType = EffectType.Buff;
+        changed.ASModifier = 2;
+
+        CollectionAssert.AreEqual(new[] { "condition", "end-of-turn-remove" }, EffectState.Deserialize(kept.BehaviorState()).BehaviorTags);
+        var state = EffectState.Deserialize(changed.BehaviorState());
+        Assert.IsNull(state.BehaviorTags, "another type isn't the template's: its tags don't ride along");
+        Assert.AreEqual(2, state.ASModifier);
+    }
+
+    [TestMethod]
+    public void ApplyFormSettings_DifferentlyCasedKeys_AreAnotherBehaviorsAndKept()
+    {
+        var json = EffectState.ApplyFormSettings("{\"description\":\"theirs\",\"asModifier\":7}", new EffectState { Description = "Mine" });
+
+        StringAssert.Contains(json, "\"description\":\"theirs\"");
+        StringAssert.Contains(json, "\"asModifier\":7");
+        Assert.AreEqual("Mine", EffectState.Deserialize(json).Description);
+    }
 }

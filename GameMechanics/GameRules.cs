@@ -15,11 +15,17 @@ public static class GameRules
     /// <summary>An hour: 3600 seconds.</summary>
     public const int SecondsPerHour = 60 * SecondsPerMinute;
 
+    /// <summary>A day: 86400 seconds.</summary>
+    public const int SecondsPerDay = 24 * SecondsPerHour;
+
     /// <summary>A turn is 10 minutes.</summary>
     public const int SecondsPerTurn = 600;
 
     /// <summary>Rounds in a turn (200).</summary>
     public const int RoundsPerTurn = SecondsPerTurn / SecondsPerRound;
+
+    /// <summary>Minutes in a turn (10).</summary>
+    public const int MinutesPerTurn = SecondsPerTurn / SecondsPerMinute;
 
     /// <summary>
     /// The standard target value for the fixed checks: Physicality bonus, shield block, armor

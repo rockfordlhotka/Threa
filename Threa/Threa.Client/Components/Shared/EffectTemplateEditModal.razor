@@ -1,5 +1,5 @@
 @* A template in the effect library, new or changed (the GM's Effect Templates page, and "New effect..."
-   in the region trigger editor). Closes with the template's id when saved, null when cancelled. *@
+   in the region trigger editor). Closes with a Saved (its id and name) when saved, null when cancelled. *@
 
 @using GameMechanics
 @using GameMechanics.Effects
@@ -41,6 +41,9 @@
 </div>
 
 @code {
+    /// <summary>What the dialog closes with when the template was saved: its id and name.</summary>
+    public sealed record Saved(int Id, string Name);
+
     /// <summary>The template to change (null: a new one).</summary>
     [Parameter] public EffectTemplate? Template { get; set; }
 
@@ -76,7 +79,7 @@
                 await UpdaterPortal.ExecuteAsync(form.ToTemplateDto(Template.Id));
                 id = Template.Id;
             }
-            DialogService.Close(id);
+            DialogService.Close(new Saved(id, form.Name.Trim()));
         }
         catch (Exception ex)
         {

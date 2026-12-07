@@ -200,10 +200,10 @@ else
             await LoadAsync();
     }
 
-    private async Task<int?> OpenEditorAsync(EffectTemplate? template) =>
+    private async Task<EffectTemplateEditModal.Saved?> OpenEditorAsync(EffectTemplate? template) =>
         await DialogService.OpenAsync<EffectTemplateEditModal>(template == null ? "New Effect Template" : $"Edit {template.Name}",
             new Dictionary<string, object?> { [nameof(EffectTemplateEditModal.Template)] = template },
-            new DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false }) as int?;
+            new DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false }) as EffectTemplateEditModal.Saved;
 
     private async Task DeleteAsync(EffectTemplate template)
     {

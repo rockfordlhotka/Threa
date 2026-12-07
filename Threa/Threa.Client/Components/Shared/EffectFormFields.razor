@@ -10,11 +10,11 @@
     <div class="col-md-8">
         <label class="form-label" for="effect-name">Name <span class="text-danger">*</span></label>
         <input id="effect-name" type="text" class="form-control @(Form.IsValid ? "" : "is-invalid")"
-               @bind="Form.Name" @bind:event="oninput" @bind:after="ChangedAsync" maxlength="@EffectForm.MaxNameLength" placeholder="Effect name..."
+               @bind="Form.Name" @bind:event="oninput" @bind:after="ChangedAsync" placeholder="Effect name..."
                disabled="@Disabled" data-testid="effect-name" />
         @if (!Form.IsValid)
         {
-            <div class="invalid-feedback">Name is required (@EffectForm.MinNameLength–@EffectForm.MaxNameLength characters)</div>
+            <div class="invalid-feedback">Name is required (min @EffectForm.MinNameLength characters)</div>
         }
     </div>
     <div class="col-md-4">
@@ -214,7 +214,7 @@
     /// <summary>Editing a template (its duration is a default; "permanent" reads "until removed").</summary>
     [Parameter] public bool ForTemplate { get; set; }
 
-    private static readonly string[] AvailableAttributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY"];
+    private static readonly string[] AvailableAttributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC"];
 
     private EffectForm? shown;
     private bool showAdvanced;

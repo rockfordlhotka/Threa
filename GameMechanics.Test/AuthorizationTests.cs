@@ -331,7 +331,7 @@ public class AuthorizationTests : TestBase
     }
 
     [TestMethod]
-    public async Task GameMaster_UpdateEffectTemplate_DeletedOrNamelessRefused()
+    public async Task GameMaster_UpdateEffectTemplate_DeletedNamelessOrUnknownTypeRefused()
     {
         await SetupAsync();
         var dal = Services!.GetRequiredService<IEffectTemplateDal>();
@@ -345,7 +345,18 @@ public class AuthorizationTests : TestBase
         var nameless = NewTemplate(" ");
         nameless.Id = kept.Id;
         await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateUpdater>().ExecuteAsync(nameless));
-        await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateCreator>().ExecuteAsync(NewTemplate(new string('x', 81))));
+        var unknownType = NewTemplate("Odd");
+        unknownType.Id = kept.Id;
+        unknownType.EffectType = (EffectType)99;
+        var refused = await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateUpdater>().ExecuteAsync(unknownType));
+        Assert.AreEqual(EffectTemplateRules.UnknownType, refused.BusinessExceptionMessage);
+        var unknownDuration = NewTemplate("Odd");
+        unknownDuration.DurationType = (DurationType)99;
+        await Assert.ThrowsAsync<DataPortalException>(() => Portal<EffectTemplateCreator>().ExecuteAsync(unknownDuration));
+        // A long name (an item effect's) is fine
+        var longName = new string('x', 120);
+        var created = await Portal<EffectTemplateCreator>().ExecuteAsync(NewTemplate(longName));
+        Assert.AreEqual(longName, (await dal.GetTemplateAsync(created.TemplateId))!.Name);
 
         Assert.AreEqual("Kept", (await dal.GetTemplateAsync(kept.Id))!.Name);
         Assert.IsFalse((await dal.GetTemplateAsync(gone.Id))!.IsActive);
