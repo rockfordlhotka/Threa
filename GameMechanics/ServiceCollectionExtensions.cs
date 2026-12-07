@@ -83,6 +83,9 @@ public static class ServiceCollectionExtensions
         // ...and wait until an NPC has something to decide
         services.AddScoped<Agents.NpcTurnWatcher>();
 
+        // Battle map images: upload checks and the authorized image endpoint's reads
+        services.AddScoped<Map.MapImageService>();
+
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
 

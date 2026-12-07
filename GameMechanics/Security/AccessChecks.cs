@@ -88,6 +88,45 @@ public static class AccessChecks
         }
     }
 
+    /// <summary>
+    /// Whether the caller may manage a loaded map (no database access): administrators, and the
+    /// game master who owns it.
+    /// </summary>
+    public static bool CanManageMap(IPrincipal? user, int ownerPlayerId) =>
+        ThreaPrincipal.IsAdministrator(user)
+        || ThreaPrincipal.IsStaff(user) && ThreaPrincipal.PlayerId(user) is { } me && me == ownerPlayerId;
+
+    /// <summary>
+    /// Whether the caller may read, change or delete map <paramref name="mapId"/> (see
+    /// <see cref="CanManageMap"/>). False for a map that doesn't exist, except for administrators.
+    /// </summary>
+    public static async Task<bool> CanManageMapAsync(ApplicationContext applicationContext, int mapId)
+    {
+        var user = applicationContext.User;
+        if (ThreaPrincipal.IsAdministrator(user))
+            return true;
+        if (!ThreaPrincipal.IsStaff(user) || ThreaPrincipal.PlayerId(user) is not { } me)
+            return false;
+        return await Dal<IMapDal>(applicationContext).GetMapOwnerAsync(mapId) == me;
+    }
+
+    /// <summary>
+    /// Whether the caller may see a stored map image: administrators, the player who uploaded it,
+    /// and the owner of a map that places it.
+    /// </summary>
+    /// <remarks>Stage 3 (scenes) adds: a member of a table with a scene that uses it.</remarks>
+    public static async Task<bool> CanReadMapImageAsync(ApplicationContext applicationContext, Threa.Dal.Dto.MapImageDto image)
+    {
+        var user = applicationContext.User;
+        if (ThreaPrincipal.IsAdministrator(user))
+            return true;
+        if (ThreaPrincipal.PlayerId(user) is not { } me)
+            return false;
+        if (image.UploadedByPlayerId == me)
+            return true;
+        return (await Dal<IMapDal>(applicationContext).GetOwnersOfMapsUsingImageAsync(image.Id)).Contains(me);
+    }
+
     private static async Task<Threa.Dal.Dto.Character?> FindCharacterAsync(ApplicationContext applicationContext, int characterId)
     {
         try

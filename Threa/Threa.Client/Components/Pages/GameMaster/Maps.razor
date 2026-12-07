@@ -1,0 +1,217 @@
+@page "/gamemaster/maps"
+@rendermode InteractiveServer
+
+@attribute [Authorize(Roles = "GameMaster,Administrator")]
+
+@using GameMechanics.Map
+@using Microsoft.AspNetCore.Authorization
+@using Threa.Services
+
+@inject IDataPortal<MapList> mapListPortal
+@inject IDataPortal<MapEdit> mapPortal
+@inject RenderModeProvider RenderModeProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Maps</PageTitle>
+
+<div class="info-box d-flex justify-content-between align-items-center">
+    <div>
+        <strong>Maps</strong>
+        @if (maps != null)
+        {
+            <span class="item-meta ms-3">@maps.Count @(maps.Count == 1 ? "map" : "maps")</span>
+        }
+    </div>
+</div>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="card mb-3">
+    <div class="card-body">
+        <form class="d-flex gap-2 align-items-center" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+            <input type="text" class="form-control" style="max-width: 24rem;" placeholder="New map name"
+                   maxlength="100" @bind="newName" @bind:event="oninput" data-testid="new-map-name" />
+            <button type="submit" class="btn btn-primary btn-sm" disabled="@(busy || string.IsNullOrWhiteSpace(newName))" data-testid="create-map">
+                <i class="bi bi-plus-lg me-1"></i>New map
+            </button>
+        </form>
+    </div>
+</div>
+
+@if (maps == null)
+{
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="item-meta">Loading maps...</div>
+        </div>
+    </div>
+}
+else if (maps.Count == 0)
+{
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="item-meta">No maps yet. Name one above to start; then upload its image and line up the grid.</div>
+        </div>
+    </div>
+}
+else
+{
+    <div class="card">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Size (squares)</th>
+                        <th>Changed</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var map in maps)
+                    {
+                        <tr @key="map.Id">
+                            <td>
+                                @if (renamingId == map.Id)
+                                {
+                                    <form class="d-flex gap-2" @onsubmit="() => RenameAsync(map.Id)" @onsubmit:preventDefault>
+                                        <input type="text" class="form-control form-control-sm" maxlength="100" @bind="renameTo" @bind:event="oninput" />
+                                        <button type="submit" class="btn btn-primary btn-sm" disabled="@(busy || string.IsNullOrWhiteSpace(renameTo))">Save</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => renamingId = null">Cancel</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <a href="/gamemaster/maps/@map.Id">@map.Name</a>
+                                }
+                            </td>
+                            <td>@map.WidthSquares × @map.HeightSquares</td>
+                            <td class="item-meta">@map.UpdatedAt.ToLocalTime().ToString("g")</td>
+                            <td class="text-end text-nowrap">
+                                @if (deletingId == map.Id)
+                                {
+                                    <span class="me-2">Delete @map.Name?</span>
+                                    <button type="button" class="btn btn-danger btn-sm" disabled="@busy" @onclick="() => DeleteAsync(map.Id)">Delete</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => deletingId = null">Keep</button>
+                                }
+                                else
+                                {
+                                    <a href="/gamemaster/maps/@map.Id" class="btn btn-outline-primary btn-sm">Set up</a>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1" @onclick="() => StartRename(map)">Rename</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm ms-1" @onclick="() => { deletingId = map.Id; renamingId = null; }">Delete</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private List<MapInfo>? maps;
+    private string? errorMessage;
+    private string newName = string.Empty;
+    private int? renamingId;
+    private string renameTo = string.Empty;
+    private int? deletingId;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            maps = (await mapListPortal.FetchAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            maps ??= [];
+            errorMessage = UserErrors.Describe(ex);
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+            return;
+        busy = true;
+        errorMessage = null;
+        try
+        {
+            var map = await mapPortal.CreateAsync();
+            map.Name = newName.Trim();
+            map = await map.SaveAsync();
+            NavigationManager.NavigateTo($"/gamemaster/maps/{map.Id}");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void StartRename(MapInfo map)
+    {
+        renamingId = map.Id;
+        renameTo = map.Name ?? string.Empty;
+        deletingId = null;
+    }
+
+    private async Task RenameAsync(int id)
+    {
+        if (string.IsNullOrWhiteSpace(renameTo))
+            return;
+        busy = true;
+        errorMessage = null;
+        try
+        {
+            var map = await mapPortal.FetchAsync(id);
+            map.Name = renameTo.Trim();
+            _ = await map.SaveAsync();
+            renamingId = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        busy = true;
+        errorMessage = null;
+        try
+        {
+            await mapPortal.DeleteAsync(id);
+            deletingId = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
