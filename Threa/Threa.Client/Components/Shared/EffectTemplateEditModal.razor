@@ -1,0 +1,90 @@
+@* A template in the effect library, new or changed (the GM's Effect Templates page, and "New effect..."
+   in the region trigger editor). Closes with the template's id when saved, null when cancelled. *@
+
+@using GameMechanics
+@using GameMechanics.Effects
+@using Radzen
+
+@inject IDataPortal<EffectTemplateCreator> CreatorPortal
+@inject IDataPortal<EffectTemplateUpdater> UpdaterPortal
+@inject DialogService DialogService
+
+<div class="p-3" data-testid="effect-template-edit">
+    <EditForm Model="@form" OnValidSubmit="SaveAsync">
+        @if (Template is { IsSystem: true })
+        {
+            <div class="alert alert-info small py-2">
+                <i class="bi bi-shield-lock me-1"></i>A standard template: you can change it, but not delete it.
+            </div>
+        }
+
+        <EffectFormFields Form="form" Disabled="isSaving" ForTemplate="true" FormChanged="StateHasChanged" />
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger mb-3">
+                <i class="bi bi-exclamation-triangle me-1"></i>@errorMessage
+            </div>
+        }
+
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-secondary" @onclick="() => DialogService.Close(null)" disabled="@isSaving">Cancel</button>
+            <button type="submit" class="btn @EffectTypeStyle.ButtonClass(form.EffectType)" disabled="@(!form.IsValid || isSaving)" data-testid="effect-template-save">
+                @if (isSaving)
+                {
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                }
+                <i class="bi bi-bookmark-check me-1"></i>@(Template == null ? "Add Template" : "Save Template")
+            </button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    /// <summary>The template to change (null: a new one).</summary>
+    [Parameter] public EffectTemplate? Template { get; set; }
+
+    private EffectForm form = new();
+    private EffectTemplate? loaded;
+    private bool isSaving;
+    private string? errorMessage;
+
+    protected override void OnParametersSet()
+    {
+        if (Template != null && !ReferenceEquals(loaded, Template))
+        {
+            loaded = Template;
+            form = EffectForm.FromTemplate(Template);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!form.IsValid)
+            return;
+        isSaving = true;
+        errorMessage = null;
+        try
+        {
+            int id;
+            if (Template == null)
+            {
+                id = (await CreatorPortal.ExecuteAsync(form.ToTemplateDto())).TemplateId;
+            }
+            else
+            {
+                await UpdaterPortal.ExecuteAsync(form.ToTemplateDto(Template.Id));
+                id = Template.Id;
+            }
+            DialogService.Close(id);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Not saved: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+}

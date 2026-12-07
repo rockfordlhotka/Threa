@@ -1,0 +1,263 @@
+@* The fields of the GM's effect form (name, type, description, duration, next effect, modifiers and
+   tick effects), over an EffectForm: an effect on a character (EffectFormModal) or a template in the
+   effect library (EffectTemplateEditModal). *@
+
+@using GameMechanics.Effects
+@using Threa.Dal.Dto
+
+@* Basic Info Section *@
+<div class="row g-3 mb-3">
+    <div class="col-md-8">
+        <label class="form-label" for="effect-name">Name <span class="text-danger">*</span></label>
+        <input id="effect-name" type="text" class="form-control @(Form.IsValid ? "" : "is-invalid")"
+               @bind="Form.Name" @bind:event="oninput" @bind:after="ChangedAsync" maxlength="@EffectForm.MaxNameLength" placeholder="Effect name..."
+               disabled="@Disabled" data-testid="effect-name" />
+        @if (!Form.IsValid)
+        {
+            <div class="invalid-feedback">Name is required (@EffectForm.MinNameLength–@EffectForm.MaxNameLength characters)</div>
+        }
+    </div>
+    <div class="col-md-4">
+        <label class="form-label" for="effect-type">Type <span class="text-danger">*</span></label>
+        <select id="effect-type" class="form-select" @bind="Form.EffectType" @bind:after="ChangedAsync" disabled="@Disabled" data-testid="effect-type">
+            @foreach (var type in EffectForm.PickableTypes)
+            {
+                <option value="@type">@type</option>
+            }
+            @if (!EffectForm.PickableTypes.Contains(Form.EffectType))
+            {
+                <option value="@Form.EffectType">@Form.EffectType</option>
+            }
+        </select>
+    </div>
+</div>
+
+@* Description *@
+<div class="mb-3">
+    <label class="form-label" for="effect-description">Description</label>
+    <textarea id="effect-description" class="form-control" @bind="Form.Description" rows="2" placeholder="Describe the effect..." disabled="@Disabled"></textarea>
+</div>
+
+<hr class="my-3" />
+
+@* Duration Section *@
+<div class="row g-3 mb-3">
+    <div class="col-md-6">
+        <label class="form-label" for="effect-duration-unit">@(ForTemplate ? "Default duration" : "Duration Type")</label>
+        <select id="effect-duration-unit" class="form-select" @bind="Form.DurationUnit" disabled="@Disabled" data-testid="effect-duration-unit">
+            <option value="@EffectFormDuration.Permanent">@(ForTemplate ? "Until removed" : "Permanent")</option>
+            <option value="@EffectFormDuration.Rounds">Rounds</option>
+            <option value="@EffectFormDuration.Turns">Turns (10 minutes)</option>
+            <option value="@EffectFormDuration.Minutes">Minutes</option>
+            <option value="@EffectFormDuration.Hours">Hours</option>
+            <option value="@EffectFormDuration.Days">Days</option>
+        </select>
+    </div>
+    @if (Form.DurationUnit != EffectFormDuration.Permanent)
+    {
+        <div class="col-md-6">
+            <label class="form-label" for="effect-duration-value">Duration Value</label>
+            <input id="effect-duration-value" type="number" class="form-control" @bind="Form.DurationValue" min="1" disabled="@Disabled" data-testid="effect-duration-value" />
+        </div>
+    }
+</div>
+
+@* What starts when it runs its course (a permanent effect never does) *@
+@if (Form.DurationUnit != EffectFormDuration.Permanent)
+{
+    <div class="mb-3">
+        <NextEffectPicker @bind-Value="Form.NextEffect" Disabled="@Disabled" />
+    </div>
+}
+
+<hr class="my-3" />
+
+@* Modifiers Section (Collapsible) *@
+<div class="mb-3">
+    <button type="button" class="btn btn-sm @(showAdvanced ? "btn-secondary" : "btn-outline-secondary")"
+            @onclick="() => showAdvanced = !showAdvanced" data-testid="effect-advanced">
+        <i class="bi @(showAdvanced ? "bi-chevron-up" : "bi-chevron-down") me-1"></i>
+        Advanced: Modifiers & Tick Effects
+    </button>
+</div>
+
+@if (showAdvanced)
+{
+    <div class="card mb-3">
+        <div class="card-body">
+            @* AS Modifier *@
+            <div class="row g-3 mb-3">
+                <div class="col-md-4">
+                    <label class="form-label" for="effect-as">Global AS Modifier</label>
+                    <input id="effect-as" type="number" class="form-control" @bind="Form.ASModifier" disabled="@Disabled" data-testid="effect-as" />
+                    <small class="text-muted">Applies to all ability checks</small>
+                </div>
+            </div>
+
+            @* Attribute Modifiers *@
+            <div class="mb-3">
+                <label class="form-label">Attribute Modifiers</label>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-5">
+                        <select class="form-select form-select-sm" @bind="newAttrName" disabled="@Disabled">
+                            <option value="">Select attribute...</option>
+                            @foreach (var attr in AvailableAttributes)
+                            {
+                                @if (!Form.AttributeModifiers.ContainsKey(attr))
+                                {
+                                    <option value="@attr">@attr</option>
+                                }
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <input type="number" class="form-control form-control-sm" @bind="newAttrValue" placeholder="Value" disabled="@Disabled" />
+                    </div>
+                    <div class="col-md-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" @onclick="AddAttributeModifier"
+                                disabled="@(Disabled || string.IsNullOrEmpty(newAttrName))">
+                            <i class="bi bi-plus"></i> Add
+                        </button>
+                    </div>
+                </div>
+                @if (Form.AttributeModifiers.Any())
+                {
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var kvp in Form.AttributeModifiers)
+                        {
+                            <span class="badge bg-primary d-flex align-items-center">
+                                @kvp.Key @(kvp.Value >= 0 ? "+" : "")@kvp.Value
+                                <button type="button" class="btn-close btn-close-white ms-2" disabled="@Disabled"
+                                        style="font-size: 0.6rem;" @onclick="() => Form.AttributeModifiers.Remove(kvp.Key)"></button>
+                            </span>
+                        }
+                    </div>
+                }
+            </div>
+
+            @* Skill Modifiers *@
+            <div class="mb-3">
+                <label class="form-label">Skill Modifiers</label>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-5">
+                        <input type="text" class="form-control form-control-sm" @bind="newSkillName" placeholder="Skill name..." disabled="@Disabled" />
+                    </div>
+                    <div class="col-md-4">
+                        <input type="number" class="form-control form-control-sm" @bind="newSkillValue" placeholder="Value" disabled="@Disabled" />
+                    </div>
+                    <div class="col-md-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" @onclick="AddSkillModifier"
+                                disabled="@(Disabled || string.IsNullOrEmpty(newSkillName))">
+                            <i class="bi bi-plus"></i> Add
+                        </button>
+                    </div>
+                </div>
+                @if (Form.SkillModifiers.Any())
+                {
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var kvp in Form.SkillModifiers)
+                        {
+                            <span class="badge bg-info d-flex align-items-center">
+                                @kvp.Key @(kvp.Value >= 0 ? "+" : "")@kvp.Value
+                                <button type="button" class="btn-close btn-close-white ms-2" disabled="@Disabled"
+                                        style="font-size: 0.6rem;" @onclick="() => Form.SkillModifiers.Remove(kvp.Key)"></button>
+                            </span>
+                        }
+                    </div>
+                }
+            </div>
+
+            <hr class="my-3" />
+
+            @* Damage/Healing Per Tick *@
+            <label class="form-label">Periodic Effects (per tick)</label>
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label class="form-label small">FAT Dmg</label>
+                    <input type="number" class="form-control form-control-sm" @bind="Form.FatDamagePerTick" min="0" disabled="@Disabled" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small">VIT Dmg</label>
+                    <input type="number" class="form-control form-control-sm" @bind="Form.VitDamagePerTick" min="0" disabled="@Disabled" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small">FAT Heal</label>
+                    <input type="number" class="form-control form-control-sm" @bind="Form.FatHealingPerTick" min="0" disabled="@Disabled" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small">VIT Heal</label>
+                    <input type="number" class="form-control form-control-sm" @bind="Form.VitHealingPerTick" min="0" disabled="@Disabled" />
+                </div>
+            </div>
+            <small class="text-muted">Damage reduces pools, healing restores them (per tick cycle)</small>
+        </div>
+    </div>
+}
+
+@* Effect Type Preview *@
+<div class="alert @EffectTypeStyle.AlertClass(Form.EffectType) small mb-3">
+    <i class="bi @EffectTypeStyle.Icon(Form.EffectType) me-1"></i>
+    <strong>@Form.EffectType:</strong> @EffectTypeStyle.Description(Form.EffectType)
+</div>
+
+@code {
+    /// <summary>The form's values (changed in place).</summary>
+    [Parameter, EditorRequired] public EffectForm Form { get; set; } = new();
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Raised when the name or type changes (the owner's Save button and its color follow them).</summary>
+    [Parameter] public EventCallback FormChanged { get; set; }
+
+    private Task ChangedAsync() => FormChanged.InvokeAsync();
+
+    /// <summary>Editing a template (its duration is a default; "permanent" reads "until removed").</summary>
+    [Parameter] public bool ForTemplate { get; set; }
+
+    private static readonly string[] AvailableAttributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY"];
+
+    private EffectForm? shown;
+    private bool showAdvanced;
+    private string newAttrName = "";
+    private int newAttrValue = 1;
+    private string newSkillName = "";
+    private int newSkillValue = 1;
+
+    protected override void OnParametersSet()
+    {
+        // A different form (a template applied replaces the owner's form): open the advanced part if it has settings
+        if (!ReferenceEquals(shown, Form))
+        {
+            shown = Form;
+            showAdvanced = Form.HasAdvanced;
+        }
+    }
+
+    /// <summary>Opens the advanced part when the form now has settings there (a template was applied in place).</summary>
+    public void Refresh()
+    {
+        showAdvanced |= Form.HasAdvanced;
+        StateHasChanged();
+    }
+
+    private void AddAttributeModifier()
+    {
+        if (!string.IsNullOrEmpty(newAttrName) && !Form.AttributeModifiers.ContainsKey(newAttrName))
+        {
+            Form.AttributeModifiers[newAttrName] = newAttrValue;
+            newAttrName = "";
+            newAttrValue = 1;
+        }
+    }
+
+    private void AddSkillModifier()
+    {
+        var name = newSkillName.Trim();
+        if (name.Length > 0 && !Form.SkillModifiers.ContainsKey(name))
+        {
+            Form.SkillModifiers[name] = newSkillValue;
+            newSkillName = "";
+            newSkillValue = 1;
+        }
+    }
+}

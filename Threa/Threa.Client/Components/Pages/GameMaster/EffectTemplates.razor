@@ -1,0 +1,227 @@
+@page "/gamemaster/effects"
+@rendermode InteractiveServer
+
+@* The effect template library: the standard templates every database starts with and those the GMs
+   add. Region triggers, the effect form's "Choose from templates", next effects and item effects
+   pick from it. Templates change through EffectTemplateCreator/Updater/Deleter (staff). *@
+
+@using GameMechanics
+@using GameMechanics.Effects
+@using GameMechanics.Time
+@using Threa.Dal.Dto
+@using Radzen
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+
+@inject IDataPortal<EffectTemplateList> ListPortal
+@inject IDataPortal<EffectTemplateDeleter> DeleterPortal
+@inject DialogService DialogService
+@inject IGameTimeFormatService TimeFormat
+@inject ILogger<EffectTemplates> Logger
+
+@attribute [Authorize(Roles = "GameMaster,Administrator")]
+
+<PageTitle>Effect Templates</PageTitle>
+
+<div class="info-box d-flex justify-content-between align-items-center">
+    <div>
+        <strong>Effect Templates</strong>
+        @if (templates != null)
+        {
+            <span class="item-meta ms-3">@templates.Count templates</span>
+        }
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" @onclick="NewAsync" data-testid="effect-template-new">
+        <i class="bi bi-plus-lg me-1"></i>New Template
+    </button>
+</div>
+
+<p class="text-muted small">
+    The effects a GM can put on characters: from the effect form, region triggers on the battle map, an
+    effect's "then" effect and item effects. The standard templates can be changed but not deleted.
+</p>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="row g-2 mb-3">
+    <div class="col-md-8">
+        <input type="search" class="form-control" placeholder="Search by name, description or tag..."
+               @bind="searchTerm" @bind:event="oninput" data-testid="effect-template-search" />
+    </div>
+    <div class="col-md-4">
+        <select class="form-select" @bind="filterType">
+            <option value="">All types</option>
+            @foreach (var type in EffectForm.PickableTypes)
+            {
+                <option value="@type">@type</option>
+            }
+        </select>
+    </div>
+</div>
+
+@if (templates == null)
+{
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="item-meta mb-2">Loading templates...</div>
+            <img src="images/busy.gif" class="busy-animation" />
+        </div>
+    </div>
+}
+else
+{
+    var shown = Filtered().ToList();
+    <div class="card">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0" data-testid="effect-template-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Type</th>
+                        <th>Lasts</th>
+                        <th>Does</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var template in shown)
+                    {
+                        <tr data-testid="effect-template-row">
+                            <td>
+                                <i class="bi @(string.IsNullOrEmpty(template.IconName) ? EffectTypeStyle.Icon(template.EffectType) : template.IconName) me-1"
+                                   style="@(string.IsNullOrEmpty(template.Color) ? "" : $"color: {template.Color}")"></i>
+                                <strong>@template.Name</strong>
+                                @if (template.IsSystem)
+                                {
+                                    <span class="badge bg-secondary ms-1" title="A standard template: it can be changed but not deleted">Standard</span>
+                                }
+                                @if (!string.IsNullOrEmpty(template.Description))
+                                {
+                                    <div class="small text-muted">@template.Description</div>
+                                }
+                            </td>
+                            <td><span class="badge @EffectTypeStyle.BadgeClass(template.EffectType)">@template.EffectType</span></td>
+                            <td class="small text-nowrap">@Lasts(template)</td>
+                            <td class="small">@Does(template)</td>
+                            <td class="text-end text-nowrap">
+                                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => EditAsync(template)" data-testid="effect-template-edit-button">
+                                    <i class="bi bi-pencil"></i> Edit
+                                </button>
+                                @if (!template.IsSystem)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-danger ms-1" @onclick="() => DeleteAsync(template)" data-testid="effect-template-delete">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    @if (shown.Count == 0)
+                    {
+                        <tr><td colspan="5" class="text-center text-muted py-3">No templates match.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private List<EffectTemplate>? templates;
+    private string searchTerm = "";
+    private string filterType = "";
+    private string? errorMessage;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            templates = (await ListPortal.FetchAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the effect templates failed");
+            errorMessage = Threa.Services.UserErrors.Describe(ex);
+            templates ??= [];
+        }
+    }
+
+    private IEnumerable<EffectTemplate> Filtered()
+    {
+        IEnumerable<EffectTemplate> result = templates ?? [];
+        if (Enum.TryParse<EffectType>(filterType, out var type))
+            result = result.Where(t => t.EffectType == type);
+        var term = searchTerm.Trim();
+        if (term.Length > 0)
+            result = result.Where(t => t.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (t.Description?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (t.Tags?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+        return result.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private string Lasts(EffectTemplate template) =>
+        template.DurationSeconds == null ? "Until removed" : TimeFormat.FormatDuration(template.DurationType, template.DefaultDurationValue ?? 0);
+
+    private static string Does(EffectTemplate template)
+    {
+        var state = template.State;
+        var parts = new List<string>();
+        if (state.ASModifier is { } a and not 0)
+            parts.Add($"AS {a:+0;-0}");
+        foreach (var (name, value) in state.AttributeModifiers ?? [])
+            parts.Add($"{name} {value:+0;-0}");
+        foreach (var (name, value) in state.SkillModifiers ?? [])
+            parts.Add($"{name} {value:+0;-0}");
+        if (state.FatDamagePerTick is > 0 || state.VitDamagePerTick is > 0)
+            parts.Add($"{state.FatDamagePerTick ?? 0} FAT / {state.VitDamagePerTick ?? 0} VIT damage a tick");
+        if (state.FatHealingPerTick is > 0 || state.VitHealingPerTick is > 0)
+            parts.Add($"{state.FatHealingPerTick ?? 0} FAT / {state.VitHealingPerTick ?? 0} VIT healing a tick");
+        if (template.NextEffect is { } next)
+            parts.Add($"then {next.Name}");
+        return parts.Count == 0 ? "—" : string.Join(", ", parts);
+    }
+
+    private async Task NewAsync()
+    {
+        errorMessage = null;
+        if (await OpenEditorAsync(null) != null)
+            await LoadAsync();
+    }
+
+    private async Task EditAsync(EffectTemplate template)
+    {
+        errorMessage = null;
+        if (await OpenEditorAsync(template) != null)
+            await LoadAsync();
+    }
+
+    private async Task<int?> OpenEditorAsync(EffectTemplate? template) =>
+        await DialogService.OpenAsync<EffectTemplateEditModal>(template == null ? "New Effect Template" : $"Edit {template.Name}",
+            new Dictionary<string, object?> { [nameof(EffectTemplateEditModal.Template)] = template },
+            new DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false }) as int?;
+
+    private async Task DeleteAsync(EffectTemplate template)
+    {
+        errorMessage = null;
+        var confirmed = await DialogService.Confirm(
+            $"Delete the template \"{template.Name}\"? Region triggers and item effects that use it will report it as deleted.",
+            "Delete Template", new ConfirmOptions { OkButtonText = "Delete", CancelButtonText = "Cancel" });
+        if (confirmed != true)
+            return;
+        try
+        {
+            await DeleterPortal.ExecuteAsync(template.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Deleting effect template {TemplateId} failed", template.Id);
+            errorMessage = $"Not deleted: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+        await LoadAsync();
+    }
+}
