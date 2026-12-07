@@ -501,11 +501,15 @@ class ThreaMap {
         token.facing.rotation = normalizeDegrees(d) * Math.PI / 180;
     }
 
-    /** A press on the selected token's knob starts turning it. */
-    turnPointerDown(global) {
+    /**
+     * A press on the selected token's knob starts turning it. A token under the pointer (`under`,
+     * another than the selected one: a neighbour to target or move) has the press instead.
+     */
+    turnPointerDown(global, under) {
         if (this.tool !== 'select' || !this.selectedTokenId) return false;
         const token = this.tokens.get(this.selectedTokenId);
         if (!this.canTurn(token) || !token.handle.visible) return false;
+        if (under && under !== token) return false;
         const knob = this.turnHandleAt(token);
         const at = this.world.toGlobal({ x: knob.x, y: knob.y });
         const { knob: knobRadius } = this.turnHandleSize(token);
@@ -551,8 +555,10 @@ class ThreaMap {
         if (this.tool !== 'select' || this.drawing || this.regionDraft) return false;
         const token = this.tokens.get(this.selectedTokenId);
         if (!this.canTurn(token)) return false;
-        // Only a map on screen (a hidden tab's map keeps its keys to itself)
+        // Only a map on screen (a hidden tab's map keeps its keys to itself), with nothing else
+        // taking keys: focus on the page itself or the map, and no dialog open
         if (!this.host || this.host.offsetParent === null) return false;
+        if (!this.keysAreTheMaps()) return false;
         if (e.key === 'Escape') {
             this.selectToken(null);
             return true;
@@ -576,6 +582,19 @@ class ThreaMap {
             this.sendTurn(token, token.pendingRotation);
         }, 300);
         return true;
+    }
+
+    /**
+     * Whether a key press is the map's: focus is on the page's body or inside the map's host (a
+     * dropdown, a dialog's div or any other focused control keeps its keys), and no dialog is open.
+     */
+    keysAreTheMaps() {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement && !this.host.contains(active))
+            return false;
+        // A dialog that is on screen (a hidden one doesn't count)
+        return ![...document.querySelectorAll('.rz-dialog-wrapper, .rz-dialog, .modal.show, dialog[open], [role=dialog], [aria-modal=true]')]
+            .some(el => el.getClientRects().length > 0);
     }
 
     /** The turn goes to .NET; it's shown at once, and put back (the view comes again) if refused. */
@@ -920,8 +939,8 @@ class ThreaMap {
             this.gesture = { kind: 'pan', start: global, origin: { x: this.world.x, y: this.world.y }, place: at };
             return;
         }
-        // Stage 13: the selected token's turn handle
-        if (this.turnPointerDown(global)) return;
+        // Stage 13: the selected token's turn handle (another token under the pointer comes first)
+        if (this.turnPointerDown(global, this.tokenAt(e.target))) return;
         this.clearRuler();
         let token = this.tokenAt(e.target);
         // Under a token the viewer can't move (a guard standing on them), one they can

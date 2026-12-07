@@ -211,7 +211,7 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task TokenTurner_SameFacing_ChangesNothing_PublishesNothing()
+    public async Task TokenTurner_SameFacing_NothingChangedOrPublished()
     {
         var w = await SetupAsync();
         await TurnAsync(w, w.AliceToken, 45);
@@ -223,7 +223,7 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task TokenTurner_Gm_TurnsAnyToken_Normalized()
+    public async Task TokenTurner_GmAnyToken_TurnsNormalized()
     {
         var w = await SetupAsync();
         await TurnAsync(w, w.BobToken, -90);
@@ -249,7 +249,7 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task TokenTurner_Locked_RefusesPlayersAndTheAgent_NotTheGm()
+    public async Task TokenTurner_Locked_RefusedForPlayersAndAgentNotGm()
     {
         var w = await SetupAsync();
         await Portal<TokenLockSetter>().ExecuteAsync(w.TableId, true);
@@ -282,7 +282,7 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task TokenTurner_InCombat_CharacterWhoCantAct_RefusedForThePlayer_NotTheGm()
+    public async Task TokenTurner_InCombatCharacterCantAct_RefusedForPlayerNotGm()
     {
         var w = await SetupAsync(combat: true);
         var characterDal = Services!.GetRequiredService<ICharacterDal>();
@@ -346,7 +346,7 @@ public class MapFacingTests : TestBase
     // ----- NPC agents -----
 
     [TestMethod]
-    public async Task AgentTurn_Degrees_TurnsAtOnce_NoProposal()
+    public async Task AgentTurn_Degrees_TurnsAtOnceWithoutProposal()
     {
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
@@ -453,7 +453,7 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task AgentMove_TurnNotAllowedAfterTheMove_MoveDone_SaysItCouldntTurn()
+    public async Task AgentMove_TurnNotAllowedAfterMove_DoneSaysItCouldntTurn()
     {
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
@@ -476,7 +476,24 @@ public class MapFacingTests : TestBase
     }
 
     [TestMethod]
-    public async Task AgentSurroundings_ReportFacings()
+    public async Task GetSurroundings_NoMapOrNoToken_FacingNull()
+    {
+        var w = await SetupAsync();
+        await SceneDal.RemoveTokenAsync(w.GoblinToken);
+        SignInAsAgent(w.TableId);
+        var noToken = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+        Assert.IsFalse(noToken.OnMap);
+        Assert.IsNull(noToken.Facing);
+        Assert.IsNull(noToken.FacingCompass);
+
+        await TableDal.SetActiveSceneAsync(w.TableId, null);
+        var noMap = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+        Assert.IsFalse(noMap.OnMap);
+        Assert.IsNull(noMap.Facing);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_OnMap_ReportsFacings()
     {
         var w = await SetupAsync();
         await TurnAsync(w, w.AliceToken, 180);
@@ -484,7 +501,7 @@ public class MapFacingTests : TestBase
         await Actions.TurnAsync(w.TableId, w.Goblin, 315, null);
         var surroundings = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
         Assert.IsTrue(surroundings.OnMap);
-        Assert.AreEqual((315, "NW"), (surroundings.Facing, surroundings.FacingCompass));
+        Assert.AreEqual(((int?)315, "NW"), (surroundings.Facing, surroundings.FacingCompass));
         var alia = surroundings.Sees.Single(s => s.CharacterId == w.AlicePc);
         Assert.AreEqual((180, "S"), (alia.Facing, alia.FacingCompass));
     }

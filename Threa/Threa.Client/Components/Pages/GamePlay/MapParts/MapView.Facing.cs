@@ -41,7 +41,13 @@ public partial class MapView
         // back on screen when pushed, so fetch once more after it (the single-flight reload's loop)
         if (reloading)
             reloadAgain = true;
-        if (map != null && message.TokenId is { } tokenId && message.SceneId == view?.SceneId && shownTokens.Contains(tokenId))
+        if (message.TokenId is not { } tokenId || message.SceneId != view?.SceneId || !shownTokens.Contains(tokenId))
+            return;
+        if (map != null)
             await map.InvokeVoidAsync("turnToken", tokenId, message.Rotation);
+        else
+            // No canvas yet: the view it will be given first must have the turn (fetched again;
+            // the canvas pushes whichever view is current when it starts)
+            await ReloadAsync();
     }
 }

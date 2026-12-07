@@ -38,8 +38,9 @@ public sealed record NpcSurroundings
     public double X { get; init; }
     public double Y { get; init; }
 
-    /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights).</summary>
-    public int Facing { get; init; }
+    /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights);
+    /// null when it isn't on a map.</summary>
+    public int? Facing { get; init; }
 
     /// <summary>The compass point it faces: N, NE, E, SE, S, SW, W or NW.</summary>
     public string? FacingCompass { get; init; }
