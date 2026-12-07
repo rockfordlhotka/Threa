@@ -434,15 +434,18 @@ else
     /// </summary>
     private async Task<bool> ConfirmTimeSkipAsync(Func<Task<GameMechanics.Time.TimeSkipPreview>> preview)
     {
+        GameMechanics.Time.TimeSkipPreview? result = null;
+        Exception? checkError = null;
         try
         {
-            return await Threa.Services.TimeSkipConfirmation.AskAsync(DialogService, await preview());
+            result = await preview();
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Checking a time skip failed at table {TableId}", TableId);
-            return await Threa.Services.TimeSkipConfirmation.AskAsync(DialogService, null, ex);
+            checkError = ex;
         }
+        return await Threa.Services.TimeSkipConfirmation.AskAsync(DialogService, result, checkError);
     }
     private async Task RunTimeControlAsync(Func<Task<GameMechanics.Time.TableTimeResult>> call)
     {

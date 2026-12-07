@@ -280,7 +280,9 @@ complete aren't carried out) and, if anyone would **die** or **pass out**, asks 
 
 Deaths come from the pools and are what will happen; passing out depends on Focus rolls, so it
 "may" happen (the check rolls them once). Nothing to warn about: no question. A character the check
-couldn't load, or a check that fails, is said too. Ending a round doesn't ask (the GM watches
+couldn't load, or a check that fails, is said too. The check runs on the characters as stored: a
+skip taken while targeted exchanges are still open settles them first (their hits land in the
+pending pools), and the check doesn't count those hits, so end the round first in combat. Ending a round doesn't ask (the GM watches
 rounds as they go). `TableTimeService.PreviewAdvanceAsync`/`PreviewSetTimeAsync` →
 `TimeAdvancementService.PreviewTimeSkipAsync` → `TimeSkipPreview`.
 
