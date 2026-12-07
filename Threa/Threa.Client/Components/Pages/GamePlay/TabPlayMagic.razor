@@ -157,7 +157,7 @@
         if (Character?.Skills != null)
         {
             // Look for mana skills and create pools
-            var manaSkills = Character.Skills.Where(s => s.Name.EndsWith("Mana"));
+            var manaSkills = Character.Skills.Where(IsMana);
             manaPools = manaSkills.Select(s => new ManaPool(
                 s.Name.Replace(" Mana", ""),
                 GetSchoolColor(s.Name),
@@ -165,10 +165,8 @@
                 s.Level * 2 // Example calculation
             )).ToList();
 
-            // Look for spell skills
-            var spellSkills = Character.Skills.Where(s =>
-                !s.Name.EndsWith("Mana") &&
-                !IsStandardSkill(s.Name));
+            // Spell skills: magic, theology or psionic (not weapon, medical or other skills)
+            var spellSkills = Character.Skills.Where(s => s.IsSpell && !IsMana(s));
             knownSpells = spellSkills.Select(s => new SpellInfo(
                 s.Name,
                 "Unknown",
@@ -181,8 +179,8 @@
         }
     }
 
-    private static bool IsStandardSkill(string name) =>
-        GameMechanics.StandardSkills.All.Any(s => s.Name == name);
+    private static bool IsMana(GameMechanics.SkillEdit skill) =>
+        skill.IsManaSkill || skill.Name.EndsWith("Mana");
 
     private string GetSchoolColor(string skillName) =>
         skillName switch
