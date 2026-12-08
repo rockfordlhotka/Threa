@@ -16,6 +16,7 @@ namespace Threa.Mcp;
 /// rest, reload and unload, equip and unequip, item effects and use, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
+/// On the battle map, <c>move</c> and <c>turn</c> aren't proposals: they're done at once.
 /// </summary>
 /// <remarks>
 /// The table comes from the agent key's claims on the MCP request (<see cref="MessageContext.User"/>),
@@ -530,16 +531,18 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
 
     [McpServerTool(Name = Move, Title = "Move on the battle map", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
-    [Description("Proposes that one of your NPCs moves on the battle map: to a point (x and y in squares, as get_surroundings " +
-                 "gives positions) or toward a character (toward: its id). Toward a character it sees, it stops within melee " +
-                 "reach, on a free square it sees the target from; toward one it has lost sight of, it goes to where it last saw " +
-                 "it; a character it hasn't seen can't be moved toward. The server finds the way: a straight line, else round " +
-                 "walls and closed doors (it never opens doors: a closed door in the way refuses the move). In combat the move " +
-                 "is metered as a player's: 4 m of free positioning a round; when the move needs more, a sprint action " +
-                 "(1 AP + 1 FAT, or 2 AP: up to 9 m this round) is part of the proposal, paid when it's made, unless the NPC " +
-                 "can't pay or you say sprint \"none\"; \"fullround\" also allows a full-round sprint (25 m, no other action this " +
-                 "round). Past what it may move, it stops short (the summary says so). Out of combat moves are free." + WaitsForGm +
-                 " Once approved the way is planned again with fresh state (never with more of a sprint than approved).")]
+    [Description("Moves one of your NPCs on the battle map, at once: it isn't a proposal (the GM sees the move on the map " +
+                 "and is told of it). To a point (x and y in squares, as get_surroundings gives positions) or toward a " +
+                 "character (toward: its id). Toward a character it sees, it stops within melee reach, on a free square it " +
+                 "sees the target from; toward one it has lost sight of, it goes to where it last saw it; a character it hasn't " +
+                 "seen can't be moved toward. The server finds the way: a straight line, else round walls and closed doors (it " +
+                 "never opens doors: a closed door in the way refuses the move). In combat the move is metered as a player's: " +
+                 "4 m of free positioning a round; when the move needs more, the NPC takes and pays a sprint action (1 AP + 1 " +
+                 "FAT, or 2 AP: up to 9 m this round) unless it can't pay or you say sprint \"none\"; \"fullround\" also allows " +
+                 "a full-round sprint (25 m, no other action this round). Past what it may move, it stops short. Something on " +
+                 "the map can stop it on the way (the result says where it stopped). The result says where it ended, how far it " +
+                 "moved and what it paid. Refused (a tool error) while the GM has locked tokens, with no movement left this " +
+                 "round, or in combat when the NPC can't act.")]
     public async Task<AgentActionResult> MoveAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,

@@ -161,7 +161,7 @@ public static class AccessChecks
         var token = await Dal<ISceneDal>(applicationContext).GetTokenAsync(tokenId);
         if (token == null)
             return await IsTableMemberAsync(applicationContext, tableId);
-        // Stage 10: the table's NPC agent moves its NPCs (a GM-approved move, checked and metered as a player's)
+        // Stage 10: the table's NPC agent moves its NPCs (at once since Rocky 2026-12-07; checked and metered as a player's)
         var agentsNpc = ThreaPrincipal.AgentTableId(applicationContext.User) == tableId
             && token.Kind == Threa.Dal.Dto.SceneTokenKind.Character && token.Character is { IsNpc: true };
         if (!agentsNpc && !IsOwnToken(applicationContext.User, token))

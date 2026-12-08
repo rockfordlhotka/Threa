@@ -36,7 +36,7 @@ public class MapFacingTests : TestBase
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
         // The real TokenTurner portal, made to fail as not allowed while FailTurns is set (a turn
-        // refused after an agent's approved move)
+        // refused after an agent's move)
         services.AddTransient<IDataPortal<TokenTurner>>(sp =>
             RefusingPortal.Wrap(ActivatorUtilities.CreateInstance<DataPortal<TokenTurner>>(sp), () => FailTurns));
     }
@@ -411,20 +411,12 @@ public class MapFacingTests : TestBase
         Assert.AreEqual(0.0, await FacingAsync(w.AliceToken));
     }
 
-    private async Task<(string Summary, AgentActionResult Result)> MoveApprovedAsync(World w, NpcMoveRequest request, double facingBefore = 0)
+    /// <summary>The agent's move, made at once (Rocky 2026-12-07): no proposal waits for the GM.</summary>
+    private async Task<AgentActionResult> MoveNowAsync(World w, NpcMoveRequest request)
     {
-        var move = Actions.MoveAsync(w.TableId, w.Goblin, request, null);
-        NpcProposal? proposal = null;
-        for (var i = 0; i < 300 && proposal == null; i++)
-        {
-            proposal = Queue.GetPending(w.TableId).FirstOrDefault();
-            if (proposal == null)
-                await Task.Delay(10);
-        }
-        Assert.IsNotNull(proposal, "No proposal reached the GM.");
-        Assert.AreEqual(facingBefore, await FacingAsync(w.GoblinToken), "Nothing turns before the GM approves");
-        Assert.IsTrue(Queue.Approve(proposal.Id));
-        return (proposal.Summary, await move);
+        var result = await Actions.MoveAsync(w.TableId, w.Goblin, request, null);
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count, "Not a proposal");
+        return result;
     }
 
     [TestMethod]
@@ -432,8 +424,7 @@ public class MapFacingTests : TestBase
     {
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
-        var (summary, result) = await MoveApprovedAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 6.5, Facing = 90 });
-        StringAssert.Contains(summary, "then faces E (90°)");
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 6.5, Facing = 90 });
         Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
         StringAssert.Contains(result.Message, "It faces E (90°)");
         var token = (await SceneDal.GetTokenAsync(w.GoblinToken))!;
@@ -446,7 +437,7 @@ public class MapFacingTests : TestBase
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
         await Actions.TurnAsync(w.TableId, w.Goblin, 225, null);
-        var (_, result) = await MoveApprovedAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 6.5 }, facingBefore: 225);
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 6.5 });
         Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
         var token = (await SceneDal.GetTokenAsync(w.GoblinToken))!;
         Assert.AreEqual((5.5, 6.5, 225.0), (token.X, token.Y, token.Rotation));
@@ -458,7 +449,7 @@ public class MapFacingTests : TestBase
         var w = await SetupAsync();
         SignInAsAgent(w.TableId);
         FailTurns = true;
-        var (_, result) = await MoveApprovedAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 6.5, Facing = 90 });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 6.5, Facing = 90 });
         Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
         StringAssert.Contains(result.Message, "It couldn't turn: it isn't allowed to turn that token.");
         var token = (await SceneDal.GetTokenAsync(w.GoblinToken))!;

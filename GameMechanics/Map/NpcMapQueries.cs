@@ -201,6 +201,10 @@ public sealed record NpcMovePlan
 {
     public string? Refusal { get; init; }
     public Guid TokenId { get; init; }
+
+    /// <summary>The scene the token is on (the table's active scene).</summary>
+    public int SceneId { get; init; }
+
     public IReadOnlyList<MapPoint> Path { get; init; } = [];
     public double Meters { get; init; }
 
@@ -706,6 +710,7 @@ public sealed class NpcMapQueries
         return new NpcMovePlan
         {
             TokenId = me.Id,
+            SceneId = ctx.Scene.Id,
             Path = ToSquares(way, mps).Select(p => new MapPoint(p.X, p.Y)).ToList(),
             Meters = meters,
             WantedMeters = wanted,

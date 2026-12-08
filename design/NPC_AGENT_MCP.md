@@ -2,14 +2,15 @@
 
 AI agents (built with RockBot) can run a table's NPCs through an MCP endpoint in the Threa web app.
 The game master stays in charge: agents read the table freely, but every action an NPC takes is a
-**proposal the GM approves** before it happens.
+**proposal the GM approves** before it happens, except moving and turning on the battle map (stage 6),
+which the agent does at once and the GM watches.
 
 ## Decisions
 
 | Topic | Decision |
 |-------|----------|
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
-| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI |
+| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI. **Except `move` and `turn`** on the battle map: done at once (Rocky 2026-12-07: "an agent should be able to move an npc it controls"); the GM sees them on the map, gets a notice of each move, and moves or turns the token back by hand |
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
 | Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
@@ -102,6 +103,7 @@ each later phase, end the round.
 ### 4. GM approval queue, `attack` and `defend` (done)
 
 Every NPC action is a proposal the GM approves or rejects. Nothing happens until the GM approves.
+(Stage 6's `move` and `turn` on the battle map are the exceptions: done at once.)
 
 - `NpcProposalQueue` (singleton, in memory) holds each table's pending proposals. The GM table
   page shows them in an **NPC Agent Proposals** card (only while something is waiting), each
@@ -275,11 +277,18 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   at any distance in clear air). Far sight (design/BATTLE_MAP.md "Far sight": binoculars or a spyglass raised,
   a far-sight spell, from its effects) sees farther through the visibility in its cone, the way the NPC faces,
   so `turn` aims it; noticing at range (`MapNoticing`) is reported with stage 16.
-- **`move`** (a proposal of kind `Move`): `toward` a character (into melee reach if the NPC sees it, else
-  to where it last saw it) or to `x`,`y` in squares, at most `distance` m. The server finds the way round
-  walls (never through closed doors), and in combat meters it as a player's move: past 4 m a sprint
-  action is part of the proposal (`sprint`: `"sprint"` by default, `"none"`, or `"fullround"`), paid by
-  the NPC when the move is made; past what it may move it stops short. On approval it is planned again
-  and made through `TokenMover` as the agent (checked and metered, not the GM's free move).
+- **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
+  controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
+  reach if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
+  The server finds the way round walls (never through closed doors), and in combat meters it as a
+  player's move: past 4 m the NPC takes and pays a sprint action (`sprint`: `"sprint"` by default,
+  `"none"`, or `"fullround"`); past what it may move it stops short. The move is made at once through
+  `TokenMover` as the agent (checked, metered and region-triggered as a player's, not the GM's free
+  move; refused while tokens are locked, with no movement left, or when the NPC can't act), and the
+  result says where it ended, the meters, the sprint paid and, if something on the map stopped it,
+  "stopped at (x, y)" with a player's words ("Something stops the move here."). The GM sees it on the
+  map and gets a notice on the map panel ("Goblin (agent) moved: 9 m east toward Alia, sprinted (1 AP +
+  1 FAT)"; an NPC's moves on a scene merge into one notice), never the table's log. It isn't a task
+  tool any more (it doesn't wait).
 - **`attack`** refuses a target the NPC doesn't see, before the GM sees anything, as it refuses no line
   of sight, out of range and out of reach (stage 7).
