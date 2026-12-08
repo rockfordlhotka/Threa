@@ -194,7 +194,7 @@ public class TimeAdvancementService
                             }
                         }
                     }
-                });
+                }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -283,7 +283,7 @@ public class TimeAdvancementService
                         if (character.IsDead || character.CurrentGameTimeSeconds >= target)
                             break;
                     }
-                });
+                }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -391,7 +391,7 @@ public class TimeAdvancementService
     /// with the healing while the healer, unsaved, still has the treatment that heals again).
     /// </remarks>
     private async Task ProcessThenSaveAsync(Dictionary<int, CharacterEdit> loadedCharacters,
-        TimeAdvancementResult result, Func<CharacterEdit, Task> process)
+        TimeAdvancementResult result, Func<CharacterEdit, Task> process, bool cleanUpLinkedEffects = false)
     {
         var failed = new List<int>();
         // Logged only once everything is saved (a rolled-back batch burned nothing out)
@@ -426,8 +426,9 @@ public class TimeAdvancementService
         // Sustained concentrations that ended, in this processing or since the last advance (broken
         // in combat, dropped, removed: the caster saved the record), take their linked effects off
         // their targets. After every character is processed, so the order doesn't matter; the dead
-        // too (it isn't an action they finish)
-        foreach (var caster in loadedCharacters.Values.Where(LinkedEffectCleanup.HasPending).ToList())
+        // too (it isn't an action they finish). Only with every character at the table loaded
+        // (cleanUpLinkedEffects): with a partial set, a target left out would keep its effect for good
+        foreach (var caster in loadedCharacters.Values.Where(c => cleanUpLinkedEffects && LinkedEffectCleanup.HasPending(c)).ToList())
         {
             foreach (var removed in LinkedEffectCleanup.Apply(caster, loadedCharacters.Values))
             {

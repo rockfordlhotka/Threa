@@ -142,6 +142,12 @@ public partial class Play
     /// </summary>
     private void CompleteLocalConcentration()
     {
+        // An ended concentration's linked effects: in solo play only the character's own (the
+        // time system does a table's); the record is carried out here so it doesn't pile up
+        if (character != null && GameMechanics.Effects.LinkedEffectCleanup.HasPending(character))
+            foreach (var removed in GameMechanics.Effects.LinkedEffectCleanup.Apply(character, []))
+                AddLogEntry(removed.Message, ActivityCategory.General);
+
         if (character?.LastConcentrationResult is not { } done)
             return;
         character.LastConcentrationResult = null;

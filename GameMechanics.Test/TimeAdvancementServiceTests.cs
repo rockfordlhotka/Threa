@@ -175,6 +175,30 @@ public class TimeAdvancementServiceTests : TestBase
     }
 
     [TestMethod]
+    public async Task ClearRoundState_OnlyTheCasterLoaded_KeepsTheRecordForTheNextAdvance()
+    {
+        var w = await SustainedSetupAsync();
+        // The caster broke concentration by acting; the target didn't act
+        var caster = await FetchAsync(w.CasterId);
+        ConcentrationBehavior.BreakConcentration(caster);
+        caster.ActionPoints.ActionsTakenThisRound = 1;
+        _ = await caster.SaveAsync();
+        var service = Services!.GetRequiredService<TimeAdvancementService>();
+
+        // Combat's start/end loads only characters with round state to clear: the caster
+        var cleared = await service.ClearRoundStateAsync(w.TableId);
+
+        Assert.AreEqual(0, cleared.Errors.Count, string.Join("; ", cleared.Errors));
+        CollectionAssert.AreEqual(new[] { w.CasterId }, cleared.UpdatedCharacterIds);
+        Assert.AreEqual(1, (await FetchAsync(w.CasterId)).PendingLinkedEffectRemovals.Count, "not carried out on a partial set");
+
+        var result = await service.AdvanceRoundsAsync(w.TableId, 1);
+
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+        await AssertLinkedEffectsRemovedAsync(w);
+    }
+
+    [TestMethod]
     public async Task ProcessTimeSkip_DeadCasterWithEndedConcentration_LinkedEffectsStillRemoved()
     {
         var w = await SustainedSetupAsync();

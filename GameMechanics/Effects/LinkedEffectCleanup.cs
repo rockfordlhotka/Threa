@@ -56,7 +56,8 @@ public static class LinkedEffectCleanup
                     removedFrom.Prepend(caster).Distinct().ToList()));
         }
 
-        caster.ClearPendingLinkedEffectRemovals();
+        // Only the ones carried out: removing an effect can record another (a concentration it ended)
+        caster.ClearPendingLinkedEffectRemovals(pending.Count);
         return lines;
     }
 }

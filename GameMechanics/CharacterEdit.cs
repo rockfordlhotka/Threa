@@ -533,11 +533,16 @@ namespace GameMechanics
       PendingLinkedEffectRemovalsJson = JsonSerializer.Serialize(pending);
     }
 
-    /// <summary>Forgets the pending linked-effect removals (they have been carried out).</summary>
-    public void ClearPendingLinkedEffectRemovals()
+    /// <summary>
+    /// Forgets the first <paramref name="count"/> pending linked-effect removals (carried out);
+    /// any recorded since (by an effect the removal ended) stay pending.
+    /// </summary>
+    public void ClearPendingLinkedEffectRemovals(int count)
     {
-      if (PendingLinkedEffectRemovals.Count > 0)
-        PendingLinkedEffectRemovalsJson = "[]";
+      var pending = JsonSerializer.Deserialize<List<LinkedEffectRemoval>>(PendingLinkedEffectRemovalsJson) ?? [];
+      if (count <= 0 || pending.Count == 0)
+        return;
+      PendingLinkedEffectRemovalsJson = JsonSerializer.Serialize(pending.Skip(count).ToList());
     }
 
     /// <summary>

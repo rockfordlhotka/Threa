@@ -144,6 +144,15 @@ public class EffectRemover : CommandBase<EffectRemover>
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
+            // An interrupted post-use concentration's penalty is timed from now: bring a lagging
+            // clock up to the table's first (only then: the clock is synced for timed changes only)
+            if (character.Effects.FirstOrDefault(e => e.Id == effectId) is { EffectType: EffectType.Concentration })
+            {
+                var now = CharacterChronicle.TableTime(await tableDal.GetTableAsync(tableId));
+                if (character.CurrentGameTimeSeconds < now)
+                    character.CurrentGameTimeSeconds = now;
+            }
+
             // Through the effect's behavior, so removing it does what ending it does (e.g. an
             // interrupted concentration)
             Removed = character.Effects.RemoveEffect(effectId);

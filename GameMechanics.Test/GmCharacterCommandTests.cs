@@ -352,6 +352,24 @@ public class GmCharacterCommandTests : TestBase
     }
 
     [TestMethod]
+    public async Task EffectRemover_PostUseConcentration_PenaltyTimedFromTheTablesTime()
+    {
+        var w = await SetupAsync(); // Alice's clock is behind the table's
+        var alice = await LoadAsync(w.AliceCharacter);
+        var concentration = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Lockpicking", null, null,
+            ConcentrationBehavior.CreatePostUseSkillState("lockpicking", "Lockpicking", 3,
+                interruptionDebuff: new InterruptionDebuffConfig { Name = "Lockpicking Concentration Broken", DurationRounds = 2, GlobalAsPenalty = -1 }));
+        alice.Effects.AddEffect(concentration);
+        _ = await alice.SaveAsync();
+
+        await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, concentration.Id);
+
+        var debuff = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Lockpicking Concentration Broken");
+        Assert.AreEqual(TableNow + 2 * GameRules.SecondsPerRound, debuff.ExpiresAtEpochSeconds);
+    }
+
+    [TestMethod]
     public async Task EffectRemover_OrdinaryEffect_ChangesNoOtherCharacter()
     {
         var w = await SetupAsync();
