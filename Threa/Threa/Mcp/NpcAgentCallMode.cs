@@ -30,15 +30,15 @@ namespace Threa.Mcp;
 /// </remarks>
 internal static class NpcAgentCallMode
 {
-    /// <summary>The tools that run as tasks when the client opts in: the actions, and waiting for
-    /// the NPCs' turn.</summary>
+    /// <summary>The tools that run as tasks when the client opts in: the actions the GM approves, and
+    /// waiting for the NPCs' turn (not <c>move</c> or <c>turn</c>: done at once).</summary>
     public static readonly IReadOnlySet<string> TaskTools = new HashSet<string>(StringComparer.Ordinal)
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
         NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
         NpcAgentActionTools.UseSkill, NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentActionTools.Treat, NpcAgentActionTools.Equip, NpcAgentActionTools.Unequip,
-        NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem, NpcAgentActionTools.Move,
+        NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

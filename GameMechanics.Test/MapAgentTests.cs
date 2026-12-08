@@ -17,9 +17,9 @@ namespace GameMechanics.Test;
 
 /// <summary>
 /// Battle map stage 10 (design/BATTLE_MAP.md "NPC agents (MCP)", "Built (stage 10)"): an NPC's own
-/// sight and last-seen markers (<c>get_surroundings</c>), its moves as GM-approved proposals
-/// (<c>move</c>: the way round walls, into reach, metered with a sprint when needed) and attacks on
-/// targets it doesn't see refused.
+/// sight and last-seen markers (<c>get_surroundings</c>), its moves (<c>move</c>, made at once since Rocky
+/// 2026-12-07, with a GM-only notice: the way round walls, into reach, metered with a sprint when needed)
+/// and attacks on targets it doesn't see refused.
 /// </summary>
 [TestClass]
 public class MapAgentTests : TestBase
@@ -116,29 +116,20 @@ public class MapAgentTests : TestBase
     private async Task<SceneTokenDto> TokenOfAsync(int sceneId, int characterId) =>
         (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == characterId);
 
-    private async Task<NpcProposal> WaitForProposalAsync(Guid tableId)
+    private TriggerPromptQueue Prompts => Services!.GetRequiredService<TriggerPromptQueue>();
+
+    /// <summary>The Goblin's move, made at once (Rocky 2026-12-07): no proposal waits for the GM.</summary>
+    private async Task<AgentActionResult> MoveNowAsync(World w, NpcMoveRequest request, int? npcId = null)
     {
-        for (var i = 0; i < 300; i++)
-        {
-            if (Queue.GetPending(tableId).FirstOrDefault() is { } p)
-                return p;
-            await Task.Delay(10);
-        }
-        throw new AssertFailedException("No proposal reached the GM.");
+        var result = await Actions.MoveAsync(w.TableId, npcId ?? w.Goblin, request, null);
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count, "Not a proposal: nothing waits for the GM");
+        Assert.IsNull(result.ProposalId);
+        return result;
     }
 
-    /// <summary>Proposes the move, checks nothing moved before the GM approves, approves it and returns the summary and result.</summary>
-    private async Task<(string Summary, AgentActionResult Result)> MoveApprovedAsync(World w, int sceneId, NpcMoveRequest request)
-    {
-        var before = await TokenOfAsync(sceneId, w.Goblin);
-        var move = Actions.MoveAsync(w.TableId, w.Goblin, request, null);
-        var proposal = await WaitForProposalAsync(w.TableId);
-        Assert.AreEqual(ProposalKind.Move, proposal.Kind);
-        var still = await TokenOfAsync(sceneId, w.Goblin);
-        Assert.AreEqual((before.X, before.Y), (still.X, still.Y), "Nothing moves before the GM approves");
-        Assert.IsTrue(Queue.Approve(proposal.Id));
-        return (proposal.Summary, await move);
-    }
+    /// <summary>The GM's notices of the agent's moves (the map panel's notices, GM only).</summary>
+    private List<TriggerPrompt> MoveNotices(World w) =>
+        Prompts.GetPending(w.TableId).Where(p => p.IsNotice && p.Summary.Contains("(agent) moved")).ToList();
 
     private async Task<CharacterEdit> GoblinAsync(World w) =>
         await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(w.Goblin);
@@ -269,64 +260,173 @@ public class MapAgentTests : TestBase
     // ----- move -----
 
     [TestMethod]
-    public async Task Move_TowardSeenTarget_StopsInReach_ApprovedMovesAndMeters()
+    public async Task Move_TowardSeenTarget_MovesAtOnceIntoReach_Metered()
     {
         var w = await SetupAsync();
         var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
 
-        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
 
-        Assert.AreEqual("Goblin moves 3 m toward Alia (into reach)", summary);
         Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual("Goblin moved toward Alia (3 m, now within reach), now at (3.5, 1.5). Moved 3 of 4 m this round.", result.Message);
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((3.5, 1.5), (token.X, token.Y));
         Assert.AreEqual(3.0, token.MovedThisRound, 1e-9, "metered like a player's move");
         var goblin = await GoblinAsync(w);
         Assert.AreEqual(6, goblin.ActionPoints.Available, "free positioning costs nothing");
-        StringAssert.Contains(result.Message, "now within reach");
-        Assert.IsFalse(result.Message.Contains("sprint"), result.Message);
     }
 
     [TestMethod]
-    public async Task Move_PastFreePositioning_SprintInTheProposal_PaidOnApproval()
+    public async Task Move_PastFreePositioning_SprintPaidByTheNpc()
     {
         var w = await SetupAsync();
         // Into Alia's reach is 6 squares: 9 m
         var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
 
-        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
 
-        Assert.AreEqual("Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; into reach)", summary);
         Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "(9 m, now within reach)");
+        StringAssert.Contains(result.Message, "it sprinted");
+        StringAssert.Contains(result.Message, "Moved 9 of 9 m this round");
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
         Assert.AreEqual(TokenRoundSprint.Sprint, token.RoundSprint);
-        StringAssert.Contains(result.Message, "it sprinted");
         var goblin = await GoblinAsync(w);
         Assert.AreEqual(5, goblin.ActionPoints.Available);
         Assert.AreEqual(9, goblin.Fatigue.Value);
+        StringAssert.Contains(MoveNotices(w).Single().Actions.Single(), "sprinted (1 AP + 1 FAT)");
     }
 
     [TestMethod]
     public async Task Move_PastASprint_StopsShort_SaysAFullRoundSprintWouldGoFurther()
     {
         var w = await SetupAsync();
-        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 19.5, 1.5));
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 19.5, 1.5));
 
-        var move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null);
-        var proposal = await WaitForProposalAsync(w.TableId);
-        Assert.IsTrue(Queue.Reject(proposal.Id));
-        await move;
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
 
-        StringAssert.StartsWith(proposal.Summary, "Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; stops 16.5 m short");
-        StringAssert.Contains(proposal.Summary, "sprint \"fullround\" would allow 25 m this round");
+        StringAssert.Contains(result.Message, "Goblin moved toward Alia (9 m), now at (7.5, 1.5); 16.5 m short of the whole way");
+        StringAssert.Contains(result.Message, "sprint \"fullround\" would allow 25 m this round");
+        StringAssert.Contains(result.Message, "it sprinted");
+        Assert.AreEqual(7.5, (await TokenOfAsync(sceneId, w.Goblin)).X);
+    }
 
-        // Allowed a full-round sprint, it takes one (the most it may) and still stops short
-        move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.FullRound }, null);
-        proposal = await WaitForProposalAsync(w.TableId);
-        Assert.IsTrue(Queue.Reject(proposal.Id));
-        await move;
-        StringAssert.StartsWith(proposal.Summary, "Goblin moves 24 m toward Alia (full-round sprint, no other action this round: 1 AP + 1 FAT; stops 1.5 m short");
+    [TestMethod]
+    public async Task Move_FullRoundSprintAllowed_TakesItAndStopsShort()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 19.5, 1.5));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.FullRound });
+
+        StringAssert.Contains(result.Message, "(24 m), now at (17.5, 1.5); 1.5 m short of the whole way");
+        StringAssert.Contains(result.Message, "it took a full-round sprint");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual(TokenRoundSprint.FullRound, token.RoundSprint);
+        StringAssert.Contains(MoveNotices(w).Single().Actions.Single(), "full-round sprint (1 AP + 1 FAT)");
+    }
+
+    [TestMethod]
+    public async Task Move_NoMovementLeftThisRound_Refused()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 19.5, 1.5));
+        await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        // Its sprint's 9 m are spent, and it may not sprint again
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
+
+        StringAssert.Contains(ex.Message, "Goblin has no movement left this round (9 of 9 m");
+        Assert.AreEqual(7.5, (await TokenOfAsync(sceneId, w.Goblin)).X, "the refused move moves nothing");
+        Assert.AreEqual(5, (await GoblinAsync(w)).ActionPoints.Available, "nor pays anything more");
+        Assert.AreEqual(1, MoveNotices(w).Single().Times, "the GM is told of the move made only");
+    }
+
+    [TestMethod]
+    public async Task Move_InCombatNpcCantAct_Refused()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.IsPassedOut = true;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
+
+        StringAssert.Contains(ex.Message, "Goblin can't move this round");
+        Assert.AreEqual(1.5, (await TokenOfAsync(sceneId, w.Goblin)).X);
+        Assert.AreEqual(0, MoveNotices(w).Count, "nothing moved: the GM isn't told of a move");
+    }
+
+    [TestMethod]
+    public async Task Move_PlayerCharacter_Refused_TokenNotMoved()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+
+        await Assert.ThrowsAsync<AgentAccessException>(() =>
+            Actions.MoveAsync(w.TableId, w.Alia, new NpcMoveRequest { ToX = 8.5, ToY = 1.5 }, null));
+
+        var alia = await TokenOfAsync(sceneId, w.Alia);
+        Assert.AreEqual((5.5, 1.5), (alia.X, alia.Y));
+        Assert.AreEqual(0, MoveNotices(w).Count);
+    }
+
+    [TestMethod]
+    public async Task Move_GmNotice_SaysHowFarWhichWayAndWhatItPaid_MergedPerNpc()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+
+        await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+        var notice = MoveNotices(w).Single();
+        Assert.AreEqual("Goblin (agent) moved", notice.Summary);
+        Assert.AreEqual("9 m east toward Alia, now within reach, sprinted (1 AP + 1 FAT)", notice.Actions.Single());
+
+        // Out of combat, a second move: the same notice, the move added to it
+        var table = await TableDal.GetTableAsync(w.TableId);
+        table.IsInCombat = false;
+        await TableDal.SaveTableAsync(table);
+        await MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 5.5, Facing = 180 });
+        notice = MoveNotices(w).Single();
+        Assert.AreEqual(2, notice.Times);
+        Assert.AreEqual("6 m south to (7.5, 5.5), faces S (180°)", notice.Actions[^1]);
+    }
+
+    [TestMethod]
+    public async Task Move_HiddenNpc_GmNoticeOnly_NothingInTheTablesLog()
+    {
+        var w = await SetupAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.VisibleToPlayers = false;
+        await characterDal.SaveCharacterAsync(dto);
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+
+        var lines = new List<string>();
+        using (Services!.GetRequiredService<GameMechanics.Messaging.IActivityLogService>().Subscribe(w.TableId, m => lines.Add(m.Message)))
+            await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual(0, lines.Count, "players read the table's log: " + string.Join(" | ", lines));
+        StringAssert.Contains(MoveNotices(w).Single().Actions.Single(), "sprinted");
+    }
+
+    [TestMethod]
+    public async Task Move_VisibleNpcSprints_TheTablesLogHasOnlyTheSprint()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+
+        var lines = new List<string>();
+        using (Services!.GetRequiredService<GameMechanics.Messaging.IActivityLogService>().Subscribe(w.TableId, m => lines.Add(m.Message)))
+            await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.IsTrue(lines.Any(l => l.Contains("Goblin sprints")), string.Join(" | ", lines));
+        Assert.IsFalse(lines.Any(l => l.Contains("(agent)")), "the GM's line isn't the table's");
     }
 
     [TestMethod]
@@ -335,11 +435,10 @@ public class MapAgentTests : TestBase
         var w = await SetupAsync();
         var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 12.5, 1.5));
 
-        var (summary, result) = await MoveApprovedAsync(w, sceneId,
-            new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
 
-        StringAssert.StartsWith(summary, "Goblin moves 3 m toward Alia (stops 12 m short: it doesn't sprint");
         Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "(3 m), now at (3.5, 1.5); 12 m short of the whole way (it doesn't sprint");
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((3.5, 1.5), (token.X, token.Y), "4 m allowed: the last whole square within it");
         Assert.AreEqual(6, (await GoblinAsync(w)).ActionPoints.Available);
@@ -352,10 +451,9 @@ public class MapAgentTests : TestBase
         // A wall from the top edge down to y 4 between the Goblin and the point
         var sceneId = await SceneAsync(w.TableId, [Wall(3, 0, 3, 4)], (w.Goblin, 1.5, 1.5));
 
-        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
 
-        StringAssert.Contains(summary, "to (5.5, 1.5)");
-        StringAssert.Contains(summary, "around walls");
+        StringAssert.Contains(result.Message, "Goblin moved to (5.5, 1.5)");
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((5.5, 1.5), (token.X, token.Y));
@@ -377,16 +475,19 @@ public class MapAgentTests : TestBase
         });
         await SceneDal.SaveSceneDocumentAsync(scene);
 
-        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
 
-        StringAssert.Contains(summary, "around walls");
         Assert.AreEqual("Done", result.Outcome, result.Message);
-        StringAssert.Contains(result.Message, RegionMessages.Stopped);
         var token = await TokenOfAsync(sceneId, w.Goblin);
+        // Told as a player's move is told: where it stopped, never the region or the trap
+        StringAssert.Contains(result.Message, $"but stopped at ({MapMovement.M(token.X)}, {MapMovement.M(token.Y)}): {RegionMessages.Stopped}");
+        Assert.IsFalse(result.Message.Contains("Pit"), result.Message);
         var stored = await SceneDal.GetSceneAsync(sceneId);
         Assert.IsFalse(RegionTriggers.Inside(stored.Document, stored.Document.Regions[0], token.X, token.Y), "stopped at the edge");
         Assert.IsTrue(token.X > 3, "past the wall, on the second leg");
-        StringAssert.Contains(Services!.GetRequiredService<TriggerPromptQueue>().GetPending(w.TableId).Single().Summary, "stopped at the edge");
+        // The GM gets the trigger's prompt as for a player, and the move's notice
+        StringAssert.Contains(Prompts.GetPending(w.TableId).Single(p => !p.IsNotice).Summary, "stopped at the edge");
+        StringAssert.Contains(MoveNotices(w).Single().Actions.Single(), "stopped at");
     }
 
     [TestMethod]
@@ -462,7 +563,7 @@ public class MapAgentTests : TestBase
 
         var w2 = await SetupAsync(combat: false);
         var sceneId = await SceneAsync(w2.TableId, Room(MapDoorState.Open), (w2.Goblin, 1.5, 1.5));
-        var (_, result) = await MoveApprovedAsync(w2, sceneId, new NpcMoveRequest { ToX = 6.5, ToY = 3.5 });
+        var result = await MoveNowAsync(w2, new NpcMoveRequest { ToX = 6.5, ToY = 3.5 });
         Assert.AreEqual("Done", result.Outcome, result.Message);
         Assert.AreEqual((6.5, 3.5), ((await TokenOfAsync(sceneId, w2.Goblin)).X, (await TokenOfAsync(sceneId, w2.Goblin)).Y));
     }
@@ -490,9 +591,9 @@ public class MapAgentTests : TestBase
 
         await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
         await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, w.Alia)).Id, 9.5, 8.5);
-        var (summary, result) = await MoveApprovedAsync(w, sceneId, new NpcMoveRequest { TowardCharacterId = w.Alia });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
 
-        StringAssert.Contains(summary, "toward where it last saw Alia");
+        StringAssert.Contains(result.Message, "toward where it last saw Alia");
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var token = await TokenOfAsync(sceneId, w.Goblin);
         Assert.AreEqual((5.5, 1.5), (token.X, token.Y), "to the last-seen spot, not to where Alia is");
@@ -509,21 +610,9 @@ public class MapAgentTests : TestBase
             Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { ToX = 2.5, ToY = 1.5 }, null));
 
         Assert.AreEqual(SceneMessages.TokensLocked, ex.Message);
-    }
-
-    [TestMethod]
-    public async Task Move_GmRejects_NothingMoves()
-    {
-        var w = await SetupAsync();
-        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
-
-        var move = Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null);
-        var proposal = await WaitForProposalAsync(w.TableId);
-        Assert.IsTrue(Queue.Reject(proposal.Id));
-
-        Assert.AreEqual("Rejected", (await move).Outcome);
-        Assert.AreEqual(1.5, (await TokenOfAsync(sceneId, w.Goblin)).X);
-        Assert.AreEqual(6, (await GoblinAsync(w)).ActionPoints.Available);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((1.5, 1.5), (token.X, token.Y));
+        Assert.AreEqual(0, MoveNotices(w).Count);
     }
 
     [TestMethod]
@@ -563,8 +652,7 @@ public class MapAgentTests : TestBase
         // 4 m of free positioning ends on the second square, where Borin stands
         var sceneId = await SceneAsync(w.TableId, [Wall(0, 3, 20, 3)], (w.Goblin, 1.5, 1.5), (w.Borin, 3.5, 1.5), (w.Alia, 12.5, 1.5));
 
-        var (_, result) = await MoveApprovedAsync(w, sceneId,
-            new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia, Sprint = NpcSprintPolicy.None });
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var token = await TokenOfAsync(sceneId, w.Goblin);
@@ -588,7 +676,7 @@ public class MapAgentTests : TestBase
         await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
         await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
 
-        var (_, result) = await MoveApprovedAsync(w, scene.Id, new NpcMoveRequest { ToX = 12.5, ToY = 1.5, Sprint = NpcSprintPolicy.None });
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 12.5, ToY = 1.5, Sprint = NpcSprintPolicy.None });
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var token = await TokenOfAsync(scene.Id, w.Goblin);

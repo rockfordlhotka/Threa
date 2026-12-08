@@ -724,9 +724,9 @@ those outside see in: no rule needed, the geometry does it.
   without saying where it is, as `move` does: `NpcMapQueries.PlanTurnAsync`). **Not a proposal**:
   turning is free and does nothing in the rules, so `NpcAgentActions.TurnAsync` runs `TokenTurner` as the
   agent at once (the lock and can't-act refusals apply; the GM sees it on the map and can turn it back).
-  **`move` takes an optional `facing`** (`NpcMoveRequest.Facing`): the proposal's summary says "then
-  faces E (90°)", and once the approved move is made the token turns (left out, the move keeps the
-  facing). **`get_surroundings`** gives the NPC's own `Facing` and `FacingCompass` and each character it
+  **`move` takes an optional `facing`** (`NpcMoveRequest.Facing`): once the move is made the token turns
+  and the result says "It faces E (90°)" (left out, the move keeps the facing; since Rocky 2026-12-07 the
+  move itself is made at once, not proposed). **`get_surroundings`** gives the NPC's own `Facing` and `FacingCompass` and each character it
   sees `Facing` / `FacingCompass` (null for objects). SKILL.md and the server instructions say so.
 - Tests: `MapFacingTests` (`MapFacing`, `TokenTurner` rights, lock, combat free and unmetered,
   can't-act, another table's token, a lit token's update, moves keeping facing, the agent's `turn`,
@@ -1646,8 +1646,10 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
 
 - `get_surroundings(npc)`: every token the NPC can see with distance, range value, bearing, cover
   from the NPC, whether it's in reach; doors and exits it can see; its movement left this round.
-- `move(npc, to | toward target, distance)`: a proposal like any other action; the server finds the
-  path (straight line, then around walls).
+- `move(npc, to | toward target, distance)`: the server finds the path (straight line, then around
+  walls). First a proposal like any other action; **Rocky 2026-12-07: agents move their NPCs at once**
+  ("an agent should be able to move an npc it controls"): not a proposal, the GM watches the map and
+  gets a notice of each move (see "Built (stage 10)").
 - `attack` gains nothing new: range and cover are filled in server-side.
 
 **Built (stage 10): NPC agents on the map.**
@@ -1694,10 +1696,18 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     stage 9's); doors are what it gets. A question for Rocky: what an exit is (map edges? marked regions?).
   - Secret doors are listed (as Secret) with their real state: NPCs are the GM's and may know their
     home's doors; the agent decides what its NPC knows. A question for Rocky.
-- **`move(npc, toward | x,y, distance?, sprint?, payWith?)`** (`NpcAgentActions.MoveAsync`): a proposal
-  of kind `Move` (one waiting per NPC), "Goblin moves 9 m toward Alia (sprint: 1 AP + 1 FAT; into
-  reach)", "Goblin moves 3 m toward Alia (stops 12 m short: it doesn't sprint (sprint: none))", "...
-  to (5.5, 1.5) (around walls)", "... toward where it last saw Alia (2 rounds ago)".
+- **`move(npc, toward | x,y, distance?, sprint?, payWith?)`** (`NpcAgentActions.MoveAsync`): **made at
+  once** (Rocky 2026-12-07: "an agent should be able to move an npc it controls"; it was a proposal of
+  kind `Move` until then, and that kind is gone). The result is `Done` with "Goblin moved toward Alia (9
+  m, now within reach), now at (7.5, 1.5); it sprinted. Moved 9 of 9 m this round.", "Goblin moved
+  toward Alia (3 m), now at (3.5, 1.5); 12 m short of the whole way (it doesn't sprint (sprint: none))",
+  "... to (5.5, 1.5) ...", "... toward where it last saw Alia (2 rounds ago) ..."; a move that can't be
+  made is a tool error (`AgentActionException`) with the reason. The GM sees the token move (`TokenMoved`,
+  as any move) and gets a **GM-only notice** on the map panel (`TriggerPromptQueue`, as a blind miss's:
+  "Goblin (agent) moved: 9 m east toward Alia, now within reach, sprinted (1 AP + 1 FAT)"; an NPC's moves
+  on a scene merge into one notice, `NpcAgentActions.MoveNoticeKey`, "(3 times)", until the GM dismisses
+  it); never the table's log, so a hidden NPC's move gives players nothing. The GM moves or turns the
+  token back by hand if they don't like it.
   - **The way** (`MapPathfinding`, pure, meters): a straight line when no wall or closed door that
     stops movement is in the way (as `MapGeometry.PathBlocked` checks a player's move), else A* over
     the middles of the grid's squares, eight ways, each step checked the same way (walls bucketed by
@@ -1722,19 +1732,18 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     it has never seen (or that isn't on the map) is refused without saying which: "doesn't see Alia and
     hasn't seen it on this map".
   - **Metering, as a player's** (stage 8): out of combat free; in combat the move must fit the round
-    (`MapMovement`, with difficult terrain on the way counted). When it doesn't fit, the proposal takes
+    (`MapMovement`, with difficult terrain on the way counted). When it doesn't fit, the move takes
     the **lowest sprint that allows the whole way** (policy `sprint`: `"sprint"`, the default, only a
     sprint action, 9 m; `"fullround"` also a full-round sprint, 25 m; `"none"`), paid with `payWith`
     (default `ActionCost.DefaultType`: 1 AP + 1 FAT when the NPC has the FAT), if the NPC can pay
     (`CombatService.SprintRefusal`); if none allows the whole way it takes the highest it may and
     **stops short**: at the round's limit, or at `distance`, cut to the middle of a square within the
-    meters (`MapPathfinding.Cut`; else at the exact cut). The summary says how far short and why. A
+    meters (`MapPathfinding.Cut`; else at the exact cut). The result says how far short and why. A
     full-round sprint is never taken unasked (it costs the NPC its round). Difficult terrain lowers the
     limit only when the part walked crosses it: a way that reaches difficult terrain past where the
     round's movement ends is cut at the ordinary limit (as long as that part stays out of it).
-  - **On approval** the way is planned again with fresh state (the target may have moved: "toward" is
-    toward where it is now), never with more of a sprint than the GM approved (approved without one:
-    policy none), and the token moves through **`TokenMover` as the table's agent**: a new `Execute`
+  - **Once planned** (with the table's state as it is: "toward" is toward where the target is now), the
+    token moves at once through **`TokenMover` as the table's agent**: a new `Execute`
     taking the waypoints (`MapPoint[]`, squares; `MapMoves.Walk` checks a path of several legs as
     `Check` checks one) and, when the plan needs it, the sprint and its cost. The agent is **not the GM**
     there, so its NPC's move is checked against walls and **metered like a player's** (`MovedThisRound`,
@@ -1742,24 +1751,27 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     unit of work (`TokenMover.SprintTaken` says what the move paid,
     and **region triggers fire along every leg as for a player's move**: `RegionTriggers.PlanMove` takes
     the path, a stop trigger ends the NPC's move at the region's edge on whichever leg it crosses, and
-    only the way walked to there is metered; the agent's result says it stopped short; the planner
-    knows nothing of regions, as players don't), and the agent's result says "it
-    sprinted" only then), the moving flags follow and leaving an opponent's reach is logged; a move the GM makes
-    by hand stays free. The lock (`TokensLocked`) refuses the agent as it refuses players (the GM
-    unlocks; a question for Rocky: should an approved move pass the lock?), and an NPC that can't act
-    can't move in combat. `AccessChecks.CanMoveTokenAsync` lets the table's agent move NPC tokens of its
-    table's scenes (not player characters'). The move publishes `TokenMoved` as any move does. A move of
-    an NPC hidden from players isn't logged (`TokenMover` logs nothing for a token players don't see:
-    the log is the table's). A move that can't be made after approval ends `Failed`; one a wall stopped
-    short (the map changed in between) is `Done` with where it stopped.
+    only the way walked to there is metered; the agent's result says "but stopped at (x, y): Something
+    stops the move here." as a player's move is told, never the region or its trap, and the GM gets the
+    trigger's prompt as for a player's move; the planner knows nothing of regions, as players don't),
+    and the agent's result says "it sprinted" only then), the moving flags follow and leaving an
+    opponent's reach is logged; a move the GM makes by hand stays free. The lock (`TokensLocked`)
+    refuses the agent as it refuses players (the GM unlocks), and an NPC that can't act can't move in
+    combat. `AccessChecks.CanMoveTokenAsync` lets the table's agent move NPC tokens of its table's
+    scenes (not player characters'). The move publishes `TokenMoved` as any move does. A move of an NPC
+    hidden from players isn't logged (`TokenMover` logs nothing for a token players don't see: the log is
+    the table's). A move `TokenMover` refuses is a tool error with its reason; one a wall stopped short is
+    `Done` with where it stopped.
 - **`attack`** uses the NPC's sight: a target it doesn't see now is refused before the GM sees anything
   ("Goblin can't see Alia (get_surroundings lists what it sees). (The GM can allow it from the GM
   table.)"), checked after stage 7's map refusals (a wall in the way still says "no line of sight";
   this catches what's in line but unseen, in the dark); the agent itself still reads every character in
   `get_table_state`. The tool's description now lists the map refusals.
 - Tests: `MapAgentTests` (sight, markers, doors, darkness, the way round walls, reach, sprint, the
-  round's limit, doors refusing, never-seen targets, the lock, rejection, the agent's `TokenMover`
-  rights, the unseen attack, `MapPathfinding`, bearings).
+  round's limit, doors refusing, never-seen targets, the lock, the agent's `TokenMover` rights, the
+  unseen attack, `MapPathfinding`, bearings; since 2026-12-07 the move made at once: no proposal, the
+  sprint paid, a full-round sprint, no movement left, can't act, a player character's token, a stop
+  region, the GM's merged notice, a hidden NPC's move out of the table's log).
 
 ## Client
 
