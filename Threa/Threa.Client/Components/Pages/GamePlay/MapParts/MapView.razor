@@ -920,8 +920,16 @@
         await RunWallCommandAsync(() => visibilityPortal.ExecuteAsync(TableId, meters), "The visibility wasn't changed");
     }
 
-    private Task SetCustomVisibilityAsync() =>
-        RunWallCommandAsync(() => visibilityPortal.ExecuteAsync(TableId, visibilityInput ?? 0), "The visibility wasn't changed");
+    // An empty or unusable box changes nothing (clear is the Clear choice, never a blank Set)
+    private Task SetCustomVisibilityAsync()
+    {
+        if (visibilityInput is not { } meters || !double.IsFinite(meters) || meters <= 0)
+        {
+            actionError = $"Give the visibility in meters (at least {MapVision.MinVisibilityMeters.ToString(System.Globalization.CultureInfo.InvariantCulture)} m), or choose Clear.";
+            return Task.CompletedTask;
+        }
+        return RunWallCommandAsync(() => visibilityPortal.ExecuteAsync(TableId, meters), "The visibility wasn't changed");
+    }
 
     private Task SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode mode) =>
         view?.VisionMode == mode ? Task.CompletedTask

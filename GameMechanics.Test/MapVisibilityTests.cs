@@ -290,6 +290,86 @@ public class MapVisibilityTests : TestBase
         Assert.AreEqual(0, clear.Beacons!.Count);
     }
 
+    // ----- Review round 2 -----
+
+    /// <summary>A magical darkness band across the map from x = 3.5 to 4.5 squares (as the GM).</summary>
+    private async Task DarknessBandAsync(World w)
+    {
+        var id = (await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionShape.Rectangle, new[] { 3.5, 0, 4.5, 10 }, 0.0)).RegionId;
+        var region = (await SceneDal.GetSceneAsync(w.SceneId)).Document.Regions.Single(r => r.Id == id);
+        region.Darkness = true;
+        await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, MapRegionJson.Serialize(region));
+    }
+
+    private Task SenseAsync(World w, int characterId, EffectVisionDto vision) =>
+        Portal<EffectSetter>().ExecuteAsync(w.TableId, characterId, (Guid?)null, EffectType.SpellEffect, "Devil's sight", "",
+            new EffectState { Vision = vision }.Serialize(), (long?)3600, true);
+
+    [TestMethod]
+    [DataRow(14.5, 0, 0)]
+    [DataRow(7.5, 1, 0)]
+    public async Task SceneView_PiercingDarkvisionPastADarknessBand_LampsOnlyWithinItsReach(double guardX, int glows, int beacons)
+    {
+        var w = await SetupAsync(0, guardX);
+        await DarknessBandAsync(w);
+        await LightAsync(w, w.Guard, DimLamp);
+        await SenseAsync(w, w.AlicePc, new EffectVisionDto { DarkvisionMeters = 9, PiercesDarkness = true });
+
+        var view = await ViewAsync(w, Alice);
+
+        Assert.AreEqual(glows, view.Lights!.Count, "a lamp behind the darkness only within her darkvision's 9 m");
+        Assert.AreEqual(beacons, view.Beacons!.Count, "18 m off behind the darkness: not seen at any distance through it");
+    }
+
+    [TestMethod]
+    public async Task GetSurroundingsAsync_PiercingDarkvisionPastADarknessBand_FarLampNotListed()
+    {
+        var w = await SetupAsync(0, guardX: 14.5);
+        await DarknessBandAsync(w);
+        await LightAsync(w, w.AlicePc, DimLamp);
+        await SenseAsync(w, w.Guard, new EffectVisionDto { DarkvisionMeters = 9, PiercesDarkness = true });
+
+        var s = await Services!.GetRequiredService<NpcMapQueries>().GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+
+        Assert.AreEqual(0, s.Lights.Count, "her lamp is 18 m off behind the darkness, past his 9 m");
+    }
+
+    [TestMethod]
+    public async Task GetSurroundingsAsync_HisOwnLampAndASeenCarriers_NotListed()
+    {
+        var w = await SetupAsync(0, guardX: 14.5);
+        await LightAsync(w, w.AlicePc, DimLamp);
+        await LightAsync(w, w.Guard, DimLamp);
+        await VisibilityAsync(w, 20);
+        var queries = Services!.GetRequiredService<NpcMapQueries>();
+
+        var foggy = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+        Assert.AreEqual((2.5, 5.5), (foggy.Lights.Single().X, foggy.Lights.Single().Y), "her lamp in the fog; not his own");
+
+        await VisibilityAsync(w, 0);
+        var clear = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+        Assert.AreEqual("Alia", clear.Sees.Single().Name);
+        Assert.AreEqual(0, clear.Lights.Count, "he sees her: her lamp isn't listed apart");
+    }
+
+    [TestMethod]
+    [DataRow(EquipmentSlot.Face, true)]
+    [DataRow(EquipmentSlot.None, false)]
+    public void IsEquippable_MiscellaneousGogglesWithDarkvision_EquippableInItsSlot(EquipmentSlot slot, bool expected)
+    {
+        var template = new ItemTemplate
+        {
+            ItemType = ItemType.Miscellaneous, EquipmentSlot = slot,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Darkvision", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped, IsActive = true,
+                BehaviorState = new GameMechanics.Effects.Behaviors.ItemEffectState { Vision = new EffectVisionDto { DarkvisionMeters = 18 } }.Serialize()
+            }]
+        };
+
+        Assert.AreEqual(expected, GameMechanics.Items.EquipmentRules.IsEquippable(template));
+    }
+
     [TestMethod]
     public async Task GetSurroundingsAsync_FoggyNight_NpcSeesHerLampNotHer()
     {

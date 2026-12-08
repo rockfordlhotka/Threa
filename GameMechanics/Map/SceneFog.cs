@@ -178,22 +178,22 @@ public static class SceneFogs
     /// <summary>
     /// The lights whose source the eyes see though not what they light (Allard's law, Rocky 2026-12-07: a
     /// lamp is seen through fog farther than what it lights; in clear air at any distance on a line of
-    /// sight): each light whose position is in an eye's drawn sight polygon and within the scene's
-    /// visibility, where <paramref name="fog"/> doesn't already show the place it stands lit (then its glow
+    /// sight): each light whose source an eye sees (SceneEye.SeesLightSource: its sight, or through darkness
+    /// only within the reach of senses that pierce it) within the scene's visibility, where <paramref name="fog"/> doesn't already show the place it stands lit (then its glow
     /// is drawn with what it lights). The canvas draws them over the fog as points of light; the area
     /// round them stays fogged, and the token carrying one isn't sent unless it is seen.
     /// </summary>
     public static IReadOnlyList<SceneLightGlow> Beacons(SceneVision vision, IReadOnlyCollection<int> characterIds, SceneFog fog)
     {
         var mps = vision.MetersPerSquare;
-        var eyes = Eyes(vision, characterIds).Select(e => (e.Center, Sight: new MapPolygon(e.DrawnSight))).ToList();
+        var eyes = Eyes(vision, characterIds).ToList();
         if (eyes.Count == 0)
             return [];
         var result = new List<SceneLightGlow>();
         foreach (var (light, _) in vision.Light.Lights)
         {
             var (x, y) = (light.Position.X / mps, light.Position.Y / mps);
-            if (fog.IsLitNow(x, y) || !eyes.Any(e => vision.Light.SeesSource(e.Center, e.Sight, light)))
+            if (fog.IsLitNow(x, y) || !eyes.Any(e => e.SeesLightSource(vision.Light, light)))
                 continue;
             result.Add(new SceneLightGlow(x, y, light.BrightRadius / mps, light.DimRadius / mps, "#" + (light.Color ?? "FFFFFF"),
                 light.AngleDegrees, light.RotationDegrees) { Flicker = light.Flicker });
@@ -220,10 +220,10 @@ public static class SceneFogs
         characterIds.Distinct().Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]);
 
     // The lights whose area meets what one of the eyes has in sight (the GM: all of them), so a
-    // player isn't sent lights in rooms they can't see (stage 15: the polygon it's drawn with, which for
-    // senses that pierce magical darkness goes through it)
+    // player isn't sent lights in rooms they can't see (stage 15, SceneEye.LightReaches: through magical
+    // darkness only within the reach of senses that pierce it)
     private static IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> RelevantLights(SceneVision vision, IReadOnlyList<SceneEye> eyes, bool all) =>
-        vision.Light.Lights.Where(l => all || eyes.Any(e => Overlap(l.Area, e.DrawnSight)));
+        vision.Light.Lights.Where(l => all || eyes.Any(e => e.LightReaches(vision.Light, l.Light, l.Area)));
 
     /// <summary>Whether two polygons overlap: one holds a corner of the other, or their edges cross.</summary>
     public static bool Overlap(IReadOnlyList<MapPoint> a, IReadOnlyList<MapPoint> b)

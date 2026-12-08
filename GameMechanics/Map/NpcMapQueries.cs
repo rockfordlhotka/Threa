@@ -59,7 +59,8 @@ public sealed record NpcSurroundings
 
     /// <summary>
     /// Lights it sees burning, nearest first (Rocky 2026-12-07: a light is seen farther than what it lights: through
-    /// fog out to the scene's visibility, at any distance in clear air): a torch in the dark may be someone it doesn't see.
+    /// fog out to the scene's visibility, at any distance in clear air), not its own nor those of tokens it sees:
+    /// a torch in the dark may be someone it doesn't see.
     /// </summary>
     public IReadOnlyList<NpcSeenLight> Lights { get; init; } = [];
 
@@ -343,11 +344,14 @@ public sealed class NpcMapQueries
                 Round(middle.X / mps), Round(middle.Y / mps), Round(Math.Max(0, self.Center.DistanceTo(middle) - self.Radius)), bearing, Compass(bearing)));
         }
 
-        var lights = sight.LightSources.Select(p =>
-        {
-            var bearing = Bearing(self.Center, p);
-            return new NpcSeenLight(Round(p.X / mps), Round(p.Y / mps), Round(self.Center.DistanceTo(p)), bearing, Compass(bearing));
-        }).OrderBy(l => l.Meters).ToList();
+        // Not its own lights, nor those of a token it sees (it's listed): a light here may be someone it doesn't see
+        var lights = sight.LightSources
+            .Where(l => l.CarrierTokenId is not { } carrier || carrier != me.Id && !sight.Eye.Sees.Contains(carrier))
+            .Select(l =>
+            {
+                var bearing = Bearing(self.Center, l.Position);
+                return new NpcSeenLight(Round(l.Position.X / mps), Round(l.Position.Y / mps), Round(self.Center.DistanceTo(l.Position)), bearing, Compass(bearing));
+            }).OrderBy(l => l.Meters).ToList();
 
         NpcMovementLeft? movement = null;
         if (ctx.Table.IsInCombat)

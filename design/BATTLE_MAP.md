@@ -892,7 +892,10 @@ those outside see in: no rule needed, the geometry does it.
   darkvision or thermal sight), lists a character's active ones (`On`) and describes them
   (`ItemEffectSummary` adds it). The effect form and the item effect dialog (not an attack's) get
   `EffectVisionFields` (Shared): "Changes sight", presets (Darkness 4.5 m, Invisibility, Low-light vision,
-  Darkvision 18 m, Thermal sight, See invisible) or custom, "Its senses see into magical darkness".
+  Darkvision 18 m, Thermal sight, See invisible) or custom, "Its senses see into magical darkness". Items with
+  a while-equipped sight effect are equippable whatever their type, as lights are (review round 2:
+  `EquipmentRules.ChangesSight`; `ItemTemplateEdit.WornEffectWantsSlot` gives the editor's slots: darkvision
+  goggles as Miscellaneous).
 - **The cold flag**: `Character.IsCold` / `CharacterEdit.IsCold` (default false: every character is warm),
   on the character's Details tab (for staff only: `CharacterEdit.CanWriteProperty` refuses it to players,
   `CanEditIsCold`) and the NPC template editor; copied to spawned NPCs, new templates and cloned templates.
@@ -945,8 +948,8 @@ those outside see in: no rule needed, the geometry does it.
   holds the part of `LitNow` not lit by a light (all of it when the ambient light lights the scene, else what
   darkvision sees), which the canvas draws whole while it cuts the rest to the glows' circles (review round
   1: a darkvision character with a torch, or a daylit scene with darkness and a lantern, was fogged outside
-  the light's circle); glows are sent for lights whose area meets an eye's drawn polygon (through darkness
-  for piercing senses); the tokens are the
+  the light's circle); glows are sent for lights whose area meets an eye's sight polygon, or (review round 2) its
+  piercing polygon where the light comes within the piercing sense's reach (`SceneEye.LightReaches`); the tokens are the
   eyes' `Sees` as before, so an invisible character, or one in or behind darkness, isn't sent; a token shown
   only because it is sensed has `SceneTokenInfo.OnlySensed` (drawn faded). The GM's view marks an invisible
   token (`IsInvisible`: faded on the canvas, "(invisible)" in the token list). View-as uses the character's
@@ -1041,7 +1044,9 @@ depends on the light on it, "bright light visible the whole way, dim light part 
   viewer sees it (`MapSenses.Perceived`; it now keeps darkvision's Dim dim even with low-light vision),
   thermal and piercing senses as above; `FillVisible` takes the Bright cells (`MapLightField.BrightCells`,
   worked out only when there is a visibility) and V, a distance test per cell (the circle intersection);
-  `MapLightField.SeesSource` (the source in the drawn sight polygon and within V). A light with no bright
+  `MapLightField.SeesSource` (the source in a sight polygon and within V); `SceneEye.SeesLightSource` tests its
+  `Sight` (darkness's edges stop it) and, through darkness, its piercing polygon only within the piercing
+  sense's reach (review round 2: not a lamp behind a darkness cloud at any distance). A light with no bright
   radius no longer lights its own point Bright.
 - **Caching**: V is in the geometry key (so in the state key): changing it rebuilds the shared geometry once
   (walls, light field, lit, dark and bright cells, the range); sight polygons stay cached per position as
@@ -1052,7 +1057,8 @@ depends on the light on it, "bright light visible the whole way, dim light part 
   place lit; the canvas draws them over the fog as small points in their color (`drawBeacons`, the `beacons`
   layer above the fog). The GM's own view gets none (it sees everything); view-as gets them.
 - **NPC agents**: `get_surroundings` lists `Lights` (`NpcSeenLight`: where, how far, which way) for the
-  lights the NPC sees burning (`SceneNpcSight.LightSources`), and its sight of tokens follows V as a player's.
+  lights the NPC sees burning (`SceneNpcSight.LightSources`, each with its carrying token kept server-side), not its
+  own nor those of tokens it sees (the carrier isn't named: it may be unseen), and its sight of tokens follows V as a player's.
 - Tests: `MapVisibilityTests` (the range, no cap in clear air, bright V / dim 0.6 V, each sense, sensing in
   smoke, cells through a visibility with and without low-light vision, light sources in clear air and fog, the
   setter's bounds, publishing and rights, fog hiding the guard, a far lamp in clear air, the beacon in fog

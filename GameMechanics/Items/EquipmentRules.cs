@@ -28,15 +28,22 @@ public static class EquipmentRules
     /// <summary>
     /// Whether items of <paramref name="template"/> go in an equipment slot: an equippable type
     /// (<see cref="IsEquippableType"/>), or a light (design/BATTLE_MAP.md stage 14: a torch, a lantern, a
-    /// flashlight, whatever its type) with a slot: its light is a while-equipped effect, on only while it's
+    /// flashlight, whatever its type) or a sight item (stage 15, <see cref="ChangesSight"/>) with a slot: its light is a while-equipped effect, on only while it's
     /// equipped (in hand, on a belt clip, a helmet lamp).
     /// </summary>
     public static bool IsEquippable(ItemTemplate template) =>
-        IsEquippableType(template.ItemType) || IsLight(template) && TemplateSlots(template).Count > 0;
+        IsEquippableType(template.ItemType) || (IsLight(template) || ChangesSight(template)) && TemplateSlots(template).Count > 0;
 
     /// <summary>Whether an item of <paramref name="template"/> gives a light while equipped (its effect's light, stage 14).</summary>
     public static bool IsLight(ItemTemplate template) =>
         template.Effects.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && Effects.EffectLights.Of(e.BehaviorState) != null);
+
+    /// <summary>
+    /// Whether an item of <paramref name="template"/> changes its wearer's sight while equipped (stage 15: darkvision
+    /// goggles, a ring of invisibility, a cloak of darkness): equippable whatever its type, as a light is.
+    /// </summary>
+    public static bool ChangesSight(ItemTemplate template) =>
+        template.Effects.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && Effects.EffectVision.Of(e.BehaviorState) != null);
 
 #pragma warning disable CS0618 // TwoHand is obsolete, but stored data and the slot picker still use it
     /// <summary>The slots a held item is in: main hand, off hand (and the old two-hand slot).</summary>

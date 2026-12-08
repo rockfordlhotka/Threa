@@ -119,6 +119,39 @@ public sealed class SceneEye
     /// <summary>Its senses (stage 15), from its character's effects.</summary>
     public MapSenses Senses { get; }
 
+    private MapPolygon? _sightShape;
+    private MapPolygon? _piercingShape;
+
+    // How far its senses see through magical darkness's edges: its piercing darkvision, as far as dim
+    // things are seen through the scene's visibility (MapVision.See's Pierces)
+    private double PiercingReach(MapLightField light) =>
+        Math.Min(Senses.PiercingDarkvisionMeters, MapVision.SeenOutTo(LightLevel.Dim, light.VisibilityMeters)) + MapGeometry.Epsilon;
+
+    /// <summary>
+    /// Whether it sees light <paramref name="source"/> itself (Allard's law: <see cref="MapLightField.SeesSource"/>):
+    /// in its <see cref="Sight"/> (magical darkness's edges stop it) within the scene's visibility, or, with senses
+    /// that pierce darkness, in its <see cref="PiercingSight"/> only within those senses' reach.
+    /// </summary>
+    public bool SeesLightSource(MapLightField light, MapLight source)
+    {
+        _sightShape ??= new MapPolygon(Sight);
+        if (light.SeesSource(Center, _sightShape, source))
+            return true;
+        if (PiercingSight == null || Center.DistanceTo(source.Position) > PiercingReach(light))
+            return false;
+        _piercingShape ??= new MapPolygon(PiercingSight);
+        return light.SeesSource(Center, _piercingShape, source);
+    }
+
+    /// <summary>
+    /// Whether light <paramref name="light"/>'s lit <paramref name="area"/> meets what it has in sight: its
+    /// <see cref="Sight"/>, or, with senses that pierce darkness, its <see cref="PiercingSight"/> where the light
+    /// reaches within those senses' reach.
+    /// </summary>
+    public bool LightReaches(MapLightField field, MapLight light, IReadOnlyList<MapPoint> area) =>
+        SceneFogs.Overlap(area, Sight)
+        || PiercingSight != null && Center.DistanceTo(light.Position) - light.Reach <= PiercingReach(field) && SceneFogs.Overlap(area, PiercingSight);
+
     /// <summary>
     /// What it saw on its way here since the last computed state (<see cref="SceneVisibility.PathSamples"/>
     /// points along the straight line it moved, up to the first wall that stops movement), added to
@@ -150,11 +183,14 @@ public sealed class SceneNpcSight
     /// Where the lights are whose source it sees (meters; Rocky 2026-12-07, Allard's law: a lamp is seen
     /// through fog farther than what it lights, at any distance in clear air; <see cref="MapLightField.SeesSource"/>).
     /// </summary>
-    public IReadOnlyList<MapPoint> LightSources { get; init; } = [];
+    public IReadOnlyList<SceneSeenLight> LightSources { get; init; } = [];
 
     internal string StateKey { get; }
     internal string GeometryKey { get; }
 }
+
+/// <summary>A light whose source a viewer sees (meters), and the token that carries it (null: a map light).</summary>
+public sealed record SceneSeenLight(MapPoint Position, Guid? CarrierTokenId);
 
 /// <summary>How the GM's fog brush changes what characters have explored.</summary>
 public enum FogEditKind
@@ -415,10 +451,16 @@ public sealed class SceneVisibility
                     await _explorationDal.SaveExplorationAsync(row);
                 }
             });
-            var drawn = new MapPolygon(eye.DrawnSight);
+            // Which token carries each light (an object's own, a character's carried ones), so the agent isn't told
+            // of its own torch, nor of one a token it sees carries
+            var carriers = new Dictionary<string, Guid>();
+            foreach (var t in tokens)
+                foreach (var l in MapLightField.TokenLights(scene.Document, t))
+                    carriers[l.Id] = t.Id;
             var sight = new SceneNpcSight(eye, row.LastSeen.Select(Copy).ToList(), key, entry.GeometryKey!)
             {
-                LightSources = entry.Light!.Lights.Where(l => entry.Light.SeesSource(eye.Center, drawn, l.Light)).Select(l => l.Light.Position).ToList()
+                LightSources = entry.Light!.Lights.Where(l => eye.SeesLightSource(entry.Light, l.Light))
+                    .Select(l => new SceneSeenLight(l.Light.Position, carriers.TryGetValue(l.Light.Id, out var carrier) ? carrier : null)).ToList()
             };
             entry.NpcSight[characterId] = sight;
             return sight;
