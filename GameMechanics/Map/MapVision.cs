@@ -111,7 +111,9 @@ public static class MapVision
     /// it (never in magical darkness; low-light vision makes Dim Bright, darkvision Dark Dim within its range)
     /// within the scene's visibility for that light (<see cref="MapLightField.VisibilityMeters"/>,
     /// <see cref="SeenOutTo"/>: Bright to it, Dim to 0.6 of it, any distance when clear), or warm to its
-    /// thermal sight (out to the visibility); senses that pierce magical darkness see into and through it
+    /// thermal sight (out to the visibility); toward a point in a far sight's cone (<see cref="MapSenses.FarSight"/>,
+    /// design/BATTLE_MAP.md "Far sight") the visibility is its fog reach times as far (no limit when it ignores
+    /// fog) and a far sight that gathers light makes Dim Bright; senses that pierce magical darkness see into and through it
     /// (by <paramref name="realWalls"/>, the walls without the darkness's edges; left out, they are taken
     /// from <paramref name="walls"/>);</item>
     /// <item><see cref="MapSighting.Sensed"/> when it is only within <see cref="SeesWithoutLightMeters"/>
@@ -129,7 +131,9 @@ public static class MapVision
         var visibility = light.VisibilityMeters;
         var brightTo = SeenOutTo(LightLevel.Bright, visibility) + MapGeometry.Epsilon;
         var dimTo = SeenOutTo(LightLevel.Dim, visibility) + MapGeometry.Epsilon;
-        if (distance - target.Radius > Math.Max(brightTo, SeesWithoutLightMeters + MapGeometry.Epsilon))
+        // Far sight (design/BATTLE_MAP.md "Far sight"): within its cone the visibility reaches farther
+        var farthest = senses.HasFarSight ? SeenOutTo(LightLevel.Bright, senses.FarthestVisibility(visibility)) + MapGeometry.Epsilon : brightTo;
+        if (distance - target.Radius > Math.Max(farthest, SeesWithoutLightMeters + MapGeometry.Epsilon))
             return MapSighting.Unseen;
         var direction = distance < MapGeometry.Epsilon ? new MapPoint(1, 0) : toTarget * (1 / distance);
         var across = new MapPoint(-direction.Y, direction.X);
@@ -151,15 +155,29 @@ public static class MapVision
                 || senses.ThermalPierces && traits.Warm && reach <= brightTo;
             if (IsClear(eye, point, walls))
             {
+                // Toward this point through a far sight's cone: the visibility reaches farther (or doesn't
+                // limit), and a far sight that gathers light makes Dim Bright
+                var (pointBright, pointDim, gathers) = (brightTo, dimTo, false);
+                if (senses.HasFarSight && senses.FarSightToward(eye, point) is { } far)
+                {
+                    var through = visibility is { } v ? far.Visibility(v) : null;
+                    pointBright = SeenOutTo(LightLevel.Bright, through) + MapGeometry.Epsilon;
+                    pointDim = SeenOutTo(LightLevel.Dim, through) + MapGeometry.Epsilon;
+                    gathers = far.GathersLight;
+                }
                 if (darkness == DarknessRule.IgnoreLight)
                 {
-                    if (reach <= brightTo)
+                    if (reach <= pointBright)
                         return MapSighting.Seen;
                 }
                 else if (!light.InDarkness(point))
                 {
-                    var perceived = senses.Perceived(light.LevelAt(point), reach);
-                    if (perceived != LightLevel.Dark && reach <= (perceived == LightLevel.Bright ? brightTo : dimTo)
+                    var level = light.LevelAt(point);
+                    var perceived = gathers && level == LightLevel.Dim ? LightLevel.Bright : senses.Perceived(level, reach);
+                    // Darkvision (Dark seen as Dim) and thermal sight are the viewer's own senses: a far sight
+                    // extends only what light shows, so they keep the scene's visibility
+                    var limit = perceived == LightLevel.Bright ? pointBright : level == LightLevel.Dark ? dimTo : pointDim;
+                    if (perceived != LightLevel.Dark && reach <= limit
                         || senses.Thermal && traits.Warm && reach <= brightTo)
                         return MapSighting.Seen;
                 }
@@ -255,6 +273,39 @@ public static class MapVision
                     seesLit[c, r] = true;
                 if (seesBySense != null)
                     seesBySense[c, r] = true;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// The cells a far-sighted viewer sees through its cones (design/BATTLE_MAP.md "Far sight"), added to
+    /// <paramref name="mask"/> (and <paramref name="seesLit"/>) after <see cref="FillVisible"/>: cells whose middle is
+    /// in one of the cones' polygons (<paramref name="cones"/>, meters; walls and magical darkness's edges stop them)
+    /// and lit (<paramref name="lit"/>: null when everything is; never magical darkness), within the scene's
+    /// visibility <paramref name="visibilityMeters"/> as the viewer's far sights have it toward that cell
+    /// (<see cref="MapSenses.FarSightToward"/>: overlapping cones put together, as <see cref="See"/> has them):
+    /// Bright cells (<paramref name="bright"/>; null: every lit cell), or any lit cell with low-light vision or a far
+    /// sight that gathers light there, to its reach, other lit cells to <see cref="DimVisibilityFraction"/> of it.
+    /// Darkvision isn't extended (a far sight shows farther only what light shows).
+    /// </summary>
+    public static void FillFarSight(FogMask mask, FogMask? seesLit, MapPoint eye, IEnumerable<IReadOnlyList<MapPoint>> cones, double metersPerSquare,
+        FogMask? lit, MapSenses senses, FogMask? bright, double visibilityMeters)
+    {
+        foreach (var cone in cones)
+        {
+            mask.FillPolygon(cone.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList(), (c, r, x, y) =>
+            {
+                if (lit != null && !lit[c, r])
+                    return false;
+                var point = new MapPoint(x * metersPerSquare, y * metersPerSquare);
+                if (senses.FarSightToward(eye, point) is not { } far)
+                    return false;
+                var level = bright == null || bright[c, r] || senses.LowLight || far.GathersLight ? LightLevel.Bright : LightLevel.Dim;
+                if (eye.DistanceTo(point) > SeenOutTo(level, far.Visibility(visibilityMeters)) + MapGeometry.Epsilon)
+                    return false;
+                if (seesLit != null)
+                    seesLit[c, r] = true;
                 return true;
             });
         }
@@ -466,25 +517,7 @@ public sealed class MapLightField
     {
         var blocking = light.BlockedByWalls ? walls : [];
         var full = MapGeometry.Visibility(light.Position, blocking, light.Reach, WallSense.Light);
-        if (light.AngleDegrees >= 360)
-            return full;
-        var width = Math.Max(0, light.AngleDegrees);
-        var start = light.RotationDegrees - width / 2;
-        var restricting = MapGeometry.Restricting(blocking, WallSense.Light, light.Position).ToList();
-        MapPoint Edge(double degrees)
-        {
-            var end = light.Position + MapPoint.FromDegrees(degrees, light.Reach);
-            return light.Position + (end - light.Position) * MapGeometry.Reach(light.Position, end, restricting, WallSense.Light);
-        }
-        double From(MapPoint p)
-        {
-            var d = ((p - light.Position).Degrees - start) % 360;
-            return d < 0 ? d + 360 : d;
-        }
-        var cone = new List<MapPoint> { light.Position, Edge(start) };
-        cone.AddRange(full.Where(p => From(p) > 1e-6 && From(p) < width - 1e-6).OrderBy(From));
-        cone.Add(Edge(start + width));
-        return cone;
+        return MapGeometry.Cone(light.Position, full, blocking, WallSense.Light, light.Reach, light.RotationDegrees, light.AngleDegrees);
     }
 
     /// <summary>A stored light (grid squares; rotation clockwise from up) in meters for the geometry.</summary>

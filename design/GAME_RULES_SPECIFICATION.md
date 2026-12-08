@@ -743,6 +743,36 @@ Effects (from species, implants, spells, items) change what a character counts a
 - **Thermal sight**: sees warm creatures in the dark (as Dim) but not detail: fine visual work and
   reading are still in the dark.
 - None of these sees into or through magical darkness, unless the effect says so.
+- **Far sight** (binoculars, a spyglass, a scope, a far-sight spell; Rocky 2026-12-07): within a cone the way
+  the character faces (all round for the spell), things look a number of times nearer (its magnification),
+  and fog, rain or haze is seen through farther (its fog reach; the spell isn't limited by it at all). Some
+  gather light: Dim counts as Bright in the cone. Raising binoculars is switching the item on (its AP cost).
+  Seeing from somewhere else (clairvoyance, a scrying sensor, a drone's camera) is not far sight.
+
+### Noticing at Range
+
+Rocky 2026-12-07: like in real life, it is hard to see still things at 200 m, though motion makes a thing
+easier to see. Noticing something by sight (Awareness and other "uses sight" checks) takes a **range
+modifier** on top of the light modifier above (noticing -2 AS dim, -4 AS dark):
+
+- **-1 AS per doubling of the distance past 25 m**: -floor(log2(d / 25)) for d past 25 m, 0 otherwise.
+- **Moving**: a target that moved this round takes **half** the range modifier, rounded toward 0.
+- **Far sight**: the distance is **divided by its magnification** when the target is inside its cone.
+
+| Distance | Still | Moved this round |
+|----------|-------|------------------|
+| under 50 m | 0 | 0 |
+| 50 m | -1 AS | 0 |
+| 100 m | -2 AS | -1 AS |
+| 200 m | -3 AS | -1 AS |
+| 400 m | -4 AS | -2 AS |
+| 800 m | -5 AS | -2 AS |
+
+Each band runs to the next doubling (99 m is still -1). Through 7× binoculars a still person 200 m away
+counts as 28.6 m: no modifier. (Defaults Rocky proposed and hasn't objected to: to confirm.) The battle map
+works it out (`MapNoticing`, BATTLE_MAP.md "Far sight"); stage 16 adds it to skill checks and to NPC agents'
+`get_surroundings`. Weapon scopes keep their own attack modifiers (RANGED_WEAPONS_SCIFI.md); this is
+about seeing.
 
 ### Light Sources
 

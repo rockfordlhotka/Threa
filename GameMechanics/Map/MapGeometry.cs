@@ -307,6 +307,37 @@ public static class MapGeometry
         return (t, u);
     }
 
+    /// <summary>
+    /// The part of a visibility polygon <paramref name="full"/> from <paramref name="origin"/> (out to
+    /// <paramref name="radius"/>, <see cref="Visibility"/>) inside a cone <paramref name="widthDegrees"/> wide
+    /// pointing <paramref name="rotationDegrees"/> (0 = +X, clockwise): the origin, the cone's two edges as far
+    /// as walls that restrict <paramref name="sense"/> let them reach, and the polygon's corners between them.
+    /// The whole polygon for 360° or more. A cone light's area (stage 12) and a far sight's (design/BATTLE_MAP.md "Far sight").
+    /// </summary>
+    public static IReadOnlyList<MapPoint> Cone(MapPoint origin, IReadOnlyList<MapPoint> full, IEnumerable<MapWall> walls, WallSense sense,
+        double radius, double rotationDegrees, double widthDegrees)
+    {
+        if (widthDegrees >= 360)
+            return full;
+        var width = Math.Max(0, widthDegrees);
+        var start = rotationDegrees - width / 2;
+        var restricting = Restricting(walls, sense, origin).ToList();
+        MapPoint Edge(double degrees)
+        {
+            var end = origin + MapPoint.FromDegrees(degrees, radius);
+            return origin + (end - origin) * Reach(origin, end, restricting, sense);
+        }
+        double From(MapPoint p)
+        {
+            var d = ((p - origin).Degrees - start) % 360;
+            return d < 0 ? d + 360 : d;
+        }
+        var cone = new List<MapPoint> { origin, Edge(start) };
+        cone.AddRange(full.Where(p => From(p) > 1e-6 && From(p) < width - 1e-6).OrderBy(From));
+        cone.Add(Edge(start + width));
+        return cone;
+    }
+
     /// <summary>The walls that restrict <paramref name="sense"/> for something at
     /// <paramref name="origin"/> (one-way walls only from their restricting side).</summary>
     internal static IEnumerable<MapWall> Restricting(IEnumerable<MapWall> walls, WallSense sense, MapPoint origin) =>

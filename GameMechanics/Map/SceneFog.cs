@@ -151,9 +151,13 @@ public static class SceneFogs
                     latest.X, latest.Y, token.SizeMeters > 0 ? token.SizeMeters : MapFootprint.HumanSize, latest.GameTime, Ago(now - latest.GameTime)));
             }
         }
+        // A far sight's cone (design/BATTLE_MAP.md "Far sight") is drawn as another polygon of its eye's,
+        // with nothing seen in the dark round it (the canvas clears the union of every eye's)
         return new SceneFog(tint, explored.CellSize, explored.Columns, explored.Rows, explored.ToBase64(),
-            eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.DrawnSight, mps),
-                MapVision.SeesWithoutLightMeters / mps)).ToList(),
+            eyes.SelectMany(e => e.FarSight
+                .Select(cone => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(cone.Polygon, mps), 0))
+                .Prepend(new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.DrawnSight, mps),
+                    MapVision.SeesWithoutLightMeters / mps))).ToList(),
             allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList())
         {
             LitWhole = litWhole

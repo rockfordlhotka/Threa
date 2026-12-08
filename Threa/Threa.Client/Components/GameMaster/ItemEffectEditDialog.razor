@@ -196,6 +196,13 @@
         @* Stage 15: what it does to sight (darkvision goggles, a ring of invisibility, a cloak of darkness) *@
         <RadzenFieldset Text="Sight" class="mb-3">
             <Threa.Client.Components.Shared.EffectVisionFields Value="@_vision" ValueChanged="@VisionChanged" Id="item-effect-vision" />
+            @if (_vision is { HasFarSight: true } && Effect.Trigger == ItemEffectTrigger.WhileEquipped && !Effect.IsToggleable)
+            {
+                <div class="small text-muted mt-1">
+                    Binoculars, a spyglass or a scope are usually switchable: raised to the eyes and lowered by the wearer
+                    (raising them costs the AP to switch).
+                </div>
+            }
         </RadzenFieldset>
 
         @if (Effect.Trigger == ItemEffectTrigger.WhileEquipped)

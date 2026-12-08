@@ -26,7 +26,7 @@ Effects can be triggered by different item states:
 
 The item page's Effects tab lists each effect with **When** and **What it does** in plain words (`ItemEffectSummary`). The effect dialog asks **When** first and shows only what that trigger uses:
 
-- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; the **light** it gives (stage 14: radii in meters, color, cone, flicker; a torch's or lantern's is switchable); what it does to **sight** (stage 15: magical darkness round the wearer, invisibility, low-light vision, darkvision, thermal sight, seeing invisible; EFFECTS_SYSTEM.md "Darkness, Invisibility and Senses"); switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
+- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; the **light** it gives (stage 14: radii in meters, color, cone, flicker; a torch's or lantern's is switchable); what it does to **sight** (stage 15: magical darkness round the wearer, invisibility, low-light vision, darkvision, thermal sight, seeing invisible; far sight: binoculars, a spyglass, a scope, switchable so the wearer raises them; EFFECTS_SYSTEM.md "Darkness, Invisibility and Senses"); switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
 - **When used**: "Gives the user" modifiers and how long they last.
 - **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit) **or on the attacker** (a self-buff or life-steal: how long, its modifiers; `appliesToAttacker` in its state). An effect goes to one of them; for both, add two effects.
 
@@ -176,6 +176,12 @@ Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
   time system and time skips run it out); however it goes out sooner, the character's save writes back
   what was left (`ItemFuel`). Run out, a consumable (a torch) is used up (one from its stack), anything
   else is empty and won't light until the GM sets its burn time (`BurnTimeSetter`, the GM's inventory).
+- **Far sight** (BATTLE_MAP.md "Far sight"; built): binoculars, a spyglass or a scope is an item with a
+  **switchable while-equipped effect that gives far sight** (the dialog's "Sight" fieldset, "Far sight": its
+  magnification, cone, fog reach; `ItemEffectState.Vision`). Raising them to the eyes is the toggle (its
+  `ToggleApCost`), lowering them the other way; unequipping ends it. On the battle map, in fog, the wearer then
+  sees farther in the cone the way their token faces (turning the token turns it), and noticing at range
+  counts the distance divided by the magnification (GAME_RULES_SPECIFICATION.md "Noticing at Range").
 - **How long it takes** (Rocky 2026-12-07; ACTIONS.md "How Long an Action Takes"): using an item and
   turning a toggleable effect on can each be set to take **one action** (the default), a **full
   round** (lighting a torch) or **N rounds**. A full-round or longer one must be the character's only

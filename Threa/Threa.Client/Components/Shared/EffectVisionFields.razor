@@ -1,6 +1,7 @@
 @* What an effect does to sight on the battle map (design/BATTLE_MAP.md "Darkness, invisibility and senses
    (stage 15)"), in the GM's effect form (EffectFormFields) and the item effect dialog: magical darkness round
-   the character, invisibility, and senses (low-light vision, darkvision, thermal sight, seeing invisible),
+   the character, invisibility, and senses (low-light vision, darkvision, thermal sight, seeing invisible, and far sight:
+   binoculars, a spyglass, a scope, a far-sight spell, design/BATTLE_MAP.md "Far sight"),
    distances in meters. Null: nothing. Number inputs take any value (step "any"), as the light's do. *@
 
 @using GameMechanics.Effects
@@ -10,7 +11,7 @@
     <div class="form-check mb-2">
         <input id="@($"{Id}-on")" type="checkbox" class="form-check-input" checked="@(Value != null)" @onchange="ToggleAsync"
                disabled="@Disabled" data-testid="@($"{Id}-on")" />
-        <label class="form-check-label" for="@($"{Id}-on")">Changes sight (darkness, invisibility, darkvision and other senses)</label>
+        <label class="form-check-label" for="@($"{Id}-on")">Changes sight (darkness, invisibility, darkvision, far sight and other senses)</label>
     </div>
     @if (Value is { } vision)
     {
@@ -63,9 +64,59 @@
                     <label class="form-check-label" for="@($"{Id}-pierces")">Its senses see into magical darkness</label>
                 </div>
             }
+            <div class="form-check mb-1" title="Binoculars, a spyglass, a scope, a far-sight spell: things look nearer in a cone, and fog is seen through farther">
+                <input id="@($"{Id}-farsight")" type="checkbox" class="form-check-input" checked="@vision.HasFarSight" @onchange="FarSightAsync"
+                       disabled="@Disabled" data-testid="@($"{Id}-farsight")" />
+                <label class="form-check-label" for="@($"{Id}-farsight")">Far sight</label>
+            </div>
         </div>
+        @if (vision.HasFarSight)
+        {
+            <div class="d-flex flex-wrap align-items-end gap-2 small mt-2" data-testid="@($"{Id}-farsight-fields")">
+                <label class="mb-0" title="How many times nearer things look in the cone (7 for binoculars): noticing at range counts the distance divided by it">
+                    <span class="d-block text-muted">Magnifies (×)</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="@EffectVision.MaxMagnification" step="any"
+                           @bind="vision.FarSightMagnification" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-magnification")" />
+                </label>
+                <label class="mb-0" title="The cone's width: 360 sees far all round (a spell)">
+                    <span class="d-block text-muted">Cone (°)</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="360" step="any"
+                           @bind="vision.FarSightAngle" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-farsight-angle")" />
+                </label>
+                @if (vision.FarSightAngle is > 0 and < 360)
+                {
+                    <label class="mb-0" title="Degrees clockwise from the way the character faces: 0 straight ahead">
+                        <span class="d-block text-muted">Points (° from facing)</span>
+                        <input type="number" class="form-control form-control-sm" style="width: 5em" min="0" max="359" step="any"
+                               @bind="vision.FarSightDirection" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-farsight-direction")" />
+                    </label>
+                }
+                @if (!vision.FarSightIgnoresFog)
+                {
+                    <label class="mb-0" title="In the cone, fog, rain or haze is seen through this many times as far (1: no farther)">
+                        <span class="d-block text-muted">Fog reach (×)</span>
+                        <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="@EffectVision.MaxMagnification" step="any"
+                               @bind="vision.FarSightFogReach" @bind:after="CustomAsync" disabled="@Disabled" data-testid="@($"{Id}-fogreach")" />
+                    </label>
+                }
+                <div class="form-check mb-1" title="In the cone the scene's visibility doesn't limit sight (walls and magical darkness still do)">
+                    <input id="@($"{Id}-ignoresfog")" type="checkbox" class="form-check-input" @bind="vision.FarSightIgnoresFog" @bind:after="CustomAsync"
+                           disabled="@Disabled" data-testid="@($"{Id}-ignoresfog")" />
+                    <label class="form-check-label" for="@($"{Id}-ignoresfog")">Sees through fog</label>
+                </div>
+                <div class="form-check mb-1" title="In the cone dim light counts as bright (low-light vision through it)">
+                    <input id="@($"{Id}-gathers")" type="checkbox" class="form-check-input" @bind="vision.FarSightGathersLight" @bind:after="CustomAsync"
+                           disabled="@Disabled" data-testid="@($"{Id}-gathers")" />
+                    <label class="form-check-label" for="@($"{Id}-gathers")">Gathers light</label>
+                </div>
+            </div>
+        }
         <small class="text-muted d-block mt-1">
             In meters, from the character's token. Every character is warm to thermal sight unless marked cold (undead, robots).
+            @if (vision.HasFarSight)
+            {
+                <text>A far sight's cone points where the token faces.</text>
+            }
         </small>
     }
 </div>
@@ -92,7 +143,26 @@
     private static bool Same(EffectVisionDto a, EffectVisionDto b) =>
         a.DarknessMeters == b.DarknessMeters && a.Invisible == b.Invisible && a.LowLight == b.LowLight
         && a.DarkvisionMeters == b.DarkvisionMeters && a.Thermal == b.Thermal && a.SeeInvisible == b.SeeInvisible
-        && a.PiercesDarkness == b.PiercesDarkness;
+        && a.PiercesDarkness == b.PiercesDarkness
+        && a.FarSightMagnification == b.FarSightMagnification && a.FarSightAngle == b.FarSightAngle
+        && a.FarSightDirection == b.FarSightDirection && a.FarSightFogReach == b.FarSightFogReach
+        && a.FarSightIgnoresFog == b.FarSightIgnoresFog && a.FarSightGathersLight == b.FarSightGathersLight;
+
+    // Far sight on: as binoculars (the GM changes it); off: its settings cleared
+    private async Task FarSightAsync(ChangeEventArgs e)
+    {
+        if (Value is not { } vision)
+            return;
+        var on = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        var binoculars = EffectVision.Presets.First(p => p.Name == "Binoculars").Vision;
+        vision.FarSightMagnification = on ? binoculars.FarSightMagnification : 0;
+        vision.FarSightAngle = on ? binoculars.FarSightAngle : 0;
+        vision.FarSightDirection = 0;
+        vision.FarSightFogReach = on ? binoculars.FarSightFogReach : 0;
+        vision.FarSightIgnoresFog = false;
+        vision.FarSightGathersLight = false;
+        await CustomAsync();
+    }
 
     private async Task ToggleAsync(ChangeEventArgs e)
     {
@@ -123,8 +193,8 @@
 
     private async Task CustomAsync()
     {
-        if (Value is { } vision && !EffectVision.Presets.Any(p => Same(p.Vision, vision)))
-            preset = "Custom";
+        if (Value is { } vision)
+            preset = EffectVision.Presets.FirstOrDefault(p => Same(p.Vision, vision))?.Name ?? "Custom";
         await ValueChanged.InvokeAsync(Value);
     }
 }

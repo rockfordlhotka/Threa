@@ -473,7 +473,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +
                  "invisible, from its effects); invisible characters and anything in or behind magical darkness aren't listed " +
                  "unless a sense sees them. Sight has no fixed range; the scene's visibility (fog, rain) limits it: brightly " +
-                 "lit things to the visibility, dimly lit ones to about 0.6 of it. Lights: lights it sees burning (a light " +
+                 "lit things to the visibility, dimly lit ones to about 0.6 of it; far sight (binoculars, a spyglass, a spell, from " +
+                 "its effects) sees farther through it in its cone, the way the NPC faces. Lights: lights it sees burning (a light " +
                  "is seen farther than what it lights; a torch in the dark may be someone it doesn't see). LastSeen: where it " +
                  "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
                  "Doors it sees (Open, Closed, Locked); its own position and Facing (degrees clockwise from north, with " +
@@ -556,7 +557,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Turns one of your NPCs' tokens on the battle map to face a way: degrees clockwise from north (0 = up the " +
                  "map, 90 = east), a compass point, or toward a character (toward: its id; one it sees, or where it last saw " +
                  "one it has lost sight of). Turning is free (no action, never metered) and changes nothing in the rules: it " +
-                 "only aims the lights the NPC carries (a flashlight's beam). It isn't a proposal: it happens at once and the " +
+                 "only aims the lights the NPC carries (a flashlight's beam) and its far sight (binoculars, a spyglass: in fog " +
+                 "it sees farther the way it looks). It isn't a proposal: it happens at once and the " +
                  "GM sees it on the map. Not while the GM has locked tokens, nor in combat for an NPC that can't act. Moving " +
                  "doesn't turn an NPC (move takes an optional facing). get_surroundings gives the way it and others face.")]
     public async Task<AgentActionResult> TurnAsync(

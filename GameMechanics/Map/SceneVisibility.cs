@@ -66,8 +66,9 @@ public sealed class SceneEye
 {
     internal SceneEye(int characterId, Guid tokenId, MapPoint center, IReadOnlyList<MapPoint> sight, FogMask visibleNow, IReadOnlySet<Guid> sees,
         FogMask? seenOnTheWay = null, FogMask? seesLit = null, IReadOnlySet<Guid>? sensed = null, MapSenses? senses = null,
-        IReadOnlyList<MapPoint>? piercingSight = null, FogMask? seesBySense = null)
+        IReadOnlyList<MapPoint>? piercingSight = null, FogMask? seesBySense = null, IReadOnlyList<SceneFarSightCone>? farSight = null)
     {
+        FarSight = farSight ?? [];
         SeenOnTheWay = seenOnTheWay;
         CharacterId = characterId;
         TokenId = tokenId;
@@ -116,8 +117,33 @@ public sealed class SceneEye
     /// </summary>
     public IReadOnlySet<Guid> Sensed { get; }
 
-    /// <summary>Its senses (stage 15), from its character's effects.</summary>
+    /// <summary>
+    /// Its senses (stage 15), from its character's effects, as of the vision state this eye was computed for. Far
+    /// sights that change nothing shown on the scene (clear air) aren't part of that state, so their cones here may
+    /// be aimed as they were, or missing: for noticing at range use <see cref="MagnificationToward"/> with the
+    /// token as it stands now (or <see cref="MapNoticing"/>).
+    /// </summary>
     public MapSenses Senses { get; }
+
+    /// <summary>
+    /// Its far sights' cones (design/BATTLE_MAP.md "Far sight") where they change what it sees: through a
+    /// scene's visibility, a cone that reaches farther than it or gathers light, each with its own polygon and
+    /// visibility; empty otherwise (in clear air a far sight changes nothing shown, only noticing at range).
+    /// </summary>
+    public IReadOnlyList<SceneFarSightCone> FarSight { get; }
+
+    /// <summary>
+    /// How many times nearer <paramref name="point"/> (meters) looks to it: its far sight's magnification when a
+    /// cone holds the direction, else 1 (stage 16's noticing at range, <see cref="MapNoticing"/>; in clear air too).
+    /// Read from <paramref name="tokenNow"/>, its token as stored now (its facing and effects), not from
+    /// <see cref="Senses"/>: a turn in clear air doesn't make a new vision state, so a cached eye can be aimed the old way.
+    /// </summary>
+    public double MagnificationToward(SceneTokenDto tokenNow, MapPoint point)
+    {
+        if (tokenNow.Id != TokenId)
+            throw new ArgumentException("The eye's own token, as it stands now.", nameof(tokenNow));
+        return MapSenses.Of(tokenNow).MagnificationToward(Center, point);
+    }
 
     private MapPolygon? _sightShape;
     private MapPolygon? _piercingShape;
@@ -137,6 +163,13 @@ public sealed class SceneEye
         _sightShape ??= new MapPolygon(Sight);
         if (light.SeesSource(Center, _sightShape, source))
             return true;
+        // Through a far sight's cone a lamp is seen as far as the visibility reaches in it
+        foreach (var cone in FarSight)
+        {
+            if ((cone.VisibilityMeters is not { } v || Center.DistanceTo(source.Position) <= v + MapGeometry.Epsilon)
+                && cone.Shape.Contains(source.Position))
+                return true;
+        }
         if (PiercingSight == null || Center.DistanceTo(source.Position) > PiercingReach(light))
             return false;
         _piercingShape ??= new MapPolygon(PiercingSight);
@@ -150,6 +183,7 @@ public sealed class SceneEye
     /// </summary>
     public bool LightReaches(MapLightField field, MapLight light, IReadOnlyList<MapPoint> area) =>
         SceneFogs.Overlap(area, Sight)
+        || FarSight.Any(cone => SceneFogs.Overlap(area, cone.Polygon))
         || PiercingSight != null && Center.DistanceTo(light.Position) - light.Reach <= PiercingReach(field) && SceneFogs.Overlap(area, PiercingSight);
 
     /// <summary>
@@ -158,6 +192,33 @@ public sealed class SceneEye
     /// its explored cells; null when it hasn't moved.
     /// </summary>
     public FogMask? SeenOnTheWay { get; }
+}
+
+/// <summary>
+/// A far sight's cone from an eye (design/BATTLE_MAP.md "Far sight"), in meters: its sight polygon cut to the
+/// cone (walls, closed doors and magical darkness stop it) out to where the scene's visibility reaches in it,
+/// and that visibility (null: no limit, a far sight that ignores fog).
+/// </summary>
+public sealed class SceneFarSightCone
+{
+    internal SceneFarSightCone(MapFarSight farSight, IReadOnlyList<MapPoint> polygon, double? visibilityMeters)
+    {
+        FarSight = farSight;
+        Polygon = polygon;
+        VisibilityMeters = visibilityMeters;
+    }
+
+    /// <summary>The far sight it is.</summary>
+    public MapFarSight FarSight { get; }
+
+    /// <summary>The cone's sight polygon (meters).</summary>
+    public IReadOnlyList<MapPoint> Polygon { get; }
+
+    /// <summary>The scene's visibility as it reaches in the cone (null: no limit).</summary>
+    public double? VisibilityMeters { get; }
+
+    private MapPolygon? _shape;
+    internal MapPolygon Shape => _shape ??= new MapPolygon(Polygon);
 }
 
 /// <summary>
@@ -232,6 +293,10 @@ public sealed class SceneVisionCache
         public FogMask? BrightCells;
         public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> Sight = [];
         public Dictionary<(Guid Token, double X, double Y), IReadOnlyList<MapPoint>> PiercingSight = [];
+        // Far sight (design/BATTLE_MAP.md "Far sight"): a far-sighted token's whole sight polygon out to where
+        // its cone's visibility reaches, kept while it stands there (its cone is cut from it as it turns)
+        // (by token: replaced by each look, so a reach that changed or binoculars lowered leave nothing behind)
+        public Dictionary<Guid, List<(double X, double Y, double Range, IReadOnlyList<MapPoint> Polygon)>> FarSight = [];
         // Stage 10: what each NPC an agent asked about saw, at the state it was computed for
         public Dictionary<int, SceneNpcSight> NpcSight = [];
     }
@@ -396,7 +461,8 @@ public sealed class SceneVisibility
             return null;
         var entry = _cache.For(scene.Id);
         // Game time too: each look times the records of what it still sees (a later loss dates from the last look)
-        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture);
+        // and its own far sight where it changes what is seen (not in the party's key: turning it recomputes only this)
+        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture) + "|" + MapSenses.Of(token).SightKey(VisibilityOf(scene));
         await entry.Lock.WaitAsync();
         try
         {
@@ -520,7 +586,7 @@ public sealed class SceneVisibility
         entry.Darkness = MapDarkness.Zones(doc, tokens);
         entry.Walls = entry.Darkness.Count == 0 ? entry.RealWalls : entry.RealWalls.Concat(MapDarkness.EdgeWalls(entry.Darkness)).ToList();
         // Rocky 2026-12-07: no fixed sight cap; the scene's visibility (null: clear) limits by the light
-        entry.Visibility = scene.VisibilityMeters is { } v && v > 0 ? v : null;
+        entry.Visibility = VisibilityOf(scene);
         entry.Range = MapVision.SightRangeMeters(doc, entry.Visibility);
         entry.Light = MapLightField.For(doc, entry.Walls, tokens, entry.Darkness, entry.Visibility);
         entry.Shape = FogMask.For(doc.Grid.WidthSquares, doc.Grid.HeightSquares);
@@ -530,6 +596,7 @@ public sealed class SceneVisibility
         entry.BrightCells = entry.Visibility != null ? entry.Light.BrightCells(entry.Shape, mps, entry.DarkCells) : null;
         entry.Sight = [];
         entry.PiercingSight = [];
+        entry.FarSight = [];
         entry.GeometryKey = geometryKey;
     }
 
@@ -550,14 +617,21 @@ public sealed class SceneVisibility
             piercingPolygon ??= MapVision.SightPolygon(center, entry.RealWalls, entry.Range);
         else
             piercingPolygon = null;
+        // Far sight: through a visibility, each cone that reaches farther or gathers light has its own polygon
+        var cones = FarSightCones(entry, doc, token, center, senses, polygon);
+        var range = cones.Count == 0 ? entry.Range : MapVision.SightRangeMeters(doc, senses.FarthestVisibility(entry.Visibility));
         // Walls out of sight range can't hide anything in it
-        var near = entry.Walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= entry.Range).ToList();
+        var near = entry.Walls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= range).ToList();
         var realNear = pierces ? entry.RealWalls.Where(w => MapGeometry.DistanceToSegment(center, w.A, w.B) <= entry.Range).ToList() : null;
         var visible = entry.Shape!.Empty();
         var seesLit = entry.Shape.Empty();
         var seesBySense = senses.AnyDarkvisionMeters > 0 ? entry.Shape.Empty() : null;
         MapVision.FillVisible(visible, seesLit, center, polygon, mps, entry.LitCells, senses, entry.DarkCells, piercingPolygon, seesBySense,
             entry.BrightCells, entry.Visibility);
+        // In the cones: lit cells as far as the visibility reaches there, with light gathering, by the same merged view
+        // of overlapping cones as MapVision.See (never darkvision's: a far sight doesn't extend it)
+        if (cones.Count > 0)
+            MapVision.FillFarSight(visible, seesLit, center, cones.Select(c => c.Polygon), mps, entry.LitCells, senses, entry.BrightCells, entry.Visibility!.Value);
         var sees = new HashSet<Guid>();
         var sensed = new HashSet<Guid>();
         foreach (var t in tokens)
@@ -571,7 +645,44 @@ public sealed class SceneVisibility
             if (sighting == MapSighting.Sensed)
                 sensed.Add(t.Id);
         }
-        return new SceneEye(characterId, token.Id, center, polygon, visible, sees, onTheWay, seesLit, sensed, senses, piercingPolygon, seesBySense);
+        return new SceneEye(characterId, token.Id, center, polygon, visible, sees, onTheWay, seesLit, sensed, senses, piercingPolygon, seesBySense, cones);
+    }
+
+    // A far-sighted token's cones where they change what it sees (design/BATTLE_MAP.md "Far sight"): only
+    // through a scene's visibility (in clear air sight has no cap: a far sight changes only noticing), each
+    // that reaches farther than the visibility or gathers light, cut from its whole sight polygon out to where
+    // its visibility reaches (kept per position and reach, so turning only cuts again)
+    private static IReadOnlyList<SceneFarSightCone> FarSightCones(SceneVisionCache.Entry entry, MapDocumentDto doc, SceneTokenDto token,
+        MapPoint center, MapSenses senses, IReadOnlyList<MapPoint> sight)
+    {
+        if (!senses.HasFarSight || entry.Visibility is not { } v)
+        {
+            entry.FarSight.Remove(token.Id);
+            return [];
+        }
+        var kept = entry.FarSight.GetValueOrDefault(token.Id);
+        var used = new List<(double X, double Y, double Range, IReadOnlyList<MapPoint> Polygon)>();
+        var cones = new List<SceneFarSightCone>();
+        foreach (var far in senses.FarSight.Where(f => f.ChangesSightInFog))
+        {
+            var visibility = far.Visibility(v);
+            var range = MapVision.SightRangeMeters(doc, visibility);
+            // Reaching no farther than its ordinary sight (light gathering only, or the map's edge): that polygon
+            var full = range <= entry.Range + MapGeometry.Epsilon
+                ? sight
+                : kept?.FirstOrDefault(k => k.X == token.X && k.Y == token.Y && k.Range == range).Polygon
+                    ?? MapVision.SightPolygon(center, entry.Walls, range);
+            if (range > entry.Range + MapGeometry.Epsilon)
+                used.Add((token.X, token.Y, range, full));
+            var polygon = MapGeometry.Cone(center, full, entry.Walls, WallSense.Sight, range, far.DirectionDegrees, far.AngleDegrees);
+            cones.Add(new SceneFarSightCone(far, polygon, visibility));
+        }
+        // Only what this look used is kept
+        if (used.Count == 0)
+            entry.FarSight.Remove(token.Id);
+        else
+            entry.FarSight[token.Id] = used;
+        return cones;
     }
 
     private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)
@@ -604,6 +715,10 @@ public sealed class SceneVisibility
         }
         entry.Sight = sight;
         entry.PiercingSight = piercingSight;
+        // Far sight's polygons only for tokens still on the scene (each look replaces its token's)
+        var onScene = tokens.Select(t => t.Id).ToHashSet();
+        foreach (var gone in entry.FarSight.Keys.Where(id => !onScene.Contains(id)).ToList())
+            entry.FarSight.Remove(gone);
         return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []);
     }
 
@@ -628,6 +743,9 @@ public sealed class SceneVisibility
         }
         return mask;
     }
+
+    /// <summary>A scene's visibility in meters (Rocky 2026-12-07); null when clear.</summary>
+    public static double? VisibilityOf(SceneDto scene) => scene.VisibilityMeters is { } v && v > 0 ? v : null;
 
     /// <summary>A player character's token (its sight is computed with every view; an NPC's only when its agent asks, <see cref="GetNpcSightAsync"/>).</summary>
     public static bool IsPartyToken(SceneTokenDto token) =>
@@ -672,9 +790,12 @@ public sealed class SceneVisibility
     {
         // The lights tokens carry too (stage 6): a torch's radius changed where it stands relights
         var key = new StringBuilder(GeometryKey(scene)).Append(LitTokensKey(scene.Document, tokens)).Append(DarkTokensKey(tokens));
+        // A far sight's cone (and its direction) only where it changes what is seen (design/BATTLE_MAP.md "Far sight"),
+        // and only a party member's: an NPC's far sight is in its own look's key (GetNpcSightAsync)
+        var visibility = VisibilityOf(scene);
         foreach (var t in tokens.OrderBy(t => t.Id))
             key.Append(CultureInfo.InvariantCulture,
-                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{MapSenses.Of(t).Key}");
+                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{(IsPartyToken(t) ? MapSenses.Of(t).SightKey(visibility) : MapSenses.Of(t).Key)}");
         return key.ToString();
     }
 }

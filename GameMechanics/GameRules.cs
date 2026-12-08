@@ -57,4 +57,8 @@ public static class GameRules
     /// <summary>A battle map square's size when a map doesn't set one: the usual 5 ft square
     /// (design/BATTLE_MAP.md "Coordinates and scale").</summary>
     public const double DefaultMetersPerSquare = 1.5;
+
+    /// <summary>Up to this distance (meters) range doesn't make things harder to notice; past it -1 AS per
+    /// doubling (GAME_RULES_SPECIFICATION.md "Noticing at Range"; the battle map's `MapNoticing`).</summary>
+    public const double NoticingFreeMeters = 25;
 }
