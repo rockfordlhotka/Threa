@@ -155,12 +155,19 @@ public sealed record MapSenses(bool LowLight, double DarkvisionMeters, double Pi
         return level;
     }
 
-    /// <summary>A short key for the vision state (senses change what a viewer sees; a far sight's cone turns with the token).</summary>
-    public string Key => this == None
+    /// <summary>A short key for the vision state (senses change what a viewer sees); far sight left out (<see cref="SightKey"/>).</summary>
+    public string Key => !LowLight && DarkvisionMeters == 0 && PiercingDarkvisionMeters == 0 && !Thermal && !ThermalPierces && !SeeInvisible
         ? ""
         : string.Create(CultureInfo.InvariantCulture,
-            $"{(LowLight ? 1 : 0)}{DarkvisionMeters:R}/{PiercingDarkvisionMeters:R}{(Thermal ? "t" : "")}{(ThermalPierces ? "T" : "")}{(SeeInvisible ? "i" : "")}")
-            + string.Concat(FarSight.Select(f => f.Key));
+            $"{(LowLight ? 1 : 0)}{DarkvisionMeters:R}/{PiercingDarkvisionMeters:R}{(Thermal ? "t" : "")}{(ThermalPierces ? "T" : "")}{(SeeInvisible ? "i" : "")}");
+
+    /// <summary>
+    /// The key for the vision state on a scene with visibility <paramref name="visibilityMeters"/> (null: clear):
+    /// <see cref="Key"/> and the far sights that change what is seen there (<see cref="MapFarSight.ChangesSight"/>),
+    /// a cone with its direction, so turning one makes a new state; a far sight that changes nothing shown (in
+    /// clear air) is left out, so turning it recomputes nobody's sight. Its direction still counts for noticing.
+    /// </summary>
+    public string SightKey(double? visibilityMeters) => Key + string.Concat(FarSight.Select(f => f.KeyFor(visibilityMeters)));
 }
 
 /// <summary>
@@ -206,9 +213,21 @@ public sealed record MapFarSight(double Magnification, double AngleDegrees, doub
     /// <summary>Whether it changes what is seen through a scene's visibility: it reaches farther, or gathers light.</summary>
     public bool ChangesSightInFog => FogReach > 1 || GathersLight;
 
-    /// <summary>A short key for the vision state.</summary>
-    public string Key => string.Create(CultureInfo.InvariantCulture,
-        $"|f{Magnification:R},{AngleDegrees:R},{DirectionDegrees:R},{FogReach:R}{(GathersLight ? "g" : "")}");
+    /// <summary>
+    /// Whether it changes the viewer's sight on a scene with visibility <paramref name="visibilityMeters"/> (null:
+    /// clear): through a visibility when it reaches farther or gathers light; in clear air only when it gathers
+    /// light (the light the viewer sees in, for stage 16; nothing shown changes, since sight has no cap).
+    /// </summary>
+    public bool ChangesSight(double? visibilityMeters) => GathersLight || visibilityMeters != null && FogReach > 1;
+
+    /// <summary>
+    /// A short key for the vision state on a scene with visibility <paramref name="visibilityMeters"/>: empty when
+    /// it changes nothing there (<see cref="ChangesSight"/>); a cone's direction only when it isn't all round.
+    /// </summary>
+    public string KeyFor(double? visibilityMeters) => !ChangesSight(visibilityMeters)
+        ? ""
+        : string.Create(CultureInfo.InvariantCulture,
+            $"|f{AngleDegrees:R},{(AllRound ? 0 : DirectionDegrees):R},{FogReach:R}{(GathersLight ? "g" : "")}");
 }
 
 /// <summary>What a viewer's far sights do toward one point (<see cref="MapSenses.FarSightToward"/>).</summary>

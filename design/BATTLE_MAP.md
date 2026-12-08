@@ -1120,24 +1120,31 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   it sees through fog, gathers light); `MapSenses.Of(token)` aims them by the token's facing. `FarSightToward(eye,
   point)` puts together the cones holding a direction (`MapFarSightView`: the most magnification, the farthest
   reach), `MagnificationToward`, `VisibilityToward`, `FarthestVisibility` and `PerceivedToward` (Dim made Bright
-  where a cone gathers light, for stage 16). `MapSenses` compares its far sights by value, and its `Key` holds each
-  cone with its direction, so **turning a far-sighted token makes a new vision state**.
+  where a cone gathers light, for stage 16). `MapSenses` compares its far sights by value. The vision state key
+  holds a far sight only where it changes what is seen (`MapSenses.SightKey(visibility)`, `MapFarSight.ChangesSight`:
+  through a scene's visibility a cone that reaches farther, or one that gathers light), a cone with its direction,
+  so **turning a far-sighted token in fog makes a new vision state**; in clear air turning it recomputes nobody's
+  sight (review round 1). Its direction is still on `MapSenses.FarSight` for noticing.
 - **Vision**: `MapVision.See` uses, per sample point, the visibility and light gathering of a cone holding its
   direction (its early out the farthest reach of any cone). `SceneVisibility.Look` gives each eye its
   `SceneEye.FarSight` cones only through a scene's visibility and only for a far sight that reaches farther or
   gathers light (`MapFarSight.ChangesSightInFog`): each is its sight polygon out to where its visibility reaches
   (`MapVision.SightRangeMeters`; the eye's own polygon when that is no farther), cut to the cone
-  (`MapGeometry.Cone`, the cone light's cut, now shared) with its visibility; its cells are filled as the eye's
-  are, with that visibility and light gathering as low-light vision; the walls the token tests reach as far.
+  (`MapGeometry.Cone`, the cone light's cut, now shared) with its visibility; `MapVision.FillFarSight` adds the lit
+  cells in the cones, each by the same view `See` takes toward it (overlapping cones put together, best of each, so
+  cells and tokens shown agree; review round 1); the walls the token tests reach as far. **A far sight extends only
+  what light shows**: darkvision's Dim and thermal sight keep the scene's own visibility, in `See` and in the cells
+  (review round 1).
   `SceneEye.SeesLightSource` sees a lamp in a cone to its visibility (Allard's law through the glass) and
-  `LightReaches` sends the glows a cone meets. The whole polygons are cached per token, position and reach
-  (`SceneVisionCache.Entry.FarSight`, dropped with the geometry and for tokens that moved), so turning only cuts
-  again. NPC sight is the same `Look`: an NPC agent's NPC with a spyglass sees farther in fog the way it faces.
+  `LightReaches` sends the glows a cone meets. The whole polygons are cached per token (`SceneVisionCache.Entry.FarSight`:
+  position and reach; each look replaces its token's with what it used, so a reach that changed or binoculars lowered
+  leave nothing behind; dropped with the geometry and for tokens gone from the scene), so turning only cuts again. NPC sight is the same `Look`: an NPC agent's NPC with a spyglass sees farther in fog the way it faces.
 - **What players get**: each cone is sent as another polygon of its eye's (`SceneFogEye` with no dark radius); the
   canvas clears the union of every eye's polygons, so no client change. Last-seen markers, beacons and glows follow.
 - **Turning**: `TokenTurner` publishes `TokensChanged` (every view fetches) for a token with a far sight that isn't
-  all round, as for a carried light.
-- **Noticing at range**: `MapNoticing` (GameMechanics/Map): `RangeModifier(meters, moved, magnification)`,
+  all round and changes sight on the scene (`MapFarSight.ChangesSight`: fog, or light gathering), as for a carried
+  light; otherwise `TokenTurned` as for any token.
+- **Noticing at range**: `MapNoticing` (GameMechanics/Map; 25 m is `GameRules.NoticingFreeMeters`): `RangeModifier(meters, moved, magnification)`,
   `EffectiveMeters`, `Doublings` (counted, so 50 m is exactly one), and for stage 16 `ModifierFor(viewer, target,
   metersPerSquare)` (edge to edge, `MapMovement.IsMoving` for moved this round, the viewer's magnification only when
   the target's middle is in a cone) and `MagnificationToward(viewer, target, mps)`; `SceneEye.MagnificationToward`
@@ -1149,10 +1156,11 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   raised in 20 m of fog seeing the guard 25 m off only while facing him, with the cone sent and a marker when she
   turns away, nothing changed in clear air, the spell all round in smoke, a lamp seen as a beacon only through the
   glass, light-gathering cells in the cone only, a binoculars item raised (its AP) and lowered, the turn's update,
-  an NPC's spyglass, the templates).
+  an NPC's spyglass, the templates; review round 1: darkvision and thermal sight not extended in the cone (`See` and
+  cells), overlapping cones' cells agreeing with the tokens shown, the turn in clear air and in fog, the sight key).
 - Known limits: far sight on the way of a move isn't counted (what is seen on the way uses ordinary sight); the
   cone isn't drawn as such on the canvas (what it shows is cleared from the fog); a far sight doesn't extend
-  darkvision or senses that pierce magical darkness; the Play page has no "raise binoculars" button of its own
+  darkvision, thermal sight or senses that pierce magical darkness (by design: it shows farther what light shows); the Play page has no "raise binoculars" button of its own
   (the item's toggle on the Activate screen is it).
 
 ### Questions (defaults taken)

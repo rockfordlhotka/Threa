@@ -174,8 +174,11 @@ public static class MapVision
                 {
                     var level = light.LevelAt(point);
                     var perceived = gathers && level == LightLevel.Dim ? LightLevel.Bright : senses.Perceived(level, reach);
-                    if (perceived != LightLevel.Dark && reach <= (perceived == LightLevel.Bright ? pointBright : pointDim)
-                        || senses.Thermal && traits.Warm && reach <= pointBright)
+                    // Darkvision (Dark seen as Dim) and thermal sight are the viewer's own senses: a far sight
+                    // extends only what light shows, so they keep the scene's visibility
+                    var limit = perceived == LightLevel.Bright ? pointBright : level == LightLevel.Dark ? dimTo : pointDim;
+                    if (perceived != LightLevel.Dark && reach <= limit
+                        || senses.Thermal && traits.Warm && reach <= brightTo)
                         return MapSighting.Seen;
                 }
                 else if (Pierces())
@@ -270,6 +273,39 @@ public static class MapVision
                     seesLit[c, r] = true;
                 if (seesBySense != null)
                     seesBySense[c, r] = true;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// The cells a far-sighted viewer sees through its cones (design/BATTLE_MAP.md "Far sight"), added to
+    /// <paramref name="mask"/> (and <paramref name="seesLit"/>) after <see cref="FillVisible"/>: cells whose middle is
+    /// in one of the cones' polygons (<paramref name="cones"/>, meters; walls and magical darkness's edges stop them)
+    /// and lit (<paramref name="lit"/>: null when everything is; never magical darkness), within the scene's
+    /// visibility <paramref name="visibilityMeters"/> as the viewer's far sights have it toward that cell
+    /// (<see cref="MapSenses.FarSightToward"/>: overlapping cones put together, as <see cref="See"/> has them):
+    /// Bright cells (<paramref name="bright"/>; null: every lit cell), or any lit cell with low-light vision or a far
+    /// sight that gathers light there, to its reach, other lit cells to <see cref="DimVisibilityFraction"/> of it.
+    /// Darkvision isn't extended (a far sight shows farther only what light shows).
+    /// </summary>
+    public static void FillFarSight(FogMask mask, FogMask? seesLit, MapPoint eye, IEnumerable<IReadOnlyList<MapPoint>> cones, double metersPerSquare,
+        FogMask? lit, MapSenses senses, FogMask? bright, double visibilityMeters)
+    {
+        foreach (var cone in cones)
+        {
+            mask.FillPolygon(cone.Select(p => new MapPoint(p.X / metersPerSquare, p.Y / metersPerSquare)).ToList(), (c, r, x, y) =>
+            {
+                if (lit != null && !lit[c, r])
+                    return false;
+                var point = new MapPoint(x * metersPerSquare, y * metersPerSquare);
+                if (senses.FarSightToward(eye, point) is not { } far)
+                    return false;
+                var level = bright == null || bright[c, r] || senses.LowLight || far.GathersLight ? LightLevel.Bright : LightLevel.Dim;
+                if (eye.DistanceTo(point) > SeenOutTo(level, far.Visibility(visibilityMeters)) + MapGeometry.Epsilon)
+                    return false;
+                if (seesLit != null)
+                    seesLit[c, r] = true;
                 return true;
             });
         }

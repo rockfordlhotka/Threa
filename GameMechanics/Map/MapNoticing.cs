@@ -18,8 +18,8 @@ namespace GameMechanics.Map;
 /// </summary>
 public static class MapNoticing
 {
-    /// <summary>Up to this distance (meters) range doesn't make things harder to notice.</summary>
-    public const double FreeMeters = 25;
+    /// <summary>Up to this distance (meters) range doesn't make things harder to notice (<see cref="GameRules.NoticingFreeMeters"/>).</summary>
+    public const double FreeMeters = GameRules.NoticingFreeMeters;
 
     // A distance this many doublings out is far beyond any map (and the loop's end)
     private const int MaxDoublings = 60;

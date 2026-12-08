@@ -266,15 +266,44 @@ public class MapFarSightTests : TestBase
     }
 
     [TestMethod]
-    public void Key_FarSightedTokenTurned_StateKeyChanges()
+    public void SightKey_FarSightedTokenTurned_ChangesOnlyWhereItChangesSight()
     {
         var binoculars = Preset("Binoculars");
+        var gathering = new EffectVisionDto { FarSightMagnification = 4, FarSightAngle = 20, FarSightGathersLight = true };
         var spell = Preset("Far sight");
 
-        Assert.AreNotEqual(Senses(binoculars, 90).Key, Senses(binoculars, 270).Key, "its cone turns with it");
-        Assert.AreEqual(Senses(spell, 90).Key, Senses(spell, 270).Key, "all round: turning changes nothing");
-        Assert.AreNotEqual(MapSenses.None.Key, Senses(binoculars, 0).Key);
+        Assert.AreNotEqual(Senses(binoculars, 90).SightKey(20), Senses(binoculars, 270).SightKey(20), "in fog its cone turns with it");
+        Assert.AreEqual(Senses(binoculars, 90).SightKey(null), Senses(binoculars, 270).SightKey(null), "clear air: nothing shown changes");
+        Assert.AreEqual(MapSenses.None.SightKey(null), Senses(binoculars, 0).SightKey(null));
+        Assert.AreNotEqual(Senses(gathering, 90).SightKey(null), Senses(gathering, 270).SightKey(null), "a glass that gathers light is kept in clear air");
+        Assert.AreEqual(Senses(spell, 90).SightKey(20), Senses(spell, 270).SightKey(20), "all round: turning changes nothing");
+        Assert.AreNotEqual(Senses(binoculars, 90).MagnificationToward(new MapPoint(0, 0), new MapPoint(100, 0)),
+            Senses(binoculars, 270).MagnificationToward(new MapPoint(0, 0), new MapPoint(100, 0)), "its direction still counts for noticing");
         Assert.AreEqual(Senses(binoculars, 90), Senses(binoculars, 90), "equal senses compare equal");
+    }
+
+    [TestMethod]
+    [DataRow(16.0, MapSighting.Unseen)]
+    [DataRow(11.0, MapSighting.Seen)]
+    public void See_DarkvisionThroughBinocularsInFog_NotExtendedByTheCone(double meters, MapSighting expected)
+    {
+        var light = new MapLightField(0, [], []) { VisibilityMeters = 20 };
+        var senses = MapSenses.Of([Preset("Binoculars"), new EffectVisionDto { DarkvisionMeters = 18 }], 90);
+
+        var sighting = MapVision.See(new MapPoint(0, 0), new MapFootprint(new MapPoint(meters, 0), 0.2), [], light, senses, new MapTargetTraits(false, false));
+
+        Assert.AreEqual(expected, sighting, "darkvision's dim is seen to 0.6 of the scene's 20 m (12 m), cone or not");
+    }
+
+    [TestMethod]
+    public void See_ThermalThroughBinocularsInFog_NotExtendedByTheCone()
+    {
+        var light = new MapLightField(0, [], []) { VisibilityMeters = 20 };
+        var senses = MapSenses.Of([Preset("Binoculars"), new EffectVisionDto { Thermal = true }], 90);
+
+        var sighting = MapVision.See(new MapPoint(0, 0), new MapFootprint(new MapPoint(25, 0), 0.2), [], light, senses, new MapTargetTraits(false, true));
+
+        Assert.AreEqual(MapSighting.Unseen, sighting, "warmth is seen to the scene's 20 m, not the cone's 30 m");
     }
 
     // ----- Vision (pure) -----
@@ -452,10 +481,11 @@ public class MapFarSightTests : TestBase
     }
 
     [TestMethod]
-    public async Task TokenTurner_FarSightedToken_EveryViewFetchesAgain()
+    public async Task TokenTurner_FarSightedTokenInFog_EveryViewFetchesAgain()
     {
         var w = await SetupAsync(1);
         await SenseAsync(w, w.AlicePc, Preset("Binoculars"));
+        await VisibilityAsync(w, 20);
         var received = new List<MapUpdateMessage>();
         using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, received.Add))
         {
@@ -463,8 +493,53 @@ public class MapFarSightTests : TestBase
             await TurnAsync(w, w.GuardToken, 270);
         }
 
-        Assert.AreEqual(MapUpdateKind.TokensChanged, received[0].Kind, "her cone turned: what she sees changes");
+        Assert.AreEqual(MapUpdateKind.TokensChanged, received[0].Kind, "in fog her cone turned: what she sees changes");
         Assert.AreEqual(MapUpdateKind.TokenTurned, received[1].Kind, "the guard has none: a turn changes no one's sight");
+    }
+
+    [TestMethod]
+    public async Task TokenTurner_FarSightedTokenInClearAir_OnlyTheTokenTurns()
+    {
+        var w = await SetupAsync(1);
+        await SenseAsync(w, w.AlicePc, Preset("Binoculars"));
+        var received = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, received.Add))
+            await TurnAsync(w, w.AliceToken, 90);
+
+        Assert.AreEqual(MapUpdateKind.TokenTurned, received.Single().Kind, "clear air: nothing anyone is shown changes");
+    }
+
+    [TestMethod]
+    public async Task SceneView_DarkvisionThroughBinocularsInFog_DarkCellsNotSeenFartherInTheCone()
+    {
+        var w = await SetupAsync(0);
+        await VisibilityAsync(w, 20);
+        await SenseAsync(w, w.AlicePc, Preset("Binoculars"));
+        await SenseAsync(w, w.AlicePc, new EffectVisionDto { DarkvisionMeters = 18 }, "Darkvision");
+        await TurnAsync(w, w.AliceToken, 90);
+
+        var view = await ViewAsync(w, Alice);
+
+        Assert.IsTrue(view.Fog!.IsLitNow(13.75, 5.25), "10.25 m east by darkvision (to 12 m in the fog)");
+        Assert.IsFalse(view.Fog.IsLitNow(18.75, 5.25), "15.25 m east in the dark: the binoculars don't take darkvision farther");
+        Assert.IsFalse(Names(view).Contains("Guard"), "nor see the guard 25 m off in the dark");
+    }
+
+    [TestMethod]
+    public async Task SceneView_OverlappingConesInDimFog_CellsAgreeWithWhoIsShown()
+    {
+        var w = await SetupAsync(0.5);
+        await VisibilityAsync(w, 20);
+        // Binoculars reach 30 m in the fog; a narrow light-gathering glass makes dim bright: together, dim things to 30 m
+        await SenseAsync(w, w.AlicePc, Preset("Binoculars"));
+        await SenseAsync(w, w.AlicePc, new EffectVisionDto { FarSightMagnification = 2, FarSightAngle = 10, FarSightFogReach = 1, FarSightGathersLight = true }, "Night glass");
+        await TurnAsync(w, w.AliceToken, 90);
+
+        var view = await ViewAsync(w, Alice);
+
+        Assert.IsTrue(Names(view).Contains("Guard"), "25 m off in both cones");
+        Assert.IsTrue(view.Fog!.IsLitNow(27.25, 5.25), "and the cells where he stands are seen too");
+        Assert.IsFalse(view.Fog.IsLitNow(27.25, 0.25), "25.3 m off at 12° (only the binoculars'): dim, 18 m");
     }
 
     [TestMethod]
