@@ -145,21 +145,33 @@ public class ConcentrationBehavior : IEffectBehavior
     }
 
     /// <summary>
-    /// Stores linked effect removal info in LastConcentrationResult for UI processing.
-    /// The actual removal must be done by the UI/controller layer which has access to all characters.
+    /// A sustained concentration ended (broken, dropped, removed or run out): its linked effects
+    /// on its targets are to go. The caster can't reach its targets, so it records the removal
+    /// (<see cref="CharacterEdit.PendingLinkedEffectRemovals"/>, saved with the character, so it
+    /// survives whatever ended it) for <see cref="LinkedEffectCleanup"/>: the time system carries
+    /// it out at the next advance, the GM's effect removal at once. Targets are linked by the
+    /// state's <see cref="ConcentrationState.LinkedEffectIds"/> or by their effects'
+    /// <see cref="EffectRecord.SourceEffectId"/> (this effect's id).
     /// </summary>
-    private void PrepareLinkedEffectRemoval(CharacterEdit character, ConcentrationState state)
+    private static void PrepareLinkedEffectRemoval(EffectRecord effect, CharacterEdit character, ConcentrationState state)
     {
+        character.AddPendingLinkedEffectRemoval(new LinkedEffectRemoval
+        {
+            ConcentrationEffectId = effect.Id,
+            LinkedEffectIds = state.LinkedEffectIds ?? new List<Guid>(),
+            Name = state.SpellName
+        });
+
         if (state.LinkedEffectIds == null || state.LinkedEffectIds.Count == 0)
             return;
 
-        // Store result for UI/controller to process
-        // The UI layer will iterate through table characters and remove effects with matching IDs
+        // The message for the log (the removal itself is the pending record above)
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {
             ActionType = "SustainedBreak",
             Payload = JsonSerializer.Serialize(new
             {
+                ConcentrationEffectId = effect.Id,
                 LinkedEffectIds = state.LinkedEffectIds,
                 SpellName = state.SpellName
             }),
@@ -218,6 +230,13 @@ public class ConcentrationBehavior : IEffectBehavior
         var state = ConcentrationState.FromJson(effect.BehaviorState);
         if (state == null)
             return;
+
+        // A sustained concentration given a duration that ran out ends its linked effects too
+        if (IsSustainedConcentration(state.ConcentrationType))
+        {
+            PrepareLinkedEffectRemoval(effect, character, state);
+            return;
+        }
 
         // For PostUseSkill, handle normal completion (linked effects removed, no debuff)
         if (state.ConcentrationType == "PostUseSkill")
@@ -404,7 +423,7 @@ public class ConcentrationBehavior : IEffectBehavior
         // Handle sustained concentration cleanup
         if (IsSustainedConcentration(state.ConcentrationType))
         {
-            PrepareLinkedEffectRemoval(character, state);
+            PrepareLinkedEffectRemoval(effect, character, state);
         }
     }
 

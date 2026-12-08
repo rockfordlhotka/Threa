@@ -414,6 +414,18 @@
                     SourceId = "GM",
                     Description = $"Effect removed: {effectToRemove.Name}"
                 });
+                // A sustained concentration's linked effects came off these characters too
+                foreach (var otherId in removal.LinkedEffectsRemovedFrom)
+                {
+                    await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                    {
+                        CharacterId = otherId,
+                        UpdateType = CharacterUpdateType.EffectRemoved,
+                        CampaignId = TableId.ToString(),
+                        SourceId = "GM",
+                        Description = $"{effectToRemove.Name} ended"
+                    });
+                }
 
                 await RefreshCharacter();
                 ShowFeedback("Effect removed successfully", "alert-success", "bi-check-circle");

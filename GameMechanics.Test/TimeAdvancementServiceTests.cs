@@ -87,4 +87,108 @@ public class TimeAdvancementServiceTests : TestBase
         Assert.IsFalse((await portal.FetchAsync(healer.Id)).Effects.Any(e => e.EffectType == EffectType.Concentration),
             "The treatment is over");
     }
+
+    #region Sustained concentration's linked effects (#208)
+
+    /// <summary>
+    /// A target (joined first, so processed first) with a buff linked by id and one linked by
+    /// SourceEffectId to the caster's sustained concentration, plus an unrelated buff; all saved.
+    /// </summary>
+    private async Task<(Guid TableId, int TargetId, int CasterId, Guid ById, Guid BySource, Guid Unrelated)> SustainedSetupAsync(
+        int fatDrainPerRound = 0)
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var target = await AddCharacterAsync(tableId, "Target");
+        var caster = await AddCharacterAsync(tableId, "Caster");
+
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var effects = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        var concentration = effects.CreateChild(EffectType.Concentration, "Sustaining Shield", null, null, null);
+
+        target = await portal.FetchAsync(target.Id);
+        var byId = effects.CreateChild(EffectType.Debuff, "Shield", null, null, "{}");
+        var bySource = effects.CreateChild(EffectType.Debuff, "Shield glow", null, null, "{}");
+        bySource.SourceEffectId = concentration.Id;
+        var unrelated = effects.CreateChild(EffectType.Debuff, "Blessed", null, null, "{}");
+        target.Effects.AddEffect(byId);
+        target.Effects.AddEffect(bySource);
+        target.Effects.AddEffect(unrelated);
+        _ = await target.SaveAsync();
+
+        caster = await portal.FetchAsync(caster.Id);
+        concentration.BehaviorState = ConcentrationBehavior.CreateSustainedConcentrationState("Shield", [byId.Id],
+            fatDrainPerRound: fatDrainPerRound);
+        caster.Effects.AddEffect(concentration);
+        _ = await caster.SaveAsync();
+
+        return (tableId, target.Id, caster.Id, byId.Id, bySource.Id, unrelated.Id);
+    }
+
+    private async Task<CharacterEdit> FetchAsync(int id) =>
+        await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(id);
+
+    private async Task AssertLinkedEffectsRemovedAsync(
+        (Guid TableId, int TargetId, int CasterId, Guid ById, Guid BySource, Guid Unrelated) w)
+    {
+        var target = await FetchAsync(w.TargetId);
+        Assert.IsFalse(target.Effects.Any(e => e.Id == w.ById), "the effect linked by id is gone (saved)");
+        Assert.IsFalse(target.Effects.Any(e => e.Id == w.BySource), "the effect linked by SourceEffectId is gone (saved)");
+        Assert.IsTrue(target.Effects.Any(e => e.Id == w.Unrelated), "other effects stay");
+        Assert.AreEqual(0, (await FetchAsync(w.CasterId)).PendingLinkedEffectRemovals.Count, "carried out once");
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_CasterTooExhaustedToSustain_LinkedEffectsRemovedFromTarget()
+    {
+        var w = await SustainedSetupAsync(fatDrainPerRound: 1);
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.CasterId);
+        dto.FatValue = 1; // the round's drain exhausts the caster: the concentration breaks
+        await characterDal.SaveCharacterAsync(dto);
+
+        var result = await Services!.GetRequiredService<TimeAdvancementService>().AdvanceRoundsAsync(w.TableId, 1);
+
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+        Assert.IsFalse((await FetchAsync(w.CasterId)).Effects.Any(e => e.EffectType == EffectType.Concentration),
+            "the concentration broke");
+        await AssertLinkedEffectsRemovedAsync(w);
+        Assert.IsTrue(result.Completions.Any(c => c.Message.Contains("Shield") && c.Message.Contains("Target")),
+            string.Join("; ", result.Completions.Select(c => c.Message)));
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_ConcentrationBrokenAndSavedBefore_LinkedEffectsRemovedAtTheAdvance()
+    {
+        var w = await SustainedSetupAsync();
+        // Broken outside the time system (an action, a dropped concentration), and saved
+        var caster = await FetchAsync(w.CasterId);
+        ConcentrationBehavior.BreakConcentration(caster);
+        _ = await caster.SaveAsync();
+        Assert.AreEqual(1, (await FetchAsync(w.CasterId)).PendingLinkedEffectRemovals.Count, "the record is saved");
+        Assert.IsTrue((await FetchAsync(w.TargetId)).Effects.Any(e => e.Id == w.ById), "not removed yet");
+
+        var result = await Services!.GetRequiredService<TimeAdvancementService>().AdvanceRoundsAsync(w.TableId, 1);
+
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+        await AssertLinkedEffectsRemovedAsync(w);
+    }
+
+    [TestMethod]
+    public async Task ProcessTimeSkip_DeadCasterWithEndedConcentration_LinkedEffectsStillRemoved()
+    {
+        var w = await SustainedSetupAsync();
+        var caster = await FetchAsync(w.CasterId);
+        ConcentrationBehavior.BreakConcentration(caster);
+        caster.DiedAtGameTime = caster.CurrentGameTimeSeconds;
+        _ = await caster.SaveAsync();
+
+        var result = await Services!.GetRequiredService<TimeAdvancementService>()
+            .ProcessTimeSkipAsync(w.TableId, TimeEventType.EndOfMinute, 1);
+
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+        await AssertLinkedEffectsRemovedAsync(w);
+    }
+
+    #endregion
 }

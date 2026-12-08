@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Items;
+using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
 using Threa.Dal;
@@ -422,6 +423,20 @@ public class TimeAdvancementService
             throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
         }
 
+        // Sustained concentrations that ended, in this processing or since the last advance (broken
+        // in combat, dropped, removed: the caster saved the record), take their linked effects off
+        // their targets. After every character is processed, so the order doesn't matter; the dead
+        // too (it isn't an action they finish)
+        foreach (var caster in loadedCharacters.Values.Where(LinkedEffectCleanup.HasPending).ToList())
+        {
+            foreach (var removed in LinkedEffectCleanup.Apply(caster, loadedCharacters.Values))
+            {
+                result.Completions.Add(new ConcentrationLogLine(removed.Message, ActivityCategory.General,
+                    GmOnly: ActivityLogVisibility.GmOnly([.. removed.Characters])));
+                result.Messages.Add(removed.Message);
+            }
+        }
+
         foreach (var id in loadedCharacters.Keys)
         {
             try
@@ -621,6 +636,11 @@ public class TimeAdvancementService
                         return completion.Message;
                     }
                     break;
+
+                case "SustainedBreak":
+                    // A sustained concentration ended: its linked effects are removed with the
+                    // caster's pending removals, once every character is processed (ProcessThenSaveAsync)
+                    return result.Message;
 
                 case "PostUseSkillEnded":
                     // Post-use concentration completed normally - remove linked effects, no debuff

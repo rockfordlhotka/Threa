@@ -507,6 +507,39 @@ namespace GameMechanics
       EventsJson = JsonSerializer.Serialize(events);
     }
 
+    // Ended sustained concentrations whose linked effects are still to be removed, carried as JSON
+    // so they survive CSLA's clone and are saved with the character
+    public static readonly PropertyInfo<string> PendingLinkedEffectRemovalsJsonProperty = RegisterProperty<string>(nameof(PendingLinkedEffectRemovalsJson));
+    private string PendingLinkedEffectRemovalsJson
+    {
+      get => GetProperty(PendingLinkedEffectRemovalsJsonProperty) is { Length: > 0 } json ? json : "[]";
+      set => SetProperty(PendingLinkedEffectRemovalsJsonProperty, value);
+    }
+
+    /// <summary>
+    /// Sustained concentrations of this character's that ended and whose linked effects (on their
+    /// targets) haven't been removed yet. Saved with the character, so the record survives whatever
+    /// ended the concentration; <see cref="Effects.LinkedEffectCleanup"/> carries it out (the time
+    /// system at the next advance, the GM's <see cref="GamePlay.EffectRemover"/> at once).
+    /// </summary>
+    public IReadOnlyList<LinkedEffectRemoval> PendingLinkedEffectRemovals =>
+      JsonSerializer.Deserialize<List<LinkedEffectRemoval>>(PendingLinkedEffectRemovalsJson) ?? [];
+
+    /// <summary>Records an ended sustained concentration whose linked effects are to be removed.</summary>
+    public void AddPendingLinkedEffectRemoval(LinkedEffectRemoval removal)
+    {
+      var pending = JsonSerializer.Deserialize<List<LinkedEffectRemoval>>(PendingLinkedEffectRemovalsJson) ?? [];
+      pending.Add(removal);
+      PendingLinkedEffectRemovalsJson = JsonSerializer.Serialize(pending);
+    }
+
+    /// <summary>Forgets the pending linked-effect removals (they have been carried out).</summary>
+    public void ClearPendingLinkedEffectRemovals()
+    {
+      if (PendingLinkedEffectRemovals.Count > 0)
+        PendingLinkedEffectRemovalsJson = "[]";
+    }
+
     /// <summary>
     /// If VIT has reached 0, the character dies now (at <see cref="CurrentGameTimeSeconds"/>): the
     /// death is recorded in the chronicle. Death is judged on VIT as it stands, after pending
@@ -1446,6 +1479,8 @@ namespace GameMechanics
         nameof(IsDead),
         nameof(Events),
         nameof(EventsJson),
+        nameof(PendingLinkedEffectRemovals),
+        nameof(PendingLinkedEffectRemovalsJson),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
@@ -1501,6 +1536,7 @@ namespace GameMechanics
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);
         Version = existing.Version;
         EventsJson = JsonSerializer.Serialize(existing.Events ?? []);
+        PendingLinkedEffectRemovalsJson = JsonSerializer.Serialize(existing.PendingLinkedEffectRemovals ?? []);
         Fatigue = fatPortal.FetchChild(existing);
         Vitality = vitPortal.FetchChild(existing);
         ActionPoints = actionPointsPortal.FetchChild(existing);
@@ -1583,6 +1619,7 @@ namespace GameMechanics
       {
         Csla.Data.DataMapper.Map(this, toSave, mapIgnore);
         toSave.Events = JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [];
+        toSave.PendingLinkedEffectRemovals = JsonSerializer.Deserialize<List<LinkedEffectRemoval>>(PendingLinkedEffectRemovalsJson) ?? [];
         fatPortal.UpdateChild(Fatigue, toSave);
         vitPortal.UpdateChild(Vitality, toSave);
         actionPointsPortal.UpdateChild(ActionPoints, toSave);
@@ -1648,6 +1685,7 @@ namespace GameMechanics
 
         Csla.Data.DataMapper.Map(this, existing, mapIgnore);
         existing.Events = JsonSerializer.Deserialize<List<CharacterEvent>>(EventsJson) ?? [];
+        existing.PendingLinkedEffectRemovals = JsonSerializer.Deserialize<List<LinkedEffectRemoval>>(PendingLinkedEffectRemovalsJson) ?? [];
 
         fatPortal.UpdateChild(Fatigue, existing);
         vitPortal.UpdateChild(Vitality, existing);

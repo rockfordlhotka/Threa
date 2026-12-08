@@ -405,6 +405,12 @@ The sustained spell effect and concentration effect are linked:
 - Remove all linked active effects from targets immediately
 - Display: "[Caster] lost concentration! Invisibility ends."
 
+**How the linked effects are removed (built, #208)**: the caster's behavior can't reach its targets, so when a sustained concentration ends for any reason (removed, broken, dropped, exhausted, or a duration run out: `OnRemove` and `OnExpire`) it records the removal on the caster: `CharacterEdit.PendingLinkedEffectRemovals` (the concentration's id, its `LinkedEffectIds`, the spell's name), saved with the character, so the record survives whatever ended it. `LinkedEffectCleanup.Apply` carries it out across the characters given: it removes every effect whose id is a linked id, or whose `SourceEffectId` is the concentration's id (or a linked id), and clears the record.
+- **The time system** (`TimeAdvancementService`, round advance and time skip) runs it for every character at the table that has pending removals, the dead included, after all characters are processed and before they are saved, and logs a line for the table ("Mage's Shield ended: its effects were removed from Ally"; GM-only when a hidden NPC is involved).
+- **The GM's effect removal** (`EffectRemover`) runs it at once, in the same unit of work, over the other characters at the table, and returns the ids it changed (`LinkedEffectsRemovedFrom`) for the page to publish.
+- Any other break (an action, a dropped concentration, combat) is cleaned up at the next round advance or time skip.
+- A linked effect on a character who isn't at the table when the cleanup runs isn't found; the record isn't kept for it.
+
 **On Target Death**:
 - If target dies but caster still concentrates, effect just ends on that target
 - Concentration continues for other targets (if multi-target spell)
@@ -555,7 +561,7 @@ public EffectTickResult OnTick(EffectRecord effect, CharacterEdit character)
 }
 ```
 
-**ConcentrationBehavior.OnRemove** (for sustained effects):
+**ConcentrationBehavior.OnRemove** (for sustained effects; the original sketch: as built, the removal is recorded on the caster and carried out by `LinkedEffectCleanup`, see "Breaking Sustained Concentration"):
 ```csharp
 public void OnRemove(EffectRecord effect, CharacterEdit character)
 {

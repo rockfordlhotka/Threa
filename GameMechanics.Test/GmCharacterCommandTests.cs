@@ -320,6 +320,49 @@ public class GmCharacterCommandTests : TestBase
         Assert.IsFalse((await LoadAsync(w.AliceCharacter)).Effects.Any(e => e.Id == id));
     }
 
+    [TestMethod]
+    public async Task EffectRemover_SustainedConcentration_RemovesItsLinkedEffectsFromTargetsAtOnce()
+    {
+        var w = await SetupAsync();
+        var effects = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
+
+        // The goblin sustains Hold Person on Alice's character
+        var alice = await LoadAsync(w.AliceCharacter);
+        var held = effects.CreateChild(EffectType.Debuff, "Held", null, null, "{}");
+        var blessed = effects.CreateChild(EffectType.Buff, "Blessed", null, null, "{}");
+        alice.Effects.AddEffect(held);
+        alice.Effects.AddEffect(blessed);
+        _ = await alice.SaveAsync();
+        var goblin = await LoadAsync(w.Npc);
+        var concentration = effects.CreateChild(EffectType.Concentration, "Sustaining Hold Person", null, null,
+            ConcentrationBehavior.CreateSustainedConcentrationState("Hold Person", [held.Id], fatDrainPerRound: 0));
+        goblin.Effects.AddEffect(concentration);
+        _ = await goblin.SaveAsync();
+
+        var removal = await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.Npc, concentration.Id);
+
+        Assert.IsTrue(removal.Removed);
+        CollectionAssert.AreEqual(new[] { w.AliceCharacter }, removal.LinkedEffectsRemovedFrom.ToList());
+        alice = await LoadAsync(w.AliceCharacter);
+        Assert.IsFalse(alice.Effects.Any(e => e.Id == held.Id), "the held effect ended with the concentration");
+        Assert.IsTrue(alice.Effects.Any(e => e.Id == blessed.Id), "other effects stay");
+        goblin = await LoadAsync(w.Npc);
+        Assert.IsFalse(goblin.Effects.Any(e => e.Id == concentration.Id));
+        Assert.AreEqual(0, goblin.PendingLinkedEffectRemovals.Count, "carried out: nothing left for the time system");
+    }
+
+    [TestMethod]
+    public async Task EffectRemover_OrdinaryEffect_ChangesNoOtherCharacter()
+    {
+        var w = await SetupAsync();
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Debuff, "Slowed", "", "{}", (long?)null, true);
+        var id = (await LoadAsync(w.AliceCharacter)).Effects.Single(e => e.Name == "Slowed").Id;
+
+        var removal = await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, id);
+
+        Assert.AreEqual(0, removal.LinkedEffectsRemovedFrom.Count);
+    }
+
     #endregion
 
     #region Currency and visibility

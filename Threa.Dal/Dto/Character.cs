@@ -56,6 +56,8 @@ public class Character
     public long? LastConcentrationCheckAt { get; set; }
     // The character's chronicle: important events in game time (first played, deaths, revivals...)
     public List<CharacterEvent> Events { get; set; } = new();
+    // Sustained concentrations that ended and whose linked effects on targets are still to be removed
+    public List<LinkedEffectRemoval> PendingLinkedEffectRemovals { get; set; } = new();
     public int VitValue { get; set; }
     public int VitBaseValue { get; set; }
     public int VitPendingHealing { get; set; }
