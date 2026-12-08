@@ -27,7 +27,9 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
     [McpServerTool(Name = "get_npc", Title = "Get NPC",
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets one NPC's full sheet: attributes, skills with ability scores (AS), equipped " +
-                 "items, active effects, combat stance (set_stance) and pools. Only NPCs at your table.")]
+                 "items, active effects, combat stance (set_stance) and pools, and LastConcentrationCheck: the roll of " +
+                 "the last skill it used that needs concentration first (use_skill), made when that concentration " +
+                 "completed, or why it wasn't rolled. Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(
         [Description("The NPC's character id, from get_table_state.")] int characterId)
     {

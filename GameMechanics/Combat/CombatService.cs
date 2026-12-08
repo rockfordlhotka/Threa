@@ -54,7 +54,7 @@ public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPen
 /// <param name="Roll">The roll, or null when the skill started pre-use concentration instead.</param>
 /// <param name="TargetValue">The TV rolled against.</param>
 /// <param name="StartedPreUseConcentration">The skill needs concentration first: it started, and
-/// the roll comes when it completes.</param>
+/// the roll comes when it completes (<see cref="CombatService.CompletePreUseSkill"/>).</param>
 /// <param name="ConcentrationRounds">Rounds of the concentration started (pre-use, or post-use
 /// after a success), or 0.</param>
 /// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
@@ -79,7 +79,26 @@ public sealed record SkillCheckOutcome(
           (Light is { Value: not 0 } carried ? $", {carried.Describe("AS")}" : "") + ")"
         : $"{characterName}: {Name}{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
           (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} rounds" : "");
+
+    /// <summary>
+    /// The roll made when pre-use concentration completed (<see cref="CombatService.CompletePreUseSkill"/>), as the
+    /// activity log shows it: "Alia's Lockpick, concentration complete (-4 AS (dark)): AS 10 + 4dF+ (+3) = 13 vs TV 10,
+    /// success (SV +3)".
+    /// </summary>
+    public string DescribeAfterConcentration(string characterName) => Roll is not { } r
+        ? $"{characterName}'s {Name}, concentration complete: not rolled."
+        : $"{characterName}'s {Name}, concentration complete{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")}: " +
+          $"AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue}, " +
+          $"{(Succeeded ? "success" : "failure")} (SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue})" +
+          (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} round{(ConcentrationRounds == 1 ? "" : "s")}" : "");
 }
+
+/// <summary>
+/// What a completed pre-use concentration did (<see cref="CombatService.CompletePreUseSkill"/>).
+/// </summary>
+/// <param name="Message">For the activity log: the roll, or why it wasn't rolled.</param>
+/// <param name="Outcome">The roll, or null when it wasn't rolled (the character can't act, or no longer has the skill).</param>
+public sealed record PreUseSkillCompletion(string Message, SkillCheckOutcome? Outcome);
 
 /// <summary>
 /// What applying a hit did to the defender.
@@ -487,7 +506,9 @@ public class CombatService
     /// <summary>
     /// Uses a skill (the Play page's skill check, an NPC agent's <c>use_skill</c>): an action, so it
     /// ends concentration (the Play page asks first). A skill with pre-use concentration starts it
-    /// instead of rolling: the roll comes when it completes. Otherwise it rolls the skill AS + boost
+    /// instead of rolling: the action and boost are paid now, and the roll comes when it completes
+    /// (<see cref="CompletePreUseSkill"/>, with the TV, boost, multiple-action penalty and light
+    /// carried in its <see cref="SkillUsePayload"/>). Otherwise it rolls the skill AS + boost
     /// + multiple-action penalty + 4dF+ vs <paramref name="targetValue"/>; a success with post-use
     /// concentration starts that. Throws <see cref="InvalidOperationException"/> when
     /// <see cref="SkillCheckRefusal"/> refuses it.
@@ -503,11 +524,19 @@ public class CombatService
         if (skill.PreUseConcentrationRounds > 0)
         {
             string? brokePre = EndConcentrationForAction(character, "Started new concentration");
-            PayAction(character, cost);
+            // The penalty as RollAction reads it (before the action is counted): the roll at completion takes it
+            int penalty = ActionAbilityScore.MultipleActionPenalty(character);
             var preEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
                 ConcentrationBehavior.CreatePreUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
-                    concentrationRounds: skill.PreUseConcentrationRounds, light: light is { Value: not 0 } ? light : null));
-            character.Effects.AddEffect(preEffect);
+                    concentrationRounds: skill.PreUseConcentrationRounds, light: light is { Value: not 0 } ? light : null,
+                    targetValue: targetValue, boost: boost, multipleActionPenalty: penalty));
+            // Started before it's paid: a concentration the effects refuse is neither paid nor reported as started
+            if (!character.Effects.AddEffect(preEffect))
+                throw new InvalidOperationException($"{character.Name} can't start concentrating on {skill.Name} now.");
+            PayAction(character, cost);
+            // A new pre-use check: the last one's result (or "interrupted") no longer answers for it
+            character.LastConcentrationCheck = null;
+            character.LastConcentrationCheckAt = null;
             // Stage 16: the light's modifier is carried on the deferred roll (SkillUsePayload.LightModifier)
             return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: true,
                 ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre,
@@ -516,27 +545,67 @@ public class CombatService
 
         string? broke = EndConcentrationForAction(character, "Took action");
         var roll = RollAction(character, skill.AbilityScore + (light?.Value ?? 0), cost, boost);
-        int sv = roll.Total - targetValue;
-        int postRounds = 0;
-        if (sv >= 0 && skill.PostUseConcentrationRounds > 0)
-        {
-            InterruptionDebuffConfig? interruption = skill.PostUseInterruptionPenaltyRounds > 0
-                ? new InterruptionDebuffConfig
-                {
-                    Name = $"{skill.Name} Concentration Broken",
-                    Description = $"Concentration on {skill.Name} was interrupted.",
-                    DurationRounds = skill.PostUseInterruptionPenaltyRounds,
-                    GlobalAsPenalty = -1
-                }
-                : null;
-            var postEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
-                ConcentrationBehavior.CreatePostUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
-                    concentrationRounds: skill.PostUseConcentrationRounds, interruptionDebuff: interruption));
-            character.Effects.AddEffect(postEffect);
-            postRounds = skill.PostUseConcentrationRounds;
-        }
+        int postRounds = roll.Total - targetValue >= 0 ? StartPostUseConcentration(character, skill) : 0;
         return new SkillCheckOutcome(skill.Name, roll, targetValue, StartedPreUseConcentration: false,
             ConcentrationRounds: postRounds, ConcentrationNote: broke, Light: light is { Value: not 0 } ? light : null);
+    }
+
+    /// <summary>
+    /// The roll of a skill whose pre-use concentration just completed (the time system calls it, once, at
+    /// the round the concentration completes): the skill's AS as it stands now
+    /// (<see cref="SkillCheckContext.Find"/>: effects and wounds since the start count) + the boost, the
+    /// multiple-action penalty and the light stored when it started (<see cref="SkillUsePayload"/>) +
+    /// 4dF+ vs the stored TV. Nothing more is paid (the action and boost were paid at the start). A success
+    /// with post-use concentration starts that, as <see cref="UseSkill"/> does. A character who can't act
+    /// now (passed out, dead) or no longer has the skill isn't rolled. Either way the result is kept on the
+    /// character (<see cref="CharacterEdit.LastConcentrationCheck"/>, where an NPC agent reads it).
+    /// </summary>
+    public PreUseSkillCompletion CompletePreUseSkill(CharacterEdit character, SkillUsePayload payload)
+    {
+        var skill = (string.IsNullOrEmpty(payload.SkillId) ? null : SkillCheckContext.Find(character, payload.SkillId))
+            ?? (string.IsNullOrEmpty(payload.SkillName) ? null : SkillCheckContext.Find(character, payload.SkillName));
+        string skillName = skill?.Name ?? payload.SkillName;
+
+        PreUseSkillCompletion completion;
+        if (character.CannotActReason is { } cannotAct)
+            completion = new($"{character.Name}'s {skillName}, concentration complete: not rolled ({cannotAct}).", null);
+        else if (skill == null)
+            completion = new($"{character.Name}'s {skillName}, concentration complete: not rolled ({character.Name} no longer has the skill).", null);
+        else
+        {
+            var light = payload.LightModifier != 0 ? new Map.LightModifier(payload.LightModifier, payload.LightReason) : null;
+            int targetValue = payload.TargetValue ?? GameRules.StandardTV;
+            var roll = new ActionRoll(skill.AbilityScore + (light?.Value ?? 0) + payload.Boost + payload.MultipleActionPenalty,
+                payload.MultipleActionPenalty, _diceRoller.Roll4dFPlus());
+            int postRounds = roll.Total - targetValue >= 0 ? StartPostUseConcentration(character, skill) : 0;
+            var outcome = new SkillCheckOutcome(skill.Name, roll, targetValue, StartedPreUseConcentration: false,
+                ConcentrationRounds: postRounds, ConcentrationNote: null, Light: light);
+            completion = new(outcome.DescribeAfterConcentration(character.Name), outcome);
+        }
+
+        character.LastConcentrationCheck = completion.Message;
+        character.LastConcentrationCheckAt = character.CurrentGameTimeSeconds;
+        return completion;
+    }
+
+    // A success's post-use concentration (UseSkill, CompletePreUseSkill): its rounds, or 0 when the skill has none
+    private int StartPostUseConcentration(CharacterEdit character, SkillCheckContext skill)
+    {
+        if (skill.PostUseConcentrationRounds <= 0)
+            return 0;
+        InterruptionDebuffConfig? interruption = skill.PostUseInterruptionPenaltyRounds > 0
+            ? new InterruptionDebuffConfig
+            {
+                Name = $"{skill.Name} Concentration Broken",
+                Description = $"Concentration on {skill.Name} was interrupted.",
+                DurationRounds = skill.PostUseInterruptionPenaltyRounds,
+                GlobalAsPenalty = -1
+            }
+            : null;
+        var postEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
+            ConcentrationBehavior.CreatePostUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
+                concentrationRounds: skill.PostUseConcentrationRounds, interruptionDebuff: interruption));
+        return character.Effects.AddEffect(postEffect) ? skill.PostUseConcentrationRounds : 0;
     }
 
     /// <summary>

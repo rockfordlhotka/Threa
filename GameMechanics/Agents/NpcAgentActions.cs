@@ -698,6 +698,7 @@ public class NpcAgentActions
 
         SkillCheckOutcome? outcome = null;
         string? lightNote = null;
+        bool hiddenFromPlayers = false;
         try
         {
             // The table may have moved on since the proposal: check again with fresh state. The roll takes the light
@@ -709,6 +710,8 @@ public class NpcAgentActions
                             $"rolled with the approved {(plan.Light is { } approved ? approved.Describe("AS") : "no light modifier")}.";
             await ChangeNpcAsync(npcId, n =>
             {
+                // The log's visibility as the NPC is at approval (the GM may have hidden it since the proposal)
+                hiddenFromPlayers = ActivityLogVisibility.GmOnly(n);
                 outcome = skill != null
                     ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)
                         ?? throw new AgentActionException($"{n.Name} no longer has the skill \"{skill}\"."),
@@ -726,11 +729,29 @@ public class NpcAgentActions
 
         var result = outcome!;
         string done = result.Describe(plan.Npc.Name);
-        _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = done,
+            Source = TableTimeService.GmSource,
+            Category = ActivityCategory.Combat,
+            // A pre-use start follows the log's visibility rule (a hidden NPC's is the GM's); the roll line doesn't yet
+            GmOnly = result.StartedPreUseConcentration && hiddenFromPlayers
+        });
         if (lightNote != null)
             done += " " + lightNote;
         if (result.ConcentrationNote != null)
-            _activityLog.Publish(tableId, result.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+            _activityLog.Publish(new ActivityLogMessage
+            {
+                TableId = tableId,
+                Message = result.ConcentrationNote,
+                Source = TableTimeService.GmSource,
+                Category = ActivityCategory.Combat,
+                GmOnly = hiddenFromPlayers
+            });
+        // The roll comes when the concentration completes (the time system rolls it): the agent reads it then
+        if (result.StartedPreUseConcentration)
+            done += $" When the concentration completes, {plan.Npc.Name}'s {result.Name} is rolled; get_npc's LastConcentrationCheck has the result.";
         var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,
             result.TargetValue, result.Roll != null ? result.SuccessValue : null, result.Succeeded,
             result.StartedPreUseConcentration, result.ConcentrationRounds);
@@ -761,7 +782,7 @@ public class NpcAgentActions
                 throw new AgentActionException($"{dark} {npc.Name} can't use {context.Name} in the dark (get_surroundings: SeesInHere).");
             var light = suggestion.Modifier.Value != 0 ? suggestion.Modifier : null;
             return new CheckPlan(npc, context.PreUseConcentrationRounds > 0
-                ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore}, {context.PreUseConcentrationRounds} rounds, rolled when complete)"
+                ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore} now, {context.PreUseConcentrationRounds} rounds, rolled when it completes)"
                 : $"uses {context.Name} (AS {context.AbilityScore})", light);
         }
 

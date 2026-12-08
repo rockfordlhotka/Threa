@@ -1055,7 +1055,7 @@ public class MapLightRulesTests : TestBase
         var state = ConcentrationState.FromJson(alia.GetConcentrationEffect()!.BehaviorState)!;
         var payload = SkillUsePayload.FromJson(state.DeferredActionPayload)!;
         Assert.AreEqual((-4, "dark"), (payload.LightModifier, payload.LightReason));
-        StringAssert.Contains(state.CompletionMessage, "-4 AS (dark) on the roll");
+        Assert.AreEqual(8, payload.TargetValue, "The TV goes with the deferred roll too");
     }
 
     [TestMethod]

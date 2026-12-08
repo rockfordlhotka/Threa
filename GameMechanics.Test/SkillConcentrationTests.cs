@@ -44,6 +44,27 @@ public class SkillConcentrationTests : TestBase
         Assert.AreEqual("skill-123", payload.SkillId);
         Assert.AreEqual("Power Strike", payload.SkillName);
         Assert.AreEqual(0, payload.InterruptionPenaltyRounds, "Pre-use should have no penalty");
+        Assert.IsNull(payload.TargetValue, "No TV given: the completion roll uses the standard TV");
+    }
+
+    [TestMethod]
+    public void CreatePreUseSkillState_WithRollData_PayloadCarriesIt()
+    {
+        var stateJson = ConcentrationBehavior.CreatePreUseSkillState(
+            skillId: "skill-123",
+            skillName: "Power Strike",
+            concentrationRounds: 2,
+            light: new Map.LightModifier(-2, "dim light"),
+            targetValue: 12,
+            boost: 3,
+            multipleActionPenalty: -1);
+
+        var payload = SkillUsePayload.FromJson(ConcentrationState.FromJson(stateJson)!.DeferredActionPayload)!;
+
+        Assert.AreEqual(12, payload.TargetValue);
+        Assert.AreEqual(3, payload.Boost);
+        Assert.AreEqual(-1, payload.MultipleActionPenalty);
+        Assert.AreEqual((-2, "dim light"), (payload.LightModifier, payload.LightReason));
     }
 
     [TestMethod]
@@ -118,7 +139,8 @@ public class SkillConcentrationTests : TestBase
         Assert.AreEqual("SkillUse", c.LastConcentrationResult.ActionType);
         Assert.IsTrue(c.LastConcentrationResult.Success);
         Assert.IsTrue(c.LastConcentrationResult.Message.Contains("Power Strike"));
-        Assert.IsTrue(c.LastConcentrationResult.Message.Contains("ready"));
+        Assert.IsTrue(c.LastConcentrationResult.Message.Contains("rolled now"),
+            "The time system rolls the skill now (CombatService.CompletePreUseSkill)");
 
         // Verify payload can be deserialized
         var payload = SkillUsePayload.FromJson(c.LastConcentrationResult.Payload);

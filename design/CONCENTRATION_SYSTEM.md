@@ -19,8 +19,10 @@ Concentration serves two distinct purposes in the game system:
 
 **Casting Time Concentration**:
 - Has a predetermined duration (e.g., "2 rounds to cast Fireball")
-- When duration completes normally, the deferred action executes (spell is cast, magazine is loaded)
-- If interrupted before completion, the action fails and never happens
+- When duration completes normally, the deferred action executes (spell is cast, magazine is loaded; a skill's
+  pre-use concentration: the skill is rolled then, `CombatService.CompletePreUseSkill`, with its AS as it stands
+  then and the TV, boost, multiple-action penalty and light stored when it started; logged at the table)
+- If interrupted before completion, the action fails and never happens (a pre-use skill isn't rolled)
 - Example: "Concentrating on Casting Fireball (1 of 2 rounds complete)"
 
 **Sustained Effect Concentration**:

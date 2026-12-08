@@ -453,7 +453,7 @@
         {
             InvokeAsync(() =>
             {
-                activityLog.Add(new Play.ActivityLogEntry(msg.Timestamp, msg.Message, msg.Source, msg.Category));
+                activityLog.Add(new Play.ActivityLogEntry(msg.Timestamp, msg.GmOnly ? $"(GM only) {msg.Message}" : msg.Message, msg.Source, msg.Category));
                 if (activityLog.Count > 100) activityLog.RemoveAt(0);
                 StateHasChanged();
             });

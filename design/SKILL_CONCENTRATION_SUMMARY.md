@@ -83,20 +83,28 @@ ConcentrationBehavior.CreatePostUseSkillState(skillId, skillName, rounds, penalt
 ### Pre-Use Concentration
 
 1. **GM Configuration**: GM sets `RequiresPreUseConcentration = true` and `PreUseConcentrationRounds = 2`
-2. **Player Action**: Player attempts to use the skill
+2. **Player Action**: Player uses the skill (Use Skill, an NPC agent's `use_skill`: `CombatService.UseSkill`)
 3. **System Response**:
-   - Creates concentration effect using `ConcentrationBehavior.CreatePreUseSkillState()`
-   - Applies effect to character
-   - Skill does NOT execute yet
+   - The action and any boost are paid now (it ends any other concentration)
+   - Creates concentration effect using `ConcentrationBehavior.CreatePreUseSkillState()`, its `SkillUsePayload`
+     carrying what the roll needs: the TV, the boost, the multiple-action penalty read before paying, and the
+     light's modifier (stage 16)
+   - Skill is NOT rolled yet
    - Character must wait 2 rounds
-4. **Concentration Completion**:
+4. **Concentration Completion** (the time system, at the round it completes, once; a time skip stops there):
    - After 2 rounds, `OnExpire()` is called
    - Sets `Character.LastConcentrationResult` with `ActionType = "SkillUse"`
-   - UI can now allow skill execution
+   - `TimeAdvancementService` (solo play: the Play page's local clock) calls `CombatService.CompletePreUseSkill`:
+     the skill's AS as it stands now (`SkillCheckContext.Find`) + the stored boost, penalty and light + 4dF+ vs
+     the stored TV; nothing more is paid. A success with post-use concentration starts it. A character who can't
+     act then (passed out, dead) isn't rolled
+   - The result ("Alia's Lockpick, concentration complete: AS 10 + 4dF+ (+3) = 13 vs TV 10, success (SV +3)") goes
+     to the table's activity log (a hidden NPC's for the GM only, `ActivityLogVisibility`) and is kept on the character
+     (`CharacterEdit.LastConcentrationCheck`, which an NPC agent reads in `get_npc`)
 5. **If Interrupted**:
    - `OnRemove()` is called
    - Sets `Character.LastConcentrationResult` with `Success = false`
-   - Skill never executes
+   - Skill is never rolled
 
 ### Post-Use Concentration
 
@@ -179,10 +187,10 @@ Unit tests should be added to verify:
 
 ### Player Experience (After UI Integration)
 1. Player selects "Powerful Strike" skill
-2. System applies 1-round pre-use concentration
-3. Player waits 1 round (cannot take other actions)
-4. Concentration completes - skill is now ready
-5. Player executes "Powerful Strike" successfully
+2. System applies 1-round pre-use concentration (the action is paid now)
+3. Player waits 1 round (another action ends the concentration)
+4. Concentration completes - the skill is rolled then, and the result is logged
+5. On a success ("Powerful Strike" lands)...
 6. System applies 2-round post-use concentration
 7. Player maintains concentration for 2 rounds
 8. Concentration completes - no penalty

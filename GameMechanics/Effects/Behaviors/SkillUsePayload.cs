@@ -7,8 +7,9 @@ namespace GameMechanics.Effects.Behaviors;
 
 /// <summary>
 /// Payload for skill use deferred action.
-/// Stores all data needed to complete the skill use when pre-use concentration finishes,
-/// or to apply penalties when post-use concentration is interrupted.
+/// Stores all data needed to roll the skill when pre-use concentration finishes
+/// (<see cref="Combat.CombatService.CompletePreUseSkill"/>), or to apply penalties when post-use
+/// concentration is interrupted.
 /// </summary>
 public class SkillUsePayload
 {
@@ -41,6 +42,24 @@ public class SkillUsePayload
     /// <summary>Why the light modifier (stage 16: "dark", "dim light on Alia"), or null.</summary>
     [JsonPropertyName("lightReason")]
     public string? LightReason { get; set; }
+
+    /// <summary>
+    /// The TV the completion roll is against (pre-use concentration), as given when the concentration started;
+    /// null in a payload stored before the roll was carried (the standard TV is used then).
+    /// </summary>
+    [JsonPropertyName("targetValue")]
+    public int? TargetValue { get; set; }
+
+    /// <summary>The AS boost paid when the concentration started, added to the completion roll (pre-use).</summary>
+    [JsonPropertyName("boost")]
+    public int Boost { get; set; }
+
+    /// <summary>
+    /// The multiple-action penalty (0 or -1) read before the action that started the concentration was paid,
+    /// added to the completion roll (pre-use; design/ACTIONS.md: the action is counted when it starts).
+    /// </summary>
+    [JsonPropertyName("multipleActionPenalty")]
+    public int MultipleActionPenalty { get; set; }
 
     /// <summary>
     /// Additional context data for skill execution (optional).
