@@ -1572,6 +1572,27 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
+        // One move per NPC at a time (agents call tools in parallel): a second waits for the first and plans
+        // from where it left the token, so it never runs stale waypoints from the old position
+        var gate = MoveGates.GetOrAdd((tableId, npcId), _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await MoveLockedAsync(tableId, npcId, request, costType, cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>Per table and NPC, the gate <see cref="MoveAsync"/> holds while it plans and moves (process-wide: the
+    /// service is scoped, the token isn't). One small semaphore per NPC an agent has moved.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid TableId, int NpcId), SemaphoreSlim> MoveGates = new();
+
+    private async Task<AgentActionResult> MoveLockedAsync(Guid tableId, int npcId, Map.NpcMoveRequest request, ActionCostType? costType,
+        CancellationToken cancellationToken)
+    {
         var (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, request, costType);
         cancellationToken.ThrowIfCancellationRequested();
         Map.TokenMover moved;
@@ -1593,12 +1614,12 @@ public class NpcAgentActions
         var done = $"{npc.Name} moved {plan.Destination}";
         // For the GM's notice: how far and which way, what it paid, where it stopped
         var gm = new List<string>();
-        var way = Map.NpcMapQueries.Bearing(plan.Path[0], new Map.MapPoint(moved.X, moved.Y));
+        var way = Heading(plan.Path[0], new Map.MapPoint(moved.X, moved.Y));
         if (moved.Blocked)
         {
             // A stop trigger's edge (or a wall): told as a player's move is told, never the region
             done += $", but stopped at {at}: {moved.BlockedReason!.TrimEnd('.')}";
-            gm.Add($"{CompassWord(way)} {plan.Destination}, stopped at {at}");
+            gm.Add(way.Length > 0 ? $"{way}{plan.Destination}, stopped at {at}" : $"{plan.Destination}, but stayed at {at}");
         }
         else
         {
@@ -1606,7 +1627,7 @@ public class NpcAgentActions
             if (plan.StopsShort && !plan.EndsInReach)
                 done += $"; {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short of the whole way" +
                         (plan.SprintNote is { } why ? $" ({why})" : "");
-            gm.Add($"{Map.MapMovement.M(plan.Meters)} m {CompassWord(way)} {plan.Destination}" +
+            gm.Add($"{Map.MapMovement.M(plan.Meters)} m {way}{plan.Destination}" +
                    (plan.EndsInReach ? ", now within reach" : plan.StopsShort ? ", stopped short" : ""));
         }
         // What the move paid (TokenMover charges a sprint only when the move needs it)
@@ -1670,6 +1691,11 @@ public class NpcAgentActions
 
     /// <summary>The key an NPC's move notices merge under ("agentmov" and the NPC's id): never a trigger's id.</summary>
     internal static Guid MoveNoticeKey(int npcId) => new(npcId, 0, 0, "agentmov"u8.ToArray());
+
+    /// <summary>"east " for the way from <paramref name="from"/> to <paramref name="to"/> (squares), for the GM's
+    /// notice; empty when it ended where it started (no way to name).</summary>
+    public static string Heading(Map.MapPoint from, Map.MapPoint to) =>
+        from.DistanceTo(to) < 0.01 ? "" : CompassWord(Map.NpcMapQueries.Bearing(from, to)) + " ";
 
     /// <summary>"east" for a bearing.</summary>
     private static string CompassWord(int bearing) => Map.NpcMapQueries.Compass(bearing) switch

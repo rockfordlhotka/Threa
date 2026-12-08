@@ -711,7 +711,7 @@ public sealed class NpcMapQueries
         {
             TokenId = me.Id,
             SceneId = ctx.Scene.Id,
-            Path =ToSquares(way, mps).Select(p => new MapPoint(p.X, p.Y)).ToList(),
+            Path = ToSquares(way, mps).Select(p => new MapPoint(p.X, p.Y)).ToList(),
             Meters = meters,
             WantedMeters = wanted,
             Sprint = sprint,

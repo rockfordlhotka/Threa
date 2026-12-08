@@ -345,6 +345,42 @@ public class MapAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task Move_TwoAtOnceForOneNpc_TheSecondPlansFromWhereTheFirstLeftIt()
+    {
+        var w = await SetupAsync();
+        // Into Alia's reach is 9 m: the first move sprints there; the second, run after it, finds it already in reach
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+        async Task<string> MoveAsync()
+        {
+            try
+            {
+                return (await Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null)).Outcome;
+            }
+            catch (AgentActionException ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        var outcomes = await Task.WhenAll(MoveAsync(), MoveAsync());
+
+        Assert.AreEqual(1, outcomes.Count(o => o == "Done"), string.Join(" | ", outcomes));
+        StringAssert.Contains(outcomes.Single(o => o != "Done"), "already within reach of Alia");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
+        Assert.AreEqual(9.0, token.MovedThisRound, 1e-9, "metered once");
+        Assert.AreEqual(5, (await GoblinAsync(w)).ActionPoints.Available, "one sprint paid");
+        Assert.AreEqual(1, MoveNotices(w).Single().Times);
+    }
+
+    [TestMethod]
+    [DataRow(1.5, 1.5, 4.5, 1.5, "east ")]
+    [DataRow(1.5, 4.5, 1.5, 1.5, "north ")]
+    [DataRow(2.5, 2.5, 2.5, 2.5, "")]
+    public void Heading_FromTo_CompassWordOrNothingWhenItDidntMove(double fx, double fy, double tx, double ty, string heading) =>
+        Assert.AreEqual(heading, NpcAgentActions.Heading(new MapPoint(fx, fy), new MapPoint(tx, ty)));
+
+    [TestMethod]
     public async Task Move_InCombatNpcCantAct_Refused()
     {
         var w = await SetupAsync();
