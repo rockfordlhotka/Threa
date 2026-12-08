@@ -41,6 +41,12 @@
                     <small>Breaking will end the effect immediately.</small>
                 </p>
             }
+            @if (!string.IsNullOrEmpty(PenaltyDescription))
+            {
+                <p class="text-danger mb-0 mt-1">
+                    <small><i class="bi bi-exclamation-triangle"></i> Breaking it gives @PenaltyDescription.</small>
+                </p>
+            }
         </div>
 
         <p class="text-danger">
@@ -107,6 +113,12 @@
     [Parameter]
     public int VitDrainPerRound { get; set; }
 
+    /// <summary>
+    /// The penalty breaking it gives (a post-use skill's, <see cref="ConcentrationBehavior.DescribePenalty"/>), or empty for none
+    /// </summary>
+    [Parameter]
+    public string? PenaltyDescription { get; set; }
+
     private bool IsCastingTime => ConcentrationType == "MagazineReload"
         || ConcentrationType == "SpellCasting"
         || ConcentrationType == "RitualPreparation"
@@ -170,7 +182,9 @@
             { nameof(TotalRequired), state.TotalRequired },
             { nameof(LinkedEffectCount), state.LinkedEffectIds?.Count ?? 0 },
             { nameof(FatDrainPerRound), state.FatDrainPerRound },
-            { nameof(VitDrainPerRound), state.VitDrainPerRound }
+            { nameof(VitDrainPerRound), state.VitDrainPerRound },
+            { nameof(PenaltyDescription), ConcentrationBehavior.InterruptionPenalty(state) is { } penalty
+                ? ConcentrationBehavior.DescribePenalty(penalty) : "" }
         };
 
         var result = await dialogService.OpenAsync<ConcentrationBreakDialog>(

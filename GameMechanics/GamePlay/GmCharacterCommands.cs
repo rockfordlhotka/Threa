@@ -137,16 +137,26 @@ public class EffectRemover : CommandBase<EffectRemover>
     /// <summary>
     /// Removes effect <paramref name="effectId"/> from character <paramref name="characterId"/>. A
     /// sustained concentration's linked effects come off the other characters at the table too
-    /// (<see cref="LinkedEffectCleanup"/>).
+    /// (<see cref="LinkedEffectCleanup"/>). A post-use concentration removed this way gives its
+    /// interruption penalty, as any early end does.
     /// </summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, Guid effectId,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
+        ExecuteAsync(tableId, characterId, effectId, true, characterPortal, tableDal, unitOfWork);
+
+    /// <summary>
+    /// As above; without <paramref name="interruptionPenalty"/> the GM waives a post-use
+    /// concentration's interruption penalty (the removal is a correction, not an interruption).
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid effectId, bool interruptionPenalty,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
             // An interrupted post-use concentration's penalty is timed from now: bring a lagging
             // clock up to the table's first (only then: the clock is synced for timed changes only)
-            if (character.Effects.FirstOrDefault(e => e.Id == effectId) is { EffectType: EffectType.Concentration })
+            if (interruptionPenalty && character.Effects.FirstOrDefault(e => e.Id == effectId) is { EffectType: EffectType.Concentration })
             {
                 var now = CharacterChronicle.TableTime(await tableDal.GetTableAsync(tableId));
                 if (character.CurrentGameTimeSeconds < now)
@@ -155,7 +165,7 @@ public class EffectRemover : CommandBase<EffectRemover>
 
             // Through the effect's behavior, so removing it does what ending it does (e.g. an
             // interrupted concentration)
-            Removed = character.Effects.RemoveEffect(effectId);
+            Removed = character.Effects.RemoveEffect(effectId, interruptionPenalty);
 
             // A sustained concentration ended: its linked effects come off its targets at the
             // table now, in the same unit of work (the character itself is saved by RunAsync)

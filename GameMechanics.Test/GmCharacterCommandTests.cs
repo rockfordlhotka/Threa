@@ -370,6 +370,27 @@ public class GmCharacterCommandTests : TestBase
     }
 
     [TestMethod]
+    public async Task EffectRemover_PostUseConcentrationPenaltyWaived_NoDebuffAndClockUntouched()
+    {
+        var w = await SetupAsync();
+        var alice = await LoadAsync(w.AliceCharacter);
+        var concentration = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Lockpicking", null, null,
+            ConcentrationBehavior.CreatePostUseSkillState("lockpicking", "Lockpicking", 3,
+                interruptionDebuff: new InterruptionDebuffConfig { Name = "Lockpicking Concentration Broken", DurationRounds = 2, GlobalAsPenalty = -1 }));
+        alice.Effects.AddEffect(concentration);
+        alice = await alice.SaveAsync();
+
+        var removal = await Portal<EffectRemover>().ExecuteAsync(w.TableId, w.AliceCharacter, concentration.Id, false);
+
+        Assert.IsTrue(removal.Removed);
+        var after = await LoadAsync(w.AliceCharacter);
+        Assert.IsFalse(ConcentrationBehavior.IsConcentrating(after));
+        Assert.IsFalse(after.Effects.Any(e => e.EffectType == EffectType.Debuff), "the GM waived the penalty");
+        Assert.AreEqual(alice.CurrentGameTimeSeconds, after.CurrentGameTimeSeconds, "nothing timed: the clock isn't synced");
+    }
+
+    [TestMethod]
     public async Task EffectRemover_OrdinaryEffect_ChangesNoOtherCharacter()
     {
         var w = await SetupAsync();

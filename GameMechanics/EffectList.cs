@@ -87,6 +87,31 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
     return true;
   }
 
+  // Set only while RemoveEffect(id, interruptionPenalty: false) runs
+  [NonSerialized]
+  private bool _interruptionPenaltyWaived;
+
+  /// <summary>
+  /// Removes an effect by ID, calling OnRemove; without <paramref name="interruptionPenalty"/>
+  /// an interrupted concentration's penalty isn't given (the GM's choice when removing it,
+  /// <see cref="ApplyConcentrationInterruption"/>).
+  /// </summary>
+  /// <returns>True if removed, false if not found.</returns>
+  public bool RemoveEffect(Guid effectId, bool interruptionPenalty)
+  {
+    if (interruptionPenalty)
+      return RemoveEffect(effectId);
+    _interruptionPenaltyWaived = true;
+    try
+    {
+      return RemoveEffect(effectId);
+    }
+    finally
+    {
+      _interruptionPenaltyWaived = false;
+    }
+  }
+
   /// <summary>
   /// The stored effects removed since the list was loaded (deleted from storage on the next save),
   /// as they were when removed: stage 14 writes back a light item's fuel from them (ItemFuel).
@@ -356,10 +381,10 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   /// a debuff on the character from now (its game time) for the configured rounds. Applied where
   /// the concentration is interrupted, so it's saved with the character whatever broke it.
   /// </summary>
-  /// <returns>The debuff, or null for no penalty (0 rounds) or if it was refused.</returns>
+  /// <returns>The debuff, or null for no penalty (0 rounds, or waived by the GM) or if it was refused.</returns>
   public EffectRecord? ApplyConcentrationInterruption(string skillName, InterruptionDebuffConfig config)
   {
-    if (config.DurationRounds <= 0)
+    if (config.DurationRounds <= 0 || _interruptionPenaltyWaived)
       return null;
 
     var state = new DebuffState

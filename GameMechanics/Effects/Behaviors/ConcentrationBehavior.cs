@@ -491,17 +491,9 @@ public class ConcentrationBehavior : IEffectBehavior
 
         RecordPostUseLinkedEffects(effect, character, payload);
 
-        // The configured debuff, else the older plain -1 for InterruptionPenaltyRounds; 0 rounds is no penalty
-        var debuff = payload.InterruptionDebuff
-            ?? (payload.InterruptionPenaltyRounds > 0
-                ? new InterruptionDebuffConfig
-                {
-                    Name = $"{payload.SkillName} Concentration Broken",
-                    Description = $"Concentration on {payload.SkillName} was interrupted. -1 to all ability scores.",
-                    DurationRounds = payload.InterruptionPenaltyRounds,
-                    GlobalAsPenalty = -1
-                }
-                : null);
+        // Any early end is an interruption (Rocky 2026-12-08: an action, a failed check, a drop or the
+        // GM's removal alike); only the GM can waive it (EffectList.RemoveEffect's interruptionPenalty)
+        var debuff = InterruptionPenalty(state);
         var applied = debuff != null ? character.Effects.ApplyConcentrationInterruption(payload.SkillName, debuff) : null;
 
         // Build the message
@@ -517,6 +509,50 @@ public class ConcentrationBehavior : IEffectBehavior
             Message = message,
             Success = false
         };
+    }
+
+    /// <summary>
+    /// The penalty ending a concentration early gives: a post-use skill concentration's configured
+    /// debuff (else the older plain -1 for <see cref="SkillUsePayload.InterruptionPenaltyRounds"/>),
+    /// or null when there is none (another kind of concentration, or 0 rounds). The screens that end
+    /// one warn with it (<see cref="DescribePenalty"/>).
+    /// </summary>
+    public static InterruptionDebuffConfig? InterruptionPenalty(ConcentrationState? state)
+    {
+        if (state?.ConcentrationType != "PostUseSkill")
+            return null;
+        var payload = SkillUsePayload.FromJson(state.DeferredActionPayload);
+        if (payload == null)
+            return null;
+        var debuff = payload.InterruptionDebuff
+            ?? (payload.InterruptionPenaltyRounds > 0
+                ? new InterruptionDebuffConfig
+                {
+                    Name = $"{payload.SkillName} Concentration Broken",
+                    Description = $"Concentration on {payload.SkillName} was interrupted. -1 to all ability scores.",
+                    DurationRounds = payload.InterruptionPenaltyRounds,
+                    GlobalAsPenalty = -1
+                }
+                : null);
+        return debuff is { DurationRounds: > 0 } ? debuff : null;
+    }
+
+    /// <summary>The penalty removing <paramref name="effect"/> early gives (<see cref="InterruptionPenalty(ConcentrationState?)"/>), or null.</summary>
+    public static InterruptionDebuffConfig? InterruptionPenalty(EffectRecord effect) =>
+        effect.EffectType == EffectType.Concentration ? InterruptionPenalty(ConcentrationState.FromJson(effect.BehaviorState)) : null;
+
+    /// <summary>The penalty in words, for a warning: "Lockpicking Concentration Broken: -1 to all ability scores for 2 rounds".</summary>
+    public static string DescribePenalty(InterruptionDebuffConfig penalty)
+    {
+        var parts = new List<string>();
+        if (penalty.GlobalAsPenalty != 0)
+            parts.Add($"{penalty.GlobalAsPenalty:+0;-0} to all ability scores");
+        if (penalty.SkillPenalties is { Count: > 0 } skills)
+            parts.AddRange(skills.Select(s => $"{s.Value:+0;-0} {s.Key}"));
+        if (penalty.AttributePenalties is { Count: > 0 } attributes)
+            parts.AddRange(attributes.Select(a => $"{a.Value:+0;-0} {a.Key}"));
+        var what = parts.Count > 0 ? $": {string.Join(", ", parts)}" : "";
+        return $"{penalty.Name}{what} for {penalty.DurationRounds} round{(penalty.DurationRounds == 1 ? "" : "s")}";
     }
 
     /// <summary>

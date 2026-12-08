@@ -53,10 +53,31 @@
             @if (ShowDropButton)
             {
                 <div class="concentration-actions mt-2">
-                    <RadzenButton Text="Drop Concentration"
-                                  Size="Radzen.ButtonSize.Small"
-                                  ButtonStyle="Radzen.ButtonStyle.Light"
-                                  Click="@OnDropConcentration" />
+                    @if (confirmingDrop)
+                    {
+                        <small class="d-block mb-1">Drop concentration on @GetConcentrationName()?</small>
+                        @if (PenaltyDescription is { } penalty)
+                        {
+                            <small class="text-danger d-block mb-1">
+                                <i class="bi bi-exclamation-triangle"></i> Dropping it gives @penalty.
+                            </small>
+                        }
+                        <RadzenButton Text="Drop"
+                                      Size="Radzen.ButtonSize.Small"
+                                      ButtonStyle="Radzen.ButtonStyle.Danger"
+                                      Click="@OnDropConcentration" />
+                        <RadzenButton Text="Cancel"
+                                      Size="Radzen.ButtonSize.Small"
+                                      ButtonStyle="Radzen.ButtonStyle.Light"
+                                      Click="@(() => confirmingDrop = false)" />
+                    }
+                    else
+                    {
+                        <RadzenButton Text="Drop Concentration"
+                                      Size="Radzen.ButtonSize.Small"
+                                      ButtonStyle="Radzen.ButtonStyle.Light"
+                                      Click="@(() => confirmingDrop = true)" />
+                    }
                 </div>
             }
         }

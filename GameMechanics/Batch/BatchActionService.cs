@@ -271,6 +271,7 @@ public class BatchActionService
         };
 
         int totalEffectsRemoved = 0;
+        long? tableTime = null;
 
         // Each character's load and save in one transaction, so no other save lands in between
         await _unitOfWork.RunAsync(async () =>
@@ -291,9 +292,19 @@ public class BatchActionService
                                      && e.IsActive)
                             .ToList();
 
+                        // An interrupted post-use concentration's penalty is timed from now: a lagging
+                        // clock is brought up to the table's first (as EffectRemover does)
+                        if (request.InterruptionPenalty && matching.Any(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration))
+                        {
+                            tableTime ??= CharacterChronicle.TableTime(await _tableDal.GetTableAsync(request.TableId));
+                            if (character.CurrentGameTimeSeconds < tableTime)
+                                character.CurrentGameTimeSeconds = tableTime.Value;
+                        }
+
                         foreach (var effect in matching)
                         {
-                            character.Effects.RemoveEffect(effect.Id);
+                            // The GM may waive a post-use concentration's interruption penalty
+                            character.Effects.RemoveEffect(effect.Id, request.InterruptionPenalty);
                             removedFromThis++;
                         }
                     }

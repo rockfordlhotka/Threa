@@ -39,6 +39,16 @@
                 </label>
             }
         </div>
+        @if (ConcentrationSelected)
+        {
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="batchInterruptionPenalty"
+                       @bind="applyInterruptionPenalty" />
+                <label class="form-check-label" for="batchInterruptionPenalty">
+                    Give skills' interruption penalty for concentration removed
+                </label>
+            </div>
+        }
         <div class="d-flex justify-content-end gap-2">
             <button type="button" class="btn btn-secondary" @onclick="Cancel">Cancel</button>
             <button type="button" class="btn btn-warning" @onclick="Confirm" disabled="@(selectedNames.Count == 0)">
@@ -56,6 +66,15 @@
     public int SelectedCount { get; set; }
 
     private HashSet<string> selectedNames = new();
+
+    /// <summary>What the GM chose: the effects to remove, and whether a post-use concentration among them gives its interruption penalty.</summary>
+    public sealed record Selection(List<string> Names, bool InterruptionPenalty);
+
+    // Removing a post-use concentration gives its penalty unless the GM unticks it
+    private bool applyInterruptionPenalty = true;
+
+    private bool ConcentrationSelected =>
+        EffectNames.Any(e => e.EffectType == EffectType.Concentration && selectedNames.Contains(e.Name));
 
     private void ToggleSelection(string name)
     {
@@ -95,6 +114,6 @@
     private void Confirm()
     {
         if (selectedNames.Count == 0) return;
-        DialogService.Close(selectedNames.ToList());
+        DialogService.Close(new Selection(selectedNames.ToList(), applyInterruptionPenalty));
     }
 }

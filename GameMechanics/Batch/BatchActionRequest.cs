@@ -82,6 +82,12 @@ public record BatchActionRequest
     /// For EffectRemove: list of effect names to remove.
     /// </summary>
     public List<string> EffectNamesToRemove { get; set; } = new();
+
+    /// <summary>
+    /// For EffectRemove: whether a removed post-use concentration gives its interruption penalty,
+    /// as any early end does (the GM unticks it to waive the penalty).
+    /// </summary>
+    public bool InterruptionPenalty { get; set; } = true;
 }
 
 /// <summary>

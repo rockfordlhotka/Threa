@@ -384,20 +384,21 @@
             },
             new DialogOptions { Width = "500px", CloseDialogOnOverlayClick = true });
 
-        if (result is List<string> namesToRemove && namesToRemove.Count > 0)
+        if (result is BatchEffectRemoveModal.Selection { Names.Count: > 0 } selection)
         {
-            await ExecuteBatchEffectRemove(namesToRemove);
+            await ExecuteBatchEffectRemove(selection.Names, selection.InterruptionPenalty);
         }
     }
 
-    private async Task ExecuteBatchEffectRemove(List<string> effectNamesToRemove)
+    private async Task ExecuteBatchEffectRemove(List<string> effectNamesToRemove, bool interruptionPenalty)
     {
         var request = new BatchActionRequest
         {
             TableId = TableId,
             CharacterIds = SelectedCharacterIds.ToList(),
             ActionType = BatchActionType.EffectRemove,
-            EffectNamesToRemove = effectNamesToRemove
+            EffectNamesToRemove = effectNamesToRemove,
+            InterruptionPenalty = interruptionPenalty
         };
 
         var batchResult = await BatchActionService.RemoveEffectsAsync(request);

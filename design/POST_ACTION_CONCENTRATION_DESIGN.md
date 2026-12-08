@@ -223,7 +223,7 @@ public static string CreatePostUseSkillState(
 
 The GM can configure debuff penalties through:
 1. **Skill definition** (database): Default penalty for the skill
-2. **At runtime**: When manually breaking concentration, GM can specify/override debuff
+2. **At runtime**: When removing the concentration effect (the effect management modal, `EffectRemover`; the batch removal, `BatchActionRequest.InterruptionPenalty`), the GM can waive the penalty: "Give the interruption penalty" is ticked by default (built, Rocky 2026-12-08)
 
 ## Database Schema Changes (Optional)
 
@@ -246,6 +246,7 @@ This allows per-skill customization of interruption penalties in the database, w
 
 The ending is carried out where the concentration ends, not left for the time system: `LastConcentrationResult` isn't saved, and a post-use concentration is usually broken outside the time system (the next action through `CombatService`, the GM's removal, a dropped concentration).
 
+- **What counts as interrupted** (Rocky 2026-12-08): any early end. Taking an action, a failed concentration check, incapacitation, the player dropping it and the GM removing it all give the penalty; only the GM can waive it (see "GM Interface"). The screens warn first: the break confirmation before an action, and the Drop Concentration button's confirmation, name the penalty (`ConcentrationBehavior.InterruptionPenalty`, `DescribePenalty`).
 - **Interruption penalty**: `ConcentrationBehavior.OnRemove` puts the debuff on the character at once (`EffectList.ApplyConcentrationInterruption`: from the character's game time for `DurationRounds` rounds; 0 rounds is no penalty). `CombatService` gives the skill's `PostUseInterruptionPenaltyRounds` as an explicit config, so a skill with 0 gets none (without a config, `CreatePostUseSkillState`'s default of 3 rounds at -1 applies).
 - **Linked effects**: recorded on the character (`CharacterEdit.PendingLinkedEffectRemovals`) on completion or interruption and removed by `LinkedEffectCleanup`, as for sustained concentration (CONCENTRATION_SYSTEM.md "Breaking Sustained Concentration").
 - `TimeAdvancementService`'s `PostUseSkillEnded`/`PostUseSkillInterrupted` cases only log the message.

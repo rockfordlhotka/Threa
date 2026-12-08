@@ -118,8 +118,9 @@ Concentration breaks immediately when the character:
    - Taking any action that costs AP
 
 2. **Chooses to end concentration**:
-   - Explicitly drops concentration via UI
+   - Explicitly drops concentration via UI (it asks first)
    - No action cost to drop concentration voluntarily
+   - A post-use skill concentration's interruption penalty still applies: any early end gives it, so dropping first can't dodge it (Rocky 2026-12-08; POST_ACTION_CONCENTRATION_DESIGN.md "Where It Happens")
 
 ### Involuntary Breaking
 
