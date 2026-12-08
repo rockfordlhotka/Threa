@@ -23,11 +23,19 @@ public record SkillCheckContext(
     /// <summary>
     /// A character's own skill, with its concentration settings. A medical skill's post-use
     /// rounds are its treatment time (<see cref="Combat.CombatService.Treat"/>), so a plain check
-    /// with it (diagnosing, say) starts no post-use concentration. Its sight setting is the default
-    /// for its id and category; <see cref="Find"/> reads the character's definition.
+    /// with it (diagnosing, say) starts no post-use concentration. Its sight setting is only the default
+    /// for its id and category: a check uses <see cref="For(CharacterEdit, SkillEdit)"/>, which reads the
+    /// character's definition (the GM's setting).
     /// </summary>
     public static SkillCheckContext For(SkillEdit skill) =>
         For(skill, SkillSightRules.Effective(SkillSightDefaults.For(skill.Id, skill.Name, skill.Category), skill.Category));
+
+    /// <summary>
+    /// <paramref name="character"/>'s own skill with the sight setting of its definition, as loaded with the character
+    /// (<see cref="SkillSightRules.Of"/>): what Use Skill, the standard skill tiles and NPC agents check with.
+    /// </summary>
+    public static SkillCheckContext For(CharacterEdit character, SkillEdit skill) =>
+        For(skill, SkillSightRules.Of(character, skill.Id, skill.Name, skill.Category));
 
     /// <summary>A character's own skill with its sight setting <paramref name="sight"/>.</summary>
     public static SkillCheckContext For(SkillEdit skill, SkillSight sight) =>
@@ -45,7 +53,7 @@ public record SkillCheckContext(
     public static SkillCheckContext? Find(CharacterEdit character, string nameOrId)
     {
         if (SkillLookup.Find(character, nameOrId) is { } own)
-            return For(own, SkillSightRules.Of(character, own.Id, own.Name, own.Category));
+            return For(character, own);
         var chip = character.GetChipGrantedSkills()
             .FirstOrDefault(g => g.SkillName.Equals(nameOrId, System.StringComparison.OrdinalIgnoreCase));
         return chip == null ? null : ForChip(character, chip);

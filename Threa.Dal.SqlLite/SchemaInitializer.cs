@@ -619,30 +619,64 @@ internal static class SchemaInitializer
     }
 
     // Light in the rules (design/BATTLE_MAP.md "Light in the rules (stage 16)"): every skill definition gets a
-    // sight setting, by its id or category (SkillSightDefaults: Awareness and Tracking use sight, Hiding and
+    // sight setting, by its id or category (Migration19Sight: Awareness and Tracking use sight, Hiding and
     // Silent movement are stealth, Lockpick, Traps, Cartography, Crafting and Medical skills fine visual work,
     // Reading and Writing reading, Combat skills use sight, the rest not affected). Only skills without one:
     // the GM's choice is kept. Characters' copies of their skills aren't changed: checks read the definition
     private static void AddSkillSight(SqliteConnection connection, SqliteTransaction transaction)
     {
-        var skills = new List<(string Id, string? Name, long Category)>();
+        var skills = new List<(string Id, long Category)>();
         using (var read = connection.CreateCommand())
         {
             read.Transaction = transaction;
-            read.CommandText = "SELECT Id, json_extract(Json, '$.Name'), COALESCE(json_extract(Json, '$.Category'), 0) FROM Skills WHERE json_extract(Json, '$.Sight') IS NULL";
+            read.CommandText = "SELECT Id, COALESCE(json_extract(Json, '$.Category'), 0) FROM Skills WHERE json_extract(Json, '$.Sight') IS NULL";
             using var reader = read.ExecuteReader();
             while (reader.Read())
-                skills.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(2)));
+                skills.Add((reader.GetString(0), reader.GetInt64(1)));
         }
-        foreach (var (id, name, category) in skills)
+        foreach (var (id, category) in skills)
         {
             using var update = connection.CreateCommand();
             update.Transaction = transaction;
             update.CommandText = "UPDATE Skills SET Json = json_set(Json, '$.Sight', @Sight) WHERE Id = @Id";
-            update.Parameters.AddWithValue("@Sight", (int)SkillSightDefaults.For(id, name, (SkillCategory)category));
+            update.Parameters.AddWithValue("@Sight", (int)Migration19Sight(id, (SkillCategory)category));
             update.Parameters.AddWithValue("@Id", id);
             update.ExecuteNonQuery();
         }
+    }
+
+    // Migration 19's mapping, frozen: GameMechanics.SkillSightDefaults gives new skills theirs and may change; what
+    // this migration wrote mustn't (0 Not affected, 1 Uses sight, 2 Fine visual work, 3 Reading, 4 Stealth)
+    private static SkillSight Migration19Sight(string id, SkillCategory category)
+    {
+        var key = id.Trim().ToLowerInvariant();
+        switch (key)
+        {
+            case "awareness":
+            case "tracking":
+                return SkillSight.UsesSight;
+            case "hiding":
+            case "silent-movement":
+                return SkillSight.Stealth;
+            case "lockpick":
+            case "traps":
+            case "cartography":
+            case "first-aid":
+            case "nursing":
+            case "doctor":
+                return SkillSight.FineVisualWork;
+        }
+        if (key.StartsWith("reading", StringComparison.Ordinal) || key.StartsWith("writing", StringComparison.Ordinal))
+            return SkillSight.Reading;
+        if (key.StartsWith("medical-", StringComparison.Ordinal))
+            return SkillSight.FineVisualWork;
+        return category switch
+        {
+            SkillCategory.Combat => SkillSight.UsesSight,
+            SkillCategory.Crafting => SkillSight.FineVisualWork,
+            SkillCategory.Medical => SkillSight.FineVisualWork,
+            _ => SkillSight.NotAffected
+        };
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

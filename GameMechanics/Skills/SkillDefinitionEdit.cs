@@ -179,6 +179,42 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         set => SetProperty(SightProperty, value);
     }
 
+    // A new skill's sight setting follows its id and category (SkillSightDefaults) until the GM picks one
+    private static readonly PropertyInfo<bool> SightChosenProperty = RegisterProperty<bool>("SightChosen");
+
+    // Set while the default is being followed, so that change isn't taken for the GM's pick
+    [NonSerialized]
+    private bool _followingDefault;
+
+    protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+    {
+        base.OnPropertyChanged(propertyInfo);
+        if (propertyInfo == SightProperty)
+        {
+            if (!_followingDefault)
+                LoadProperty(SightChosenProperty, true);
+            return;
+        }
+        if (IsNew && !ReadProperty(SightChosenProperty)
+            && (propertyInfo == IdProperty || propertyInfo == NameProperty || propertyInfo == CategoryProperty))
+        {
+            var sight = SkillSightDefaults.For(Id, Name, Category);
+            if (sight != ReadProperty(SightProperty))
+            {
+                _followingDefault = true;
+                try
+                {
+                    LoadProperty(SightProperty, sight);
+                    OnPropertyChanged(SightProperty);
+                }
+                finally
+                {
+                    _followingDefault = false;
+                }
+            }
+        }
+    }
+
     public static readonly PropertyInfo<bool> CanPumpWithFatigueProperty = RegisterProperty<bool>(nameof(CanPumpWithFatigue));
     public bool CanPumpWithFatigue
     {
@@ -312,6 +348,9 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             AppliesPhysicalityBonus = false;
             RequiresTarget = false;
             RequiresLineOfSight = false;
+            // Follows the id and category until the GM picks one (OnPropertyChanged)
+            LoadProperty(SightProperty, SkillSightDefaults.For(Id, Name, Category));
+            LoadProperty(SightChosenProperty, false);
             CanPumpWithFatigue = false;
             CanPumpWithMana = false;
             PumpDescription = null;
@@ -362,6 +401,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             AppliesPhysicalityBonus = data.AppliesPhysicalityBonus;
             RequiresTarget = data.RequiresTarget;
             RequiresLineOfSight = data.RequiresLineOfSight;
+            LoadProperty(SightProperty, data.Sight);
+            LoadProperty(SightChosenProperty, true);
             CanPumpWithFatigue = data.CanPumpWithFatigue;
             CanPumpWithMana = data.CanPumpWithMana;
             PumpDescription = data.PumpDescription;
@@ -407,6 +448,7 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         dto.AppliesPhysicalityBonus = AppliesPhysicalityBonus;
         dto.RequiresTarget = RequiresTarget;
         dto.RequiresLineOfSight = RequiresLineOfSight;
+        dto.Sight = Sight;
         dto.CanPumpWithFatigue = CanPumpWithFatigue;
         dto.CanPumpWithMana = CanPumpWithMana;
         dto.PumpDescription = PumpDescription;

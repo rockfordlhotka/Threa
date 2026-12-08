@@ -734,7 +734,8 @@ public class ImportSkillsCommand : AsyncCommand<ImportSkillsSettings>
             }
             else
             {
-                skill = row.ToSkill();
+                // A new skill gets the sight setting its id and category give (stage 16; existing skills keep theirs)
+                skill = GameMechanics.SkillSightDefaults.Apply(row.ToSkill());
                 inserted++;
             }
 

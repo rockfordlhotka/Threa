@@ -63,7 +63,8 @@
             native = native.Where(s => s.Name.Contains(searchFilter, StringComparison.OrdinalIgnoreCase));
 
         // With its id and concentration (a medical skill's post-use rounds are its treatment time)
-        var nativeContexts = native.Select(GameMechanics.SkillCheckContext.For);
+        // With the sight setting of each skill's definition (stage 16), as NPC agents and the standard tiles have it
+        var nativeContexts = native.Select(s => GameMechanics.SkillCheckContext.For(Character!, s));
 
         // Chip-only skills (granted by chip, not already a native skill)
         var chipOnly = (Character == null

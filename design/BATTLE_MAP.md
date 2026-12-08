@@ -1117,6 +1117,21 @@ those outside see in: no rule needed, the geometry does it.
   sight; a player learns no distance); the light's TV modifier is the **defender's** side like cover (0-4), for melee too;
   firing blind at a spot with nobody there still costs the action and the rounds; a blind shot hits whoever is there,
   a GM-hidden NPC or a friend included; the light modifier for a Use Skill check is a number only the GM can change.
+- **Review round 1**: the GM's skill editor now loads and saves the sight setting (`SkillDefinitionEdit` Fetch/Save),
+  and a new skill's setting follows its id and category (`SkillSightDefaults`, now in GameMechanics) until the GM picks
+  one; Threa.Admin's `import-skills` gives skills new to the database their default (existing ones keep theirs);
+  migration 19 has its own frozen copy of the mapping (`Migration19Sight`), so later changes to the defaults don't
+  change what it wrote. Use Skill's picker reads each skill's definition (`SkillCheckContext.For(character, skill)`), as
+  the standard tiles and NPC agents do. **Firing blind never tells a player who is at the spot**:
+  `MapQueries.PlanBlindAttackAsync` names the target only to a caller who sees every token (the GM, the agent);
+  screens fire through the new `BlindAttacks.FireAsync` (only someone who may act for the attacker; it finds the target
+  itself, starts the exchange, `CombatContent.OnTargetingStarted` hands it to the page, or misses), and the queued line
+  doesn't name the target. The Actions tab's blind miss runs through the character's owner
+  (`CharacterSaving.RunCommandAsync`), so no stale copy is saved after it. `MapQueries.AttackerUnseenAsync` works the
+  defender's sight out from every token, so an attacker players aren't shown (a GM-hidden NPC) in the dark still
+  leaves a player passive defense only. An NPC's blind shot at a token whose character isn't in the table's list is
+  made against it, as a player's. An NPC's approved skill check rolls with the light modifier the GM approved; the
+  result says when the map suggests another by then.
 - Known limits: a skill with pre-use concentration starts it without the light (the roll comes later, without a
   modifier); an attribute check (Action) has no sight setting; the attacker's panel still shows the defender's
   side read-only with its choices once the exchange is under way (a blind shot's target is named in the result);

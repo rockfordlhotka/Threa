@@ -360,7 +360,11 @@ public class NpcAgentActions
     }
 
     // Target null: fired blind at a spot where nothing is (the attack misses)
-    private sealed record AttackPlan(CharacterEdit Npc, TableCharacterInfo? Target, TargetingAttackerData Attack, string Summary);
+    private sealed record AttackPlan(CharacterEdit Npc, AttackTarget? Target, TargetingAttackerData Attack, string Summary);
+
+    // Whom an attack is on: a character at the table, or whoever's token is at a spot fired at blind (any token on the
+    // map, as a player's blind shot: BlindAttacks)
+    private sealed record AttackTarget(int CharacterId, string CharacterName);
 
     private async Task<AttackPlan> PlanAttackAsync(Guid tableId, int npcId, int targetId, string? weapon, AttackChoices? choices,
         Map.MapPoint? at = null)
@@ -369,8 +373,10 @@ public class NpcAgentActions
         var (npc, characters) = await FetchNpcAsync(tableId, npcId);
         if (at == null && targetId == npcId)
             throw new AgentActionException("An NPC can't attack itself.");
-        var target = at != null ? null : characters.FirstOrDefault(c => c.CharacterId == targetId)
-            ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
+        AttackTarget? target = at != null ? null
+            : characters.FirstOrDefault(c => c.CharacterId == targetId) is { } atTable
+                ? new AttackTarget(atTable.CharacterId, atTable.CharacterName)
+                : throw new AgentActionException($"Character {targetId} isn't at this table.");
         if (_targeting.GetActiveInteractionForAttacker(npcId) is { } busy)
             throw new AgentActionException($"{npc.Name} is already attacking {busy.DefenderName}; wait for that exchange to resolve.");
         var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
@@ -398,7 +404,7 @@ public class NpcAgentActions
                 throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
             facts = blind.Facts;
             if (blind.TargetCharacterId is { } there)
-                target = characters.FirstOrDefault(c => c.CharacterId == there);
+                target = new AttackTarget(there, blind.TargetName ?? characters.FirstOrDefault(c => c.CharacterId == there)?.CharacterName ?? "someone");
         }
         else
         {
@@ -680,17 +686,22 @@ public class NpcAgentActions
             return NotApproved(decision, proposal, cancellationToken);
 
         SkillCheckOutcome? outcome = null;
+        string? lightNote = null;
         try
         {
-            // The table may have moved on since the proposal: check again with fresh state
+            // The table may have moved on since the proposal: check again with fresh state. The roll takes the light
+            // modifier the GM approved (in the proposal); if the map now suggests another, the result says so
             await RequireActiveTableAsync(tableId);
             var fresh = await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost, noticeTargetId);
+            if ((fresh.Light?.Value ?? 0) != (plan.Light?.Value ?? 0))
+                lightNote = $"The light changed since the proposal (the map now suggests {(fresh.Light is { } now ? now.Describe("AS") : "no light modifier")}); " +
+                            $"rolled with the approved {(plan.Light is { } approved ? approved.Describe("AS") : "no light modifier")}.";
             await ChangeNpcAsync(npcId, n =>
             {
                 outcome = skill != null
                     ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)
                         ?? throw new AgentActionException($"{n.Name} no longer has the skill \"{skill}\"."),
-                        targetValue, cost, apBoost + fatBoost, fresh.Light)
+                        targetValue, cost, apBoost + fatBoost, plan.Light)
                     : _combat.CheckAttribute(n, NormalizeAttribute(n, attribute!)
                         ?? throw new AgentActionException($"\"{attribute}\" isn't an attribute."),
                         targetValue, cost, apBoost + fatBoost);
@@ -705,6 +716,8 @@ public class NpcAgentActions
         var result = outcome!;
         string done = result.Describe(plan.Npc.Name);
         _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
+        if (lightNote != null)
+            done += " " + lightNote;
         if (result.ConcentrationNote != null)
             _activityLog.Publish(tableId, result.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
         var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,

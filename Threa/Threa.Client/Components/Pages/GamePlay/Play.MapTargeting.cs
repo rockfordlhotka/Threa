@@ -30,7 +30,7 @@ public partial class Play
     private bool mapTargetBusy;
     // Stage 16: what firing blind at a spot came to (a refusal, or a shot that hit nothing)
     private string? mapBlindMessage;
-    [Microsoft.AspNetCore.Components.Inject] private TargetedExchange BlindExchange { get; set; } = default!;
+    [Microsoft.AspNetCore.Components.Inject] private BlindAttacks BlindAttackService { get; set; } = default!;
 
     /// <summary>
     /// Firing blind (stage 16, design/BATTLE_MAP.md "Light in the rules"): the player picked a spot on the Map tab (the
@@ -58,16 +58,19 @@ public partial class Play
                 mapBlindMessage = attack.MapRefusal;
                 return;
             }
-            if (blind.TargetCharacterId is { } targetId)
+            // Who is there is found server-side (never told to the player first); a miss pays on the stored
+            // character, so it runs through the owner, which reloads
+            var (tableId, characterId, name) = (table.Id, character.Id, character.Name);
+            BlindAttackOutcome? outcome = null;
+            await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
+                outcome = await BlindAttackService.FireAsync(tableId, characterId, name, attack, spot));
+            if (outcome?.Interaction is { } interaction)
             {
-                targetingAttackerWeapons = actionType == TargetingActionType.MeleeAttack ? attack.AvailableWeapons : null;
-                await InitiateTargeting(actionType, targetId, blind.TargetName ?? "someone", attack);
+                HandleTargetingStarted((interaction, outcome.QueuePosition,
+                    actionType == TargetingActionType.MeleeAttack ? attack.AvailableWeapons : null));
                 return;
             }
-            ExchangeStepResult? miss = null;
-            await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
-                miss = await BlindExchange.FireBlindMissAsync(table.Id, character.Id, character.Name, attack, MapQueries.SpotText(spot)));
-            mapBlindMessage = miss?.Message;
+            mapBlindMessage = outcome?.Refusal ?? outcome?.Message;
         }
         catch (Exception ex)
         {

@@ -282,8 +282,21 @@ public sealed class MapQueries
     /// defends as its own sight allows): the map facts from the defender's side. False when the map can't tell.
     /// </summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<bool> AttackerUnseenAsync(Guid tableId, int defenderId, int attackerId) =>
-        (await GetFactsAsync(tableId, defenderId, attackerId)).TargetUnseen;
+    /// <remarks>
+    /// Worked out from every token, whoever asks: an attacker players aren't shown (an NPC the GM hid) is tested by
+    /// the defender's own sight too, so a player can't dodge what it doesn't see because the facts it may read say
+    /// nothing. Only a yes or no about the defender's own sight reaches the caller.
+    /// </remarks>
+    public async Task<bool> AttackerUnseenAsync(Guid tableId, int defenderId, int attackerId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var scene = await LoadActiveSceneAsync(tableId);
+        if (scene?.TokenOf(defenderId) == null || scene.TokenOf(attackerId) is not { } attacker)
+            return false;
+        var rules = await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table), defenderId);
+        return rules != null && LightRules.IsUnseen(rules.LightOn(attacker));
+    }
 
     /// <summary>
     /// What the map says about the light for a skill check by <paramref name="characterId"/> (stage 16): the light at
@@ -358,9 +371,17 @@ public sealed class MapQueries
     /// value, line of sight, melee reach: what the attacker knows; the cover is the target's own, for its
     /// defender). Refused without a map, off the map, or with no line of sight to the spot. Whoever is there is
     /// attacked whether the attacker's side may know of it or not (a hidden NPC too): it is a shot in the dark.
+    /// Only a caller who sees every token (the table's GM, its NPC agent) is told who is there
+    /// (<see cref="MapBlindSpot.TargetCharacterId"/>, <see cref="MapBlindSpot.TargetName"/>, the target's cover and
+    /// moving): a player's screen fires through <see cref="BlindAttacks.FireAsync"/>, which finds the target itself,
+    /// so a player can't probe a spot for hidden tokens.
     /// </summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<MapBlindSpot> PlanBlindAttackAsync(Guid tableId, int attackerId, MapPoint spot)
+    public async Task<MapBlindSpot> PlanBlindAttackAsync(Guid tableId, int attackerId, MapPoint spot) =>
+        await PlanBlindAttackAsync(tableId, attackerId, spot, reveal: await SeesAllAsync(tableId));
+
+    // PlanBlindAttackAsync, telling who is there only with `reveal` (BlindAttacks, which starts the exchange itself)
+    internal async Task<MapBlindSpot> PlanBlindAttackAsync(Guid tableId, int attackerId, MapPoint spot, bool reveal)
     {
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
@@ -388,7 +409,7 @@ public sealed class MapQueries
             .Where(t => t.Footprint.Center.DistanceTo(point) <= t.Footprint.Radius + MapGeometry.Epsilon)
             .OrderBy(t => t.Footprint.Center.DistanceTo(point))
             .FirstOrDefault();
-        if (target.Token == null)
+        if (target.Token == null || !reveal)
             return new MapBlindSpot { Known = true, Facts = facts };
         // The defender's cover against the shot is its own (physical), suggested to its side
         var cover = Facts(from, target.Footprint, scene.Walls).SuggestedCover;

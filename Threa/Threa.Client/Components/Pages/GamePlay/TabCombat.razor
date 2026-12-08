@@ -17,7 +17,8 @@
                GetActivityCssClass="GetActivityCssClass"
                ActivityLog="ActivityLog"
                OnCharacterChanged="OnCharacterChanged"
-               OnInitiateTargeting="OnInitiateTargeting" />
+               OnInitiateTargeting="OnInitiateTargeting"
+               OnTargetingStarted="OnTargetingStarted" />
 
 @code {
     [Parameter]
@@ -34,6 +35,10 @@
 
     [Parameter]
     public EventCallback<(TargetingActionType ActionType, int TargetId, string TargetName, TargetingAttackerData AttackerData, List<MeleeWeaponInfo>? AvailableWeapons)> OnInitiateTargeting { get; set; }
+
+    /// <summary>Firing blind started an exchange (stage 16; <see cref="CombatContent.OnTargetingStarted"/>).</summary>
+    [Parameter]
+    public EventCallback<(TargetingInteraction Interaction, int QueuePosition, List<MeleeWeaponInfo>? AvailableWeapons)> OnTargetingStarted { get; set; }
 
     /// <summary>
     /// Activity log entries to display in the combat tab's activity feed.

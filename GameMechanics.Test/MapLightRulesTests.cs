@@ -12,6 +12,7 @@ using GameMechanics.Map;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
 using GameMechanics.Player;
+using GameMechanics.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -448,8 +449,8 @@ public class MapLightRulesTests : TestBase
     [TestMethod]
     public async Task PlanBlindAttackAsync_SpotOnTheGuard_HeIsTheTarget()
     {
+        // The GM (who sees every token) is told who is there; a player isn't (review round 1, below)
         var w = await SetupAsync(ambient: 0);
-        SignIn(Alice, Roles.Player);
 
         var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, new MapPoint(5.6, 5.4));
 
@@ -800,5 +801,195 @@ public class MapLightRulesTests : TestBase
         await check;
 
         StringAssert.Contains(proposal.Summary, "-4 AS (dim light on Alia, 104 m away)");
+    }
+
+    // ----- Review round 1 -----
+
+    [TestMethod]
+    public async Task SkillDefinitionEdit_NewSkill_SightFollowsItsCategoryUntilTheGmPicksAndRoundTrips()
+    {
+        InitServices(seedData: false);
+        var portal = Portal<SkillDefinitionEdit>();
+
+        var skill = await portal.CreateAsync();
+        skill.Id = "test-forging";
+        skill.Name = "Forging";
+        skill.PrimaryAttribute = "STR";
+        skill.Category = SkillCategory.Crafting;
+        Assert.AreEqual(SkillSight.FineVisualWork, skill.Sight, "a new crafting skill: fine visual work");
+        skill.Category = SkillCategory.Combat;
+        Assert.AreEqual(SkillSight.UsesSight, skill.Sight, "it follows the category until the GM picks one");
+        skill.Sight = SkillSight.Stealth;
+        skill.Category = SkillCategory.Movement;
+        Assert.AreEqual(SkillSight.Stealth, skill.Sight, "the GM's pick stays");
+        skill = await skill.SaveAsync();
+
+        var stored = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("test-forging");
+        Assert.AreEqual(SkillSight.Stealth, stored!.Sight, "saved");
+        var fetched = await portal.FetchAsync("test-forging");
+        Assert.AreEqual(SkillSight.Stealth, fetched.Sight, "fetched");
+        fetched.Sight = SkillSight.Reading;
+        fetched = await fetched.SaveAsync();
+        Assert.AreEqual(SkillSight.Reading, (await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("test-forging"))!.Sight, "changed and saved again");
+    }
+
+    [TestMethod]
+    public void Apply_NewSkillFromAnImport_GetsTheDefaultSight()
+    {
+        var skill = SkillSightDefaults.Apply(new Skill { Id = "lockpick", Name = "Lockpick", Category = SkillCategory.Other });
+
+        Assert.AreEqual(SkillSight.FineVisualWork, skill.Sight);
+    }
+
+    [TestMethod]
+    public async Task For_CharacterAndSkill_TheDefinitionsSettingWinsOverTheDefault()
+    {
+        var w = await SetupAsync(ambient: 1);
+        var dal = Services!.GetRequiredService<ISkillDal>();
+        var awareness = await dal.GetSkillAsync("awareness");
+        awareness!.Sight = SkillSight.NotAffected;
+        await dal.SaveSkillAsync(awareness);
+        var alia = await FetchAsync(w.AlicePc);
+        var own = SkillLookup.Find(alia, "Awareness");
+        Assert.IsNotNull(own, "she has Awareness");
+
+        var picked = SkillCheckContext.For(alia, own);
+
+        Assert.AreEqual(SkillSight.NotAffected, picked.Sight, "the GM's setting on the definition, as Use Skill's picker uses it");
+        Assert.AreEqual(SkillSight.UsesSight, SkillCheckContext.For(own).Sight, "the default by id alone");
+        Assert.AreEqual(SkillSight.NotAffected, SkillCheckContext.Find(alia, "Awareness")!.Sight, "as NPC agents and the tiles find it");
+    }
+
+    private async Task HideGuardAsync(World w)
+    {
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var guard = await characterDal.GetCharacterAsync(w.Guard);
+        guard.VisibleToPlayers = false;
+        await characterDal.SaveCharacterAsync(guard);
+    }
+
+    [TestMethod]
+    public async Task PlanBlindAttackAsync_PlayerFiresAtAHiddenNpc_IsNotToldWhoIsThere()
+    {
+        var w = await SetupAsync(ambient: 0);
+        await HideGuardAsync(w);
+        SignIn(Alice, Roles.Player);
+
+        var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, new MapPoint(5.5, 5.5));
+
+        Assert.IsTrue(blind.Known);
+        Assert.IsNull(blind.TargetCharacterId, "a player isn't told who is there");
+        Assert.IsNull(blind.TargetName);
+        SignInAsGm();
+        Assert.AreEqual(w.Guard, (await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, new MapPoint(5.5, 5.5))).TargetCharacterId, "the GM is");
+    }
+
+    [TestMethod]
+    public async Task FireAsync_PlayerFiresBlindAtAHiddenNpc_TheExchangeStartsAgainstHim()
+    {
+        var w = await SetupAsync(ambient: 0);
+        await HideGuardAsync(w);
+        var alia = await FetchAsync(w.AlicePc);
+        var options = AttackOptions.ForCharacter(alia, [], []);
+        SignIn(Alice, Roles.Player);
+        var spot = new MapPoint(3.5, 5.5);
+        await SceneDal.MoveTokenAsync(w.GuardToken, 3.5, 5.5);
+        var attack = options.AimBlind(options.BuildMelee(), await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, spot), spot);
+
+        var outcome = await Services!.GetRequiredService<BlindAttacks>().FireAsync(w.TableId, w.AlicePc, "Alia", attack, spot);
+
+        Assert.IsNull(outcome.Refusal, outcome.Refusal);
+        Assert.IsTrue(outcome.Started);
+        Assert.AreEqual(w.Guard, outcome.Interaction!.DefenderId);
+        Assert.IsTrue(outcome.Interaction.AttackerData.FiredBlind);
+        Assert.AreEqual(2, MapTargeting.DefenderLightTV(outcome.Interaction.AttackerData), "struck blind: +2");
+    }
+
+    [TestMethod]
+    public async Task FireAsync_SomeoneElsesCharacter_Refused()
+    {
+        var w = await SetupAsync(ambient: 0);
+        var alia = await FetchAsync(w.AlicePc);
+        var options = AttackOptions.ForCharacter(alia, [], []);
+        var spot = new MapPoint(3.5, 5.5);
+        var attack = options.AimBlind(options.BuildMelee(), await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, spot), spot);
+        SignIn(Bob, Roles.Player);
+
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(() =>
+            Services!.GetRequiredService<BlindAttacks>().FireAsync(w.TableId, w.AlicePc, "Alia", attack, spot));
+    }
+
+    [TestMethod]
+    public async Task FireAsync_NobodyAtTheSpot_TheAttackMissesAndIsPaid()
+    {
+        var w = await SetupAsync(ambient: 0);
+        var alia = await FetchAsync(w.AlicePc);
+        var options = AttackOptions.ForCharacter(alia, [], []);
+        var spot = new MapPoint(3.5, 5.5);
+        var attack = options.AimBlind(options.BuildMelee(), await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, spot), spot);
+        SignIn(Alice, Roles.Player);
+
+        var outcome = await Services!.GetRequiredService<BlindAttacks>().FireAsync(w.TableId, w.AlicePc, "Alia", attack, spot);
+
+        SignInAsGm();
+        Assert.IsTrue(outcome.Missed);
+        StringAssert.EndsWith(outcome.Message, "and hits nothing.");
+        Assert.AreEqual(5, (await FetchAsync(w.AlicePc)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task AttackerUnseenAsync_HiddenNpcAttackerInTheDark_PassiveOnlyForThePlayer()
+    {
+        var w = await SetupAsync(ambient: 0);
+        await HideGuardAsync(w);
+        SignIn(Alice, Roles.Player);
+
+        var dark = await Queries.AttackerUnseenAsync(w.TableId, w.AlicePc, w.Guard);
+        SignInAsGm();
+        await SetAmbientAsync(w, 1);
+        SignIn(Alice, Roles.Player);
+        var lit = await Queries.AttackerUnseenAsync(w.TableId, w.AlicePc, w.Guard);
+
+        Assert.IsTrue(dark, "a hidden NPC in the dark: she can't see him, so passive only");
+        Assert.IsFalse(lit, "in the light her own sight sees him, hidden from the players' screens or not");
+    }
+
+    [TestMethod]
+    public async Task AgentAttack_FireBlindAtATokenNotAtTheTable_ProposedAgainstIt()
+    {
+        var w = await SetupAsync(ambient: 0, guardX: 3.5);
+        var stranger = Portal<CharacterEdit>().Create(Gm);
+        stranger.Name = "Stranger";
+        stranger.IsNpc = true;
+        var strangerId = (await stranger.SaveAsync()).Id;
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = w.SceneId, CharacterId = strangerId, Name = "Stranger", X = 4.5, Y = 5.5 });
+        SignInAsAgent(w.TableId);
+
+        var attack = Actions.AttackAsync(w.TableId, w.Guard, 0, null, null, default, new MapPoint(4.5, 5.5));
+        var proposal = await WaitForProposalAsync(w.TableId);
+        Queue.Reject(proposal.Id);
+        await attack;
+
+        StringAssert.Contains(proposal.Summary, "Stranger is there");
+        Assert.AreEqual(strangerId, proposal.TargetId);
+    }
+
+    [TestMethod]
+    public async Task AgentUseSkill_LightChangesBeforeApproval_RolledWithTheApprovedModifier()
+    {
+        var w = await SetupAsync(ambient: 0);
+        SignInAsAgent(w.TableId);
+
+        var check = Actions.UseSkillAsync(w.TableId, w.Guard, "Awareness", null, 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(w.TableId);
+        SignInAsGm();
+        await SetAmbientAsync(w, 1);
+        SignInAsAgent(w.TableId);
+        Assert.IsTrue(Queue.Approve(proposal.Id));
+        var result = await check;
+
+        Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "(-4 AS (dark))", "rolled with the approved -4");
+        StringAssert.Contains(result.Message, "The light changed since the proposal (the map now suggests no light modifier)");
     }
 }

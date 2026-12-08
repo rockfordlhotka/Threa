@@ -119,6 +119,7 @@ else
                         OnCharacterChanged="SaveCharacterAsync"
                         AvailableTargets="@GetAvailableTargets()"
                         OnInitiateTargeting="HandleInitiateTargeting"
+                        OnTargetingStarted="HandleTargetingStarted"
                         ActivityEntries="@activityLog"
                         GetActivityCssClass="PlayView.ActivityClass" />
         }
