@@ -61,4 +61,37 @@ public static class GameRules
     /// <summary>Up to this distance (meters) range doesn't make things harder to notice; past it -1 AS per
     /// doubling (GAME_RULES_SPECIFICATION.md "Noticing at Range"; the battle map's `MapNoticing`).</summary>
     public const double NoticingFreeMeters = 25;
+
+    // Light in the rules (GAME_RULES_SPECIFICATION.md "Light and Darkness" "Modifiers"; Rocky 2026-12-07;
+    // the battle map's `LightRules`, design/BATTLE_MAP.md "Light in the rules (stage 16)")
+
+    /// <summary>A ranged attack on a target in dim light (as the attacker sees it): +1 TV.</summary>
+    public const int DimRangedAttackTV = 1;
+
+    /// <summary>A melee attack on a target the attacker can't see (in the dark, only sensed): +2 TV.</summary>
+    public const int UnseenMeleeAttackTV = 2;
+
+    /// <summary>Firing blind at a spot (a ranged attack on a target the attacker can't see): +4 TV.</summary>
+    public const int FiringBlindTV = 4;
+
+    /// <summary>Noticing (and other "uses sight" checks) in dim light: -2 AS.</summary>
+    public const int NoticingDimAS = -2;
+
+    /// <summary>Noticing in the dark (sound and touch only), or what is noticed can't be seen: -4 AS.</summary>
+    public const int NoticingDarkAS = -4;
+
+    /// <summary>Fine visual work (lockpicking, first aid, repair, forgery) in dim light: -1 AS.</summary>
+    public const int FineWorkDimAS = -1;
+
+    /// <summary>Fine visual work in the dark: -4 AS (reading is impossible).</summary>
+    public const int FineWorkDarkAS = -4;
+
+    /// <summary>Stealth (hiding, sneaking) in dim light: +1 AS.</summary>
+    public const int StealthDimAS = 1;
+
+    /// <summary>Stealth in the dark: +2 AS.</summary>
+    public const int StealthDarkAS = 2;
+
+    /// <summary>Stealth while carrying a lit light (or glowing), whatever the light around: -2 AS.</summary>
+    public const int StealthCarryingLightAS = -2;
 }

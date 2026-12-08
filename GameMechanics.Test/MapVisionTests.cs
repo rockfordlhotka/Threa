@@ -544,8 +544,10 @@ public class MapVisionTests : TestBase
         Assert.IsFalse(facts.CanSee);
         Assert.AreEqual((0.0, 0, Combat.CoverType.None), (facts.Meters, facts.RangeValue, facts.SuggestedCover), "no distance, no cover");
         Assert.AreEqual("can't see it", facts.Describe());
-        Assert.AreEqual("You can't see Guard.", MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, "Guard"));
-        Assert.AreEqual("You can't see Guard.", MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts, "Guard"));
+        // Stage 16: the refusal offers firing blind at a spot instead
+        Assert.AreEqual("You can't see Guard: fire blind at a spot instead (where you last saw it, or a point on the map).",
+            MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, "Guard"));
+        StringAssert.StartsWith(MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts, "Guard"), "You can't see Guard:");
         Assert.IsTrue(gmFacts.CanSee, "the GM's facts are the map's");
         Assert.IsTrue(gmFacts.Meters > 0);
     }

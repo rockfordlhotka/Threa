@@ -709,7 +709,12 @@ change (not a list in the rules):
 |---------|------------------|
 | **Not affected** | Most physical, mental and social skills |
 | **Uses sight** | Attacks, noticing (Awareness), aimed spells |
-| **Fine visual work** | Lockpicking, medical treatment, repair, forgery, reading |
+| **Fine visual work** | Lockpicking, medical treatment, repair, forgery |
+| **Reading** | Reading and writing: fine visual work, impossible in the dark |
+| **Stealth** | Hiding, sneaking: better in the dark, given away by a carried light |
+
+Combat skills always count as "uses sight" (the light on the target, "Modifiers" below). The settings existing
+skills got are listed in design/BATTLE_MAP.md "Built (stage 16)" (Rocky to confirm).
 
 ### Modifiers
 
@@ -770,8 +775,8 @@ modifier** on top of the light modifier above (noticing -2 AS dim, -4 AS dark):
 
 Each band runs to the next doubling (99 m is still -1). Through 7× binoculars a still person 200 m away
 counts as 28.6 m: no modifier. (Defaults Rocky proposed and hasn't objected to: to confirm.) The battle map
-works it out (`MapNoticing`, BATTLE_MAP.md "Far sight"); stage 16 adds it to skill checks and to NPC agents'
-`get_surroundings`. Weapon scopes keep their own attack modifiers (RANGED_WEAPONS_SCIFI.md); this is
+works it out (`MapNoticing`, BATTLE_MAP.md "Far sight"); stage 16 added it to skill checks (noticing a character you
+name) and to NPC agents' `get_surroundings`. Weapon scopes keep their own attack modifiers (RANGED_WEAPONS_SCIFI.md); this is
 about seeing.
 
 ### Light Sources

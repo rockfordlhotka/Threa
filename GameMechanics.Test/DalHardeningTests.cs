@@ -95,6 +95,44 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(0, await CountAsync("SELECT IsNpc FROM SceneExploration WHERE CharacterId = 601"), "a player character's row stays the party's");
     }
 
+    // Migration 19 (battle map stage 16): every skill definition gets a sight setting by its id or category; a
+    // setting the GM chose is kept
+    [TestMethod]
+    public async Task EnsureSchema_VersionEighteenDatabase_GivesEachSkillItsSightSetting()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 19;
+            INSERT OR REPLACE INTO Skills (Id, Name, Json) VALUES
+                ('awareness', 'Awareness', '{""Id"":""awareness"",""Name"":""Awareness"",""Category"":0}'),
+                ('hiding', 'Hiding', '{""Id"":""hiding"",""Name"":""Hiding"",""Category"":2}'),
+                ('lockpick', 'Lockpick', '{""Id"":""lockpick"",""Name"":""Lockpick"",""Category"":99}'),
+                ('reading-already-speak', 'Reading (already speak)', '{""Id"":""reading-already-speak"",""Name"":""Reading (already speak)"",""Category"":5}'),
+                ('archery', 'Archery', '{""Id"":""archery"",""Name"":""Archery"",""Category"":1}'),
+                ('conning', 'Conning', '{""Id"":""conning"",""Name"":""Conning"",""Category"":3}'),
+                ('chef', 'Chef', '{""Id"":""chef"",""Name"":""Chef"",""Category"":4,""Sight"":0}');");
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
+        async Task<SkillSight> SightOf(string id) => (SkillSight)await CountAsync($"SELECT json_extract(Json, '$.Sight') FROM Skills WHERE Id = '{id}'");
+        Assert.AreEqual(SkillSight.UsesSight, await SightOf("awareness"));
+        Assert.AreEqual(SkillSight.Stealth, await SightOf("hiding"));
+        Assert.AreEqual(SkillSight.FineVisualWork, await SightOf("lockpick"));
+        Assert.AreEqual(SkillSight.Reading, await SightOf("reading-already-speak"));
+        Assert.AreEqual(SkillSight.UsesSight, await SightOf("archery"));
+        Assert.AreEqual(SkillSight.NotAffected, await SightOf("conning"));
+        Assert.AreEqual(SkillSight.NotAffected, await SightOf("chef"), "a setting already there (the GM's) is kept");
+        var awareness = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("awareness");
+        Assert.AreEqual(SkillSight.UsesSight, awareness!.Sight, "the DAL reads it");
+    }
+
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
     // treatment times, on the definitions and on the characters' copies
     [TestMethod]

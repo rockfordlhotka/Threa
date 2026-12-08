@@ -536,14 +536,14 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 
 ## Lighting
 
-**Designed (Rocky 2026-12-07): stages 12-16; stages 12-15 built.** The rules are GAME_RULES_SPECIFICATION.md
+**Designed (Rocky 2026-12-07): stages 12-16; all built.** The rules are GAME_RULES_SPECIFICATION.md
 "Light and Darkness"; this is the map's side. What exists already (stage 5): lights on the document
 (radii, color, cone, on/off, blocked by walls or not), lit area as each light's own visibility
 polygon cut to its cone, vision as sight ∩ lit, a torch on an object token (all round); stage 12 added
 placing and switching lights by hand, cones on object tokens and window kinds; stage 13 facing; stage 14
 lights that move with characters; stage 15 magical darkness, invisibility and senses; far sight
-(binoculars, spyglasses, scopes, far-sight spells) between stages 15 and 16. What's missing: light in the
-rules (stage 16).
+(binoculars, spyglasses, scopes, far-sight spells) between stages 15 and 16; stage 16 light in the rules
+(modifiers, firing blind, passive defense against the unseen, skills' sight settings, noticing at range).
 
 ### One light, wherever it is
 
@@ -1007,9 +1007,123 @@ those outside see in: no rule needed, the geometry does it.
   skill tiles suggest the light modifier from the light at the character's token; the GM can change
   it. Stealth gets the carrying-a-light penalty from the character's lit lights.
 - NPC agents get the same facts and modifiers (`get_surroundings` reports light; `attack` suggests).
-- **Noticing at range** (built with "Far sight", not wired): noticing checks add `MapNoticing.ModifierFor` (the
+- **Noticing at range** (built with "Far sight"): noticing checks add `MapNoticing.ModifierFor` (the
   distance, moved this round, the viewer's far sight toward the target) to the light modifier, and
   `get_surroundings` reports it per token seen.
+
+**Built (stage 16): light in the rules.**
+
+- **The rules in one place** (`GameMechanics/Map/LightRules.cs`, pure; the numbers are `GameRules`':
+  `DimRangedAttackTV` 1, `UnseenMeleeAttackTV` 2, `FiringBlindTV` 4, `NoticingDimAS` -2, `NoticingDarkAS` -4,
+  `FineWorkDimAS` -1, `FineWorkDarkAS` -4, `StealthDimAS` 1, `StealthDarkAS` 2, `StealthCarryingLightAS` -2).
+  `MapSeenLight` (Bright, Dim, Dark, Unseen) is the light on a target as a viewer sees it; `LightRules.Attack`
+  gives an attack's TV modifier (`LightModifier`: value and reason), `LightRules.ForCheck` a check's AS
+  modifier (`SkillLightSuggestion`, with `CantRead`).
+- **What a character sees, for the rules**: `SceneVisibility.GetRulesSightAsync` gives `SceneRulesSight`: the
+  character's **own** eye (a party member's from `GetAsync`, an NPC's from `GetNpcSightAsync`; never the party's
+  Shared vision: each character attacks, defends and notices with its own sight, Questions #4), the scene's light
+  field and walls, its token now. `SightingOf` (Unseen / Sensed / Seen; a player character looking at an NPC the
+  GM hid from the players is tested with the same `MapVision.See`), `LightOn` (`MapVision.LightOn`: Unseen unless
+  Seen, so only sensed within 1.5 m counts as unseen, Questions #3; else Bright when a point of the footprint clear
+  of walls is lit Bright **as the viewer sees it**, `MapSenses.PerceivedToward`: low-light vision, a far sight that
+  gathers light; else Dim: dim light, darkvision's dark, thermal sight), `LightAt` (the light at a token as it is),
+  `SeesIn` (the light at its own token as it sees in it, darkvision and low-light applied; thermal sight doesn't
+  help close work) and `NoticingModifier` (`MapNoticing.ModifierFor` with the token as stored now: its facing aims
+  its far sight).
+- **Map facts** (`MapQueries.GetFactsAsync`): `MapTargetFacts.TargetLight` (the attacker's own sight; `TargetUnseen`),
+  `AttackerLightLevel`, `TargetLightLevel`; `Describe` adds ", dim light" or ", can't see it (only sensed in the dark)".
+  It now computes the attacker's sight for every caller (the GM's and the agent's too, so a GM attacking with an
+  NPC from the GM table makes that NPC look, as its agent's `attack` does). `CanSee` stays what the caller's side may
+  know (a player with Shared vision learns of a target the party sees); `TargetLight` is the attacker's own.
+- **The suggestion, as cover** (`MapTargeting.SuggestedLight`, `DefenderLightTV`): from the attack's facts (taken
+  when it was built) or its blind spot: ranged dim +1, ranged unseen +4 (firing blind where it is sensed), melee
+  unseen +2, struck blind +2. It is the **defender's** side, as cover: `TargetingDefenderData.LightTV` (0 to 4,
+  `DefenseChoices.LightTV`, validated), added by `TargetingResolver` to the TV of melee (after the defense) and ranged
+  (with cover, moving, prone, size: they stack) attacks, in the breakdown as "+ 1 (light)". The defender panel has a
+  **Light** select starting at the suggestion ("The map suggests +1 TV (dim light on the target)"; "changed to"), shown
+  for melee and ranged, and its total TV modifier adds it to cover's; the attacker panel shows "Light: +1 TV (...)
+  (the defender's side can change it)". A defender who never answered gets it with the passive defense at round end
+  (`ExchangePayments.EndOfRoundAsync`); an NPC agent's `defend` takes `light`, default the suggestion.
+- **Firing blind** replaces the refusal for an unseen target: `MapTargeting.Refusal` for a target the side doesn't
+  see now says "You can't see Guard: fire blind at a spot instead (where you last saw it, or a point on the map)."
+  `MapQueries.LastSeenSpotAsync` gives the side's last-seen marker of a token (the character's own or the party's
+  with Shared vision; an NPC's own); `MapQueries.PlanBlindAttackAsync(table, attacker, spot)` gives a `MapBlindSpot`:
+  the character token whose footprint holds the spot (the nearest middle; any character, a GM-hidden NPC too: it's a
+  shot in the dark) with its name, the facts to the spot (distance and range value, melee reach, line of sight to
+  the spot; the cover is the target's own), or a refusal (no map, off the map, a wall in the way).
+  `AttackOptions.AimBlind` builds the attack (`TargetingAttackerData.BlindSpot`, `FiredBlind`, kept through the panel's
+  edits): beyond Extreme or out of reach is refused as for any attack. A token there: the exchange starts against
+  it (the attacker's modal says "Firing blind at a spot" and "Whoever is at the spot", not the name); nobody there:
+  `ExchangePayments.FireBlindMissAsync` (`TargetedExchange`) makes the attack anyway on the stored attacker in one unit
+  of work (ends concentration, pays, ends parry mode, a ranged attack uses its rounds), logs "Alia fires blind with
+  the Bow and hits nothing." and tells the GM with a notice in the trigger prompt panel (`TriggerPromptQueue`,
+  "...at (12, 4): nothing is there, so the attack misses. Your call what else it could hit."). **Players**: the
+  Actions tab's refusal for an unseen target offers "Fire blind at where you last saw Guard" (ranged; "Strike blind"
+  for melee) when there is a marker; the Map tab's Area tool, with a circle placed, offers **Fire blind here** at its
+  middle (the first ranged weapon, else a melee strike). **The GM table**: the GM sees every token, so an NPC's attack
+  on a target it doesn't see goes ahead at the suggested +4 / +2 (the GM's "Allow anyway" still covers the map's
+  refusals). **NPC agents**: `attack` with `atX`/`atY` (no target) fires blind; a named target the NPC doesn't see is
+  refused with where it last saw it.
+- **Unseen attackers**: `DefenseOptions.AgainstUnseenAttacker` (`AttackerUnseen`: `GetAvailable` gives Passive only,
+  `Validate` refuses the rest, "You can't see the attacker: passive defense only."), from
+  `MapQueries.AttackerUnseenAsync(table, defender, attacker)` (the facts from the defender's side, its own sight). The
+  targeting modal reads it for the defender's side (player, GM modal, GM's NPC) and the panel shows the warning and
+  disables the active defenses; the agent's `defend` context applies it.
+- **Skills' sight setting**: `SkillSight` (Not affected, Uses sight, Fine visual work, **Reading**, **Stealth**) on the
+  skill definition (`Skill.Sight`, `SkillDefinitionEdit.Sight`; the GM's skill editor, "Light (sight)", with a hint per
+  setting; a combat skill shows "Uses sight", fixed: `SkillSightRules.Effective`). Checks read the definition loaded
+  with the character (`SkillSightRules.Of`, by id then name; without definitions the defaults by id and category), so
+  characters' copies of their skills aren't changed. `SkillCheckContext.Sight` (`Find`, `ForChip`, `ForAnyone`: the
+  standard skill tiles too). **Migration 19** (`AddSkillSight`) sets it on every skill definition that has none, by
+  `SkillSightDefaults`; `TestDataSeeder` does the same.
+- **Use Skill** (`SkillCheckMode`, the Actions tab, and the standard skill tiles through it): a **Light** card for a
+  skill whose setting isn't Not affected: for Uses sight, "What is noticed" (the table's characters; nothing in
+  particular: the light here), the AS modifier (a number the GM can change on the GM table; shown to a player) and
+  "The map suggests -4 AS (dark)" (`MapQueries.GetCheckLightAsync`: the light at the actor's token as it is and as it
+  sees in it, and for a named target the light on it as the actor sees it, its distance and `NoticingRange`; a player
+  learns nothing of a target the character doesn't see: Unseen, no distance). `CombatService.UseSkill` takes the
+  `LightModifier` (added to the skill AS for the roll; the log line says "Awareness (-4 AS (dark)) AS ..."). Reading in
+  the dark: **refused** for players and NPC agents ("It's too dark to read."), a warning the GM may roll past.
+- **Stealth**: `LightRules.ForCheck` gives -2 AS while the character carries a lit light (`EffectLights.On`: any active
+  effect with a light, items or spells), else +1 / +2 by the light at its token as it is (what others see it in).
+- **NPC agents**: `get_surroundings` gives each token's `Light` (as the NPC sees it) and `NoticingModifier` (0 when
+  unseen), and the NPC's `LightHere` and `SeesInHere`; `attack` puts the light's modifier in the GM's summary and
+  fires blind at `atX`/`atY`; `defend` takes `light` and is passive only against an attacker it doesn't see;
+  `use_skill` takes `noticeId` and applies the suggestion (in the GM's proposal; reading in the dark refused). The tool
+  descriptions and SKILL.md say so.
+- **Skill sight mapping** (`SkillSightDefaults`, migration 19; Rocky to confirm): Uses sight: Awareness, Tracking and
+  every Combat skill; Stealth: Hiding, Silent movement; Fine visual work: Lockpick, Traps, Cartography, every Crafting
+  skill (Blacksmith, Carving, Chef, Cooking, Electronics, Forgery, Gunsmith, Herbalist, Jeweler, Masonry), every
+  Medical skill (First aid, Medical tech / nurse / doctor / surgeon, Nursing, Doctor); Reading: Reading (already
+  speak), Reading (don't speak), Writing (already read); everything else Not affected (the other standard skills,
+  Knowledge, Social, Movement, Mana and spells, vehicles and piloting, the comp operators, Pickpocket, Intimidation
+  counts as Uses sight only because it is a Combat skill).
+- Tests: `MapLightRulesTests` (every row of the table for attacks and checks, stealth with a lit light, no map, noticing
+  a target with its range, the default mapping, combat skills, `LightOn` with senses and only sensed, passive-only
+  options, the light in melee and ranged resolution stacking with cover, firing blind's suggestion; on a scene: dim
+  light +1, bright none, low-light vision, a sensed guard +2/+4, an unseen guard refused with firing blind offered, the
+  last-seen spot, the blind spot on him / empty / behind a wall / off the map / out of reach, a blind miss paid, logged
+  and noticed, the unseen attacker with and without Shared vision, the check light in the dark and with darkvision,
+  noticing a far guard still and moving, through binoculars facing him or not, a player naming a guard she doesn't
+  see, stealth with a torch, the seeded sight settings, the roll with a light modifier; the agent's surroundings,
+  a sensed target at +2, an unseen one refused with where it last saw her, firing blind at an empty spot and at her
+  spot, passive-only defense with +4, Awareness in the dark and noticing a far target in dim light), and
+  `DalHardeningTests.EnsureSchema_VersionEighteenDatabase_GivesEachSkillItsSightSetting` (migration 19).
+- Decisions (Rocky to confirm): **Reading** and **Stealth** are two more values of the one sight setting (not flags of
+  their own), so the GM picks one thing per skill; reading in the dark is **refused** (players, agents), the GM's call
+  on the GM table; a combat skill always counts as Uses sight (Intimidation too); the carried-light penalty
+  **replaces** the dim/dark bonus (the table's "or"); stealth reads the light at the token as it is, noticing and close
+  work the light as the actor sees it; noticing an **unseen** target takes -4 and no range modifier (no distance by
+  sight; a player learns no distance); the light's TV modifier is the **defender's** side like cover (0-4), for melee too;
+  firing blind at a spot with nobody there still costs the action and the rounds; a blind shot hits whoever is there,
+  a GM-hidden NPC or a friend included; the light modifier for a Use Skill check is a number only the GM can change.
+- Known limits: a skill with pre-use concentration starts it without the light (the roll comes later, without a
+  modifier); an attribute check (Action) has no sight setting; the attacker's panel still shows the defender's
+  side read-only with its choices once the exchange is under way (a blind shot's target is named in the result);
+  thermal sight counts as Dim for attacks (Rocky's rule: "as Dim") whatever the light; the Map tab's spot is picked
+  with the Area tool's circle (no click-to-aim mode); the GM table's NPC attack on a target it doesn't see isn't
+  aimed at a spot (the GM knows where it is); the project's CLAUDE.md still describes far sight and the unseen
+  refusal as before stage 16.
 
 ### Visibility: no fixed sight cap (built with stage 15)
 
@@ -1090,7 +1204,7 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   Players' and NPCs' sight alike.
 - **Items**: binoculars or a spyglass is a switchable while-equipped item effect with a far sight: raising them is
   the toggle (its `ToggleApCost`, the existing mechanics), lowering them the other way.
-- **Noticing at range** (stage 16 wires it into skill checks and `get_surroundings`): -1 AS per doubling of the
+- **Noticing at range** (stage 16 wired it into skill checks and `get_surroundings`): -1 AS per doubling of the
   distance past 25 m; a target that moved this round half that, rounded toward 0; far sight divides the distance by
   its magnification when the target is in its cone; added to the light modifiers (noticing -2 dim, -4 dark).
 - **Defaults for Rocky to confirm** (proposed 2026-12-07, not objected to): the noticing table (−floor(log2(d / 25))
@@ -1151,7 +1265,7 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   `EffectiveMeters`, `Doublings` (counted, so 50 m is exactly one), and for stage 16 `ModifierFor(viewer, target,
   metersPerSquare)` (edge to edge, `MapMovement.IsMoving` for moved this round, the viewer's magnification only when
   the target's middle is in a cone) and `MagnificationToward(viewer, target, mps)`; `SceneEye.MagnificationToward(tokenNow,
-  point)` for an eye, reading the token as stored now. Nothing calls them in the app yet: stage 16 adds them to the noticing checks and `get_surroundings`.
+  point)` for an eye, reading the token as stored now. Stage 16 calls them for noticing checks and `get_surroundings` ("Built (stage 16)").
 - Tests: `MapFarSightTests` (the noticing table still and moving, through ×7 and ×10, the 200 m binoculars case,
   magnification in and out of the cone and with a direction from facing, `ModifierFor` on tokens, the setting's
   bounds, form round trip and summaries, the state key turning; `See` in and out of the cone in 20 m of fog, the
@@ -1868,8 +1982,7 @@ answered the map reports the fact and applies nothing.
 
 1. **Light and darkness.** *Decided (Rocky 2026-12-07)*: GAME_RULES_SPECIFICATION.md "Light and
    Darkness" (levels, modifiers, unseen attackers and targets, senses, fuel); the map's side is
-   "Lighting" below, built in stages 12-16. Until stage 16 the map still uses its one switch (in the
-   dark a character sees only within 1.5 m, `MapVision.Darkness`) and applies no modifier.
+   "Lighting" below, built in stages 12-16 (stage 16 applies the modifiers: "Built (stage 16)").
 2. **Cover from people.** Does a character between attacker and target give cover? Does firing
    into melee risk the friend?
 3. **Token size.** Footprint by species; do Large targets (-1 TV in `TargetSize`) take more room?
@@ -1916,7 +2029,7 @@ One PR each; each leaves the app working.
     15b. **Far sight** (built; "Far sight"): binoculars, spyglasses, scopes and far-sight spells as a sense
     (magnification, cone by facing, fog reach, sees through fog, light gathering), in vision for players and
     NPCs; the templates; the noticing-at-range rule (`MapNoticing`) for stage 16.
-16. **Light in the rules**: light in the map facts, suggested modifiers, firing blind, passive-only
+16. **Light in the rules** (built): light in the map facts, suggested modifiers, firing blind, passive-only
     defense against unseen attackers, the skills' sight setting and its suggestion in skill checks,
     stealth while carrying a light, noticing at range (`MapNoticing`); NPC agents too.
 17. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,

@@ -22,6 +22,13 @@
                 <!-- Defense Type -->
                 <div class="mb-3">
                     <label class="form-label fw-bold">Defense Type</label>
+                    @if (!IsReadOnly && Options.AttackerUnseen)
+                    {
+                        @* Stage 16: you can't defend against what you don't see coming *@
+                        <div class="alert alert-warning py-1 px-2 small mb-2" data-testid="defense-unseen-attacker">
+                            <i class="bi bi-eye-slash"></i> @GameMechanics.Combat.DefenseOptions.UnseenAttackerReason
+                        </div>
+                    }
                     <div class="d-grid gap-1">
                         <div class="form-check">
                             <input class="form-check-input" type="radio" name="defenseType" id="defPassive"
@@ -37,12 +44,12 @@
                         <div class="form-check">
                             <input class="form-check-input" type="radio" name="defenseType" id="defDodge"
                                    checked="@(defenseType == DefenseType.Dodge)"
-                                   disabled="@(IsReadOnly || !Options.CanActiveDefense)"
+                                   disabled="@(IsReadOnly || !CanUse(DefenseType.Dodge))"
                                    @onchange="() => SetDefenseType(DefenseType.Dodge)">
-                            <label class="form-check-label @(!Shown(Options.CanActiveDefense) ? "text-muted" : "")" for="defDodge">
+                            <label class="form-check-label @(!Shown(CanUse(DefenseType.Dodge)) ? "text-muted" : "")" for="defDodge">
                                 <strong>Dodge</strong>
-                                <small class="@(!Shown(Options.CanActiveDefense) ? "text-danger" : "text-muted") d-block">
-                                    @(Shown(Options.CanActiveDefense) ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : UnavailableReason)
+                                <small class="@(!Shown(CanUse(DefenseType.Dodge)) ? "text-danger" : "text-muted") d-block">
+                                    @(Shown(CanUse(DefenseType.Dodge)) ? "TV = Dodge AS + roll (1 AP + 1 FAT)" : UnavailableReason)
                                 </small>
                             </label>
                         </div>
@@ -52,11 +59,11 @@
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="defenseType" id="defParry"
                                        checked="@(defenseType == DefenseType.Parry)"
-                                       disabled="@(IsReadOnly || !Options.CanParry)"
+                                       disabled="@(IsReadOnly || !CanUse(DefenseType.Parry))"
                                        @onchange="() => SetDefenseType(DefenseType.Parry)">
-                                <label class="form-check-label @(!Shown(Options.CanParry) ? "text-muted" : "")" for="defParry">
+                                <label class="form-check-label @(!Shown(CanUse(DefenseType.Parry)) ? "text-muted" : "")" for="defParry">
                                     <strong>Parry</strong>
-                                    <small class="@(!Shown(Options.CanParry) ? "text-danger" : "text-muted") d-block">
+                                    <small class="@(!Shown(CanUse(DefenseType.Parry)) ? "text-danger" : "text-muted") d-block">
                                         @GetParryHint()
                                     </small>
                                 </label>
@@ -68,12 +75,12 @@
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="defenseType" id="defShield"
                                        checked="@(defenseType == DefenseType.ShieldBlock)"
-                                       disabled="@(IsReadOnly || !Options.CanShieldBlock)"
+                                       disabled="@(IsReadOnly || !CanUse(DefenseType.ShieldBlock))"
                                        @onchange="() => SetDefenseType(DefenseType.ShieldBlock)">
-                                <label class="form-check-label @(!Shown(Options.CanShieldBlock) ? "text-muted" : "")" for="defShield">
+                                <label class="form-check-label @(!Shown(CanUse(DefenseType.ShieldBlock)) ? "text-muted" : "")" for="defShield">
                                     <strong>Shield Block</strong>
-                                    <small class="@(!Shown(Options.CanShieldBlock) ? "text-danger" : "text-muted") d-block">
-                                        @(Shown(Options.CanShieldBlock)
+                                    <small class="@(!Shown(CanUse(DefenseType.ShieldBlock)) ? "text-danger" : "text-muted") d-block">
+                                        @(Shown(CanUse(DefenseType.ShieldBlock))
                                             ? $"{Options.ShieldName ?? "Shield"}: Shield AS + roll vs 8 to absorb; TV stays passive (1 AP + 1 FAT)"
                                             : UnavailableReason)
                                     </small>
@@ -141,6 +148,27 @@
                     </div>
                 }
 
+                <hr />
+                <div class="mb-3">
+                    @* Stage 16: the light's TV modifier, suggested by the map as cover is; the defender (or the GM) can change it *@
+                    <label class="form-label fw-bold" for="defenderLight">Light (affects attacker's TV)</label>
+                    <select class="form-select form-select-sm" id="defenderLight" data-testid="defense-light"
+                            disabled="@IsReadOnly"
+                            @bind="lightTV" @bind:after="OnDataChanged">
+                        <option value="0">None (+0 TV)</option>
+                        <option value="1">Dim light on you, ranged (+1 TV)</option>
+                        <option value="2">Attacker can't see you, melee (+2 TV)</option>
+                        <option value="3">+3 TV</option>
+                        <option value="4">Fired blind, ranged (+4 TV)</option>
+                    </select>
+                    @if (MapSuggestedLight is { } suggestedLight && (suggestedLight.Value != 0 || lightTV != 0))
+                    {
+                        <small class="@(lightTV == suggestedLight.Value ? "text-info" : "text-warning") d-block" data-testid="defense-map-light">
+                            <i class="bi bi-lightbulb"></i> The map suggests @(suggestedLight.Value == 0 ? "no light modifier" : suggestedLight.Describe("TV"))@(lightTV == suggestedLight.Value ? "" : $"; changed to +{lightTV} TV")
+                        </small>
+                    }
+                </div>
+
                 @if (defenseType != DefenseType.Passive)
                 {
                     <hr />
@@ -171,7 +199,7 @@
             }
         </div>
         <div class="card-footer">
-            @if (ActionType != TargetingActionType.Medical && IsRangedAttack)
+            @if (ActionType != TargetingActionType.Medical && (IsRangedAttack || lightTV != 0))
             {
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <span>Total TV Modifier:</span>
@@ -241,6 +269,14 @@
     [Parameter]
     public bool MapSuggestsMoving { get; set; }
 
+    /// <summary>
+    /// The light's TV modifier the battle map suggests against this attack (stage 16,
+    /// <see cref="GameMechanics.Map.MapTargeting.SuggestedLight"/>: dim +1 ranged, unseen +2 melee, firing blind +4), or
+    /// null without a map: the starting light modifier, which the defender (or the GM) can change. Stacks with cover.
+    /// </summary>
+    [Parameter]
+    public GameMechanics.Map.LightModifier? MapSuggestedLight { get; set; }
+
     [Parameter]
     public EventCallback<TargetingDefenderData> OnDataUpdated { get; set; }
 
@@ -253,6 +289,7 @@
     private bool isProne;
     private bool isCrouching;
     private CoverType cover = CoverType.None;
+    private int lightTV;
     private int apBoost;
     private int fatBoost;
     private int defenseTVBoost;
@@ -267,6 +304,7 @@
             isProne = InitialData.IsProne;
             isCrouching = InitialData.IsCrouching;
             cover = InitialData.Cover;
+            lightTV = InitialData.LightTV;
             apBoost = InitialData.APBoost;
             fatBoost = InitialData.FATBoost;
             defenseCostType = InitialData.DefenseCostType;
@@ -279,7 +317,13 @@
                 cover = suggested;
             if (MapSuggestsMoving)
                 isMoving = true;
+            if (MapSuggestedLight is { } suggestedLight)
+                lightTV = suggestedLight.Value;
         }
+
+        // Stage 16: against an attacker the defender can't see, only passive defense
+        if (!IsReadOnly && Options.AttackerUnseen && defenseType != DefenseType.Passive)
+            defenseType = DefenseType.Passive;
 
         // The stance picks the defense (parry mode: Parry, Dodge Focus: Dodge, Block with Shield:
         // ShieldBlock) when it's available, until the defender picks one: then their choice, Passive
@@ -356,7 +400,8 @@
             CoverType.ThreeQuarters => 2,
             _ => 0
         };
-        return modifier;
+        // Stage 16: the light stacks with cover
+        return modifier + lightTV;
     }
 
     private async Task OnDataChanged()
@@ -387,12 +432,17 @@
             IsMoving = isMoving,
             IsProne = isProne,
             IsCrouching = isCrouching,
-            Cover = cover
+            Cover = cover,
+            LightTV = lightTV
         });
 
-    // Why an active defense isn't offered: the defender can't act at all, or can't pay
+    // Why an active defense isn't offered: the attacker can't be seen (stage 16), the defender can't act at all, or can't pay
     private string UnavailableReason =>
-        !Options.CanAct ? "Can't act (passed out, FAT 0 or VIT 1): passive only" : "Not enough resources";
+        Options.AttackerUnseen ? "You can't see the attacker: passive only"
+        : !Options.CanAct ? "Can't act (passed out, FAT 0 or VIT 1): passive only" : "Not enough resources";
+
+    // Whether the defense can be used now against this attack (the options' own list: stage 16's unseen attacker too)
+    private bool CanUse(DefenseType type) => Options.GetAvailable(ActionType).Contains(type);
 
     private static string Describe(CoverType c) => c switch
     {
@@ -406,6 +456,7 @@
 
     private string GetParryHint() =>
         IsReadOnly ? "TV = Weapon AS + roll (1 AP + 1 FAT)"
+        : Options.AttackerUnseen ? UnavailableReason
         : !Options.HasParryWeapon ? "Needs a melee weapon equipped"
         : !Options.CanAct ? UnavailableReason
         : Options.IsInParryMode ? $"FREE while in Parry Mode ({Options.ParryWeaponName}); a boost is still paid"

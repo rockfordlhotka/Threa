@@ -66,6 +66,18 @@ public sealed record NpcSurroundings
 
     /// <summary>Its movement this round (in combat).</summary>
     public NpcMovementLeft? Movement { get; init; }
+
+    /// <summary>
+    /// The light where the NPC stands (stage 16): Bright, Dim or Dark as it is (what others see it in: its stealth
+    /// gets +1 AS dim, +2 AS dark, unless it carries a lit light).
+    /// </summary>
+    public string? LightHere { get; init; }
+
+    /// <summary>
+    /// The light it sees in where it stands, its senses applied (low-light vision, darkvision): what close work
+    /// (fine visual work -1 dim / -4 dark; no reading in the dark) and noticing with no target take.
+    /// </summary>
+    public string? SeesInHere { get; init; }
 }
 
 /// <summary>
@@ -75,7 +87,11 @@ public sealed record NpcSurroundings
 /// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
 /// moved this round; <c>Down</c>: dead or passed out; <c>Facing</c>: the way a character faces, degrees
 /// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object); <c>OnlySensed</c>: it
-/// isn't seen, only sensed within 1.5 m in the dark (stage 15: unseen for the rules).
+/// isn't seen, only sensed within 1.5 m in the dark (stage 15: unseen for the rules). Stage 16: <c>Light</c>, the
+/// light the NPC sees it in for the rules (Bright; Dim: ranged attacks +1 TV, noticing -2 AS; Unseen: only sensed,
+/// melee +2 TV, ranged fires blind +4 TV, noticing -4 AS); <c>NoticingModifier</c>, the AS noticing it by sight
+/// takes for its distance (-1 per doubling past 25 m, halved when it moved this round, the NPC's far sight in its
+/// cone; 0 when unseen), added to the light's.
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -94,7 +110,9 @@ public sealed record NpcSeenToken(
     bool HiddenFromPlayers,
     int? Facing = null,
     string? FacingCompass = null,
-    bool OnlySensed = false);
+    bool OnlySensed = false,
+    string Light = "Bright",
+    int NoticingModifier = 0);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -297,6 +315,8 @@ public sealed class NpcMapQueries
         var self = ctx.Footprint(me);
         var now = CharacterChronicle.TableTime(ctx.Table);
         var byId = ctx.Tokens.ToDictionary(t => t.Id);
+        // Stage 16: the light on each token as the NPC sees it, and noticing at range (the same sight, cached)
+        var rules = await _visibility.GetRulesSightAsync(ctx.Scene, ctx.Tokens, now, npcId);
 
         var seen = new List<NpcSeenToken>();
         foreach (var id in sight.Eye.Sees)
@@ -316,7 +336,9 @@ public sealed class NpcMapQueries
                 t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t),
                 t.Kind == SceneTokenKind.Character ? MapFacing.Whole(t.Rotation) : null,
                 t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null,
-                sight.Eye.Sensed.Contains(id)));
+                sight.Eye.Sensed.Contains(id),
+                (rules?.LightOn(t) ?? MapSeenLight.Bright).ToString(),
+                rules != null && !LightRules.IsUnseen(rules.LightOn(t)) ? rules.NoticingModifier(t) : 0));
         }
 
         var markers = new List<NpcLastSeenMarker>();
@@ -385,7 +407,9 @@ public sealed class NpcMapQueries
             LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
             Doors = doors.OrderBy(d => d.Meters).ToList(),
             Lights = lights,
-            Movement = movement
+            Movement = movement,
+            LightHere = rules?.LightAt(me).ToString(),
+            SeesInHere = rules?.SeesIn.ToString()
         };
     }
 

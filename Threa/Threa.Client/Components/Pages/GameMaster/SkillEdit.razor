@@ -174,6 +174,28 @@ else
 
             <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.RequiresTarget)" />
             <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.RequiresLineOfSight)" />
+            <tr>
+                <td>Light (sight)</td>
+                <td>
+                    @if (vm.Model.IsCombatSkill)
+                    {
+                        <select class="form-control" disabled data-testid="skill-sight">
+                            <option>@GameMechanics.SkillSightRules.Label(SkillSight.UsesSight)</option>
+                        </select>
+                        <small class="text-muted">Combat skills always use sight (dim +1 TV ranged, unseen +2 TV melee, +4 firing blind).</small>
+                    }
+                    else
+                    {
+                        <select @bind="vm.Model.Sight" class="form-control" data-testid="skill-sight">
+                            @foreach (SkillSight sight in Enum.GetValues(typeof(SkillSight)))
+                            {
+                                <option value="@sight">@GameMechanics.SkillSightRules.Label(sight)</option>
+                            }
+                        </select>
+                        <small class="text-muted">@GameMechanics.SkillSightRules.Hint(vm.Model.Sight)</small>
+                    }
+                </td>
+            </tr>
             <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.IsFreeAction)" />
             <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.IsPassive)" />
             <TextAreaRow Property="vm.GetPropertyInfo<string?>(() => vm.Model.ActionDescription)" />

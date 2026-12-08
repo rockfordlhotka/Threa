@@ -1,4 +1,5 @@
 using System.Linq;
+using Threa.Dal.Dto;
 
 namespace GameMechanics;
 
@@ -6,6 +7,8 @@ namespace GameMechanics;
 /// Represents a skill available for a skill check — either a native character skill
 /// or a skill granted by a loaded skill chip.
 /// </summary>
+/// <param name="Sight">How light changes a check with it (stage 16, <see cref="SkillSightRules"/>): its definition's
+/// sight setting, combat skills Uses sight.</param>
 public record SkillCheckContext(
     string Name,
     string PrimaryAttribute,
@@ -14,19 +17,26 @@ public record SkillCheckContext(
     string SkillId = "",
     int PreUseConcentrationRounds = 0,
     int PostUseConcentrationRounds = 0,
-    int PostUseInterruptionPenaltyRounds = 0)
+    int PostUseInterruptionPenaltyRounds = 0,
+    SkillSight Sight = SkillSight.NotAffected)
 {
     /// <summary>
     /// A character's own skill, with its concentration settings. A medical skill's post-use
     /// rounds are its treatment time (<see cref="Combat.CombatService.Treat"/>), so a plain check
-    /// with it (diagnosing, say) starts no post-use concentration.
+    /// with it (diagnosing, say) starts no post-use concentration. Its sight setting is the default
+    /// for its id and category; <see cref="Find"/> reads the character's definition.
     /// </summary>
     public static SkillCheckContext For(SkillEdit skill) =>
+        For(skill, SkillSightRules.Effective(SkillSightDefaults.For(skill.Id, skill.Name, skill.Category), skill.Category));
+
+    /// <summary>A character's own skill with its sight setting <paramref name="sight"/>.</summary>
+    public static SkillCheckContext For(SkillEdit skill, SkillSight sight) =>
         new(skill.Name, skill.PrimaryAttribute, skill.AbilityScore,
             SkillId: skill.Id,
             PreUseConcentrationRounds: skill.PreUseConcentrationRounds,
             PostUseConcentrationRounds: skill.IsMedicalSkill ? 0 : skill.PostUseConcentrationRounds,
-            PostUseInterruptionPenaltyRounds: skill.IsMedicalSkill ? 0 : skill.PostUseInterruptionPenaltyRounds);
+            PostUseInterruptionPenaltyRounds: skill.IsMedicalSkill ? 0 : skill.PostUseInterruptionPenaltyRounds,
+            Sight: sight);
 
     /// <summary>
     /// The skill named <paramref name="nameOrId"/> the character can check: one of its own (by id
@@ -35,7 +45,7 @@ public record SkillCheckContext(
     public static SkillCheckContext? Find(CharacterEdit character, string nameOrId)
     {
         if (SkillLookup.Find(character, nameOrId) is { } own)
-            return For(own);
+            return For(own, SkillSightRules.Of(character, own.Id, own.Name, own.Category));
         var chip = character.GetChipGrantedSkills()
             .FirstOrDefault(g => g.SkillName.Equals(nameOrId, System.StringComparison.OrdinalIgnoreCase));
         return chip == null ? null : ForChip(character, chip);
@@ -43,11 +53,13 @@ public record SkillCheckContext(
 
     /// <summary>
     /// A skill a loaded chip grants the character (who hasn't learned it), at the chip's level
-    /// (<see cref="SkillLookup.GetChipSkillAbilityScore"/>). A chip carries no concentration settings.
+    /// (<see cref="SkillLookup.GetChipSkillAbilityScore"/>). A chip carries no concentration settings;
+    /// its sight setting is the definition's of that name.
     /// </summary>
     public static SkillCheckContext ForChip(CharacterEdit character, Items.GrantedSkillInfo granted) =>
         new(granted.SkillName, granted.PrimaryAttribute,
-            SkillLookup.GetChipSkillAbilityScore(character, granted), IsChipSkill: true);
+            SkillLookup.GetChipSkillAbilityScore(character, granted), IsChipSkill: true,
+            Sight: SkillSightRules.Of(character, null, granted.SkillName, SkillCategory.Other));
 
     /// <summary>
     /// The skill named <paramref name="name"/> for a check anyone can make: the character's own or a
@@ -60,9 +72,10 @@ public record SkillCheckContext(
     {
         if (Find(character, name) is { } known)
             return known;
+        var sight = SkillSightRules.Of(character, name.ToLowerInvariant(), name, SkillCategory.Standard);
         if (SkillLookup.Resolve(character, name) is { } untrained)
-            return new SkillCheckContext(untrained.Name, untrained.PrimaryAttribute, untrained.AbilityScore);
+            return new SkillCheckContext(untrained.Name, untrained.PrimaryAttribute, untrained.AbilityScore, Sight: sight);
         return new SkillCheckContext(name, primaryAttribute,
-            SkillLookup.GetUntrainedAbilityScore(character, name, primaryAttribute));
+            SkillLookup.GetUntrainedAbilityScore(character, name, primaryAttribute), Sight: sight);
     }
 }

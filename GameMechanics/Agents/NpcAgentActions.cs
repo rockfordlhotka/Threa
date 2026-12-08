@@ -261,17 +261,20 @@ public class NpcAgentActions
     /// NPC's first melee weapon (equipped, else unarmed).</param>
     /// <exception cref="AgentActionException">The attack can't be proposed.</exception>
     /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    /// <param name="at">Firing blind (stage 16): a spot on the map (squares) to attack instead of a target it sees
+    /// (where it last saw one, a noise); <paramref name="targetId"/> is then ignored. Whoever's token holds the spot
+    /// is attacked at +4 TV (ranged) or +2 (melee); with nobody there the attack misses (the GM is told).</param>
     public async Task<AgentActionResult> AttackAsync(Guid tableId, int npcId, int targetId, string? weapon,
-        AttackChoices? choices, CancellationToken cancellationToken = default)
+        AttackChoices? choices, CancellationToken cancellationToken = default, Map.MapPoint? at = null)
     {
-        var plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices);
+        var plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices, at);
         var proposal = Submit(new NpcProposal
         {
             TableId = tableId,
             NpcId = npcId,
             NpcName = plan.Npc.Name,
             Kind = ProposalKind.Attack,
-            TargetId = targetId,
+            TargetId = plan.Target?.CharacterId ?? 0,
             Summary = plan.Summary
         });
 
@@ -282,7 +285,7 @@ public class NpcAgentActions
         // The table may have moved on since the proposal: plan again with fresh state
         try
         {
-            plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices);
+            plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices, at);
         }
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
         {
@@ -290,6 +293,14 @@ public class NpcAgentActions
         }
 
         var npc = plan.Npc;
+        if (plan.Target == null)
+        {
+            // Fired blind at a spot where nothing is: the attack is made, and misses (the GM is told)
+            var miss = await _exchange.FireBlindMissAsync(tableId, npc.Id, npc.Name, plan.Attack, Map.MapQueries.SpotText(at));
+            return miss.Done
+                ? AgentActionResult.From(AgentActionOutcome.Done, $"{miss.Message} (Nothing was at {Map.MapQueries.SpotText(at)}.)", proposal.Id)
+                : AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the attack can't be made now: {miss.Message}", proposal.Id);
+        }
         var (interaction, _) = await _targeting.StartInteractionAsync(
             tableId, npc.Id, npc.Name, plan.Target.CharacterId, plan.Target.CharacterName, plan.Attack);
         // The exchange pays on the NPC as stored and confirms (ExchangePayments)
@@ -348,15 +359,17 @@ public class NpcAgentActions
             proposal.Id, exchange);
     }
 
-    private sealed record AttackPlan(CharacterEdit Npc, TableCharacterInfo Target, TargetingAttackerData Attack, string Summary);
+    // Target null: fired blind at a spot where nothing is (the attack misses)
+    private sealed record AttackPlan(CharacterEdit Npc, TableCharacterInfo? Target, TargetingAttackerData Attack, string Summary);
 
-    private async Task<AttackPlan> PlanAttackAsync(Guid tableId, int npcId, int targetId, string? weapon, AttackChoices? choices)
+    private async Task<AttackPlan> PlanAttackAsync(Guid tableId, int npcId, int targetId, string? weapon, AttackChoices? choices,
+        Map.MapPoint? at = null)
     {
         await RequireActiveTableAsync(tableId);
         var (npc, characters) = await FetchNpcAsync(tableId, npcId);
-        if (targetId == npcId)
+        if (at == null && targetId == npcId)
             throw new AgentActionException("An NPC can't attack itself.");
-        var target = characters.FirstOrDefault(c => c.CharacterId == targetId)
+        var target = at != null ? null : characters.FirstOrDefault(c => c.CharacterId == targetId)
             ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
         if (_targeting.GetActiveInteractionForAttacker(npcId) is { } busy)
             throw new AgentActionException($"{npc.Name} is already attacking {busy.DefenderName}; wait for that exchange to resolve.");
@@ -373,19 +386,42 @@ public class NpcAgentActions
             throw new AgentActionException($"{npc.Name} has no weapon \"{weapon}\". Weapons: " +
                 string.Join(", ", options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name))) + ".");
 
-        // The battle map, when one is up: the range category from the distance (unless the agent
-        // named one), and no line of sight, beyond Extreme or out of reach is refused (Rocky
-        // 2026-12-06: only the GM can allow those, from the GM table)
-        var facts = await _map.GetFactsAsync(tableId, npcId, targetId);
-        attack = options.WithMap(attack, facts, target.CharacterName, fillRange: choices.Range == null,
-            fillMoving: choices.MovingFromMap && !choices.IsMoving);
-        if (attack.IsRefusedByMap)
-            throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
-        // Stage 10: an NPC sees for itself, and can't target what it doesn't see (in the dark, say),
-        // as a player's character can't; only the GM can allow it, from the GM table
-        if (facts.Known && await _npcMap.SeesAsync(tableId, npcId, targetId) == false)
-            throw new AgentActionException(
-                $"{npc.Name} can't see {target.CharacterName} (get_surroundings lists what it sees). (The GM can allow it from the GM table.)");
+        Map.MapTargetFacts facts;
+        if (at is { } spot)
+        {
+            // Stage 16, firing blind at a spot: whoever's token holds it is attacked (+4 TV ranged, +2 melee);
+            // nobody there: the attack misses. A wall in the way, off the map, beyond Extreme, out of reach: refused
+            var blind = await _map.PlanBlindAttackAsync(tableId, npcId, spot);
+            attack = options.AimBlind(attack, blind, spot, fillRange: choices.Range == null,
+                fillMoving: choices.MovingFromMap && !choices.IsMoving);
+            if (attack.IsRefusedByMap)
+                throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+            facts = blind.Facts;
+            if (blind.TargetCharacterId is { } there)
+                target = characters.FirstOrDefault(c => c.CharacterId == there);
+        }
+        else
+        {
+            // The battle map, when one is up: the range category from the distance (unless the agent
+            // named one), and no line of sight, beyond Extreme or out of reach is refused (Rocky
+            // 2026-12-06: only the GM can allow those, from the GM table)
+            facts = await _map.GetFactsAsync(tableId, npcId, targetId);
+            attack = options.WithMap(attack, facts, target!.CharacterName, fillRange: choices.Range == null,
+                fillMoving: choices.MovingFromMap && !choices.IsMoving);
+            if (attack.IsRefusedByMap)
+                throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+            // Stage 10: an NPC sees for itself, and can't target what it doesn't see (in the dark, say);
+            // stage 16: it fires blind at a spot instead (where it last saw it). One it only senses within
+            // 1.5 m in the dark it attacks at +2 TV (melee) or +4 (ranged, firing blind at where it senses it)
+            if (facts.Known && await _npcMap.SeesAsync(tableId, npcId, targetId) == false)
+            {
+                var last = await _map.LastSeenSpotAsync(tableId, npcId, targetId);
+                throw new AgentActionException(
+                    $"{npc.Name} can't see {target.CharacterName} (get_surroundings lists what it sees): fire blind at a spot instead " +
+                    $"(attack with atX/atY{(last is { } l ? $"; it last saw {target.CharacterName} at {Map.MapQueries.SpotText(l)}" : "")}). " +
+                    "(The GM can allow it from the GM table.)");
+            }
+        }
 
         var cost = CombatService.GetAttackCost(attack);
         if (!attack.HasEnoughAmmo)
@@ -397,8 +433,12 @@ public class NpcAgentActions
             throw new AgentActionException(
                 $"{npc.Name} can't pay for the attack ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
 
-        var summary = $"{npc.Name} attacks {target.CharacterName} with {attack.WeaponName ?? "an unarmed strike"} " +
-                      $"(AS {attack.SkillAS}, {Describe(cost)}";
+        var summary = at is { } aimed
+            ? $"{npc.Name} {(attack.ActionType == TargetingActionType.RangedAttack ? "fires" : "strikes")} blind at {Map.MapQueries.SpotText(aimed)} " +
+              $"with {attack.WeaponName ?? "an unarmed strike"} ({(target != null ? $"{target.CharacterName} is there" : "nothing is there: it will miss")}; " +
+              $"AS {attack.SkillAS}, {Describe(cost)}"
+            : $"{npc.Name} attacks {target!.CharacterName} with {attack.WeaponName ?? "an unarmed strike"} " +
+              $"(AS {attack.SkillAS}, {Describe(cost)}";
         if (choices.CalledShotLocation is { } location)
             summary += $", called shot: {location}";
         if (attack.IsMoving)
@@ -406,8 +446,11 @@ public class NpcAgentActions
         if (attack.ActionType == TargetingActionType.RangedAttack && attack.Range is { } range
             && (choices.Range != null || attack.Map != null))
             summary += $", {range} range";
-        if (attack.Map is { Known: true } map)
+        if (attack.Map is { Known: true } map && at == null)
             summary += $"; on the map {map.Describe()}";
+        // Stage 16: the light's TV modifier the defender's side starts at
+        if (Map.MapTargeting.SuggestedLight(attack) is { Value: not 0 } light)
+            summary += $"; {light.Describe("TV")}";
         summary += ")";
 
         return new AttackPlan(npc, target, attack, summary);
@@ -437,6 +480,17 @@ public class NpcAgentActions
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
         return Map.MapTargeting.DefenderMoving(interaction.AttackerData);
+    }
+
+    /// <summary>
+    /// The light's TV modifier the battle map suggests against an attack on the NPC (stage 16: dim light on it +1
+    /// ranged, an attacker that can't see it +2 melee, firing blind +4 ranged; <see cref="Map.MapTargeting.SuggestedLight"/>):
+    /// the default when the agent doesn't name one, as on a player's defense panel.
+    /// </summary>
+    public async Task<int> GetSuggestedLightAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
+        return Map.MapTargeting.DefenderLightTV(interaction.AttackerData);
     }
 
     /// <summary>The defenses the NPC can use against an attack on it (passive is always one).</summary>
@@ -469,7 +523,8 @@ public class NpcAgentActions
             IsMoving = choices.IsMoving,
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
-            Cover = choices.Cover
+            Cover = choices.Cover,
+            LightTV = choices.LightTV
         };
         return options.Validate(withPreferred, attackType) is null ? preferred : null;
     }
@@ -562,7 +617,9 @@ public class NpcAgentActions
         var cost = CombatService.GetDefenseCost(defense);
         var summary = $"{npc.Name} defends against {interaction.AttackerName}'s " +
                       $"{interaction.AttackerData.WeaponName ?? Describe(interaction.AttackerData.ActionType)}: {choices.DefenseType}" +
-                      (cost is { } c ? $" ({Describe(c)})" : " (free)");
+                      (cost is { } c ? $" ({Describe(c)})" : " (free)") +
+                      (choices.LightTV != 0 ? $"; light +{choices.LightTV} TV" : "") +
+                      (options.AttackerUnseen ? $"; it can't see {interaction.AttackerName}: passive only" : "");
         return new DefensePlan(npc, interaction, options, summary);
     }
 
@@ -580,6 +637,8 @@ public class NpcAgentActions
 
         var (npc, _) = await FetchNpcAsync(tableId, interaction.DefenderId);
         var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
+        // Stage 16: against an attacker it doesn't see (the map from its side), passive defense only
+        options = options.AgainstUnseenAttacker(await _map.AttackerUnseenAsync(tableId, npc.Id, interaction.AttackerId));
         return (npc, interaction, options);
     }
 
@@ -595,13 +654,16 @@ public class NpcAgentActions
     /// a skill with pre-use concentration starts it instead of rolling. On approval it's checked
     /// again, rolled and logged.
     /// </summary>
+    /// <param name="noticeTargetId">Stage 16: the character the NPC notices (a "uses sight" check about it): the light
+    /// on it as the NPC sees it, and the noticing range modifier, instead of the light where the NPC stands.</param>
     /// <exception cref="AgentActionException">The check can't be made now.</exception>
     public async Task<AgentActionResult> UseSkillAsync(Guid tableId, int npcId, string? skill, string? attribute,
-        int targetValue, ActionCostType costType, int apBoost, int fatBoost, CancellationToken cancellationToken = default)
+        int targetValue, ActionCostType costType, int apBoost, int fatBoost, CancellationToken cancellationToken = default,
+        int? noticeTargetId = null)
     {
         await RequireActiveTableAsync(tableId);
         var cost = ActionCost.For(costType, apBoost, fatBoost);
-        var plan = await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost);
+        var plan = await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost, noticeTargetId);
         var proposal = Submit(new NpcProposal
         {
             TableId = tableId,
@@ -609,7 +671,8 @@ public class NpcAgentActions
             NpcName = plan.Npc.Name,
             Kind = ProposalKind.SkillCheck,
             Summary = $"{plan.Npc.Name} {plan.Description} vs TV {targetValue} ({Describe(cost)}" +
-                      (apBoost + fatBoost > 0 ? $", +{apBoost + fatBoost} boost" : "") + ")"
+                      (apBoost + fatBoost > 0 ? $", +{apBoost + fatBoost} boost" : "") +
+                      (plan.Light is { Value: not 0 } light ? $", {light.Describe("AS")}" : "") + ")"
         });
 
         var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
@@ -621,13 +684,13 @@ public class NpcAgentActions
         {
             // The table may have moved on since the proposal: check again with fresh state
             await RequireActiveTableAsync(tableId);
-            await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost);
+            var fresh = await PlanCheckAsync(tableId, npcId, skill, attribute, targetValue, cost, noticeTargetId);
             await ChangeNpcAsync(npcId, n =>
             {
                 outcome = skill != null
                     ? _combat.UseSkill(n, SkillCheckContext.Find(n, skill)
                         ?? throw new AgentActionException($"{n.Name} no longer has the skill \"{skill}\"."),
-                        targetValue, cost, apBoost + fatBoost)
+                        targetValue, cost, apBoost + fatBoost, fresh.Light)
                     : _combat.CheckAttribute(n, NormalizeAttribute(n, attribute!)
                         ?? throw new AgentActionException($"\"{attribute}\" isn't an attribute."),
                         targetValue, cost, apBoost + fatBoost);
@@ -650,9 +713,11 @@ public class NpcAgentActions
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id, check: check);
     }
 
-    private sealed record CheckPlan(CharacterEdit Npc, string Description);
+    // Light: the light's AS modifier the map suggests for the skill (stage 16), or null
+    private sealed record CheckPlan(CharacterEdit Npc, string Description, Map.LightModifier? Light = null);
 
-    private async Task<CheckPlan> PlanCheckAsync(Guid tableId, int npcId, string? skill, string? attribute, int targetValue, ActionCost cost)
+    private async Task<CheckPlan> PlanCheckAsync(Guid tableId, int npcId, string? skill, string? attribute, int targetValue, ActionCost cost,
+        int? noticeTargetId = null)
     {
         if ((skill == null) == (attribute == null))
             throw new AgentActionException("Name a skill or an attribute (not both).");
@@ -666,9 +731,14 @@ public class NpcAgentActions
                 ?? throw new AgentActionException($"{npc.Name} has no skill \"{skill}\". Its skills are in get_npc.");
             if (CombatService.SkillCheckRefusal(npc, context, cost) is { } refusal)
                 throw new AgentActionException(refusal);
+            // Stage 16: the light the map suggests for the skill's sight setting (the GM sees it in the proposal)
+            var suggestion = await SuggestCheckLightAsync(tableId, npc, context.Sight, noticeTargetId);
+            if (suggestion.CantRead is { } dark)
+                throw new AgentActionException($"{dark} {npc.Name} can't use {context.Name} in the dark (get_surroundings: SeesInHere).");
+            var light = suggestion.Modifier.Value != 0 ? suggestion.Modifier : null;
             return new CheckPlan(npc, context.PreUseConcentrationRounds > 0
                 ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore}, {context.PreUseConcentrationRounds} rounds, rolled when complete)"
-                : $"uses {context.Name} (AS {context.AbilityScore})");
+                : $"uses {context.Name} (AS {context.AbilityScore})", light);
         }
 
         var name = NormalizeAttribute(npc, attribute!)
@@ -678,6 +748,28 @@ public class NpcAgentActions
         if (!npc.ActionPoints.CanPay(cost))
             throw new AgentActionException($"{npc.Name} can't pay for the check ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
         return new CheckPlan(npc, $"makes a {name} check (AS {ActionAbilityScore.ForAttribute(npc, name)})");
+    }
+
+    /// <summary>
+    /// The light's AS modifier for a check by <paramref name="character"/> with a skill of sight setting
+    /// <paramref name="sight"/> (stage 16, <see cref="Map.LightRules.ForCheck"/>): from the map (the light where it
+    /// stands, or on <paramref name="noticeTargetId"/>'s token with the noticing range modifier) and its own lit
+    /// lights (stealth).
+    /// </summary>
+    private async Task<Map.SkillLightSuggestion> SuggestCheckLightAsync(Guid tableId, CharacterEdit character, Threa.Dal.Dto.SkillSight sight,
+        int? noticeTargetId)
+    {
+        if (sight == Threa.Dal.Dto.SkillSight.NotAffected)
+            return Map.SkillLightSuggestion.None;
+        string? targetName = null;
+        if (noticeTargetId is { } id)
+        {
+            var (_, characters) = await FetchNpcAsync(tableId, character.Id);
+            targetName = characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName
+                ?? throw new AgentActionException($"Character {id} isn't at this table.");
+        }
+        var light = await _map.GetCheckLightAsync(tableId, character.Id, noticeTargetId, targetName);
+        return Map.LightRules.ForCheck(sight, light, Effects.EffectLights.On(character).Count > 0);
     }
 
     // The character's attribute name for an agent's spelling, or null

@@ -36,9 +36,10 @@ public static class MapTargeting
     {
         if (!facts.Known || actionType == TargetingActionType.Medical)
             return null;
-        // Stage 5: the attacker's side doesn't see it now (the facts say nothing else)
+        // Stage 5: the attacker's side doesn't see it now (the facts say nothing else); stage 16: it can fire
+        // blind at a spot instead (where it last saw it, a point on the map), which is a shot at that spot
         if (!facts.CanSee)
-            return $"You can't see {targetName}.";
+            return $"You can't see {targetName}: fire blind at a spot instead (where you last saw it, or a point on the map).";
         var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
         if (!facts.HasLineOfSight)
             return $"{targetName} can't be seen from here: the map shows no line of sight.";
@@ -69,6 +70,24 @@ public static class MapTargeting
     /// </summary>
     public static bool DefenderMoving(TargetingAttackerData attack) =>
         attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetMoving: true };
+
+    /// <summary>
+    /// The light modifier the map suggests against <paramref name="attack"/> (stage 16, <see cref="LightRules.Attack"/>):
+    /// from the light on the target as the attacker saw it when the attack was built (dim ranged +1 TV, unseen melee
+    /// +2 TV) and firing blind at a spot (ranged +4 TV, melee +2); none without a map, in bright light or for a
+    /// medical action. Shown with its reason, as cover is: the defender (or the GM) can change it.
+    /// </summary>
+    public static LightModifier SuggestedLight(TargetingAttackerData attack)
+    {
+        if (attack.FiredBlind)
+            return LightRules.Attack(attack.ActionType, MapSeenLight.Unseen, firedBlind: true);
+        return attack.Map is { Known: true } facts
+            ? LightRules.Attack(attack.ActionType, facts.TargetLight)
+            : LightModifier.None;
+    }
+
+    /// <summary>The TV the light adds against <paramref name="attack"/> by default (<see cref="SuggestedLight"/>).</summary>
+    public static int DefenderLightTV(TargetingAttackerData attack) => SuggestedLight(attack).Value;
 }
 
 /// <summary>The shapes of an area template (design/BATTLE_MAP.md "Area effects").</summary>

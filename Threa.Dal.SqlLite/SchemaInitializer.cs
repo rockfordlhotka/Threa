@@ -39,6 +39,7 @@ internal static class SchemaInitializer
         new(16, "Battle maps: effect templates for darkness, invisibility and senses", AddSightTemplates),
         new(17, "Battle maps: a scene's visibility (fog, rain, a blizzard; null: clear)", AddSceneVisibility),
         new(18, "Battle maps: effect templates for far sight (binoculars, a spyglass, a scope, a far-sight spell)", AddFarSightTemplates),
+        new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -614,6 +615,33 @@ internal static class SchemaInitializer
                 CreatedAt = DateTime.UtcNow
             }, withId: false);
             insert.ExecuteNonQuery();
+        }
+    }
+
+    // Light in the rules (design/BATTLE_MAP.md "Light in the rules (stage 16)"): every skill definition gets a
+    // sight setting, by its id or category (SkillSightDefaults: Awareness and Tracking use sight, Hiding and
+    // Silent movement are stealth, Lockpick, Traps, Cartography, Crafting and Medical skills fine visual work,
+    // Reading and Writing reading, Combat skills use sight, the rest not affected). Only skills without one:
+    // the GM's choice is kept. Characters' copies of their skills aren't changed: checks read the definition
+    private static void AddSkillSight(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var skills = new List<(string Id, string? Name, long Category)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT Id, json_extract(Json, '$.Name'), COALESCE(json_extract(Json, '$.Category'), 0) FROM Skills WHERE json_extract(Json, '$.Sight') IS NULL";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                skills.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(2)));
+        }
+        foreach (var (id, name, category) in skills)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE Skills SET Json = json_set(Json, '$.Sight', @Sight) WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Sight", (int)SkillSightDefaults.For(id, name, (SkillCategory)category));
+            update.Parameters.AddWithValue("@Id", id);
+            update.ExecuteNonQuery();
         }
     }
 

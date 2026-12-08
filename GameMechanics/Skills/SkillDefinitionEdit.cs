@@ -167,6 +167,18 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         set => SetProperty(RequiresLineOfSightProperty, value);
     }
 
+    public static readonly PropertyInfo<SkillSight> SightProperty = RegisterProperty<SkillSight>(nameof(Sight));
+    /// <summary>
+    /// How much the skill depends on sight, so how light changes a check with it (GAME_RULES_SPECIFICATION.md
+    /// "Which Skills Light Affects"; design/BATTLE_MAP.md "Light in the rules (stage 16)"). Combat skills count
+    /// as Uses sight whatever it says (<see cref="SkillSightRules.Effective"/>).
+    /// </summary>
+    public SkillSight Sight
+    {
+        get => GetProperty(SightProperty);
+        set => SetProperty(SightProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> CanPumpWithFatigueProperty = RegisterProperty<bool>(nameof(CanPumpWithFatigue));
     public bool CanPumpWithFatigue
     {

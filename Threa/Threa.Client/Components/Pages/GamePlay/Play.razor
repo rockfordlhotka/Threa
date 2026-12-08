@@ -124,7 +124,14 @@ else
         }
         else if (activeTab == "Map" && table != null)
         {
-            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" OnTokenClicked="OnMapTokenClickedAsync" />
+            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" OnTokenClicked="OnMapTokenClickedAsync" OnFireBlind="OnMapFireBlindAsync" />
+            @if (mapBlindMessage != null)
+            {
+                <div class="alert alert-secondary py-1 px-2 mt-2 small d-flex align-items-center gap-2" data-testid="map-fire-blind-result">
+                    <i class="bi bi-eye-slash"></i> @mapBlindMessage
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-auto" @onclick="() => mapBlindMessage = null">Close</button>
+                </div>
+            }
             @if (mapTarget != null)
             {
                 @* A token clicked on the map: attack it through the same targeting as the Actions tab *@

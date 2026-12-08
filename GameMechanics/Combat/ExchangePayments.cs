@@ -640,7 +640,9 @@ public sealed class ExchangePayments : IDisposable
                         DefenseType = DefenseType.Passive,
                         Cover = Map.MapTargeting.DefenderCover(live.AttackerData),
                         // ...and moving, when the defender's token moved this round (stage 8)
-                        IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData)
+                        IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData),
+                        // ...and the light's modifier (stage 16: dim, unseen, firing blind)
+                        LightTV = Map.MapTargeting.DefenderLightTV(live.AttackerData)
                     });
                 });
             }
@@ -756,6 +758,75 @@ public sealed class ExchangePayments : IDisposable
         {
             books.Gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Firing blind at a spot where nothing is (stage 16, GAME_RULES_SPECIFICATION.md "Unseen Targets and
+    /// Attackers": "if nothing is there, the shot misses; the GM decides what the shot could hit"): there is no
+    /// defender, so no exchange; the attack is still made. As <paramref name="caller"/>, on the attacker as stored
+    /// in one unit of work: it pays (<see cref="CombatService.PayAttackCost"/>, ending parry mode), taking the action
+    /// ends concentration, a ranged attack uses its rounds; then the table's log says it hit nothing and the GM gets
+    /// a notice (<see cref="Map.TriggerPromptQueue"/>) with the spot, theirs to say what else it could hit.
+    /// </summary>
+    /// <param name="spotText">Where it was aimed, for the GM ("(12, 4)").</param>
+    public async Task<ExchangeStepResult> FireBlindMissAsync(IPrincipal caller, Guid tableId, int attackerId, string attackerName,
+        TargetingAttackerData attack, string spotText)
+    {
+        if (!attack.HasEnoughAmmo)
+            return new ExchangeStepResult(false,
+                $"Not enough ammo loaded for this attack ({attack.RoundsNeeded} rounds needed, {attack.CurrentLoadedAmmo} loaded).");
+        var (refusal, note) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
+        {
+            var stored = await portal.FetchAsync(attackerId);
+            if (await ActingForRefusalAsync(sp, stored, tableId) is { } notYours)
+                return ((string?)notYours, (string?)null);
+            if (stored.CannotActReason is { } cannotAct)
+                return ($"{cannotAct}: {stored.Name} can't attack.", null);
+            if (!combat.CanPayAttackCost(stored, attack))
+                return ("Not enough AP or FAT left for this attack.", null);
+            var broke = CombatService.EndConcentrationForAction(stored, "Took action");
+            combat.PayAttackCost(stored, attack);
+            _ = await stored.SaveAsync();
+            if (attack.ActionType == TargetingActionType.RangedAttack && attack.WeaponItemId != Guid.Empty)
+                await combat.ConsumeAmmoAsync(attackerId, attack.WeaponItemId, Math.Max(0, attack.CurrentLoadedAmmo - attack.RoundsNeeded));
+            return ((string?)null, broke);
+        }));
+        if (refusal != null)
+            return new ExchangeStepResult(false, refusal);
+
+        var how = attack.ActionType == TargetingActionType.RangedAttack ? "fires blind" : "strikes blind";
+        var with = attack.WeaponName is { Length: > 0 } weapon ? $" with {weapon}" : "";
+        var message = $"{attackerName} {how}{with} and hits nothing.";
+        _activityLog.Publish(tableId, message, attackerName, ActivityCategory.Combat);
+        if (note != null)
+            _activityLog.Publish(tableId, note, attackerName, ActivityCategory.Combat);
+        try
+        {
+            await Detached(async () =>
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                scope.ServiceProvider.GetService<Map.TriggerPromptQueue>()?.Submit(new Map.TriggerPrompt
+                {
+                    TableId = tableId,
+                    SceneId = 0,
+                    RegionId = Guid.Empty,
+                    TriggerId = Guid.Empty,
+                    TokenName = attackerName,
+                    RegionName = string.Empty,
+                    When = Threa.Dal.Dto.MapTriggerWhen.Manual,
+                    Summary = $"{attackerName} {how}{with} at {spotText}: nothing is there, so the attack misses. " +
+                              "Your call what else it could hit.",
+                    Actions = [],
+                    IsNotice = true
+                });
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Telling the GM of {AttackerId}'s blind miss failed", attackerId);
+        }
+        await PublishAsync(tableId, attackerId, Guid.Empty, "Fired blind");
+        return new ExchangeStepResult(true, message);
     }
 
     private async Task<AttackerAftermath> ApplyAftermathLockedAsync(Books books, Guid interactionId, IPrincipal actor)
@@ -1258,4 +1329,8 @@ public sealed class TargetedExchange
     /// <inheritdoc cref="ExchangePayments.ApplyAttackerAftermathAsync"/>
     public Task<AttackerAftermath> ApplyAttackerAftermathAsync(Guid interactionId) =>
         _payments.ApplyAttackerAftermathAsync(_applicationContext.User, interactionId);
+
+    /// <inheritdoc cref="ExchangePayments.FireBlindMissAsync"/>
+    public Task<ExchangeStepResult> FireBlindMissAsync(Guid tableId, int attackerId, string attackerName, TargetingAttackerData attack, string spotText) =>
+        _payments.FireBlindMissAsync(_applicationContext.User, tableId, attackerId, attackerName, attack, spotText);
 }

@@ -2,6 +2,8 @@
 @using GameMechanics.Messaging
 @using Threa.Services
 @using Threa.Client.Components.Pages.GamePlay
+@inject GameMechanics.Map.MapQueries MapQueries
+@inject Microsoft.Extensions.Logging.ILogger<TargetingModal> Logger
 
 <div class="targeting-modal">
     <div class="modal-header @GetHeaderClass()">
@@ -84,12 +86,13 @@
                                             OnConfirmChanged="ToggleAttackerConfirm" />
                 </div>
                 <div class="col-md-6">
-                    <TargetingDefenderPanel DefenderName="@Interaction.DefenderName"
+                    <TargetingDefenderPanel DefenderName="@(IsAttacker && Interaction.AttackerData.FiredBlind ? "Whoever is at the spot" : Interaction.DefenderName)"
                                             ActionType="@Interaction.AttackerData.ActionType"
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
-                                            Options="@(IsAttacker ? DefenseOptions.None : DefenderOptions ?? DefenseOptions.None)"
+                                            Options="@(IsAttacker ? DefenseOptions.None : (DefenderOptions ?? DefenseOptions.None).AgainstUnseenAttacker(attackerUnseen))"
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"
                                             MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
+                                            MapSuggestedLight="@MapLight(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
@@ -169,6 +172,33 @@
 
     private bool damageAccepted;
 
+    // Stage 16: the defender can't see the attacker (the map from the defender's side): passive defense only
+    private bool attackerUnseen;
+    private Guid? unseenCheckedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsAttacker || Interaction == null || unseenCheckedFor == Interaction.InteractionId)
+            return;
+        unseenCheckedFor = Interaction.InteractionId;
+        try
+        {
+            attackerUnseen = await MapQueries.AttackerUnseenAsync(Interaction.TableId, Interaction.DefenderId, Interaction.AttackerId);
+        }
+        catch (Exception ex)
+        {
+            // The map couldn't be read: defend as without a map
+            Logger.LogWarning(ex, "Reading the battle map for the defense in exchange {InteractionId} failed", Interaction.InteractionId);
+            attackerUnseen = false;
+        }
+    }
+
+    // The battle map's light modifier for an attack made while a map was up, or fired blind (else none)
+    private static GameMechanics.Map.LightModifier? MapLight(TargetingAttackerData attack) =>
+        attack.FiredBlind || attack.Map is { Known: true }
+            ? GameMechanics.Map.MapTargeting.SuggestedLight(attack)
+            : null;
+
     // The battle map's cover suggestion for a ranged attack made while a map was up (else none)
     private static CoverType? MapCover(TargetingAttackerData attack) =>
         attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true }
@@ -193,7 +223,7 @@
         if (Interaction == null) return "Loading...";
 
         return IsAttacker
-            ? $"Attacking {Interaction.DefenderName}"
+            ? Interaction.AttackerData.FiredBlind ? "Firing blind at a spot" : $"Attacking {Interaction.DefenderName}"
             : $"{Interaction.AttackerName} is attacking you";
     }
 

@@ -250,6 +250,82 @@ public sealed class SceneNpcSight
     internal string GeometryKey { get; }
 }
 
+/// <summary>
+/// What one character sees now, for the rules (design/BATTLE_MAP.md "Light in the rules (stage 16)",
+/// <see cref="SceneVisibility.GetRulesSightAsync"/>): its own eye (a party member's or an NPC's, its own senses:
+/// never the party's Shared vision), the scene's light and walls, and its token as stored now. Says how it takes
+/// in a token, the light it sees a token in (<see cref="MapSeenLight"/>), the light at a token, and the noticing
+/// range modifier toward one.
+/// </summary>
+public sealed class SceneRulesSight
+{
+    private readonly IReadOnlyList<MapWall> _walls;
+    private readonly IReadOnlyList<MapWall> _realWalls;
+
+    internal SceneRulesSight(SceneEye eye, SceneTokenDto token, MapLightField light, IReadOnlyList<MapWall> walls,
+        IReadOnlyList<MapWall> realWalls, double metersPerSquare)
+    {
+        Eye = eye;
+        Token = token;
+        Light = light;
+        _walls = walls;
+        _realWalls = realWalls;
+        MetersPerSquare = metersPerSquare;
+    }
+
+    /// <summary>The character's eye (its sight polygon, what it sees and senses, its senses).</summary>
+    public SceneEye Eye { get; }
+
+    /// <summary>Its token as stored now.</summary>
+    public SceneTokenDto Token { get; }
+
+    /// <summary>The scene's light.</summary>
+    public MapLightField Light { get; }
+
+    public double MetersPerSquare { get; }
+
+    private MapPoint Middle(SceneTokenDto token) => new(token.X * MetersPerSquare, token.Y * MetersPerSquare);
+
+    /// <summary>
+    /// How it takes in <paramref name="target"/> now: from its eye for a token it may be shown; for one it isn't (an
+    /// NPC the GM hid from the players, seen by a player character for a GM's attack) by the same sight test.
+    /// </summary>
+    public MapSighting SightingOf(SceneTokenDto target)
+    {
+        if (target.Id == Token.Id)
+            return MapSighting.Seen;
+        if (Eye.Sees.Contains(target.Id))
+            return Eye.Sensed.Contains(target.Id) ? MapSighting.Sensed : MapSighting.Seen;
+        if (SceneView.PlayersSee(target) || !SceneVisibility.IsPartyToken(Token))
+            return MapSighting.Unseen;
+        return MapVision.See(Eye.Center, MapQueries.Footprint(target, MetersPerSquare), _walls, Light, Eye.Senses,
+            MapTargetTraits.Of(target), _realWalls);
+    }
+
+    /// <summary>The light it sees <paramref name="target"/> in, for the rules (<see cref="MapVision.LightOn"/>).</summary>
+    public MapSeenLight LightOn(SceneTokenDto target) =>
+        MapVision.LightOn(Eye.Center, MapQueries.Footprint(target, MetersPerSquare), _walls, Light, Eye.Senses, SightingOf(target));
+
+    /// <summary>The light at a token's middle as it is (no senses: what others see it in).</summary>
+    public LightLevel LightAt(SceneTokenDto token) => Light.LevelAt(Middle(token));
+
+    /// <summary>The light at its own token's middle as it sees in it (its senses: close work, noticing with no target).</summary>
+    public LightLevel SeesIn
+    {
+        get
+        {
+            var here = Middle(Token);
+            return Eye.Senses.Perceived(Light.LevelAt(here), 0, Light.InDarkness(here));
+        }
+    }
+
+    /// <summary>
+    /// The noticing range modifier toward <paramref name="target"/> (<see cref="MapNoticing.ModifierFor"/>: the
+    /// distance, whether it moved this round, its far sight toward it as its token faces now).
+    /// </summary>
+    public int NoticingModifier(SceneTokenDto target) => MapNoticing.ModifierFor(Token, target, MetersPerSquare);
+}
+
 /// <summary>A light whose source a viewer sees (meters), and the token that carries it (null: a map light).</summary>
 public sealed record SceneSeenLight(MapPoint Position, Guid? CarrierTokenId);
 
@@ -536,6 +612,40 @@ public sealed class SceneVisibility
             // Computed again next time
             entry.NpcSight.Remove(characterId);
             throw;
+        }
+        finally
+        {
+            entry.Lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// What character <paramref name="characterId"/> sees on <paramref name="scene"/> now, for the rules
+    /// (design/BATTLE_MAP.md "Light in the rules (stage 16)"): a party member's own eye (<see cref="GetAsync"/>, never
+    /// the party's Shared vision: each character attacks, defends and notices with its own sight, Questions #4) or an
+    /// NPC's (<see cref="GetNpcSightAsync"/>: it looks, as for its agent), with the scene's light and walls. Null when
+    /// it has no token there. Don't call it inside a unit of work.
+    /// </summary>
+    public async Task<SceneRulesSight?> GetRulesSightAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime, int characterId)
+    {
+        var token = tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
+        if (token == null)
+            return null;
+        SceneEye? eye;
+        if (IsPartyToken(token))
+            eye = (await GetAsync(scene, tokens, gameTime)).Eyes.GetValueOrDefault(characterId);
+        else if (IsNpcToken(token))
+            eye = (await GetNpcSightAsync(scene, tokens, gameTime, characterId))?.Eye;
+        else
+            return null;
+        if (eye == null)
+            return null;
+        var entry = _cache.For(scene.Id);
+        await entry.Lock.WaitAsync();
+        try
+        {
+            EnsureGeometry(entry, scene, tokens);
+            return new SceneRulesSight(eye, token, entry.Light!, entry.Walls, entry.RealWalls, MapWallMapping.MetersPerSquare(scene.Document));
         }
         finally
         {

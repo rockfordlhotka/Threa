@@ -6,6 +6,8 @@
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject Csla.IChildDataPortal<GameMechanics.EffectRecord> EffectPortal
+@inject GameMechanics.Map.MapQueries MapQueries
+@inject Microsoft.Extensions.Logging.ILogger<SkillCheckMode> Logger
 
 <div class="skill-check-mode">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -73,6 +75,55 @@
                     </div>
                 </div>
 
+                @if (selectedSkill.Sight != SkillSight.NotAffected)
+                {
+                    <!-- Light (stage 16): suggested from the battle map by the skill's sight setting; the GM can change it -->
+                    <div class="card mb-3" data-testid="skill-light">
+                        <div class="card-header">
+                            <strong>Light</strong>
+                            <small class="text-muted ms-1">(@GameMechanics.SkillSightRules.Label(selectedSkill.Sight))</small>
+                        </div>
+                        <div class="card-body">
+                            @if (selectedSkill.Sight == SkillSight.UsesSight && NoticeTargets?.Any() == true)
+                            {
+                                <label class="form-label small mb-1" for="skillNotice">What is noticed</label>
+                                <select class="form-select form-select-sm mb-2" id="skillNotice" data-testid="skill-notice-target"
+                                        value="@(noticeTargetId?.ToString() ?? "")" @onchange="OnNoticeTargetChanged">
+                                    <option value="">Nothing in particular (the light here)</option>
+                                    @foreach (var t in NoticeTargets)
+                                    {
+                                        <option value="@t.CharacterId">@t.CharacterName</option>
+                                    }
+                                </select>
+                            }
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="small">AS modifier</span>
+                                @if (IsGameMaster)
+                                {
+                                    <input type="number" class="form-control form-control-sm w-auto" min="-10" max="10"
+                                           @bind="lightModifier" data-testid="skill-light-modifier" />
+                                }
+                                else
+                                {
+                                    <strong data-testid="skill-light-modifier">@Signed(lightModifier)</strong>
+                                }
+                            </div>
+                            <small class="@(lightModifier == suggestedLight.Modifier.Value ? "text-info" : "text-warning") d-block mt-1" data-testid="skill-light-suggestion">
+                                <i class="bi bi-lightbulb"></i>
+                                @(suggestedLight.Modifier.Value == 0 && suggestedLight.Modifier.Reason == null
+                                    ? (lightKnown ? "The light changes nothing here" : "No battle map: no light modifier")
+                                    : $"The map suggests {suggestedLight.Modifier.Describe("AS")}")@(lightModifier == suggestedLight.Modifier.Value ? "" : $"; changed to {Signed(lightModifier)}")
+                            </small>
+                            @if (suggestedLight.CantRead is { } dark)
+                            {
+                                <div class="alert @(IsGameMaster ? "alert-warning" : "alert-danger") py-1 px-2 small mt-2 mb-0" data-testid="skill-cant-read">
+                                    <i class="bi bi-moon"></i> @dark @(IsGameMaster ? "(Your call: the roll is allowed from the GM table.)" : "")
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
                 <!-- 4. Boost -->
                 <div class="card mb-3">
                     <div class="card-header">
@@ -107,6 +158,13 @@
                                         <td>Ability Score:</td>
                                         <td class="fw-bold">@selectedSkill.AbilityScore</td>
                                     </tr>
+                                    @if (lightModifier != 0)
+                                    {
+                                        <tr>
+                                            <td>Light:</td>
+                                            <td class="fw-bold @(lightModifier < 0 ? "text-danger" : "text-success")">@Signed(lightModifier)</td>
+                                        </tr>
+                                    }
                                     <tr>
                                         <td>Target Value:</td>
                                         <td class="fw-bold">@targetValue</td>
@@ -234,6 +292,13 @@
                                 <td class="fw-bold text-success">+@boostValue</td>
                             </tr>
                         }
+                        @if (resultLight != 0)
+                        {
+                            <tr>
+                                <td>Light:</td>
+                                <td class="fw-bold @(resultLight < 0 ? "text-danger" : "text-success")">@Signed(resultLight)</td>
+                            </tr>
+                        }
                         @if (resultWoundPenalty > 0)
                         {
                             <tr>
@@ -322,6 +387,65 @@
     [Parameter]
     public GameMechanics.SkillCheckContext? PreselectedSkill { get; set; }
 
+    /// <summary>The characters the check may notice (a "uses sight" check: the light on it and its distance count).</summary>
+    [Parameter]
+    public IEnumerable<Threa.Client.Components.Pages.GamePlay.Targeting.TargetSelectionModal.TargetInfo>? NoticeTargets { get; set; }
+
+    /// <summary>The GM runs this character (the GM table): the light's modifier can be changed and reading in the dark is the GM's call.</summary>
+    [Parameter]
+    public bool IsGameMaster { get; set; }
+
+    // Stage 16: the light the map suggests for the skill's sight setting, and the modifier used (the GM can change it)
+    private GameMechanics.Map.SkillLightSuggestion suggestedLight = GameMechanics.Map.SkillLightSuggestion.None;
+    private bool lightKnown;
+    private int lightModifier;
+    private int? noticeTargetId;
+    private int resultLight;
+
+    private static string Signed(int value) => value >= 0 ? $"+{value}" : value.ToString();
+
+    // The light's suggestion for the selected skill from the map as it is now (a map that can't be read: none)
+    private async Task RefreshLightAsync()
+    {
+        suggestedLight = GameMechanics.Map.SkillLightSuggestion.None;
+        lightKnown = false;
+        if (selectedSkill == null || Character == null || selectedSkill.Sight == SkillSight.NotAffected)
+        {
+            lightModifier = 0;
+            return;
+        }
+        var light = GameMechanics.Map.MapCheckLight.Unknown;
+        if (Table != null)
+        {
+            try
+            {
+                var targetName = noticeTargetId is { } id ? NoticeTargets?.FirstOrDefault(t => t.CharacterId == id)?.CharacterName : null;
+                light = await MapQueries.GetCheckLightAsync(Table.Id, Character.Id,
+                    selectedSkill.Sight == SkillSight.UsesSight ? noticeTargetId : null, targetName);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Reading the battle map's light failed for character {CharacterId}", Character.Id);
+            }
+        }
+        lightKnown = light.Known;
+        suggestedLight = GameMechanics.Map.LightRules.ForCheck(selectedSkill.Sight, light,
+            GameMechanics.Effects.EffectLights.On(Character).Count > 0);
+        lightModifier = suggestedLight.Modifier.Value;
+    }
+
+    private async Task OnNoticeTargetChanged(ChangeEventArgs e)
+    {
+        noticeTargetId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await RefreshLightAsync();
+    }
+
+    // The light's modifier as rolled: the map's (with its reason), or the GM's own
+    private GameMechanics.Map.LightModifier? LightForRoll() =>
+        lightModifier == 0 ? null
+        : lightModifier == suggestedLight.Modifier.Value ? suggestedLight.Modifier
+        : new GameMechanics.Map.LightModifier(lightModifier, "set by the GM");
+
     // Skill selection state
     private GameMechanics.SkillCheckContext? selectedSkill;
     private bool modalOpened;
@@ -359,7 +483,8 @@
             {
                 await OpenSkillPicker();
             }
-            
+            await RefreshLightAsync();
+
             StateHasChanged();
         }
     }
@@ -410,6 +535,7 @@
             boostValue = 0;
             boostAPCost = 0;
             boostFATCost = 0;
+            await RefreshLightAsync();
         }
         // If cancelled, keep current skill
     }
@@ -457,6 +583,8 @@
     {
         if (Character == null || selectedSkill == null) return false;
         if (targetValue <= 0) return false;
+        // Stage 16: reading is impossible in the dark (the GM's call on the GM table)
+        if (suggestedLight.CantRead != null && !IsGameMaster) return false;
 
         // Can act and pay, and isn't already concentrating before using this skill
         return GameMechanics.Combat.CombatService.SkillCheckRefusal(Character, selectedSkill,
@@ -481,7 +609,7 @@
         // The same rules as an NPC agent's use_skill (CombatService.UseSkill): pre-use
         // concentration starts instead of a roll; a success with post-use concentration starts it
         var outcome = CombatService.UseSkill(Character, selectedSkill, targetValue,
-            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue);
+            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue, LightForRoll());
 
         if (outcome.Roll is not { } roll)
         {
@@ -492,6 +620,7 @@
 
         // Store results for display
         resultBaseAS = selectedSkill.AbilityScore;
+        resultLight = outcome.Light?.Value ?? 0;
         resultEffectiveAS = roll.AbilityScore;
         resultDiceRoll = roll.Roll;
         resultTotalRoll = roll.Total;
@@ -511,6 +640,7 @@
 
         // Build result message per CONTEXT.md format
         var message = $"{Character?.Name}: {selectedSkill.Name} " +
+                      (resultLight != 0 ? $"(light {Signed(resultLight)}) " : "") +
                       $"AS {resultEffectiveAS} + 4dF+ ({(resultDiceRoll >= 0 ? "+" : "")}{resultDiceRoll}) = " +
                       $"{resultTotalRoll} vs TV {targetValue} -> SV {(resultSV >= 0 ? "+" : "")}{resultSV}";
 

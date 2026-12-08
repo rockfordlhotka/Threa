@@ -25,6 +25,10 @@ public static class TargetingResolver
     /// <summary>TV for a shield block roll (Shield AS + 4dF+ vs 8).</summary>
     public const int ShieldBlockTV = CombatChecks.ShieldBlockTV;
 
+    // The light's TV modifier in a breakdown: "+ 1 (light)"
+    private static string LightText(int lightTV) =>
+        $"{(lightTV >= 0 ? "+" : "-")} {Math.Abs(lightTV)} (light)";
+
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
         TargetingDefenderData defenderData,
@@ -77,6 +81,13 @@ public static class TargetingResolver
                 tv = defenderData.DodgeAS - 1;
                 defenseBreakdown = $"Default Passive: TV {tv}";
                 break;
+        }
+
+        // Stage 16: a target the attacker can't see (in the dark, only sensed, struck blind at a spot): +2 TV
+        if (defenderData.LightTV != 0)
+        {
+            tv += defenderData.LightTV;
+            defenseBreakdown += $"; {LightText(defenderData.LightTV)} = TV {tv}";
         }
 
         if (defenderData.IsDefenseless)
@@ -210,6 +221,8 @@ public static class TargetingResolver
         if (defenderData.IsCrouching) baseTV += 2;
         baseTV += RangeModifiers.GetCoverModifier(defenderData.Cover);
         baseTV += RangeModifiers.GetSizeModifier(defenderData.Size);
+        // Stage 16: dim light on the target +1, firing blind +4 (stacks with cover)
+        baseTV += defenderData.LightTV;
 
         // Calculate attacker AV
         int avBase = attackerData.SkillAS + attackerData.WeaponAVModifier + attackerData.AimBonus + attackerData.MultipleActionPenalty;
@@ -242,6 +255,7 @@ public static class TargetingResolver
             if (defenderData.IsProne) defenseBreakdown += " + 2 (prone)";
             if (defenderData.IsCrouching) defenseBreakdown += " + 2 (crouching)";
             if (defenderData.Cover != CoverType.None) defenseBreakdown += $" + {RangeModifiers.GetCoverModifier(defenderData.Cover)} ({defenderData.Cover} cover)";
+            if (defenderData.LightTV != 0) defenseBreakdown += $" {LightText(defenderData.LightTV)}";
             defenseBreakdown += $" = TV {tv}";
         }
 

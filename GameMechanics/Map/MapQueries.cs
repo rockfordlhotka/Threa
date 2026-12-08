@@ -41,8 +41,25 @@ public sealed record MapTargetFacts
         HasLineOfSight = false,
         Exposure = 0,
         InMeleeReach = false,
-        AttackerMoving = attackerMoving
+        AttackerMoving = attackerMoving,
+        TargetLight = MapSeenLight.Unseen
     };
+
+    /// <summary>
+    /// The light on the target as the attacker sees it, for the rules (stage 16, <see cref="SceneRulesSight.LightOn"/>):
+    /// the attacker's own sight and senses (not the party's Shared vision); only sensed within 1.5 m in the dark is
+    /// <see cref="MapSeenLight.Unseen"/>. Bright when the map can't tell (no eye for the attacker).
+    /// </summary>
+    public MapSeenLight TargetLight { get; init; } = MapSeenLight.Bright;
+
+    /// <summary>The light at the attacker's token as it is (stage 16); null when unknown.</summary>
+    public LightLevel? AttackerLightLevel { get; init; }
+
+    /// <summary>The light at the target's token as it is (stage 16); null when unknown or not seen.</summary>
+    public LightLevel? TargetLightLevel { get; init; }
+
+    /// <summary>Whether the attacker can't see the target for the rules (<see cref="LightRules.IsUnseen"/>).</summary>
+    public bool TargetUnseen => Known && LightRules.IsUnseen(TargetLight);
 
     /// <summary>Meters between the tokens' edges (with elevation); 0 when they touch.</summary>
     public double Meters { get; init; }
@@ -88,10 +105,43 @@ public sealed record MapTargetFacts
         {
             CoverType.Half => ", half cover",
             CoverType.ThreeQuarters => ", three-quarters cover",
-            _ => ", in sight"
+            _ => TargetUnseen ? "" : ", in sight"
+        };
+        // Stage 16: the light on it as the attacker sees it
+        text += TargetLight switch
+        {
+            MapSeenLight.Dim => ", dim light",
+            MapSeenLight.Dark or MapSeenLight.Unseen => ", can't see it (only sensed in the dark)",
+            _ => ""
         };
         return text;
     }
+}
+
+/// <summary>
+/// What firing blind at a spot finds (stage 16, <see cref="MapQueries.PlanBlindAttackAsync"/>): the character whose
+/// token holds the spot (null: nothing is there, the shot misses), the facts from the attacker to the spot, or why
+/// the map refuses the shot.
+/// </summary>
+public sealed record MapBlindSpot
+{
+    /// <summary>Whether the map could place the shot (false with a <see cref="Refusal"/>).</summary>
+    public bool Known { get; init; }
+
+    /// <summary>Why the shot can't be made there (no map, off the map, a wall in the way); null when it can.</summary>
+    public string? Refusal { get; init; }
+
+    /// <summary>The character whose token's footprint holds the spot; null when nothing is there.</summary>
+    public int? TargetCharacterId { get; init; }
+
+    /// <summary>
+    /// That character's name, for the exchange (its defender's side and the GM): a screen of a caller who doesn't see
+    /// everything shows it only once the exchange tells the attacker what it hit.
+    /// </summary>
+    public string? TargetName { get; init; }
+
+    /// <summary>The facts from the attacker to the spot (<see cref="MapTargetFacts.TargetLight"/> Unseen).</summary>
+    public MapTargetFacts Facts { get; init; } = MapTargetFacts.Unknown;
 }
 
 /// <summary>
@@ -186,23 +236,29 @@ public sealed class MapQueries
         if (scene?.TokenOf(attackerId) is not { } attacker || !seesAll && !SceneView.PlayersSee(attacker, scene.Scene.Document))
             return result;
         var from = scene.Footprint(attacker);
+        var gameTime = CharacterChronicle.TableTime(scene.Table);
         // Stage 5: a caller who doesn't see everything learns about a target only while the attacker's
         // character (or, with Shared vision, the party) sees it now: SceneView's vision, shared
         HashSet<Guid>? seen = null;
         if (!seesAll)
         {
-            var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table));
+            var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, gameTime);
             var through = scene.Scene.VisionMode == SceneVisionMode.Shared ? vision.Party : [attackerId];
             seen = through.Where(vision.Eyes.ContainsKey)
                 .SelectMany(c => vision.Eyes[c].Sees.Append(vision.Eyes[c].TokenId)).ToHashSet();
         }
+        // Stage 16: the light on each target as the attacker itself sees it (its own eye and senses)
+        var rules = await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, gameTime, attackerId);
         foreach (var id in ids)
         {
             if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target, scene.Scene.Document)))
             {
                 if (seen != null && !seen.Contains(target.Id))
                 {
-                    result[id] = MapTargetFacts.Unseen(MapMovement.IsMoving(attacker.MovedThisRound));
+                    result[id] = MapTargetFacts.Unseen(MapMovement.IsMoving(attacker.MovedThisRound)) with
+                    {
+                        AttackerLightLevel = rules?.LightAt(attacker)
+                    };
                     continue;
                 }
                 var to = scene.Footprint(target);
@@ -210,12 +266,153 @@ public sealed class MapQueries
                 result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters)) with
                 {
                     AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
-                    TargetMoving = MapMovement.IsMoving(target.MovedThisRound)
+                    TargetMoving = MapMovement.IsMoving(target.MovedThisRound),
+                    TargetLight = rules?.LightOn(target) ?? MapSeenLight.Bright,
+                    AttackerLightLevel = rules?.LightAt(attacker),
+                    TargetLightLevel = rules?.LightAt(target)
                 };
             }
         }
         return result;
     }
+
+    /// <summary>
+    /// Whether <paramref name="defenderId"/> doesn't see <paramref name="attackerId"/> now, for the rules (stage 16,
+    /// GAME_RULES_SPECIFICATION.md "Unseen Targets and Attackers": passive defense only; default #4: the defender
+    /// defends as its own sight allows): the map facts from the defender's side. False when the map can't tell.
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<bool> AttackerUnseenAsync(Guid tableId, int defenderId, int attackerId) =>
+        (await GetFactsAsync(tableId, defenderId, attackerId)).TargetUnseen;
+
+    /// <summary>
+    /// What the map says about the light for a skill check by <paramref name="characterId"/> (stage 16): the light at
+    /// its token (as it is, and as it sees in it) and, with <paramref name="targetId"/> (what it notices), the light
+    /// on that character's token as it sees it and the noticing range modifier toward it (<see cref="MapNoticing"/>,
+    /// only for a target it sees). <see cref="MapCheckLight.Unknown"/> without a map or a token; a caller who
+    /// doesn't see every token learns nothing of a target players aren't shown or the character's side doesn't
+    /// see now (it is <see cref="MapSeenLight.Unseen"/>, no distance).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<MapCheckLight> GetCheckLightAsync(Guid tableId, int characterId, int? targetId = null, string? targetName = null)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var seesAll = await SeesAllAsync(tableId);
+        var scene = await LoadActiveSceneAsync(tableId);
+        if (scene?.TokenOf(characterId) is not { } token || !seesAll && !SceneView.PlayersSee(token, scene.Scene.Document))
+            return MapCheckLight.Unknown;
+        var rules = await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table), characterId);
+        if (rules == null)
+            return MapCheckLight.Unknown;
+        var light = new MapCheckLight { Known = true, AtActor = rules.LightAt(token), ActorSeesIn = rules.SeesIn };
+        if (targetId is not { } id || id == characterId)
+            return light;
+        light = light with { TargetName = targetName };
+        if (scene.TokenOf(id) is not { } target || !seesAll && !SceneView.PlayersSee(target, scene.Scene.Document))
+            return light with { Target = MapSeenLight.Unseen };
+        var on = rules.LightOn(target);
+        if (LightRules.IsUnseen(on))
+            return light with { Target = on };
+        return light with
+        {
+            Target = on,
+            NoticingRange = rules.NoticingModifier(target),
+            TargetMeters = MapGeometry.Distance(scene.Footprint(token), scene.Footprint(target))
+        };
+    }
+
+    /// <summary>
+    /// Where <paramref name="attackerId"/>'s side last saw <paramref name="targetId"/>'s token on the table's active
+    /// scene (its last-seen marker, stage 5: the character's own, or with Shared vision the party's; an NPC's own
+    /// record), in squares; null when there is no marker (it is seen now, or was never seen) or no map. What firing
+    /// blind aims at by default (stage 16).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<MapPoint?> LastSeenSpotAsync(Guid tableId, int attackerId, int targetId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var scene = await LoadActiveSceneAsync(tableId);
+        if (scene?.TokenOf(attackerId) is not { } attacker || scene.TokenOf(targetId) is not { } target)
+            return null;
+        var gameTime = CharacterChronicle.TableTime(scene.Table);
+        IEnumerable<SceneLastSeenDto> records;
+        if (SceneVisibility.IsNpcToken(attacker))
+            records = (await _visibility.GetNpcSightAsync(scene.Scene, scene.Tokens, gameTime, attackerId))?.LastSeen ?? [];
+        else
+        {
+            var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, gameTime);
+            var through = scene.Scene.VisionMode == SceneVisionMode.Shared ? vision.Party : [attackerId];
+            records = through.SelectMany(vision.LastSeenBy);
+        }
+        var marker = records.Where(r => r.TokenId == target.Id && !r.Visible).OrderByDescending(r => r.GameTime).FirstOrDefault();
+        return marker == null ? null : new MapPoint(marker.X, marker.Y);
+    }
+
+    /// <summary>
+    /// Firing blind (stage 16; GAME_RULES_SPECIFICATION.md "Unseen Targets and Attackers"): what an attack by
+    /// <paramref name="attackerId"/> at <paramref name="spot"/> (squares, on the table's active scene) finds there:
+    /// the character token whose footprint holds the spot (the nearest middle if several; null: the shot misses,
+    /// and the GM decides what else it could hit), and the facts from the attacker to the spot (distance, range
+    /// value, line of sight, melee reach: what the attacker knows; the cover is the target's own, for its
+    /// defender). Refused without a map, off the map, or with no line of sight to the spot. Whoever is there is
+    /// attacked whether the attacker's side may know of it or not (a hidden NPC too): it is a shot in the dark.
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<MapBlindSpot> PlanBlindAttackAsync(Guid tableId, int attackerId, MapPoint spot)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var scene = await LoadActiveSceneAsync(tableId);
+        if (scene?.TokenOf(attackerId) is not { } attacker)
+            return new MapBlindSpot { Refusal = "There's no battle map up (or no token for the attacker): fire blind needs a spot on the map." };
+        var grid = scene.Scene.Document.Grid;
+        if (!double.IsFinite(spot.X) || !double.IsFinite(spot.Y) || spot.X < 0 || spot.Y < 0
+            || spot.X > grid.WidthSquares || spot.Y > grid.HeightSquares)
+            return new MapBlindSpot { Refusal = "That spot isn't on the map." };
+        var from = scene.Footprint(attacker);
+        var point = new MapPoint(spot.X * scene.MetersPerSquare, spot.Y * scene.MetersPerSquare);
+        var at = new MapFootprint(point, BlindSpotSizeMeters, attacker.Elevation);
+        var facts = Facts(from, at, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, at.SizeMeters)) with
+        {
+            AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
+            TargetLight = MapSeenLight.Unseen,
+            SuggestedCover = CoverType.None
+        };
+        if (!facts.HasLineOfSight)
+            return new MapBlindSpot { Facts = facts, Refusal = "A wall is in the way of that spot: the shot can't reach it." };
+        var target = scene.Tokens
+            .Where(t => t.Kind == SceneTokenKind.Character && t.CharacterId is { } c && c != attackerId && t.Character != null)
+            .Select(t => (Token: t, Footprint: scene.Footprint(t)))
+            .Where(t => t.Footprint.Center.DistanceTo(point) <= t.Footprint.Radius + MapGeometry.Epsilon)
+            .OrderBy(t => t.Footprint.Center.DistanceTo(point))
+            .FirstOrDefault();
+        if (target.Token == null)
+            return new MapBlindSpot { Known = true, Facts = facts };
+        // The defender's cover against the shot is its own (physical), suggested to its side
+        var cover = Facts(from, target.Footprint, scene.Walls).SuggestedCover;
+        return new MapBlindSpot
+        {
+            Known = true,
+            TargetCharacterId = target.Token.CharacterId,
+            TargetName = target.Token.Character!.Name,
+            Facts = facts with { SuggestedCover = cover, TargetMoving = MapMovement.IsMoving(target.Token.MovedThisRound) }
+        };
+    }
+
+    /// <summary>A spot on the map (squares) as text: "(12.5, 4)"; "a spot" for none.</summary>
+    public static string SpotText(MapPoint? spot) => spot is { } s
+        ? string.Create(CultureInfo.InvariantCulture, $"({Math.Round(s.X, 1)}, {Math.Round(s.Y, 1)})")
+        : "a spot";
+
+    /// <summary>The size of a spot fired at blind (meters): a point, as far as the geometry is concerned.</summary>
+    public const double BlindSpotSizeMeters = 0.1;
+
+    // The table's GM (or an administrator) and its NPC agent see every token
+    private async Task<bool> SeesAllAsync(Guid tableId) =>
+        await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
+        || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
 
     // The table's active scene with its tokens and walls in meters, or null when there is none
     private async Task<ActiveMapScene?> LoadActiveSceneAsync(Guid tableId)

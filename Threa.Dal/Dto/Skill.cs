@@ -132,6 +132,12 @@ public class Skill
     /// </summary>
     public bool RequiresLineOfSight { get; set; } = false;
 
+    /// <summary>
+    /// How much the skill depends on sight, so how light changes a check with it (stage 16; schema
+    /// migration 19 set it on the skills that existed). Combat skills count as Uses sight whatever it says.
+    /// </summary>
+    public SkillSight Sight { get; set; } = SkillSight.NotAffected;
+
     // === Spell-Specific Properties ===
 
     /// <summary>

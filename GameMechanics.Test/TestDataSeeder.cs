@@ -127,6 +127,8 @@ public class TestDataSeeder
 
         foreach (var skill in skills)
         {
+            // Each skill's sight setting as schema migration 19 gives existing skills (stage 16)
+            skill.Sight = SkillSightDefaults.For(skill.Id, skill.Name, skill.Category);
             await dal.SaveSkillAsync(skill);
         }
     }
