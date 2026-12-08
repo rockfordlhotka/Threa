@@ -91,8 +91,17 @@ public partial class ConcentrationIndicator : ComponentBase
         return State?.ConcentrationType ?? "Unknown";
     }
 
+    // The Drop button asks first (dropping a post-use skill's concentration gives its penalty)
+    private bool confirmingDrop;
+
+    private string? PenaltyDescription =>
+        Character?.GetConcentrationEffect() is { } effect && ConcentrationBehavior.InterruptionPenalty(effect) is { } penalty
+            ? ConcentrationBehavior.DescribePenalty(penalty)
+            : null;
+
     private async Task OnDropConcentration()
     {
+        confirmingDrop = false;
         if (Character != null)
         {
             ConcentrationBehavior.BreakConcentration(Character, "Voluntarily dropped concentration");

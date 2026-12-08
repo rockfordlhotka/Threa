@@ -359,3 +359,4 @@ MigrationBackup/
 *.db-shm
 Threa/Threa/BuildNumber.txt
 Threa/Threa/BuildNumber.txt
+.claude/plans/

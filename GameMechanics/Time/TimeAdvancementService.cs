@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Items;
+using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.Messaging;
 using Threa.Dal;
@@ -193,7 +194,7 @@ public class TimeAdvancementService
                             }
                         }
                     }
-                });
+                }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -282,7 +283,7 @@ public class TimeAdvancementService
                         if (character.IsDead || character.CurrentGameTimeSeconds >= target)
                             break;
                     }
-                });
+                }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -390,7 +391,7 @@ public class TimeAdvancementService
     /// with the healing while the healer, unsaved, still has the treatment that heals again).
     /// </remarks>
     private async Task ProcessThenSaveAsync(Dictionary<int, CharacterEdit> loadedCharacters,
-        TimeAdvancementResult result, Func<CharacterEdit, Task> process)
+        TimeAdvancementResult result, Func<CharacterEdit, Task> process, bool cleanUpLinkedEffects = false)
     {
         var failed = new List<int>();
         // Logged only once everything is saved (a rolled-back batch burned nothing out)
@@ -420,6 +421,21 @@ public class TimeAdvancementService
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
             throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
+        }
+
+        // Sustained concentrations that ended, in this processing or since the last advance (broken
+        // in combat, dropped, removed: the caster saved the record), take their linked effects off
+        // their targets. After every character is processed, so the order doesn't matter; the dead
+        // too (it isn't an action they finish). Only with every character at the table loaded
+        // (cleanUpLinkedEffects): with a partial set, a target left out would keep its effect for good
+        foreach (var caster in loadedCharacters.Values.Where(c => cleanUpLinkedEffects && LinkedEffectCleanup.HasPending(c)).ToList())
+        {
+            foreach (var removed in LinkedEffectCleanup.Apply(caster, loadedCharacters.Values))
+            {
+                result.Completions.Add(new ConcentrationLogLine(removed.Message, ActivityCategory.General,
+                    GmOnly: ActivityLogVisibility.GmOnly([.. removed.Characters])));
+                result.Messages.Add(removed.Message);
+            }
         }
 
         foreach (var id in loadedCharacters.Keys)
@@ -622,15 +638,16 @@ public class TimeAdvancementService
                     }
                     break;
 
-                case "PostUseSkillEnded":
-                    // Post-use concentration completed normally - remove linked effects, no debuff
-                    RemoveLinkedEffects(loadedCharacters, result.Payload);
+                case "SustainedBreak":
+                    // A sustained concentration ended: its linked effects are removed with the
+                    // caster's pending removals, once every character is processed (ProcessThenSaveAsync)
                     return result.Message;
 
+                case "PostUseSkillEnded":
                 case "PostUseSkillInterrupted":
-                    // Post-use concentration was interrupted - remove linked effects AND apply debuff
-                    RemoveLinkedEffects(loadedCharacters, result.Payload);
-                    ApplySkillInterruptionPenalty(character, result.Payload);
+                    // Post-use concentration ended: its linked effects are removed with the pending
+                    // removals (ProcessThenSaveAsync), and an interruption's penalty was put on the
+                    // character when it was interrupted (ConcentrationBehavior)
                     return result.Message;
             }
 
@@ -959,106 +976,6 @@ public class TimeAdvancementService
             // If no matching template found, the rounds are lost - this shouldn't happen
             // if the ammo type is properly set up
         }
-    }
-
-    /// <summary>
-    /// Removes linked effects from target characters when concentration ends.
-    /// </summary>
-    /// <param name="loadedCharacters">All loaded characters at the table.</param>
-    /// <param name="payloadJson">The SkillUsePayload JSON containing linked effect info.</param>
-    private void RemoveLinkedEffects(Dictionary<int, CharacterEdit> loadedCharacters, string? payloadJson)
-    {
-        if (string.IsNullOrEmpty(payloadJson)) return;
-
-        var payload = SkillUsePayload.FromJson(payloadJson);
-        if (payload?.LinkedEffects == null || payload.LinkedEffects.Count == 0) return;
-
-        foreach (var linkedEffect in payload.LinkedEffects)
-        {
-            if (loadedCharacters.TryGetValue(linkedEffect.TargetCharacterId, out var targetCharacter))
-            {
-                targetCharacter.Effects.RemoveEffect(linkedEffect.EffectId);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Applies a penalty debuff when post-use skill concentration is interrupted.
-    /// Uses the InterruptionDebuffConfig if available, otherwise falls back to legacy behavior.
-    /// </summary>
-    private void ApplySkillInterruptionPenalty(CharacterEdit character, string? payloadJson)
-    {
-        if (string.IsNullOrEmpty(payloadJson)) return;
-
-        var payload = SkillUsePayload.FromJson(payloadJson);
-        if (payload == null) return;
-
-        // Use InterruptionDebuffConfig if available
-        if (payload.InterruptionDebuff != null)
-        {
-            ApplyConfiguredDebuff(character, payload.SkillName, payload.InterruptionDebuff);
-            return;
-        }
-
-        // Fall back to legacy behavior
-        if (payload.InterruptionPenaltyRounds <= 0) return;
-
-        var debuffState = new DebuffState
-        {
-            GlobalPenalty = -1
-        };
-
-        var effect = _effectPortal.CreateChild(
-            EffectType.Debuff,
-            $"{payload.SkillName} Concentration Broken",
-            null,
-            payload.InterruptionPenaltyRounds,
-            debuffState.Serialize());
-
-        effect.Description = $"Concentration on {payload.SkillName} was interrupted. -1 to all ability scores.";
-        effect.Source = payload.SkillName;
-
-        character.Effects.AddEffect(effect);
-    }
-
-    /// <summary>
-    /// Applies a debuff using the full InterruptionDebuffConfig.
-    /// </summary>
-    private void ApplyConfiguredDebuff(CharacterEdit character, string skillName, InterruptionDebuffConfig config)
-    {
-        if (config.DurationRounds <= 0) return;
-
-        // Build debuff state from config
-        var debuffState = new DebuffState
-        {
-            GlobalPenalty = config.GlobalAsPenalty
-        };
-
-        // Add skill-specific penalties if configured
-        if (config.SkillPenalties != null)
-        {
-            debuffState.SkillPenalties = config.SkillPenalties;
-        }
-
-        // Add attribute penalties if configured
-        if (config.AttributePenalties != null)
-        {
-            debuffState.AttributePenalties = config.AttributePenalties;
-        }
-
-        // Create the debuff effect
-        var effect = _effectPortal.CreateChild(
-            EffectType.Debuff,
-            config.Name,
-            null,
-            config.DurationRounds,
-            debuffState.Serialize());
-
-        effect.Description = config.Description
-            ?? $"Concentration on {skillName} was interrupted. {config.GlobalAsPenalty} to all ability scores.";
-        effect.Source = skillName;
-
-        character.Effects.AddEffect(effect);
     }
 
     /// <summary>

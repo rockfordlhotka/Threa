@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
 using Threa.Dal;
 using Threa.Dal.Dto;
@@ -120,17 +122,78 @@ public class EffectRemover : CommandBase<EffectRemover>
         private set => LoadProperty(RemovedProperty, value);
     }
 
-    /// <summary>Removes effect <paramref name="effectId"/> from character <paramref name="characterId"/>.</summary>
+    public static readonly PropertyInfo<IReadOnlyList<int>> LinkedEffectsRemovedFromProperty = RegisterProperty<IReadOnlyList<int>>(nameof(LinkedEffectsRemovedFrom));
+    /// <summary>
+    /// The other characters at the table that changed: the removed effect was a sustained
+    /// concentration, and its linked effects were removed from them (the caller publishes their
+    /// updates too).
+    /// </summary>
+    public IReadOnlyList<int> LinkedEffectsRemovedFrom
+    {
+        get => ReadProperty(LinkedEffectsRemovedFromProperty) ?? [];
+        private set => LoadProperty(LinkedEffectsRemovedFromProperty, value);
+    }
+
+    /// <summary>
+    /// Removes effect <paramref name="effectId"/> from character <paramref name="characterId"/>. A
+    /// sustained concentration's linked effects come off the other characters at the table too
+    /// (<see cref="LinkedEffectCleanup"/>). A post-use concentration removed this way gives its
+    /// interruption penalty, as any early end does.
+    /// </summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int characterId, Guid effectId,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
-        GmCharacterChange.RunAsync(tableId, characterId, character =>
+        ExecuteAsync(tableId, characterId, effectId, true, characterPortal, tableDal, unitOfWork);
+
+    /// <summary>
+    /// As above; without <paramref name="interruptionPenalty"/> the GM waives a post-use
+    /// concentration's interruption penalty (the removal is a correction, not an interruption).
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid effectId, bool interruptionPenalty,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
+        GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
+            // An interrupted post-use concentration's penalty is timed from now: bring a lagging
+            // clock up to the table's first (only then: the clock is synced for timed changes only)
+            if (interruptionPenalty && character.Effects.FirstOrDefault(e => e.Id == effectId) is { EffectType: EffectType.Concentration })
+            {
+                var now = CharacterChronicle.TableTime(await tableDal.GetTableAsync(tableId));
+                if (character.CurrentGameTimeSeconds < now)
+                    character.CurrentGameTimeSeconds = now;
+            }
+
             // Through the effect's behavior, so removing it does what ending it does (e.g. an
             // interrupted concentration)
-            Removed = character.Effects.RemoveEffect(effectId);
-            return Task.CompletedTask;
+            Removed = character.Effects.RemoveEffect(effectId, interruptionPenalty);
+
+            // A sustained concentration ended: its linked effects come off its targets at the
+            // table now, in the same unit of work (the character itself is saved by RunAsync)
+            if (LinkedEffectCleanup.HasPending(character))
+                LinkedEffectsRemovedFrom = await RemoveLinkedEffectsAsync(tableId, character, characterPortal, tableDal);
         }, characterPortal, tableDal, unitOfWork);
+
+    // Loads the other characters at the table, removes the caster's linked effects and saves the
+    // ones that changed; returns their ids
+    private static async Task<IReadOnlyList<int>> RemoveLinkedEffectsAsync(Guid tableId, CharacterEdit caster,
+        IDataPortal<CharacterEdit> characterPortal, ITableDal tableDal)
+    {
+        var others = new List<CharacterEdit>();
+        foreach (var tc in await tableDal.GetTableCharactersAsync(tableId))
+        {
+            if (tc.CharacterId != caster.Id)
+                others.Add(await characterPortal.FetchAsync(tc.CharacterId));
+        }
+        LinkedEffectCleanup.Apply(caster, others);
+
+        var changed = new List<int>();
+        foreach (var other in others.Where(o => o.IsDirty))
+        {
+            var saved = await other.SaveAsync();
+            changed.Add(saved.Id);
+        }
+        return changed;
+    }
 }
 
 /// <summary>

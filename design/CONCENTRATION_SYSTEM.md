@@ -118,8 +118,9 @@ Concentration breaks immediately when the character:
    - Taking any action that costs AP
 
 2. **Chooses to end concentration**:
-   - Explicitly drops concentration via UI
+   - Explicitly drops concentration via UI (it asks first)
    - No action cost to drop concentration voluntarily
+   - A post-use skill concentration's interruption penalty still applies: any early end gives it, so dropping first can't dodge it (Rocky 2026-12-08; POST_ACTION_CONCENTRATION_DESIGN.md "Where It Happens")
 
 ### Involuntary Breaking
 
@@ -405,6 +406,12 @@ The sustained spell effect and concentration effect are linked:
 - Remove all linked active effects from targets immediately
 - Display: "[Caster] lost concentration! Invisibility ends."
 
+**How the linked effects are removed (built, #208)**: the caster's behavior can't reach its targets, so when a sustained concentration ends for any reason (removed, broken, dropped, exhausted, or a duration run out: `OnRemove` and `OnExpire`) it records the removal on the caster: `CharacterEdit.PendingLinkedEffectRemovals` (the concentration's id, its `LinkedEffectIds`, the spell's name), saved with the character, so the record survives whatever ended it. `LinkedEffectCleanup.Apply` carries it out across the characters given: it removes every effect whose id is a linked id, or whose `SourceEffectId` is the concentration's id (or a linked id), and clears the record.
+- **The time system** (`TimeAdvancementService`, round advance and time skip) runs it for every character at the table that has pending removals, the dead included, after all characters are processed and before they are saved, and logs a line for the table ("Mage's Shield ended: its effects were removed from Ally"; GM-only when a hidden NPC is involved).
+- **The GM's removal of one effect** (`EffectRemover`, the effect management modal) runs it at once, in the same unit of work, over the other characters at the table, and returns the ids it changed (`LinkedEffectsRemovedFrom`) for the page to publish.
+- Any other break (an action, a dropped concentration, combat, the GM's batch effect removal `BatchActionService.RemoveEffectsAsync`) is cleaned up at the next round advance or time skip; only then, with every character at the table loaded (combat's start and end, `ClearRoundStateAsync`, load only some, so they leave it for the next advance). In solo play the Play page carries it out on the character itself at each local round or skip.
+- A linked effect on a character who isn't at the table when the cleanup runs isn't found; the record isn't kept for it.
+
 **On Target Death**:
 - If target dies but caster still concentrates, effect just ends on that target
 - Concentration continues for other targets (if multi-target spell)
@@ -555,7 +562,7 @@ public EffectTickResult OnTick(EffectRecord effect, CharacterEdit character)
 }
 ```
 
-**ConcentrationBehavior.OnRemove** (for sustained effects):
+**ConcentrationBehavior.OnRemove** (for sustained effects; the original sketch: as built, the removal is recorded on the caster and carried out by `LinkedEffectCleanup`, see "Breaking Sustained Concentration"):
 ```csharp
 public void OnRemove(EffectRecord effect, CharacterEdit character)
 {

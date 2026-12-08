@@ -534,4 +534,71 @@ public class ConcentrationBehaviorSustainedTests : TestBase
     }
 
     #endregion
+
+    #region Pending linked effect removal (#208)
+
+    private (CharacterEdit Caster, EffectRecord Concentration) CasterSustaining(List<Guid>? linkedEffectIds)
+    {
+        var provider = InitServices();
+        var caster = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var concentration = provider.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Sustaining Hold Person", null, null,
+            CreateSustainedStateWithDrain("Hold Person", 0, 0, linkedEffectIds));
+        caster.Effects.AddEffect(concentration);
+        return (caster, concentration);
+    }
+
+    [TestMethod]
+    public void OnRemove_SustainedSpell_RecordsPendingLinkedEffectRemoval()
+    {
+        var linkedId = Guid.NewGuid();
+        var (caster, concentration) = CasterSustaining([linkedId]);
+
+        ConcentrationBehavior.BreakConcentration(caster);
+
+        var pending = caster.PendingLinkedEffectRemovals.Single();
+        Assert.AreEqual(concentration.Id, pending.ConcentrationEffectId);
+        CollectionAssert.AreEqual(new[] { linkedId }, pending.LinkedEffectIds);
+        Assert.AreEqual("Hold Person", pending.Name);
+        var payload = JsonDocument.Parse(caster.LastConcentrationResult!.Payload!);
+        Assert.AreEqual(concentration.Id, payload.RootElement.GetProperty("ConcentrationEffectId").GetGuid());
+    }
+
+    [TestMethod]
+    public void OnRemove_SustainedSpellWithoutLinkedIds_StillRecordsRemovalForSourceLinkedEffects()
+    {
+        var (caster, concentration) = CasterSustaining(null);
+
+        ConcentrationBehavior.BreakConcentration(caster);
+
+        // Targets' effects can point at the concentration by SourceEffectId
+        Assert.AreEqual(concentration.Id, caster.PendingLinkedEffectRemovals.Single().ConcentrationEffectId);
+    }
+
+    [TestMethod]
+    public void OnExpire_SustainedSpell_RecordsPendingLinkedEffectRemoval()
+    {
+        var linkedId = Guid.NewGuid();
+        var (caster, concentration) = CasterSustaining([linkedId]);
+
+        new ConcentrationBehavior().OnExpire(concentration, caster);
+
+        CollectionAssert.AreEqual(new[] { linkedId }, caster.PendingLinkedEffectRemovals.Single().LinkedEffectIds);
+    }
+
+    [TestMethod]
+    public void OnRemove_CastingTimeConcentration_RecordsNoLinkedEffectRemoval()
+    {
+        var provider = InitServices();
+        var caster = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        caster.Effects.AddEffect(provider.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Casting", null, null,
+            ConcentrationBehavior.CreateSpellCastingState(1, null, 3, "Fireball")));
+
+        ConcentrationBehavior.BreakConcentration(caster);
+
+        Assert.AreEqual(0, caster.PendingLinkedEffectRemovals.Count);
+    }
+
+    #endregion
 }

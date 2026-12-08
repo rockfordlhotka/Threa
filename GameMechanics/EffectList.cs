@@ -87,6 +87,31 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
     return true;
   }
 
+  // Set only while RemoveEffect(id, interruptionPenalty: false) runs
+  [NonSerialized]
+  private bool _interruptionPenaltyWaived;
+
+  /// <summary>
+  /// Removes an effect by ID, calling OnRemove; without <paramref name="interruptionPenalty"/>
+  /// an interrupted concentration's penalty isn't given (the GM's choice when removing it,
+  /// <see cref="ApplyConcentrationInterruption"/>).
+  /// </summary>
+  /// <returns>True if removed, false if not found.</returns>
+  public bool RemoveEffect(Guid effectId, bool interruptionPenalty)
+  {
+    if (interruptionPenalty)
+      return RemoveEffect(effectId);
+    _interruptionPenaltyWaived = true;
+    try
+    {
+      return RemoveEffect(effectId);
+    }
+    finally
+    {
+      _interruptionPenaltyWaived = false;
+    }
+  }
+
   /// <summary>
   /// The stored effects removed since the list was loaded (deleted from storage on the next save),
   /// as they were when removed: stage 14 writes back a light item's fuel from them (ItemFuel).
@@ -348,6 +373,32 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
     effect.IconName = next.IconName;
     effect.Source = endedEffectName;
     effect.NextEffect = next.Then;
+    return AddEffect(effect) ? effect : null;
+  }
+
+  /// <summary>
+  /// The penalty for an interrupted post-use concentration (<see cref="InterruptionDebuffConfig"/>):
+  /// a debuff on the character from now (its game time) for the configured rounds. Applied where
+  /// the concentration is interrupted, so it's saved with the character whatever broke it.
+  /// </summary>
+  /// <returns>The debuff, or null for no penalty (0 rounds, or waived by the GM) or if it was refused.</returns>
+  public EffectRecord? ApplyConcentrationInterruption(string skillName, InterruptionDebuffConfig config)
+  {
+    if (config.DurationRounds <= 0 || _interruptionPenaltyWaived)
+      return null;
+
+    var state = new DebuffState
+    {
+      GlobalPenalty = config.GlobalAsPenalty,
+      SkillPenalties = config.SkillPenalties,
+      AttributePenalties = config.AttributePenalties
+    };
+    var portal = ApplicationContext.GetRequiredService<IChildDataPortal<EffectRecord>>();
+    var effect = portal.CreateChild(EffectType.Debuff, config.Name, (string?)null,
+      (long?)(config.DurationRounds * (long)GameRules.SecondsPerRound), state.Serialize(), Character.CurrentGameTimeSeconds);
+    effect.Description = config.Description
+      ?? $"Concentration on {skillName} was interrupted. {config.GlobalAsPenalty} to all ability scores.";
+    effect.Source = skillName;
     return AddEffect(effect) ? effect : null;
   }
 

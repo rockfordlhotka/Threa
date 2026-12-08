@@ -168,6 +168,17 @@
                             <br /><span>@(effectToRemove.Description ?? removeState.Description)</span>
                         }
                     </p>
+                    @if (GameMechanics.Effects.Behaviors.ConcentrationBehavior.InterruptionPenalty(effectToRemove) is { } removePenalty)
+                    {
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="removeInterruptionPenalty"
+                                   @bind="applyInterruptionPenalty" />
+                            <label class="form-check-label" for="removeInterruptionPenalty">
+                                Give the interruption penalty:
+                                @GameMechanics.Effects.Behaviors.ConcentrationBehavior.DescribePenalty(removePenalty)
+                            </label>
+                        </div>
+                    }
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" @onclick="CancelRemove">Cancel</button>
@@ -371,9 +382,13 @@
         }
     }
 
+    // Removing a post-use concentration gives its penalty unless the GM unticks it
+    private bool applyInterruptionPenalty = true;
+
     private void ConfirmRemoveEffect(EffectRecord effect)
     {
         effectToRemove = effect;
+        applyInterruptionPenalty = true;
         showRemoveConfirm = true;
     }
 
@@ -392,9 +407,10 @@
         try
         {
             var effectId = effectToRemove.Id;
+            var interruptionPenalty = applyInterruptionPenalty;
             GameMechanics.GamePlay.EffectRemover? removal = null;
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
-                async () => removal = await effectRemoverPortal.ExecuteAsync(TableId, CharacterId, effectId));
+                async () => removal = await effectRemoverPortal.ExecuteAsync(TableId, CharacterId, effectId, interruptionPenalty));
             if (error != null)
             {
                 ShowFeedback($"Error removing effect: {Threa.Services.UserErrors.Describe(error)}", "alert-danger", "bi-exclamation-triangle");
@@ -414,6 +430,18 @@
                     SourceId = "GM",
                     Description = $"Effect removed: {effectToRemove.Name}"
                 });
+                // A sustained concentration's linked effects came off these characters too
+                foreach (var otherId in removal.LinkedEffectsRemovedFrom)
+                {
+                    await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                    {
+                        CharacterId = otherId,
+                        UpdateType = CharacterUpdateType.EffectRemoved,
+                        CampaignId = TableId.ToString(),
+                        SourceId = "GM",
+                        Description = $"{effectToRemove.Name} ended"
+                    });
+                }
 
                 await RefreshCharacter();
                 ShowFeedback("Effect removed successfully", "alert-success", "bi-check-circle");
