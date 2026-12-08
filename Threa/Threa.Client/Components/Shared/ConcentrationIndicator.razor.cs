@@ -94,6 +94,14 @@ public partial class ConcentrationIndicator : ComponentBase
     // The Drop button asks first (dropping a post-use skill's concentration gives its penalty)
     private bool confirmingDrop;
 
+    // What the drop confirmation names: the spell or skill ("Starship navigation"), not the effect's
+    // "Concentrating: ..." name; other concentrations by their effect's name
+    private string DropSubject =>
+        State?.SpellName is { Length: > 0 } spell ? spell
+        : State?.ConcentrationType is "PreUseSkill" or "PostUseSkill"
+            && SkillUsePayload.FromJson(State.DeferredActionPayload)?.SkillName is { Length: > 0 } skill ? skill
+        : GetConcentrationName();
+
     private string? PenaltyDescription =>
         Character?.GetConcentrationEffect() is { } effect && ConcentrationBehavior.InterruptionPenalty(effect) is { } penalty
             ? ConcentrationBehavior.DescribePenalty(penalty)
