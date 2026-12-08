@@ -221,7 +221,7 @@ public class MapDarknessTests : TestBase
         var eye = new MapPoint(3.75, 8.25);
         var visible = shape.Empty();
 
-        MapVision.FillVisible(visible, null, eye, MapVision.SightPolygon(eye, walls), 1.5, lit, MapSenses.None, dark, null);
+        MapVision.FillVisible(visible, null, eye, MapVision.SightPolygon(eye, walls, 60), 1.5, lit, MapSenses.None, dark, null);
 
         Assert.IsTrue(visible.AtSquares(2.75, 5.25), "1 m away");
         Assert.IsFalse(visible.AtSquares(4.25, 5.25), "2.25 m away: nothing");
@@ -321,7 +321,7 @@ public class MapDarknessTests : TestBase
     [DataRow(LightLevel.Dim, 5.0, false, 0.0, true, LightLevel.Bright)]
     [DataRow(LightLevel.Dim, 5.0, false, 0.0, false, LightLevel.Dim)]
     [DataRow(LightLevel.Dark, 5.0, false, 6.0, false, LightLevel.Dim)]
-    [DataRow(LightLevel.Dark, 5.0, false, 6.0, true, LightLevel.Bright)]
+    [DataRow(LightLevel.Dark, 5.0, false, 6.0, true, LightLevel.Dim)]
     [DataRow(LightLevel.Dark, 8.0, false, 6.0, true, LightLevel.Dark)]
     [DataRow(LightLevel.Dark, 5.0, true, 6.0, true, LightLevel.Dark)]
     [DataRow(LightLevel.Bright, 50.0, false, 0.0, true, LightLevel.Bright)]
@@ -347,7 +347,7 @@ public class MapDarknessTests : TestBase
         var visible = shape.Empty();
         var seesLit = shape.Empty();
 
-        MapVision.FillVisible(visible, seesLit, eye, MapVision.SightPolygon(eye, walls), 1.5, lit, senses, dark, null);
+        MapVision.FillVisible(visible, seesLit, eye, MapVision.SightPolygon(eye, walls, 60), 1.5, lit, senses, dark, null);
 
         Assert.IsTrue(seesLit.AtSquares(5.25, 5.25), "4.5 m away in the dark: seen by darkvision");
         Assert.IsFalse(visible.AtSquares(6.25, 5.25), "inside the darkness: not");

@@ -34,6 +34,13 @@ public class SceneDto
 
     /// <summary>Whose sight a player's view follows (its own column, like the token lock).</summary>
     public SceneVisionMode VisionMode { get; set; }
+
+    /// <summary>
+    /// How far one can see through the air (fog, rain, a blizzard, haze), in meters; null: clear, sight
+    /// reaches as far as the map does (design/BATTLE_MAP.md "Visibility", Rocky 2026-12-07). Its own
+    /// column, like the vision mode.
+    /// </summary>
+    public double? VisibilityMeters { get; set; }
 }
 
 /// <summary>A scene in a table's list of scenes: the row without its document.</summary>

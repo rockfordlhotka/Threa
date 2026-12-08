@@ -37,6 +37,7 @@ internal static class SchemaInitializer
         new(14, "Battle maps: object tokens' layer, item template and light; token images in the image index", AddObjectTokenColumns),
         new(15, "Battle maps: the Glowing effect template (an effect that gives its character a light)", AddGlowingTemplate),
         new(16, "Battle maps: effect templates for darkness, invisibility and senses", AddSightTemplates),
+        new(17, "Battle maps: a scene's visibility (fog, rain, a blizzard; null: clear)", AddSceneVisibility),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -551,6 +552,14 @@ internal static class SchemaInitializer
             }, withId: false);
             insert.ExecuteNonQuery();
         }
+    }
+
+    // Rocky 2026-12-07 (design/BATTLE_MAP.md "Visibility"): no fixed sight cap; a scene may have a
+    // visibility in meters (null: clear), a column of its own like the vision mode
+    private static void AddSceneVisibility(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "Scenes", "VisibilityMeters"))
+            Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisibilityMeters REAL");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

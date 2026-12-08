@@ -269,7 +269,10 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   a map or a token for the NPC: play as before. Stage 15 (design/BATTLE_MAP.md "Built (stage 15)"): the
   NPC's own senses count (darkvision, thermal sight, seeing invisible, from its effects); an invisible
   character, or one in or behind magical darkness, isn't listed unless a sense sees it; a token it only
-  senses within 1.5 m in the dark is listed with `OnlySensed` (unseen for the rules, stage 16).
+  senses within 1.5 m in the dark is listed with `OnlySensed` (unseen for the rules, stage 16). Sight has no
+  fixed range (Rocky 2026-12-07); the scene's visibility limits it (bright to it, dim to 0.6 of it), and
+  `Lights` lists the lights the NPC sees burning (seen farther than what they light: to the visibility, or
+  at any distance in clear air).
 - **`move`** (a proposal of kind `Move`): `toward` a character (into melee reach if the NPC sees it, else
   to where it last saw it) or to `x`,`y` in squares, at most `distance` m. The server finds the way round
   walls (never through closed doors), and in combat meters it as a player's move: past 4 m a sprint

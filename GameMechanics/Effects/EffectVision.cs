@@ -21,7 +21,7 @@ public static class EffectVision
     /// <summary>The key in an effect's behavior state.</summary>
     public const string Key = "Vision";
 
-    /// <summary>The largest darkness or darkvision radius, in meters (the map's sight range is 100 m).</summary>
+    /// <summary>The largest darkness or darkvision radius, in meters.</summary>
     public const double MaxMeters = 300;
 
     /// <summary>A common setting the GM picks from (then changes as they like), meters.</summary>

@@ -290,6 +290,10 @@ Actual Distance (meters) = Range Value²
 | 9 | 81 | Extreme range |
 | 10 | 100 | Maximum visibility |
 
+"Maximum visibility" is a label for the range value, not a limit on sight: on the battle map sight has no fixed
+cap (Rocky 2026-12-07); it reaches as far as the map does, unless the scene's visibility (fog, rain, a
+blizzard) limits it (BATTLE_MAP.md "Visibility").
+
 A measured distance (on the battle map) between two range values is the **next** range value for
 a weapon: the range value is √meters rounded up, so 17 m is Range 5, past a Short Range of 4
 (Rocky 2026-12-06; `GameMechanics/Map/MapRange.RangeValue`). Movement (MOVEMENT.md) still rounds

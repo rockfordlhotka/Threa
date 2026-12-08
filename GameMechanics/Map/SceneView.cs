@@ -228,6 +228,26 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(LightsProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<SceneLightGlow>?> BeaconsProperty = RegisterProperty<IReadOnlyList<SceneLightGlow>?>(nameof(Beacons));
+    /// <summary>
+    /// Lights whose source a player's eyes see though not what they light (Rocky 2026-12-07, Allard's law:
+    /// a lamp through fog, a candle far off in the dark; <see cref="SceneFogs.Beacons"/>), drawn over the
+    /// fog as points of light. Empty for the GM's own view and the agent's.
+    /// </summary>
+    public IReadOnlyList<SceneLightGlow>? Beacons
+    {
+        get => GetProperty(BeaconsProperty);
+        private set => LoadProperty(BeaconsProperty, value);
+    }
+
+    public static readonly PropertyInfo<double?> VisibilityMetersProperty = RegisterProperty<double?>(nameof(VisibilityMeters));
+    /// <summary>How far one sees through the scene's air (fog, rain, a blizzard), meters; null: clear (Rocky 2026-12-07).</summary>
+    public double? VisibilityMeters
+    {
+        get => GetProperty(VisibilityMetersProperty);
+        private set => LoadProperty(VisibilityMetersProperty, value);
+    }
+
     public static readonly PropertyInfo<IReadOnlyList<SceneCharacterChoice>?> PartyProperty = RegisterProperty<IReadOnlyList<SceneCharacterChoice>?>(nameof(Party));
     /// <summary>The player characters on the scene (the GM's view only), for view-as and the fog brush.</summary>
     public IReadOnlyList<SceneCharacterChoice>? Party
@@ -299,6 +319,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         SceneVisibility visibility, ApplicationContext applicationContext)
     {
         Lights = [];
+        Beacons = [];
         Party = [];
         var table = await tableDal.GetTableAsync(tableId);
         var isGm = await AccessChecks.IsTableGameMasterAsync(applicationContext, tableId);
@@ -338,6 +359,7 @@ public class SceneView : ReadOnlyBase<SceneView>
 
         SceneId = scene.Id;
         VisionMode = scene.VisionMode;
+        VisibilityMeters = scene.VisibilityMeters;
         var grid = scene.Document.Grid;
         GridKind = grid.Kind;
         WidthSquares = grid.WidthSquares;
@@ -419,6 +441,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document, onlySensed);
         Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
         Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
+        Beacons = SceneFogs.Beacons(vision, through, Fog);
         // Doors where they have looked
         var seen = vision.Shape.Empty();
         foreach (var id in through)

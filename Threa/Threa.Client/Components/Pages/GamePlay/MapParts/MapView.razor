@@ -17,6 +17,7 @@
 @inject IDataPortal<SceneWallEditor> wallEditorPortal
 @inject IDataPortal<DoorSetter> doorPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
+@inject IDataPortal<SceneVisibilitySetter> visibilityPortal
 @inject IDataPortal<FogEditor> fogPortal
 @inject IDataPortal<SceneLayerEditor> layerEditorPortal
 @inject IDataPortal<LayerRevealer> revealerPortal
@@ -46,6 +47,12 @@
             @if (view.TokensLocked)
             {
                 <span class="badge bg-warning text-dark" data-testid="map-locked"><i class="bi bi-lock-fill"></i> Tokens locked</span>
+            }
+            @if (view.VisibilityMeters is { } visibility)
+            {
+                <span class="badge bg-secondary" data-testid="map-visibility-badge" title="How far one sees through the air: brightly lit things that far, dimly lit ones about 0.6 of it">
+                    <i class="bi bi-cloud-fog2"></i> Visibility @visibility.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) m
+                </span>
             }
         }
         @if (view?.IsInCombat == true)
@@ -81,6 +88,26 @@
                         <i class="bi bi-person"></i> Per character
                     </button>
                 </div>
+                @* Rocky 2026-12-07: how far one sees through the scene's air (no fixed sight cap) *@
+                <label class="d-flex align-items-center gap-1"
+                       title="How far one sees through fog, rain, snow or smoke: brightly lit things that far, dimly lit ones about 0.6 of it, lights themselves the whole way">
+                    Visibility
+                    <select class="form-select form-select-sm w-auto" value="@VisibilityChoice(gmView)" @onchange="SetVisibilityChoiceAsync" data-testid="map-visibility">
+                        <option value="clear">Clear</option>
+                        @foreach (var p in SceneVisibilitySetter.Presets)
+                        {
+                            <option value="@p.Meters.ToString(System.Globalization.CultureInfo.InvariantCulture)">@p.Name (@p.Meters.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) m)</option>
+                        }
+                        <option value="custom">Custom...</option>
+                    </select>
+                    @if (customVisibility)
+                    {
+                        <input type="number" class="form-control form-control-sm" style="width: 6em" min="@MapVision.MinVisibilityMeters" step="any"
+                               @bind="visibilityInput" data-testid="map-visibility-meters" />
+                        <span>m</span>
+                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="SetCustomVisibilityAsync" data-testid="map-visibility-set">Set</button>
+                    }
+                </label>
             }
             <label class="d-flex align-items-center gap-1">
                 See as
@@ -703,7 +730,7 @@
             }).ToArray());
             // Stage 5: the fog over the map (what this viewer's characters see and have seen) and the lights
             await map.InvokeVoidAsync("setFogOptions", new { editFog = CanEditFog, brushRadius, brushMode = brushMode == FogEditKind.Hide ? "hide" : "reveal" });
-            await map.InvokeVoidAsync("setVision", new { fog = view.Fog, lights = view.Lights });
+            await map.InvokeVoidAsync("setVision", new { fog = view.Fog, lights = view.Lights, beacons = view.Beacons });
         }
         catch (JSDisconnectedException)
         {
@@ -863,6 +890,38 @@
         var target = brushTarget;
         await RunWallCommandAsync(() => fogPortal.ExecuteAsync(TableId, target), "The exploration wasn't reset");
     }
+
+    // The scene's visibility (Rocky 2026-12-07): a preset, clear, or the GM's own meters
+    private bool customVisibility;
+    private double? visibilityInput;
+
+    private string VisibilityChoice(SceneView v)
+    {
+        if (customVisibility)
+            return "custom";
+        if (v.VisibilityMeters is not { } meters)
+            return "clear";
+        return SceneVisibilitySetter.Presets.Any(p => p.Meters == meters)
+            ? meters.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "custom";
+    }
+
+    private async Task SetVisibilityChoiceAsync(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        if (value == "custom")
+        {
+            customVisibility = true;
+            visibilityInput = view?.VisibilityMeters;
+            return;
+        }
+        customVisibility = false;
+        var meters = double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var m) ? m : 0;
+        await RunWallCommandAsync(() => visibilityPortal.ExecuteAsync(TableId, meters), "The visibility wasn't changed");
+    }
+
+    private Task SetCustomVisibilityAsync() =>
+        RunWallCommandAsync(() => visibilityPortal.ExecuteAsync(TableId, visibilityInput ?? 0), "The visibility wasn't changed");
 
     private Task SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode mode) =>
         view?.VisionMode == mode ? Task.CompletedTask

@@ -87,7 +87,7 @@ public class SceneDal : ISceneDal
         try
         {
             using var command = connection.CreateCommand(@"
-                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode
+                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode, VisibilityMeters
                 FROM Scenes WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -104,7 +104,8 @@ public class SceneDal : ISceneDal
                 UpdatedAt = MapDal.ReadDate(reader.GetString(6)),
                 TokensLocked = reader.GetInt64(7) != 0,
                 Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto(),
-                VisionMode = (SceneVisionMode)reader.GetInt32(9)
+                VisionMode = (SceneVisionMode)reader.GetInt32(9),
+                VisibilityMeters = reader.IsDBNull(10) ? null : reader.GetDouble(10)
             };
         }
         catch (NotFoundException)
@@ -283,6 +284,27 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetVisibilityAsync(int sceneId, double? meters)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // One field, in place, as the vision mode (stage 15: the scene's weather)
+            using var command = connection.CreateCommand("UPDATE Scenes SET VisibilityMeters = @Meters WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@Meters", (object?)meters ?? DBNull.Value);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the scene's visibility", ex);
+        }
+    }
     public async Task SetVisionModeAsync(int sceneId, SceneVisionMode mode)
     {
         using var connection = _db.Open();

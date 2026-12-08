@@ -437,7 +437,8 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
 
 - Geometry (`GameMechanics/Map/MapVision.cs`, pure): a player character's **sight polygon** is
   `MapGeometry.Visibility` from its token's middle against walls that restrict sight (closed doors
-  are walls), out to `MapVision.VisionRangeMeters` (100 m: Range 10, "maximum visibility").
+  are walls), out to `MapVision.VisionRangeMeters` (100 m: Range 10, "maximum visibility"). **Changed (Rocky
+  2026-12-07): no fixed cap**: sight reaches across the whole map, limited only by a scene's visibility ("Visibility").
   `MapLightField` holds the scene's ambient level and each light that is on with the area it lights
   (its own visibility polygon against walls that restrict light, or a circle when it ignores walls,
   cut to its cone; the document's light rotation is "clockwise from up", the geometry's 0 is +X).
@@ -974,12 +975,11 @@ those outside see in: no rule needed, the geometry does it.
   1.5 m sensing too, both ways (a creature just inside a darkness cloud isn't sensed by someone just outside,
   nor the other way): "as a wall does" taken literally; an invisible creature is never shown, even within
   1.5 m (Questions #3 is about the dark, not invisibility); with Shared vision the party is shown an
-  invisible party member; thermal sight has no range of its own (the 100 m sight range); the piercing flag is
+  invisible party member; thermal sight has no range of its own (warm characters to the scene's visibility, any distance when clear); the piercing flag is
   one per effect, for its darkvision and thermal sight; a character's darkness radius is the largest of its
   effects'; the cold flag is on the character, not the species; the templates' durations (10 minutes for the
   spells, permanent for the senses) and the presets' radii (darkness 4.5 m, darkvision 18 m).
-- Known limits: the 100 m sight range is unchanged (`MapVision.VisionRangeMeters`, still the one constant);
-  the fog draws a viewer's 1.5 m circle inside its drawn polygon, so a viewer with piercing senses gets that
+- Known limits: the fog draws a viewer's 1.5 m circle inside its drawn polygon, so a viewer with piercing senses gets that
   circle into darkness drawn clear (it sees there anyway); a light's glow is still sent when its area meets a
   viewer's sight polygon, so a light behind darkness may be sent and covered by the fog; a character's
   darkness circle isn't drawn on the GM's canvas (darkness regions are); low-light vision changes nothing
@@ -1003,6 +1003,63 @@ those outside see in: no rule needed, the geometry does it.
   skill tiles suggest the light modifier from the light at the character's token; the GM can change
   it. Stealth gets the carrying-a-light penalty from the character's lit lights.
 - NPC agents get the same facts and modifiers (`get_surroundings` reports light; `attack` suggests).
+
+### Visibility: no fixed sight cap (built with stage 15)
+
+**Decided (Rocky 2026-12-07)**: there is no fixed sight cap (the 100 m of stage 5 is gone); sight reaches
+as far as the map does, and walls, closed doors and magical darkness still stop it. A scene may have a
+**visibility** (fog, rain, a blizzard, haze, smoke), in meters, set by the GM; then how far a thing is seen
+depends on the light on it, "bright light visible the whole way, dim light part way, based on physics":
+
+- **Koschmieder's law**: through haze or fog an object's apparent contrast falls as C = C0·e^(−βd), and the
+  visibility V is where full contrast (C0 = 1) falls to the 2 % threshold: β = ln 50 / V ≈ 3.912 / V. A
+  brightly lit thing (C0 ≈ 1) is seen out to **V**; a dimly lit one starts at about C0 ≈ 0.2 and reaches the
+  threshold at ln(C0 / 0.02) / β ≈ 0.59 V: **0.6 V** (`MapVision.DimVisibilityFraction`).
+- **Senses**: darkvision's Dim counts as dim (0.6 V); low-light vision's Dim-made-Bright counts as bright (V);
+  thermal sight sees warm characters out to V (heat isn't scattered quite as visible light is; kept simple).
+  Sensing within 1.5 m is unaffected.
+- **Light sources themselves (Allard's law)**: a lamp is seen through fog farther than what it lights. A
+  light that is on is seen as a point of light out to V even when what it lights is past the dim limit, and
+  with no visibility set at any distance on a line of sight (Rocky: "a candle is visible from afar").
+  Players get the point (not the token carrying it unless that is seen); what is round it stays fogged.
+- NPC sight goes through the same code.
+
+**Built**:
+
+- **Storage** (migration 17): `Scenes.VisibilityMeters` (REAL, null: clear), its own column like the vision
+  mode (`SceneDto.VisibilityMeters`, `ISceneDal.SetVisibilityAsync`, one field in place).
+- **The GM's setting**: `SceneVisibilitySetter` (VisionCommands.cs; the table's GM, the active scene): meters, 0
+  or less is clear, kept within 1 m to 100 km to a tenth of a meter (`Clean`), nothing published when
+  unchanged, else `VisionChanged`. Presets (`SceneVisibilitySetter.Presets`): Haze 1000 m, Heavy rain 300 m,
+  Fog 100 m, Thick fog 40 m, Blizzard 20 m, Smoke 10 m. The GM table's map toolbar has "Visibility" (Clear,
+  the presets, Custom with a number and Set) next to "Players see"; every viewer's map shows a "Visibility
+  N m" badge (`SceneView.VisibilityMeters`).
+- **Geometry**: `MapVision.VisionRangeMeters` is gone. `MapVision.SightRangeMeters(doc, V)` is the bound the
+  sight polygon needs: the map's diagonal and a square, or V when less (nothing at all is seen past V, a
+  light source included). `MapVision.SeenOutTo(level, V)`: Bright V, Dim 0.6 V, Dark 0, anything when clear.
+  `MapLightField.VisibilityMeters` carries V; `MapVision.See` applies it per sample to the light as the
+  viewer sees it (`MapSenses.Perceived`; it now keeps darkvision's Dim dim even with low-light vision),
+  thermal and piercing senses as above; `FillVisible` takes the Bright cells (`MapLightField.BrightCells`,
+  worked out only when there is a visibility) and V, a distance test per cell (the circle intersection);
+  `MapLightField.SeesSource` (the source in the drawn sight polygon and within V). A light with no bright
+  radius no longer lights its own point Bright.
+- **Caching**: V is in the geometry key (so in the state key): changing it rebuilds the shared geometry once
+  (walls, light field, lit, dark and bright cells, the range); sight polygons stay cached per position as
+  before.
+- **What players get**: with a visibility, a scene is "all lit" for the fog only under bright ambient light
+  (the polygon then reaches V, so it is all seen); otherwise the cells are sent. `SceneView.Beacons`
+  (`SceneFogs.Beacons`): the lights whose source an eye sees within V where the fog doesn't already show the
+  place lit; the canvas draws them over the fog as small points in their color (`drawBeacons`, the `beacons`
+  layer above the fog). The GM's own view gets none (it sees everything); view-as gets them.
+- **NPC agents**: `get_surroundings` lists `Lights` (`NpcSeenLight`: where, how far, which way) for the
+  lights the NPC sees burning (`SceneNpcSight.LightSources`), and its sight of tokens follows V as a player's.
+- Tests: `MapVisibilityTests` (the range, no cap in clear air, bright V / dim 0.6 V, each sense, sensing in
+  smoke, cells through a visibility with and without low-light vision, light sources in clear air and fog, the
+  setter's bounds, publishing and rights, fog hiding the guard, a far lamp in clear air, the beacon in fog
+  and its loss beyond V, the NPC's `Lights`).
+- Decisions (Rocky to confirm): the visibility's presets and bounds; beacons are drawn even with baked
+  lighting (they are points over the fog, not glows); a beacon isn't sent for a light whose place the fog
+  already shows lit (its glow is drawn with what it lights); thermal sight limited by V as visible light.
 
 ### Questions (defaults taken)
 

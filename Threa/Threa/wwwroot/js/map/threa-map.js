@@ -224,6 +224,7 @@ class ThreaMap {
             grid: new Container(),
             walls: new Container(),
             fog: new Container(),
+            beacons: new Container(),
             ghosts: new Container(),
             tokens: new Container(),
             notes: new Container(),
@@ -2307,7 +2308,7 @@ class ThreaMap {
 
     // ----- Vision (stage 5) -----
 
-    /** The viewer's fog, last-seen markers and light glows: { fog, lights } (null: none, all clear). */
+    /** The viewer's fog, last-seen markers, light glows and beacons: { fog, lights, beacons } (null: none, all clear). */
     setVision(vision) {
         if (this.destroyed || !this.app) return;
         this.vision = vision || null;
@@ -2366,6 +2367,7 @@ class ThreaMap {
         this.drawFog();
         this.drawGhosts();
         this.drawLights();
+        this.drawBeacons();
     }
 
     // The fog: an offscreen canvas the size of the grid, a few pixels a square. Explored cells are
@@ -2574,6 +2576,32 @@ class ThreaMap {
         }
         if (this.flickering.length && !reducedMotion()) this.startFlicker();
         else this.stopFlicker();
+    }
+
+    // Rocky 2026-12-07 (Allard's law): lights whose source the viewer sees though not what they light (a lamp
+    // through fog, a candle far off in the dark), drawn over the fog as small points of light in their color;
+    // what is round them stays fogged
+    drawBeacons() {
+        const layer = this.layers.beacons;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        const beacons = this.vision && this.vision.beacons;
+        if (!beacons || beacons.length === 0 || !this.scene) return;
+        for (const b of beacons) {
+            const color = String(b.color || '#ffffff').replace('#', '').substring(0, 6);
+            const sprite = new Sprite(this.glowTexture(color, 0.35));
+            sprite.anchor.set(0.5);
+            sprite.position.set(b.x * BASE, b.y * BASE);
+            sprite.width = sprite.height = 0.7 * BASE;
+            sprite.blendMode = 'add';
+            const core = new Graphics().circle(b.x * BASE, b.y * BASE, 0.07 * BASE).fill({ color: parseInt(color, 16) || 0xffffff });
+            layer.addChild(sprite);
+            layer.addChild(core);
+        }
+    }
+
+    /** The beacons drawn (for browser tests): [{ x, y }] in squares. */
+    beaconPoints() {
+        return ((this.vision && this.vision.beacons) || []).map(b => ({ x: b.x, y: b.y }));
     }
 
     startFlicker() {

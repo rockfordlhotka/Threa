@@ -108,7 +108,10 @@ public static class SceneFogs
         foreach (var id in characterIds)
             explored.UnionWith(vision.ExploredBy(id));
         var eyes = Eyes(vision, characterIds).ToList();
-        var allLit = vision.Light.AllLit || MapVision.Darkness == DarknessRule.IgnoreLight;
+        // Through a visibility (Rocky 2026-12-07) a dim ambient light is seen less far than the sight
+        // polygon reaches: then the cells say how far
+        var allLit = vision.Light.AllLit && (vision.Light.VisibilityMeters == null || vision.Light.Ambient == LightLevel.Bright)
+            || MapVision.Darkness == DarknessRule.IgnoreLight;
         // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight);
         // stage 15: and what each eye's darkvision sees, never magical darkness (unless a sense pierces it)
         string? litNow = null, litWhole = null;
@@ -170,6 +173,32 @@ public static class SceneFogs
         return lights.Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
             l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
             l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
+    }
+
+    /// <summary>
+    /// The lights whose source the eyes see though not what they light (Allard's law, Rocky 2026-12-07: a
+    /// lamp is seen through fog farther than what it lights; in clear air at any distance on a line of
+    /// sight): each light whose position is in an eye's drawn sight polygon and within the scene's
+    /// visibility, where <paramref name="fog"/> doesn't already show the place it stands lit (then its glow
+    /// is drawn with what it lights). The canvas draws them over the fog as points of light; the area
+    /// round them stays fogged, and the token carrying one isn't sent unless it is seen.
+    /// </summary>
+    public static IReadOnlyList<SceneLightGlow> Beacons(SceneVision vision, IReadOnlyCollection<int> characterIds, SceneFog fog)
+    {
+        var mps = vision.MetersPerSquare;
+        var eyes = Eyes(vision, characterIds).Select(e => (e.Center, Sight: new MapPolygon(e.DrawnSight))).ToList();
+        if (eyes.Count == 0)
+            return [];
+        var result = new List<SceneLightGlow>();
+        foreach (var (light, _) in vision.Light.Lights)
+        {
+            var (x, y) = (light.Position.X / mps, light.Position.Y / mps);
+            if (fog.IsLitNow(x, y) || !eyes.Any(e => vision.Light.SeesSource(e.Center, e.Sight, light)))
+                continue;
+            result.Add(new SceneLightGlow(x, y, light.BrightRadius / mps, light.DimRadius / mps, "#" + (light.Color ?? "FFFFFF"),
+                light.AngleDegrees, light.RotationDegrees) { Flicker = light.Flicker });
+        }
+        return result;
     }
 
     /// <summary>"just now", "2 rounds ago", "5 minutes ago"... for <paramref name="seconds"/> of game time.</summary>

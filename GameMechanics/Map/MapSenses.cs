@@ -60,13 +60,17 @@ public sealed record MapSenses(bool LowLight, double DarkvisionMeters, double Pi
     /// </summary>
     public LightLevel Perceived(LightLevel level, double meters, bool inMagicalDarkness = false)
     {
+        // Low-light vision brightens real dim light; darkvision's dim stays dim (Rocky 2026-12-07: it counts
+        // as Dim for how far it's seen through the scene's visibility, too)
+        if (level == LightLevel.Dim)
+            return LowLight ? LightLevel.Bright : level;
         if (level == LightLevel.Dark)
         {
             var range = inMagicalDarkness ? PiercingDarkvisionMeters : AnyDarkvisionMeters;
             if (range > 0 && meters <= range + MapGeometry.Epsilon)
-                level = LightLevel.Dim;
+                return LightLevel.Dim;
         }
-        return level == LightLevel.Dim && LowLight ? LightLevel.Bright : level;
+        return level;
     }
 
     /// <summary>A short key for the vision state (senses change what a viewer sees).</summary>
