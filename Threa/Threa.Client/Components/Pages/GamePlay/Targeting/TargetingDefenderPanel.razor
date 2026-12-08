@@ -155,11 +155,10 @@
                     <select class="form-select form-select-sm" id="defenderLight" data-testid="defense-light"
                             disabled="@IsReadOnly"
                             @bind="lightTV" @bind:after="OnDataChanged">
-                        <option value="0">None (+0 TV)</option>
-                        <option value="1">Dim light on you, ranged (+1 TV)</option>
-                        <option value="2">Attacker can't see you, melee (+2 TV)</option>
-                        <option value="3">+3 TV</option>
-                        <option value="4">Fired blind, ranged (+4 TV)</option>
+                        @for (var tv = 0; tv <= DefenseOptions.MaxLightTV; tv++)
+                        {
+                            <option value="@tv">@LightOptionLabel(tv)</option>
+                        }
                     </select>
                     @if (MapSuggestedLight is { } suggestedLight && (suggestedLight.Value != 0 || lightTV != 0))
                     {
@@ -443,6 +442,18 @@
 
     // Whether the defense can be used now against this attack (the options' own list: stage 16's unseen attacker too)
     private bool CanUse(DefenseType type) => Options.GetAvailable(ActionType).Contains(type);
+
+    // The light select's choices, named from the rules' numbers (GameRules)
+    private static string LightOptionLabel(int tv)
+    {
+        var why = new List<string>();
+        if (tv == 0) why.Add("None");
+        if (tv == GameRules.DimRangedAttackTV) why.Add("Dim light on you, ranged");
+        if (tv == GameRules.UnseenMeleeAttackTV) why.Add("Attacker can't see you, melee");
+        if (tv == GameRules.FiringBlindTV) why.Add("Fired blind, ranged");
+        var text = $"+{tv} TV";
+        return why.Count == 0 ? text : $"{string.Join(" / ", why)} ({text})";
+    }
 
     private static string Describe(CoverType c) => c switch
     {

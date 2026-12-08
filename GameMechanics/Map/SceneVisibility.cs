@@ -538,7 +538,7 @@ public sealed class SceneVisibility
         var entry = _cache.For(scene.Id);
         // Game time too: each look times the records of what it still sees (a later loss dates from the last look)
         // and its own far sight where it changes what is seen (not in the party's key: turning it recomputes only this)
-        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture) + "|" + MapSenses.Of(token).SightKey(VisibilityOf(scene));
+        var key = NpcLookKey(scene, tokens, gameTime, token);
         await entry.Lock.WaitAsync();
         try
         {
@@ -623,7 +623,8 @@ public sealed class SceneVisibility
     /// What character <paramref name="characterId"/> sees on <paramref name="scene"/> now, for the rules
     /// (design/BATTLE_MAP.md "Light in the rules (stage 16)"): a party member's own eye (<see cref="GetAsync"/>, never
     /// the party's Shared vision: each character attacks, defends and notices with its own sight, Questions #4) or an
-    /// NPC's (<see cref="GetNpcSightAsync"/>: it looks, as for its agent), with the scene's light and walls. Null when
+    /// NPC's (read-only: its agent's last look when the state is the same, else worked out without recording anything,
+    /// so only its agent's looks, <see cref="GetNpcSightAsync"/>, change what it remembers), with the scene's light and walls. Null when
     /// it has no token there. Don't call it inside a unit of work.
     /// </summary>
     public async Task<SceneRulesSight?> GetRulesSightAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime, int characterId)
@@ -634,17 +635,33 @@ public sealed class SceneVisibility
         SceneEye? eye;
         if (IsPartyToken(token))
             eye = (await GetAsync(scene, tokens, gameTime)).Eyes.GetValueOrDefault(characterId);
-        else if (IsNpcToken(token))
-            eye = (await GetNpcSightAsync(scene, tokens, gameTime, characterId))?.Eye;
+        else if (!IsNpcToken(token))
+            return null;
         else
-            return null;
-        if (eye == null)
-            return null;
+            eye = null;
         var entry = _cache.For(scene.Id);
         await entry.Lock.WaitAsync();
         try
         {
             EnsureGeometry(entry, scene, tokens);
+            // An NPC's look for the rules is read-only (review round 2): its agent's last look when nothing changed
+            // since, else worked out here without recording anything, so a GM's screen or a defense never changes
+            // what the NPC remembers (only its agent's looks do, GetNpcSightAsync)
+            if (eye == null)
+            {
+                var key = NpcLookKey(scene, tokens, gameTime, token);
+                if (entry.NpcSight.TryGetValue(characterId, out var cached) && cached.StateKey == key)
+                    eye = cached.Eye;
+                else
+                {
+                    var mps = MapWallMapping.MetersPerSquare(scene.Document);
+                    var center = new MapPoint(token.X * mps, token.Y * mps);
+                    var same = cached != null && cached.Eye.TokenId == token.Id && cached.GeometryKey == entry.GeometryKey
+                        && cached.Eye.Center.DistanceTo(center) <= MapGeometry.Epsilon;
+                    eye = Look(entry, scene.Document, tokens, token, characterId,
+                        same ? cached!.Eye.Sight : null, same ? cached!.Eye.PiercingSight : null, t => NpcMaySee(t, scene.Document), null);
+                }
+            }
             return new SceneRulesSight(eye, token, entry.Light!, entry.Walls, entry.RealWalls, MapWallMapping.MetersPerSquare(scene.Document));
         }
         finally
@@ -657,6 +674,10 @@ public sealed class SceneVisibility
     {
         TokenId = r.TokenId, X = r.X, Y = r.Y, GameTime = r.GameTime, Visible = r.Visible, SpotHidden = r.SpotHidden
     };
+
+    // The state an NPC's look is for: the scene's, the game time and its own far sight where it changes what is seen
+    private static string NpcLookKey(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime, SceneTokenDto token) =>
+        StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture) + "|" + MapSenses.Of(token).SightKey(VisibilityOf(scene));
 
     /// <summary>An NPC's token (stage 10: NPCs see when their agent asks).</summary>
     public static bool IsNpcToken(SceneTokenDto token) =>

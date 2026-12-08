@@ -114,6 +114,12 @@
                                     ? (lightKnown ? "The light changes nothing here" : "No battle map: no light modifier")
                                     : $"The map suggests {suggestedLight.Modifier.Describe("AS")}")@(lightModifier == suggestedLight.Modifier.Value ? "" : $"; changed to {Signed(lightModifier)}")
                             </small>
+                            @if (lightChanged != null)
+                            {
+                                <div class="alert alert-warning py-1 px-2 small mt-2 mb-0" data-testid="skill-light-changed">
+                                    <i class="bi bi-lightbulb"></i> @lightChanged
+                                </div>
+                            }
                             @if (suggestedLight.CantRead is { } dark)
                             {
                                 <div class="alert @(IsGameMaster ? "alert-warning" : "alert-danger") py-1 px-2 small mt-2 mb-0" data-testid="skill-cant-read">
@@ -401,12 +407,15 @@
     private int lightModifier;
     private int? noticeTargetId;
     private int resultLight;
+    // The light changed between opening the screen and rolling (the roll waits for another click)
+    private string? lightChanged;
 
     private static string Signed(int value) => value >= 0 ? $"+{value}" : value.ToString();
 
     // The light's suggestion for the selected skill from the map as it is now (a map that can't be read: none)
     private async Task RefreshLightAsync()
     {
+        lightChanged = null;
         suggestedLight = GameMechanics.Map.SkillLightSuggestion.None;
         lightKnown = false;
         if (selectedSkill == null || Character == null || selectedSkill.Sight == SkillSight.NotAffected)
@@ -603,6 +612,24 @@
             if (!confirmed)
                 return;
             // The character may have changed while the dialog was open
+            if (!CanRoll()) return;
+        }
+
+        // The light as the map has it now (a token may have moved, a light gone out since the screen opened): a
+        // changed suggestion is shown first, not rolled with unseen (the GM's own number stays)
+        if (selectedSkill.Sight != SkillSight.NotAffected)
+        {
+            var before = suggestedLight;
+            var chosen = lightModifier;
+            await RefreshLightAsync();
+            if (chosen != before.Modifier.Value)
+                lightModifier = chosen;
+            if (suggestedLight.Modifier != before.Modifier || suggestedLight.CantRead != before.CantRead)
+            {
+                lightChanged = $"The light changed since this screen opened: the map now suggests " +
+                    (suggestedLight.Modifier.Value == 0 ? "no light modifier" : suggestedLight.Modifier.Describe("AS")) + ". Check it and roll again.";
+                return;
+            }
             if (!CanRoll()) return;
         }
 

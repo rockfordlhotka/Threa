@@ -284,6 +284,12 @@ public sealed class ExchangePayments : IDisposable
             if (data is null)
                 return new LockInResult(LockInStatus.Refused, "Choose a defense first.", false);
 
+            // Stage 16: against an attacker the defender can't see, passive defense only (the screens offer only that;
+            // this holds it whoever locks in). Read before the paying unit of work: vision isn't worked out inside one
+            if (data.DefenseType != DefenseType.Passive && interaction.AttackerData.ActionType != TargetingActionType.Medical
+                && await AttackerUnseenAsync(caller, interaction))
+                return new LockInResult(LockInStatus.Refused, DefenseOptions.UnseenAttackerReason, false);
+
             var (refusal, paid) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
             {
                 var stored = await portal.FetchAsync(interaction.DefenderId);
@@ -320,6 +326,23 @@ public sealed class ExchangePayments : IDisposable
                 () => _targeting.UpdateDefenderDataAsync(interactionId, data, isConfirmed: true));
         }
     }
+
+    // Whether the defender doesn't see the attacker on the table's map (stage 16; Map.MapQueries.AttackerUnseenAsync), as
+    // the caller; false without a map, or when the caller may not read the table's map (the lock-in's own checks refuse it)
+    private Task<bool> AttackerUnseenAsync(IPrincipal caller, TargetingInteraction interaction) =>
+        RunAsAsync(caller, async sp =>
+        {
+            if (sp.GetService<Map.MapQueries>() is not { } map)
+                return false;
+            try
+            {
+                return await map.AttackerUnseenAsync(interaction.TableId, interaction.DefenderId, interaction.AttackerId);
+            }
+            catch (Csla.Security.SecurityException)
+            {
+                return false;
+            }
+        });
 
     // The payment is saved: it becomes the side's (or owed, when the exchange ended meanwhile),
     // then the side is confirmed. Holding the exchange's gate.

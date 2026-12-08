@@ -32,6 +32,17 @@ public class SkillUsePayload
     public int InterruptionPenaltyRounds { get; set; }
 
     /// <summary>
+    /// The light's AS modifier for the roll when pre-use concentration completes (stage 16; 0: none): the one shown
+    /// (and, for an NPC, approved) when the concentration started, so the completion roll takes the same.
+    /// </summary>
+    [JsonPropertyName("lightModifier")]
+    public int LightModifier { get; set; }
+
+    /// <summary>Why the light modifier (stage 16: "dark", "dim light on Alia"), or null.</summary>
+    [JsonPropertyName("lightReason")]
+    public string? LightReason { get; set; }
+
+    /// <summary>
     /// Additional context data for skill execution (optional).
     /// Can store target information, boost amounts, etc.
     /// </summary>

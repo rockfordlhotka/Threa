@@ -96,7 +96,7 @@
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
                                             IsReadOnly="@IsAttacker"
-                                            IsBusy="@(!IsAttacker && IsBusy)"
+                                            IsBusy="@(!IsAttacker && (IsBusy || !unseenLoaded))"
                                             InitialData="@Interaction.DefenderData"
                                             OnDataUpdated="UpdateDefenderData"
                                             OnConfirmChanged="ToggleDefenderConfirm" />
@@ -175,12 +175,15 @@
     // Stage 16: the defender can't see the attacker (the map from the defender's side): passive defense only
     private bool attackerUnseen;
     private Guid? unseenCheckedFor;
+    // The defender's confirm waits for the check (the exchange refuses an active defense against an unseen attacker anyway)
+    private bool unseenLoaded;
 
     protected override async Task OnParametersSetAsync()
     {
         if (IsAttacker || Interaction == null || unseenCheckedFor == Interaction.InteractionId)
             return;
         unseenCheckedFor = Interaction.InteractionId;
+        unseenLoaded = false;
         try
         {
             attackerUnseen = await MapQueries.AttackerUnseenAsync(Interaction.TableId, Interaction.DefenderId, Interaction.AttackerId);
@@ -191,6 +194,7 @@
             Logger.LogWarning(ex, "Reading the battle map for the defense in exchange {InteractionId} failed", Interaction.InteractionId);
             attackerUnseen = false;
         }
+        unseenLoaded = true;
     }
 
     // The battle map's light modifier for an attack made while a map was up, or fired blind (else none)

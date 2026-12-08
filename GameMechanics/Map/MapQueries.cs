@@ -346,8 +346,12 @@ public sealed class MapQueries
     {
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var seesAll = await SeesAllAsync(tableId);
         var scene = await LoadActiveSceneAsync(tableId);
         if (scene?.TokenOf(attackerId) is not { } attacker || scene.TokenOf(targetId) is not { } target)
+            return null;
+        // As GetFactsAsync: a caller who doesn't see everything learns nothing of a token players aren't shown
+        if (!seesAll && (!SceneView.PlayersSee(attacker, scene.Scene.Document) || !SceneView.PlayersSee(target, scene.Scene.Document)))
             return null;
         var gameTime = CharacterChronicle.TableTime(scene.Table);
         IEnumerable<SceneLastSeenDto> records;
@@ -386,7 +390,9 @@ public sealed class MapQueries
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         var scene = await LoadActiveSceneAsync(tableId);
-        if (scene?.TokenOf(attackerId) is not { } attacker)
+        // As GetFactsAsync: a caller who doesn't see everything gets nothing from a token players aren't shown
+        if (scene?.TokenOf(attackerId) is not { } attacker
+            || !SceneView.PlayersSee(attacker, scene.Scene.Document) && !await SeesAllAsync(tableId))
             return new MapBlindSpot { Refusal = "There's no battle map up (or no token for the attacker): fire blind needs a spot on the map." };
         var grid = scene.Scene.Document.Grid;
         if (!double.IsFinite(spot.X) || !double.IsFinite(spot.Y) || spot.X < 0 || spot.Y < 0
@@ -401,8 +407,9 @@ public sealed class MapQueries
             TargetLight = MapSeenLight.Unseen,
             SuggestedCover = CoverType.None
         };
-        if (!facts.HasLineOfSight)
-            return new MapBlindSpot { Facts = facts, Refusal = "A wall is in the way of that spot: the shot can't reach it." };
+        // Who is there is found first: a wall in the way is a refusal the GM can allow anyway, and then the shot
+        // is still at whoever is there
+        var wall = facts.HasLineOfSight ? null : "A wall is in the way of that spot: the shot can't reach it.";
         var target = scene.Tokens
             .Where(t => t.Kind == SceneTokenKind.Character && t.CharacterId is { } c && c != attackerId && t.Character != null)
             .Select(t => (Token: t, Footprint: scene.Footprint(t)))
@@ -410,12 +417,13 @@ public sealed class MapQueries
             .OrderBy(t => t.Footprint.Center.DistanceTo(point))
             .FirstOrDefault();
         if (target.Token == null || !reveal)
-            return new MapBlindSpot { Known = true, Facts = facts };
+            return new MapBlindSpot { Known = wall == null, Facts = facts, Refusal = wall };
         // The defender's cover against the shot is its own (physical), suggested to its side
         var cover = Facts(from, target.Footprint, scene.Walls).SuggestedCover;
         return new MapBlindSpot
         {
-            Known = true,
+            Known = wall == null,
+            Refusal = wall,
             TargetCharacterId = target.Token.CharacterId,
             TargetName = target.Token.Character!.Name,
             Facts = facts with { SuggestedCover = cover, TargetMoving = MapMovement.IsMoving(target.Token.MovedThisRound) }

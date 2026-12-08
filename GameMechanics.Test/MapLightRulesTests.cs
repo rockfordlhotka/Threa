@@ -8,6 +8,7 @@ using GameMechanics.Combat;
 using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.GamePlay;
+using GameMechanics.Items;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
@@ -991,5 +992,114 @@ public class MapLightRulesTests : TestBase
         Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
         StringAssert.Contains(result.Message, "(-4 AS (dark))", "rolled with the approved -4");
         StringAssert.Contains(result.Message, "The light changed since the proposal (the map now suggests no light modifier)");
+    }
+
+    // ----- Review round 2 -----
+
+    [TestMethod]
+    public async Task FireAsync_GmAllowsABlindShotThroughAWall_TheExchangeStartsAgainstWhoeverIsThere()
+    {
+        var w = await SetupAsync(ambient: 0);
+        await AddWallAsync(w, 4, 0, 4, 10);
+        await GiveBowAsync(w.AlicePc);
+        var alia = await FetchAsync(w.AlicePc);
+        var inventory = await Portal<CharacterInventory>().FetchAsync(w.AlicePc);
+        var catalog = await Portal<ItemTemplateCatalog>().FetchAsync();
+        var options = AttackOptions.ForCharacter(alia, inventory.Equipped.ToList(), catalog.Templates);
+        var spot = new MapPoint(5.5, 5.5);
+
+        var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.AlicePc, spot);
+        var attack = options.AimBlind(options.Build(TargetingActionType.RangedAttack), blind, spot);
+        Assert.IsTrue(attack.IsRefusedByMap, "a wall is in the way");
+        Assert.AreEqual(w.Guard, blind.TargetCharacterId, "the refusal still says who is there (to the GM)");
+
+        var outcome = await Services!.GetRequiredService<BlindAttacks>().FireAsync(w.TableId, w.AlicePc, "Alia", attack.AllowedByGm(), spot);
+
+        Assert.IsTrue(outcome.Started, outcome.Refusal ?? outcome.Message);
+        Assert.AreEqual(w.Guard, outcome.Interaction!.DefenderId);
+    }
+
+    [TestMethod]
+    public async Task LockInDefenseAsync_ActiveDefenseAgainstAnUnseenAttacker_RefusedPassiveConfirmed()
+    {
+        var w = await SetupAsync(ambient: 0);
+        var (interaction, _) = await Services!.GetRequiredService<ITargetingInteractionManager>().StartInteractionAsync(
+            w.TableId, w.Guard, "Guard", w.AlicePc, "Alia",
+            new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack, AttackerCharacterId = w.Guard, CurrentLoadedAmmo = 1 });
+        var options = DefenseOptions.For(await FetchAsync(w.AlicePc));
+        var exchange = Services!.GetRequiredService<TargetedExchange>();
+        SignIn(Alice, Roles.Player);
+
+        var dodge = await exchange.LockInDefenseAsync(interaction.InteractionId, options.Build(new DefenseChoices { DefenseType = DefenseType.Dodge }));
+        var passive = await exchange.LockInDefenseAsync(interaction.InteractionId, options.Build(new DefenseChoices { DefenseType = DefenseType.Passive }));
+
+        Assert.AreEqual(LockInStatus.Refused, dodge.Status);
+        Assert.AreEqual(DefenseOptions.UnseenAttackerReason, dodge.Message);
+        Assert.AreEqual(LockInStatus.Confirmed, passive.Status, passive.Message);
+        SignInAsGm();
+        Assert.AreEqual(6, (await FetchAsync(w.AlicePc)).ActionPoints.Available, "nothing was paid for the refused dodge");
+    }
+
+    [TestMethod]
+    public async Task UseSkill_PreUseConcentrationInTheDark_TheLightGoesWithTheDeferredRoll()
+    {
+        var w = await SetupAsync(ambient: 0);
+        var alia = await FetchAsync(w.AlicePc);
+        var skill = new SkillCheckContext("Scrying", "ITT", 10, SkillId: "scrying", PreUseConcentrationRounds: 2, Sight: SkillSight.UsesSight);
+        var combat = Services!.GetRequiredService<CombatService>();
+
+        var outcome = combat.UseSkill(alia, skill, 8, ActionCost.For(ActionCostType.OneAPOneFat), 0, new LightModifier(-4, "dark"));
+
+        Assert.IsTrue(outcome.StartedPreUseConcentration);
+        StringAssert.Contains(outcome.Describe("Alia"), "rolled when complete, -4 AS (dark)");
+        var state = ConcentrationState.FromJson(alia.GetConcentrationEffect()!.BehaviorState)!;
+        var payload = SkillUsePayload.FromJson(state.DeferredActionPayload)!;
+        Assert.AreEqual((-4, "dark"), (payload.LightModifier, payload.LightReason));
+        StringAssert.Contains(state.CompletionMessage, "-4 AS (dark) on the roll");
+    }
+
+    [TestMethod]
+    public async Task LastSeenSpotAsync_PlayerAsksAboutAHiddenNpc_Nothing()
+    {
+        var w = await SetupAsync(ambient: 1);
+        SignIn(Alice, Roles.Player);
+        await Queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard);
+        SignInAsGm();
+        await SetAmbientAsync(w, 0);
+        await HideGuardAsync(w);
+        SignIn(Alice, Roles.Player);
+
+        var spot = await Queries.LastSeenSpotAsync(w.TableId, w.AlicePc, w.Guard);
+
+        Assert.IsNull(spot, "a token players aren't shown: nothing, as GetFactsAsync");
+    }
+
+    [TestMethod]
+    public async Task PlanBlindAttackAsync_PlayerAsksFromAHiddenNpcsPosition_NoFacts()
+    {
+        var w = await SetupAsync(ambient: 0);
+        await HideGuardAsync(w);
+        SignIn(Alice, Roles.Player);
+
+        var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.Guard, new MapPoint(2.5, 5.5));
+
+        Assert.IsFalse(blind.Known);
+        Assert.IsNotNull(blind.Refusal);
+        Assert.AreEqual(MapTargetFacts.Unknown, blind.Facts, "no distance from where the hidden guard stands");
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_GmReadsAnNpcsFacts_ItsMemoryIsUnchanged()
+    {
+        var w = await SetupAsync(ambient: 1);
+        var exploration = Services!.GetRequiredService<ISceneExplorationDal>();
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Guard, w.AlicePc);
+        var unseen = await Queries.AttackerUnseenAsync(w.TableId, w.Guard, w.AlicePc);
+
+        Assert.AreEqual(MapSeenLight.Bright, facts.TargetLight, "the guard sees her");
+        Assert.IsFalse(unseen);
+        Assert.IsFalse((await exploration.GetExplorationAsync(w.SceneId, npcs: true)).Any(r => r.CharacterId == w.Guard),
+            "only the NPC's agent's looks record what it saw");
     }
 }

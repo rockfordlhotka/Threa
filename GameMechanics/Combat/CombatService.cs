@@ -75,7 +75,8 @@ public sealed record SkillCheckOutcome(
 
     /// <summary>The result as the activity log shows it.</summary>
     public string Describe(string characterName) => Roll is not { } r
-        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete)"
+        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete" +
+          (Light is { Value: not 0 } carried ? $", {carried.Describe("AS")}" : "") + ")"
         : $"{characterName}: {Name}{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
           (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} rounds" : "");
 }
@@ -505,10 +506,12 @@ public class CombatService
             PayAction(character, cost);
             var preEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
                 ConcentrationBehavior.CreatePreUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
-                    concentrationRounds: skill.PreUseConcentrationRounds));
+                    concentrationRounds: skill.PreUseConcentrationRounds, light: light is { Value: not 0 } ? light : null));
             character.Effects.AddEffect(preEffect);
+            // Stage 16: the light's modifier is carried on the deferred roll (SkillUsePayload.LightModifier)
             return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: true,
-                ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre);
+                ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre,
+                Light: light is { Value: not 0 } ? light : null);
         }
 
         string? broke = EndConcentrationForAction(character, "Took action");
