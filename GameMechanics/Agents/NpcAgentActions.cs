@@ -10,6 +10,7 @@ using GameMechanics.GamePlay;
 using GameMechanics.Items;
 using GameMechanics.Messaging;
 using GameMechanics.Time;
+using Microsoft.Extensions.Logging;
 using Threa.Dal;
 
 namespace GameMechanics.Agents;
@@ -141,7 +142,8 @@ public sealed class AgentActionException(string message) : Exception(message);
 /// checked before the GM sees it and again when the GM approves (the table may have moved on),
 /// then runs the way the GM page would run it: the exchange through
 /// <see cref="ITargetingInteractionManager"/> and <see cref="CombatService"/>, a declaration
-/// through <see cref="RoundPhaseService"/>.
+/// through <see cref="RoundPhaseService"/>. Two exceptions are done at once, not proposed: a move on the
+/// battle map (<see cref="MoveAsync"/>; Rocky 2026-12-07) and a turn (<see cref="TurnAsync"/>).
 /// </summary>
 /// <remarks>
 /// Proposals never go to the shared activity log: players would see what the NPCs are about to do.
@@ -168,6 +170,9 @@ public class NpcAgentActions
     private readonly Map.NpcMapQueries _npcMap;
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
     private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
+    private readonly Map.TriggerPromptQueue _prompts;
+    private readonly ISceneDal _sceneDal;
+    private readonly ILogger<NpcAgentActions>? _logger;
 
     public NpcAgentActions(
         NpcProposalQueue queue,
@@ -189,8 +194,14 @@ public class NpcAgentActions
         Map.MapQueries map,
         Map.NpcMapQueries npcMap,
         IDataPortal<Map.TokenMover> tokenMover,
-        IDataPortal<Map.TokenTurner> tokenTurner)
+        IDataPortal<Map.TokenTurner> tokenTurner,
+        Map.TriggerPromptQueue prompts,
+        ISceneDal sceneDal,
+        ILogger<NpcAgentActions>? logger = null)
     {
+        _prompts = prompts;
+        _sceneDal = sceneDal;
+        _logger = logger;
         _map = map;
         _npcMap = npcMap;
         _tokenMover = tokenMover;
@@ -1569,74 +1580,145 @@ public class NpcAgentActions
     }
 
     /// <summary>
-    /// Proposes that the NPC moves on the battle map, to a point or toward a character it sees (into
-    /// melee reach) or last saw (to where it saw it), waits for the GM, and on approval plans the way
-    /// again with fresh state (never with more of a sprint than the GM approved) and moves the token
-    /// through <see cref="Map.TokenMover"/> as the table's agent: checked against walls and closed doors
-    /// and, in combat, metered like a player's move; a sprint the move needs is paid by the NPC
-    /// (<see cref="CombatService.Sprint"/>, in the move's unit of work).
+    /// Moves the NPC on the battle map at once (Rocky 2026-12-07: "an agent should be able to move an npc
+    /// it controls"; not a proposal), to a point or toward a character it sees (into melee reach) or last
+    /// saw (to where it saw it): the way is planned (<see cref="Map.NpcMapQueries.PlanMoveAsync"/>) and the
+    /// token moves through <see cref="Map.TokenMover"/> as the table's agent, checked against walls and
+    /// closed doors and, in combat, metered like a player's move; a sprint the move needs is paid by the
+    /// NPC (<see cref="CombatService.Sprint"/>, in the move's unit of work); region triggers fire along
+    /// every leg as for a player's move (a stop trigger ends it at the region's edge). The GM sees it on
+    /// the map and gets a GM-only notice (<see cref="Map.TriggerPromptQueue"/>, never the table's log).
     /// </summary>
     /// <param name="costType">How a sprint is paid; null: 1 AP + 1 FAT when the NPC can, else 2 AP.</param>
-    /// <exception cref="AgentActionException">The move can't be proposed.</exception>
+    /// <exception cref="AgentActionException">The move can't be made (no map, locked, no way, no movement left...).</exception>
     /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
     public async Task<AgentActionResult> MoveAsync(Guid tableId, int npcId, Map.NpcMoveRequest request, ActionCostType? costType,
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, request, costType);
-        var proposal = Submit(new NpcProposal
+        // One move per NPC at a time (agents call tools in parallel): a second waits for the first and plans
+        // from where it left the token, so it never runs stale waypoints from the old position
+        var key = (tableId, npcId);
+        var gate = EnterMoveGate(key);
+        try
         {
-            TableId = tableId,
-            NpcId = npcId,
-            NpcName = npc.Name,
-            Kind = ProposalKind.Move,
-            TargetId = request.TowardCharacterId,
-            Summary = MoveSummary(npc.Name, plan, cost, request.Facing)
-        });
-
-        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
-        if (decision != ProposalStatus.Approved)
-            return NotApproved(decision, proposal, cancellationToken);
-
-        // The table may have moved on: plan again with fresh state, with no more of a sprint than approved
-        var approved = request with
-        {
-            Sprint = plan.Sprint switch
+            await gate.Semaphore.WaitAsync(cancellationToken);
+            try
             {
-                null => Map.NpcSprintPolicy.None,
-                SprintKind.Sprint => Map.NpcSprintPolicy.Sprint,
-                _ => Map.NpcSprintPolicy.FullRound
+                return await MoveLockedAsync(tableId, npcId, request, costType, cancellationToken);
             }
-        };
+            finally
+            {
+                gate.Semaphore.Release();
+            }
+        }
+        finally
+        {
+            LeaveMoveGate(key, gate);
+        }
+    }
+
+    /// <summary>A move gate and how many calls hold or wait for it.</summary>
+    private sealed class MoveGate
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int Users;
+    }
+
+    /// <summary>Per table and NPC, the gate <see cref="MoveAsync"/> holds while it plans and moves (process-wide: the
+    /// service is scoped, the token isn't). A gate is there only while a move holds or waits for it.</summary>
+    private static readonly Dictionary<(Guid TableId, int NpcId), MoveGate> MoveGates = [];
+
+    private static MoveGate EnterMoveGate((Guid, int) key)
+    {
+        lock (MoveGates)
+        {
+            if (!MoveGates.TryGetValue(key, out var gate))
+                MoveGates[key] = gate = new MoveGate();
+            gate.Users++;
+            return gate;
+        }
+    }
+
+    private static void LeaveMoveGate((Guid, int) key, MoveGate gate)
+    {
+        lock (MoveGates)
+        {
+            if (--gate.Users == 0)
+            {
+                MoveGates.Remove(key);
+                gate.Semaphore.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Whether a move of the NPC holds or waits for its gate now (once none does, the gate is gone).</summary>
+    public static bool HasMoveGate(Guid tableId, int npcId)
+    {
+        lock (MoveGates)
+            return MoveGates.ContainsKey((tableId, npcId));
+    }
+
+    private async Task<AgentActionResult> MoveLockedAsync(Guid tableId, int npcId, Map.NpcMoveRequest request, ActionCostType? costType,
+        CancellationToken cancellationToken)
+    {
+        var (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, request, costType);
+        cancellationToken.ThrowIfCancellationRequested();
         Map.TokenMover moved;
         try
         {
-            await RequireActiveTableAsync(tableId);
-            (npc, plan, cost) = await PlanMoveAsync(tableId, npcId, approved, cost);
             var waypoints = plan.Path.Skip(1).ToArray();
             moved = plan.Sprint is { } sprint
                 ? await _tokenMover.ExecuteAsync(tableId, plan.TokenId, waypoints, sprint, cost)
                 : await _tokenMover.ExecuteAsync(tableId, plan.TokenId, waypoints);
         }
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
         {
-            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the move can't be made now: {ex.Message}", proposal.Id);
-        }
-        catch (DataPortalException ex)
-        {
-            return AgentActionResult.From(AgentActionOutcome.Failed,
-                $"Approved, but the move can't be made now: {ex.BusinessExceptionMessage ?? ex.Message}", proposal.Id);
+            throw new AgentActionException(MoveFailure(npc.Name, ex));
         }
         if (!moved.Moved)
-            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the move can't be made now: {moved.Refusal}", proposal.Id);
+            throw new AgentActionException(moved.Refusal!);
 
+        // Where the move left it, and where it is now: an automatic trigger the move fired may have moved it on
+        static string Point(double x, double y) => $"({Map.MapMovement.M(x)}, {Map.MapMovement.M(y)})";
+        var stoppedAt = Point(moved.X, moved.Y);
+        var now = await _sceneDal.GetTokenAsync(plan.TokenId);
+        var at = now != null ? Point(now.X, now.Y) : stoppedAt;
+        var movedOn = at != stoppedAt ? $"; now at {at}" : "";
         var done = $"{npc.Name} moved {plan.Destination}";
-        done += moved.Blocked
-            ? $", but stopped short: {moved.BlockedReason}"
-            : $" ({Map.MapMovement.M(plan.Meters)} m{(plan.EndsInReach ? ", now within reach" : "")})";
+        // For the GM's notice: how far and which way, what it paid, where it stopped
+        var gm = new List<string>();
+        var way = Heading(plan.Path[0], new Map.MapPoint(moved.X, moved.Y));
+        if (moved.Blocked && moved.WalkedMeters < 0.05)
+        {
+            // Stopped before it took a step (a stop trigger's edge right where it stood; less than reads as 0.1 m):
+            // it didn't move
+            done = $"{npc.Name} didn't move {plan.Destination}: {moved.BlockedReason!.TrimEnd('.')}{movedOn}";
+            gm.Add($"tried to move {plan.Destination}, but was stopped where it stood at {stoppedAt}{movedOn}");
+        }
+        else if (moved.Blocked)
+        {
+            // A stop trigger's edge (or a wall): told as a player's move is told, never the region
+            var walked = Map.MapMovement.M(moved.WalkedMeters);
+            done += $", but stopped at {stoppedAt} after {walked} m: {moved.BlockedReason!.TrimEnd('.')}{movedOn}";
+            gm.Add($"{walked} m {way}{plan.Destination}, stopped at {stoppedAt}{movedOn}");
+        }
+        else
+        {
+            done += $" ({Map.MapMovement.M(plan.Meters)} m{(plan.EndsInReach ? ", now within reach" : "")}), now at {at}";
+            if (plan.StopsShort && !plan.EndsInReach)
+                done += $"; {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short of the whole way" +
+                        (plan.SprintNote is { } why ? $" ({why})" : "");
+            gm.Add($"{Map.MapMovement.M(plan.Meters)} m {way}{plan.Destination}" +
+                   (plan.EndsInReach ? ", now within reach" : plan.StopsShort ? ", stopped short" : "") + movedOn);
+        }
         // What the move paid (TokenMover charges a sprint only when the move needs it)
         if (moved.SprintTaken != Threa.Dal.Dto.TokenRoundSprint.None)
-            done += moved.SprintTaken == Threa.Dal.Dto.TokenRoundSprint.FullRound ? "; it took a full-round sprint" : "; it sprinted";
+        {
+            var full = moved.SprintTaken == Threa.Dal.Dto.TokenRoundSprint.FullRound;
+            done += full ? "; it took a full-round sprint" : "; it sprinted";
+            gm.Add($"{(full ? "full-round sprint" : "sprinted")} ({Describe(ActionCost.For(cost))})");
+        }
         if (plan.InCombat && moved.LimitMeters > 0)
             done += $". Moved {Map.MapMovement.M(moved.MovedThisRound)} of {moved.LimitMeters} m this round";
         // Stage 13: the facing asked for, once it has moved (free; a move alone doesn't turn it)
@@ -1646,6 +1728,7 @@ public class NpcAgentActions
             {
                 var turned = await _tokenTurner.ExecuteAsync(tableId, plan.TokenId, facing);
                 done += $". It faces {FacingText(turned.Rotation)}";
+                gm.Add($"faces {FacingText(turned.Rotation)}");
             }
             // The move is made: a turn that fails (refused, not allowed) only says so
             catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
@@ -1653,8 +1736,70 @@ public class NpcAgentActions
                 done += $". It couldn't turn: {TurnFailure(ex)}";
             }
         }
-        return AgentActionResult.From(AgentActionOutcome.Done, done + ".", proposal.Id);
+        TellGmOfMove(tableId, plan.SceneId, npcId, npc.Name, string.Join(", ", gm));
+        return AgentActionResult.From(AgentActionOutcome.Done, done + ".", null);
     }
+
+    /// <summary>
+    /// The GM's line for an agent's move (GM only: a notice on the GM table's map panel, as a blind miss's;
+    /// never the table's log, so a hidden NPC's move gives nothing away). An NPC's moves on a scene are one
+    /// notice, each move added to it ("Goblin (agent) moved (2 times): 3 m east toward Alia; ..."), until the
+    /// GM dismisses it. A failure only logs: the move has been made.
+    /// </summary>
+    private void TellGmOfMove(Guid tableId, int sceneId, int npcId, string npcName, string what)
+    {
+        try
+        {
+            _prompts.Submit(new Map.TriggerPrompt
+            {
+                TableId = tableId,
+                SceneId = sceneId,
+                RegionId = Guid.Empty,
+                // Not a trigger: the key that merges the NPC's move notices on the scene
+                TriggerId = MoveNoticeKey(npcId),
+                TokenName = npcName,
+                RegionName = string.Empty,
+                When = Threa.Dal.Dto.MapTriggerWhen.Manual,
+                Summary = $"{npcName} (agent) moved",
+                Actions = [what],
+                IsNotice = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Telling the GM of NPC {NpcId}'s move at table {TableId} failed", npcId, tableId);
+        }
+    }
+
+    /// <summary>The key an NPC's move notices merge under ("agentmov" and the NPC's id): never a trigger's id.</summary>
+    internal static Guid MoveNoticeKey(int npcId) => new(npcId, 0, 0, "agentmov"u8.ToArray());
+
+    /// <summary>"east " for the way from <paramref name="from"/> to <paramref name="to"/> (squares), for the GM's
+    /// notice; empty when it ended where it started (no way to name).</summary>
+    public static string Heading(Map.MapPoint from, Map.MapPoint to) =>
+        from.DistanceTo(to) < 0.01 ? "" : CompassWord(Map.NpcMapQueries.Bearing(from, to)) + " ";
+
+    /// <summary>"east" for a bearing.</summary>
+    private static string CompassWord(int bearing) => Map.NpcMapQueries.Compass(bearing) switch
+    {
+        "N" => "north",
+        "NE" => "northeast",
+        "E" => "east",
+        "SE" => "southeast",
+        "S" => "south",
+        "SW" => "southwest",
+        "W" => "west",
+        _ => "northwest"
+    };
+
+    /// <summary>Why <see cref="Map.TokenMover"/> didn't move the token, for the agent.</summary>
+    private static string MoveFailure(string npcName, Exception ex) => ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } or Csla.Security.SecurityException =>
+            $"{npcName} isn't allowed to move that token.",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        _ => ex.Message
+    };
 
     /// <summary>
     /// Turns the NPC's token on the battle map (design/BATTLE_MAP.md "Facing (stage 13)"): to
@@ -1719,24 +1864,6 @@ public class NpcAgentActions
         if (plan.Refusal is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, plan, cost);
-    }
-
-    /// <summary>"Goblin moves 6 m toward Alia (sprint: 1 AP + 1 FAT; into reach)", for the GM.</summary>
-    private static string MoveSummary(string name, Map.NpcMovePlan plan, ActionCostType cost, double? facing = null)
-    {
-        var text = $"{name} moves {Map.MapMovement.M(plan.Meters)} m {plan.Destination}";
-        var notes = new List<string>();
-        if (plan.Sprint is { } sprint)
-            notes.Add($"{(sprint == SprintKind.FullRound ? "full-round sprint, no other action this round" : "sprint")}: {Describe(ActionCost.For(cost))}");
-        if (plan.AroundWalls)
-            notes.Add("around walls");
-        if (plan.EndsInReach)
-            notes.Add("into reach");
-        else if (plan.StopsShort)
-            notes.Add($"stops {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short" + (plan.SprintNote is { } why ? $": {why}" : ""));
-        if (facing is { } turnTo)
-            notes.Add($"then faces {FacingText(turnTo)}");
-        return notes.Count > 0 ? $"{text} ({string.Join("; ", notes)})" : text;
     }
 
     #endregion
