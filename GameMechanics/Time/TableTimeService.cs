@@ -486,17 +486,26 @@ public class TableTimeService
         Error = $"Can't {action}: the table is {table.StatusDisplay.ToLowerInvariant()}, not active."
     };
 
-    private string Log(Guid tableId, string message, string source, ActivityCategory category)
+    private string Log(Guid tableId, string message, string source, ActivityCategory category, bool gmOnly = false)
     {
-        _activityLog.Publish(tableId, message, source, category);
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = message,
+            Source = source,
+            Category = category,
+            GmOnly = gmOnly
+        });
         return message;
     }
 
-    // Who died, passed out or came to, a light that burned out (stage 14), then any errors
+    // Who died, passed out or came to, a light that burned out (stage 14), what completed concentrations did (a
+    // pre-use skill's roll, a treatment; an NPC's for the GM only), then any errors
     private IEnumerable<string> LogErrors(Guid tableId, TimeAdvancementResult? advancement, string source) =>
         advancement == null ? [] :
         advancement.HealthChanges.Select(c => Log(tableId, c, source, ActivityCategory.Health))
             .Concat(advancement.ItemChanges.Select(c => Log(tableId, c, source, ActivityCategory.Effect)))
+            .Concat(advancement.Completions.Select(c => Log(tableId, c.Message, source, c.Category, c.GmOnly)))
             .Concat(advancement.Errors.Select(e => Log(tableId, $"Error: {e}", source, ActivityCategory.General)))
             .ToList();
 }

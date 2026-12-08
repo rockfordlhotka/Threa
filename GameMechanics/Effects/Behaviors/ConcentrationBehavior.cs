@@ -365,7 +365,8 @@ public class ConcentrationBehavior : IEffectBehavior
 
     /// <summary>
     /// Handles skill use completion after pre-use concentration.
-    /// Stores result in character.LastConcentrationResult for UI to process.
+    /// Stores result in character.LastConcentrationResult: the time system rolls the skill
+    /// (<see cref="Combat.CombatService.CompletePreUseSkill"/>).
     /// </summary>
     private void ExecuteSkillUse(CharacterEdit character, ConcentrationState state)
     {
@@ -373,12 +374,11 @@ public class ConcentrationBehavior : IEffectBehavior
         if (payload == null)
             return;
 
-        // Store result for UI/controller to process
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {
             ActionType = "SkillUse",
             Payload = state.DeferredActionPayload,
-            Message = state.CompletionMessage ?? "Skill ready to use!",
+            Message = state.CompletionMessage ?? $"Concentrated on {payload.SkillName}: it's rolled now.",
             Success = true
         };
     }
@@ -909,20 +909,28 @@ public class ConcentrationBehavior : IEffectBehavior
     }
 
     /// <summary>
-    /// Creates state for pre-use skill concentration.
-    /// Character must concentrate before the skill can be used.
+    /// Creates state for pre-use skill concentration: the character concentrates first, and the skill is
+    /// rolled when the concentration completes (<see cref="Combat.CombatService.CompletePreUseSkill"/>, from
+    /// the time system), with what the roll needs carried in the payload.
     /// </summary>
     /// <param name="skillId">The skill ID</param>
     /// <param name="skillName">The skill name</param>
     /// <param name="concentrationRounds">Number of rounds to concentrate</param>
     /// <param name="additionalData">Optional additional context data</param>
+    /// <param name="light">The light's AS modifier for the roll (stage 16), or null.</param>
+    /// <param name="targetValue">The TV to roll against (null: the standard TV).</param>
+    /// <param name="boost">The AS boost paid when the concentration started.</param>
+    /// <param name="multipleActionPenalty">The multiple-action penalty read before that action was paid (0 or -1).</param>
     /// <returns>Serialized ConcentrationState JSON</returns>
     public static string CreatePreUseSkillState(
         string skillId,
         string skillName,
         int concentrationRounds,
         string? additionalData = null,
-        Map.LightModifier? light = null)
+        Map.LightModifier? light = null,
+        int? targetValue = null,
+        int boost = 0,
+        int multipleActionPenalty = 0)
     {
         var payload = new SkillUsePayload
         {
@@ -932,9 +940,11 @@ public class ConcentrationBehavior : IEffectBehavior
             AdditionalData = additionalData,
             // Stage 16: the light's modifier goes with the deferred roll
             LightModifier = light?.Value ?? 0,
-            LightReason = light?.Reason
+            LightReason = light?.Reason,
+            TargetValue = targetValue,
+            Boost = boost,
+            MultipleActionPenalty = multipleActionPenalty
         };
-        var lightNote = light is { Value: not 0 } l ? $" ({l.Describe("AS")} on the roll)" : "";
 
         return new ConcentrationState
         {
@@ -944,8 +954,8 @@ public class ConcentrationBehavior : IEffectBehavior
             RoundsPerTick = 1,
             DeferredActionType = "SkillUse",
             DeferredActionPayload = payload.Serialize(),
-            CompletionMessage = $"Concentrated on {skillName} - ready to use!{lightNote}",
-            InterruptionMessage = $"{skillName} concentration interrupted - skill not usable!"
+            CompletionMessage = $"Concentrated on {skillName}: it's rolled now.",
+            InterruptionMessage = $"{skillName} concentration interrupted: not rolled."
         }.Serialize();
     }
 

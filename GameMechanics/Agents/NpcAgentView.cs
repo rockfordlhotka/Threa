@@ -96,7 +96,9 @@ public sealed record AgentItem(string Name, string Slot, string ItemType, string
 
 public sealed record AgentEffect(string Name, string Type, string? Description, string? Location);
 
-/// <summary>An NPC's full sheet. <c>Stance</c>: Normal, ParryMode, DodgeFocus or BlockWithShield (set_stance).</summary>
+/// <summary>An NPC's full sheet. <c>Stance</c>: Normal, ParryMode, DodgeFocus or BlockWithShield (set_stance).
+/// <c>LastConcentrationCheck</c>: the roll of its last skill used with pre-use concentration, made when that
+/// concentration completed (or why it wasn't rolled), with its game time; null if none yet.</summary>
 public sealed record AgentNpcDetail(
     AgentNpcSummary Summary,
     int DamageClass,
@@ -105,7 +107,8 @@ public sealed record AgentNpcDetail(
     IReadOnlyList<AgentSkill> Skills,
     IReadOnlyList<AgentItem> Equipped,
     IReadOnlyList<AgentEffect> ActiveEffects,
-    string Stance);
+    string Stance,
+    string? LastConcentrationCheck = null);
 
 /// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense.</summary>
 public sealed record AgentPendingAttack(
@@ -223,7 +226,10 @@ public class NpcAgentView
                 .Where(e => e.IsActive)
                 .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location)))
                 .ToList(),
-            Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString());
+            Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString(),
+            npc.LastConcentrationCheck is { Length: > 0 } check
+                ? $"{check} (at {_timeFormat.FormatFull(npc.LastConcentrationCheckAt ?? 0)})"
+                : null);
     }
 
     /// <summary>

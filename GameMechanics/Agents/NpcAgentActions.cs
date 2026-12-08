@@ -720,6 +720,9 @@ public class NpcAgentActions
             done += " " + lightNote;
         if (result.ConcentrationNote != null)
             _activityLog.Publish(tableId, result.ConcentrationNote, TableTimeService.GmSource, ActivityCategory.Combat);
+        // The roll comes when the concentration completes (the time system rolls it): the agent reads it then
+        if (result.StartedPreUseConcentration)
+            done += $" When the concentration completes, {plan.Npc.Name}'s {result.Name} is rolled; get_npc's LastConcentrationCheck has the result.";
         var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,
             result.TargetValue, result.Roll != null ? result.SuccessValue : null, result.Succeeded,
             result.StartedPreUseConcentration, result.ConcentrationRounds);
@@ -750,7 +753,7 @@ public class NpcAgentActions
                 throw new AgentActionException($"{dark} {npc.Name} can't use {context.Name} in the dark (get_surroundings: SeesInHere).");
             var light = suggestion.Modifier.Value != 0 ? suggestion.Modifier : null;
             return new CheckPlan(npc, context.PreUseConcentrationRounds > 0
-                ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore}, {context.PreUseConcentrationRounds} rounds, rolled when complete)"
+                ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore} now, {context.PreUseConcentrationRounds} rounds, rolled when it completes)"
                 : $"uses {context.Name} (AS {context.AbilityScore})", light);
         }
 

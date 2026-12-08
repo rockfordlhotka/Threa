@@ -61,10 +61,22 @@ public class TimeAdvancementResult
     public List<string> ItemChanges { get; init; } = new();
 
     /// <summary>
+    /// What concentrations that completed did, for the table's log: a pre-use skill's roll
+    /// (<see cref="CombatService.CompletePreUseSkill"/>), a treatment's healing. An NPC's is for the GM only.
+    /// </summary>
+    public List<ConcentrationLogLine> Completions { get; init; } = new();
+
+    /// <summary>
     /// Whether all characters were successfully updated.
     /// </summary>
     public bool Success => FailedCharacterIds.Count == 0;
 }
+
+/// <summary>A line for the table's activity log from a completed concentration.</summary>
+/// <param name="Message">What happened ("Alia's Lockpick, concentration complete: ...").</param>
+/// <param name="Category">Its log category.</param>
+/// <param name="GmOnly">Only the GM sees it (an NPC's: it can give a hidden NPC away).</param>
+public sealed record ConcentrationLogLine(string Message, ActivityCategory Category, bool GmOnly);
 
 /// <summary>
 /// Service for processing time advancement on all characters at a table.
@@ -88,6 +100,7 @@ public class TimeAdvancementService
     private readonly IItemTemplateDal _templateDal;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDiceRoller _dice;
+    private readonly CombatService _combat;
 
     public TimeAdvancementService(
         ITableDal tableDal,
@@ -97,10 +110,12 @@ public class TimeAdvancementService
         ICharacterItemDal itemDal,
         IItemTemplateDal templateDal,
         IUnitOfWork unitOfWork,
-        IDiceRoller dice)
+        IDiceRoller dice,
+        CombatService combat)
     {
         _unitOfWork = unitOfWork;
         _dice = dice;
+        _combat = combat;
         _tableDal = tableDal;
         _characterPortal = characterPortal;
         _effectPortal = effectPortal;
@@ -165,11 +180,13 @@ public class TimeAdvancementService
                         var outcome = character.EndOfRound(_effectPortal, _dice);
                         result.HealthChanges.AddRange(outcome.Describe(character.Name));
 
-                        // Process any concentration result (deferred actions like ammo reload)
+                        // Process any concentration result (deferred actions like ammo reload, a pre-use skill's roll)
                         // Pass loadedCharacters so linked effects can be removed from other characters
-                        if (!outcome.Died && character.LastConcentrationResult != null) // the dead finish nothing
+                        if (character.IsDead)
+                            character.LastConcentrationResult = null; // the dead finish nothing (not in a later round either)
+                        else if (character.LastConcentrationResult != null)
                         {
-                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds, result);
                             if (!string.IsNullOrEmpty(concentrationMessage))
                             {
                                 result.Messages.Add(concentrationMessage);
@@ -258,7 +275,7 @@ public class TimeAdvancementService
                         if (!character.IsDead && character.LastConcentrationResult != null) // the dead finish nothing
                         {
                             // The table's time (from before the skip): it only brings a patient's clock up to the table's
-                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds);
+                            var concentrationMessage = await ProcessConcentrationResultAsync(character, loadedCharacters, currentTableTimeSeconds, result);
                             if (!string.IsNullOrEmpty(concentrationMessage))
                                 result.Messages.Add(concentrationMessage);
                         }
@@ -400,6 +417,7 @@ public class TimeAdvancementService
         }
         if (failed.Count > 0)
         {
+            result.Completions.Clear(); // nothing happened: the batch rolls back
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
             throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
@@ -416,6 +434,7 @@ public class TimeAdvancementService
             {
                 // The batch's transaction rolls back: the characters saved so far aren't either
                 result.UpdatedCharacterIds.Clear();
+                result.Completions.Clear();
                 result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
                 result.Errors.Add($"Character {id} save failed: {ex.Message}");
                 result.Errors.Add("Nothing was saved: advance again.");
@@ -512,11 +531,13 @@ public class TimeAdvancementService
     /// </summary>
     /// <param name="character">The character whose concentration result is being processed.</param>
     /// <param name="loadedCharacters">All loaded characters at the table, for linked effect removal.</param>
+    /// <param name="advancement">Gets the lines for the table's log (<see cref="TimeAdvancementResult.Completions"/>).</param>
     /// <returns>A message describing what happened, or null if nothing to process.</returns>
     private async Task<string?> ProcessConcentrationResultAsync(
         CharacterEdit character,
         Dictionary<int, CharacterEdit> loadedCharacters,
-        long currentTableTimeSeconds)
+        long currentTableTimeSeconds,
+        TimeAdvancementResult advancement)
     {
         var result = character.LastConcentrationResult;
         if (result == null) return null;
@@ -561,14 +582,20 @@ public class TimeAdvancementService
                     if (result.Success)
                     {
                         await ExecuteMedicalHealingAsync(result.Payload, loadedCharacters, currentTableTimeSeconds);
+                        advancement.Completions.Add(new ConcentrationLogLine(result.Message, ActivityCategory.Health, GmOnly: character.IsNpc));
                         return result.Message;
                     }
                     break;
 
                 case "SkillUse":
-                    // Pre-use concentration completed - skill is now ready to use
-                    // The UI will allow the player to execute the skill on their next action
-                    return result.Message;
+                    // Pre-use concentration completed: the skill is rolled now, once (the rule is CombatService's)
+                    if (result.Success && SkillUsePayload.FromJson(result.Payload) is { } skillUse)
+                    {
+                        var completion = _combat.CompletePreUseSkill(character, skillUse);
+                        advancement.Completions.Add(new ConcentrationLogLine(completion.Message, ActivityCategory.Action, GmOnly: character.IsNpc));
+                        return completion.Message;
+                    }
+                    break;
 
                 case "PostUseSkillEnded":
                     // Post-use concentration completed normally - remove linked effects, no debuff

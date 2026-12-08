@@ -1137,14 +1137,15 @@ those outside see in: no rule needed, the geometry does it.
   `ExchangePayments.LockInDefenseAsync` refuses an active defense against an attacker the defender doesn't see
   (`MapQueries.AttackerUnseenAsync` as the caller, read before the paying unit of work); the defender's confirm waits
   for the sight check to load. A skill with pre-use concentration carries the light's modifier on its deferred roll
-  (`SkillUsePayload.LightModifier`/`LightReason`, in the completion message and the log line). `LastSeenSpotAsync` and
+  (`SkillUsePayload.LightModifier`/`LightReason`, in the log line when it starts and in the completion roll's). `LastSeenSpotAsync` and
   `PlanBlindAttackAsync` give a caller who doesn't see everything nothing about a token players aren't shown, as
   `GetFactsAsync` does. An NPC's sight for the rules (`GetRulesSightAsync`) is read-only: its agent's last look when the
   state is the same, else worked out without recording, so GM screens and defenses never change what it remembers. Use
   Skill reads the light again before rolling and, when the map's suggestion changed, shows it instead of rolling (the
   GM's own number stays). The defender's light choices are built from `GameRules`.
-- Known limits: the app has no roll when a skill's pre-use concentration completes (the time system only reports it
-  ready, before stage 16 too); the light's modifier is carried for it on the deferred action; an attribute check (Action) has no sight setting; the attacker's panel still shows the defender's
+- Known limits: (fixed after stage 16: a skill's pre-use concentration is now rolled when it completes,
+  `CombatService.CompletePreUseSkill` from the time system, with the light's modifier carried on the deferred action; before,
+  the time system only reported it ready) an attribute check (Action) has no sight setting; the attacker's panel still shows the defender's
   side read-only with its choices once the exchange is under way (a blind shot's target is named in the result);
   thermal sight counts as Dim for attacks (Rocky's rule: "as Dim") whatever the light; the Map tab's spot is picked
   with the Area tool's circle (no click-to-aim mode); the GM table's NPC attack on a target it doesn't see isn't

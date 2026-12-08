@@ -66,20 +66,26 @@ When a skill is selected in `TabPlaySkills.razor`:
 
 ### Handling Concentration Completion
 
-When pre-use concentration completes:
+When pre-use concentration completes, the skill is rolled then, server-side (built; this replaces the
+earlier "ready to use" plan, under which nothing rolled):
 
-1. **Listen for LastConcentrationResult**: Check `Character.LastConcentrationResult`
-2. **If ActionType == "SkillUse"**: Skill is ready to execute
-3. **Show notification**: "Concentration complete - {SkillName} ready to use"
-4. **Auto-select skill**: Optionally pre-select the skill for immediate use
+1. **The time system** (`TimeAdvancementService`, at the round the concentration completes; a time skip stops
+   there; solo play's local clock the same) sees `Character.LastConcentrationResult` with `ActionType == "SkillUse"`
+2. **Rolls it**: `CombatService.CompletePreUseSkill` rolls the skill's AS as it stands now + the boost, the
+   multiple-action penalty and the light stored in the `SkillUsePayload` when it started + 4dF+ vs the stored
+   TV. Nothing more is paid; a success with post-use concentration starts it; a character who can't act then
+   isn't rolled
+3. **Reports it**: the table's activity log ("Alia's Lockpick, concentration complete: AS 10 + 4dF+ (+3) = 13 vs
+   TV 10, success (SV +3)"; an NPC's for the GM only) and `CharacterEdit.LastConcentrationCheck` (an NPC
+   agent's `get_npc`)
 
 ### Handling Interruptions
 
 When concentration is interrupted:
 
 1. **Pre-Use Interruption**:
-   - Skill does not execute
-   - Show message: "Concentration interrupted - {SkillName} not usable"
+   - Skill is not rolled (the action paid at the start is spent)
+   - Message: "{SkillName} concentration interrupted: not rolled."
 
 2. **Post-Use Interruption**:
    - Check `Character.LastConcentrationResult.ActionType == "PostUseSkillInterrupted"`

@@ -156,7 +156,8 @@ public partial class GmTable
         {
             InvokeAsync(() =>
             {
-                activityLog.Add(new ActivityLogEntry(msg.Timestamp, msg.Message, msg.Source, msg.Category));
+                // Players don't see a GM-only line (an NPC's pre-use skill roll): say so
+                activityLog.Add(new ActivityLogEntry(msg.Timestamp, msg.GmOnly ? $"(GM only) {msg.Message}" : msg.Message, msg.Source, msg.Category));
                 if (activityLog.Count > 100) activityLog.RemoveAt(0);
                 StateHasChanged();
             });

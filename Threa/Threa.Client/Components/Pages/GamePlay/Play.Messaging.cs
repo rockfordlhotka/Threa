@@ -20,6 +20,8 @@ public partial class Play
 
         activityLogSubscription = ActivityLog.Subscribe(tableId, msg =>
         {
+            if (msg.GmOnly)
+                return; // the GM's (an NPC's pre-use skill roll)
             InvokeAsync(() =>
             {
                 activityLog.Add(new ActivityLogEntry(msg.Timestamp, msg.Message, msg.Source, msg.Category));

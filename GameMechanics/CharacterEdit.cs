@@ -534,6 +534,27 @@ namespace GameMechanics
       set => SetProperty(PassedOutByGmProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> LastConcentrationCheckProperty = RegisterProperty<string?>(nameof(LastConcentrationCheck));
+    /// <summary>
+    /// The last skill roll made when a pre-use concentration completed, as logged ("Alia's Lockpick, concentration
+    /// complete: AS 10 + 4dF+ (+3) = 13 vs TV 10, success (SV +3)"), or why it wasn't rolled; null or empty if none
+    /// yet (CSLA starts a string property at "").
+    /// Saved (<see cref="Combat.CombatService.CompletePreUseSkill"/> sets it): an NPC agent reads it in <c>get_npc</c>.
+    /// </summary>
+    public string? LastConcentrationCheck
+    {
+      get => GetProperty(LastConcentrationCheckProperty);
+      set => SetProperty(LastConcentrationCheckProperty, value);
+    }
+
+    public static readonly PropertyInfo<long?> LastConcentrationCheckAtProperty = RegisterProperty<long?>(nameof(LastConcentrationCheckAt));
+    /// <summary>The game time (seconds) of <see cref="LastConcentrationCheck"/>.</summary>
+    public long? LastConcentrationCheckAt
+    {
+      get => GetProperty(LastConcentrationCheckAtProperty);
+      set => SetProperty(LastConcentrationCheckAtProperty, value);
+    }
+
     /// <summary>
     /// Whether the character can take actions at all (GAME_RULES_SPECIFICATION.md, low FAT and
     /// VIT): not passed out, FAT above 0 and VIT above 1. Passive defense and resting don't need it.

@@ -172,9 +172,15 @@ like a character"):
   `targetValue` (default 8), with cost and boosts, as a player's Use Skill and Action on the Play
   page. Both run `CombatService.UseSkill` / `CheckAttribute`: an action that ends concentration;
   a skill with pre-use concentration starts it instead of rolling (`SkillCheckRefusal` refuses a
-  second start while it runs); a success with post-use concentration starts that.
+  second start while it runs; the action and boosts are paid then) and the time system rolls it when
+  the concentration completes (`CombatService.CompletePreUseSkill`: its AS then, the TV, boosts,
+  multiple-action penalty and light stored at the start); a success with post-use concentration
+  starts that.
 - A proposal of kind `SkillCheck`, re-planned on approval. The result carries `Check` (AS, roll,
-  total, TV, SV, success, concentration started) and the roll is logged at the table.
+  total, TV, SV, success, concentration started) and the roll is logged at the table. For a
+  pre-use skill the result says concentration began (no roll yet); the completion roll is logged
+  for the GM only (an NPC's) and kept on the NPC, where the agent reads it: `get_npc`'s
+  `LastConcentrationCheck` (the roll as logged, or why it wasn't rolled, with its game time).
 
 ### 4c. Rest, reload and unload (done)
 

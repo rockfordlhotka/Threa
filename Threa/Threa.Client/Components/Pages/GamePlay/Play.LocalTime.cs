@@ -1,4 +1,5 @@
 using GameMechanics.Messaging;
+using Microsoft.AspNetCore.Components;
 
 namespace Threa.Client.Components.Pages.GamePlay;
 
@@ -56,6 +57,7 @@ public partial class Play
             var outcome = character.EndOfRound(effectPortal);
             foreach (var change in outcome.Describe(character.Name))
                 AddLogEntry(change, ActivityCategory.Health);
+            CompleteLocalConcentration();
         }
 
         AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);
@@ -99,10 +101,19 @@ public partial class Play
             _ => (GameMechanics.Time.TimeEventType.EndOfMinute, Math.Max(1, seconds / GameMechanics.GameRules.SecondsPerMinute))
         };
 
-        // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration)
-        var outcome = character.ProcessTimeSkip(skipUnit, skipCount, effectPortal);
-        foreach (var change in outcome.Describe(character.Name))
-            AddLogEntry(change, ActivityCategory.Health);
+        // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip
+        // covers, stopping where a concentration completes to carry it out (a pre-use skill's roll), as at a table
+        long target = character.CurrentGameTimeSeconds + GameMechanics.CharacterEdit.SkipSeconds(skipUnit, skipCount);
+        while (true)
+        {
+            var advance = character.AdvanceTime(target, effectPortal);
+            foreach (var happened in advance.Events)
+                foreach (var change in happened.Outcome.Describe(character.Name))
+                    AddLogEntry(change, ActivityCategory.Health);
+            CompleteLocalConcentration();
+            if (character.IsDead || character.CurrentGameTimeSeconds >= target)
+                break;
+        }
 
         string timeDesc = seconds switch
         {
@@ -117,5 +128,23 @@ public partial class Play
         AddLogEntry($"Advanced time by {timeDesc}", ActivityCategory.Time);
         await SaveCharacterAsync();
         StateHasChanged();
+    }
+
+    [Inject] private GameMechanics.Combat.CombatService Combat { get; set; } = default!;
+
+    /// <summary>
+    /// A concentration that completed in solo play: a pre-use skill is rolled now
+    /// (<see cref="GameMechanics.Combat.CombatService.CompletePreUseSkill"/>, as the time system does at a table).
+    /// Solo play carries out no other deferred action.
+    /// </summary>
+    private void CompleteLocalConcentration()
+    {
+        if (character?.LastConcentrationResult is not { } done)
+            return;
+        character.LastConcentrationResult = null;
+        if (character.IsDead || done.ActionType != "SkillUse" || !done.Success)
+            return;
+        if (GameMechanics.Effects.Behaviors.SkillUsePayload.FromJson(done.Payload) is { } payload)
+            AddLogEntry(Combat.CompletePreUseSkill(character, payload).Message, ActivityCategory.Action);
     }
 }

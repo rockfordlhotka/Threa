@@ -51,6 +51,9 @@ public class Character
     public bool PassedOutByGm { get; set; }
     // Game time (epoch seconds) the character died; null while alive
     public long? DiedAtGameTime { get; set; }
+    // The last roll made when a pre-use concentration completed (as logged), and its game time; null if none yet
+    public string? LastConcentrationCheck { get; set; }
+    public long? LastConcentrationCheckAt { get; set; }
     // The character's chronicle: important events in game time (first played, deaths, revivals...)
     public List<CharacterEvent> Events { get; set; } = new();
     public int VitValue { get; set; }

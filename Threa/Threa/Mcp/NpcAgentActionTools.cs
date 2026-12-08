@@ -213,7 +213,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "(STR, DEX, END, INT, ITT, WIL, PHY or SOC) for one of your NPCs against a TV, as a player's Use Skill " +
                  "or Action: AS + 4dF+ vs TV, success at SV 0+. TV 8 is a standard task; the GM may set another. It's " +
                  "an action (1 AP + 1 FAT, or 2 AP, plus boosts, each +1 AS) and ends any concentration. A skill " +
-                 "that needs concentration first starts it instead, and is rolled when it completes; one with " +
+                 "that needs concentration first starts it instead (the action and boosts are paid now) and is rolled " +
+                 "when it completes (its AS then, with the boosts, the -1 AS of a later action and the light as at the start): " +
+                 "get_npc's LastConcentrationCheck has that roll; one with " +
                  "concentration after use starts that on a success." + WaitsForGm +
                  " With a battle map up, the light changes the AS by the skill's sight setting (stage 16): uses sight " +
                  "(Awareness, noticing) -2 dim, -4 dark, on what is noticed when you name it (noticeId: also -1 per doubling " +
