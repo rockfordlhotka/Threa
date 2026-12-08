@@ -715,7 +715,15 @@ public class NpcAgentActions
 
         var result = outcome!;
         string done = result.Describe(plan.Npc.Name);
-        _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Combat);
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = done,
+            Source = TableTimeService.GmSource,
+            Category = ActivityCategory.Combat,
+            // A pre-use start follows the log's visibility rule (a hidden NPC's is the GM's); the roll line doesn't yet
+            GmOnly = result.StartedPreUseConcentration && ActivityLogVisibility.GmOnly(plan.Npc)
+        });
         if (lightNote != null)
             done += " " + lightNote;
         if (result.ConcentrationNote != null)

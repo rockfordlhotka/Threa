@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -485,6 +486,37 @@ public class NpcAgentActionTests : TestBase
     }
 
     #endregion
+
+    [TestMethod]
+    [DataRow(false, true, DisplayName = "A hidden NPC's start is the GM's only")]
+    [DataRow(true, false, DisplayName = "An NPC the players see: the table's")]
+    public async Task UseSkill_NpcStartsPreUseConcentration_StartLineGmOnlyWhenHidden(bool visible, bool gmOnly)
+    {
+        var s = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster);
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "scrying", Name = "Scrying", Category = SkillCategory.Other, PrimaryAttribute = "ITT",
+            RequiresPreUseConcentration = true, PreUseConcentrationRounds = 2
+        });
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = visible;
+        await brigand.Skills.AddSkillAsync("Scrying", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        _ = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+        var log = new List<ActivityLogMessage>();
+        Services!.GetRequiredService<IActivityLogService>().Subscribe(s.TableId, log.Add);
+
+        var check = s.Actions.UseSkillAsync(s.TableId, s.Brigand, "Scrying", null, 8, ActionCostType.OneAPOneFat, 0, 0);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await check;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsTrue(result.Check!.StartedConcentration);
+        Assert.AreEqual(gmOnly, log.Single(m => m.Message.Contains("begins concentrating to use Scrying")).GmOnly);
+        StringAssert.Contains(result.Message, "get_npc's LastConcentrationCheck has the result");
+    }
 
     #region Medical treatment
 

@@ -99,7 +99,7 @@ ConcentrationBehavior.CreatePostUseSkillState(skillId, skillName, rounds, penalt
      the stored TV; nothing more is paid. A success with post-use concentration starts it. A character who can't
      act then (passed out, dead) isn't rolled
    - The result ("Alia's Lockpick, concentration complete: AS 10 + 4dF+ (+3) = 13 vs TV 10, success (SV +3)") goes
-     to the table's activity log (an NPC's for the GM only) and is kept on the character
+     to the table's activity log (a hidden NPC's for the GM only, `ActivityLogVisibility`) and is kept on the character
      (`CharacterEdit.LastConcentrationCheck`, which an NPC agent reads in `get_npc`)
 5. **If Interrupted**:
    - `OnRemove()` is called

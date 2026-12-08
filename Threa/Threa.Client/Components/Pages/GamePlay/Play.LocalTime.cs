@@ -54,7 +54,7 @@ public partial class Play
         // Process game mechanics for each round (AP recovery, pending pools, effects)
         for (int i = 0; i < count; i++)
         {
-            var outcome = character.EndOfRound(effectPortal);
+            var outcome = character.EndOfRound(effectPortal, Dice);
             foreach (var change in outcome.Describe(character.Name))
                 AddLogEntry(change, ActivityCategory.Health);
             CompleteLocalConcentration();
@@ -78,7 +78,7 @@ public partial class Play
         Exception? checkError = null;
         try
         {
-            preview = GameMechanics.Time.TimeSkipPreview.ForCharacter(character, seconds, effectPortal);
+            preview = GameMechanics.Time.TimeSkipPreview.ForCharacter(character, seconds, effectPortal, Dice);
         }
         catch (Exception ex)
         {
@@ -106,7 +106,7 @@ public partial class Play
         long target = character.CurrentGameTimeSeconds + GameMechanics.CharacterEdit.SkipSeconds(skipUnit, skipCount);
         while (true)
         {
-            var advance = character.AdvanceTime(target, effectPortal);
+            var advance = character.AdvanceTime(target, effectPortal, Dice);
             foreach (var happened in advance.Events)
                 foreach (var change in happened.Outcome.Describe(character.Name))
                     AddLogEntry(change, ActivityCategory.Health);
@@ -131,6 +131,9 @@ public partial class Play
     }
 
     [Inject] private GameMechanics.Combat.CombatService Combat { get; set; } = default!;
+
+    // The injected roller for solo play's rounds (CLAUDE.md: everything that rolls takes it)
+    [Inject] private GameMechanics.IDiceRoller Dice { get; set; } = default!;
 
     /// <summary>
     /// A concentration that completed in solo play: a pre-use skill is rolled now

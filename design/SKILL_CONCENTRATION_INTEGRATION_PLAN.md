@@ -76,7 +76,7 @@ earlier "ready to use" plan, under which nothing rolled):
    TV. Nothing more is paid; a success with post-use concentration starts it; a character who can't act then
    isn't rolled
 3. **Reports it**: the table's activity log ("Alia's Lockpick, concentration complete: AS 10 + 4dF+ (+3) = 13 vs
-   TV 10, success (SV +3)"; an NPC's for the GM only) and `CharacterEdit.LastConcentrationCheck` (an NPC
+   TV 10, success (SV +3)"; a hidden NPC's for the GM only, `ActivityLogVisibility`) and `CharacterEdit.LastConcentrationCheck` (an NPC
    agent's `get_npc`)
 
 ### Handling Interruptions

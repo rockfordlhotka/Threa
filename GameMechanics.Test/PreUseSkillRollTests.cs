@@ -30,13 +30,61 @@ public class PreUseSkillRollTests : TestBase
     private const long Start = 1_000_000;
     private readonly DeterministicDiceRoller _dice = new();
     private readonly List<ActivityLogMessage> _log = [];
+    private FailingDice? _failingDice;
+    private FailingCommitUnitOfWork? _unit;
+
+    /// <summary>The test's dice, whose next 4dF+ roll can be made to throw.</summary>
+    private sealed class FailingDice(IDiceRoller inner) : IDiceRoller
+    {
+        public bool ThrowOn4dFPlus;
+        public int Roll(int count, int size) => inner.Roll(count, size);
+        public int RollFudge() => inner.RollFudge();
+        public int Roll4dFPlus() => ThrowOn4dFPlus ? throw new InvalidOperationException("simulated dice failure") : inner.Roll4dFPlus();
+    }
+
+    /// <summary>
+    /// The database's unit of work, whose next outermost unit can be made to fail as it would commit: its work is
+    /// done, then it throws, so the transaction rolls back.
+    /// </summary>
+    private sealed class FailingCommitUnitOfWork(Threa.Dal.Sqlite.SqliteDatabase inner) : IUnitOfWork
+    {
+        public bool FailNextCommit;
+        private int _depth;
+
+        public Task RunAsync(Func<Task> work) => RunAsync(async () => { await work(); return true; });
+        public void AfterCommit(Action action) => inner.AfterCommit(action);
+
+        public async Task<T> RunAsync<T>(Func<Task<T>> work)
+        {
+            _depth++;
+            try
+            {
+                return await inner.RunAsync(async () =>
+                {
+                    var value = await work();
+                    if (_depth == 1 && FailNextCommit)
+                    {
+                        FailNextCommit = false;
+                        throw new OperationFailedException("simulated commit failure");
+                    }
+                    return value;
+                });
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+    }
 
     protected override void ConfigureAdditionalServices(IServiceCollection services)
     {
-        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddSingleton<IDiceRoller>(_ => _failingDice = new FailingDice(_dice));
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGameMechanics();
         services.AddInMemoryMessaging();
+        services.AddSingleton(sp => _unit = new FailingCommitUnitOfWork(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>()));
+        services.AddSingleton<IUnitOfWork>(sp => sp.GetRequiredService<FailingCommitUnitOfWork>());
     }
 
     private static ActionCost OneAPOneFat => ActionCost.For(ActionCostType.OneAPOneFat);
@@ -45,7 +93,7 @@ public class PreUseSkillRollTests : TestBase
 
     // A table in combat with one character who has learned Lockpick (2 rounds of pre-use concentration; post-use
     // rounds as given)
-    private async Task<Scenario> SetupAsync(int postUseRounds = 0, bool npc = false)
+    private async Task<Scenario> SetupAsync(int postUseRounds = 0, bool npc = false, bool hidden = false)
     {
         var provider = InitServices();
         var table = await provider.GetRequiredService<ITableDal>().SaveTableAsync(new GameTable
@@ -67,6 +115,7 @@ public class PreUseSkillRollTests : TestBase
         var character = portal.Create(42);
         character.Name = npc ? "Goblin" : "Alia";
         character.IsNpc = npc;
+        character.VisibleToPlayers = !hidden;
         await character.Skills.AddSkillAsync("Lockpick", provider.GetRequiredService<IDataPortal<Reference.SkillList>>(),
             provider.GetRequiredService<IChildDataPortal<SkillEdit>>());
         character = await character.SaveAsync();
@@ -76,6 +125,21 @@ public class PreUseSkillRollTests : TestBase
         });
         return new Scenario(provider.GetRequiredService<TableTimeService>(), provider.GetRequiredService<CombatService>(),
             table.Id, character.Id);
+    }
+
+    // Another character at the table
+    private async Task<int> AddCharacterAsync(Scenario s, string name, bool npc, bool hidden)
+    {
+        var character = Services!.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        character.Name = name;
+        character.IsNpc = npc;
+        character.VisibleToPlayers = !hidden;
+        character = await character.SaveAsync();
+        await Services!.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = s.TableId, CharacterId = character.Id, PlayerId = 42, JoinedAt = DateTime.UtcNow
+        });
+        return character.Id;
     }
 
     private Task<CharacterEdit> FetchAsync(int id) =>
@@ -240,19 +304,94 @@ public class PreUseSkillRollTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceRounds_NpcCompletes_LoggedForTheGmOnlyAndShownInGetNpc()
+    [DataRow(true, true, DisplayName = "A hidden NPC's roll is the GM's only")]
+    [DataRow(false, false, DisplayName = "An NPC the players see: the table's")]
+    public async Task AdvanceRounds_NpcCompletes_GmOnlyWhenHiddenAndShownInGetNpc(bool hidden, bool gmOnly)
     {
-        var s = await SetupAsync(npc: true);
+        var s = await SetupAsync(npc: true, hidden: hidden);
         await StartAsync(s, targetValue: 1);
         _dice.Queue4dFPlusResults(1);
 
         await s.Time.AdvanceRoundsAsync(s.TableId, 2);
 
         var line = CompletionLines.Single();
-        Assert.IsTrue(line.GmOnly, "An NPC's roll can give a hidden NPC away: the GM's only");
+        Assert.AreEqual(gmOnly, line.GmOnly);
         StringAssert.StartsWith(line.Message, "Goblin's Lockpick, concentration complete: AS ");
         var npc = await Services!.GetRequiredService<Agents.NpcAgentView>().GetNpcAsync(s.TableId, s.CharacterId);
         StringAssert.StartsWith(npc.LastConcentrationCheck, line.Message + " (at ");
+    }
+
+    [TestMethod]
+    [DataRow(false, false, false, false, DisplayName = "A player character treats a player character: the table's")]
+    [DataRow(true, false, false, false, DisplayName = "An NPC medic the players see: the table's")]
+    [DataRow(true, true, true, false, DisplayName = "A hidden NPC medic: the GM's only")]
+    [DataRow(false, false, true, true, DisplayName = "A hidden NPC patient: the GM's only")]
+    public async Task AdvanceRounds_TreatmentCompletes_GmOnlyWhenHealerOrPatientHidden(bool healerNpc, bool healerHidden,
+        bool gmOnly, bool patientHidden)
+    {
+        var s = await SetupAsync();
+        int healerId = await AddCharacterAsync(s, "Medic", healerNpc, healerHidden);
+        int patientId = patientHidden ? await AddCharacterAsync(s, "Prisoner", npc: true, hidden: true) : s.CharacterId;
+        var healer = await FetchAsync(healerId);
+        healer.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Treating", null, null,
+            ConcentrationBehavior.CreateMedicalHealingState(patientId, "Patient", healerId, "Medic", "First-Aid",
+                successValue: 3, concentrationRounds: 1)));
+        _ = await healer.SaveAsync();
+
+        await s.Time.AdvanceRoundsAsync(s.TableId);
+
+        var line = _log.Single(m => m.Message.StartsWith("Medic completes First-Aid treatment"));
+        Assert.AreEqual(gmOnly, line.GmOnly);
+        Assert.AreEqual(ActivityCategory.Health, line.Category);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_CommitFailsAfterTheRoll_NothingLoggedAndRolledAtTheNextAdvance()
+    {
+        var s = await SetupAsync();
+        await StartAsync(s, targetValue: 1);
+        _dice.Queue4dFPlusResults(2, 2);
+        _unit!.FailNextCommit = false;
+        await s.Time.AdvanceRoundsAsync(s.TableId); // the first round passes normally
+
+        // The second round completes the concentration and rolls, but the batch's commit fails (the time system
+        // called directly, so its batch is the first unit of work; TableTimeService logs what it returns)
+        long tableTime = (await Services!.GetRequiredService<IDataPortal<GamePlay.TableEdit>>().FetchAsync(s.TableId)).CurrentTimeSeconds;
+        _unit.FailNextCommit = true;
+        var failed = await Services!.GetRequiredService<TimeAdvancementService>().AdvanceRoundsAsync(s.TableId, 1, tableTime);
+
+        Assert.IsFalse(_unit.FailNextCommit, "The batch's commit was the one that failed");
+        Assert.AreEqual(0, failed.Completions.Count, "A roll that was rolled back isn't reported");
+        Assert.AreEqual(0, failed.UpdatedCharacterIds.Count);
+        StringAssert.Contains(string.Join("; ", failed.Errors), "simulated commit failure");
+        Assert.AreEqual(0, CompletionLines.Count(), "...nor logged");
+        var stored = await FetchAsync(s.CharacterId);
+        Assert.IsNotNull(stored.GetConcentrationEffect(), "Still concentrating, as stored before the failed advance");
+        Assert.IsTrue(string.IsNullOrEmpty(stored.LastConcentrationCheck));
+
+        await s.Time.AdvanceRoundsAsync(s.TableId);
+
+        Assert.AreEqual(1, CompletionLines.Count(), "Rolled at the next advance, once");
+        Assert.AreEqual(CompletionLines.Single().Message, (await FetchAsync(s.CharacterId)).LastConcentrationCheck);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_CompletionRollThrows_GmToldAndNotRolledKept()
+    {
+        var s = await SetupAsync(npc: true);
+        await StartAsync(s);
+        _failingDice!.ThrowOn4dFPlus = true;
+
+        var result = await s.Time.AdvanceRoundsAsync(s.TableId, 2);
+
+        _failingDice.ThrowOn4dFPlus = false;
+        var line = _log.Single(m => m.Message.StartsWith("Error: Goblin's completed concentration (SkillUse) wasn't carried out"));
+        Assert.IsTrue(line.GmOnly, "The GM is told; the players aren't");
+        Assert.IsTrue(result.Advancement!.Success, "The rest of the advance is saved");
+        var stored = await FetchAsync(s.CharacterId);
+        Assert.AreEqual("Goblin's Lockpick, concentration complete: not rolled (an error stopped the roll).", stored.LastConcentrationCheck);
+        Assert.IsNull(stored.GetConcentrationEffect());
     }
 
     [TestMethod]

@@ -62,7 +62,7 @@ public class TimeAdvancementResult
 
     /// <summary>
     /// What concentrations that completed did, for the table's log: a pre-use skill's roll
-    /// (<see cref="CombatService.CompletePreUseSkill"/>), a treatment's healing. An NPC's is for the GM only.
+    /// (<see cref="CombatService.CompletePreUseSkill"/>), a treatment's healing. One about a hidden NPC is for the GM only (<see cref="ActivityLogVisibility"/>), and so is an error.
     /// </summary>
     public List<ConcentrationLogLine> Completions { get; init; } = new();
 
@@ -75,7 +75,7 @@ public class TimeAdvancementResult
 /// <summary>A line for the table's activity log from a completed concentration.</summary>
 /// <param name="Message">What happened ("Alia's Lockpick, concentration complete: ...").</param>
 /// <param name="Category">Its log category.</param>
-/// <param name="GmOnly">Only the GM sees it (an NPC's: it can give a hidden NPC away).</param>
+/// <param name="GmOnly">Only the GM sees it (about a hidden NPC, <see cref="ActivityLogVisibility"/>; an error).</param>
 public sealed record ConcentrationLogLine(string Message, ActivityCategory Category, bool GmOnly);
 
 /// <summary>
@@ -149,7 +149,7 @@ public class TimeAdvancementService
             // Load, process and save in one transaction: nobody else's save can land between
             // this load and save (so it can't be refused as stale or be overwritten), and the
             // characters are saved all or nothing
-            await RunBatchAsync(async () =>
+            await RunBatchAsync(result, async () =>
             {
                 // Load all characters at the table
                 var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
@@ -236,7 +236,7 @@ public class TimeAdvancementService
             // Load, process and save in one transaction: nobody else's save can land between
             // this load and save (so it can't be refused as stale or be overwritten), and the
             // characters are saved all or nothing
-            await RunBatchAsync(async () =>
+            await RunBatchAsync(result, async () =>
             {
                 // Load all characters at the table
                 var tableCharacters = await _tableDal.GetTableCharactersAsync(tableId);
@@ -352,7 +352,7 @@ public class TimeAdvancementService
         var result = new TimeAdvancementResult { TableId = tableId, EventType = TimeEventType.EndOfRound, Count = 0 };
         try
         {
-            await RunBatchAsync(async () =>
+            await RunBatchAsync(result, async () =>
             {
                 var loadedCharacters = new Dictionary<int, CharacterEdit>();
                 foreach (var tc in await _tableDal.GetTableCharactersAsync(tableId))
@@ -417,7 +417,7 @@ public class TimeAdvancementService
         }
         if (failed.Count > 0)
         {
-            result.Completions.Clear(); // nothing happened: the batch rolls back
+
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
             throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
@@ -434,7 +434,7 @@ public class TimeAdvancementService
             {
                 // The batch's transaction rolls back: the characters saved so far aren't either
                 result.UpdatedCharacterIds.Clear();
-                result.Completions.Clear();
+
                 result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
                 result.Errors.Add($"Character {id} save failed: {ex.Message}");
                 result.Errors.Add("Nothing was saved: advance again.");
@@ -465,8 +465,13 @@ public class TimeAdvancementService
         return burning;
     }
 
-    /// <summary>Runs a batch in one unit of work; a save failure (already reported) rolls it back.</summary>
-    private async Task RunBatchAsync(Func<Task> batch)
+    /// <summary>
+    /// Runs a batch in one unit of work; a save failure (already reported) rolls it back. Whatever rolls the
+    /// batch back (a save, or the commit itself failing) undoes what it did, so nothing it would log or publish
+    /// is left in <paramref name="result"/>: a completion roll that was rolled back isn't logged (it comes again
+    /// at the next advance).
+    /// </summary>
+    private async Task RunBatchAsync(TimeAdvancementResult result, Func<Task> batch)
     {
         try
         {
@@ -475,7 +480,21 @@ public class TimeAdvancementService
         catch (BatchRolledBackException)
         {
             // The result already says what failed
+            Discard(result);
         }
+        catch
+        {
+            Discard(result);
+            throw;
+        }
+    }
+
+    // The batch rolled back: none of it happened
+    private static void Discard(TimeAdvancementResult result)
+    {
+        result.UpdatedCharacterIds.Clear();
+        result.Completions.Clear();
+        result.ItemChanges.Clear();
     }
 
     private sealed class BatchRolledBackException : Exception;
@@ -581,8 +600,10 @@ public class TimeAdvancementService
                 case "MedicalHealing":
                     if (result.Success)
                     {
-                        await ExecuteMedicalHealingAsync(result.Payload, loadedCharacters, currentTableTimeSeconds);
-                        advancement.Completions.Add(new ConcentrationLogLine(result.Message, ActivityCategory.Health, GmOnly: character.IsNpc));
+                        var patient = await ExecuteMedicalHealingAsync(result.Payload, loadedCharacters, currentTableTimeSeconds);
+                        // The GM's only when the healer or the patient is an NPC the players can't see
+                        advancement.Completions.Add(new ConcentrationLogLine(result.Message, ActivityCategory.Health,
+                            GmOnly: ActivityLogVisibility.GmOnly(character, patient)));
                         return result.Message;
                     }
                     break;
@@ -592,7 +613,8 @@ public class TimeAdvancementService
                     if (result.Success && SkillUsePayload.FromJson(result.Payload) is { } skillUse)
                     {
                         var completion = _combat.CompletePreUseSkill(character, skillUse);
-                        advancement.Completions.Add(new ConcentrationLogLine(completion.Message, ActivityCategory.Action, GmOnly: character.IsNpc));
+                        advancement.Completions.Add(new ConcentrationLogLine(completion.Message, ActivityCategory.Action,
+                            GmOnly: ActivityLogVisibility.GmOnly(character)));
                         return completion.Message;
                     }
                     break;
@@ -613,7 +635,17 @@ public class TimeAdvancementService
         }
         catch (Exception ex)
         {
-            return $"Error processing concentration result: {ex.Message}";
+            // Not carried out (the action paid at the start is spent): the GM is told in the table's log, and a
+            // pre-use skill's result on the character says it wasn't rolled
+            var error = $"Error: {character.Name}'s completed concentration ({result.ActionType}) wasn't carried out: {ex.Message}";
+            advancement.Completions.Add(new ConcentrationLogLine(error, ActivityCategory.General, GmOnly: true));
+            if (result.ActionType == "SkillUse")
+            {
+                var skillName = SkillUsePayload.FromJson(result.Payload)?.SkillName ?? "skill";
+                character.LastConcentrationCheck = $"{character.Name}'s {skillName}, concentration complete: not rolled (an error stopped the roll).";
+                character.LastConcentrationCheckAt = character.CurrentGameTimeSeconds;
+            }
+            return error;
         }
         finally
         {
@@ -1034,15 +1066,16 @@ public class TimeAdvancementService
     /// together — preventing the stale loadedCharacters copy from overwriting the healing.
     /// Falls back to a fresh fetch+save for characters not present at the table.
     /// </summary>
-    private async Task ExecuteMedicalHealingAsync(
+    /// <returns>The patient, or null when there was nothing to heal.</returns>
+    private async Task<CharacterEdit?> ExecuteMedicalHealingAsync(
         string? payloadJson,
         Dictionary<int, CharacterEdit> loadedCharacters,
         long currentTableTimeSeconds)
     {
-        if (string.IsNullOrEmpty(payloadJson)) return;
+        if (string.IsNullOrEmpty(payloadJson)) return null;
 
         var payload = MedicalHealingPayload.FromJson(payloadJson);
-        if (payload == null) return;
+        if (payload == null) return null;
 
         // Get healing amount from result tables based on stored SV
         var healingResult = GameMechanics.Actions.ResultTables.GetResult(
@@ -1052,7 +1085,7 @@ public class TimeAdvancementService
         if (!healingResult.IsSuccess || healingResult.EffectValue <= 0)
         {
             // Failed check - no healing to apply
-            return;
+            return loadedCharacters.GetValueOrDefault(payload.TargetCharacterId);
         }
 
         int healingAmount = healingResult.EffectValue;
@@ -1064,7 +1097,7 @@ public class TimeAdvancementService
         {
             targetCharacter = await _characterPortal.FetchAsync(payload.TargetCharacterId);
         }
-        if (targetCharacter == null) return;
+        if (targetCharacter == null) return null;
 
         // Ensure the target's game time is current before epoch-based calculations
         if (currentTableTimeSeconds > 0 &&
@@ -1103,5 +1136,6 @@ public class TimeAdvancementService
         {
             await _characterPortal.UpdateAsync(targetCharacter);
         }
+        return targetCharacter;
     }
 }

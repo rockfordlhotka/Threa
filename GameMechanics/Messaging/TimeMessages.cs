@@ -233,7 +233,7 @@ public class ActivityLogMessage
     public ActivityCategory Category { get; init; } = ActivityCategory.General;
 
     /// <summary>
-    /// For the GM only: the GM table (and its character modal) shows it, the Play page doesn't (an NPC's pre-use
+    /// For the GM only: the GM table (and its character modal) shows it, the Play page doesn't (a line about a hidden NPC, <see cref="ActivityLogVisibility"/>: a pre-use
     /// skill roll: it can give a hidden NPC away).
     /// </summary>
     public bool GmOnly { get; init; }
