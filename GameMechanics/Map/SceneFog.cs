@@ -28,6 +28,23 @@ public sealed record SceneFog(bool Tint, double CellSize, int Columns, int Rows,
     // The explored and lit bits, decoded on first use (not serialized: private fields)
     private byte[]? _bits;
     private byte[]? _litBits;
+    private byte[]? _wholeBits;
+
+    /// <summary>
+    /// Of <see cref="LitNow"/>, the cells not lit by a light (stage 15): lit by the ambient light (a lit
+    /// scene with magical darkness on it) or seen by an eye's darkvision, base64 in the mask's shape. The
+    /// canvas cuts the rest to the glows' circles for a soft edge; these it draws whole. Null: none.
+    /// </summary>
+    public string? LitWhole { get; init; }
+
+    /// <summary>Whether the cell holding (x, y) squares is in <see cref="LitWhole"/>.</summary>
+    public bool IsLitWhole(double x, double y)
+    {
+        if (LitWhole == null)
+            return false;
+        _wholeBits ??= Convert.FromBase64String(LitWhole);
+        return Bit(_wholeBits, x, y);
+    }
 
     /// <summary>Whether the cell holding (x, y) squares is lit and in an eye's sight now (all lit: in sight is enough).</summary>
     public bool IsLitNow(double x, double y)
@@ -91,19 +108,32 @@ public static class SceneFogs
         foreach (var id in characterIds)
             explored.UnionWith(vision.ExploredBy(id));
         var eyes = Eyes(vision, characterIds).ToList();
-        var allLit = vision.Light.AllLit || MapVision.Darkness == DarknessRule.IgnoreLight;
-        // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight)
-        string? litNow = null;
+        // Through a visibility (Rocky 2026-12-07) a dim ambient light is seen less far than the sight
+        // polygon reaches: then the cells say how far
+        var allLit = vision.Light.AllLit && (vision.Light.VisibilityMeters == null || vision.Light.Ambient == LightLevel.Bright)
+            || MapVision.Darkness == DarknessRule.IgnoreLight;
+        // Lit and in sight now: the cells, not the lights' areas (those would outline rooms out of sight);
+        // stage 15: and what each eye's darkvision sees, never magical darkness (unless a sense pierces it)
+        string? litNow = null, litWhole = null;
         if (!allLit)
         {
             var cells = vision.Shape.Empty();
             foreach (var eye in eyes)
-            {
-                var inSight = eye.VisibleNow.Clone();
-                inSight.IntersectWith(vision.LitCells ?? vision.Shape.Empty());
-                cells.UnionWith(inSight);
-            }
+                cells.UnionWith(eye.SeesLit);
             litNow = cells.ToBase64();
+            // What isn't lit by a light is drawn whole, not cut to the glows' circles: everything when the
+            // ambient light lights the scene (it isn't all lit only because of magical darkness), else
+            // what darkvision sees
+            if (vision.Light.Ambient >= LightLevel.Dim)
+                litWhole = litNow;
+            else
+            {
+                var whole = vision.Shape.Empty();
+                foreach (var eye in eyes.Where(e => e.SeesBySense != null))
+                    whole.UnionWith(eye.SeesBySense!);
+                if (whole.Any)
+                    litWhole = whole.ToBase64();
+            }
         }
 
         var lastSeen = new List<SceneLastSeen>();
@@ -122,9 +152,12 @@ public static class SceneFogs
             }
         }
         return new SceneFog(tint, explored.CellSize, explored.Columns, explored.Rows, explored.ToBase64(),
-            eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.Sight, mps),
+            eyes.Select(e => new SceneFogEye(e.CharacterId, e.Center.X / mps, e.Center.Y / mps, Flat(e.DrawnSight, mps),
                 MapVision.SeesWithoutLightMeters / mps)).ToList(),
-            allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList());
+            allLit, litNow, lastSeen.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            LitWhole = litWhole
+        };
     }
 
     /// <summary>
@@ -140,6 +173,32 @@ public static class SceneFogs
         return lights.Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
             l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
             l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
+    }
+
+    /// <summary>
+    /// The lights whose source the eyes see though not what they light (Allard's law, Rocky 2026-12-07: a
+    /// lamp is seen through fog farther than what it lights; in clear air at any distance on a line of
+    /// sight): each light whose source an eye sees (SceneEye.SeesLightSource: its sight, or through darkness
+    /// only within the reach of senses that pierce it) within the scene's visibility, where <paramref name="fog"/> doesn't already show the place it stands lit (then its glow
+    /// is drawn with what it lights). The canvas draws them over the fog as points of light; the area
+    /// round them stays fogged, and the token carrying one isn't sent unless it is seen.
+    /// </summary>
+    public static IReadOnlyList<SceneLightGlow> Beacons(SceneVision vision, IReadOnlyCollection<int> characterIds, SceneFog fog)
+    {
+        var mps = vision.MetersPerSquare;
+        var eyes = Eyes(vision, characterIds).ToList();
+        if (eyes.Count == 0)
+            return [];
+        var result = new List<SceneLightGlow>();
+        foreach (var (light, _) in vision.Light.Lights)
+        {
+            var (x, y) = (light.Position.X / mps, light.Position.Y / mps);
+            if (fog.IsLitNow(x, y) || !eyes.Any(e => e.SeesLightSource(vision.Light, light)))
+                continue;
+            result.Add(new SceneLightGlow(x, y, light.BrightRadius / mps, light.DimRadius / mps, "#" + (light.Color ?? "FFFFFF"),
+                light.AngleDegrees, light.RotationDegrees) { Flicker = light.Flicker });
+        }
+        return result;
     }
 
     /// <summary>"just now", "2 rounds ago", "5 minutes ago"... for <paramref name="seconds"/> of game time.</summary>
@@ -161,9 +220,10 @@ public static class SceneFogs
         characterIds.Distinct().Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]);
 
     // The lights whose area meets what one of the eyes has in sight (the GM: all of them), so a
-    // player isn't sent lights in rooms they can't see
+    // player isn't sent lights in rooms they can't see (stage 15, SceneEye.LightReaches: through magical
+    // darkness only within the reach of senses that pierce it)
     private static IEnumerable<(MapLight Light, IReadOnlyList<MapPoint> Area)> RelevantLights(SceneVision vision, IReadOnlyList<SceneEye> eyes, bool all) =>
-        vision.Light.Lights.Where(l => all || eyes.Any(e => Overlap(l.Area, e.Sight)));
+        vision.Light.Lights.Where(l => all || eyes.Any(e => e.LightReaches(vision.Light, l.Light, l.Area)));
 
     /// <summary>Whether two polygons overlap: one holds a corner of the other, or their edges cross.</summary>
     public static bool Overlap(IReadOnlyList<MapPoint> a, IReadOnlyList<MapPoint> b)

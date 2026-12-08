@@ -148,9 +148,9 @@
                     }
                 </div>
                 <small class="text-muted">Select all slots this item can be equipped in.</small>
-                @if (!EquipmentRules.IsEquippableType(Item.ItemType) && Item.GivesLightWhenEquipped && Item.EquipmentSlots.Count == 0)
+                @if (!EquipmentRules.IsEquippableType(Item.ItemType) && Item.WornEffectWantsSlot && Item.EquipmentSlots.Count == 0)
                 {
-                    <div class="small text-warning" data-testid="light-needs-slot">A light is equipped to be lit: pick where it's carried (a hand, the belt, the head).</div>
+                    <div class="small text-warning" data-testid="light-needs-slot">A light or a sight item (goggles) works only while equipped: pick where it's carried or worn (a hand, the belt, the head).</div>
                 }
             </td>
         </tr>
@@ -203,7 +203,7 @@
     // An equippable type, or (stage 14) a light of any type (a Consumable torch, a Tool lantern: equippable
     // by its while-equipped light, EquipmentRules.IsEquippable), or one that already has slots (never hidden)
     private bool ShowEquipmentSection => EquipmentRules.IsEquippableType(Item.ItemType)
-        || Item.GivesLightWhenEquipped || Item.EquipmentSlots.Count > 0;
+        || Item.WornEffectWantsSlot || Item.EquipmentSlots.Count > 0;
 
     /// <summary>Returns the available equipment slots for the current item type.</summary>
     private IEnumerable<EquipmentSlot> GetAvailableEquipmentSlots()

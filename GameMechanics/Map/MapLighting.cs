@@ -91,7 +91,7 @@ public static class MapLighting
             return LightLevel.Dark;
         if (light.BlockedByWalls && !MapGeometry.IsClear(light.Position, point, walls, WallSense.Light))
             return LightLevel.Dark;
-        return distance <= light.BrightRadius + MapGeometry.Epsilon ? LightLevel.Bright : LightLevel.Dim;
+        return light.BrightRadius > MapGeometry.Epsilon && distance <= light.BrightRadius + MapGeometry.Epsilon ? LightLevel.Bright : LightLevel.Dim;
     }
 
     internal static bool InCone(MapLight light, MapPoint point)

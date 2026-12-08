@@ -100,6 +100,15 @@ public class ItemEffectState
   public EffectLightDto? Light { get; set; }
 
   /// <summary>
+  /// What the effect does to its character's sight (stage 15: darkness round it, invisibility, senses:
+  /// darkvision goggles, a ring of invisibility), in meters; written only when set. The same key every
+  /// effect kind's has (<see cref="EffectVision"/>).
+  /// </summary>
+  [JsonPropertyName(EffectVision.Key)]
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public EffectVisionDto? Vision { get; set; }
+
+  /// <summary>
   /// Anything else in the stored state (from an effect template), kept as it was when the editor
   /// writes the state back.
   /// </summary>

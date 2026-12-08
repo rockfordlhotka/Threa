@@ -34,6 +34,13 @@ public class SceneDto
 
     /// <summary>Whose sight a player's view follows (its own column, like the token lock).</summary>
     public SceneVisionMode VisionMode { get; set; }
+
+    /// <summary>
+    /// How far one can see through the air (fog, rain, a blizzard, haze), in meters; null: clear, sight
+    /// reaches as far as the map does (design/BATTLE_MAP.md "Visibility", Rocky 2026-12-07). Its own
+    /// column, like the vision mode.
+    /// </summary>
+    public double? VisibilityMeters { get; set; }
 }
 
 /// <summary>A scene in a table's list of scenes: the row without its document.</summary>
@@ -187,6 +194,15 @@ public class SceneTokenCharacterDto
     /// meters; read with the token so vision doesn't load characters. Empty: none.
     /// </summary>
     public System.Collections.Generic.List<EffectLightDto> Lights { get; set; } = [];
+
+    /// <summary>
+    /// What its active effects do to sight (stage 15: magical darkness round it, invisibility, senses),
+    /// as stored now, in meters; read with the token as <see cref="Lights"/> are. Empty: nothing.
+    /// </summary>
+    public System.Collections.Generic.List<EffectVisionDto> Vision { get; set; } = [];
+
+    /// <summary>The creature gives off no heat (undead, a robot): thermal sight doesn't see it (stage 15).</summary>
+    public bool IsCold { get; set; }
 }
 
 /// <summary>

@@ -224,6 +224,7 @@ class ThreaMap {
             grid: new Container(),
             walls: new Container(),
             fog: new Container(),
+            beacons: new Container(),
             ghosts: new Container(),
             tokens: new Container(),
             notes: new Container(),
@@ -741,6 +742,7 @@ class ThreaMap {
         const r = this.radiusOf(data);
         const shape = !old || old.name !== data.name || old.sizeMeters !== data.sizeMeters || old.isMine !== data.isMine
             || old.isNpc !== data.isNpc || old.kind !== data.kind || old.hiddenFromPlayers !== data.hiddenFromPlayers
+            || old.invisible !== data.invisible || old.onlySensed !== data.onlySensed
             || old.canMove !== data.canMove || token.radius !== r;
         if (shape) {
             token.radius = r;
@@ -751,8 +753,9 @@ class ThreaMap {
             token.text.style.fontSize = Math.max(8, r * 0.8);
             token.label.text = shortName(data.name);
             token.label.position.set(0, r + 2);
-            // Hidden from the players: the GM sees it faded
-            token.view.alpha = data.hiddenFromPlayers ? 0.5 : 1;
+            // Hidden from the players or invisible (stage 15): the GM sees it faded; a token a player only
+            // senses near them in the dark (stage 15) is faded too
+            token.view.alpha = data.hiddenFromPlayers || data.invisible ? 0.5 : data.onlySensed ? 0.6 : 1;
             token.view.cursor = data.canMove && this.allowDrag ? 'grab' : 'default';
             token.view.hitArea = { contains: (x, y) => x * x + y * y <= r * r };
         }
@@ -1662,8 +1665,8 @@ class ThreaMap {
 
     // ----- Regions (stage 9) -----
     // The GM's regions (players are never sent any): drawn under the tokens, filled faintly, red when
-    // a trigger is armed, brown for difficult terrain. With editRegions on, the 'region-draw' tool
-    // draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
+    // a trigger is armed, deep violet for magical darkness (stage 15), brown for difficult terrain. With
+    // editRegions on, the 'region-draw' tool draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
     // out the radius) or a polygon (click its corners: a click on the first or last point, Enter or
     // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
     // radius) in squares; 'region-select' picks the smallest region under a click (RegionClicked).
@@ -1799,11 +1802,11 @@ class ThreaMap {
         this.regionShapes.removeChildren().forEach(c => c.destroy());
         if (!this.scene) return;
         for (const r of this.regions || []) {
-            const color = r.armed > 0 ? 0xe53935 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            const color = r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
             const selected = r.id === this.selectedRegionId;
             const g = new Graphics();
             this.tracePath(g, r);
-            g.fill({ color, alpha: selected ? 0.28 : 0.14 });
+            g.fill({ color, alpha: r.darkness ? (selected ? 0.5 : 0.38) : selected ? 0.28 : 0.14 });
             this.tracePath(g, r);
             g.stroke({ width: (selected ? 0.08 : 0.04) * BASE, color: selected ? WALL_COLORS.selected : color, alpha: 0.9 });
             const label = new Text({
@@ -2305,7 +2308,7 @@ class ThreaMap {
 
     // ----- Vision (stage 5) -----
 
-    /** The viewer's fog, last-seen markers and light glows: { fog, lights } (null: none, all clear). */
+    /** The viewer's fog, last-seen markers, light glows and beacons: { fog, lights, beacons } (null: none, all clear). */
     setVision(vision) {
         if (this.destroyed || !this.app) return;
         this.vision = vision || null;
@@ -2337,6 +2340,14 @@ class ThreaMap {
         };
     }
 
+    /** How opaque the drawn fog is at (x, y) squares, 0 (clear) to 255 (black); null without fog (for browser tests). */
+    fogAlphaAt(x, y) {
+        if (!this.fogCanvas || !(this.vision && this.vision.fog)) return null;
+        const px = Math.floor(x * this.fogPps), py = Math.floor(y * this.fogPps);
+        if (px < 0 || py < 0 || px >= this.fogCanvas.width || py >= this.fogCanvas.height) return null;
+        return this.fogCanvas.getContext('2d').getImageData(px, py, 1, 1).data[3];
+    }
+
     /** Whether the cell holding (x, y) squares is explored in the fog this viewer was sent. */
     isExplored(x, y) {
         const fog = this.vision && this.vision.fog;
@@ -2356,6 +2367,7 @@ class ThreaMap {
         this.drawFog();
         this.drawGhosts();
         this.drawLights();
+        this.drawBeacons();
     }
 
     // The fog: an offscreen canvas the size of the grid, a few pixels a square. Explored cells are
@@ -2425,6 +2437,21 @@ class ThreaMap {
                     fctx.closePath();
                 }
                 fctx.fill();
+                // Stage 15: cells not lit by a light (the ambient light around magical darkness, what
+                // darkvision sees) are drawn whole, not cut to the glows
+                if (fog.litWhole) {
+                    const wholeCells = document.createElement('canvas');
+                    wholeCells.width = cells.width;
+                    wholeCells.height = cells.height;
+                    const wctx = wholeCells.getContext('2d');
+                    const wholeImage = wctx.createImageData(cells.width, cells.height);
+                    const wholeBits = atob(fog.litWhole);
+                    for (let i = 0; i < fog.columns * fog.rows; i++)
+                        if ((wholeBits.charCodeAt(i >> 3) & (1 << (i & 7))) !== 0) wholeImage.data[i * 4 + 3] = 255;
+                    wctx.putImageData(wholeImage, 0, 0);
+                    fctx.globalCompositeOperation = 'source-over';
+                    fctx.drawImage(wholeCells, 0, 0, fog.columns * fog.cellSize * pps, fog.rows * fog.cellSize * pps);
+                }
             }
             litCanvas = full;
         }
@@ -2457,6 +2484,8 @@ class ThreaMap {
         sprite.width = w * BASE;
         sprite.height = h * BASE;
         layer.addChild(sprite);
+        this.fogCanvas = canvas;
+        this.fogPps = pps;
         // Beyond the grid (a background larger than it)
         const far = 2000 * BASE;
         const frame = new Graphics()
@@ -2547,6 +2576,32 @@ class ThreaMap {
         }
         if (this.flickering.length && !reducedMotion()) this.startFlicker();
         else this.stopFlicker();
+    }
+
+    // Rocky 2026-12-07 (Allard's law): lights whose source the viewer sees though not what they light (a lamp
+    // through fog, a candle far off in the dark), drawn over the fog as small points of light in their color;
+    // what is round them stays fogged
+    drawBeacons() {
+        const layer = this.layers.beacons;
+        layer.removeChildren().forEach(c => c.destroy({ children: true }));
+        const beacons = this.vision && this.vision.beacons;
+        if (!beacons || beacons.length === 0 || !this.scene) return;
+        for (const b of beacons) {
+            const color = String(b.color || '#ffffff').replace('#', '').substring(0, 6);
+            const sprite = new Sprite(this.glowTexture(color, 0.35));
+            sprite.anchor.set(0.5);
+            sprite.position.set(b.x * BASE, b.y * BASE);
+            sprite.width = sprite.height = 0.7 * BASE;
+            sprite.blendMode = 'add';
+            const core = new Graphics().circle(b.x * BASE, b.y * BASE, 0.07 * BASE).fill({ color: parseInt(color, 16) || 0xffffff });
+            layer.addChild(sprite);
+            layer.addChild(core);
+        }
+    }
+
+    /** The beacons drawn (for browser tests): [{ x, y }] in squares. */
+    beaconPoints() {
+        return ((this.vision && this.vision.beacons) || []).map(b => ({ x: b.x, y: b.y }));
     }
 
     startFlicker() {

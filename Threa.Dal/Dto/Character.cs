@@ -22,6 +22,12 @@ public class Character
     public string Setting { get; set; } = "fantasy";
     public bool VisibleToPlayers { get; set; } = true;
     public string Species { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The creature gives off no heat (undead, a robot): thermal sight doesn't see it in the dark
+    /// (design/BATTLE_MAP.md stage 15; every character is warm unless this says otherwise).
+    /// </summary>
+    public bool IsCold { get; set; }
     public int DamageClass { get; set; }
     public string Height { get; set; } = string.Empty;
     public string Weight { get; set; } = string.Empty;

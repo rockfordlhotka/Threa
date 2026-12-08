@@ -45,6 +45,71 @@ public class VisionModeSetter : CommandBase<VisionModeSetter>
 }
 
 /// <summary>
+/// The table's game master sets how far one sees through the active scene's air (design/BATTLE_MAP.md
+/// "Visibility", Rocky 2026-12-07): fog, rain, a blizzard, haze, smoke, in meters, or clear (null, or 0
+/// and less). Brightly lit things are seen out to it, dimly lit ones about 0.6 of it, light sources the
+/// whole way (<see cref="MapVision.SeenOutTo"/>). Kept within <see cref="MapVision.MinVisibilityMeters"/> to
+/// <see cref="MapVision.MaxVisibilityMeters"/>, to a tenth of a meter. Publishes a vision change.
+/// </summary>
+[Serializable]
+public class SceneVisibilitySetter : CommandBase<SceneVisibilitySetter>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(SceneVisibilitySetter), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>A common condition (meters), for the GM's choice; they set any other value as they like.</summary>
+    public sealed record Preset(string Name, double Meters);
+
+    /// <summary>Weather and smoke, roughly as the meteorologists' visibility for each (the maps are tens of meters).</summary>
+    public static IReadOnlyList<Preset> Presets { get; } =
+    [
+        new("Haze", 1000),
+        new("Heavy rain", 300),
+        new("Fog", 100),
+        new("Thick fog", 40),
+        new("Blizzard", 20),
+        new("Smoke", 10)
+    ];
+
+    public static readonly PropertyInfo<double?> VisibilityMetersProperty = RegisterProperty<double?>(nameof(VisibilityMeters));
+    /// <summary>The visibility as stored (null: clear).</summary>
+    public double? VisibilityMeters
+    {
+        get => ReadProperty(VisibilityMetersProperty);
+        private set => LoadProperty(VisibilityMetersProperty, value);
+    }
+
+    /// <summary>A visibility as stored: null for clear (null, 0 or less, not a number), else kept in bounds.</summary>
+    public static double? Clean(double? meters) =>
+        meters is { } m && double.IsFinite(m) && m > 0
+            ? Math.Round(Math.Clamp(m, MapVision.MinVisibilityMeters, MapVision.MaxVisibilityMeters), 1)
+            : null;
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, double meters,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        // 0 (or less) is clear
+        var visibility = Clean(meters);
+        var (sceneId, changed) = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            if (scene.VisibilityMeters == visibility)
+                return (scene.Id, false);
+            await sceneDal.SetVisibilityAsync(scene.Id, visibility);
+            return (scene.Id, true);
+        });
+        VisibilityMeters = visibility;
+        if (changed)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
+    }
+}
+
+/// <summary>
 /// The GM's fog brush on the table's active scene (design/BATTLE_MAP.md "Vision and fog of war"):
 /// reveals or hides, by hand, the cells within a radius of a stroke in a character's explored area
 /// (or every party character's: <see cref="Party"/>), or resets what they have seen (explored area

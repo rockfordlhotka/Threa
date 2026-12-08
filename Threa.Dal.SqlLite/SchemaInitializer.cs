@@ -36,6 +36,8 @@ internal static class SchemaInitializer
         new(13, "Battle maps: what NPCs have seen of a scene, kept apart from the party's", AddNpcExploration),
         new(14, "Battle maps: object tokens' layer, item template and light; token images in the image index", AddObjectTokenColumns),
         new(15, "Battle maps: the Glowing effect template (an effect that gives its character a light)", AddGlowingTemplate),
+        new(16, "Battle maps: effect templates for darkness, invisibility and senses", AddSightTemplates),
+        new(17, "Battle maps: a scene's visibility (fog, rain, a blizzard; null: clear)", AddSceneVisibility),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -495,6 +497,69 @@ internal static class SchemaInitializer
             CreatedAt = DateTime.UtcNow
         }, withId: false);
         insert.ExecuteNonQuery();
+    }
+
+    // Stage 15 (design/BATTLE_MAP.md "Darkness, invisibility and senses"): system templates for magical
+    // darkness, invisibility and the senses, each its sight setting (the Vision key, meters, as the effect
+    // form sets it: EffectState.Vision); each added unless a template of that name exists
+    private static void AddSightTemplates(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var templates = new (string Name, EffectType Type, string Description, string Icon, string Color, int? Duration, DurationType DurationType, string Vision, string Tags)[]
+        {
+            ("Darkness", EffectType.SpellEffect,
+                "Magical darkness 4.5 m round the character: no light gets in, lights inside go dark, and nobody sees into or through it.",
+                "bi-circle-fill", "#343a40", 10, DurationType.Minutes, "{\"DarknessMeters\":4.5}", "magic,darkness"),
+            ("Invisibility", EffectType.SpellEffect,
+                "Can't be seen (unless the viewer sees invisible); others see through and past the character.",
+                "bi-eye-slash", "#adb5bd", 10, DurationType.Minutes, "{\"Invisible\":true}", "magic,invisibility"),
+            ("Low-light vision", EffectType.Buff,
+                "Dim light counts as bright.",
+                "bi-moon-stars", "#6f42c1", null, DurationType.Permanent, "{\"LowLight\":true}", "senses"),
+            ("Darkvision", EffectType.Buff,
+                "Sees in the dark out to 18 m (dark counts as dim), but not into magical darkness.",
+                "bi-eye", "#6610f2", null, DurationType.Permanent, "{\"DarkvisionMeters\":18}", "senses"),
+            ("Thermal sight", EffectType.Buff,
+                "Sees warm creatures in the dark (as dim), not the detail of things; not into magical darkness.",
+                "bi-thermometer-half", "#fd7e14", null, DurationType.Permanent, "{\"Thermal\":true}", "senses"),
+            ("See invisible", EffectType.SpellEffect,
+                "Sees invisible creatures.",
+                "bi-eye-fill", "#20c997", 10, DurationType.Minutes, "{\"SeeInvisible\":true}", "magic,senses"),
+        };
+        foreach (var t in templates)
+        {
+            using var exists = connection.CreateCommand();
+            exists.Transaction = transaction;
+            exists.CommandText = "SELECT COUNT(*) FROM EffectTemplates WHERE Name = @Name";
+            exists.Parameters.AddWithValue("@Name", t.Name);
+            if (Convert.ToInt64(exists.ExecuteScalar()) > 0)
+                continue;
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            EffectTemplateDal.PrepareInsert(insert, new EffectTemplateDto
+            {
+                Name = t.Name,
+                EffectType = t.Type,
+                Description = t.Description,
+                IconName = t.Icon,
+                Color = t.Color,
+                DefaultDurationValue = t.Duration,
+                DurationType = t.DurationType,
+                StateJson = "{\"Vision\":" + t.Vision + "}",
+                Tags = t.Tags,
+                IsSystem = true,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            }, withId: false);
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    // Rocky 2026-12-07 (design/BATTLE_MAP.md "Visibility"): no fixed sight cap; a scene may have a
+    // visibility in meters (null: clear), a column of its own like the vision mode
+    private static void AddSceneVisibility(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "Scenes", "VisibilityMeters"))
+            Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisibilityMeters REAL");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

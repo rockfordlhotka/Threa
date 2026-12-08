@@ -26,7 +26,7 @@ Effects can be triggered by different item states:
 
 The item page's Effects tab lists each effect with **When** and **What it does** in plain words (`ItemEffectSummary`). The effect dialog asks **When** first and shows only what that trigger uses:
 
-- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; the **light** it gives (stage 14: radii in meters, color, cone, flicker; a torch's or lantern's is switchable); switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
+- **While equipped / while carried / when picked up**: "Gives the wearer" (or carrier) modifiers; the **light** it gives (stage 14: radii in meters, color, cone, flicker; a torch's or lantern's is switchable); what it does to **sight** (stage 15: magical darkness round the wearer, invisibility, low-light vision, darkvision, thermal sight, seeing invisible; EFFECTS_SYSTEM.md "Darkness, Invisibility and Senses"); switchable (equipped only, with its AP cost); cursed (with its removal difficulty).
 - **When used**: "Gives the user" modifiers and how long they last.
 - **When attacking / on a critical** (on a round: "When fired"): **Extra damage** (amount, type, when it's dealt) and, optionally, **an effect on the target** (how long, its modifiers, when it applies against armor, a damage-class limit) **or on the attacker** (a self-buff or life-steal: how long, its modifiers; `appliesToAttacker` in its state). An effect goes to one of them; for both, add two effects.
 

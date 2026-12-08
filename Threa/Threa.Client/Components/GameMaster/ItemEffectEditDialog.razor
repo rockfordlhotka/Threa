@@ -193,6 +193,11 @@
             }
         </RadzenFieldset>
 
+        @* Stage 15: what it does to sight (darkvision goggles, a ring of invisibility, a cloak of darkness) *@
+        <RadzenFieldset Text="Sight" class="mb-3">
+            <Threa.Client.Components.Shared.EffectVisionFields Value="@_vision" ValueChanged="@VisionChanged" Id="item-effect-vision" />
+        </RadzenFieldset>
+
         @if (Effect.Trigger == ItemEffectTrigger.WhileEquipped)
         {
             <RadzenFieldset Text="Switchable" class="mb-3">
@@ -275,6 +280,7 @@
 
     private ItemEffectState _state = new();
     private EffectLightDto? _light;
+    private EffectVisionDto? _vision;
     private bool _isItemEffect;
     private bool _targetEffect;
     private string? nameError;
@@ -292,6 +298,7 @@
         _state = _isItemEffect ? ItemEffectState.Deserialize(Effect.BehaviorState) : new ItemEffectState();
         _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue || !_isItemEffect;
         _light = GameMechanics.Effects.EffectLights.Of(Effect.BehaviorState);
+        _vision = GameMechanics.Effects.EffectVision.Of(Effect.BehaviorState);
 
         var triggers = ItemEffectSummary.Triggers(ItemType).ToList();
         if (!triggers.Contains(Effect.Trigger))
@@ -316,7 +323,7 @@
         if (!_isItemEffect)
             return;
         bool keep = _state.Modifiers.Count > 0 || _state.BonusDamage > 0 || Effect.IsCursed || _state.AppliesToAttacker
-            || _state.Extra is { Count: > 0 } || _state.Light != null;
+            || _state.Extra is { Count: > 0 } || _state.Light != null || _state.Vision != null;
         Effect.BehaviorState = keep ? _state.Serialize() : null;
     }
 
@@ -332,6 +339,22 @@
         else
         {
             Effect.BehaviorState = GameMechanics.Effects.EffectLights.With(Effect.BehaviorState, light);
+        }
+    }
+
+    /// <summary>What it does to sight (stage 15): in an item effect's state, or set into a template kind's own state.</summary>
+    private void VisionChanged(EffectVisionDto? vision)
+    {
+        _vision = vision;
+        var normalized = vision != null && GameMechanics.Effects.EffectVision.Normalize(vision) is { Any: true } n ? n : null;
+        if (_isItemEffect)
+        {
+            _state.Vision = normalized;
+            StateChanged();
+        }
+        else
+        {
+            Effect.BehaviorState = GameMechanics.Effects.EffectVision.With(Effect.BehaviorState, normalized);
         }
     }
 
@@ -352,6 +375,9 @@
             // An attack's effect gives no light here (the dialog doesn't show one for it)
             if (_light != null)
                 LightChanged(null);
+            // ...nor changes the wearer's sight (stage 15)
+            if (_vision != null)
+                VisionChanged(null);
             // Modifiers already set now go to the target: show them there, never hidden
             if (!wasAttack)
                 _targetEffect = _state.Modifiers.Count > 0 || Effect.DurationRounds.HasValue;
@@ -424,8 +450,9 @@
         Effect.BehaviorState = null;
         _state = new ItemEffectState();
         _isItemEffect = true;
-        // The light it gives stays
+        // The light it gives and what it does to sight stay
         LightChanged(_light);
+        VisionChanged(_vision);
     }
 
     private void Save()

@@ -453,6 +453,30 @@ effect ends the light goes out. The system template **Glowing** (Spell Effect, a
 dim) is a glowing character. The Stealth penalty for carrying a light (GAME_RULES_SPECIFICATION.md
 "Light and Darkness") is stage 16.
 
+### Darkness, Invisibility and Senses: an Effect's Sight Setting (built, BATTLE_MAP.md stage 15)
+
+Any effect on a character can change sight on the battle map: the `Vision` key of its behavior state
+(`EffectVisionDto`, distances in meters), whatever the effect's kind: `EffectState.Vision` (the GM's
+effect form and templates, "Changes sight"), `ItemEffectState.Vision` (an item's effect: darkvision
+goggles, a ring of invisibility, a cloak of darkness). `EffectVision` reads it. It holds:
+
+| Setting | What it does (GAME_RULES_SPECIFICATION.md "Light and Darkness") |
+|---------|------------------------------------------------------------------|
+| `DarknessMeters` | Magical darkness that far round the character's token, moving with it: Dark inside whatever lights reach it, a light inside swallowed, its edge stopping sight (not movement) as a wall does |
+| `Invisible` | Nobody sees the character unless they see invisible; it blocks nothing; a light it carries still glows |
+| `LowLight` | Low-light vision: Dim counts as Bright |
+| `DarkvisionMeters` | Darkvision: Dark counts as Dim within that range |
+| `Thermal` | Thermal sight: sees warm characters in the dark as Dim (not the map's detail). Every character is warm unless marked **cold** (`Character.IsCold`: undead, robots; the character's Details tab and the NPC template editor) |
+| `SeeInvisible` | Sees invisible characters |
+| `PiercesDarkness` | This effect's darkvision and thermal sight see into and through magical darkness (none does otherwise) |
+
+While the effect is on the character (active, not expired) the map applies it; when it ends, it stops.
+A character with several such effects gets the best of each. System templates (migration 16):
+**Darkness** (Spell Effect, 10 minutes, 4.5 m), **Invisibility** (Spell Effect, 10 minutes), **Low-light
+vision**, **Darkvision** (18 m) and **Thermal sight** (Buffs, permanent: a species' or an implant's),
+**See invisible** (Spell Effect, 10 minutes). Darkness on a place rather than a creature is a region
+(the region editor's "Magical darkness").
+
 ---
 
 ## Implementation Notes

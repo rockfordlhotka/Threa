@@ -57,6 +57,13 @@ public sealed record NpcSurroundings
     /// <summary>Doors it sees, nearest first.</summary>
     public IReadOnlyList<NpcVisibleDoor> Doors { get; init; } = [];
 
+    /// <summary>
+    /// Lights it sees burning, nearest first (Rocky 2026-12-07: a light is seen farther than what it lights: through
+    /// fog out to the scene's visibility, at any distance in clear air), not its own nor those of tokens it sees:
+    /// a torch in the dark may be someone it doesn't see.
+    /// </summary>
+    public IReadOnlyList<NpcSeenLight> Lights { get; init; } = [];
+
     /// <summary>Its movement this round (in combat).</summary>
     public NpcMovementLeft? Movement { get; init; }
 }
@@ -67,7 +74,8 @@ public sealed record NpcSurroundings
 /// (up), with <c>Compass</c>; <c>Cover</c>: the cover it has against the NPC's ranged attack (None,
 /// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
 /// moved this round; <c>Down</c>: dead or passed out; <c>Facing</c>: the way a character faces, degrees
-/// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object).
+/// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object); <c>OnlySensed</c>: it
+/// isn't seen, only sensed within 1.5 m in the dark (stage 15: unseen for the rules).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -85,7 +93,8 @@ public sealed record NpcSeenToken(
     bool Down,
     bool HiddenFromPlayers,
     int? Facing = null,
-    string? FacingCompass = null);
+    string? FacingCompass = null,
+    bool OnlySensed = false);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -102,6 +111,9 @@ public sealed record NpcLastSeenMarker(
     string Compass,
     long SecondsAgo,
     string Ago);
+
+/// <summary>A light an NPC sees burning (its position in squares, how far and which way): not what it lights, nor who carries it.</summary>
+public sealed record NpcSeenLight(double X, double Y, double Meters, int Bearing, string Compass);
 
 /// <summary>A door an NPC sees: Door or Secret, Open, Closed or Locked, its middle in squares.</summary>
 public sealed record NpcVisibleDoor(string Id, string Kind, string State, double X, double Y, double Meters, int Bearing, string Compass);
@@ -303,7 +315,8 @@ public sealed class NpcMapQueries
                 t.Character is { } c && (c.IsDead || c.IsPassedOut),
                 t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t),
                 t.Kind == SceneTokenKind.Character ? MapFacing.Whole(t.Rotation) : null,
-                t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null));
+                t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null,
+                sight.Eye.Sensed.Contains(id)));
         }
 
         var markers = new List<NpcLastSeenMarker>();
@@ -330,6 +343,15 @@ public sealed class NpcMapQueries
             doors.Add(new NpcVisibleDoor(door.Id, door.Door.ToString(), door.DoorState.ToString(),
                 Round(middle.X / mps), Round(middle.Y / mps), Round(Math.Max(0, self.Center.DistanceTo(middle) - self.Radius)), bearing, Compass(bearing)));
         }
+
+        // Not its own lights, nor those of a token it sees (it's listed): a light here may be someone it doesn't see
+        var lights = sight.LightSources
+            .Where(l => l.CarrierTokenId is not { } carrier || carrier != me.Id && !sight.Eye.Sees.Contains(carrier))
+            .Select(l =>
+            {
+                var bearing = Bearing(self.Center, l.Position);
+                return new NpcSeenLight(Round(l.Position.X / mps), Round(l.Position.Y / mps), Round(self.Center.DistanceTo(l.Position)), bearing, Compass(bearing));
+            }).OrderBy(l => l.Meters).ToList();
 
         NpcMovementLeft? movement = null;
         if (ctx.Table.IsInCombat)
@@ -362,6 +384,7 @@ public sealed class NpcMapQueries
             Sees = seen.OrderBy(s => s.Meters).ToList(),
             LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
             Doors = doors.OrderBy(d => d.Meters).ToList(),
+            Lights = lights,
             Movement = movement
         };
     }

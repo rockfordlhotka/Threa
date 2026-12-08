@@ -469,7 +469,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("What one of your NPCs sees on the table's battle map, from its own eyes (walls, closed doors and darkness " +
                  "hide things): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
-                 "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down); LastSeen: where it " +
+                 "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down, OnlySensed: it isn't " +
+                 "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +
+                 "invisible, from its effects); invisible characters and anything in or behind magical darkness aren't listed " +
+                 "unless a sense sees them. Sight has no fixed range; the scene's visibility (fog, rain) limits it: brightly " +
+                 "lit things to the visibility, dimly lit ones to about 0.6 of it. Lights: lights it sees burning (a light " +
+                 "is seen farther than what it lights; a torch in the dark may be someone it doesn't see). LastSeen: where it " +
                  "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
                  "Doors it sees (Open, Closed, Locked); its own position and Facing (degrees clockwise from north, with " +
                  "FacingCompass; each character it sees has its Facing too), the map's size in squares and meters per square; in " +

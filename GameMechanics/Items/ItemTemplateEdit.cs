@@ -356,6 +356,13 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
     public bool GivesLightWhenEquipped =>
         Effects?.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && GameMechanics.Effects.EffectLights.Of(e.BehaviorState) != null) == true;
 
+    /// <summary>Whether the template has a while-equipped effect that changes sight (stage 15: darkvision goggles): equippable whatever its type, as a light.</summary>
+    public bool ChangesSightWhenEquipped =>
+        Effects?.Any(e => e.IsActive && e.Trigger == ItemEffectTrigger.WhileEquipped && GameMechanics.Effects.EffectVision.Of(e.BehaviorState) != null) == true;
+
+    /// <summary>Whether a worn effect makes the template equippable whatever its type (a light or a sight item), so the editor offers its slots.</summary>
+    public bool WornEffectWantsSlot => GivesLightWhenEquipped || ChangesSightWhenEquipped;
+
     /// <summary>An effect changed (added, edited, removed): whether a burn time has a switchable light to burn is checked again.</summary>
     protected override void OnChildChanged(Csla.Core.ChildChangedEventArgs e)
     {

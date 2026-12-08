@@ -136,6 +136,7 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
                 TrueName = source.TrueName,
                 Aliases = source.Aliases,
                 Species = source.Species,
+                IsCold = source.IsCold,
                 Description = source.Description,
                 ImageUrl = source.ImageUrl,
 

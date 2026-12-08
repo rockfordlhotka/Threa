@@ -17,7 +17,8 @@ public class SceneDal : ISceneDal
         t.RoundSprint, t.RoundDifficultTerrain,
         json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
         json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
-        t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @"
+        t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @",
+        " + CharacterVision + @", json_extract(c.Json, '$.IsCold')
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
@@ -28,6 +29,15 @@ public class SceneDal : ISceneDal
         SELECT json_group_array(json(json_extract(" + EffectState + @", '$.Light')))
         FROM json_each(c.Json, '$.Effects') e
         WHERE json_type(" + EffectState + @", '$.Light') = 'object'
+          AND coalesce(json_extract(e.value, '$.IsActive'), 1) <> 0
+          AND (json_extract(e.value, '$.ExpiresAtEpochSeconds') IS NULL
+               OR json_extract(e.value, '$.ExpiresAtEpochSeconds') > coalesce(json_extract(c.Json, '$.CurrentGameTimeSeconds'), 0)))";
+
+    // Stage 15: what the same effects do to sight (the Vision key: darkness, invisibility, senses)
+    private const string CharacterVision = @"(
+        SELECT json_group_array(json(json_extract(" + EffectState + @", '$.Vision')))
+        FROM json_each(c.Json, '$.Effects') e
+        WHERE json_type(" + EffectState + @", '$.Vision') = 'object'
           AND coalesce(json_extract(e.value, '$.IsActive'), 1) <> 0
           AND (json_extract(e.value, '$.ExpiresAtEpochSeconds') IS NULL
                OR json_extract(e.value, '$.ExpiresAtEpochSeconds') > coalesce(json_extract(c.Json, '$.CurrentGameTimeSeconds'), 0)))";
@@ -77,7 +87,7 @@ public class SceneDal : ISceneDal
         try
         {
             using var command = connection.CreateCommand(@"
-                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode
+                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode, VisibilityMeters
                 FROM Scenes WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -94,7 +104,8 @@ public class SceneDal : ISceneDal
                 UpdatedAt = MapDal.ReadDate(reader.GetString(6)),
                 TokensLocked = reader.GetInt64(7) != 0,
                 Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto(),
-                VisionMode = (SceneVisionMode)reader.GetInt32(9)
+                VisionMode = (SceneVisionMode)reader.GetInt32(9),
+                VisibilityMeters = reader.IsDBNull(10) ? null : reader.GetDouble(10)
             };
         }
         catch (NotFoundException)
@@ -273,6 +284,27 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetVisibilityAsync(int sceneId, double? meters)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // One field, in place, as the vision mode (stage 15: the scene's weather)
+            using var command = connection.CreateCommand("UPDATE Scenes SET VisibilityMeters = @Meters WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@Meters", (object?)meters ?? DBNull.Value);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the scene's visibility", ex);
+        }
+    }
     public async Task SetVisionModeAsync(int sceneId, SceneVisionMode mode)
     {
         using var connection = _db.Open();
@@ -613,7 +645,9 @@ public class SceneDal : ISceneDal
             IsPassedOut = !reader.IsDBNull(23) && reader.GetInt64(23) != 0,
             FatValue = reader.IsDBNull(24) ? 0 : reader.GetInt32(24),
             VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25),
-            Lights = ReadLights(reader, 29)
+            Lights = ReadArray<EffectLightDto>(reader, 29),
+            Vision = ReadArray<EffectVisionDto>(reader, 30),
+            IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
         RoundDifficultTerrain = reader.GetInt64(20) != 0,
@@ -622,25 +656,26 @@ public class SceneDal : ISceneDal
         Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28))
     };
 
-    // The character's effects' lights (CharacterLights); one that doesn't read as a light is left out
-    private static List<EffectLightDto> ReadLights(SqliteDataReader reader, int column)
+    // The character's effects' lights (CharacterLights) or sight settings (CharacterVision); one that
+    // doesn't read as one is left out
+    private static List<T> ReadArray<T>(SqliteDataReader reader, int column)
     {
         if (reader.IsDBNull(column))
             return [];
-        var lights = new List<EffectLightDto>();
+        var items = new List<T>();
         using var array = JsonDocument.Parse(reader.GetString(column));
         foreach (var element in array.RootElement.EnumerateArray())
         {
             try
             {
-                if (element.Deserialize<EffectLightDto>() is { } light)
-                    lights.Add(light);
+                if (element.Deserialize<T>() is { } item)
+                    items.Add(item);
             }
             catch (JsonException)
             {
-                // A light with values of the wrong kind lights nothing
+                // Values of the wrong kind do nothing
             }
         }
-        return lights;
+        return items;
     }
 }
