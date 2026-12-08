@@ -351,6 +351,32 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
     return AddEffect(effect) ? effect : null;
   }
 
+  /// <summary>
+  /// The penalty for an interrupted post-use concentration (<see cref="InterruptionDebuffConfig"/>):
+  /// a debuff on the character from now (its game time) for the configured rounds. Applied where
+  /// the concentration is interrupted, so it's saved with the character whatever broke it.
+  /// </summary>
+  /// <returns>The debuff, or null for no penalty (0 rounds) or if it was refused.</returns>
+  public EffectRecord? ApplyConcentrationInterruption(string skillName, InterruptionDebuffConfig config)
+  {
+    if (config.DurationRounds <= 0)
+      return null;
+
+    var state = new DebuffState
+    {
+      GlobalPenalty = config.GlobalAsPenalty,
+      SkillPenalties = config.SkillPenalties,
+      AttributePenalties = config.AttributePenalties
+    };
+    var portal = ApplicationContext.GetRequiredService<IChildDataPortal<EffectRecord>>();
+    var effect = portal.CreateChild(EffectType.Debuff, config.Name, (string?)null,
+      (long?)(config.DurationRounds * (long)GameRules.SecondsPerRound), state.Serialize(), Character.CurrentGameTimeSeconds);
+    effect.Description = config.Description
+      ?? $"Concentration on {skillName} was interrupted. {config.GlobalAsPenalty} to all ability scores.";
+    effect.Source = skillName;
+    return AddEffect(effect) ? effect : null;
+  }
+
   #endregion
 
   #region Modifier Aggregation

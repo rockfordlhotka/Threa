@@ -593,15 +593,14 @@ public class CombatService
     {
         if (skill.PostUseConcentrationRounds <= 0)
             return 0;
-        InterruptionDebuffConfig? interruption = skill.PostUseInterruptionPenaltyRounds > 0
-            ? new InterruptionDebuffConfig
-            {
-                Name = $"{skill.Name} Concentration Broken",
-                Description = $"Concentration on {skill.Name} was interrupted.",
-                DurationRounds = skill.PostUseInterruptionPenaltyRounds,
-                GlobalAsPenalty = -1
-            }
-            : null;
+        // The skill's penalty rounds, 0 for none (an explicit config: without one the state's default penalty applies)
+        var interruption = new InterruptionDebuffConfig
+        {
+            Name = $"{skill.Name} Concentration Broken",
+            Description = $"Concentration on {skill.Name} was interrupted.",
+            DurationRounds = Math.Max(0, skill.PostUseInterruptionPenaltyRounds),
+            GlobalAsPenalty = -1
+        };
         var postEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
             ConcentrationBehavior.CreatePostUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
                 concentrationRounds: skill.PostUseConcentrationRounds, interruptionDebuff: interruption));

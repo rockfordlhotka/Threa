@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Threa.Dal.Dto;
@@ -241,7 +242,7 @@ public class ConcentrationBehavior : IEffectBehavior
         // For PostUseSkill, handle normal completion (linked effects removed, no debuff)
         if (state.ConcentrationType == "PostUseSkill")
         {
-            HandlePostUseSkillCompletion(character, state);
+            HandlePostUseSkillCompletion(effect, character, state);
             return;
         }
 
@@ -412,7 +413,7 @@ public class ConcentrationBehavior : IEffectBehavior
             // Special handling for PostUseSkill - apply penalty effect instead of normal interruption
             if (state.ConcentrationType == "PostUseSkill")
             {
-                HandlePostUseSkillInterruption(character, state);
+                HandlePostUseSkillInterruption(effect, character, state);
             }
             else
             {
@@ -458,11 +459,12 @@ public class ConcentrationBehavior : IEffectBehavior
     /// Handles normal completion of post-use skill concentration.
     /// Linked effects are removed from targets, but no debuff is applied.
     /// </summary>
-    private void HandlePostUseSkillCompletion(CharacterEdit character, ConcentrationState state)
+    private static void HandlePostUseSkillCompletion(EffectRecord effect, CharacterEdit character, ConcentrationState state)
     {
         var payload = SkillUsePayload.FromJson(state.DeferredActionPayload);
+        RecordPostUseLinkedEffects(effect, character, payload);
 
-        // Store result for the service layer to remove linked effects
+        // The message for the log (the linked effects are the pending record above)
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {
             ActionType = "PostUseSkillEnded",
@@ -476,29 +478,38 @@ public class ConcentrationBehavior : IEffectBehavior
     /// Handles interruption of post-use skill concentration.
     /// Linked effects are removed from targets AND the debuff penalty is applied.
     /// </summary>
-    private void HandlePostUseSkillInterruption(CharacterEdit character, ConcentrationState state)
+    /// <remarks>
+    /// The penalty goes on the character here, where the concentration is interrupted (an action,
+    /// the GM, a drop), so it's saved with the character whatever broke it: the result below isn't
+    /// saved. Linked effects on targets are recorded for <see cref="LinkedEffectCleanup"/>.
+    /// </remarks>
+    private static void HandlePostUseSkillInterruption(EffectRecord effect, CharacterEdit character, ConcentrationState state)
     {
         var payload = SkillUsePayload.FromJson(state.DeferredActionPayload);
         if (payload == null)
             return;
 
-        // Check if there's a debuff to apply
-        var hasDebuff = payload.InterruptionDebuff != null ||
-                        payload.InterruptionPenaltyRounds > 0;
+        RecordPostUseLinkedEffects(effect, character, payload);
+
+        // The configured debuff, else the older plain -1 for InterruptionPenaltyRounds; 0 rounds is no penalty
+        var debuff = payload.InterruptionDebuff
+            ?? (payload.InterruptionPenaltyRounds > 0
+                ? new InterruptionDebuffConfig
+                {
+                    Name = $"{payload.SkillName} Concentration Broken",
+                    Description = $"Concentration on {payload.SkillName} was interrupted. -1 to all ability scores.",
+                    DurationRounds = payload.InterruptionPenaltyRounds,
+                    GlobalAsPenalty = -1
+                }
+                : null);
+        var applied = debuff != null ? character.Effects.ApplyConcentrationInterruption(payload.SkillName, debuff) : null;
 
         // Build the message
         var message = state.InterruptionMessage ?? "Concentration interrupted!";
-        if (hasDebuff)
-        {
-            var debuffDesc = payload.InterruptionDebuff != null
-                ? $" {payload.InterruptionDebuff.Name} applied."
-                : " -1 AS penalty applied.";
-            message += debuffDesc;
-        }
+        if (applied != null)
+            message += $" {applied.Name} applied.";
 
-        // Store result for the service layer to:
-        // 1. Remove linked effects from targets
-        // 2. Apply debuff penalty to the caster
+        // The message for the log
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {
             ActionType = "PostUseSkillInterrupted",
@@ -506,6 +517,23 @@ public class ConcentrationBehavior : IEffectBehavior
             Message = message,
             Success = false
         };
+    }
+
+    /// <summary>
+    /// A post-use concentration ended (completed or interrupted): the effects it kept on its
+    /// targets (<see cref="SkillUsePayload.LinkedEffects"/>) are recorded on the character for
+    /// <see cref="LinkedEffectCleanup"/>, as a sustained concentration's are.
+    /// </summary>
+    private static void RecordPostUseLinkedEffects(EffectRecord effect, CharacterEdit character, SkillUsePayload? payload)
+    {
+        if (payload?.LinkedEffects is not { Count: > 0 } linked)
+            return;
+        character.AddPendingLinkedEffectRemoval(new LinkedEffectRemoval
+        {
+            ConcentrationEffectId = effect.Id,
+            LinkedEffectIds = linked.Select(l => l.EffectId).ToList(),
+            Name = payload.SkillName
+        });
     }
 
     public IEnumerable<EffectModifier> GetAttributeModifiers(EffectRecord effect, string attributeName, int baseValue)

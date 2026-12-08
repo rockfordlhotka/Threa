@@ -242,6 +242,14 @@ This allows per-skill customization of interruption penalties in the database, w
 3. New `InterruptionDebuff` field is optional, falls back to legacy `-1 AS` behavior
 4. UI can be updated incrementally to support linked effects
 
+## Where It Happens (built, #208)
+
+The ending is carried out where the concentration ends, not left for the time system: `LastConcentrationResult` isn't saved, and a post-use concentration is usually broken outside the time system (the next action through `CombatService`, the GM's removal, a dropped concentration).
+
+- **Interruption penalty**: `ConcentrationBehavior.OnRemove` puts the debuff on the character at once (`EffectList.ApplyConcentrationInterruption`: from the character's game time for `DurationRounds` rounds; 0 rounds is no penalty). `CombatService` gives the skill's `PostUseInterruptionPenaltyRounds` as an explicit config, so a skill with 0 gets none (without a config, `CreatePostUseSkillState`'s default of 3 rounds at -1 applies).
+- **Linked effects**: recorded on the character (`CharacterEdit.PendingLinkedEffectRemovals`) on completion or interruption and removed by `LinkedEffectCleanup`, as for sustained concentration (CONCENTRATION_SYSTEM.md "Breaking Sustained Concentration").
+- `TimeAdvancementService`'s `PostUseSkillEnded`/`PostUseSkillInterrupted` cases only log the message.
+
 ## Test Scenarios
 
 1. **Post-use with linked effect, normal completion**
@@ -267,7 +275,7 @@ This allows per-skill customization of interruption penalties in the database, w
 | `GameMechanics/Effects/Behaviors/SkillUsePayload.cs` | Added `LinkedEffectInfo`, `InterruptionDebuffConfig` classes |
 | `GameMechanics/Effects/Behaviors/ConcentrationBehavior.cs` | Updated `ConcentrationState`, `CreatePostUseSkillState`, `OnExpire`, `OnRemove` |
 | `GameMechanics/Effects/Behaviors/DebuffBehavior.cs` | Added `SkillPenalties`, `AttributePenalties` support |
-| `GameMechanics/Time/TimeAdvancementService.cs` | Added `RemoveLinkedEffects`, updated `ApplySkillInterruptionPenalty` |
+| `GameMechanics/Time/TimeAdvancementService.cs` | Logs the result; the cleanup moved to `LinkedEffectCleanup` and the penalty to `EffectList.ApplyConcentrationInterruption` (#208) |
 | `Threa.Client/Components/Pages/GamePlay/Play.razor` | Added `PostUseSkillEnded` handling |
 | `Threa.Client/Components/Pages/GamePlay/TabPlaySkills.razor` | Updated to use new API |
 | `GameMechanics.Test/SkillConcentrationTests.cs` | Added linked effects tests |

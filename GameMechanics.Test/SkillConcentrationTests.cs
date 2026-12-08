@@ -675,6 +675,54 @@ public class SkillConcentrationTests : TestBase
         Assert.AreEqual("Grapple Broken", payload.InterruptionDebuff.Name);
         Assert.AreEqual(2, payload.InterruptionDebuff.DurationRounds);
         Assert.AreEqual(-2, payload.InterruptionDebuff.GlobalAsPenalty);
+
+        // The penalty is on the character now (#208: the result above isn't saved), and the
+        // linked effect is recorded for removal from its target
+        var debuff = c.Effects.Single(e => e.EffectType == EffectType.Debuff);
+        Assert.AreEqual("Grapple Broken", debuff.Name);
+        Assert.AreEqual(-2, DebuffState.Deserialize(debuff.BehaviorState).GlobalPenalty);
+        StringAssert.Contains(c.LastConcentrationResult.Message, "Grapple Broken applied");
+        CollectionAssert.AreEqual(new[] { linkedEffectId }, c.PendingLinkedEffectRemovals.Single().LinkedEffectIds);
+    }
+
+    [TestMethod]
+    public void OnRemove_PostUseSkill_ZeroPenaltyRounds_NoDebuffAndNoneClaimed()
+    {
+        var provider = InitServices();
+        var c = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var stateJson = ConcentrationBehavior.CreatePostUseSkillState(
+            skillId: "grapple",
+            skillName: "Grapple",
+            concentrationRounds: 5,
+            interruptionDebuff: new InterruptionDebuffConfig { Name = "Grapple Broken", DurationRounds = 0, GlobalAsPenalty = -1 });
+        c.Effects.AddEffect(provider.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Maintaining Grapple", null, null, stateJson));
+
+        ConcentrationBehavior.BreakConcentration(c);
+
+        Assert.IsFalse(c.Effects.Any(e => e.EffectType == EffectType.Debuff));
+        Assert.IsFalse(c.LastConcentrationResult!.Message.Contains("applied"), c.LastConcentrationResult.Message);
+    }
+
+    [TestMethod]
+    public void OnExpire_PostUseSkill_WithLinkedEffects_RecordsPendingRemovalAndNoDebuff()
+    {
+        var provider = InitServices();
+        var c = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var linkedEffectId = Guid.NewGuid();
+        var stateJson = ConcentrationBehavior.CreatePostUseSkillState(
+            skillId: "blindness-spell",
+            skillName: "Blindness",
+            concentrationRounds: 1,
+            linkedEffects: [new LinkedEffectInfo { EffectId = linkedEffectId, TargetCharacterId = 99 }]);
+        c.Effects.AddEffect(provider.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Maintaining Blindness", null, null, stateJson));
+
+        c.Effects.EndOfRound(0);
+
+        Assert.AreEqual("PostUseSkillEnded", c.LastConcentrationResult!.ActionType);
+        CollectionAssert.AreEqual(new[] { linkedEffectId }, c.PendingLinkedEffectRemovals.Single().LinkedEffectIds);
+        Assert.IsFalse(c.Effects.Any(e => e.EffectType == EffectType.Debuff), "completed, not interrupted");
     }
 
     #endregion

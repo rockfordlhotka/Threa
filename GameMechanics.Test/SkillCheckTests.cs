@@ -104,6 +104,40 @@ public class SkillCheckTests : TestBase
     }
 
     [TestMethod]
+    public void UseSkill_PostUseConcentrationBrokenByAnAction_PenaltyDebuffOnTheCharacterFromNow()
+    {
+        var (service, c) = Setup();
+        c.CurrentGameTimeSeconds = 100_000;
+        _dice.Queue4dFPlusResults(0, 0);
+        service.UseSkill(c, Skill(post: 2), 8, OneAPOneFat);
+        Assert.IsTrue(ConcentrationBehavior.IsConcentrating(c));
+
+        // The next action ends the post-use concentration, outside the time system
+        service.UseSkill(c, Skill(), 8, OneAPOneFat);
+
+        var debuff = c.Effects.Single(e => e.EffectType == EffectType.Debuff);
+        Assert.AreEqual("Lockpicking Concentration Broken", debuff.Name);
+        Assert.AreEqual(100_000 + 2 * GameRules.SecondsPerRound, debuff.ExpiresAtEpochSeconds,
+            "the skill's 2 penalty rounds, from the character's time");
+        Assert.AreEqual(-1, DebuffState.Deserialize(debuff.BehaviorState).GlobalPenalty);
+    }
+
+    [TestMethod]
+    public void UseSkill_PostUseConcentrationWithNoPenaltyRoundsBroken_NoDebuff()
+    {
+        var (service, c) = Setup();
+        _dice.Queue4dFPlusResults(0, 0);
+        var noPenalty = Skill(post: 2) with { PostUseInterruptionPenaltyRounds = 0 };
+        service.UseSkill(c, noPenalty, 8, OneAPOneFat);
+        Assert.IsTrue(ConcentrationBehavior.IsConcentrating(c));
+
+        service.UseSkill(c, Skill(), 8, OneAPOneFat);
+
+        Assert.IsFalse(ConcentrationBehavior.IsConcentrating(c));
+        Assert.IsFalse(c.Effects.Any(e => e.EffectType == EffectType.Debuff), "0 penalty rounds: no penalty");
+    }
+
+    [TestMethod]
     public void UseSkill_WhileConcentrating_EndsIt()
     {
         var (service, c) = Setup();

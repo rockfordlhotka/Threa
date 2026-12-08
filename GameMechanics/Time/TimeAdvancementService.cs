@@ -643,14 +643,10 @@ public class TimeAdvancementService
                     return result.Message;
 
                 case "PostUseSkillEnded":
-                    // Post-use concentration completed normally - remove linked effects, no debuff
-                    RemoveLinkedEffects(loadedCharacters, result.Payload);
-                    return result.Message;
-
                 case "PostUseSkillInterrupted":
-                    // Post-use concentration was interrupted - remove linked effects AND apply debuff
-                    RemoveLinkedEffects(loadedCharacters, result.Payload);
-                    ApplySkillInterruptionPenalty(character, result.Payload);
+                    // Post-use concentration ended: its linked effects are removed with the pending
+                    // removals (ProcessThenSaveAsync), and an interruption's penalty was put on the
+                    // character when it was interrupted (ConcentrationBehavior)
                     return result.Message;
             }
 
@@ -979,106 +975,6 @@ public class TimeAdvancementService
             // If no matching template found, the rounds are lost - this shouldn't happen
             // if the ammo type is properly set up
         }
-    }
-
-    /// <summary>
-    /// Removes linked effects from target characters when concentration ends.
-    /// </summary>
-    /// <param name="loadedCharacters">All loaded characters at the table.</param>
-    /// <param name="payloadJson">The SkillUsePayload JSON containing linked effect info.</param>
-    private void RemoveLinkedEffects(Dictionary<int, CharacterEdit> loadedCharacters, string? payloadJson)
-    {
-        if (string.IsNullOrEmpty(payloadJson)) return;
-
-        var payload = SkillUsePayload.FromJson(payloadJson);
-        if (payload?.LinkedEffects == null || payload.LinkedEffects.Count == 0) return;
-
-        foreach (var linkedEffect in payload.LinkedEffects)
-        {
-            if (loadedCharacters.TryGetValue(linkedEffect.TargetCharacterId, out var targetCharacter))
-            {
-                targetCharacter.Effects.RemoveEffect(linkedEffect.EffectId);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Applies a penalty debuff when post-use skill concentration is interrupted.
-    /// Uses the InterruptionDebuffConfig if available, otherwise falls back to legacy behavior.
-    /// </summary>
-    private void ApplySkillInterruptionPenalty(CharacterEdit character, string? payloadJson)
-    {
-        if (string.IsNullOrEmpty(payloadJson)) return;
-
-        var payload = SkillUsePayload.FromJson(payloadJson);
-        if (payload == null) return;
-
-        // Use InterruptionDebuffConfig if available
-        if (payload.InterruptionDebuff != null)
-        {
-            ApplyConfiguredDebuff(character, payload.SkillName, payload.InterruptionDebuff);
-            return;
-        }
-
-        // Fall back to legacy behavior
-        if (payload.InterruptionPenaltyRounds <= 0) return;
-
-        var debuffState = new DebuffState
-        {
-            GlobalPenalty = -1
-        };
-
-        var effect = _effectPortal.CreateChild(
-            EffectType.Debuff,
-            $"{payload.SkillName} Concentration Broken",
-            null,
-            payload.InterruptionPenaltyRounds,
-            debuffState.Serialize());
-
-        effect.Description = $"Concentration on {payload.SkillName} was interrupted. -1 to all ability scores.";
-        effect.Source = payload.SkillName;
-
-        character.Effects.AddEffect(effect);
-    }
-
-    /// <summary>
-    /// Applies a debuff using the full InterruptionDebuffConfig.
-    /// </summary>
-    private void ApplyConfiguredDebuff(CharacterEdit character, string skillName, InterruptionDebuffConfig config)
-    {
-        if (config.DurationRounds <= 0) return;
-
-        // Build debuff state from config
-        var debuffState = new DebuffState
-        {
-            GlobalPenalty = config.GlobalAsPenalty
-        };
-
-        // Add skill-specific penalties if configured
-        if (config.SkillPenalties != null)
-        {
-            debuffState.SkillPenalties = config.SkillPenalties;
-        }
-
-        // Add attribute penalties if configured
-        if (config.AttributePenalties != null)
-        {
-            debuffState.AttributePenalties = config.AttributePenalties;
-        }
-
-        // Create the debuff effect
-        var effect = _effectPortal.CreateChild(
-            EffectType.Debuff,
-            config.Name,
-            null,
-            config.DurationRounds,
-            debuffState.Serialize());
-
-        effect.Description = config.Description
-            ?? $"Concentration on {skillName} was interrupted. {config.GlobalAsPenalty} to all ability scores.";
-        effect.Source = skillName;
-
-        character.Effects.AddEffect(effect);
     }
 
     /// <summary>
