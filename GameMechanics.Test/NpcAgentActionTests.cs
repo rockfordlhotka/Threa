@@ -518,6 +518,45 @@ public class NpcAgentActionTests : TestBase
         StringAssert.Contains(result.Message, "get_npc's LastConcentrationCheck has the result");
     }
 
+    [TestMethod]
+    public async Task UseSkill_GmHidesNpcBeforeApproving_StartAndConcentrationLinesGmOnly()
+    {
+        var s = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster);
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "scrying", Name = "Scrying", Category = SkillCategory.Other, PrimaryAttribute = "ITT",
+            RequiresPreUseConcentration = true, PreUseConcentrationRounds = 2
+        });
+        var brigand = await FetchAsync(s.Brigand);
+        await brigand.Skills.AddSkillAsync("Scrying", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        // Already concentrating on something else: starting ends it (a concentration note)
+        brigand.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Ward", null, (int?)null, ConcentrationBehavior.CreateSustainedConcentrationState("Ward")));
+        _ = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+        var log = new List<ActivityLogMessage>();
+        Services!.GetRequiredService<IActivityLogService>().Subscribe(s.TableId, log.Add);
+
+        var check = s.Actions.UseSkillAsync(s.TableId, s.Brigand, "Scrying", null, 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        // The GM hides the NPC while the proposal waits
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster);
+        var hidden = await FetchAsync(s.Brigand);
+        hidden.VisibleToPlayers = false;
+        _ = await hidden.SaveAsync();
+        SignInAsAgent(s.TableId);
+        s.Queue.Approve(proposal.Id);
+        var result = await check;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsTrue(log.Single(m => m.Message.Contains("begins concentrating to use Scrying")).GmOnly,
+            "Hidden at approval: the start line is the GM's");
+        var note = log.Single(m => m.Message == "Brigand's concentration broke: taking an action.");
+        Assert.IsTrue(note.GmOnly, "...and so is the note that its other concentration ended");
+    }
+
     #region Medical treatment
 
     // Teaches the Brigand First-Aid (medical, 2 rounds of treatment)

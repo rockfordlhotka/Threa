@@ -417,7 +417,6 @@ public class TimeAdvancementService
         }
         if (failed.Count > 0)
         {
-
             result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(id => !result.FailedCharacterIds.Contains(id)));
             result.Errors.Add("Nothing was saved: fix or remove the character(s) above and advance again.");
             throw new BatchRolledBackException(); // undoes any writes the processing made (items it used up)
@@ -434,7 +433,6 @@ public class TimeAdvancementService
             {
                 // The batch's transaction rolls back: the characters saved so far aren't either
                 result.UpdatedCharacterIds.Clear();
-
                 result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
                 result.Errors.Add($"Character {id} save failed: {ex.Message}");
                 result.Errors.Add("Nothing was saved: advance again.");
@@ -489,12 +487,14 @@ public class TimeAdvancementService
         }
     }
 
-    // The batch rolled back: none of it happened
+    // The batch rolled back: none of it happened (no death, pass-out or come-to, no completion, no item burned out)
     private static void Discard(TimeAdvancementResult result)
     {
         result.UpdatedCharacterIds.Clear();
         result.Completions.Clear();
         result.ItemChanges.Clear();
+        result.HealthChanges.Clear();
+        result.Messages.Clear();
     }
 
     private sealed class BatchRolledBackException : Exception;
@@ -610,8 +610,11 @@ public class TimeAdvancementService
 
                 case "SkillUse":
                     // Pre-use concentration completed: the skill is rolled now, once (the rule is CombatService's)
-                    if (result.Success && SkillUsePayload.FromJson(result.Payload) is { } skillUse)
+                    if (result.Success)
                     {
+                        // A payload that can't be read is the error path below: the GM is told, nothing is rolled
+                        var skillUse = SkillUsePayload.FromJson(result.Payload)
+                            ?? throw new InvalidOperationException("its stored roll can't be read");
                         var completion = _combat.CompletePreUseSkill(character, skillUse);
                         advancement.Completions.Add(new ConcentrationLogLine(completion.Message, ActivityCategory.Action,
                             GmOnly: ActivityLogVisibility.GmOnly(character)));

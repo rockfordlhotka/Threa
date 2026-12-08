@@ -370,15 +370,13 @@ public class ConcentrationBehavior : IEffectBehavior
     /// </summary>
     private void ExecuteSkillUse(CharacterEdit character, ConcentrationState state)
     {
+        // Set even when the payload can't be read: the time system then tells the GM it wasn't rolled
         var payload = SkillUsePayload.FromJson(state.DeferredActionPayload);
-        if (payload == null)
-            return;
-
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {
             ActionType = "SkillUse",
             Payload = state.DeferredActionPayload,
-            Message = state.CompletionMessage ?? $"Concentrated on {payload.SkillName}: it's rolled now.",
+            Message = state.CompletionMessage ?? $"Concentrated on {payload?.SkillName ?? "a skill"}: it's rolled now.",
             Success = true
         };
     }
@@ -418,6 +416,15 @@ public class ConcentrationBehavior : IEffectBehavior
     private void HandleCastingTimeInterruption(CharacterEdit character, ConcentrationState state)
     {
         var message = state.InterruptionMessage ?? $"{state.ConcentrationType ?? "Concentration"} interrupted!";
+
+        // A pre-use skill's concentration broken: it's never rolled, and the character's last check says so (an NPC
+        // agent reads it in get_npc instead of an earlier roll)
+        if (state.ConcentrationType == "PreUseSkill")
+        {
+            var skillName = SkillUsePayload.FromJson(state.DeferredActionPayload)?.SkillName ?? "skill";
+            character.LastConcentrationCheck = $"{character.Name}'s {skillName}, concentration interrupted: not rolled.";
+            character.LastConcentrationCheckAt = character.CurrentGameTimeSeconds;
+        }
 
         character.LastConcentrationResult = new ConcentrationCompletionResult
         {

@@ -525,12 +525,18 @@ public class CombatService
         {
             string? brokePre = EndConcentrationForAction(character, "Started new concentration");
             // The penalty as RollAction reads it (before the action is counted): the roll at completion takes it
-            int penalty = PayAction(character, cost);
+            int penalty = ActionAbilityScore.MultipleActionPenalty(character);
             var preEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
                 ConcentrationBehavior.CreatePreUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
                     concentrationRounds: skill.PreUseConcentrationRounds, light: light is { Value: not 0 } ? light : null,
                     targetValue: targetValue, boost: boost, multipleActionPenalty: penalty));
-            character.Effects.AddEffect(preEffect);
+            // Started before it's paid: a concentration the effects refuse is neither paid nor reported as started
+            if (!character.Effects.AddEffect(preEffect))
+                throw new InvalidOperationException($"{character.Name} can't start concentrating on {skill.Name} now.");
+            PayAction(character, cost);
+            // A new pre-use check: the last one's result (or "interrupted") no longer answers for it
+            character.LastConcentrationCheck = null;
+            character.LastConcentrationCheckAt = null;
             // Stage 16: the light's modifier is carried on the deferred roll (SkillUsePayload.LightModifier)
             return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: true,
                 ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre,

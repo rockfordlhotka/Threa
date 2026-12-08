@@ -282,7 +282,82 @@ public class PreUseSkillRollTests : TestBase
 
         Assert.AreEqual(0, CompletionLines.Count());
         Assert.AreEqual(0, result.Advancement!.Completions.Count);
-        Assert.IsTrue(string.IsNullOrEmpty((await FetchAsync(s.CharacterId)).LastConcentrationCheck));
+        var stored = await FetchAsync(s.CharacterId);
+        Assert.AreEqual("Alia's Lockpick, concentration interrupted: not rolled.", stored.LastConcentrationCheck,
+            "An agent reading get_npc learns it was never rolled");
+        Assert.IsNotNull(stored.LastConcentrationCheckAt);
+    }
+
+    [TestMethod]
+    public async Task UseSkill_NewPreUseConcentration_ClearsTheLastCheck()
+    {
+        var s = await SetupAsync();
+        await StartAsync(s, targetValue: 1);
+        _dice.Queue4dFPlusResults(1);
+        await s.Time.AdvanceRoundsAsync(s.TableId, 2);
+        Assert.IsFalse(string.IsNullOrEmpty((await FetchAsync(s.CharacterId)).LastConcentrationCheck), "The first roll is kept");
+
+        await StartAsync(s);
+
+        var stored = await FetchAsync(s.CharacterId);
+        Assert.IsTrue(string.IsNullOrEmpty(stored.LastConcentrationCheck), "The earlier roll doesn't answer for the new check");
+        Assert.IsNull(stored.LastConcentrationCheckAt);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_CommitFails_DeathsAndPassOutsNotReported()
+    {
+        var s = await SetupAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(s.CharacterId);
+        dto.VitPendingDamage = 100;
+        await characterDal.SaveCharacterAsync(dto);
+        var time = Services!.GetRequiredService<TimeAdvancementService>();
+
+        _unit!.FailNextCommit = true;
+        var failed = await time.AdvanceRoundsAsync(s.TableId, 1, Start);
+
+        Assert.IsFalse(_unit.FailNextCommit, "The batch's commit failed");
+        Assert.AreEqual(0, failed.HealthChanges.Count, "A death that was rolled back isn't reported");
+        Assert.AreEqual(0, failed.Messages.Count);
+        Assert.IsFalse((await FetchAsync(s.CharacterId)).IsDead);
+
+        var saved = await time.AdvanceRoundsAsync(s.TableId, 1, Start);
+
+        CollectionAssert.Contains(saved.HealthChanges, "Alia dies", "...it's reported when it happens");
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_PreUsePayloadUnreadable_GmToldNotRolled()
+    {
+        var s = await SetupAsync();
+        var character = await FetchAsync(s.CharacterId);
+        var state = ConcentrationState.FromJson(ConcentrationBehavior.CreatePreUseSkillState("lockpick", "Lockpick", 1))!;
+        state.DeferredActionPayload = "not json";
+        character.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Concentrating: Lockpick", null, null, state.Serialize()));
+        _ = await character.SaveAsync();
+
+        await s.Time.AdvanceRoundsAsync(s.TableId);
+
+        var line = _log.Single(m => m.Message.StartsWith("Error: Alia's completed concentration (SkillUse) wasn't carried out"));
+        Assert.IsTrue(line.GmOnly);
+        Assert.AreEqual(0, CompletionLines.Count(), "Nothing rolled");
+        Assert.AreEqual("Alia's skill, concentration complete: not rolled (an error stopped the roll).",
+            (await FetchAsync(s.CharacterId)).LastConcentrationCheck);
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_CheckWithoutTime_NoTimeSuffix()
+    {
+        var s = await SetupAsync(npc: true);
+        var npc = await FetchAsync(s.CharacterId);
+        npc.LastConcentrationCheck = "Goblin's Lockpick, concentration interrupted: not rolled.";
+        _ = await npc.SaveAsync();
+
+        var view = await Services!.GetRequiredService<Agents.NpcAgentView>().GetNpcAsync(s.TableId, s.CharacterId);
+
+        Assert.AreEqual("Goblin's Lockpick, concentration interrupted: not rolled.", view.LastConcentrationCheck);
     }
 
     [TestMethod]

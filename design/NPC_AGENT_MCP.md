@@ -180,7 +180,7 @@ like a character"):
   total, TV, SV, success, concentration started) and the roll is logged at the table. For a
   pre-use skill the result says concentration began (no roll yet); the completion roll is logged
   for the GM only when the NPC is hidden from the players (`ActivityLogVisibility`; the start line too) and kept on the NPC, where the agent reads it: `get_npc`'s
-  `LastConcentrationCheck` (the roll as logged, or why it wasn't rolled, with its game time).
+  `LastConcentrationCheck` (the roll as logged, or why it wasn't rolled, interrupted included, with its game time; cleared when the next pre-use concentration starts).
 
 ### 4c. Rest, reload and unload (done)
 

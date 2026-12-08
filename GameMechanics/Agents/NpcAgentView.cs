@@ -228,7 +228,7 @@ public class NpcAgentView
                 .ToList(),
             Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString(),
             npc.LastConcentrationCheck is { Length: > 0 } check
-                ? $"{check} (at {_timeFormat.FormatFull(npc.LastConcentrationCheckAt ?? 0)})"
+                ? npc.LastConcentrationCheckAt is { } at ? $"{check} (at {_timeFormat.FormatFull(at)})" : check
                 : null);
     }
 
