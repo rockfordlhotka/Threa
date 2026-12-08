@@ -371,6 +371,71 @@ public class MapAgentTests : TestBase
         Assert.AreEqual(9.0, token.MovedThisRound, 1e-9, "metered once");
         Assert.AreEqual(5, (await GoblinAsync(w)).ActionPoints.Available, "one sprint paid");
         Assert.AreEqual(1, MoveNotices(w).Single().Times);
+        Assert.IsFalse(NpcAgentActions.HasMoveGate(w.TableId, w.Goblin), "the gate goes once no move holds it");
+    }
+
+    [TestMethod]
+    public async Task Move_NoticeMerged_KeepsItsId_GmsOkStillDismissesIt()
+    {
+        var w = await SetupAsync(combat: false);
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        await MoveNowAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 1.5 });
+        var first = MoveNotices(w).Single().Id;
+
+        await MoveNowAsync(w, new NpcMoveRequest { ToX = 4.5, ToY = 4.5 });
+
+        var merged = MoveNotices(w).Single();
+        Assert.AreEqual(first, merged.Id, "the GM's OK on the notice they see still finds it");
+        Assert.AreEqual(2, merged.Times);
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await Services!.GetRequiredService<IDataPortal<TriggerResolver>>().ExecuteAsync(w.TableId, first, false);
+        Assert.AreEqual(0, MoveNotices(w).Count);
+    }
+
+    [TestMethod]
+    public async Task Move_AutomaticTriggerMovesItOn_ResultSaysWhereItIsNow()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        // A teleport pad on the way: entering it moves the token to (12.5, 8.5)
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Pad", Shape = MapRegionShape.Rectangle,
+            Points = [new() { X = 4, Y = 0 }, new() { X = 6, Y = 3 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, Automatic = true, MoveToPoint = new() { X = 12.5, Y = 8.5 } }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((12.5, 8.5), (token.X, token.Y), "the pad moved it on");
+        StringAssert.Contains(result.Message, "now at (12.5, 8.5)");
+        StringAssert.Contains(MoveNotices(w).Single().Actions.Single(), "now at (12.5, 8.5)");
+    }
+
+    [TestMethod]
+    public async Task Move_StoppedBeforeItsFirstStep_SaysItDidntMove()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        // A stop region whose edge is right in front of it: stopped where it stands
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Pit", Shape = MapRegionShape.Rectangle,
+            Points = [new() { X = 1.55, Y = 0 }, new() { X = 6, Y = 3 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, StopToken = true }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 5.5, ToY = 1.5 });
+
+        Assert.AreEqual($"Goblin didn't move to (5.5, 1.5): {RegionMessages.Stopped}", result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual(1.5, token.X, 0.05, "short of the edge: a hair's breadth at most");
+        StringAssert.StartsWith(MoveNotices(w).Single().Actions.Single(), "tried to move to (5.5, 1.5), but was stopped where it stood at (1.5, 1.5)");
     }
 
     [TestMethod]
@@ -516,7 +581,8 @@ public class MapAgentTests : TestBase
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var token = await TokenOfAsync(sceneId, w.Goblin);
         // Told as a player's move is told: where it stopped, never the region or the trap
-        StringAssert.Contains(result.Message, $"but stopped at ({MapMovement.M(token.X)}, {MapMovement.M(token.Y)}): {RegionMessages.Stopped}");
+        StringAssert.Contains(result.Message, $"but stopped at ({MapMovement.M(token.X)}, {MapMovement.M(token.Y)}) after ");
+        StringAssert.Contains(result.Message, $" m: {RegionMessages.Stopped}");
         Assert.IsFalse(result.Message.Contains("Pit"), result.Message);
         var stored = await SceneDal.GetSceneAsync(sceneId);
         Assert.IsFalse(RegionTriggers.Inside(stored.Document, stored.Document.Regions[0], token.X, token.Y), "stopped at the edge");

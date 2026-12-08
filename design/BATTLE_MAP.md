@@ -1705,8 +1705,8 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   made is a tool error (`AgentActionException`) with the reason. The GM sees the token move (`TokenMoved`,
   as any move) and gets a **GM-only notice** on the map panel (`TriggerPromptQueue`, as a blind miss's:
   "Goblin (agent) moved: 9 m east toward Alia, now within reach, sprinted (1 AP + 1 FAT)"; an NPC's moves
-  on a scene merge into one notice, `NpcAgentActions.MoveNoticeKey`, "(3 times)", until the GM dismisses
-  it); never the table's log, so a hidden NPC's move gives players nothing. The GM moves or turns the
+  on a scene merge into one notice, `NpcAgentActions.MoveNoticeKey`, "(3 times)", keeping its id so the
+  GM's OK racing a merge still dismisses it, until the GM dismisses it); never the table's log, so a hidden NPC's move gives players nothing. The GM moves or turns the
   token back by hand if they don't like it.
   - **The way** (`MapPathfinding`, pure, meters): a straight line when no wall or closed door that
     stops movement is in the way (as `MapGeometry.PathBlocked` checks a player's move), else A* over
@@ -1751,9 +1751,11 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     unit of work (`TokenMover.SprintTaken` says what the move paid,
     and **region triggers fire along every leg as for a player's move**: `RegionTriggers.PlanMove` takes
     the path, a stop trigger ends the NPC's move at the region's edge on whichever leg it crosses, and
-    only the way walked to there is metered; the agent's result says "but stopped at (x, y): Something
-    stops the move here." as a player's move is told, never the region or its trap, and the GM gets the
-    trigger's prompt as for a player's move; the planner knows nothing of regions, as players don't),
+    only the way walked to there is metered; the agent's result says "but stopped at (x, y) after 2.3 m:
+    Something stops the move here." as a player's move is told, never the region or its trap ("didn't move
+    ...: Something stops the move here." when the edge was right where it stood; `TokenMover.WalkedMeters`),
+    with "now at" where it is after the triggers the move fired (an automatic one may move it on), and the
+    GM gets the trigger's prompt as for a player's move; the planner knows nothing of regions, as players don't),
     and the agent's result says "it sprinted" only then), the moving flags follow and leaving an
     opponent's reach is logged; a move the GM makes by hand stays free. The lock (`TokensLocked`)
     refuses the agent as it refuses players (the GM unlocks), and an NPC that can't act can't move in
@@ -1771,7 +1773,9 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   round's limit, doors refusing, never-seen targets, the lock, the agent's `TokenMover` rights, the
   unseen attack, `MapPathfinding`, bearings; since 2026-12-07 the move made at once: no proposal, the
   sprint paid, a full-round sprint, no movement left, can't act, a player character's token, a stop
-  region, the GM's merged notice, a hidden NPC's move out of the table's log).
+  region, stopped before its first step, an automatic trigger moving it on, the GM's merged notice keeping
+  its id, a hidden NPC's move out of the table's log, two moves at once for one NPC run one after the other
+  (a per-NPC gate, gone once no move holds it)).
 
 ## Client
 

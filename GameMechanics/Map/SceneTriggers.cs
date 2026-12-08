@@ -111,8 +111,10 @@ public class TriggerPromptQueue
                 && p.SceneId == prompt.SceneId && p.TriggerId == prompt.TriggerId) is { } earlier)
             {
                 _pending.Remove(earlier.Id);
+                // The same notice, grown: its id stays, so the GM's OK on it (racing the merge) still finds it
                 prompt = prompt with
                 {
+                    Id = earlier.Id,
                     Actions = earlier.Actions.Concat(prompt.Actions).TakeLast(MaxMergedActions).ToList(),
                     Times = earlier.Times + prompt.Times
                 };

@@ -31,7 +31,9 @@ namespace Threa.Mcp;
 internal static class NpcAgentCallMode
 {
     /// <summary>The tools that run as tasks when the client opts in: the actions the GM approves, and
-    /// waiting for the NPCs' turn (not <c>move</c> or <c>turn</c>: done at once).</summary>
+    /// waiting for the NPCs' turn (not <c>move</c> or <c>turn</c>: done at once). A client that declares the Tasks
+    /// extension and calls a synchronous tool gets the plain result (<c>resultType: complete</c>), not an error:
+    /// the server decides which calls become tasks (checked with SDK 2.2.0).</summary>
     public static readonly IReadOnlySet<string> TaskTools = new HashSet<string>(StringComparer.Ordinal)
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,

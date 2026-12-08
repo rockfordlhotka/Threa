@@ -452,6 +452,15 @@ public class TokenMover : CommandBase<TokenMover>
         private set => LoadProperty(MovedThisRoundProperty, value);
     }
 
+    public static readonly PropertyInfo<double> WalkedMetersProperty = RegisterProperty<double>(nameof(WalkedMeters));
+    /// <summary>The meters this move walked (the way to where it ended, round walls and up to a stop), metered or
+    /// not; 0 when it wasn't made.</summary>
+    public double WalkedMeters
+    {
+        get => ReadProperty(WalkedMetersProperty);
+        private set => LoadProperty(WalkedMetersProperty, value);
+    }
+
     public static readonly PropertyInfo<int> LimitMetersProperty = RegisterProperty<int>(nameof(LimitMeters));
     /// <summary>The round's movement limit afterwards (difficult terrain not counted), when the move
     /// was metered; 0 otherwise (out of combat, or the GM's move).</summary>
@@ -542,6 +551,7 @@ public class TokenMover : CommandBase<TokenMover>
             fired = RegionMovePlan.None;
             firedIn = null;
             spent = false;
+            WalkedMeters = 0;
             var token = await sceneDal.GetTokenAsync(tokenId)
                 ?? throw new InvalidOperationException(SceneMessages.TokenGone);
             // The log is the table's: an NPC hidden from players (an NPC agent may move one) moves unlogged
@@ -663,6 +673,7 @@ public class TokenMover : CommandBase<TokenMover>
             await sceneDal.MoveTokenAsync(tokenId, cx, cy);
             X = cx;
             Y = cy;
+            WalkedMeters = MapMovement.Measure(scene.Document, way).Meters;
             // Once-only triggers are spent with the move, in its unit of work
             if (plan.Hits.Count > 0)
             {

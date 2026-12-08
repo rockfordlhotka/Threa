@@ -171,6 +171,7 @@ public class NpcAgentActions
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
     private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
     private readonly Map.TriggerPromptQueue _prompts;
+    private readonly ISceneDal _sceneDal;
     private readonly ILogger<NpcAgentActions>? _logger;
 
     public NpcAgentActions(
@@ -195,9 +196,11 @@ public class NpcAgentActions
         IDataPortal<Map.TokenMover> tokenMover,
         IDataPortal<Map.TokenTurner> tokenTurner,
         Map.TriggerPromptQueue prompts,
+        ISceneDal sceneDal,
         ILogger<NpcAgentActions>? logger = null)
     {
         _prompts = prompts;
+        _sceneDal = sceneDal;
         _logger = logger;
         _map = map;
         _npcMap = npcMap;
@@ -1574,21 +1577,66 @@ public class NpcAgentActions
         await RequireActiveTableAsync(tableId);
         // One move per NPC at a time (agents call tools in parallel): a second waits for the first and plans
         // from where it left the token, so it never runs stale waypoints from the old position
-        var gate = MoveGates.GetOrAdd((tableId, npcId), _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
+        var key = (tableId, npcId);
+        var gate = EnterMoveGate(key);
         try
         {
-            return await MoveLockedAsync(tableId, npcId, request, costType, cancellationToken);
+            await gate.Semaphore.WaitAsync(cancellationToken);
+            try
+            {
+                return await MoveLockedAsync(tableId, npcId, request, costType, cancellationToken);
+            }
+            finally
+            {
+                gate.Semaphore.Release();
+            }
         }
         finally
         {
-            gate.Release();
+            LeaveMoveGate(key, gate);
         }
     }
 
+    /// <summary>A move gate and how many calls hold or wait for it.</summary>
+    private sealed class MoveGate
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int Users;
+    }
+
     /// <summary>Per table and NPC, the gate <see cref="MoveAsync"/> holds while it plans and moves (process-wide: the
-    /// service is scoped, the token isn't). One small semaphore per NPC an agent has moved.</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid TableId, int NpcId), SemaphoreSlim> MoveGates = new();
+    /// service is scoped, the token isn't). A gate is there only while a move holds or waits for it.</summary>
+    private static readonly Dictionary<(Guid TableId, int NpcId), MoveGate> MoveGates = [];
+
+    private static MoveGate EnterMoveGate((Guid, int) key)
+    {
+        lock (MoveGates)
+        {
+            if (!MoveGates.TryGetValue(key, out var gate))
+                MoveGates[key] = gate = new MoveGate();
+            gate.Users++;
+            return gate;
+        }
+    }
+
+    private static void LeaveMoveGate((Guid, int) key, MoveGate gate)
+    {
+        lock (MoveGates)
+        {
+            if (--gate.Users == 0)
+            {
+                MoveGates.Remove(key);
+                gate.Semaphore.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Whether a move of the NPC holds or waits for its gate now (once none does, the gate is gone).</summary>
+    public static bool HasMoveGate(Guid tableId, int npcId)
+    {
+        lock (MoveGates)
+            return MoveGates.ContainsKey((tableId, npcId));
+    }
 
     private async Task<AgentActionResult> MoveLockedAsync(Guid tableId, int npcId, Map.NpcMoveRequest request, ActionCostType? costType,
         CancellationToken cancellationToken)
@@ -1610,16 +1658,29 @@ public class NpcAgentActions
         if (!moved.Moved)
             throw new AgentActionException(moved.Refusal!);
 
-        var at = $"({Map.MapMovement.M(moved.X)}, {Map.MapMovement.M(moved.Y)})";
+        // Where the move left it, and where it is now: an automatic trigger the move fired may have moved it on
+        static string Point(double x, double y) => $"({Map.MapMovement.M(x)}, {Map.MapMovement.M(y)})";
+        var stoppedAt = Point(moved.X, moved.Y);
+        var now = await _sceneDal.GetTokenAsync(plan.TokenId);
+        var at = now != null ? Point(now.X, now.Y) : stoppedAt;
+        var movedOn = at != stoppedAt ? $"; now at {at}" : "";
         var done = $"{npc.Name} moved {plan.Destination}";
         // For the GM's notice: how far and which way, what it paid, where it stopped
         var gm = new List<string>();
         var way = Heading(plan.Path[0], new Map.MapPoint(moved.X, moved.Y));
-        if (moved.Blocked)
+        if (moved.Blocked && moved.WalkedMeters < 0.05)
+        {
+            // Stopped before it took a step (a stop trigger's edge right where it stood; less than reads as 0.1 m):
+            // it didn't move
+            done = $"{npc.Name} didn't move {plan.Destination}: {moved.BlockedReason!.TrimEnd('.')}{movedOn}";
+            gm.Add($"tried to move {plan.Destination}, but was stopped where it stood at {stoppedAt}{movedOn}");
+        }
+        else if (moved.Blocked)
         {
             // A stop trigger's edge (or a wall): told as a player's move is told, never the region
-            done += $", but stopped at {at}: {moved.BlockedReason!.TrimEnd('.')}";
-            gm.Add(way.Length > 0 ? $"{way}{plan.Destination}, stopped at {at}" : $"{plan.Destination}, but stayed at {at}");
+            var walked = Map.MapMovement.M(moved.WalkedMeters);
+            done += $", but stopped at {stoppedAt} after {walked} m: {moved.BlockedReason!.TrimEnd('.')}{movedOn}";
+            gm.Add($"{walked} m {way}{plan.Destination}, stopped at {stoppedAt}{movedOn}");
         }
         else
         {
@@ -1628,7 +1689,7 @@ public class NpcAgentActions
                 done += $"; {Map.MapMovement.M(plan.WantedMeters - plan.Meters)} m short of the whole way" +
                         (plan.SprintNote is { } why ? $" ({why})" : "");
             gm.Add($"{Map.MapMovement.M(plan.Meters)} m {way}{plan.Destination}" +
-                   (plan.EndsInReach ? ", now within reach" : plan.StopsShort ? ", stopped short" : ""));
+                   (plan.EndsInReach ? ", now within reach" : plan.StopsShort ? ", stopped short" : "") + movedOn);
         }
         // What the move paid (TokenMover charges a sprint only when the move needs it)
         if (moved.SprintTaken != Threa.Dal.Dto.TokenRoundSprint.None)
