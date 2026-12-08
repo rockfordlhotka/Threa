@@ -550,13 +550,41 @@ public class MapFarSightTests : TestBase
         await SenseAsync(w, w.Guard, Preset("Spyglass"));
         var queries = Services!.GetRequiredService<NpcMapQueries>();
 
-        await TurnAsync(w, w.GuardToken, 270);
-        var west = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
-        await TurnAsync(w, w.GuardToken, 90);
-        var east = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+        var received = new List<MapUpdateMessage>();
+        NpcSurroundings west, east;
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, received.Add))
+        {
+            await TurnAsync(w, w.GuardToken, 270);
+            west = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+            await TurnAsync(w, w.GuardToken, 90);
+            east = await queries.GetSurroundingsAsync(w.TableId, w.Guard, "Guard");
+        }
 
         Assert.AreEqual("Alia", west.Sees.Single().Name, "looking west through the spyglass: the fog reaches 30 m");
-        Assert.AreEqual(0, east.Sees.Count, "looking away");
+        Assert.AreEqual(0, east.Sees.Count, "looking away: its own look is computed again");
+        Assert.IsTrue(received.All(u => u.Kind == MapUpdateKind.TokenTurned), "an NPC's far sight changes no player's view: no refetch");
+    }
+
+    [TestMethod]
+    public async Task MagnificationToward_NpcWithAScopeTurnedInClearAir_ReadsItsFacingNow()
+    {
+        var w = await SetupAsync(1);
+        await SenseAsync(w, w.Guard, Preset("Scope"));
+        await TurnAsync(w, w.GuardToken, 270);
+        var visibility = Services!.GetRequiredService<SceneVisibility>();
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        var before = await visibility.GetNpcSightAsync(scene, await SceneDal.GetTokensAsync(w.SceneId), Start, w.Guard);
+
+        await TurnAsync(w, w.GuardToken, 0);
+        var tokens = await SceneDal.GetTokensAsync(w.SceneId);
+        var after = await visibility.GetNpcSightAsync(await SceneDal.GetSceneAsync(w.SceneId), tokens, Start, w.Guard);
+        var guardNow = tokens.Single(t => t.Id == w.GuardToken);
+        var north = after!.Eye.Center + new MapPoint(0, -100);
+        var west = after.Eye.Center + new MapPoint(-100, 0);
+
+        Assert.AreSame(before, after, "clear air: the turn changes nothing it sees, so its look is the cached one");
+        Assert.AreEqual(4, after.Eye.MagnificationToward(guardNow, north), "the scope now points north");
+        Assert.AreEqual(1, after.Eye.MagnificationToward(guardNow, west), "and no longer west");
     }
 
     [TestMethod]

@@ -152,9 +152,10 @@ public class TokenTurner : CommandBase<TokenTurner>
             }
             // An object's own light, or a character's carried one (stage 14: aimed by its facing); a far sight's
             // cone turns with its viewer too (design/BATTLE_MAP.md "Far sight") where it changes what is seen
-            // (through a scene's visibility, or gathering light); in clear air turning it changes nothing shown
+            // (through a scene's visibility, or gathering light), and only a party member's: an NPC's changes no player's
+            // view (its own look is keyed by it); in clear air turning it changes nothing shown
             lit = token.Light != null || CarriedLights.Any(token)
-                || MapSenses.Of(token).FarSight.Any(f => !f.AllRound && f.ChangesSight(SceneVisibility.VisibilityOf(scene)));
+                || SceneVisibility.IsPartyToken(token) && MapSenses.Of(token).FarSight.Any(f => !f.AllRound && f.ChangesSight(SceneVisibility.VisibilityOf(scene)));
             if (Math.Abs(MapFacing.Normalize(token.Rotation) - facing) < 1e-9)
             {
                 Rotation = facing;

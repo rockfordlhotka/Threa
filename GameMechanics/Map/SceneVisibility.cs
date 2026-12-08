@@ -117,7 +117,12 @@ public sealed class SceneEye
     /// </summary>
     public IReadOnlySet<Guid> Sensed { get; }
 
-    /// <summary>Its senses (stage 15), from its character's effects.</summary>
+    /// <summary>
+    /// Its senses (stage 15), from its character's effects, as of the vision state this eye was computed for. Far
+    /// sights that change nothing shown on the scene (clear air) aren't part of that state, so their cones here may
+    /// be aimed as they were, or missing: for noticing at range use <see cref="MagnificationToward"/> with the
+    /// token as it stands now (or <see cref="MapNoticing"/>).
+    /// </summary>
     public MapSenses Senses { get; }
 
     /// <summary>
@@ -128,10 +133,17 @@ public sealed class SceneEye
     public IReadOnlyList<SceneFarSightCone> FarSight { get; }
 
     /// <summary>
-    /// How many times nearer <paramref name="point"/> (meters) looks to it: its far sight's magnification when
-    /// a cone holds the direction, else 1 (stage 16's noticing at range, <see cref="MapNoticing"/>; in clear air too).
+    /// How many times nearer <paramref name="point"/> (meters) looks to it: its far sight's magnification when a
+    /// cone holds the direction, else 1 (stage 16's noticing at range, <see cref="MapNoticing"/>; in clear air too).
+    /// Read from <paramref name="tokenNow"/>, its token as stored now (its facing and effects), not from
+    /// <see cref="Senses"/>: a turn in clear air doesn't make a new vision state, so a cached eye can be aimed the old way.
     /// </summary>
-    public double MagnificationToward(MapPoint point) => Senses.MagnificationToward(Center, point);
+    public double MagnificationToward(SceneTokenDto tokenNow, MapPoint point)
+    {
+        if (tokenNow.Id != TokenId)
+            throw new ArgumentException("The eye's own token, as it stands now.", nameof(tokenNow));
+        return MapSenses.Of(tokenNow).MagnificationToward(Center, point);
+    }
 
     private MapPolygon? _sightShape;
     private MapPolygon? _piercingShape;
@@ -449,7 +461,8 @@ public sealed class SceneVisibility
             return null;
         var entry = _cache.For(scene.Id);
         // Game time too: each look times the records of what it still sees (a later loss dates from the last look)
-        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture);
+        // and its own far sight where it changes what is seen (not in the party's key: turning it recomputes only this)
+        var key = StateKey(scene, tokens) + "|" + gameTime.ToString(CultureInfo.InvariantCulture) + "|" + MapSenses.Of(token).SightKey(VisibilityOf(scene));
         await entry.Lock.WaitAsync();
         try
         {
@@ -777,11 +790,12 @@ public sealed class SceneVisibility
     {
         // The lights tokens carry too (stage 6): a torch's radius changed where it stands relights
         var key = new StringBuilder(GeometryKey(scene)).Append(LitTokensKey(scene.Document, tokens)).Append(DarkTokensKey(tokens));
-        // A far sight's cone (and its direction) only where it changes what is seen (design/BATTLE_MAP.md "Far sight")
+        // A far sight's cone (and its direction) only where it changes what is seen (design/BATTLE_MAP.md "Far sight"),
+        // and only a party member's: an NPC's far sight is in its own look's key (GetNpcSightAsync)
         var visibility = VisibilityOf(scene);
         foreach (var t in tokens.OrderBy(t => t.Id))
             key.Append(CultureInfo.InvariantCulture,
-                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{MapSenses.Of(t).SightKey(visibility)}");
+                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{(IsPartyToken(t) ? MapSenses.Of(t).SightKey(visibility) : MapSenses.Of(t).Key)}");
         return key.ToString();
     }
 }

@@ -1124,7 +1124,10 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   holds a far sight only where it changes what is seen (`MapSenses.SightKey(visibility)`, `MapFarSight.ChangesSight`:
   through a scene's visibility a cone that reaches farther, or one that gathers light), a cone with its direction,
   so **turning a far-sighted token in fog makes a new vision state**; in clear air turning it recomputes nobody's
-  sight (review round 1). Its direction is still on `MapSenses.FarSight` for noticing.
+  sight (review round 1). Only a party member's far sight is in the party's state key; an NPC's is in its own look's
+  key (`GetNpcSightAsync`), so turning an NPC lookout recomputes only its sight (review round 2). A cached eye's
+  `Senses` may therefore hold far sights aimed as they were (or not yet raised) where they change nothing shown:
+  noticing reads the token as it stands now (`SceneEye.MagnificationToward(tokenNow, point)`, `MapNoticing`).
 - **Vision**: `MapVision.See` uses, per sample point, the visibility and light gathering of a cone holding its
   direction (its early out the farthest reach of any cone). `SceneVisibility.Look` gives each eye its
   `SceneEye.FarSight` cones only through a scene's visibility and only for a far sight that reaches farther or
@@ -1142,13 +1145,13 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
 - **What players get**: each cone is sent as another polygon of its eye's (`SceneFogEye` with no dark radius); the
   canvas clears the union of every eye's polygons, so no client change. Last-seen markers, beacons and glows follow.
 - **Turning**: `TokenTurner` publishes `TokensChanged` (every view fetches) for a token with a far sight that isn't
-  all round and changes sight on the scene (`MapFarSight.ChangesSight`: fog, or light gathering), as for a carried
-  light; otherwise `TokenTurned` as for any token.
+  all round and changes sight on the scene (`MapFarSight.ChangesSight`: fog, or light gathering) and is a party
+  member's (an NPC's changes no player's view), as for a carried light; otherwise `TokenTurned` as for any token.
 - **Noticing at range**: `MapNoticing` (GameMechanics/Map; 25 m is `GameRules.NoticingFreeMeters`): `RangeModifier(meters, moved, magnification)`,
   `EffectiveMeters`, `Doublings` (counted, so 50 m is exactly one), and for stage 16 `ModifierFor(viewer, target,
   metersPerSquare)` (edge to edge, `MapMovement.IsMoving` for moved this round, the viewer's magnification only when
-  the target's middle is in a cone) and `MagnificationToward(viewer, target, mps)`; `SceneEye.MagnificationToward`
-  for an eye. Nothing calls them in the app yet: stage 16 adds them to the noticing checks and `get_surroundings`.
+  the target's middle is in a cone) and `MagnificationToward(viewer, target, mps)`; `SceneEye.MagnificationToward(tokenNow,
+  point)` for an eye, reading the token as stored now. Nothing calls them in the app yet: stage 16 adds them to the noticing checks and `get_surroundings`.
 - Tests: `MapFarSightTests` (the noticing table still and moving, through ×7 and ×10, the 200 m binoculars case,
   magnification in and out of the cone and with a direction from facing, `ModifierFor` on tokens, the setting's
   bounds, form round trip and summaries, the state key turning; `See` in and out of the cone in 20 m of fog, the
@@ -1157,7 +1160,9 @@ GAME_RULES_SPECIFICATION.md "Noticing at Range".
   turns away, nothing changed in clear air, the spell all round in smoke, a lamp seen as a beacon only through the
   glass, light-gathering cells in the cone only, a binoculars item raised (its AP) and lowered, the turn's update,
   an NPC's spyglass, the templates; review round 1: darkvision and thermal sight not extended in the cone (`See` and
-  cells), overlapping cones' cells agreeing with the tokens shown, the turn in clear air and in fog, the sight key).
+  cells), overlapping cones' cells agreeing with the tokens shown, the turn in clear air and in fog, the sight key;
+  review round 2: an NPC's scope turned in clear air read the way it faces now from its cached look, an NPC's
+  spyglass turned in fog refreshing its own look without a party refetch).
 - Known limits: far sight on the way of a move isn't counted (what is seen on the way uses ordinary sight); the
   cone isn't drawn as such on the canvas (what it shows is cleared from the fog); a far sight doesn't extend
   darkvision, thermal sight or senses that pierce magical darkness (by design: it shows farther what light shows); the Play page has no "raise binoculars" button of its own
