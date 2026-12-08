@@ -332,7 +332,7 @@ public class TargetingAttackerData
     /// <see cref="DefaultFireMode"/>, as the targeting panel shows them.
     /// </summary>
     public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null) =>
-        WithCore(choices, meleeWeapon, Map, MapRangeCategory, MapRefusal, MapOverride);
+        WithCore(choices, meleeWeapon, Map, MapRangeCategory, MapRefusal, MapOverride, BlindSpot);
 
     // === The battle map (design/BATTLE_MAP.md "Range and reach"; Map.MapTargeting) ===
 
@@ -377,7 +377,7 @@ public class TargetingAttackerData
             : (RangeCategory?)null;
         var moving = IsMoving || fillMoving && ranged && facts is { Known: true, AttackerMoving: true };
         var choices = CurrentChoices(range, moving);
-        return WithCore(choices, null, facts, mapRange, refusal, false);
+        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot);
     }
 
     /// <summary>Whether the battle map ticked "moving" on this attack (<see cref="WithMap"/>): a
@@ -387,7 +387,22 @@ public class TargetingAttackerData
 
     /// <summary>A copy the GM allowed although the map refuses it.</summary>
     public TargetingAttackerData AllowedByGm() =>
-        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true);
+        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true, BlindSpot);
+
+    /// <summary>
+    /// Firing blind (stage 16, design/BATTLE_MAP.md "Light in the rules"): the spot on the active scene (squares) the
+    /// attacker aimed at without seeing what is there (a last-seen marker, a point on the map); null for an ordinary
+    /// attack. The defender is whoever's token holds it (<see cref="global::GameMechanics.Map.MapQueries.PlanBlindAttackAsync"/>);
+    /// a ranged attack is at +4 TV, a melee one +2 (<see cref="global::GameMechanics.Map.MapTargeting.SuggestedLight"/>).
+    /// </summary>
+    public global::GameMechanics.Map.MapPoint? BlindSpot { get; init; }
+
+    /// <summary>Whether the attack is made blind at a spot (<see cref="BlindSpot"/>).</summary>
+    public bool FiredBlind => BlindSpot != null;
+
+    /// <summary>A copy aimed blind at <paramref name="spot"/> (squares); build it with the map's facts to the spot first.</summary>
+    public TargetingAttackerData AimedBlindAt(global::GameMechanics.Map.MapPoint spot) =>
+        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, MapOverride, spot);
 
     private AttackChoices CurrentChoices(RangeCategory? range = null, bool? isMoving = null) => new()
     {
@@ -403,7 +418,8 @@ public class TargetingAttackerData
     };
 
     private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
-        global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride)
+        global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride,
+        global::GameMechanics.Map.MapPoint? blindSpot)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -454,6 +470,7 @@ public class TargetingAttackerData
             MapRangeCategory = mapRange,
             MapRefusal = mapRefusal,
             MapOverride = mapOverride,
+            BlindSpot = blindSpot,
             MapEffects = MapEffects
         };
     }
@@ -538,6 +555,14 @@ public class TargetingDefenderData
     /// Cover type (+1 half, +2 three-quarters TV).
     /// </summary>
     public CoverType Cover { get; init; } = CoverType.None;
+
+    /// <summary>
+    /// The light's TV modifier against the attack (stage 16, GAME_RULES_SPECIFICATION.md "Light and Darkness"):
+    /// dim light on the target +1 (ranged), a target the attacker can't see +2 (melee), firing blind +4 (ranged).
+    /// It starts at the battle map's suggestion (<see cref="global::GameMechanics.Map.MapTargeting.SuggestedLight"/>)
+    /// and the defender (or the GM) can change it. Added to the TV of melee and ranged attacks alike.
+    /// </summary>
+    public int LightTV { get; init; }
 
     /// <summary>
     /// Whether the defender is prone (+2 TV for ranged).

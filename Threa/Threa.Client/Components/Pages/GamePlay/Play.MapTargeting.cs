@@ -28,6 +28,59 @@ public partial class Play
     private MapTargetChoice? mapTarget;
     private string? mapTargetError;
     private bool mapTargetBusy;
+    // Stage 16: what firing blind at a spot came to (a refusal, or a shot that hit nothing)
+    private string? mapBlindMessage;
+    [Microsoft.AspNetCore.Components.Inject] private BlindAttacks BlindAttackService { get; set; } = default!;
+
+    /// <summary>
+    /// Firing blind (stage 16, design/BATTLE_MAP.md "Light in the rules"): the player picked a spot on the Map tab (the
+    /// area circle's "Fire blind here"). With a ranged weapon it's a shot (+4 TV), else a melee strike at a spot in reach
+    /// (+2 TV): whoever's token holds the spot is attacked, through the same targeting as any attack (the title says
+    /// "Firing blind"); with nobody there the attack is still made, paid and missed, and the GM is told.
+    /// </summary>
+    private async Task OnMapFireBlindAsync(MapPoint spot)
+    {
+        mapBlindMessage = null;
+        if (character == null || table == null || mapTargetBusy || !Threa.Client.Components.Shared.Combat.CombatView.CanAct(character))
+            return;
+        mapTargetBusy = true;
+        try
+        {
+            var inventory = await MapInventoryPortal.FetchAsync(character.Id);
+            var catalog = await MapCatalogPortal.FetchAsync();
+            var options = AttackOptions.ForCharacter(character, inventory.Equipped.ToList(), catalog.Templates);
+            var actionType = options.RangedWeapons.Count > 0 ? TargetingActionType.RangedAttack : TargetingActionType.MeleeAttack;
+            var build = actionType == TargetingActionType.RangedAttack ? options.Build(actionType) : options.BuildMelee();
+            var blind = await MapTargetQueries.PlanBlindAttackAsync(table.Id, character.Id, spot);
+            var attack = options.AimBlind(build, blind, spot);
+            if (attack.IsRefusedByMap)
+            {
+                mapBlindMessage = attack.MapRefusal;
+                return;
+            }
+            // Who is there is found server-side (never told to the player first); a miss pays on the stored
+            // character, so it runs through the owner, which reloads
+            var (tableId, characterId, name) = (table.Id, character.Id, character.Name);
+            BlindAttackOutcome? outcome = null;
+            await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(async () =>
+                outcome = await BlindAttackService.FireAsync(tableId, characterId, name, attack, spot));
+            if (outcome?.Interaction is { } interaction)
+            {
+                HandleTargetingStarted((interaction, outcome.QueuePosition,
+                    actionType == TargetingActionType.MeleeAttack ? attack.AvailableWeapons : null));
+                return;
+            }
+            mapBlindMessage = outcome?.Refusal ?? outcome?.Message;
+        }
+        catch (Exception ex)
+        {
+            mapBlindMessage = $"The attack couldn't be made: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+        finally
+        {
+            mapTargetBusy = false;
+        }
+    }
 
     private async Task OnMapTokenClickedAsync(SceneTokenInfo token)
     {

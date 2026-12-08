@@ -54,14 +54,20 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  " Once approved, the NPC pays (1 AP + 1 FAT, or 2 AP, plus boosts), the target defends, and the result " +
                  "comes back (hit or miss, SV, damage). Cancelling before it resolves calls the attack off and refunds it. " +
                  "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon. " +
-                 "With a battle map up, the map decides first (get_surroundings shows it): an NPC can't attack a target it " +
-                 "doesn't see, nor one with no line of sight, beyond the weapon's Extreme range, or out of melee reach " +
-                 "(the call fails with the reason before the GM sees it; only the GM can allow those, from the GM table); " +
-                 "the range and the moving flag are filled in from the map.")]
+                 "With a battle map up, the map decides first (get_surroundings shows it): an NPC can't attack a target " +
+                 "with no line of sight, beyond the weapon's Extreme range, or out of melee reach (the call fails with the " +
+                 "reason before the GM sees it; only the GM can allow those, from the GM table); the range and the moving " +
+                 "flag are filled in from the map. Light (get_surroundings' Light per token): a ranged attack on a target in " +
+                 "Dim light is at +1 TV; one the NPC only senses in the dark (OnlySensed, Light Unseen) is at +2 TV in melee " +
+                 "and +4 TV ranged (firing blind where it senses it); the defender's side starts at that and can change it. " +
+                 "A target it doesn't see at all can't be named: fire blind at a spot instead (atX/atY in squares: where it " +
+                 "last saw it, from get_surroundings' LastSeen, or a noise): whoever is there is attacked at +4 TV ranged, " +
+                 "+2 melee (the spot within reach); if nobody is, the attack is still made (paid, rounds used) and misses, " +
+                 "and the GM is told.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
-        [Description("The target's character id, from get_table_state.")] int targetId,
+        [Description("The target's character id, from get_table_state (one it sees or senses). Leave out to fire blind at atX/atY.")] int? targetId = null,
         [Description("Optional weapon name, from get_npc's equipped items (also \"Punch\" or \"Kick\").")] string? weapon = null,
         [Description(PayWithDescription)] string? payWith = null,
         [Description("Optional AP spent for +1 AV each.")] int apBoost = 0,
@@ -70,11 +76,18 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: the NPC is moving (-2 AV). Default: for a ranged attack, whether its token has moved this round on the battle map; else not moving.")] bool? moving = null,
         [Description("Ranged only: Short, Medium, Long or Extreme. Default: from the distance on the battle map when one is up (no line of sight, beyond Extreme and melee out of reach are refused), else Medium.")] string? range = null,
         [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
+        [Description("Firing blind: the spot's x in squares (with atY), instead of a target (stage 16: +4 TV ranged, +2 melee).")] double? atX = null,
+        [Description("Firing blind: the spot's y in squares (with atX).")] double? atY = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
         return await RunAsync(async () =>
         {
+            if ((atX == null) != (atY == null))
+                throw new McpException("Give both atX and atY to fire blind at a spot.");
+            GameMechanics.Map.MapPoint? at = atX is { } ax && atY is { } ay ? new GameMechanics.Map.MapPoint(ax, ay) : null;
+            if (at == null && targetId == null)
+                throw new McpException("Name a target (targetId) or a spot to fire blind at (atX and atY).");
             var choices = new AttackChoices
             {
                 CostType = ParseCost(payWith),
@@ -96,7 +109,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                         [.. names.Select(n => (n, n))], cancellationToken);
             }
 
-            return await actions.AttackAsync(tableId, npcId, targetId, weapon, choices, cancellationToken);
+            return await actions.AttackAsync(tableId, npcId, targetId ?? 0, weapon, choices, cancellationToken, at);
         });
     }
 
@@ -107,7 +120,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "plus boosts); when the attacker has confirmed, the exchange resolves, the hit is applied to the NPC " +
                  "and the result comes back. An approved defense goes ahead even if you stop waiting. If you leave out " +
                  "the defense, the NPC's stance picks it when it can (parry mode: Parry, DodgeFocus: Dodge, " +
-                 "BlockWithShield: ShieldBlock); otherwise you may be asked, or it's Passive (free).")]
+                 "BlockWithShield: ShieldBlock); otherwise you may be asked, or it's Passive (free). Against an attacker the " +
+                 "NPC can't see (in the dark, invisible, out of its sight: the map from its side) only Passive is allowed. " +
+                 "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
+                 "+2 for a melee attacker that can't see it, +4 for a shot fired blind.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
@@ -120,6 +136,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
         [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
+        [Description("Optional: the light's TV modifier, 0 to 4. Default: what the battle map suggests (dim +1 ranged, unseen +2 melee, firing blind +4).")] int? light = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -130,12 +147,13 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             int ap = NotNegative(apBoost, nameof(apBoost)), fat = NotNegative(fatBoost, nameof(fatBoost));
             var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
+            var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
             // with these choices
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType
+                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType, LightTV = lightTV
             });
             if (defenseType is null)
             {
@@ -158,7 +176,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 IsMoving = isMoving,
                 IsProne = prone,
                 IsCrouching = crouching,
-                Cover = coverType
+                Cover = coverType,
+                LightTV = lightTV
             };
             return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
         });
@@ -196,7 +215,13 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "an action (1 AP + 1 FAT, or 2 AP, plus boosts, each +1 AS) and ends any concentration. A skill " +
                  "that needs concentration first starts it instead, and is rolled when it completes; one with " +
                  "concentration after use starts that on a success." + WaitsForGm +
-                 " The result has the roll in Check and is logged at the table.")]
+                 " With a battle map up, the light changes the AS by the skill's sight setting (stage 16): uses sight " +
+                 "(Awareness, noticing) -2 dim, -4 dark, on what is noticed when you name it (noticeId: also -1 per doubling " +
+                 "of its distance past 25 m, halved if it moved this round, its distance divided by a far sight's " +
+                 "magnification; get_surroundings' NoticingModifier), else where the NPC stands; fine visual work (lockpicking, " +
+                 "first aid) -1 dim, -4 dark where it stands, and reading is refused in the dark; stealth (hiding, sneaking) " +
+                 "+1 dim, +2 dark where it stands, or -2 while it carries a lit light. The GM sees the modifier in the " +
+                 "proposal. The result has the roll in Check and is logged at the table.")]
     public async Task<AgentActionResult> UseSkillAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -206,6 +231,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description(PayWithDescription)] string? payWith = null,
         [Description("Optional AP spent for +1 AS each.")] int apBoost = 0,
         [Description("Optional FAT spent for +1 AS each.")] int fatBoost = 0,
+        [Description("Optional, for a check that uses sight: the character it notices (its id): the light on it and its distance count.")] int? noticeId = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -213,7 +239,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(skill) ? null : skill.Trim(),
             string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(),
             targetValue, ParseCost(payWith), NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)),
-            cancellationToken));
+            cancellationToken, noticeId));
     }
 
     [McpServerTool(Name = Treat, Title = "Give medical treatment", ReadOnly = false, Destructive = false,
@@ -479,7 +505,13 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
                  "Doors it sees (Open, Closed, Locked); its own position and Facing (degrees clockwise from north, with " +
                  "FacingCompass; each character it sees has its Facing too), the map's size in squares and meters per square; in " +
-                 "combat its Movement this round (moved, limit, left, the next sprint and whether it can take it). Without a " +
+                 "combat its Movement this round (moved, limit, left, the next sprint and whether it can take it). Light in the " +
+                 "rules: each token's Light, the light the NPC sees it in (Bright; Dim: ranged attacks +1 TV, noticing -2 AS; " +
+                 "Unseen: only sensed, melee +2 TV, ranged fires blind +4 TV, noticing -4 AS) and its NoticingModifier (the AS " +
+                 "for noticing it by sight at its distance: -1 per doubling past 25 m, halved if it moved this round, a far " +
+                 "sight's magnification in its cone); LightHere, the light where the NPC stands (its stealth: +1 dim, +2 dark, " +
+                 "-2 while it carries a lit light) and SeesInHere, the light it sees in there (close work: -1 dim, -4 dark, no " +
+                 "reading in the dark). Without a " +
                  "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
                  "what the NPC remembers seeing.")]
     public async Task<NpcSurroundings> GetSurroundingsAsync(

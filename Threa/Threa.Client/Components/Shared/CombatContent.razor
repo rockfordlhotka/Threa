@@ -18,6 +18,7 @@
 @inject GameMechanics.Combat.WeaponReloadService ReloadService
 @inject IDataPortal<GameMechanics.Map.TokenSprintRecorder> SprintRecorderPortal
 @inject GameMechanics.Map.MapQueries MapQueries
+@inject GameMechanics.Map.BlindAttacks BlindAttacks
 @inject Microsoft.Extensions.Logging.ILogger<CombatContent> Logger
 
 @* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
@@ -195,6 +196,8 @@
         <SkillCheckMode Character="Character"
                         Table="Table"
                         PreselectedSkill="preselectedSkillForCheck"
+                        NoticeTargets="@AvailableTargets?.Where(t => t.CharacterId != Character?.Id)"
+                        IsGameMaster="AllowMapOverride"
                         OnCancel="ReturnToDefault"
                         OnSkillCheckComplete="OnSkillCheckComplete" />
     }
@@ -213,6 +216,19 @@
                        GM can let it go ahead anyway; a player can't *@
                     <div class="alert alert-warning py-2" data-testid="map-refusal">
                         <i class="bi bi-map"></i> @mapRefusal
+                        @if (blindSpot is { } spot && refusedTarget != null)
+                        {
+                            @* Stage 16: a target the character's side doesn't see can be fired at blind, at the
+                               spot where it was last seen (whoever is there now is attacked, +4 TV ranged, +2 melee) *@
+                            <div class="mt-2 d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-danger" data-testid="map-fire-blind" disabled="@blindBusy"
+                                        @onclick="() => FireBlindAsync(spot)">
+                                    <i class="bi bi-eye-slash"></i>
+                                    @(pendingTargetingActionType == TargetingActionType.RangedAttack ? "Fire blind" : "Strike blind")
+                                    at where you last saw @refusedTarget.CharacterName
+                                </button>
+                            </div>
+                        }
                         @if (AllowMapOverride && refusedAttack != null)
                         {
                             <div class="mt-2 d-flex gap-2">
@@ -262,6 +278,13 @@
 
     [Parameter]
     public EventCallback<(TargetingActionType ActionType, int TargetId, string TargetName, TargetingAttackerData AttackerData, List<MeleeWeaponInfo>? AvailableWeapons)> OnInitiateTargeting { get; set; }
+
+    /// <summary>
+    /// Firing blind started an exchange against whoever is at the spot (stage 16): the host shows it as an attack it
+    /// started (its title says "Firing blind at a spot"; the target isn't named to the attacker).
+    /// </summary>
+    [Parameter]
+    public EventCallback<(TargetingInteraction Interaction, int QueuePosition, List<MeleeWeaponInfo>? AvailableWeapons)> OnTargetingStarted { get; set; }
 
     /// <summary>
     /// The GM runs this character (the GM table): an attack the battle map refuses (no line of sight,
@@ -335,6 +358,11 @@
     private string? mapError;
     private TargetingAttackerData? refusedAttack;
     private TargetSelectionModal.TargetInfo? refusedTarget;
+    // Stage 16: where the character's side last saw a target it can't see now (firing blind aims there)
+    private GameMechanics.Map.MapPoint? blindSpot;
+    // A blind attack the map refused (the GM can allow it anyway): where it was aimed
+    private GameMechanics.Map.MapPoint? refusedBlindSpot;
+    private bool blindBusy;
 
     protected override Task OnParametersSetAsync() => EnsureEquipmentCurrentAsync();
 
@@ -452,11 +480,20 @@
         mapRefusal = null;
         refusedAttack = null;
         refusedTarget = null;
+        blindSpot = null;
+        refusedBlindSpot = null;
     }
 
     // The GM lets an attack the map refused go ahead
     private async Task AllowRefusedAttackAsync()
     {
+        if (AllowMapOverride && refusedAttack != null && refusedBlindSpot is { } spot)
+        {
+            var allowed = refusedAttack.AllowedByGm();
+            ClearMapRefusal();
+            await FireBlindAsync(spot, allowed);
+            return;
+        }
         if (!AllowMapOverride || refusedAttack == null || refusedTarget == null) return;
         var attack = refusedAttack.AllowedByGm();
         var target = refusedTarget;
@@ -618,6 +655,9 @@
                 mapRefusal = attackerData.MapRefusal;
                 refusedAttack = attackerData;
                 refusedTarget = target;
+                // Stage 16: not seen now: offer firing blind at where it was last seen
+                if (!facts.CanSee)
+                    blindSpot = await MapFactsAsync(() => MapQueries.LastSeenSpotAsync(Table.Id, Character.Id, target.CharacterId), null);
                 return;
             }
         }
@@ -625,6 +665,66 @@
         await InitiateAsync(target, attackerData);
     }
 
+    /// <summary>
+    /// Firing blind at <paramref name="spot"/> (stage 16, design/BATTLE_MAP.md "Light in the rules"): whoever's token
+    /// holds the spot is attacked (the exchange starts against them; the defender's side starts at +4 TV ranged, +2
+    /// melee); with nobody there the attack is still made and misses, and the GM is told. The map's refusals (a wall
+    /// in the way, beyond Extreme, out of reach) are shown as for any attack.
+    /// </summary>
+    private async Task FireBlindAsync(GameMechanics.Map.MapPoint spot, TargetingAttackerData? allowedByGm = null)
+    {
+        if (Character == null || Table == null || blindBusy || !CombatView.CanAct(Character)) return;
+        blindBusy = true;
+        try
+        {
+            var attack = allowedByGm;
+            if (attack == null)
+            {
+                await RefreshAttackOptionsAsync();
+                if (attackOptions == null) return;
+                // What the map says of the spot; who is there is found by BlindAttacks, never told to the screen first
+                var blind = await MapQueries.PlanBlindAttackAsync(Table.Id, Character.Id, spot);
+                attack = attackOptions.AimBlind(BuildAttackerData(pendingTargetingActionType), blind, spot);
+                if (attack.IsRefusedByMap)
+                {
+                    mapRefusal = attack.MapRefusal;
+                    refusedAttack = AllowMapOverride ? attack : null;
+                    refusedTarget = null;
+                    refusedBlindSpot = spot;
+                    blindSpot = null;
+                    return;
+                }
+            }
+            // Through the owner (CLAUDE.md "the save model"): a miss pays on the stored character, and the owner
+            // reloads its copy; the table's activity log already has it (the exchange logs the miss)
+            var (tableId, characterId, name) = (Table.Id, Character.Id, Character.Name);
+            GameMechanics.Map.BlindAttackOutcome? outcome = null;
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner, async () =>
+                outcome = await BlindAttacks.FireAsync(tableId, characterId, name, attack, spot));
+            if (error != null || outcome?.Refusal != null)
+            {
+                mapRefusal = error != null ? $"The attack couldn't be made: {Threa.Services.UserErrors.Describe(error)}" : outcome!.Refusal;
+                blindSpot = null;
+                return;
+            }
+            ClearMapRefusal();
+            combatMode = CombatMode.Default;
+            if (outcome?.Interaction is { } interaction && OnTargetingStarted.HasDelegate)
+                await OnTargetingStarted.InvokeAsync((interaction, outcome.QueuePosition,
+                    pendingTargetingActionType == TargetingActionType.MeleeAttack ? meleeWeaponOptions : null));
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Firing blind failed for character {CharacterId}", Character?.Id);
+            mapRefusal = $"The attack couldn't be made: {Threa.Services.UserErrors.Describe(ex)}";
+            blindSpot = null;
+        }
+        finally
+        {
+            blindBusy = false;
+        }
+    }
     private async Task InitiateAsync(TargetSelectionModal.TargetInfo target, TargetingAttackerData attackerData)
     {
         // Initiate targeting through parent

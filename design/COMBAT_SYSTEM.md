@@ -212,7 +212,9 @@ TV = Dodge Skill AS - 1 (no roll)
   - Character has no Available AP
   - Character is surprised
   - Character can't see the attacker (dark, magical darkness, invisible): passive defense only, no
-    dodge, parry or shield block (GAME_RULES_SPECIFICATION.md "Light and Darkness")
+    dodge, parry or shield block (GAME_RULES_SPECIFICATION.md "Light and Darkness"). With a battle map
+    up this is the map from the defender's side, its own sight (not the party's Shared vision):
+    `DefenseOptions.AgainstUnseenAttacker`, from `MapQueries.AttackerUnseenAsync` (stage 16)
   - Character chooses to save AP for offense
   - Character is incapacitated (low FAT/VIT)
 
@@ -396,6 +398,7 @@ mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifi
 | Ranged, target in dim light | +1 |
 | Melee, target in the dark or otherwise unseen | +2 |
 | Ranged, target unseen: firing blind at a spot | +4 |
+| Melee, striking blind at a spot | +2 |
 
 Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long range (-2 AV) = effective -2 AV and +2 TV
 
@@ -403,6 +406,17 @@ Cover counts against ranged attacks only. With a battle map up, the map suggests
 from how much of it the attacker can see (`MapCover.Suggest`: under three quarters exposed ½, under a
 quarter ¾, a low wall right in front of the target its own cover value); the defender (or the GM)
 starts from it and can change it.
+
+The light works the same way (battle map stage 16, design/BATTLE_MAP.md "Light in the rules"): the map
+suggests the light's TV modifier from the light on the target as the **attacker** sees it, its own senses
+applied (low-light vision, darkvision, thermal sight, a far sight that gathers light; a target only sensed
+within 1.5 m in the dark counts as unseen), and the defender's side starts at it, shown with its reason, and
+can change it (`TargetingDefenderData.LightTV`, 0 to 4). Unlike cover it applies to melee too (+2 against a
+target the attacker can't see), and it stacks with cover, movement, prone and size. **Firing blind**: an
+attacker that doesn't see its target at all aims at a spot (where it last saw it, a point on the map); a
+token whose footprint holds the spot is attacked at +4 TV (ranged; +2 melee, the spot within reach),
+otherwise the attack is still made (paid, its rounds used) and misses, and the GM is told (their call
+what else it could hit). Without a map nothing is suggested.
 
 ### Prep Actions
 

@@ -66,6 +66,26 @@ public sealed class DefenseOptions
     /// FAT above 0, VIT above 1). If not, passive defense only.</summary>
     public bool CanAct { get; private init; } = true;
 
+    /// <summary>
+    /// The defender can't see the attacker (stage 16, GAME_RULES_SPECIFICATION.md "Unseen Targets and Attackers":
+    /// "you can't defend against what you don't see coming"): passive defense only. Set from the map facts from
+    /// the defender's side (<see cref="Map.MapQueries.AttackerUnseenAsync"/>) with <see cref="AgainstUnseenAttacker"/>.
+    /// </summary>
+    public bool AttackerUnseen { get; private set; }
+
+    /// <summary>These options against an attacker the defender doesn't see (<paramref name="unseen"/>): passive only.</summary>
+    public DefenseOptions AgainstUnseenAttacker(bool unseen = true)
+    {
+        if (unseen == AttackerUnseen)
+            return this;
+        var copy = (DefenseOptions)MemberwiseClone();
+        copy.AttackerUnseen = unseen;
+        return copy;
+    }
+
+    /// <summary>Why only passive defense is offered because of the attacker (null when it isn't).</summary>
+    public const string UnseenAttackerReason = "You can't see the attacker: passive defense only.";
+
     /// <summary>Whether a parry weapon is equipped.</summary>
     public bool HasParryWeapon => ParryWeaponName != null;
 
@@ -177,7 +197,8 @@ public sealed class DefenseOptions
     public IReadOnlyList<DefenseType> GetAvailable(TargetingActionType attackType)
     {
         var result = new List<DefenseType> { DefenseType.Passive };
-        if (attackType == TargetingActionType.Medical)
+        // Stage 16: against an attacker it can't see, the defender defends passively
+        if (attackType == TargetingActionType.Medical || AttackerUnseen)
             return result;
         if (CanActiveDefense)
             result.Add(DefenseType.Dodge);
@@ -199,6 +220,7 @@ public sealed class DefenseOptions
         {
             return choices.DefenseType switch
             {
+                _ when AttackerUnseen && attackType != TargetingActionType.Medical => UnseenAttackerReason,
                 DefenseType.Parry when attackType != TargetingActionType.MeleeAttack => "Parry only works against melee attacks.",
                 DefenseType.Parry when !HasParryWeapon => "Parry needs a melee weapon equipped.",
                 DefenseType.ShieldBlock when !HasShield => "Shield block needs a shield equipped.",
@@ -209,6 +231,8 @@ public sealed class DefenseOptions
 
         if (choices.APBoost < 0 || choices.FATBoost < 0)
             return "Boosts can't be negative.";
+        if (choices.LightTV is < 0 or > MaxLightTV)
+            return $"The light's TV modifier must be 0 to {MaxLightTV}.";
 
         var cost = CombatService.GetDefenseCost(Build(choices));
         if (cost is null)
@@ -233,6 +257,7 @@ public sealed class DefenseOptions
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
             Cover = choices.Cover,
+            LightTV = choices.LightTV,
             DefenseCostType = choices.CostType,
             APBoost = passive ? 0 : choices.APBoost,
             FATBoost = passive ? 0 : choices.FATBoost,
@@ -246,6 +271,9 @@ public sealed class DefenseOptions
         data.MultipleActionPenalty = CombatService.IsActiveDefense(data) ? MultipleActionPenalty : 0;
         return data;
     }
+
+    /// <summary>The most TV the light can add (firing blind, <see cref="GameRules.FiringBlindTV"/>).</summary>
+    public const int MaxLightTV = GameRules.FiringBlindTV;
 
     private static int ParrySlotOrder(EquipmentSlot slot) => slot switch
     {
@@ -284,4 +312,11 @@ public sealed class DefenseChoices
 
     /// <summary>Cover (+1 half, +2 three-quarters TV against ranged attacks).</summary>
     public CoverType Cover { get; init; } = CoverType.None;
+
+    /// <summary>
+    /// The light's TV modifier against the attack (stage 16: dim ranged +1, unseen melee +2, firing blind +4; 0 to
+    /// <see cref="DefenseOptions.MaxLightTV"/>), melee and ranged. Callers start it at the map's suggestion
+    /// (<see cref="Map.MapTargeting.DefenderLightTV"/>); it stacks with cover.
+    /// </summary>
+    public int LightTV { get; init; }
 }

@@ -430,6 +430,22 @@ public partial class Play
     }
 
     /// <summary>
+    /// Firing blind started an exchange against whoever is at the spot (stage 16, <see cref="GameMechanics.Map.BlindAttacks"/>):
+    /// shown as an attack this page started. The target isn't named to the player (the modal says "Firing blind at a
+    /// spot"), nor in the queued line.
+    /// </summary>
+    private void HandleTargetingStarted((TargetingInteraction Interaction, int QueuePosition, List<MeleeWeaponInfo>? AvailableWeapons) args)
+    {
+        targetingAttackerWeapons = args.AvailableWeapons;
+        currentTargetingInteraction = args.Interaction;
+        showTargetingModal = true;
+        isTargetingAttacker = true;
+        if (args.QueuePosition > 0)
+            AddLogEntry($"Attack queued behind {args.QueuePosition} other incoming attack(s) on its target.", ActivityCategory.Combat);
+        StateHasChanged();
+    }
+
+    /// <summary>
     /// Gets available targets at the current table (excluding self).
     /// Filters out hidden NPCs (only visible NPCs appear as targets).
     /// </summary>

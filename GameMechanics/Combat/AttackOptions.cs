@@ -278,6 +278,23 @@ public sealed class AttackOptions
     }
 
     /// <summary>
+    /// The attack made blind at <paramref name="spot"/> (stage 16, firing blind: squares on the active scene), with
+    /// what the map found there (<see cref="Map.MapQueries.PlanBlindAttackAsync"/>): the facts to the spot fill in the
+    /// range (beyond Extreme or out of reach is refused, as for any attack), and the map's own refusal (no map, off the
+    /// map, a wall in the way) refuses it. The defender's side suggests +4 TV (ranged) or +2 (melee)
+    /// (<see cref="Map.MapTargeting.SuggestedLight"/>).
+    /// </summary>
+    public TargetingAttackerData AimBlind(TargetingAttackerData attack, Map.MapBlindSpot blind, Map.MapPoint spot,
+        bool fillRange = true, bool fillMoving = true)
+    {
+        if (attack.ActionType == TargetingActionType.Medical)
+            return attack;
+        if (blind.Refusal != null)
+            return attack.WithMap(blind.Facts, null, blind.Refusal, false, false).AimedBlindAt(spot);
+        return WithMap(attack, blind.Facts, "The spot", fillRange, fillMoving).AimedBlindAt(spot);
+    }
+
+    /// <summary>
     /// A medical action (first aid, nursing) with the character's medical skill.
     /// </summary>
     public TargetingAttackerData BuildMedical() => new()

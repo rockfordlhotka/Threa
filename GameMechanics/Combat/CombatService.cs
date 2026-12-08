@@ -58,13 +58,15 @@ public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPen
 /// <param name="ConcentrationRounds">Rounds of the concentration started (pre-use, or post-use
 /// after a success), or 0.</param>
 /// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
+/// <param name="Light">The light's AS modifier included in the roll (stage 16), or null when none.</param>
 public sealed record SkillCheckOutcome(
     string Name,
     ActionRoll? Roll,
     int TargetValue,
     bool StartedPreUseConcentration,
     int ConcentrationRounds,
-    string? ConcentrationNote)
+    string? ConcentrationNote,
+    Map.LightModifier? Light = null)
 {
     /// <summary>Roll total - TV; 0 when nothing was rolled.</summary>
     public int SuccessValue => Roll is { } r ? r.Total - TargetValue : 0;
@@ -73,8 +75,9 @@ public sealed record SkillCheckOutcome(
 
     /// <summary>The result as the activity log shows it.</summary>
     public string Describe(string characterName) => Roll is not { } r
-        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete)"
-        : $"{characterName}: {Name} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
+        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete" +
+          (Light is { Value: not 0 } carried ? $", {carried.Describe("AS")}" : "") + ")"
+        : $"{characterName}: {Name}{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
           (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} rounds" : "");
 }
 
@@ -489,7 +492,10 @@ public class CombatService
     /// concentration starts that. Throws <see cref="InvalidOperationException"/> when
     /// <see cref="SkillCheckRefusal"/> refuses it.
     /// </summary>
-    public SkillCheckOutcome UseSkill(CharacterEdit character, SkillCheckContext skill, int targetValue, ActionCost cost, int boost = 0)
+    /// <param name="light">The light's AS modifier (stage 16, <see cref="Map.LightRules.ForCheck"/>, as suggested or
+    /// changed by the GM): added to the skill AS for the roll.</param>
+    public SkillCheckOutcome UseSkill(CharacterEdit character, SkillCheckContext skill, int targetValue, ActionCost cost, int boost = 0,
+        Map.LightModifier? light = null)
     {
         if (SkillCheckRefusal(character, skill, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
@@ -500,14 +506,16 @@ public class CombatService
             PayAction(character, cost);
             var preEffect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Concentrating: {skill.Name}", null, (int?)null,
                 ConcentrationBehavior.CreatePreUseSkillState(skillId: skill.SkillId, skillName: skill.Name,
-                    concentrationRounds: skill.PreUseConcentrationRounds));
+                    concentrationRounds: skill.PreUseConcentrationRounds, light: light is { Value: not 0 } ? light : null));
             character.Effects.AddEffect(preEffect);
+            // Stage 16: the light's modifier is carried on the deferred roll (SkillUsePayload.LightModifier)
             return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: true,
-                ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre);
+                ConcentrationRounds: skill.PreUseConcentrationRounds, ConcentrationNote: brokePre,
+                Light: light is { Value: not 0 } ? light : null);
         }
 
         string? broke = EndConcentrationForAction(character, "Took action");
-        var roll = RollAction(character, skill.AbilityScore, cost, boost);
+        var roll = RollAction(character, skill.AbilityScore + (light?.Value ?? 0), cost, boost);
         int sv = roll.Total - targetValue;
         int postRounds = 0;
         if (sv >= 0 && skill.PostUseConcentrationRounds > 0)
@@ -528,7 +536,7 @@ public class CombatService
             postRounds = skill.PostUseConcentrationRounds;
         }
         return new SkillCheckOutcome(skill.Name, roll, targetValue, StartedPreUseConcentration: false,
-            ConcentrationRounds: postRounds, ConcentrationNote: broke);
+            ConcentrationRounds: postRounds, ConcentrationNote: broke, Light: light is { Value: not 0 } ? light : null);
     }
 
     /// <summary>

@@ -201,6 +201,39 @@ public static class MapVision
         return distance <= target.Radius ? MapSighting.Sensed : MapSighting.Unseen; // standing inside it
     }
 
+    /// <summary>
+    /// The light a viewer whose token's middle is <paramref name="eye"/>, with <paramref name="senses"/>, sees
+    /// <paramref name="target"/> in for the rules (design/BATTLE_MAP.md "Light in the rules (stage 16)"), given how it
+    /// takes it in (<paramref name="sighting"/>, <see cref="See"/>): <see cref="MapSeenLight.Unseen"/> unless it is
+    /// <see cref="MapSighting.Seen"/> (only sensed within 1.5 m in the dark counts as unseen, Questions #3); else
+    /// Bright when a point of its footprint (spread across it as <see cref="See"/> samples it) clear of
+    /// <paramref name="walls"/> is lit Bright as the viewer sees it (<see cref="MapSenses.PerceivedToward"/>: low-light
+    /// vision, a far sight that gathers light), else Dim (dim light, or seen only by darkvision or thermal sight).
+    /// </summary>
+    public static MapSeenLight LightOn(MapPoint eye, MapFootprint target, IReadOnlyList<MapWall> walls, MapLightField light,
+        MapSenses senses, MapSighting sighting)
+    {
+        if (sighting != MapSighting.Seen)
+            return MapSeenLight.Unseen;
+        var toTarget = target.Center - eye;
+        var distance = toTarget.Length;
+        var direction = distance < MapGeometry.Epsilon ? new MapPoint(1, 0) : toTarget * (1 / distance);
+        var across = new MapPoint(-direction.Y, direction.X);
+        var spread = target.Radius * 0.9;
+        var samples = MapGeometry.DefaultExposureSamples;
+        for (var i = 0; i < samples; i++)
+        {
+            var offset = -1 + 2.0 * i / (samples - 1);
+            var point = target.Center + across * (spread * offset);
+            if (!IsClear(eye, point, walls))
+                continue;
+            var dark = light.InDarkness(point);
+            if (senses.PerceivedToward(light.LevelAt(point), eye, point, dark) == LightLevel.Bright)
+                return MapSeenLight.Bright;
+        }
+        return MapSeenLight.Dim;
+    }
+
     // IsClear against only the walls whose box overlaps the line's (a map can have thousands)
     private static bool IsClear(MapPoint from, MapPoint to, IReadOnlyList<MapWall> walls)
     {

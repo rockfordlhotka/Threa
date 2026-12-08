@@ -27,7 +27,19 @@
             {
                 @* What the battle map said when the attack was made (design/BATTLE_MAP.md "Range and reach") *@
                 <div class="alert @(InitialData.MapOverride ? "alert-warning" : "alert-secondary") py-1 px-2 small mb-3" data-testid="attack-map-facts">
-                    <i class="bi bi-map"></i> On the map: @mapFacts.Describe()
+                    @if (InitialData.FiredBlind)
+                    {
+                        <i class="bi bi-eye-slash"></i> <text>Fired blind at a spot @mapFacts.Meters.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) m away (Range @mapFacts.RangeValue)</text>
+                    }
+                    else
+                    {
+                        <i class="bi bi-map"></i> <text>On the map: @mapFacts.Describe()</text>
+                    }
+                    @if (GameMechanics.Map.MapTargeting.SuggestedLight(InitialData) is { Value: not 0 } light)
+                    {
+                        @* Stage 16: the light's TV modifier, which the defender's side starts at *@
+                        <div data-testid="attack-map-light"><i class="bi bi-lightbulb"></i> Light: @light.Describe("TV") (the defender's side can change it)</div>
+                    }
                     @if (InitialData.MapOverride && InitialData.MapRefusal != null)
                     {
                         <div><i class="bi bi-unlock"></i> Allowed by the GM: @InitialData.MapRefusal</div>

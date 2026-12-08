@@ -41,6 +41,16 @@ ALTER TABLE TableCharacters ADD COLUMN PlayerId INTEGER NOT NULL DEFAULT 0
 
 **Note:** Uses a default value of 0 to handle existing rows. Application code should update these values as needed.
 
+The full, ordered list is `SchemaInitializer.Migrations` (each with its description); the latest:
+
+#### Migration 19: Each skill's sight setting
+
+**Applied to:** the `Skills` table (battle map stage 16, design/BATTLE_MAP.md "Built (stage 16)")
+
+**Purpose:** Light in the rules: every skill definition without a `$.Sight` gets one (`SkillSightDefaults`: by id,
+else by category: Combat uses sight, Crafting and Medical fine visual work, the rest not affected). A setting
+already there (the GM's) is kept. Characters' copies of their skills aren't changed: checks read the definition.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

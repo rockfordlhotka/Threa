@@ -214,6 +214,15 @@
         <div class="alert alert-secondary py-1 px-2 mb-2 small d-flex align-items-center gap-2" data-testid="map-template-tokens">
             <button type="button" class="btn btn-sm btn-outline-secondary py-0 order-last ms-auto" @onclick="ClearTemplateAsync"
                     title="Take the area off the map" data-testid="map-template-clear">Clear</button>
+            @if (OnFireBlind.HasDelegate && template.Kind == MapTemplateKind.Circle)
+            {
+                @* Stage 16: firing blind at a spot the player picks on the map (the circle's middle) *@
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 order-last" @onclick="FireBlindAtTemplateAsync"
+                        title="Attack blind at the middle of the circle: whoever is there is attacked at +4 TV (ranged) or +2 (melee)"
+                        data-testid="map-fire-blind-here">
+                    <i class="bi bi-eye-slash"></i> Fire blind here
+                </button>
+            }
             @if (view?.IsGameMaster == true)
             {
                 @* Stage 11: the GM sets the area off; every map at the table shows the blast *@
@@ -384,6 +393,19 @@
     /// <summary>A token was clicked (not dragged): e.g. the Play page offers to attack it.</summary>
     [Parameter]
     public EventCallback<SceneTokenInfo> OnTokenClicked { get; set; }
+
+    /// <summary>
+    /// Stage 16, firing blind: the viewer picked a spot (squares: the placed circle's middle) to attack without seeing
+    /// what is there. The Play page offers it; the circle tool's "Fire blind here" sends it.
+    /// </summary>
+    [Parameter]
+    public EventCallback<MapPoint> OnFireBlind { get; set; }
+
+    private async Task FireBlindAtTemplateAsync()
+    {
+        if (template != null && OnFireBlind.HasDelegate)
+            await OnFireBlind.InvokeAsync(new MapPoint(template.X, template.Y));
+    }
 
     // The area template this viewer placed (not stored, not shared) and who is in it
     private MapTemplateKind templateKind = MapTemplateKind.Circle;

@@ -921,15 +921,20 @@ public class ConcentrationBehavior : IEffectBehavior
         string skillId,
         string skillName,
         int concentrationRounds,
-        string? additionalData = null)
+        string? additionalData = null,
+        Map.LightModifier? light = null)
     {
         var payload = new SkillUsePayload
         {
             SkillId = skillId,
             SkillName = skillName,
             InterruptionPenaltyRounds = 0, // No penalty for pre-use interruption
-            AdditionalData = additionalData
+            AdditionalData = additionalData,
+            // Stage 16: the light's modifier goes with the deferred roll
+            LightModifier = light?.Value ?? 0,
+            LightReason = light?.Reason
         };
+        var lightNote = light is { Value: not 0 } l ? $" ({l.Describe("AS")} on the roll)" : "";
 
         return new ConcentrationState
         {
@@ -939,7 +944,7 @@ public class ConcentrationBehavior : IEffectBehavior
             RoundsPerTick = 1,
             DeferredActionType = "SkillUse",
             DeferredActionPayload = payload.Serialize(),
-            CompletionMessage = $"Concentrated on {skillName} - ready to use!",
+            CompletionMessage = $"Concentrated on {skillName} - ready to use!{lightNote}",
             InterruptionMessage = $"{skillName} concentration interrupted - skill not usable!"
         }.Serialize();
     }
