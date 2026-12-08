@@ -1535,7 +1535,7 @@ public class NpcAgentActions
     /// <paramref name="facing"/> degrees clockwise from north, or toward character
     /// <paramref name="towardId"/> (one it sees, or where it last saw one it lost sight of). Turning is
     /// free (no action, never metered) and does nothing in the rules (it aims the lights the NPC
-    /// carries), so it isn't a proposal: it's done at once through <see cref="Map.TokenTurner"/> as the
+    /// carries and its far sight), so it isn't a proposal: it's done at once through <see cref="Map.TokenTurner"/> as the
     /// table's agent (refused while the GM has locked tokens). The GM sees it on the map.
     /// </summary>
     /// <exception cref="AgentActionException">The NPC can't turn (no map or token, locked, can't act, an unseen target).</exception>

@@ -38,7 +38,7 @@ public sealed record NpcSurroundings
     public double X { get; init; }
     public double Y { get; init; }
 
-    /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights);
+    /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights and far sight);
     /// null when it isn't on a map.</summary>
     public int? Facing { get; init; }
 

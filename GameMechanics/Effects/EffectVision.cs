@@ -35,8 +35,25 @@ public static class EffectVision
         new("Low-light vision", new EffectVisionDto { LowLight = true }),
         new("Darkvision", new EffectVisionDto { DarkvisionMeters = 18 }),
         new("Thermal sight", new EffectVisionDto { Thermal = true }),
-        new("See invisible", new EffectVisionDto { SeeInvisible = true })
+        new("See invisible", new EffectVisionDto { SeeInvisible = true }),
+        // Far sight (design/BATTLE_MAP.md "Far sight"; Rocky 2026-12-07's defaults, to confirm)
+        new("Binoculars", FarSight(7, 30, 1.5)),
+        new("Spyglass", FarSight(10, 15, 1.5)),
+        new("Scope", FarSight(4, 10, 1.2)),
+        new("Far sight", FarSight(10, 360, 1, ignoresFog: true))
     ];
+
+    /// <summary>The most a far sight magnifies, and the most it multiplies the scene's visibility by.</summary>
+    public const double MaxMagnification = 100;
+
+    // A far-sight setting: magnification, cone width, how far the scene's visibility reaches in the cone
+    private static EffectVisionDto FarSight(double magnification, double angle, double fogReach, bool ignoresFog = false) => new()
+    {
+        FarSightMagnification = magnification,
+        FarSightAngle = angle,
+        FarSightFogReach = fogReach,
+        FarSightIgnoresFog = ignoresFog
+    };
 
     /// <summary>
     /// What a behavior state does to sight (its <see cref="Key"/>), kept in bounds (<see cref="Normalize"/>);
@@ -107,13 +124,28 @@ public static class EffectVision
         return state.Count == 0 ? null : state.ToJsonString();
     }
 
-    /// <summary>A copy kept in bounds: radii 0 to <see cref="MaxMeters"/> (two decimals); a piercing flag only with a sense it applies to.</summary>
+    /// <summary>
+    /// A copy kept in bounds: radii 0 to <see cref="MaxMeters"/> (two decimals); a piercing flag only with a
+    /// sense it applies to; far sight (when its magnification is set) magnifying 1 to <see cref="MaxMagnification"/>,
+    /// a cone of 1° to 360° (0: all round), a direction in [0, 360) (0 all round), a fog reach of 1 to
+    /// <see cref="MaxMagnification"/> (0: 1); without far sight its other settings are cleared.
+    /// </summary>
     public static EffectVisionDto Normalize(EffectVisionDto vision)
     {
         static double Radius(double value) => double.IsFinite(value) ? Math.Round(Math.Clamp(value, 0, MaxMeters), 2) : 0;
+        static double Times(double value) => double.IsFinite(value) && value > 0 ? Math.Round(Math.Clamp(value, 1, MaxMagnification), 2) : 1;
         var darkvision = Radius(vision.DarkvisionMeters);
+        var far = double.IsFinite(vision.FarSightMagnification) && vision.FarSightMagnification > 0;
+        var angle = double.IsFinite(vision.FarSightAngle) && vision.FarSightAngle > 0 ? Math.Round(Math.Clamp(vision.FarSightAngle, 1, 360), 2) : 360;
+        var direction = Math.Round(Map.MapFacing.Normalize(vision.FarSightDirection), 2);
         return new EffectVisionDto
         {
+            FarSightMagnification = far ? Times(vision.FarSightMagnification) : 0,
+            FarSightAngle = far ? angle : 0,
+            FarSightDirection = far && angle < 360 && direction < 360 ? direction : 0,
+            FarSightFogReach = far ? Times(vision.FarSightFogReach) : 0,
+            FarSightIgnoresFog = far && vision.FarSightIgnoresFog,
+            FarSightGathersLight = far && vision.FarSightGathersLight,
             DarknessMeters = Radius(vision.DarknessMeters),
             Invisible = vision.Invisible,
             LowLight = vision.LowLight,
@@ -143,6 +175,25 @@ public static class EffectVision
             parts.Add("sees invisible");
         if (vision.PiercesDarkness)
             parts.Add("its senses see into magical darkness");
+        if (vision.HasFarSight)
+            parts.Add(DescribeFarSight(vision));
         return string.Join(", ", parts);
+    }
+
+    /// <summary>"far sight ×7 in a 30° cone, fog reach ×1.5" for the GM's summaries.</summary>
+    public static string DescribeFarSight(EffectVisionDto vision)
+    {
+        static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+        var text = $"far sight ×{N(vision.FarSightMagnification)}";
+        text += vision.FarSightAngle is > 0 and < 360
+            ? $" in a {N(vision.FarSightAngle)}° cone" + (vision.FarSightDirection > 0 ? $" {N(vision.FarSightDirection)}° from facing" : "")
+            : " all round";
+        if (vision.FarSightIgnoresFog)
+            text += ", sees through fog";
+        else if (vision.FarSightFogReach > 1)
+            text += $", fog reach ×{N(vision.FarSightFogReach)}";
+        if (vision.FarSightGathersLight)
+            text += ", gathers light";
+        return text;
     }
 }

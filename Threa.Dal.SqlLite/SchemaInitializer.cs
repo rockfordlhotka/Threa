@@ -38,6 +38,7 @@ internal static class SchemaInitializer
         new(15, "Battle maps: the Glowing effect template (an effect that gives its character a light)", AddGlowingTemplate),
         new(16, "Battle maps: effect templates for darkness, invisibility and senses", AddSightTemplates),
         new(17, "Battle maps: a scene's visibility (fog, rain, a blizzard; null: clear)", AddSceneVisibility),
+        new(18, "Battle maps: effect templates for far sight (binoculars, a spyglass, a scope, a far-sight spell)", AddFarSightTemplates),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -560,6 +561,60 @@ internal static class SchemaInitializer
     {
         if (!ColumnExists(connection, transaction, "Scenes", "VisibilityMeters"))
             Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN VisibilityMeters REAL");
+    }
+
+    // Far sight (design/BATTLE_MAP.md "Far sight", between stages 15 and 16): system templates for looking
+    // through binoculars, a spyglass or a scope (Buffs until removed: the GM's, when an item doesn't give it)
+    // and the far-sight spell, each its sight setting (the Vision key, as the effect form sets it); each added
+    // unless a template of that name exists
+    private static void AddFarSightTemplates(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var templates = new (string Name, EffectType Type, string Description, string Icon, string Color, int? Duration, DurationType DurationType, string Vision, string Tags)[]
+        {
+            ("Binoculars", EffectType.Buff,
+                "Looking through binoculars: things look 7 times nearer in a 30° cone ahead, and fog, rain or haze is seen through half as far again.",
+                "bi-binoculars", "#0d6efd", null, DurationType.Permanent,
+                "{\"FarSightMagnification\":7,\"FarSightAngle\":30,\"FarSightFogReach\":1.5}", "senses,far sight"),
+            ("Spyglass", EffectType.Buff,
+                "Looking through a spyglass: things look 10 times nearer in a 15° cone ahead, and fog, rain or haze is seen through half as far again.",
+                "bi-binoculars", "#0dcaf0", null, DurationType.Permanent,
+                "{\"FarSightMagnification\":10,\"FarSightAngle\":15,\"FarSightFogReach\":1.5}", "senses,far sight"),
+            ("Scope", EffectType.Buff,
+                "Looking through a scope: things look 4 times nearer in a 10° cone ahead, and fog, rain or haze is seen through a fifth farther.",
+                "bi-crosshair", "#198754", null, DurationType.Permanent,
+                "{\"FarSightMagnification\":4,\"FarSightAngle\":10,\"FarSightFogReach\":1.2}", "senses,far sight"),
+            ("Far sight", EffectType.SpellEffect,
+                "Sees far all round: things look 10 times nearer, and fog, rain or haze doesn't limit sight (walls and magical darkness still do).",
+                "bi-eye", "#6f42c1", 10, DurationType.Minutes,
+                "{\"FarSightMagnification\":10,\"FarSightAngle\":360,\"FarSightFogReach\":1,\"FarSightIgnoresFog\":true}", "magic,senses,far sight"),
+        };
+        foreach (var t in templates)
+        {
+            using var exists = connection.CreateCommand();
+            exists.Transaction = transaction;
+            exists.CommandText = "SELECT COUNT(*) FROM EffectTemplates WHERE Name = @Name";
+            exists.Parameters.AddWithValue("@Name", t.Name);
+            if (Convert.ToInt64(exists.ExecuteScalar()) > 0)
+                continue;
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            EffectTemplateDal.PrepareInsert(insert, new EffectTemplateDto
+            {
+                Name = t.Name,
+                EffectType = t.Type,
+                Description = t.Description,
+                IconName = t.Icon,
+                Color = t.Color,
+                DefaultDurationValue = t.Duration,
+                DurationType = t.DurationType,
+                StateJson = "{\"Vision\":" + t.Vision + "}",
+                Tags = t.Tags,
+                IsSystem = true,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            }, withId: false);
+            insert.ExecuteNonQuery();
+        }
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

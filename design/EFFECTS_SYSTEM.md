@@ -469,13 +469,22 @@ goggles, a ring of invisibility, a cloak of darkness). `EffectVision` reads it. 
 | `Thermal` | Thermal sight: sees warm characters in the dark as Dim (not the map's detail). Every character is warm unless marked **cold** (`Character.IsCold`: undead, robots; the character's Details tab and the NPC template editor) |
 | `SeeInvisible` | Sees invisible characters |
 | `PiercesDarkness` | This effect's darkvision and thermal sight see into and through magical darkness (none does otherwise) |
+| `FarSightMagnification` | Far sight (BATTLE_MAP.md "Far sight": binoculars, a spyglass, a scope, a far-sight spell): things look this many times nearer in its cone, for noticing at range (GAME_RULES "Noticing at Range"); 0: none, and the far-sight settings below are ignored |
+| `FarSightAngle`, `FarSightDirection` | The far sight's cone: width in degrees (360 all round) and where it points from the way the character faces |
+| `FarSightFogReach` | In the cone the scene's visibility (fog, rain) reaches this many times as far |
+| `FarSightIgnoresFog` | In the cone the scene's visibility doesn't limit sight (walls and magical darkness still do) |
+| `FarSightGathersLight` | In the cone Dim counts as Bright |
 
 While the effect is on the character (active, not expired) the map applies it; when it ends, it stops.
 A character with several such effects gets the best of each. System templates (migration 16):
 **Darkness** (Spell Effect, 10 minutes, 4.5 m), **Invisibility** (Spell Effect, 10 minutes), **Low-light
 vision**, **Darkvision** (18 m) and **Thermal sight** (Buffs, permanent: a species' or an implant's),
 **See invisible** (Spell Effect, 10 minutes). Darkness on a place rather than a creature is a region
-(the region editor's "Magical darkness").
+(the region editor's "Magical darkness"). Far sight (migration 18): **Binoculars** (×7, 30° cone, fog reach
+×1.5), **Spyglass** (×10, 15°, ×1.5) and **Scope** (×4, 10°, ×1.2) as Buffs until removed, and **Far sight**
+(Spell Effect, 10 minutes: ×10 all round, sees through fog); the same are the presets in "Changes sight".
+Binoculars a character carries are better an item (a switchable while-equipped item effect: raising them
+is the toggle). A character with several far sights gets each cone; where they overlap, the best of each.
 
 ---
 

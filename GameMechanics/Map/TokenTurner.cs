@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Messaging;
@@ -11,7 +12,8 @@ namespace GameMechanics.Map;
 
 // Facing (design/BATTLE_MAP.md "Lighting", "Facing (stage 13)"; MOVEMENT.md "Free Positioning"): a
 // token's Rotation is the way it faces. Turning is free (no action, never metered) and does nothing
-// in the rules; it only aims the cones of the lights a character carries (stage 14).
+// in the rules; it only aims the cones of the lights a character carries (stage 14) and of its far sight
+// (design/BATTLE_MAP.md "Far sight": binoculars, a spyglass).
 
 /// <summary>
 /// Facing in one place: a token's <see cref="SceneTokenDto.Rotation"/> is degrees clockwise from up
@@ -148,8 +150,9 @@ public class TokenTurner : CommandBase<TokenTurner>
                 if (table.IsInCombat && token.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
                     throw new InvalidOperationException($"{cannotAct}: the token can't be turned this round (the GM can turn it).");
             }
-            // An object's own light, or a character's carried one (stage 14: aimed by its facing)
-            lit = token.Light != null || CarriedLights.Any(token);
+            // An object's own light, or a character's carried one (stage 14: aimed by its facing); a far sight's
+            // cone turns with its viewer too (design/BATTLE_MAP.md "Far sight"): what it sees changes
+            lit = token.Light != null || CarriedLights.Any(token) || MapSenses.Of(token).FarSight.Any(f => !f.AllRound);
             if (Math.Abs(MapFacing.Normalize(token.Rotation) - facing) < 1e-9)
             {
                 Rotation = facing;
@@ -163,7 +166,7 @@ public class TokenTurner : CommandBase<TokenTurner>
         });
         if (sceneId == null)
             return;
-        // A token carrying a light turns its cone: the views fetch their lights again
+        // A token carrying a light (or a far sight) turns its cone: the views fetch their lights and sight again
         SceneCommand.Publish(updates, lit
             ? new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = sceneId }
             : new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokenTurned, SceneId = sceneId, TokenId = tokenId, Rotation = facing });
