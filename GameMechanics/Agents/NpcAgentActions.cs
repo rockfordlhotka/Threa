@@ -630,8 +630,10 @@ public class NpcAgentActions
         if (lockIn.Status == LockInStatus.Ended)
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 CalledOffAtResolution(interactionId) is { } off
-                    // Stage 19: the map, read again as it resolved, called it off (the defense wasn't locked in: nothing paid)
-                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened."
+                    // Stage 19: the map, read again as the exchange resolved, called it off. This lock-in may have charged
+                    // the defense first (it confirmed, and so resolved, the exchange): then that charge was given back
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened" +
+                      (lockIn.Refunded && CombatService.GetDefenseCost(defense) != null ? "; the defense's cost was refunded." : ".")
                     : $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
         if (!lockIn.Confirmed)
             return AgentActionResult.From(AgentActionOutcome.Failed,

@@ -136,11 +136,6 @@ public sealed record MapTargetFacts
     internal MapTokenPlace? AttackerPlace { get; init; }
     internal MapTokenPlace? TargetPlace { get; init; }
 
-    // Stage 19: a token players aren't shown (a GM-hidden NPC; SceneView.PlayersSee), so a call-off's reason, which the
-    // other side's player may read, gives no distance or position of it. Internal, as the places
-    internal bool AttackerHiddenFromPlayers { get; init; }
-    internal bool TargetHiddenFromPlayers { get; init; }
-
     /// <summary>How the target's token stands (stage 21): crouching or prone fills in the defense's +2 TV against a ranged
     /// attack (<see cref="MapTargeting.DefenderCrouching"/>, <see cref="MapTargeting.DefenderProne"/>).</summary>
     public TokenPosture TargetPosture { get; init; }
@@ -316,9 +311,7 @@ public sealed class MapQueries
                     // Stage 19: where both stood and whether the attacker saw or sensed it, to compare at resolution
                     TargetSighting = rules?.SightingOf(target) ?? MapSighting.Seen,
                     AttackerPlace = Place(attacker, scene.MetersPerSquare),
-                    TargetPlace = Place(target, scene.MetersPerSquare),
-                    AttackerHiddenFromPlayers = !SceneView.PlayersSee(attacker, scene.Scene.Document),
-                    TargetHiddenFromPlayers = !SceneView.PlayersSee(target, scene.Scene.Document)
+                    TargetPlace = Place(target, scene.MetersPerSquare)
                 };
             }
         }

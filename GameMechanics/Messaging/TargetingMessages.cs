@@ -390,7 +390,7 @@ public class TargetingAttackerData
     /// the range category can be worked out again from the distance when the exchange resolves (stage 19); null for
     /// other attacks.
     /// </summary>
-    public WeaponRangeValues? WeaponRanges { get; init; }
+    public WeaponRanges? RangeValues { get; init; }
 
     /// <summary>
     /// Stage 19: what the map changed on the attacker's side when the exchange resolved ("Alia moved: -2 AV"), for the
@@ -550,7 +550,7 @@ public class TargetingAttackerData
             MapTargetName = mapTargetName,
             BlindSpot = blindSpot,
             MapEffects = MapEffects,
-            WeaponRanges = WeaponRanges,
+            RangeValues = RangeValues,
             MapChangesToAttack = attackChanges ?? [],
             MapChangesToDefense = defenseChanges ?? []
         };
@@ -562,20 +562,6 @@ public class TargetingAttackerData
     /// attacks, or one built without them (they are then looked up when it resolves).
     /// </summary>
     public global::GameMechanics.Map.MapShotEffects? MapEffects { get; init; }
-}
-
-/// <summary>
-/// A ranged weapon's four range values (COMBAT_SYSTEM.md "Weapon Range Categories"; range values, not meters), as the
-/// attack carries them (<see cref="TargetingAttackerData.WeaponRanges"/>).
-/// </summary>
-public sealed record WeaponRangeValues(int Short, int Medium, int Long, int Extreme)
-{
-    /// <summary>Whether the ranges are set (a weapon without a Short Range has unknown ranges: never out of range).</summary>
-    public bool HasRanges => Short > 0 && Extreme > 0;
-
-    /// <summary>The range category at <paramref name="rangeValue"/> (OutOfRange beyond Extreme); null without ranges.</summary>
-    public RangeCategory? CategoryAt(int rangeValue) =>
-        HasRanges ? RangeModifiers.DetermineRangeCategory(rangeValue, Short, Medium, Long, Extreme) : null;
 }
 
 /// <summary>
@@ -746,14 +732,17 @@ public class TargetingDefenderData
     /// </summary>
     public int DamageClass { get; init; } = 1;
 
-    // Stage 19: how the defender's token lay (stage 21) when the defense was locked in (ExchangePayments.LockInDefenseAsync,
-    // for a ranged attack with the map's facts), so a prone/crouching the map filled in is still told from one set by hand
-    // when the exchange resolves; null when not read. Internal: the server's own record
+    // Stage 19: what the defense's map defaults were filled in from, recorded when it is locked in
+    // (ExchangePayments.LockInDefenseAsync, against an attack with the map's facts): the attack's facts then and how the
+    // defender's token lay (stage 21's posture is read from the token, not the facts). At resolution a value equal to the
+    // default from these is the map's and follows it; any other was set by hand. Null: not recorded (the attack's facts
+    // now stand in). Internal: the server's own record, set only at lock-in
+    internal global::GameMechanics.Map.MapTargetFacts? MapFactsAtLockIn { get; init; }
     internal Threa.Dal.Dto.TokenPosture? MapPosture { get; init; }
 
-    /// <summary>A copy with <see cref="MapPosture"/> (stage 19), everything else kept.</summary>
-    internal TargetingDefenderData WithMapPosture(Threa.Dal.Dto.TokenPosture? posture) =>
-        Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, posture);
+    /// <summary>A copy with what its map defaults were filled in from (stage 19), everything else kept.</summary>
+    internal TargetingDefenderData AtLockIn(global::GameMechanics.Map.MapTargetFacts? facts, Threa.Dal.Dto.TokenPosture? posture) =>
+        Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, facts, posture);
 
     /// <summary>
     /// The defense as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): a copy with the
@@ -761,10 +750,10 @@ public class TargetingDefenderData
     /// everything else, what was paid and the equipment attached at lock-in included, is kept.
     /// </summary>
     public TargetingDefenderData AtResolution(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching) =>
-        Copy(cover, isMoving, lightTV, isProne, isCrouching, MapPosture);
+        Copy(cover, isMoving, lightTV, isProne, isCrouching, MapFactsAtLockIn, MapPosture);
 
     private TargetingDefenderData Copy(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching,
-        Threa.Dal.Dto.TokenPosture? mapPosture) => new()
+        global::GameMechanics.Map.MapTargetFacts? mapFacts, Threa.Dal.Dto.TokenPosture? mapPosture) => new()
     {
         IsDefenseless = IsDefenseless,
         MultipleActionPenalty = MultipleActionPenalty,
@@ -774,6 +763,7 @@ public class TargetingDefenderData
         LightTV = lightTV,
         IsProne = isProne,
         IsCrouching = isCrouching,
+        MapFactsAtLockIn = mapFacts,
         MapPosture = mapPosture,
         Size = Size,
         DefenseCostType = DefenseCostType,

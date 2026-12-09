@@ -16,8 +16,8 @@ namespace GameMechanics.Test;
 /// <summary>
 /// Stage 19: how <see cref="TargetingInteractionManager"/> applies its <see cref="IExchangeResolutionCheck"/> (the map's
 /// facts at resolution): read once outside the exchange's lock, applied under it to the sides exactly as they resolve;
-/// a call-off is decided and made in that one step; an attack replaced while it is read is read again, and called off if
-/// it keeps changing. Never resolved unchecked.
+/// a call-off is decided and made in that one step; a side unconfirmed while the facts are read isn't rolled (its
+/// re-confirm resolves it). Never resolved unchecked.
 /// </summary>
 [TestClass]
 public class ExchangeResolutionCheckTests
@@ -42,15 +42,23 @@ public class ExchangeResolutionCheckTests
 
     private static TargetingDefenderData Passive() => new() { DefenseType = DefenseType.Passive, DodgeAS = 9 };
 
-    /// <summary>An exchange with both sides given (neither confirmed, so nothing resolves until asked).</summary>
+    private static TargetingDefenderData Dodge() =>
+        new() { DefenseType = DefenseType.Dodge, DodgeAS = 11, DefenseCostType = ActionCostType.OneAPOneFat };
+
+    /// <summary>An exchange with the attack confirmed and a passive defense given, not confirmed: confirming it resolves.</summary>
     private static async Task<TargetingInteraction> ExchangeAsync(TargetingInteractionManager manager)
     {
         var (interaction, _) = await manager.StartInteractionAsync(TableId, 1, "Ligo", 2, "Brigand", Sword());
+        await manager.ConfirmAttackerAsync(interaction.InteractionId);
         await manager.UpdateDefenderDataAsync(interaction.InteractionId, Passive());
         return interaction;
     }
 
-    /// <summary>A check whose reads are given by <see cref="Read"/>, after waiting for <see cref="Gate"/> when set.</summary>
+    /// <summary>The defense confirmed: both sides are, so the exchange resolves (the check read on the way).</summary>
+    private static Task ConfirmDefenseAsync(TargetingInteractionManager manager, TargetingInteraction interaction, TargetingDefenderData? defense = null) =>
+        manager.UpdateDefenderDataAsync(interaction.InteractionId, defense ?? interaction.DefenderData!, isConfirmed: true);
+
+    /// <summary>A check whose reads are given by <see cref="Read"/>.</summary>
     private sealed class FakeCheck : IExchangeResolutionCheck
     {
         public Func<int, TargetingInteraction, TargetingAttackerData, Task<ExchangeResolutionRule?>> Read { get; set; } =
@@ -65,32 +73,31 @@ public class ExchangeResolutionCheckTests
 
     private const string OutOfReach = "Brigand is out of reach. (The map was read again as the exchange resolved.)";
 
-    private static ExchangeResolutionRule CallOff() => (a, d) => new ExchangeAtResolution(a, d, [], OutOfReach);
+    private static ExchangeResolutionRule CallOff() => (a, d) => new ExchangeAtResolution(a, d, [], OutOfReach, "Brigand is 6.5 m away.");
+
+    private static ExchangeResolutionRule NoChange() => (_, _) => null;
 
     // Two resolves at once (the defender's lock-in and the end of the round, say), one reading a call-off and the other
     // not, and a cancel by hand: whatever lands first decides, and everyone sees that one outcome (a resolve never reports
-    // a resolved exchange as called off, the reason and flag are the outcome's own)
+    // a resolved exchange as called off; the reason and flag are the outcome's own)
     [TestMethod]
     public async Task Resolve_ConcurrentResolvesAndCancel_OneOutcomeEveryoneSees()
     {
         for (int run = 0; run < 40; run++)
         {
             var check = new FakeCheck();
-            var bothRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int arrived = 0;
+            var firstReading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool firstCallsOff = run % 2 == 0;
             check.Read = async (n, _, _) =>
             {
-                if (Interlocked.Increment(ref arrived) == 2)
-                    bothRead.TrySetResult();
-                try
+                if (n == 1)
                 {
-                    // The cancel can land first, and then the other resolve reads nothing
-                    await bothRead.Task.WaitAsync(TimeSpan.FromMilliseconds(200));
+                    firstReading.TrySetResult();
+                    await gate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    return firstCallsOff ? CallOff() : NoChange();
                 }
-                catch (TimeoutException)
-                {
-                }
-                return n % 2 == 1 ? CallOff() : (a, d) => null;
+                return firstCallsOff ? NoChange() : CallOff();
             };
             var manager = Manager(check);
             var interaction = await ExchangeAsync(manager);
@@ -98,10 +105,13 @@ public class ExchangeResolutionCheckTests
             manager.InteractionChanged += (_, e) => { lock (changes) changes.Add(e.Change); };
             var id = interaction.InteractionId;
 
-            var first = Task.Run(() => manager.ResolveInteractionAsync(id));
+            var first = Task.Run(() => ConfirmDefenseAsync(manager, interaction)); // resolves: read 1 waits at the gate
+            await firstReading.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var second = Task.Run(() => manager.ResolveInteractionAsync(id));
             var cancel = Task.Run(() => manager.CancelAsync(id, "Ligo called it off"));
-            var results = await Task.WhenAll(first, second);
+            gate.SetResult();
+            await first;
+            var secondResult = await second;
             await cancel;
 
             lock (changes)
@@ -109,17 +119,15 @@ public class ExchangeResolutionCheckTests
                     $"Run {run}: one outcome ({string.Join(", ", changes)})");
             if (interaction.State == TargetingState.Resolved)
             {
-                Assert.IsNotNull(results[0], $"Run {run}: a resolved exchange is never reported as called off");
-                Assert.AreSame(results[0], results[1], $"Run {run}");
-                Assert.AreSame(interaction.Resolution, results[0]);
+                Assert.IsNotNull(secondResult, $"Run {run}: a resolved exchange is never reported as called off");
+                Assert.AreSame(interaction.Resolution, secondResult);
                 Assert.IsNull(interaction.CancelReason);
                 Assert.IsFalse(interaction.CalledOffAtResolution);
             }
             else
             {
                 Assert.AreEqual(TargetingState.Cancelled, interaction.State);
-                Assert.IsNull(results[0], $"Run {run}");
-                Assert.IsNull(results[1], $"Run {run}");
+                Assert.IsNull(secondResult, $"Run {run}");
                 Assert.IsNull(interaction.Resolution);
                 Assert.AreEqual(interaction.CalledOffAtResolution ? OutOfReach : "Ligo called it off", interaction.CancelReason,
                     $"Run {run}: the reason goes with the flag");
@@ -127,7 +135,7 @@ public class ExchangeResolutionCheckTests
         }
     }
 
-    // The call-off is made in the step that decided it: by the time the resolve returns, the exchange is cancelled with
+    // The call-off is made in the step that decides it: by the time the resolve returns, the exchange is cancelled with
     // its reason, and a resolve right after sees it
     [TestMethod]
     public async Task Resolve_CalledOff_CancelledWithTheReasonInTheSameStep()
@@ -138,83 +146,93 @@ public class ExchangeResolutionCheckTests
         var seen = new List<(TargetingState State, string? Reason, bool AtResolution)>();
         manager.InteractionChanged += (_, e) => seen.Add((e.Interaction.State, e.Interaction.CancelReason, e.Interaction.CalledOffAtResolution));
 
-        Assert.IsNull(await manager.ResolveInteractionAsync(interaction.InteractionId));
+        await ConfirmDefenseAsync(manager, interaction);
 
         CollectionAssert.AreEqual(new[] { (TargetingState.Cancelled, (string?)OutOfReach, true) }, seen);
         Assert.IsNull(await manager.ResolveInteractionAsync(interaction.InteractionId), "Cancelled: no roll");
         Assert.AreEqual(1, check.Reads, "Nothing read for a finished exchange");
     }
 
-    // The rule is applied to the sides as they are under the lock: a defense changed after the facts were read is the
-    // one the rule sees and the one rolled
+    // A defense unconfirmed (and so refunded) while the facts were read isn't rolled: no free dodge. Confirming it
+    // again resolves the exchange, with the defense as it is then
     [TestMethod]
-    public async Task Resolve_DefenseChangedWhileRead_TheRuleSeesTheFinalSides()
+    public async Task Resolve_DefenseUnconfirmedWhileRead_NotRolledUntilConfirmedAgain()
     {
         var check = new FakeCheck();
         var manager = Manager(check);
         var interaction = await ExchangeAsync(manager);
-        var dodge = new TargetingDefenderData { DefenseType = DefenseType.Dodge, DodgeAS = 11, DefenseCostType = ActionCostType.OneAPOneFat };
+        var dodge = Dodge();
         TargetingDefenderData? ruleSaw = null;
-        check.Read = async (_, i, _) =>
+        check.Read = async (n, i, _) =>
         {
-            await manager.UpdateDefenderDataAsync(i.InteractionId, dodge);
+            if (n == 1)
+                await manager.UpdateDefenderDataAsync(i.InteractionId, dodge); // changed, not confirmed
             return (a, d) => { ruleSaw = d; return null; };
         };
 
-        var resolution = await manager.ResolveInteractionAsync(interaction.InteractionId);
+        await ConfirmDefenseAsync(manager, interaction, Passive());
 
-        Assert.IsNotNull(resolution);
+        Assert.IsNull(interaction.Resolution, "Not rolled");
+        Assert.IsFalse(interaction.State is TargetingState.Resolved or TargetingState.Cancelled);
+        Assert.IsNull(ruleSaw, "Nothing checked either");
+
+        await ConfirmDefenseAsync(manager, interaction, dodge);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
         Assert.AreSame(dodge, ruleSaw, "The rule was applied to the defense that resolved");
         Assert.AreSame(dodge, interaction.DefenderData);
-        Assert.AreEqual(1, check.Reads, "The facts don't depend on the defense: read once");
     }
 
-    // An attack replaced while its facts were read is read once more; the second read's rule is applied
+    // The same for the attack: unconfirmed while the facts were read, not rolled (no free attack); its re-confirm resolves
     [TestMethod]
-    public async Task Resolve_AttackReplacedWhileRead_ReadAgainAndChecked()
+    public async Task Resolve_AttackUnconfirmedWhileRead_NotRolledUntilConfirmedAgain()
+    {
+        var check = new FakeCheck();
+        var manager = Manager(check);
+        var interaction = await ExchangeAsync(manager);
+        check.Read = async (n, i, attack) =>
+        {
+            if (n == 1)
+                await manager.UpdateAttackerDataAsync(i.InteractionId, attack); // unlocked
+            return NoChange();
+        };
+
+        await ConfirmDefenseAsync(manager, interaction);
+
+        Assert.IsNull(interaction.Resolution, "Not rolled");
+        Assert.IsFalse(interaction.AttackerConfirmed);
+
+        await manager.ConfirmAttackerAsync(interaction.InteractionId);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(2, check.Reads);
+    }
+
+    // An attack replaced (and locked in again) while the facts were read: that lock-in resolves it with the rule applied
+    // to the attack as it is; the first resolve then finds it resolved and returns that result
+    [TestMethod]
+    public async Task Resolve_AttackReplacedWhileRead_TheRuleIsAppliedToTheAttackAsItIs()
     {
         var check = new FakeCheck();
         var manager = Manager(check);
         var interaction = await ExchangeAsync(manager);
         var replacement = Sword();
-        TargetingAttackerData? ruleSaw = null;
-        check.Read = async (n, i, attack) =>
+        var ruleSaw = new List<TargetingAttackerData>();
+        var resolved = 0;
+        manager.InteractionChanged += (_, e) => { if (e.Change == TargetingChange.Resolved) resolved++; };
+        check.Read = async (n, i, _) =>
         {
             if (n == 1)
-                await manager.UpdateAttackerDataAsync(i.InteractionId, replacement);
-            else
-                Assert.AreSame(replacement, attack, "Read again for the attack as it is");
-            return (a, d) => { ruleSaw = a; return n == 2 ? new ExchangeAtResolution(a, d, ["Ligo moved: -2 AV"]) : null; };
+                await manager.UpdateAttackerDataAsync(i.InteractionId, replacement, isConfirmed: true);
+            return (a, d) => { ruleSaw.Add(a); return new ExchangeAtResolution(a, d, ["Ligo moved: -2 AV"]); };
         };
 
-        var resolution = await manager.ResolveInteractionAsync(interaction.InteractionId);
+        await ConfirmDefenseAsync(manager, interaction);
 
-        Assert.AreEqual(2, check.Reads);
-        Assert.IsNotNull(resolution);
-        Assert.AreSame(replacement, ruleSaw);
-        CollectionAssert.AreEqual(new[] { "Ligo moved: -2 AV" }, resolution.MapChanges);
-    }
-
-    // Replaced again on the second read: never resolved unchecked; called off (refunded by whoever follows the exchange)
-    [TestMethod]
-    public async Task Resolve_AttackKeptChanging_CalledOffNeverResolvedUnchecked()
-    {
-        var check = new FakeCheck();
-        var manager = Manager(check);
-        var interaction = await ExchangeAsync(manager);
-        check.Read = async (_, i, _) =>
-        {
-            await manager.UpdateAttackerDataAsync(i.InteractionId, Sword());
-            return (a, d) => null;
-        };
-
-        var resolution = await manager.ResolveInteractionAsync(interaction.InteractionId);
-
-        Assert.IsNull(resolution, "Not rolled");
-        Assert.AreEqual(2, check.Reads);
-        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
-        Assert.IsTrue(interaction.CalledOffAtResolution);
-        Assert.AreEqual("the exchange kept changing as it resolved; try again.", interaction.CancelReason);
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(1, resolved, "Rolled once");
+        CollectionAssert.AreEqual(new[] { replacement }, ruleSaw, "Checked once, on the attack that resolved");
+        CollectionAssert.AreEqual(new[] { "Ligo moved: -2 AV" }, interaction.Resolution!.MapChanges);
     }
 
     // A map that can't be read (the read throws) resolves the exchange as its sides left it, as before maps
@@ -225,10 +243,9 @@ public class ExchangeResolutionCheckTests
         var manager = Manager(check);
         var interaction = await ExchangeAsync(manager);
 
-        var resolution = await manager.ResolveInteractionAsync(interaction.InteractionId);
+        await ConfirmDefenseAsync(manager, interaction);
 
-        Assert.IsNotNull(resolution);
-        Assert.AreEqual(0, resolution.MapChanges.Count);
         Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
     }
 }

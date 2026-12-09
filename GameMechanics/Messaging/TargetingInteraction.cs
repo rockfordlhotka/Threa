@@ -98,6 +98,10 @@ public class TargetingInteraction
     /// </summary>
     public bool CalledOffAtResolution { get; set; }
 
+    // Stage 19: a call-off's numbers (distances, range values), for the GM only (ExchangePayments logs them GM-only);
+    // CancelReason, which players read, has none. Internal: never given to a page or an agent
+    internal string? CallOffDetailForGm { get; set; }
+
     /// <summary>
     /// When this interaction was created.
     /// </summary>

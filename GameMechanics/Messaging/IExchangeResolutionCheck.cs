@@ -10,8 +10,9 @@ namespace GameMechanics.Messaging;
 /// GM locking in a side, the end of a round settling it); without one, exchanges resolve as their sides left them.
 /// It reads what it needs once, before the exchange's lock (reading is async), and returns a pure rule, which the manager
 /// applies under the lock to the sides exactly as they resolve: whatever changes in between, the sides rolled are the
-/// sides checked. The read is for one attack: if the attack is replaced while it is read, the manager reads once more,
-/// and calls the exchange off (refunded) if it was replaced again; it never resolves unchecked.
+/// sides checked (the facts are the tokens', so a rule read for one attack holds for its replacement). Only when the
+/// read returned nothing for an attack replaced meanwhile does the manager read once more, and it calls the exchange off
+/// (refunded) if the attack was replaced again; it never resolves unchecked, nor rolls a side unconfirmed meanwhile.
 /// </summary>
 public interface IExchangeResolutionCheck
 {
@@ -33,10 +34,12 @@ public delegate ExchangeAtResolution? ExchangeResolutionRule(TargetingAttackerDa
 /// <summary>
 /// An exchange as it resolves (<see cref="ExchangeResolutionRule"/>): the sides to roll with and the changes, each a
 /// line for the result ("Bram moved: +2 TV"), or <see cref="CallOff"/>: why it is called off instead (refunded, never
-/// rolled).
+/// rolled). The reason reaches both sides' players and the table's log, so it never gives a distance;
+/// <see cref="GmDetail"/> has the numbers, for a GM-only log line.
 /// </summary>
 public sealed record ExchangeAtResolution(
     TargetingAttackerData Attack,
     TargetingDefenderData Defense,
     IReadOnlyList<string> Changes,
-    string? CallOff = null);
+    string? CallOff = null,
+    string? GmDetail = null);

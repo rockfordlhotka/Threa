@@ -32,10 +32,11 @@ public enum LockInStatus
 }
 
 /// <summary>
-/// A lock-in: whether the side is locked in, why not, and whether this lock-in charged it. (The
-/// character was loaded and saved in a scope of the exchange's own: reload it to show it.)
+/// A lock-in: whether the side is locked in, why not, and whether this lock-in charged it. Ended after charging (the
+/// exchange was called off as the lock-in resolved it: stage 19's map read again) has <c>Refunded</c>: the charge was
+/// given back. (The character was loaded and saved in a scope of the exchange's own: reload it to show it.)
 /// </summary>
-public sealed record LockInResult(LockInStatus Status, string? Message, bool Paid)
+public sealed record LockInResult(LockInStatus Status, string? Message, bool Paid, bool Refunded = false)
 {
     public bool Confirmed => Status == LockInStatus.Confirmed;
 }
@@ -308,10 +309,13 @@ public sealed class ExchangePayments : IDisposable
                 && await AttackerUnseenAsync(caller, interaction))
                 return new LockInResult(LockInStatus.Refused, DefenseOptions.UnseenAttackerReason, false);
 
-            // Stage 19: how the defender's token lies as the defense is locked in (stage 21's prone/crouching default), so a
-            // value the map filled in follows its posture when the exchange resolves and one set by hand stays
-            if (data.MapPosture is null && interaction.AttackerData is { ActionType: TargetingActionType.RangedAttack, FiredBlind: false, Map.Known: true })
-                data = data.WithMapPosture(await RunAsAsync(caller, sp => DefenderPostureNowAsync(sp, interaction.TableId, interaction.DefenderId)));
+            // Stage 19: what the defense's map defaults were filled in from (the attack's facts as they are now, and how the
+            // defender's token lies: stage 21's prone/crouching), so at resolution a value the map filled in follows the map
+            // and one set by hand stays. Always the server's own reading, whatever the caller sent
+            if (interaction.AttackerData is { FiredBlind: false, Map: { Known: true } factsNow } attackNow)
+                data = data.AtLockIn(factsNow, attackNow.ActionType == TargetingActionType.RangedAttack
+                    ? await RunAsAsync(caller, sp => DefenderPostureNowAsync(sp, interaction.TableId, interaction.DefenderId))
+                    : null);
 
             var (refusal, paid) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
             {
@@ -399,7 +403,7 @@ public sealed class ExchangePayments : IDisposable
         {
             // Called off while the payment was saved: give it back instead of confirming
             await SettleLockedAsync(books);
-            return Ended(_targeting.GetInteraction(interaction.InteractionId) ?? interaction);
+            return Ended(_targeting.GetInteraction(interaction.InteractionId) ?? interaction, refunded: payment != null);
         }
 
         try
@@ -425,7 +429,7 @@ public sealed class ExchangePayments : IDisposable
         {
             // Called off before the confirmation landed (the change moved the payment to owed)
             await SettleLockedAsync(books);
-            return Ended(now);
+            return Ended(now, refunded: payment != null);
         }
         if (now.State != TargetingState.Resolved && !IsConfirmed(now, side))
         {
@@ -467,7 +471,8 @@ public sealed class ExchangePayments : IDisposable
             : $"Only this table's GM can lock in {character.Name}'s side.";
     }
 
-    private static LockInResult Ended(TargetingInteraction? interaction) =>
+    // `refunded`: this lock-in charged the side, and the charge was given back as the exchange ended
+    private static LockInResult Ended(TargetingInteraction? interaction, bool refunded = false) =>
         new(LockInStatus.Ended,
             interaction?.State == TargetingState.Resolved
                 ? "This exchange has already resolved."
@@ -475,7 +480,7 @@ public sealed class ExchangePayments : IDisposable
                     // Stage 19: the map, read again as it came to resolve, called it off (refunded)
                     ? $"This exchange was called off: {why}"
                     : "This exchange was called off.",
-            false);
+            false, refunded);
 
     #endregion
 
@@ -1012,9 +1017,21 @@ public sealed class ExchangePayments : IDisposable
         // Stage 19: called off as it came to resolve (the map read again: out of reach, range or sight); the table's log
         // says why, whatever path resolved it (the refunds follow, below)
         if (e.Change == TargetingChange.Cancelled && e.Interaction is { CalledOffAtResolution: true } off)
+        {
             _activityLog.Publish(off.TableId,
                 $"{off.AttackerName}'s {AttackNoun(off.AttackerData.ActionType)} on {off.DefenderName} was called off and refunded: {off.CancelReason}",
                 off.AttackerName, ActivityCategory.Combat);
+            // The numbers (distances, range values) for the GM only: the line above, which players read, has none
+            if (off.CallOffDetailForGm is { } detail)
+                _activityLog.Publish(new ActivityLogMessage
+                {
+                    TableId = off.TableId,
+                    Message = $"{off.AttackerName}'s {AttackNoun(off.AttackerData.ActionType)} on {off.DefenderName}, called off on the map: {detail}",
+                    Source = off.AttackerName,
+                    Category = ActivityCategory.Combat,
+                    GmOnly = true
+                });
+        }
         bool owes;
         lock (_lock)
         {

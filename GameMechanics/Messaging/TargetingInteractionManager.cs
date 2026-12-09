@@ -348,11 +348,12 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     }
 
     // Under the exchange's lock. `atResolution`: called off as it came to resolve (stage 19, the map's facts taken again)
-    private static void MarkCancelled(TargetingInteraction interaction, string? reason, bool atResolution)
+    private static void MarkCancelled(TargetingInteraction interaction, string? reason, bool atResolution, string? gmDetail = null)
     {
         interaction.State = TargetingState.Cancelled;
         interaction.CancelReason = reason;
         interaction.CalledOffAtResolution = atResolution;
+        interaction.CallOffDetailForGm = gmDetail;
         interaction.UpdatedAt = DateTime.UtcNow;
     }
 
@@ -395,10 +396,11 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         }
 
         // Stage 19: what is checked again as it resolves (the battle map's facts taken again: moving, range, cover,
-        // light; out of reach, range or sight calls it off). The facts are read before the exchange's lock (reading is
-        // async), for the attack as it is; the rule is applied under the lock, to the sides exactly as they resolve. An
-        // attack replaced while it was read is read once more; replaced again, the exchange is called off (refunded):
-        // it never resolves unchecked
+        // posture, light; out of reach, range or sight calls it off). The facts are read before the exchange's lock
+        // (reading is async), for the attack as it is; the rule is applied under the lock, to the sides exactly as they
+        // resolve (the facts are the tokens', whichever attack they were read for). Only when nothing was read for an
+        // attack replaced meanwhile (it had no map facts then) is it read again; replaced again with still nothing read,
+        // the exchange is called off (refunded): it never resolves unchecked
         TargetingResolutionData resolution = null!;
         string? callOff = null;
         for (int read = 0; ; read++)
@@ -440,10 +442,18 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                     _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
                     return null;
                 }
-
-                if (_resolutionCheck != null && !ReferenceEquals(readFor, interaction.AttackerData))
+                if (!interaction.AttackerConfirmed || !interaction.DefenderConfirmed)
                 {
-                    // The attack was replaced while its facts were read: read once more, then give up
+                    // A side was unconfirmed (and refunded) while the facts were read: nothing is rolled. Confirming
+                    // it again resolves the exchange then
+                    _logger.LogDebug("Interaction {InteractionId} not resolved: a side is no longer locked in", interactionId);
+                    return null;
+                }
+
+                if (rule == null && _resolutionCheck != null && !ReferenceEquals(readFor, interaction.AttackerData))
+                {
+                    // Nothing was read for the attack as it was (it had no map facts), and it was replaced meanwhile:
+                    // read for the attack as it is now, once; replaced again, call it off rather than roll unchecked
                     if (read == 0)
                         continue;
                     callOff = "the exchange kept changing as it resolved; try again.";
@@ -468,7 +478,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 {
                     // Called off in the same step that decided it, so no resolve or cancel lands in between
                     callOff = reason;
-                    MarkCancelled(interaction, reason, atResolution: true);
+                    MarkCancelled(interaction, reason, atResolution: true, check.GmDetail);
                     break;
                 }
 

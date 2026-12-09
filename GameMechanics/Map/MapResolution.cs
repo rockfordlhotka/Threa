@@ -25,15 +25,15 @@ internal sealed record MapTokenPlace(double X, double Y, double Elevation, doubl
 /// <item>called off, with the reason (refunded, never rolled), when the target is now out of the melee weapon's reach,
 /// beyond the ranged weapon's Extreme range, behind a wall (no line of sight) or out of the attacker's sight (it saw or
 /// sensed it when the attack was built and does neither now; a medical action's patient out of Range 1 too), unless the
-/// GM allowed the attack anyway (<see cref="TargetingAttackerData.MapOverride"/>); the reason gives no distance when
-/// either token is one players aren't shown (a GM-hidden NPC: the other side's player reads it);</item>
+/// GM allowed the attack anyway (<see cref="TargetingAttackerData.MapOverride"/>); players read the reason, so it never
+/// gives a distance (<see cref="ExchangeAtResolution.GmDetail"/> has the numbers, for the GM);</item>
 /// <item>else, against a ranged attack: an attacker who moved since is moving (-2 AV), a defender who moved since is
 /// moving (+2 TV), the range category (the base TV), the cover and the defender's prone/crouching (stage 21) come from
 /// where the tokens are and how the defender's lies now; against melee and ranged, the light's modifier from the light
-/// on the target now. Each only where the value is still one the map filled in (the default from the facts the attack
-/// was built with, <see cref="TargetingAttackerData.MapFilledFrom"/>, or from those read again since; the posture also
-/// as the defender's token lay at lock-in, <see cref="TargetingDefenderData.MapPosture"/>): a value a side changed by
-/// hand stays theirs.</item>
+/// on the target now. Each only where the value still equals the one default it was filled in from (the attacker's
+/// from the facts the attack was built with, <see cref="TargetingAttackerData.MapFilledFrom"/>; the defense's from what
+/// its lock-in recorded, <see cref="TargetingDefenderData.MapFactsAtLockIn"/> and <see cref="TargetingDefenderData.MapPosture"/>,
+/// else the attack's facts now): a value a side changed by hand stays theirs.</item>
 /// </list>
 /// Firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's facts, or a
 /// map that can't tell now (no scene, a token gone), resolves as it is.
@@ -58,18 +58,22 @@ public static class MapResolution
         // Firing blind keeps its own rules; an attack the map said nothing about, or a map that says nothing now, as it is
         if (attack.FiredBlind || attack.Map is not { Known: true, CanSee: true } current || !now.Known)
             return null;
-        // "Then": the facts the map's defaults were filled in from (a melee attack's facts read again at lock-in replace
-        // Map but not those); a value equal to the default from either is the map's
+        // The attacker's side was filled in from the facts the attack was built with (a melee attack's facts read again
+        // at lock-in replace Map, not those); the defense's from the attack's facts as they were when it was locked in
+        // (ExchangePayments records them), else the attack's facts now. One default each: a value equal to it is the
+        // map's, any other was set by hand
         var then = attack.MapFilledFrom is { Known: true, CanSee: true } built ? built : current;
+        var defenseFrom = defense.MapFactsAtLockIn is { Known: true, CanSee: true } locked ? locked : current;
         var type = attack.ActionType;
         bool ranged = type == TargetingActionType.RangedAttack;
         var targetName = attack.MapTargetName ?? defenderName;
-        var nowCategory = ranged ? attack.WeaponRanges?.CategoryAt(now.RangeValue) : null;
+        var nowCategory = ranged ? attack.RangeValues?.CategoryAt(now.RangeValue) : null;
 
         // Called off: out of reach, beyond Extreme, out of sight (unless the GM allowed it)
-        var refusal = Refusal(attack, now, nowCategory, attackerName, targetName, then);
+        var (refusal, gmDetail) = Refusal(attack, now, nowCategory, attackerName, targetName, then);
         if (refusal != null && !attack.MapOverride)
-            return new ExchangeAtResolution(attack, defense, [], $"{refusal} (The map was read again as the exchange resolved.)");
+            return new ExchangeAtResolution(attack, defense, [], $"{refusal} (The map was read again as the exchange resolved.)",
+                gmDetail);
         if (type == TargetingActionType.Medical)
             return null;
 
@@ -96,7 +100,7 @@ public static class MapResolution
             }
         }
 
-        // The defender's side: cover and moving (ranged), the light (melee and ranged)
+        // The defender's side: cover, moving and posture (ranged), the light (melee and ranged)
         var cover = defense.Cover;
         bool defenderMoving = defense.IsMoving;
         bool isProne = defense.IsProne, isCrouching = defense.IsCrouching;
@@ -104,22 +108,21 @@ public static class MapResolution
         if (ranged)
         {
             var coverNow = SuggestedCover(now);
-            if (MapFilled(defense.Cover, SuggestedCover(then), SuggestedCover(current)) && coverNow != defense.Cover)
+            if (defense.Cover == SuggestedCover(defenseFrom) && coverNow != defense.Cover)
             {
                 cover = coverNow;
                 defenseChanges.Add(CoverText(coverNow, now));
             }
-            bool targetMovingThen = then.TargetMoving;
+            bool targetMovingThen = defenseFrom.TargetMoving;
             bool targetMovingNow = now.TargetMoving || defenderMovedSince || targetMovingThen;
             if (defense.IsMoving == targetMovingThen && targetMovingNow != targetMovingThen)
             {
                 defenderMoving = targetMovingNow;
                 defenseChanges.Add($"{defenderName} moved: +2 TV");
             }
-            // Prone or crouching (stage 21): as the defender's token lies now, where the defense's posture is the one the map
-            // filled in (its token as the defense was locked in, or the attack's facts)
-            if ((PostureIs(defense, defense.MapPosture) || PostureIs(defense, then.TargetPosture) || PostureIs(defense, current.TargetPosture))
-                && !PostureIs(defense, now.TargetPosture))
+            // Prone or crouching (stage 21): as the defender's token lies now, where the defense's posture is the one the
+            // map filled in (its token as the defense was locked in; else the facts it was built from)
+            if (PostureIs(defense, defense.MapPosture ?? defenseFrom.TargetPosture) && !PostureIs(defense, now.TargetPosture))
             {
                 isProne = now.TargetPosture == TokenPosture.Prone;
                 isCrouching = now.TargetPosture == TokenPosture.Crouching;
@@ -132,8 +135,7 @@ public static class MapResolution
             }
         }
         var lightNow = LightRules.Attack(type, now.TargetLight);
-        if (MapFilled(defense.LightTV, LightRules.Attack(type, then.TargetLight).Value, LightRules.Attack(type, current.TargetLight).Value)
-            && lightNow.Value != defense.LightTV)
+        if (defense.LightTV == LightRules.Attack(type, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
         {
             lightTV = lightNow.Value;
             defenseChanges.Add(lightNow.Value == 0 ? "no light modifier now" : $"light now {lightNow.Describe("TV")}");
@@ -147,44 +149,37 @@ public static class MapResolution
     }
 
     // Whether the defense's prone/crouching are what the map fills in for a token lying `posture` (MapTargeting.DefenderProne)
-    private static bool PostureIs(TargetingDefenderData defense, TokenPosture? posture) =>
-        posture is { } p && defense.IsProne == (p == TokenPosture.Prone) && defense.IsCrouching == (p == TokenPosture.Crouching);
+    private static bool PostureIs(TargetingDefenderData defense, TokenPosture posture) =>
+        defense.IsProne == (posture == TokenPosture.Prone) && defense.IsCrouching == (posture == TokenPosture.Crouching);
 
-    // A value the map filled in: equal to its default from the facts it was built from or the facts read since
-    private static bool MapFilled<T>(T value, T fromBuilt, T fromCurrent) =>
-        EqualityComparer<T>.Default.Equals(value, fromBuilt) || EqualityComparer<T>.Default.Equals(value, fromCurrent);
-
-    // Why the map calls the exchange off now, or null. A token players aren't shown (a GM-hidden NPC) is never placed for
-    // the other side's player, who may read the reason: then it gives no distance
-    private static string? Refusal(TargetingAttackerData attack, MapTargetFacts now, RangeCategory? nowCategory,
-        string attackerName, string targetName, MapTargetFacts then)
+    // Why the map calls the exchange off now, or null, and the numbers for the GM. The reason goes to both sides' players
+    // and the table's log, and a player mustn't learn where a token they don't see is (an attacker in fog, a GM-hidden
+    // NPC), so it never gives a distance or a range value; the GM's detail has them
+    private static (string? Reason, string? GmDetail) Refusal(TargetingAttackerData attack, MapTargetFacts now,
+        RangeCategory? nowCategory, string attackerName, string targetName, MapTargetFacts then)
     {
         var type = attack.ActionType;
-        bool melee = type == TargetingActionType.MeleeAttack;
-        bool hidden = now.AttackerHiddenFromPlayers || now.TargetHiddenFromPlayers;
         var weapon = attack.WeaponName is { Length: > 0 } w ? $"the {w}" : null;
-        string? refusal;
         if (!now.HasLineOfSight)
-            refusal = MapTargeting.Refusal(type, now, targetName);
-        else if (type == TargetingActionType.RangedAttack && nowCategory == RangeCategory.OutOfRange)
-            refusal = hidden
-                ? $"{targetName} is out of range: beyond {(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range."
-                : $"{targetName} is out of range: {Meters(now)} m away (Range {now.RangeValue}), beyond " +
-                  $"{(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range ({attack.WeaponRanges?.Extreme}).";
-        else if (melee && !now.InReach(attack.Reach))
-            refusal = hidden
-                ? $"{targetName} is out of reach: {weapon ?? "a melee attack"} reaches {MeleeReach.Describe(attack.Reach)}."
-                : MapTargeting.Refusal(type, now, targetName, reach: attack.Reach, weaponName: attack.WeaponName);
-        else if (type == TargetingActionType.Medical && !now.InReach(GameRules.MeleeReach))
-            refusal = hidden
-                ? $"{targetName} is out of reach: a medical action needs the patient within {MeleeReach.Describe(GameRules.MeleeReach)}."
-                : MapTargeting.Refusal(type, now, targetName);
-        else
-            refusal = null;
+            return (type == TargetingActionType.Medical
+                ? $"{targetName} can't be reached from here: the map shows no line of sight."
+                : $"{targetName} can't be seen from here: the map shows no line of sight.",
+                $"{Meters(now)} m apart (Range {now.RangeValue}), a wall in between.");
+        if (type == TargetingActionType.RangedAttack && nowCategory == RangeCategory.OutOfRange)
+            return ($"{targetName} is out of range: beyond {(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range.",
+                $"{targetName} is {Meters(now)} m away (Range {now.RangeValue}); " +
+                $"{(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range is {attack.RangeValues?.Extreme}.");
+        if (type == TargetingActionType.MeleeAttack && !now.InReach(attack.Reach))
+            return ($"{targetName} is out of reach: {weapon ?? "a melee attack"} reaches {MeleeReach.Describe(attack.Reach)}.",
+                $"{targetName} is {Meters(now)} m away, edge to edge.");
+        if (type == TargetingActionType.Medical && !now.InReach(GameRules.MeleeReach))
+            return ($"{targetName} is out of reach: a medical action needs the patient within {MeleeReach.Describe(GameRules.MeleeReach)}.",
+                $"{targetName} is {Meters(now)} m away, edge to edge.");
         // Out of sight: seen or sensed when the attack was built (by the attacker's own eye), neither now
-        if (refusal == null && then.TargetSighting != MapSighting.Unseen && now.TargetSighting == MapSighting.Unseen)
-            refusal = $"{attackerName} can't see {targetName} any more.";
-        return refusal;
+        if (then.TargetSighting != MapSighting.Unseen && now.TargetSighting == MapSighting.Unseen)
+            return ($"{attackerName} can't see {targetName} any more.",
+                $"{targetName} is {Meters(now)} m away (Range {now.RangeValue}), in line of sight but neither seen nor sensed.");
+        return (null, null);
     }
 
     /// <summary>
