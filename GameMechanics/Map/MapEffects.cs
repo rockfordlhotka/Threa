@@ -73,6 +73,16 @@ public static class MapEffectNames
     public static IReadOnlyList<(string Name, string Looks)> AtAPoint { get; } =
         Known.Where(k => !Travels(k.Name) && k.Name != None).ToList();
 
+    /// <summary>
+    /// The names a weapon's or a round's hit effect can be: those that play at a point, and "none". A hit
+    /// plays on the target with no start, so one that travels would show nothing (review of stage 25).
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Looks)> ForImpact { get; } =
+        Known.Where(k => !Travels(k.Name)).ToList();
+
+    /// <summary>The message when a hit effect names one that travels.</summary>
+    public const string ImpactTravels = "A hit effect plays on the target: pick one that plays at a point (not a shot, beam, arrow, bolt, tracer, thrown object or muzzle flash).";
+
     /// <summary>Whether an effect is drawn from its start (a shot, an arrow, a bolt, a tracer, a beam, a
     /// thrown object, a muzzle flash): one whose start a viewer doesn't see isn't sent to them
     /// (<see cref="MapEffectVisibility.ForViewer"/>), and one can't play at a single point.</summary>
@@ -140,7 +150,8 @@ public static class MapEffectChoice
         RangedWeaponKind kind = RangedWeaponKind.Unknown)
     {
         var shot = Pick(ammo?.ShotEffect, weapon?.ShotEffect, DefaultShot(kind));
-        var impact = Pick(ammo?.ImpactEffect, weapon?.ImpactEffect, area ? MapEffectNames.Explosion : MapEffectNames.Impact);
+        // A hit effect that travels (stored before saving refused one) would show nothing: it counts as unset
+        var impact = Pick(PointOnly(ammo?.ImpactEffect), PointOnly(weapon?.ImpactEffect), area ? MapEffectNames.Explosion : MapEffectNames.Impact);
         var color = MapEffectNames.NormalizeColor(ammo?.EffectColor) ?? MapEffectNames.NormalizeColor(weapon?.EffectColor);
         return (shot, impact, color);
     }
@@ -159,6 +170,8 @@ public static class MapEffectChoice
         var radius = ammo?.BlastRadius > 0 ? ammo.BlastRadius : weapon?.DefaultBlastRadius > 0 ? weapon.DefaultBlastRadius : 0;
         return new MapShotEffects(shot, impact, color, radius > 0 ? radius : null);
     }
+
+    private static string? PointOnly(string? name) => MapEffectNames.Travels(MapEffectNames.Normalize(name)) ? null : name;
 
     private static string? Pick(string? first, string? second, string fallback)
     {

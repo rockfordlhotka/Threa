@@ -439,6 +439,18 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
                 context.AddErrorResult("A burn time needs a switchable light (Effects tab: while equipped, gives light, the wearer can switch it on and off).");
         }));
 
+        // A ranged weapon's or a round's hit effect plays on the target, at a point: one that travels from a
+        // start would show nothing (stage 25 review)
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(CustomPropertiesProperty, context =>
+        {
+            if (context.Target is not ItemTemplateEdit template)
+                return;
+            var json = template.ReadProperty(CustomPropertiesProperty);
+            var impact = Combat.RangedWeaponProperties.FromJson(json)?.ImpactEffect ?? Combat.AmmunitionProperties.FromJson(json)?.ImpactEffect;
+            if (Map.MapEffectNames.Travels(Map.MapEffectNames.Normalize(impact)))
+                context.AddErrorResult(Map.MapEffectNames.ImpactTravels);
+        }));
+
         // Container capacity validation - warning when container has no capacity set
         BusinessRules.AddRule(new ContainerCapacityWarningRule(IsContainerProperty, ContainerMaxWeightProperty, ContainerMaxVolumeProperty));
 

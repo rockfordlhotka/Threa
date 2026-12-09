@@ -44,6 +44,25 @@ public class MapEffectStage25Tests : TestBase
         public IDisposable Subscribe(Guid tableId, Action<MapEffectMessage> onMessage) => throw new NotSupportedException();
     }
 
+    /// <summary>The character DAL, except that saving the character the test names fails.</summary>
+    private sealed class FailingCharacterDal(ICharacterDal inner, MapEffectStage25Tests test) : ICharacterDal
+    {
+        public Task<Character> SaveCharacterAsync(Character character) =>
+            character.Id == test._failSaveFor
+                ? throw new OperationFailedException("simulated save failure")
+                : inner.SaveCharacterAsync(character);
+
+        public Character GetBlank() => inner.GetBlank();
+        public Task<List<Character>> GetCharactersAsync(int playerId) => inner.GetCharactersAsync(playerId);
+        public Task<List<Character>> GetAllCharactersAsync() => inner.GetAllCharactersAsync();
+        public Task<List<Character>> GetNpcTemplatesAsync() => inner.GetNpcTemplatesAsync();
+        public Task<List<Character>> GetArchivedNpcsAsync() => inner.GetArchivedNpcsAsync();
+        public Task<Character> GetCharacterAsync(int id) => inner.GetCharacterAsync(id);
+        public Task DeleteCharacterAsync(int id) => inner.DeleteCharacterAsync(id);
+    }
+
+    private int? _failSaveFor;
+
     protected override void ConfigureAdditionalServices(IServiceCollection services)
     {
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -52,6 +71,9 @@ public class MapEffectStage25Tests : TestBase
         services.AddInMemoryMessaging();
         if (_failingEffects)
             services.AddSingleton<IMapEffectService, FailingEffects>();
+        // Registered last, so it replaces the SQLite character DAL
+        services.AddTransient<ICharacterDal>(sp => new FailingCharacterDal(
+            new Threa.Dal.Sqlite.CharacterDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>()), this));
     }
 
     private ISceneDal SceneDal => Services!.GetRequiredService<ISceneDal>();
@@ -287,6 +309,72 @@ public class MapEffectStage25Tests : TestBase
         CollectionAssert.DoesNotContain(names, MapEffectNames.None);
     }
 
+    // ----- A hit effect plays at a point (review round 1) -----
+
+    [TestMethod]
+    public void ForImpact_PointEffectsAndNone()
+    {
+        var names = MapEffectNames.ForImpact.Select(k => k.Name).ToList();
+
+        CollectionAssert.IsSubsetOf(new[] { MapEffectNames.Impact, MapEffectNames.Explosion, MapEffectNames.Aura, MapEffectNames.None }, names);
+        Assert.IsFalse(names.Any(MapEffectNames.Travels), "The hit select offers nothing that travels");
+    }
+
+    [TestMethod]
+    public void Ranged_HitEffectThatTravels_CountsAsUnset()
+    {
+        var weapon = new RangedWeaponProperties { IsRangedWeapon = true, ImpactEffect = "arrow" };
+        Assert.AreEqual(MapEffectNames.Impact, MapEffectChoice.Ranged(weapon, null).Impact, "Stored before saving refused it: the default plays");
+
+        var ammo = new AmmunitionProperties { IsAmmunition = true, ImpactEffect = "Beam" };
+        weapon.ImpactEffect = "heal";
+        Assert.AreEqual(MapEffectNames.Heal, MapEffectChoice.Ranged(weapon, ammo).Impact, "The round's travelling one is skipped, the weapon's used");
+    }
+
+    [TestMethod]
+    [DataRow(false, "arrow", true)]
+    [DataRow(false, "tracer", true)]
+    [DataRow(true, "thrown", true)]
+    [DataRow(true, "Beam", true)]
+    [DataRow(false, "heal", false)]
+    [DataRow(true, "none", false)]
+    [DataRow(false, null, false)]
+    public async Task ItemTemplate_HitEffect_ThatTravelsIsRefused(bool ammo, string? impact, bool refused)
+    {
+        InitServices();
+        var template = await Portal<GameMechanics.Items.ItemTemplateEdit>().CreateAsync();
+        template.Name = "Test";
+        if (ammo)
+        {
+            template.ItemType = ItemType.Ammunition;
+            template.SetAmmoSettings(new AmmunitionProperties { AmmoType = "Arrow", ImpactEffect = impact });
+        }
+        else
+        {
+            template.ItemType = ItemType.Weapon;
+            template.WeaponType = WeaponType.Bow;
+            template.SetRangedSettings(new RangedWeaponProperties { ImpactEffect = impact });
+        }
+
+        var broken = template.BrokenRulesCollection.Any(r => r.Description == MapEffectNames.ImpactTravels);
+
+        Assert.AreEqual(refused, broken);
+    }
+
+    [TestMethod]
+    [DataRow(ItemType.Weapon, WeaponType.Bow, MapEffectNames.Arrow)]
+    [DataRow(ItemType.Implant, WeaponType.Pistol, MapEffectNames.Tracer)]
+    [DataRow(ItemType.Implant, WeaponType.Crossbow, MapEffectNames.Bolt)]
+    public async Task DefaultShotEffect_WeaponOrImplant_TheKindsDefault(ItemType itemType, WeaponType weaponType, string expected)
+    {
+        InitServices();
+        var template = await Portal<GameMechanics.Items.ItemTemplateEdit>().CreateAsync();
+        template.ItemType = itemType;
+        template.WeaponType = weaponType;
+
+        Assert.AreEqual(expected, template.DefaultShotEffect(new RangedWeaponProperties { IsRangedWeapon = true }));
+    }
+
     // ----- Effect templates name a map effect (question 47) -----
 
     private static EffectTemplateDto NewTemplate(string name, string? mapEffect = null, string? color = null) => new()
@@ -441,6 +529,39 @@ public class MapEffectStage25Tests : TestBase
         await Assert.ThrowsAsync<DataPortalException>(() => AddEffectAsync(w, w.Outsider, "aura"));
 
         Assert.AreEqual(0, received.Count);
+    }
+
+    // Review round 1: inside an outer unit whose caller catches a failed part and commits the rest (as
+    // SceneTriggers' Part() does), an effect whose save failed plays nothing
+    [TestMethod]
+    public async Task EffectSetter_SaveFailsInsideAnOuterUnitThatCommits_PlaysNothing()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 6.5, 3.5));
+        var received = Listen(w.TableId, out var subscription);
+        using var _ = subscription;
+        SignInAsGm();
+        _failSaveFor = w.Target;
+
+        Exception? caught = null;
+        await Services!.GetRequiredService<IUnitOfWork>().RunAsync(async () =>
+        {
+            try
+            {
+                await AddEffectAsync(w, w.Target, "aura");
+            }
+            catch (Exception ex)
+            {
+                caught = ex; // the caller carries on, and the outer unit commits
+            }
+            await AddEffectAsync(w, w.Shooter, "heal");
+        });
+
+        Assert.IsNotNull(caught, "The save failed");
+        _failSaveFor = null;
+        Assert.IsFalse((await Characters.FetchAsync(w.Target)).Effects.Any(e => e.Name == "Blessing"), "Never saved");
+        Assert.AreEqual(MapEffectNames.Heal, received.Single().Effect, "Only the effect that was saved plays");
+        Assert.AreEqual(await TokenIdAsync(sceneId, w.Shooter), received.Single().From!.TokenId);
     }
 
     [TestMethod]

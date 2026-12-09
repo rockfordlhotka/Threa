@@ -345,7 +345,26 @@ public class EffectSetter : CommandBase<EffectSetter>
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
         ITableDal tableDal, IUnitOfWork unitOfWork,
         Map.MapEffectPublisher? mapEffects = null, string? mapEffect = null, string? mapEffectColor = null) =>
-        GmCharacterChange.RunAsync(tableId, characterId, async character =>
+        unitOfWork.RunAsync(async () =>
+        {
+            var added = await ChangeAsync(tableId, characterId, effectId, effectType, name, description, behaviorState,
+                durationSeconds, changeDuration, changeNextEffect, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
+            // Stage 25: the new effect's map effect at the token, queued only once the character is saved (a
+            // failed save throws past this, so a caller that catches it and commits plays nothing), and played
+            // once the unit commits (never failing it)
+            if (added && mapEffects != null)
+                await mapEffects.PlayOnCharacterAfterCommitAsync(unitOfWork, tableId, characterId, mapEffect, mapEffectColor);
+        });
+
+    // Makes the change and saves the character; true when it added a new effect
+    private static async Task<bool> ChangeAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration,
+        bool changeNextEffect, string? nextEffectJson,
+        IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
+        ITableDal tableDal, IUnitOfWork unitOfWork)
+    {
+        var added = false;
+        await GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
             var now = character.CurrentGameTimeSeconds;
             if (effectId is Guid id)
@@ -371,11 +390,11 @@ public class EffectSetter : CommandBase<EffectSetter>
                 effect.Source = "GM";
                 effect.NextEffect = NextEffect.FromJson(nextEffectJson);
                 character.Effects.AddEffect(effect);
-                // Stage 25: its map effect at the token, once this unit commits (never failing it)
-                if (mapEffects != null)
-                    await mapEffects.PlayOnCharacterAfterCommitAsync(unitOfWork, tableId, characterId, mapEffect, mapEffectColor);
+                added = true;
             }
         }, characterPortal, tableDal, unitOfWork, syncClock: true);
+        return added;
+    }
 }
 
 /// <summary>

@@ -34,6 +34,12 @@
             }
         </div>
         <small class="text-muted">Pre-fill form with a saved template, or save current values as new template</small>
+        @if (MapEffectFromTemplate.Effect is { } mapEffect)
+        {
+            <small class="d-block text-info" data-testid="batch-template-map-effect">
+                Map effect: @mapEffect@(MapEffectFromTemplate.Color is { } c ? $" ({c})" : ""), played at each token (from the template; changing the name or type drops it)
+            </small>
+        }
     </div>
 
     <hr class="my-3" />
@@ -302,8 +308,8 @@
             // A permanent effect never runs its course: nothing follows it
             NextEffectJson = durationSeconds.HasValue ? NextEffect.ToJson(nextEffect) : null,
             // The picked template's map effect (stage 25), played at each token once they have it
-            MapEffect = templateMapEffect,
-            MapEffectColor = templateMapEffectColor
+            MapEffect = MapEffectFromTemplate.Effect,
+            MapEffectColor = MapEffectFromTemplate.Color
         };
 
         DialogService.Close(config);
@@ -334,9 +340,24 @@
     // behavior's state) are kept, unless the GM changed the type (EffectForm's rule)
     private string? templateState;
     private EffectType? templateType;
-    // ...and its battle map effect (stage 25; null: none)
+    // ...and its battle map effect and name (stage 25; null: none)
     private string? templateMapEffect;
     private string? templateMapEffectColor;
+    private string? templateName;
+
+    // The picked template's map effect, while the effect is still that template's: once the GM changes its type
+    // or name it's another effect, and plays nothing (as the template's state is dropped on a change of type)
+    private (string? Effect, string? Color) MapEffectFromTemplate =>
+        templateMapEffect != null && selectedEffectType == templateType && effectName == templateName
+            ? (templateMapEffect, templateMapEffectColor)
+            : (null, null);
+
+    // What "Save as template" keeps: the map effect goes with the template's state (kept while the type is the
+    // template's), so a copy saved under a new name keeps it
+    private (string? Effect, string? Color) MapEffectForNewTemplate =>
+        templateMapEffect != null && selectedEffectType == templateType
+            ? (templateMapEffect, templateMapEffectColor)
+            : (null, null);
 
     private string MergedState() =>
         EffectState.ApplyFormSettings(selectedEffectType == templateType ? templateState : null, BuildEffectState());
@@ -413,6 +434,7 @@
         templateState = template.StateJson;
         templateMapEffect = template.MapEffect;
         templateMapEffectColor = template.MapEffectColor;
+        templateName = template.Name;
         description = template.Description ?? "";
 
         // Map DurationType enum to string
@@ -500,6 +522,8 @@
                 DurationType = durationTypeEnum,
                 StateJson = MergedState(),
                 NextEffect = durationType == "Permanent" ? null : nextEffect,
+                MapEffect = MapEffectForNewTemplate.Effect,
+                MapEffectColor = MapEffectForNewTemplate.Color,
                 Tags = "",
                 IsSystem = false,
                 IsActive = true,

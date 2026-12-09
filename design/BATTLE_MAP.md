@@ -2115,9 +2115,13 @@ on #293", questions 46 and 47).
   (`MapEffectChoice.ForWeapon(template, ranged, round)`), and `MapEffectPublisher`'s lookup for an attack
   built without its effects reads the template too. The NPC agent's attacks are built by `AttackOptions`,
   so they get the same. The item editor's shot effect says what an unset one plays for that weapon
-  ("default for its kind: arrow").
+  ("default for its kind: arrow"; `ItemTemplateEdit.DefaultShotEffect`, the weapon tab's and the weapon
+  implant's).
 - **Impacts, misses and heals stay as they were** (no kind needed its own: an arrow or bolt hitting is
-  the burst, a thrown grenade still explodes by its area setting). Default; for Rocky.
+  the burst, a thrown grenade still explodes by its area setting). Default; for Rocky. A hit effect plays
+  on the target with no start, so the item editor's Hit select offers only `MapEffectNames.ForImpact` (those
+  that play at a point, and `none`), `ItemTemplateEdit` refuses a travelling one when saving
+  (`MapEffectNames.ImpactTravels`), and one stored before that counts as unset at play.
 - **Canvas** (`threa-map.js` `EFFECTS`): `arrow` (a shaft, head and fletching on a slight arc, pointing
   along it), `bolt` (shorter and faster, flat), `tracer` (a fast thin streak with a muzzle flash and a wisp
   of smoke), `thrown` (spinning end over end on a higher arc, its shadow on the ground line), all
@@ -2145,15 +2149,23 @@ on #293", questions 46 and 47).
   is known then).
   `EffectSetter` works the message out inside its unit of work and publishes it after the commit
   (`MapEffectPublisher.PlayOnCharacterAfterCommitAsync`, `IUnitOfWork.AfterCommit`: never on a rollback or a
-  refusal); the batch publishes after its unit. Any failure is logged and never fails the change.
+  refusal; queued only once the character is saved, so a failed save inside an outer unit whose caller
+  catches it and commits, as `SceneTriggers`' parts do, plays nothing); the batch publishes after its unit.
+  Any failure is logged and never fails the change. The batch modal keeps the picked template's map effect
+  only while the effect's type and name are still the template's (shown under the template button), and
+  "Save as template" keeps it while the type is (as the template's state is kept).
 - **The area template's Play effect** (`MapView`): next to the button, a select of Explosion (as before)
   and every effect template that names a map effect ("Fireball (explosion)"); `MapEffectPlayer` plays the
-  picked one's name and color at the area's middle with its radius.
+  picked one's name and color at the area's middle with its radius. The list is read again when the select
+  gets focus and before playing, so a template changed meanwhile plays as it is now; one deleted, or no
+  longer naming a map effect, plays nothing (the GM is told to pick again).
 - Tests: `MapEffectStage25Tests` (the kinds table, the defaults, settings winning, `AttackOptions`
   carrying an arrow, the lookup's bolt, travelling names from a hidden shooter, the template rules, the
   form both ways, `EffectSetter` playing once saved / nothing without a scene, token, valid name or on
   an edit / nothing on a refusal / never failing, a hidden NPC's only for who was sent its token, the
-  batch); `MapRegionTests.Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied`.
+  batch, a failed save inside a committing outer unit playing nothing, hit effects that travel refused
+  and skipped, the editor's default for a weapon or implant);
+  `MapRegionTests.Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied`.
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the

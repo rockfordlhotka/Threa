@@ -165,7 +165,7 @@
     // What an unset shot plays for this weapon, from its kind as it stands in the editor (stage 25; the
     // loaded round can still change it: an energy round, a round's own setting)
     private string ShotDefault =>
-        $"default for its kind: {GameMechanics.Map.MapEffectChoice.DefaultShot(RangedWeaponKinds.Of(Item.WeaponType, Item.RelatedSkill, Item.DamageType, Item.WeaponDamage, RangedProps, null))}";
+        $"default for its kind: {Item.DefaultShotEffect(RangedProps)}";
 
     // A melee weapon, or a ranged one with a melee skill (a spear thrown or thrust); not an unarmed attack (it reaches 1)
     private bool HasMeleeUse => Item.WeaponType != WeaponType.Unarmed
