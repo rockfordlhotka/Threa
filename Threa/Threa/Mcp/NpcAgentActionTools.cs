@@ -55,9 +55,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Proposes an attack by one of your NPCs on a character at the table." + WaitsForGm +
                  " Once approved, the NPC pays (1 AP + 1 FAT, or 2 AP, plus boosts), the target defends, and the result " +
                  "comes back (hit or miss, SV, damage). Cancelling before it resolves calls the attack off and refunds it. " +
-                 "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon. " +
+                 "If you leave out the weapon you may be asked which one; otherwise it's the first melee weapon that reaches the target. " +
                  "With a battle map up, the map decides first (get_surroundings shows it): an NPC can't attack a target " +
-                 "with no line of sight, beyond the weapon's Extreme range, or out of melee reach (the call fails with the " +
+                 "with no line of sight, beyond the weapon's Extreme range, or out of the melee weapon's reach (Range 1: 1 m between " +
+                 "the tokens' edges, or 2: 4 m for a polearm or spear; get_surroundings' MeleeReach is its longest) (the call fails with the " +
                  "reason before the GM sees it; only the GM can allow those, from the GM table); the range and the moving " +
                  "flag are filled in from the map. Light (get_surroundings' Light per token): a ranged attack on a target in " +
                  "Dim light is at +1 TV; one the NPC only senses in the dark (OnlySensed, Light Unseen) is at +2 TV in melee " +
@@ -262,7 +263,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "any concentration. The healing table turns the SV into FAT/VIT healing. A success starts the NPC's " +
                  "treatment concentration (often many rounds; another action or an active defense breaks it), and the " +
                  "patient, the NPC itself or another character at the table, is healed when it completes." + WaitsForGm +
-                 " The roll and the healing are in Check, and it's logged at the table.")]
+                 " The roll and the healing are in Check, and it's logged at the table. With a battle map up, another patient must be " +
+                 "within the NPC's reach (Range 1: 1 m between the tokens' edges, with a line of sight; get_surroundings' Meters): " +
+                 "else the call fails with the reason before the GM sees it (only the GM can allow it, from the GM table). " +
+                 "Treating itself is never refused.")]
     public async Task<AgentActionResult> TreatAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The healing NPC's character id.")] int npcId,
@@ -515,7 +519,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("What one of your NPCs sees on the table's battle map, from its own eyes (walls, closed doors and darkness " +
                  "hide things): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
-                 "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down, OnlySensed: it isn't " +
+                 "the Cover it has against the NPC's ranged attack, InMeleeReach (within MeleeReach, its longest melee weapon's reach: " +
+                 "Range 1 = 1 m, 2 = 4 m for a polearm or spear, MeleeReachMeters with the tolerance), Moving this round, Down, " +
+                 "OnlySensed: it isn't " +
                  "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +
                  "invisible, from its effects); invisible characters and anything in or behind magical darkness aren't listed " +
                  "unless a sense sees them. Sight has no fixed range; the scene's visibility (fog, rain) limits it: brightly " +
@@ -555,7 +561,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         OpenWorld = false, UseStructuredContent = true)]
     [Description("Moves one of your NPCs on the battle map, at once: it isn't a proposal (the GM sees the move on the map " +
                  "and is told of it). To a point (x and y in squares, as get_surroundings gives positions) or toward a " +
-                 "character (toward: its id). Toward a character it sees, it stops within melee reach, on a free square it " +
+                 "character (toward: its id). Toward a character it sees, it stops within melee reach (its longest melee weapon's, " +
+                 "get_surroundings' MeleeReach), on a free square it " +
                  "sees the target from; toward one it has lost sight of, it goes to where it last saw it; a character it hasn't " +
                  "seen can't be moved toward. The server finds the way: a straight line, else round walls and closed doors (it " +
                  "never opens doors: a closed door in the way refuses the move). In combat the move is metered as a player's: " +

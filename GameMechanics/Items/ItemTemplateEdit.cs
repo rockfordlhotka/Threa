@@ -237,6 +237,17 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(RangeProperty, value);
     }
 
+    public static readonly PropertyInfo<int> ReachProperty = RegisterProperty<int>(nameof(Reach), "Melee reach");
+    /// <summary>
+    /// How far a melee attack with this weapon reaches, a range value (stage 17; <see cref="ItemTemplate.Reach"/>): 1
+    /// (1 m between the tokens' edges) or 2 (4 m: polearms and spears). Unarmed attacks reach 1 whatever is set.
+    /// </summary>
+    public int Reach
+    {
+        get => GetProperty(ReachProperty);
+        set => SetProperty(ReachProperty, value);
+    }
+
     public static readonly PropertyInfo<string?> ArmorAbsorptionProperty = RegisterProperty<string?>(nameof(ArmorAbsorption));
     public string? ArmorAbsorption
     {
@@ -412,6 +423,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         BusinessRules.AddRule(new MinValue<decimal>(WeightProperty, 0) { MessageText = "Weight must be non-negative." });
         BusinessRules.AddRule(new MinValue<decimal>(VolumeProperty, 0) { MessageText = "Volume must be non-negative." });
         BusinessRules.AddRule(new MinValue<int>(ContainerRetrievalAPProperty, 0) { MessageText = "Retrieval AP must be non-negative." });
+        BusinessRules.AddRule(new MinValue<int>(ReachProperty, GameRules.MeleeReach) { MessageText = $"Melee reach must be Range {GameRules.MeleeReach} to {GameRules.MaxMeleeReach}." });
+        BusinessRules.AddRule(new MaxValue<int>(ReachProperty, GameRules.MaxMeleeReach) { MessageText = $"Melee reach must be Range {GameRules.MeleeReach} to {GameRules.MaxMeleeReach}." });
         BusinessRules.AddRule(new Combat.ActionTakesRule(UseTakesProperty, UseTakesRoundsProperty));
         BusinessRules.AddRule(new Dependency(UseTakesRoundsProperty, UseTakesProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(BurnMinutesProperty, context =>
@@ -466,6 +479,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             AVModifier = 0;
             DodgeModifier = 0;
             Range = null;
+            Reach = GameRules.MeleeReach;
             ArmorAbsorption = null;
             WeaponDamage = null;
             CustomProperties = null;
@@ -520,6 +534,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             AVModifier = data.AVModifier;
             DodgeModifier = data.DodgeModifier;
             Range = data.Range;
+            Reach = Combat.MeleeReach.Clamp(data.Reach);
             ArmorAbsorption = data.ArmorAbsorption;
             // Migrate legacy single-type weapon damage to multi-type JSON
             if (!string.IsNullOrWhiteSpace(data.WeaponDamage))
@@ -593,6 +608,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             AVModifier = AVModifier,
             DodgeModifier = DodgeModifier,
             Range = Range,
+            Reach = Reach,
             ArmorAbsorption = ArmorAbsorption,
             WeaponDamage = WeaponDamage,
             CustomProperties = CustomProperties,
@@ -656,6 +672,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.AVModifier = AVModifier;
         dto.DodgeModifier = DodgeModifier;
         dto.Range = Range;
+        dto.Reach = Reach;
         dto.ArmorAbsorption = ArmorAbsorption;
         dto.WeaponDamage = WeaponDamage;
         dto.CustomProperties = CustomProperties;

@@ -203,6 +203,10 @@ public sealed class ExchangePayments : IDisposable
                 return new LockInResult(LockInStatus.Confirmed, null, false);
 
             var data = attack ?? interaction.AttackerData;
+            // The battle map refuses it (stage 17: a melee weapon switched on the panel to one that doesn't reach), and
+            // the GM hasn't allowed it
+            if (data.IsRefusedByMap)
+                return new LockInResult(LockInStatus.Refused, data.MapRefusal, false);
             // A ranged attack fires only with the rounds it needs loaded
             if (!data.HasEnoughAmmo)
                 return new LockInResult(LockInStatus.Refused,

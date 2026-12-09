@@ -302,19 +302,24 @@ a weapon: the range value is √meters rounded up, so 17 m is Range 5, past a Sh
 down.
 
 On the battle map (design/BATTLE_MAP.md "Built (stage 7)"), distances are between the tokens'
-edges. A melee attack reaches **Range 1** (1 m edge to edge, with a 0.25 m tolerance), and tokens in
-squares that touch, diagonals included, are always in reach, whatever the squares' size (on a
-1.5 m grid diagonal neighbours are 1.12 m apart; on 3 m squares 3.24 m). A target the map shows no line of sight to, a ranged target beyond
-the weapon's Extreme range and a melee target out of reach are **refused** for players and NPC
-agents; the GM can allow the attack anyway from the GM table (Rocky 2026-12-06). Reach weapons
-(Range 2, "extended melee") aren't modelled yet: every melee attack reaches Range 1.
+edges. A target the map shows no line of sight to, a ranged target beyond the weapon's Extreme range
+and a melee target out of reach are **refused** for players and NPC agents; the GM can allow the
+attack anyway from the GM table (Rocky 2026-12-06).
 
-**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): reach
-is distance only, edge to edge (squares that touch are no longer always in reach); a melee weapon has
-a **Reach** setting, Range 1 or 2 (polearms and spears 2); another character in the line of fire
-gives the target ½ cover, and a miss past someone in the way is the GM's call; a medical action needs
-the patient within the healer's reach; and the map's facts are taken again when the exchange
-resolves, so moving during it changes the range, the cover and the moving modifiers.
+**Reach** (Rocky 2026-12-08, issue #293; built in BATTLE_MAP.md stage 17): a melee weapon has a
+**Reach**, a range value: **Range 1** (1 m) for most weapons, **Range 2** (4 m, "extended melee") for
+polearms and spears; an unarmed attack reaches Range 1. Reach is **distance only**, between the
+tokens' edges, with a 0.25 m tolerance (Range 1 reaches 1.25 m, Range 2 4.25 m); squares don't count
+(on a 1.5 m grid a diagonal neighbour, 1.12 m away, is within Range 1; on 3 m squares even a
+neighbour beside you, 2 m away, needs a Range 2 weapon). The attack made with a weapon is checked
+against that weapon's reach. A **medical action** on someone else needs the patient within the
+healer's Range 1 reach (and in sight), whichever way it is made; the GM can allow it anyway, as for
+attacks. Treating yourself is never refused, and without a battle map nothing is.
+
+**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): another
+character in the line of fire gives the target ½ cover, and a miss past someone in the way is the
+GM's call; and the map's facts are taken again when the exchange resolves, so moving during it
+changes the range, the cover and the moving modifiers.
 
 ### Weapon Range Categories
 

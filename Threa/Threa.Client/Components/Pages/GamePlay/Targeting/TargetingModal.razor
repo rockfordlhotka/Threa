@@ -199,7 +199,7 @@
 
     // The battle map's light modifier for an attack made while a map was up, or fired blind (else none)
     private static GameMechanics.Map.LightModifier? MapLight(TargetingAttackerData attack) =>
-        attack.FiredBlind || attack.Map is { Known: true }
+        attack.ActionType != TargetingActionType.Medical && (attack.FiredBlind || attack.Map is { Known: true })
             ? GameMechanics.Map.MapTargeting.SuggestedLight(attack)
             : null;
 

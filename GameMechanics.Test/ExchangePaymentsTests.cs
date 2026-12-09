@@ -249,6 +249,35 @@ public class ExchangePaymentsTests : TestBase
         Assert.AreEqual((6, 10), await PoolsAsync(ligo));
     }
 
+    // Stage 17: the attacker's panel switched to a melee weapon that doesn't reach the target on the battle map
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task LockInAttackAsync_RefusedByTheMap_RefusedUnlessTheGmAllowedIt(bool allowedByGm, bool confirmed)
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var facts = new GameMechanics.Map.MapTargetFacts { Known = true, Meters = 3, RangeValue = 2 };
+        var dagger = new MeleeWeaponInfo { Name = "Dagger", SkillName = "Swords", Reach = 1 };
+        var spear = new MeleeWeaponInfo { Name = "Spear", SkillName = "Swords", Reach = 2 };
+        var attack = Sword().With(new AttackChoices(), spear).WithMap(facts, null, null, targetName: "Brigand");
+        if (allowedByGm)
+            attack = attack.AllowedByGm();
+        attack = attack.With(new AttackChoices(), dagger);
+        Assert.AreEqual(!allowedByGm, attack.IsRefusedByMap);
+        var id = await StartAsync(ligo, brigand, attack);
+
+        var result = await Payments.LockInAttackAsync(Caller, id);
+
+        Assert.AreEqual(confirmed ? LockInStatus.Confirmed : LockInStatus.Refused, result.Status, result.Message);
+        if (!confirmed)
+        {
+            Assert.AreEqual("Brigand is out of reach: 3 m away; the Dagger reaches Range 1 (1 m).", result.Message);
+            Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Nothing charged");
+        }
+    }
+
     [TestMethod]
     public async Task LockInAttackAsync_TwoClicksAtOnce_ChargesOnce()
     {

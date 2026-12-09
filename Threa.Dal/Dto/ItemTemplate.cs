@@ -211,6 +211,13 @@ public class ItemTemplate
     public int? Range { get; set; }
 
     /// <summary>
+    /// How far a melee attack with this weapon reaches, as a range value (design/BATTLE_MAP.md "Decisions on #293",
+    /// stage 17): 1 (1 m between the tokens' edges, the default) or 2 (4 m, "extended melee": polearms and spears).
+    /// An unarmed attack reaches 1 whatever is stored (<c>GameMechanics.Combat.MeleeReach.Of</c>).
+    /// </summary>
+    public int Reach { get; set; } = 1;
+
+    /// <summary>
     /// Absorption values per damage type for armor (JSON).
     /// </summary>
     public string? ArmorAbsorption { get; set; }

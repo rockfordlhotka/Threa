@@ -68,9 +68,20 @@
                                     {
                                         <text> (AV @(w.WeaponAVModifier >= 0 ? "+" : "")@w.WeaponAVModifier)</text>
                                     }
+                                    @if (w.Reach > GameRules.MeleeReach)
+                                    {
+                                        <text> (reach @w.Reach)</text>
+                                    }
                                 </option>
                             }
                         </select>
+                        @if (WeaponReachRefusal() is { } reachRefusal)
+                        {
+                            @* Stage 17: the weapon chosen doesn't reach the target on the battle map *@
+                            <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="attack-reach-refusal">
+                                <i class="bi bi-map"></i> @reachRefusal
+                            </div>
+                        }
                     }
                     else
                     {
@@ -233,7 +244,7 @@
             </div>
             <button class="btn @(IsConfirmed ? "btn-success" : "btn-danger") w-100"
                     @onclick="ToggleConfirm"
-                    disabled="@(IsReadOnly || IsBusy)">
+                    disabled="@(IsReadOnly || IsBusy || !IsConfirmed && WeaponReachRefusal() != null)">
                 @if (IsConfirmed)
                 {
                     <i class="bi bi-check-circle"></i> <text>Confirmed - Click to Edit</text>
@@ -336,6 +347,13 @@
 
     private MeleeWeaponInfo? GetSelectedWeapon() =>
         AvailableWeapons?.Count > 0 ? AvailableWeapons[selectedWeaponIndex] : null;
+
+    // Stage 17: why the battle map refuses the melee attack with the weapon chosen here (it doesn't reach the target),
+    // unless the GM allowed the attack; null when it reaches or there's no map. Locking in is refused the same way
+    private string? WeaponReachRefusal() =>
+        ActionType == TargetingActionType.MeleeAttack && InitialData?.Map is { Known: true } && BuildAttackerData() is { IsRefusedByMap: true } data
+            ? data.MapRefusal
+            : null;
 
     private string GetEffectiveSkillName()
     {

@@ -54,6 +54,16 @@ public sealed record NpcSurroundings
     /// <summary>The GM has locked token movement: the NPC can't <c>move</c> or <c>turn</c>.</summary>
     public bool TokensLocked { get; init; }
 
+    /// <summary>
+    /// How far its melee reaches, a range value (stage 17): the longest reach of its equipped melee weapons (1, or 2 with
+    /// a polearm or spear; 1 unarmed). <see cref="NpcSeenToken.InMeleeReach"/> is within this; an attack with a shorter
+    /// weapon reaches only that weapon's.
+    /// </summary>
+    public int MeleeReach { get; init; } = GameRules.MeleeReach;
+
+    /// <summary>The meters, edge to edge, <see cref="MeleeReach"/> covers (1.25 m, 4.25 m: the tolerance included).</summary>
+    public double MeleeReachMeters { get; init; }
+
     /// <summary>Every token it sees now, nearest first.</summary>
     public IReadOnlyList<NpcSeenToken> Sees { get; init; } = [];
 
@@ -90,7 +100,8 @@ public sealed record NpcSurroundings
 /// A token an NPC sees. <c>Kind</c>: PlayerCharacter, Npc or Object. <c>Meters</c>: between the
 /// tokens' edges; <c>RangeValue</c>: √meters rounded up; <c>Bearing</c>: degrees clockwise from north
 /// (up), with <c>Compass</c>; <c>Cover</c>: the cover it has against the NPC's ranged attack (None,
-/// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee; <c>Moving</c>: it has
+/// Half, ThreeQuarters); <c>InMeleeReach</c>: the NPC can strike it in melee (within its longest melee reach,
+/// <see cref="NpcSurroundings.MeleeReach"/>, edge to edge, with a line of sight); <c>Moving</c>: it has
 /// moved this round; <c>Down</c>: dead or passed out; <c>Facing</c>: the way a character faces, degrees
 /// clockwise from north, with <c>FacingCompass</c> (stage 13; null for an object); <c>OnlySensed</c>: it
 /// isn't seen, only sensed within 1.5 m in the dark (stage 15: unseen for the rules). Stage 16: <c>Light</c>, the
@@ -274,9 +285,6 @@ public sealed class NpcMapQueries
 
         public MapFootprint Footprint(SceneTokenDto token) => MapQueries.Footprint(token, Mps);
 
-        // Squares only on a square grid
-        public double GridMeters => Scene.Document.Grid.Kind == MapGridKind.Square ? Mps : 0;
-
         public int Width => Scene.Document.Grid.WidthSquares;
         public int Height => Scene.Document.Grid.HeightSquares;
     }
@@ -309,9 +317,11 @@ public sealed class NpcMapQueries
     private Task<SceneNpcSight?> SightAsync(Context ctx, int npcId) =>
         _visibility.GetNpcSightAsync(ctx.Scene, ctx.Tokens, CharacterChronicle.TableTime(ctx.Table), npcId);
 
-    /// <summary>What NPC <paramref name="npcId"/> (called <paramref name="npcName"/>) sees around it now.</summary>
+    /// <summary>What NPC <paramref name="npcId"/> (called <paramref name="npcName"/>) sees around it now; a token is in
+    /// its melee reach within <paramref name="reach"/> (a range value, stage 17: the longest of its melee weapons,
+    /// <see cref="MeleeReach.Longest(IEnumerable{CharacterItem})"/>; 1 unarmed).</summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
-    public async Task<NpcSurroundings> GetSurroundingsAsync(Guid tableId, int npcId, string npcName)
+    public async Task<NpcSurroundings> GetSurroundingsAsync(Guid tableId, int npcId, string npcName, int reach = GameRules.MeleeReach)
     {
         await RequireAgentOrGmAsync(tableId);
         var ctx = await LoadAsync(tableId);
@@ -338,13 +348,13 @@ public sealed class NpcMapQueries
             if (!byId.TryGetValue(id, out var t))
                 continue;
             var to = ctx.Footprint(t);
-            var facts = MapQueries.Facts(self, to, ctx.Walls, MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, to.SizeMeters));
+            var facts = MapQueries.Facts(self, to, ctx.Walls);
             var bearing = Bearing(self.Center, to.Center);
             seen.Add(new NpcSeenToken(
                 t.Kind == SceneTokenKind.Character ? t.CharacterId : null,
                 NameOf(t), KindOf(t), Round(t.X), Round(t.Y), Round(facts.Meters), facts.RangeValue, bearing, Compass(bearing),
                 (facts.SuggestedCover == CoverType.Full ? CoverType.ThreeQuarters : facts.SuggestedCover).ToString(),
-                facts.InMeleeReach && facts.HasLineOfSight,
+                facts.InReach(reach) && facts.HasLineOfSight,
                 ctx.Table.IsInCombat && MapMovement.IsMoving(t.MovedThisRound),
                 t.Character is { } c && (c.IsDead || c.IsPassedOut),
                 t.Kind == SceneTokenKind.Character && !SceneView.PlayersSee(t),
@@ -421,6 +431,8 @@ public sealed class NpcMapQueries
             Facing = MapFacing.Whole(me.Rotation),
             FacingCompass = Compass(MapFacing.Whole(me.Rotation)),
             TokensLocked = ctx.Scene.TokensLocked,
+            MeleeReach = MeleeReach.Clamp(reach),
+            MeleeReachMeters = MeleeReach.Meters(reach),
             Sees = seen.OrderBy(s => s.Meters).ToList(),
             LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
             Doors = doors.OrderBy(d => d.Meters).ToList(),
@@ -511,9 +523,11 @@ public sealed class NpcMapQueries
     /// the NPC can take it) allows more; at most <see cref="NpcMoveRequest.MaxMeters"/>.
     /// </summary>
     /// <param name="sprintRefusal">Why the NPC can't take a sprint now, or null when it can.</param>
+    /// <param name="reach">How far its melee reaches, a range value (stage 17: the longest of its melee weapons; 1
+    /// unarmed): toward a character it sees, it stops within this, edge to edge.</param>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
     public async Task<NpcMovePlan> PlanMoveAsync(Guid tableId, int npcId, string npcName, NpcMoveRequest request,
-        Func<SprintKind, string?> sprintRefusal)
+        Func<SprintKind, string?> sprintRefusal, int reach = GameRules.MeleeReach)
     {
         await RequireAgentOrGmAsync(tableId);
         var ctx = await LoadAsync(tableId);
@@ -552,18 +566,18 @@ public sealed class NpcMapQueries
             if (target != null && sight != null && sight.Eye.Sees.Contains(target.Id))
             {
                 targetAt = ctx.Footprint(target);
-                var reach = MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters);
+                var reachMeters = MeleeReach.Meters(reach);
                 var walls = ctx.Walls;
                 var size = self;
                 var at = targetAt;
                 goal = new MapPathGoal
                 {
                     Point = targetAt.Center,
-                    AcceptRadius = reach + self.Radius + targetAt.Radius + MapGeometry.Epsilon,
+                    AcceptRadius = reachMeters + self.Radius + targetAt.Radius + MapGeometry.Epsilon,
                     Accept = p =>
                     {
                         var here = size with { Center = p };
-                        return MapQueries.InMeleeReach(MapGeometry.Distance(here, at), reach)
+                        return MeleeReach.InReach(MapGeometry.Distance(here, at), reach)
                             && Free(p)
                             && MapGeometry.HasLineOfSight(here, at, walls);
                     }
@@ -731,8 +745,7 @@ public sealed class NpcMapQueries
             Sprint = sprint,
             StopsShort = stopsShort,
             Destination = destination,
-            EndsInReach = towardSeen && MapQueries.InMeleeReach(MapGeometry.Distance(self with { Center = end }, targetAt),
-                MapQueries.MeleeReach(ctx.GridMeters, self.SizeMeters, targetAt.SizeMeters)),
+            EndsInReach = towardSeen && MeleeReach.InReach(MapGeometry.Distance(self with { Center = end }, targetAt), reach),
             SprintNote = stopsShort ? allowed.Note : null,
             InCombat = inCombat
         };
