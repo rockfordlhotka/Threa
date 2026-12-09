@@ -90,6 +90,23 @@ public enum TokenRoundSprint
 }
 
 /// <summary>
+/// How a character token's character is standing (design/BATTLE_MAP.md "Prone and crouching (stage 21)";
+/// Rocky 2026-12-08). Against a ranged attack crouching and prone each give +2 TV; a prone token crawls
+/// (1 m a round, no sprint).
+/// </summary>
+public enum TokenPosture
+{
+    /// <summary>Standing: the default.</summary>
+    Standing = 0,
+
+    /// <summary>Crouching: +2 TV against ranged attacks; movement as standing.</summary>
+    Crouching = 1,
+
+    /// <summary>Prone: +2 TV against ranged attacks; crawls 1 m a round; standing up is an action in combat.</summary>
+    Prone = 2
+}
+
+/// <summary>
 /// A token on a scene (design/BATTLE_MAP.md "Tokens"): one row of <c>SceneTokens</c>, so a move is a
 /// single-row write. Positions are the token's middle, in grid squares from the map's top-left.
 /// </summary>
@@ -158,6 +175,12 @@ public class SceneTokenDto
     /// <summary>The token has crossed difficult terrain this round: every move this round has the lower
     /// limit. Cleared with <see cref="MovedThisRound"/>.</summary>
     public bool RoundDifficultTerrain { get; set; }
+
+    /// <summary>
+    /// How a character token's character stands (stage 21): standing, crouching or prone. Kept until changed
+    /// (rounds and combat's end don't clear it); always <see cref="TokenPosture.Standing"/> for an object token.
+    /// </summary>
+    public TokenPosture Posture { get; set; }
 
     /// <summary>
     /// The token's character as stored now (read with the token, not stored with it); null for an

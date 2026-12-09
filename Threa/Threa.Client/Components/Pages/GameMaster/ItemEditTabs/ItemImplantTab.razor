@@ -93,7 +93,7 @@
 {
     @* Not thrown: an implant isn't used up when it fires, and it can't stack *@
     <RangedWeaponSection RangedProps="RangedProps" RangedWeaponDamage="RangedWeaponDamage"
-                         AvailableSkills="AvailableSkills" ShowThrown="false"
+                         AvailableSkills="AvailableSkills" ShowThrown="false" ShotDefault="@($"default for its kind: {Item.DefaultShotEffect(RangedProps)}")"
                          OnRangedChanged="OnRangedChanged" OnRangedDamageChanged="OnRangedDamageChanged" />
 }
 

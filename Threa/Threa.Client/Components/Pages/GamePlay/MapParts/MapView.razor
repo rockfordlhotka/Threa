@@ -25,6 +25,7 @@
 @inject IMapUpdateService MapUpdates
 @inject IMapEffectService MapEffects
 @inject IDataPortal<MapEffectPlayer> effectPlayerPortal
+@inject IDataPortal<GameMechanics.EffectTemplateList> effectTemplateListPortal
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
 
@@ -71,11 +72,28 @@
                 var (moved, limit) = RoundMovement(token);
                 <span class="badge bg-secondary" data-testid="map-round-movement"
                       title="Moved this round, of what the round allows (4 m free; a sprint 9 m, a full-round sprint 25 m)">
-                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round
+                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round@(token.Posture == Threa.Dal.Dto.TokenPosture.Prone ? " (crawling)" : "")
                 </span>
             }
         }
-        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it." : "")</span>
+        @if (view?.HasScene == true && AllowDrag)
+        {
+            @* Stage 21: how the viewer's own tokens stand (the GM: C / Z on a selected token, or the panel's buttons) *@
+            @foreach (var token in view.Tokens?.Where(t => t.IsMine && t.CanMove && t.Kind == Threa.Dal.Dto.SceneTokenKind.Character) ?? [])
+            {
+                <div class="btn-group btn-group-sm" role="group" aria-label="@token.Name's posture" data-testid="map-posture">
+                    @foreach (var (posture, label, title) in Postures)
+                    {
+                        var current = token.Posture == posture;
+                        <button type="button" class="btn @(current ? "btn-warning" : "btn-outline-secondary")" title="@title" aria-pressed="@(current ? "true" : "false")"
+                                @onclick="() => SetPostureAsync(token.Id, posture)" data-testid="map-posture-@posture.ToString().ToLowerInvariant()">
+                            @(view.Tokens!.Count(t => t.IsMine) > 1 && posture == Threa.Dal.Dto.TokenPosture.Standing ? token.Name + ": " : "")@label
+                        </button>
+                    }
+                </div>
+            }
+        }
+        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it; C crouches, Z drops prone (again: stand up)." : "")</span>
     </div>
 
     @if (view is { IsGameMaster: true, HasScene: true } gmView)
@@ -182,6 +200,12 @@
         </div>
     }
 
+    @if (standUpOffer is { } standUp)
+    {
+        <StandUpOfferPanel @key="standUp" Posture="standUp.Posture" Refusal="@standUp.Result.ActionRefusal"
+                           DefaultCostType="standUp.Result.CostType" Busy="standUpBusy" OnConfirm="StandUpAsync" OnCancel="() => standUpOffer = null" />
+    }
+
     @if (sprintOffer is { } offer)
     {
         <SprintOfferPanel @key="offer" Message="@(offer.Result.Refusal ?? string.Empty)" Offer="offer.Result.SprintOffer"
@@ -242,11 +266,20 @@
             }
             @if (view?.IsGameMaster == true)
             {
-                @* Stage 11: the GM sets the area off; every map at the table shows the blast *@
+                @* Stage 11: the GM sets the area off; every map at the table shows the blast. Stage 25: or an
+                   effect template's map effect (the templates that name one) *@
                 <button type="button" class="btn btn-sm btn-outline-danger py-0 order-last" @onclick="PlayTemplateEffectAsync"
-                        title="Show an explosion over the area on every map at the table" data-testid="map-template-play">
+                        title="Show the effect over the area on every map at the table" data-testid="map-template-play">
                     <i class="bi bi-stars"></i> Play effect
                 </button>
+                <select class="form-select form-select-sm py-0 order-last" style="width: auto" title="Which effect plays"
+                        @bind="playEffectTemplateId" data-testid="map-template-play-effect">
+                    <option value="0">Explosion</option>
+                    @foreach (var t in effectTemplatesWithMapEffect)
+                    {
+                        <option value="@t.Id">@t.Name (@t.MapEffect)</option>
+                    }
+                </select>
             }
             <span>
                 <i class="bi bi-bullseye"></i>
@@ -694,6 +727,9 @@
         roundMovement = [];
         // A sprint offer was made against the tokens and round as they were
         sprintOffer = null;
+        // A stand-up offer holds while the token is still prone (stage 21)
+        if (standUpOffer is { } standing && view?.Tokens?.FirstOrDefault(t => t.Id == standing.TokenId)?.Posture != Threa.Dal.Dto.TokenPosture.Prone)
+            standUpOffer = null;
         tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
         // A placed template belongs to its scene; on the same scene it lists who is in it now
         if (template != null && view?.SceneId != templateSceneId)
@@ -702,6 +738,9 @@
             ListTemplateTokens();
         FollowSelectedWall();
         FollowSelectedLight();
+        // The GM's Play effect offers the effect templates that name a map effect (stage 25)
+        if (view?.IsGameMaster == true)
+            StartLoadingEffectTemplates();
         await OnViewChanged.InvokeAsync(view);
     }
 
@@ -780,6 +819,8 @@
                 y = t.Y,
                 sizeMeters = t.SizeMeters,
                 rotation = t.Rotation,
+                // Stage 21: how it stands (a badge on the canvas)
+                posture = t.Posture.ToString(),
                 isNpc = t.IsNpc,
                 hiddenFromPlayers = t.HiddenFromPlayers,
                 // Stage 15: invisible (the GM's view), only sensed in the dark (a player's)
@@ -1578,15 +1619,98 @@
         });
     }
 
-    // The GM sets the placed area template off: an explosion over it on every map at the table
+    // Stage 25: the effect templates that name a map effect, for the GM's Play effect; 0: the explosion. The
+    // list is loaded once, in the background (never on the view's update path), with the GM's first view; a
+    // failed load is tried again with a later view, after a wait that doubles each time (up to 5 minutes). Play
+    // reads it again first, so a template changed, added or deleted meanwhile plays as it is now
+    private IReadOnlyList<GameMechanics.EffectTemplate> effectTemplatesWithMapEffect = [];
+    private bool effectTemplatesLoaded;
+    private bool effectTemplatesLoading;
+    private DateTime effectTemplatesRetryAt = DateTime.MinValue;
+    private TimeSpan effectTemplatesBackoff = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MaxEffectTemplatesBackoff = TimeSpan.FromMinutes(5);
+    private int playEffectTemplateId;
+
+    private void StartLoadingEffectTemplates()
+    {
+        if (effectTemplatesLoaded || effectTemplatesLoading || DateTime.UtcNow < effectTemplatesRetryAt)
+            return;
+        effectTemplatesLoading = true;
+        _ = LoadEffectTemplatesInBackgroundAsync();
+    }
+
+    private async Task LoadEffectTemplatesInBackgroundAsync()
+    {
+        try
+        {
+            if (await ReadEffectTemplatesAsync())
+            {
+                if (!disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            else
+            {
+                effectTemplatesRetryAt = DateTime.UtcNow + effectTemplatesBackoff;
+                effectTemplatesBackoff = TimeSpan.FromTicks(Math.Min(effectTemplatesBackoff.Ticks * 2, MaxEffectTemplatesBackoff.Ticks));
+            }
+        }
+        catch (Exception ex)
+        {
+            // A render after the circuit went away: nothing to show
+            Logger.LogDebug(ex, "Showing the effect templates failed at table {TableId}", TableId);
+        }
+        finally
+        {
+            effectTemplatesLoading = false;
+        }
+    }
+
+    // True when the list was read
+    private async Task<bool> ReadEffectTemplatesAsync()
+    {
+        try
+        {
+            var list = await GameMechanics.EffectTemplateList.GetAllAsync(effectTemplateListPortal);
+            effectTemplatesWithMapEffect = list.Where(t => !string.IsNullOrEmpty(t.MapEffect)).OrderBy(t => t.Name).ToList();
+            effectTemplatesLoaded = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Loading the effect templates failed at table {TableId}", TableId);
+            return false;
+        }
+    }
+
+    // The GM sets the placed area template off: an explosion over it (or the picked effect template's
+    // map effect as it is now, in its color) on every map at the table
     private async Task PlayTemplateEffectAsync()
     {
         if (template == null || view?.HasScene != true)
             return;
         var (x, y, radius) = MapEffectPlayer.BlastOf(template, view.MetersPerSquare);
+        GameMechanics.EffectTemplate? picked = null;
+        if (playEffectTemplateId != 0)
+        {
+            if (!await ReadEffectTemplatesAsync())
+            {
+                actionError = "The effect wasn't played: the effect templates couldn't be read.";
+                return;
+            }
+            picked = effectTemplatesWithMapEffect.FirstOrDefault(t => t.Id == playEffectTemplateId);
+            if (picked == null)
+            {
+                // Deleted, or it no longer names a map effect: never play something else in its place
+                playEffectTemplateId = 0;
+                actionError = "The effect wasn't played: that template was deleted or no longer names a map effect. Pick again.";
+                return;
+            }
+        }
+        var effect = picked?.MapEffect ?? MapEffectNames.Explosion;
+        var color = picked?.MapEffectColor ?? ""; // "": the effect's own color
         try
         {
-            await effectPlayerPortal.ExecuteAsync(TableId, MapEffectNames.Explosion, x, y, radius, ""); // "": the effect's own color
+            await effectPlayerPortal.ExecuteAsync(TableId, effect, x, y, radius, color);
         }
         catch (Exception ex)
         {

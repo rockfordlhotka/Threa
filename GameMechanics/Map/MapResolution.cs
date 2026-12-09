@@ -6,6 +6,7 @@ using GameMechanics.Combat;
 using GameMechanics.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Threa.Dal.Dto;
 
 namespace GameMechanics.Map;
 
@@ -24,11 +25,15 @@ internal sealed record MapTokenPlace(double X, double Y, double Elevation, doubl
 /// <item>called off, with the reason (refunded, never rolled), when the target is now out of the melee weapon's reach,
 /// beyond the ranged weapon's Extreme range, behind a wall (no line of sight) or out of the attacker's sight (it saw or
 /// sensed it when the attack was built and does neither now; a medical action's patient out of Range 1 too), unless the
-/// GM allowed the attack anyway (<see cref="TargetingAttackerData.MapOverride"/>);</item>
+/// GM allowed the attack anyway (<see cref="TargetingAttackerData.MapOverride"/>); the reason gives no distance when
+/// either token is one players aren't shown (a GM-hidden NPC: the other side's player reads it);</item>
 /// <item>else, against a ranged attack: an attacker who moved since is moving (-2 AV), a defender who moved since is
-/// moving (+2 TV), the range category (the base TV) and the cover come from where the tokens are now; against melee and
-/// ranged, the light's modifier from the light on the target now. Each only where the value is still the one the map
-/// filled in when the attack was built: a value a side changed by hand stays theirs.</item>
+/// moving (+2 TV), the range category (the base TV), the cover and the defender's prone/crouching (stage 21) come from
+/// where the tokens are and how the defender's lies now; against melee and ranged, the light's modifier from the light
+/// on the target now. Each only where the value is still one the map filled in (the default from the facts the attack
+/// was built with, <see cref="TargetingAttackerData.MapFilledFrom"/>, or from those read again since; the posture also
+/// as the defender's token lay at lock-in, <see cref="TargetingDefenderData.MapPosture"/>): a value a side changed by
+/// hand stays theirs.</item>
 /// </list>
 /// Firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's facts, or a
 /// map that can't tell now (no scene, a token gone), resolves as it is.
@@ -39,7 +44,8 @@ public static class MapResolution
     /// How the exchange resolves with the map's facts <paramref name="now"/>: null when nothing changes, else the sides
     /// to roll with and what changed, or the reason it is called off.
     /// </summary>
-    /// <param name="attack">The attack as locked in (its <see cref="TargetingAttackerData.Map"/> are the facts taken when it was built).</param>
+    /// <param name="attack">The attack as locked in (its <see cref="TargetingAttackerData.Map"/> are the facts taken when it was
+    /// built or read again at lock-in; <see cref="TargetingAttackerData.MapFilledFrom"/> those its defaults came from).</param>
     /// <param name="defense">The defense as locked in.</param>
     /// <param name="now">The facts taken again now (<see cref="MapQueries.GetFactsAtResolutionAsync"/>).</param>
     /// <param name="attackerMovedSince">The attacker's token moved since the attack's facts were taken (<see cref="MovedSince"/>).</param>
@@ -93,6 +99,7 @@ public static class MapResolution
         // The defender's side: cover and moving (ranged), the light (melee and ranged)
         var cover = defense.Cover;
         bool defenderMoving = defense.IsMoving;
+        bool isProne = defense.IsProne, isCrouching = defense.IsCrouching;
         int lightTV = defense.LightTV;
         if (ranged)
         {
@@ -109,6 +116,20 @@ public static class MapResolution
                 defenderMoving = targetMovingNow;
                 defenseChanges.Add($"{defenderName} moved: +2 TV");
             }
+            // Prone or crouching (stage 21): as the defender's token lies now, where the defense's posture is the one the map
+            // filled in (its token as the defense was locked in, or the attack's facts)
+            if ((PostureIs(defense, defense.MapPosture) || PostureIs(defense, then.TargetPosture) || PostureIs(defense, current.TargetPosture))
+                && !PostureIs(defense, now.TargetPosture))
+            {
+                isProne = now.TargetPosture == TokenPosture.Prone;
+                isCrouching = now.TargetPosture == TokenPosture.Crouching;
+                defenseChanges.Add(now.TargetPosture switch
+                {
+                    TokenPosture.Prone => $"{defenderName} is now prone: +2 TV",
+                    TokenPosture.Crouching => $"{defenderName} is now crouching: +2 TV",
+                    _ => $"{defenderName} is now standing: no +2 TV for prone or crouching"
+                });
+            }
         }
         var lightNow = LightRules.Attack(type, now.TargetLight);
         if (MapFilled(defense.LightTV, LightRules.Attack(type, then.TargetLight).Value, LightRules.Attack(type, current.TargetLight).Value)
@@ -121,9 +142,13 @@ public static class MapResolution
         if (attackChanges.Count == 0 && defenseChanges.Count == 0)
             return null;
         var resolvedAttack = attack.AtResolution(now, nowCategory, refusal, range, isMoving, attackChanges, defenseChanges);
-        var resolvedDefense = defense.AtResolution(cover, defenderMoving, lightTV);
+        var resolvedDefense = defense.AtResolution(cover, defenderMoving, lightTV, isProne, isCrouching);
         return new ExchangeAtResolution(resolvedAttack, resolvedDefense, [.. attackChanges, .. defenseChanges]);
     }
+
+    // Whether the defense's prone/crouching are what the map fills in for a token lying `posture` (MapTargeting.DefenderProne)
+    private static bool PostureIs(TargetingDefenderData defense, TokenPosture? posture) =>
+        posture is { } p && defense.IsProne == (p == TokenPosture.Prone) && defense.IsCrouching == (p == TokenPosture.Crouching);
 
     // A value the map filled in: equal to its default from the facts it was built from or the facts read since
     private static bool MapFilled<T>(T value, T fromBuilt, T fromCurrent) =>

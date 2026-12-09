@@ -17,6 +17,7 @@
 @inject IDataPortal<TokenPlacer> placerPortal
 @inject IDataPortal<TokenRemover> removerPortal
 @inject IDataPortal<TokenSizer> sizerPortal
+@inject IDataPortal<TokenPostureSetter> posturePortal
 @inject IDataPortal<TokenNoticeSetter> noticePortal
 @inject IDataPortal<TokenLockSetter> lockPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
@@ -150,6 +151,12 @@
                                             title="Size: @Meters(t.SizeMeters) m@(t.SizeSetByGm ? " (sized by you)" : "")" aria-label="Size @t.Name's token"
                                             @onclick="() => PickSize(t)" data-testid="gm-map-token-size-pick">
                                         <i class="bi bi-arrows-angle-expand"></i>
+                                    </button>
+                                    @* Stage 21: how it stands; a click moves it on (Standing, Crouching, Prone), free for the GM *@
+                                    <button type="button" class="btn btn-link p-0 text-white text-decoration-none" style="font-size: 0.65rem; line-height: 1;"
+                                            title="@MapMovement.Describe(t.Posture) (click: @MapMovement.Describe(NextPosture(t.Posture)))" aria-label="Change @t.Name's posture"
+                                            disabled="@busy" @onclick="() => CyclePostureAsync(t)" data-testid="gm-map-token-posture">
+                                        @(t.Posture switch { Threa.Dal.Dto.TokenPosture.Crouching => "CROUCH", Threa.Dal.Dto.TokenPosture.Prone => "PRONE", _ => "STAND" })
                                     </button>
                                 }
                                 <button type="button" class="btn-close btn-close-white" style="font-size: 0.55rem;" aria-label="Remove @t.Name from the map"
@@ -455,6 +462,17 @@
         if (await RunAsync(() => sizerPortal.ExecuteAsync(TableId, tokenId, sizeMeters), "The token wasn't sized"))
             sizingTokenId = null;
     }
+
+    // Stage 21: Standing, then Crouching, then Prone, then Standing again
+    private static Threa.Dal.Dto.TokenPosture NextPosture(Threa.Dal.Dto.TokenPosture posture) => posture switch
+    {
+        Threa.Dal.Dto.TokenPosture.Standing => Threa.Dal.Dto.TokenPosture.Crouching,
+        Threa.Dal.Dto.TokenPosture.Crouching => Threa.Dal.Dto.TokenPosture.Prone,
+        _ => Threa.Dal.Dto.TokenPosture.Standing
+    };
+
+    private Task CyclePostureAsync(SceneTokenInfo token) =>
+        RunAsync(() => posturePortal.ExecuteAsync(TableId, token.Id, NextPosture(token.Posture)), "The posture wasn't changed");
 
     private static string Meters(double meters) => meters.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 }

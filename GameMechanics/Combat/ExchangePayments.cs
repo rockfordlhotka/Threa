@@ -308,6 +308,11 @@ public sealed class ExchangePayments : IDisposable
                 && await AttackerUnseenAsync(caller, interaction))
                 return new LockInResult(LockInStatus.Refused, DefenseOptions.UnseenAttackerReason, false);
 
+            // Stage 19: how the defender's token lies as the defense is locked in (stage 21's prone/crouching default), so a
+            // value the map filled in follows its posture when the exchange resolves and one set by hand stays
+            if (data.MapPosture is null && interaction.AttackerData is { ActionType: TargetingActionType.RangedAttack, FiredBlind: false, Map.Known: true })
+                data = data.WithMapPosture(await RunAsAsync(caller, sp => DefenderPostureNowAsync(sp, interaction.TableId, interaction.DefenderId)));
+
             var (refusal, paid) = await RunAsAsync(caller, sp => InUnit(sp, async (portal, combat) =>
             {
                 var stored = await portal.FetchAsync(interaction.DefenderId);
@@ -650,6 +655,22 @@ public sealed class ExchangePayments : IDisposable
         }
     }
 
+    // How the defender's token stands now (stage 21), for a passive defense built at the end of the round and for a defense's
+    // lock-in (stage 19); null (the attack's map facts then) when it can't be read: the posture is a default, never a reason
+    // to fail the round or the lock-in
+    private async Task<Threa.Dal.Dto.TokenPosture?> DefenderPostureNowAsync(IServiceProvider sp, Guid tableId, int defenderId)
+    {
+        try
+        {
+            return await sp.GetRequiredService<Map.MapQueries>().PostureOfAsync(tableId, defenderId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Reading the posture of character {CharacterId} at table {TableId} failed; using the attack's map facts", defenderId, tableId);
+            return null;
+        }
+    }
+
     // One exchange at the end of the round, on its live state, holding its gate
     private async Task<string?> EndExchangeLockedAsync(Books books, IPrincipal gm, Guid id, bool defenderAtTable, string occasion)
     {
@@ -679,6 +700,8 @@ public sealed class ExchangePayments : IDisposable
                     var defender = await sp.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(live.DefenderId);
                     var options = await DefenseOptions.ForCharacterAsync(defender,
                         sp.GetRequiredService<Threa.Dal.ICharacterItemDal>(), sp.GetRequiredService<Threa.Dal.ISkillDal>());
+                    // As the defender's token stands now (stage 21), not as it stood when the attack was made
+                    var postureNow = await DefenderPostureNowAsync(sp, live.TableId, live.DefenderId);
                     // With the cover the map suggests against a ranged attack (design/BATTLE_MAP.md "Cover")
                     return options.Build(new DefenseChoices
                     {
@@ -686,6 +709,9 @@ public sealed class ExchangePayments : IDisposable
                         Cover = Map.MapTargeting.DefenderCover(live.AttackerData),
                         // ...and moving, when the defender's token moved this round (stage 8)
                         IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData),
+                        // ...and prone or crouching, as its token stands (stage 21)
+                        IsProne = Map.MapTargeting.DefenderProne(live.AttackerData, postureNow),
+                        IsCrouching = Map.MapTargeting.DefenderCrouching(live.AttackerData, postureNow),
                         // ...and the light's modifier (stage 16: dim, unseen, firing blind)
                         LightTV = Map.MapTargeting.DefenderLightTV(live.AttackerData)
                     });

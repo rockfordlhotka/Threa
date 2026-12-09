@@ -110,6 +110,30 @@ public static class MapTargeting
         attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetMoving: true };
 
     /// <summary>
+    /// Whether the defender against <paramref name="attack"/> is prone, as the map says (its token's posture, stage 21;
+    /// +2 TV against a ranged attack only, as the rules have it): the defense's starting "prone", which the defender (or
+    /// the GM) can change, as "moving" is. <paramref name="now"/> is the defender's token's posture as it stands when the
+    /// defense is built (<see cref="MapQueries.PostureOfAsync"/>: a defender who drops prone after seeing the attack gets
+    /// it); without one (no map or token now), the posture in the attack's map facts. False for melee, medical or without
+    /// a map.
+    /// </summary>
+    public static bool DefenderProne(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now = null) =>
+        DefenderPosture(attack, now) == Threa.Dal.Dto.TokenPosture.Prone;
+
+    /// <summary>
+    /// Whether the defender against <paramref name="attack"/> is crouching, as the map says (stage 21; +2 TV against a
+    /// ranged attack only): the defense's starting "crouching", from <paramref name="now"/> as for
+    /// <see cref="DefenderProne"/>. False for melee, medical or without a map.
+    /// </summary>
+    public static bool DefenderCrouching(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now = null) =>
+        DefenderPosture(attack, now) == Threa.Dal.Dto.TokenPosture.Crouching;
+
+    // The defender's posture for a ranged attack: as its token stands now, else as the attack's facts have it
+    private static Threa.Dal.Dto.TokenPosture? DefenderPosture(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now) =>
+        attack.ActionType != TargetingActionType.RangedAttack ? null
+        : now ?? (attack.Map is { Known: true } facts ? facts.TargetPosture : null);
+
+    /// <summary>
     /// The light modifier the map suggests against <paramref name="attack"/> (stage 16, <see cref="LightRules.Attack"/>):
     /// from the light on the target as the attacker saw it when the attack was built (dim ranged +1 TV, unseen melee
     /// +2 TV) and firing blind at a spot (ranged +4 TV, melee +2); none without a map, in bright light or for a

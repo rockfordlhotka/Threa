@@ -22,7 +22,8 @@
 // a drag) and pins (NoteMoved / NoteClicked), and a click on empty map calls PlaceAt (the page
 // decides what goes there: a note, a picture, an object token).
 // Effects (stage 11): playEffect draws a named, transient animation (shot, impact, explosion...)
-// the server sent this viewer; nothing persists after it ends.
+// the server sent this viewer; nothing persists after it ends. Stage 25 added the weapon kinds'
+// defaults (arrow, bolt, tracer, thrown) and aura (an effect template put on someone).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -482,6 +483,42 @@ class ThreaMap {
         this.applyFacing(token);
     }
 
+    /** How a shown token stands as drawn (stage 21; for browser tests): 'Standing', 'Crouching' or 'Prone'; null if not shown. */
+    postureOf(id) {
+        const token = this.tokens.get(id);
+        if (!token) return null;
+        return token.drawnPosture || 'Standing';
+    }
+
+    // ----- Posture (stage 21) -----
+    // A character token that crouches or lies prone gets a badge on its lower edge ("CROUCH", "PRONE"), and a prone
+    // one is drawn a little flattened, so it reads as lying down at a glance; standing shows nothing.
+
+    drawPosture(token) {
+        const data = token.data;
+        const posture = data.kind === 'Object' ? 'Standing' : (data.posture || 'Standing');
+        const r = token.radius;
+        if (token.drawnPosture === posture && token.postureRadius === r) return;
+        token.drawnPosture = posture;
+        token.postureRadius = r;
+        token.posture.removeChildren().forEach(c => c.destroy());
+        // Prone: the disc, art and ring squashed top to bottom (the facing notch and handle stay round)
+        const flat = posture === 'Prone' ? 0.72 : 1;
+        for (const part of [token.disc, token.art, token.ring, token.text]) part.scale.y = flat;
+        if (posture === 'Standing') return;
+        const label = new Text({
+            text: posture === 'Prone' ? 'PRONE' : 'CROUCH',
+            style: { fontFamily: 'sans-serif', fontSize: Math.max(8, r * 0.34), fill: 0xffffff, fontWeight: 'bold' }
+        });
+        label.anchor.set(0.5);
+        const w = label.width + Math.max(6, r * 0.2), h = label.height + Math.max(2, r * 0.08);
+        const pill = new Graphics().roundRect(-w / 2, -h / 2, w, h, h / 2)
+            .fill({ color: posture === 'Prone' ? 0x8b1a1a : 0x6b4f00, alpha: 0.92 })
+            .stroke({ width: Math.max(1, r * 0.04), color: 0x000000, alpha: 0.8 });
+        token.posture.addChild(pill, label);
+        token.posture.position.set(0, r * flat * 0.78);
+    }
+
     /** The way a shown token faces now, as drawn (for browser tests); null if not shown. */
     facingOf(id) {
         const token = this.tokens.get(id);
@@ -630,6 +667,16 @@ class ThreaMap {
             return true;
         }
         const key = (e.key || '').toLowerCase();
+        // Stage 21: C crouches (again: stands), Z drops prone (again: stands up), a character token only
+        if ((key === 'c' || key === 'z') && !e.shiftKey && token.data.kind !== 'Object') {
+            e.preventDefault();
+            // A held key repeats: one press is one change (else holding it flips the posture back and forth)
+            if (e.repeat) return true;
+            const now = token.data.posture || 'Standing';
+            const want = key === 'c' ? (now === 'Crouching' ? 'Standing' : 'Crouching') : (now === 'Prone' ? 'Standing' : 'Prone');
+            this.dotnet?.invokeMethodAsync('SetPosture', token.data.id, want).catch(() => { });
+            return true;
+        }
         if (key !== 'q' && key !== 'e') return false;
         e.preventDefault();
         const step = e.shiftKey ? 15 : 45;
@@ -789,9 +836,11 @@ class ThreaMap {
         const notch = new Graphics();
         const handle = new Graphics();
         facing.addChild(notch, handle);
-        view.addChild(disc, text, art, ring, label, facing);
+        // Stage 21: the posture badge (crouching, prone), over the ring
+        const posture = new Container();
+        view.addChild(disc, text, art, ring, posture, label, facing);
         this.layers.tokens.addChild(view);
-        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0, facing, notch, handle };
+        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0, facing, notch, handle, posture, drawnPosture: null };
         view.threaToken = token;
         return token;
     }
@@ -821,6 +870,8 @@ class ThreaMap {
         }
         // Stage 13: the notch and handle follow the token's shape, selection and facing
         this.drawFacing(token, shape);
+        // Stage 21: how it stands
+        this.drawPosture(token);
         if (token.artUrl !== (data.imageUrl || null) || shape) this.updateArt(token, data.imageUrl || null);
         // Only this viewer's drag holds the position (a turn doesn't: a move during it still shows)
         if (!(this.gesture && this.gesture.kind === 'token' && this.gesture.token === token)) {
@@ -1177,8 +1228,9 @@ class ThreaMap {
             if (this.scene) {
                 x = Math.min(Math.max(x, 0), this.scene.widthSquares);
                 y = Math.min(Math.max(y, 0), this.scene.heightSquares);
-                // On a square grid a dropped token settles in the middle of its square
-                if (this.scene.gridKind === 'Square') {
+                // On a square grid a dropped token settles in the middle of its square; a prone one
+                // doesn't (stage 21: crawling is 1 m a round, less than a usual 1.5 m square)
+                if (this.scene.gridKind === 'Square' && token.data.posture !== 'Prone') {
                     x = Math.min(Math.floor(x), this.scene.widthSquares - 1) + 0.5;
                     y = Math.min(Math.floor(y), this.scene.heightSquares - 1) + 0.5;
                 }
@@ -2748,6 +2800,33 @@ function sparks(g, fx, x, y, r, t, s, count) {
     g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 1 - t, cap: 'round' });
 }
 
+// Where something flying from fx.from to fx.to is at k (0 to 1), lifted into an arc of height
+// lift × the distance (drawn sideways on the map: up the screen), and the way it points
+function flight(fx, k, lift) {
+    const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const h = lift * length;
+    const x = fx.from.x + dx * k, y = fx.from.y + dy * k - 4 * h * k * (1 - k);
+    // The slope of the arc: the straight line's, bent by the arc's rise or fall
+    const angle = Math.atan2(dy - 4 * h * (1 - 2 * k), dx);
+    return { x, y, angle };
+}
+
+// An arrow or bolt at (x, y) pointing along angle: a shaft of length, a head, maybe fletching
+function projectile(g, x, y, angle, length, s, color, { head = 0.15, width = 0.035, fletch = false } = {}) {
+    const c = Math.cos(angle), n = Math.sin(angle);
+    const tx = x - c * length, ty = y - n * length;
+    g.moveTo(tx, ty).lineTo(x, y).stroke({ width: Math.max(2 * s, BASE * width), color, alpha: 0.95, cap: 'round' });
+    const hl = BASE * head, hw = hl * 0.55;
+    g.poly([x + c * hl, y + n * hl, x - n * hw, y + c * hw, x + n * hw, y - c * hw]).fill({ color: 0xeceff1 });
+    if (fletch) {
+        const f = BASE * 0.12;
+        for (const side of [-1, 1])
+            g.moveTo(tx + c * f, ty + n * f).lineTo(tx - c * f * 0.3 - n * f * side, ty - n * f * 0.3 + c * f * side);
+        g.stroke({ width: Math.max(2 * s, BASE * 0.03), color: 0xef5350, alpha: 0.9, cap: 'round' });
+    }
+}
+
 // The effects: duration (ms), default color, whether it travels to its end (an impact there
 // waits for it), how far through a reduced-motion marker is drawn (still), and a frame
 const EFFECTS = {
@@ -2784,6 +2863,80 @@ const EFFECTS = {
                 .stroke({ width: Math.max(8 * s, BASE * 0.2) * pulse, color: fx.color, alpha: 0.35 * alpha, cap: 'round' });
             g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
                 .stroke({ width: Math.max(3 * s, BASE * 0.06), color: 0xffffff, alpha: 0.9 * alpha, cap: 'round' });
+        }
+    },
+    // Stage 25: the defaults by weapon kind (an arrow, a bolt, a firearm's tracer, a thrown object)
+    arrow: {
+        ms: 480, color: 0xd7ccc8, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // A slight arc (an arrow's flight), the arrow pointing along it
+            const p = flight(fx, Math.min(1, t * 1.1), 0.08);
+            projectile(g, p.x, p.y, p.angle, BASE * 0.55, s, fx.color, { head: 0.16, fletch: true });
+        }
+    },
+    bolt: {
+        ms: 300, color: 0xb0bec5, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // Flat and fast: short, heavy, a square-ish head
+            const p = flight(fx, Math.min(1, t * 1.1), 0.02);
+            projectile(g, p.x, p.y, p.angle, BASE * 0.35, s, fx.color, { head: 0.12, width: 0.05 });
+        }
+    },
+    tracer: {
+        ms: 220, color: 0xffb300, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+            const length = Math.hypot(dx, dy) || 1;
+            const head = Math.min(1, t * 1.25);
+            const tail = Math.max(0, head - Math.min(1, BASE * 2 / length));
+            // A thin, bright streak
+            g.moveTo(fx.from.x + dx * tail, fx.from.y + dy * tail).lineTo(fx.from.x + dx * head, fx.from.y + dy * head)
+                .stroke({ width: Math.max(2 * s, BASE * 0.035), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(fx.from.x + dx * head, fx.from.y + dy * head, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 0.95 });
+            // The muzzle flash, then a wisp of smoke at the muzzle
+            if (t < 0.35) EFFECTS['muzzle-flash'].draw(g, fx, t / 0.35, s);
+            const back = Math.atan2(dy, dx);
+            g.circle(fx.from.x + Math.cos(back) * BASE * 0.25, fx.from.y + Math.sin(back) * BASE * 0.25 - BASE * 0.2 * t,
+                BASE * (0.08 + 0.12 * t)).fill({ color: 0x9e9e9e, alpha: 0.4 * (1 - t) });
+        }
+    },
+    thrown: {
+        ms: 600, color: 0xcfd8dc, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // A higher arc, spinning end over end
+            const p = flight(fx, Math.min(1, t * 1.05), 0.22);
+            const spin = t * Math.PI * 6;
+            const r = BASE * 0.2;
+            g.moveTo(p.x - Math.cos(spin) * r, p.y - Math.sin(spin) * r).lineTo(p.x + Math.cos(spin) * r, p.y + Math.sin(spin) * r)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(p.x, p.y, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 0.9 });
+            // Its shadow on the straight line below it
+            const gx = fx.from.x + (fx.to.x - fx.from.x) * Math.min(1, t * 1.05), gy = fx.from.y + (fx.to.y - fx.from.y) * Math.min(1, t * 1.05);
+            g.ellipse(gx, gy, BASE * 0.12, BASE * 0.06).fill({ color: 0x000000, alpha: 0.25 });
+        }
+    },
+    // Stage 25: an effect put on someone (a buff, a spell): a shimmering ring and rising sparkles
+    aura: {
+        ms: 1300, color: 0xb388ff, still: 0.35,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const R = fx.radius || BASE * 0.65;
+            const alpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+            const pulse = 1 + 0.08 * Math.sin(t * 30);
+            g.circle(p.x, p.y, R * pulse).fill({ color: fx.color, alpha: 0.18 * alpha })
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.9 * alpha });
+            g.circle(p.x, p.y, R * 0.7 * pulse).stroke({ width: Math.max(1 * s, BASE * 0.02), color: 0xffffff, alpha: 0.6 * alpha });
+            for (let i = 0; i < 8; i++) {
+                const phase = (t * 1.2 + fx.seed[i]) % 1;
+                const a = fx.seed[i + 8] * Math.PI * 2;
+                const x = p.x + Math.cos(a) * R * 0.8 * fx.seed[i + 16];
+                const y = p.y + Math.sin(a) * R * 0.8 * fx.seed[i + 16] - phase * BASE * 0.8;
+                g.circle(x, y, Math.max(1.5 * s, BASE * 0.03)).fill({ color: 0xffffff, alpha: alpha * (1 - phase) });
+            }
         }
     },
     'muzzle-flash': {

@@ -304,27 +304,67 @@ public class EffectSetter : CommandBase<EffectSetter>
             changeDuration, changeNextEffect: true, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
 
     /// <summary>
+    /// As the other overloads, and a new effect (<paramref name="effectId"/> null) plays
+    /// <paramref name="mapEffect"/> in <paramref name="mapEffectColor"/> at the character's token on the
+    /// table's active scene once it's saved (design/BATTLE_MAP.md "Built (stage 25)": the GM's effect
+    /// form with a template's map effect; a name that plays at a point, else nothing plays). The map
+    /// effect never fails the change.
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration, string? nextEffectJson,
+        string? mapEffect, string? mapEffectColor,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] IChildDataPortal<EffectRecord> effectPortal,
+        [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] Map.MapEffectPublisher? mapEffects) =>
+        SetAsync(tableId, characterId, effectId, effectType, name, description, behaviorState, durationSeconds,
+            changeDuration, changeNextEffect: true, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork,
+            effectId == null ? mapEffects : null, mapEffect, mapEffectColor);
+
+    /// <summary>
     /// Puts a new effect made from <paramref name="template"/> (its type, name, description, state,
     /// duration and next effect) on character <paramref name="characterId"/> at the table: what the
     /// GM's effect form does with a template. For a battle map trigger the GM set up
     /// (design/BATTLE_MAP.md "Built (stage 9)", <c>SceneTriggers</c>): the trigger's prompt is the GM's
-    /// to apply, an automatic trigger the GM made automatic, so the caller has checked who may.
+    /// to apply, an automatic trigger the GM made automatic, so the caller has checked who may. The
+    /// template's map effect (stage 25) plays at the character's token once it's saved, given
+    /// <paramref name="mapEffects"/>; it never fails the change.
     /// </summary>
     internal static Task ApplyTemplateAsync(Guid tableId, int characterId, EffectTemplateDto template,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        ITableDal tableDal, IUnitOfWork unitOfWork) =>
+        ITableDal tableDal, IUnitOfWork unitOfWork, Map.MapEffectPublisher? mapEffects = null) =>
         SetAsync(tableId, characterId, null, template.EffectType, template.Name, template.Description,
             // The template's state as stored (as EffectTemplate.ToNextEffect takes it)
             template.StateJson ?? new Effects.EffectState().Serialize(),
             EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue), changeDuration: true,
-            changeNextEffect: true, NextEffect.ToJson(template.NextEffect), characterPortal, effectPortal, tableDal, unitOfWork);
+            changeNextEffect: true, NextEffect.ToJson(template.NextEffect), characterPortal, effectPortal, tableDal, unitOfWork,
+            mapEffects, template.MapEffect, template.MapEffectColor);
 
     private static Task SetAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
         string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         bool changeNextEffect, string? nextEffectJson,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        ITableDal tableDal, IUnitOfWork unitOfWork) =>
-        GmCharacterChange.RunAsync(tableId, characterId, async character =>
+        ITableDal tableDal, IUnitOfWork unitOfWork,
+        Map.MapEffectPublisher? mapEffects = null, string? mapEffect = null, string? mapEffectColor = null) =>
+        unitOfWork.RunAsync(async () =>
+        {
+            var added = await ChangeAsync(tableId, characterId, effectId, effectType, name, description, behaviorState,
+                durationSeconds, changeDuration, changeNextEffect, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
+            // Stage 25: the new effect's map effect at the token, queued only once the character is saved (a
+            // failed save throws past this, so a caller that catches it and commits plays nothing), and played
+            // once the unit commits (never failing it)
+            if (added && mapEffects != null)
+                await mapEffects.PlayOnCharacterAfterCommitAsync(unitOfWork, tableId, characterId, mapEffect, mapEffectColor);
+        });
+
+    // Makes the change and saves the character; true when it added a new effect
+    private static async Task<bool> ChangeAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
+        string? description, string behaviorState, long? durationSeconds, bool changeDuration,
+        bool changeNextEffect, string? nextEffectJson,
+        IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
+        ITableDal tableDal, IUnitOfWork unitOfWork)
+    {
+        var added = false;
+        await GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
             var now = character.CurrentGameTimeSeconds;
             if (effectId is Guid id)
@@ -350,8 +390,11 @@ public class EffectSetter : CommandBase<EffectSetter>
                 effect.Source = "GM";
                 effect.NextEffect = NextEffect.FromJson(nextEffectJson);
                 character.Effects.AddEffect(effect);
+                added = true;
             }
         }, characterPortal, tableDal, unitOfWork, syncClock: true);
+        return added;
+    }
 }
 
 /// <summary>

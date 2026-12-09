@@ -370,6 +370,98 @@ public class MapResolutionTests : TestBase
 
     #endregion
 
+    #region Posture (stage 21)
+
+    private async Task SetPostureAsync(int characterId, TokenPosture posture)
+    {
+        var token = (await Scenes.GetTokensAsync(_sceneId)).Single(t => t.CharacterId == characterId);
+        await Scenes.SetTokenPostureAsync(token.Id, posture);
+    }
+
+    /// <summary>The defense locked in first (with the token lying <paramref name="atDefense"/>), then the token lies
+    /// <paramref name="atResolution"/>, then the attack is locked in: the exchange resolves.</summary>
+    private async Task<TargetingInteraction> DefendThenResolveAsync(int ligo, int brigand, TargetingAttackerData attack,
+        TokenPosture atDefense, TokenPosture atResolution, Func<TargetingDefenderData, TargetingDefenderData>? byHand = null)
+    {
+        var id = await StartAsync(ligo, brigand, attack);
+        await SetPostureAsync(brigand, atDefense);
+        var defense = Passive(attack);
+        // As the defense panel starts it: prone/crouching from the token as it lies when the defense is built
+        defense = new TargetingDefenderData
+        {
+            DefenseType = defense.DefenseType, DodgeAS = defense.DodgeAS, Cover = defense.Cover, IsMoving = defense.IsMoving,
+            LightTV = defense.LightTV,
+            IsProne = MapTargeting.DefenderProne(attack, atDefense), IsCrouching = MapTargeting.DefenderCrouching(attack, atDefense)
+        };
+        if (byHand != null)
+            defense = byHand(defense);
+        var lockIn = await Payments.LockInDefenseAsync(Caller, id, defense);
+        Assert.IsTrue(lockIn.Confirmed, lockIn.Message);
+        await SetPostureAsync(brigand, atResolution);
+        var attackLockIn = await Payments.LockInAttackAsync(Caller, id);
+        Assert.IsTrue(attackLockIn.Confirmed, attackLockIn.Message);
+        return Targeting.GetInteraction(id)!;
+    }
+
+    // Rocky 2026-12-08 (#332 review): a map-filled prone/crouching follows the defender's token as it lies at resolution,
+    // ranged only; the change is said
+    [TestMethod]
+    [DataRow(TokenPosture.Standing, TokenPosture.Prone, true, false, "Brigand is now prone: +2 TV", DisplayName = "Dropped prone after defending: +2 TV")]
+    [DataRow(TokenPosture.Standing, TokenPosture.Crouching, false, true, "Brigand is now crouching: +2 TV", DisplayName = "Crouched after defending")]
+    [DataRow(TokenPosture.Prone, TokenPosture.Standing, false, false, "Brigand is now standing: no +2 TV for prone or crouching", DisplayName = "Prone when defending (filled in then), stood up since")]
+    [DataRow(TokenPosture.Prone, TokenPosture.Prone, true, false, null, DisplayName = "Still prone: nothing changes")]
+    public async Task Resolve_RangedDefenderPostureChanged_MapFilledPostureFollows(TokenPosture atDefense, TokenPosture atResolution,
+        bool prone, bool crouching, string? change)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand)); // built with the Brigand standing
+
+        var interaction = await DefendThenResolveAsync(ligo, brigand, attack, atDefense, atResolution);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(prone, interaction.DefenderData!.IsProne);
+        Assert.AreEqual(crouching, interaction.DefenderData.IsCrouching);
+        Assert.AreEqual(6 + (prone || crouching ? 2 : 0), interaction.Resolution!.DefenderTV, "Short range, +2 lying low");
+        if (change is null)
+            Assert.AreEqual(0, interaction.Resolution.MapChanges.Count, string.Join(" | ", interaction.Resolution.MapChanges));
+        else
+            CollectionAssert.AreEqual(new[] { change }, interaction.Resolution.MapChanges);
+    }
+
+    // Prone ticked by hand (the token standing) stays the defender's, whatever the token does
+    [TestMethod]
+    public async Task Resolve_PostureSetByHand_StaysTheDefenders()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+
+        var interaction = await DefendThenResolveAsync(ligo, brigand, attack, TokenPosture.Standing, TokenPosture.Crouching,
+            d => new TargetingDefenderData { DefenseType = d.DefenseType, DodgeAS = d.DodgeAS, IsProne = true });
+
+        Assert.IsTrue(interaction.DefenderData!.IsProne);
+        Assert.IsFalse(interaction.DefenderData.IsCrouching);
+        Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
+    }
+
+    // Posture is a ranged modifier: a melee attack's defense is as it was
+    [TestMethod]
+    public async Task Resolve_MeleeDefenderDroppedProne_NothingChanges()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandX: 2.5);
+        var attack = Sword(await Queries.GetFactsAsync(TableId, ligo, brigand));
+
+        var interaction = await DefendThenResolveAsync(ligo, brigand, attack, TokenPosture.Standing, TokenPosture.Prone);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.IsFalse(interaction.DefenderData!.IsProne);
+        Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
+    }
+
+    #endregion
+
     #region Called off
 
     [TestMethod]

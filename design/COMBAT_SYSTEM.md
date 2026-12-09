@@ -332,13 +332,14 @@ the GM decides whether the shot hit them: nothing is rolled or applied.
 facts are taken again when the exchange **resolves**, from where the tokens are then, so moving during an
 exchange counts. Against a **ranged** attack, an attacker who moved since the attack was set up is
 **moving (-2 AV)** and a defender who moved is **moving (+2 TV)**; the **range category** (the base TV)
-and the **cover** come from where they are now; the light's modifier follows the light on the target now
-(melee too). Only what the map filled in follows it: a value a side **changed by hand stays theirs**. A
+and the **cover** come from where they are now, and the defender's **prone or crouching** (+2 TV) from how
+its token lies now; the light's modifier follows the light on the target now (melee too). Only what the map filled in follows it: a value a side **changed by hand stays theirs**. A
 target now **out of reach** (melee; a medical action's patient out of Range 1), **beyond Extreme range**
 (ranged) or **out of sight** (a wall now in the way, or the attacker neither sees nor senses it any more)
 **calls the exchange off**: both sides get back what they paid, and the reason is given. An attack the GM
 allowed anyway isn't called off (beyond Extreme it is shot at Extreme). Firing blind at a spot keeps its
-own rules. The result says what changed ("Bram moved: +2 TV", "now at Long range (TV 10)").
+own rules. The result says what changed ("Bram moved: +2 TV", "now at Long range (TV 10)", "Guard 1 is now
+prone: +2 TV").
 
 ### Weapon Range Categories
 
@@ -449,6 +450,12 @@ from how much of it the attacker can see (`MapCover.Suggest`: under three quarte
 quarter ¾, a low wall right in front of the target its own cover value) and who stands in the line of
 fire (½, "half cover (Bram in the way)"; `MapCover.WithPeople`, the higher of the two); the defender (or
 the GM) starts from it and can change it.
+
+Prone and crouching count against ranged attacks only, +2 TV each (battle map stage 21, design/BATTLE_MAP.md
+"Prone and crouching (stage 21)"; Rocky 2026-12-08): with a map up the defense starts at how the target's token stands
+(`MapTargeting.DefenderProne`/`DefenderCrouching`, read as the defender's token stands when the defense is built, so a
+defender who drops prone after seeing the attack gets it), and the defender (or the GM) can change it on the exchange. Dropping prone or crouching is free; standing up from prone is an action in combat
+(MOVEMENT.md "Prone and Crouching").
 
 The target's size counts against ranged attacks only too, and comes from its species (battle map stage 20,
 design/BATTLE_MAP.md "Built (stage 20)"): the defense starts at the species' size (`DefenseOptions.Size`, from

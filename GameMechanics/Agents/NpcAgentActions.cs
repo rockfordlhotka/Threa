@@ -176,6 +176,7 @@ public class NpcAgentActions
     private readonly Map.NpcMapQueries _npcMap;
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
     private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
+    private readonly IDataPortal<Map.TokenPostureSetter> _postureSetter;
     private readonly Map.TriggerPromptQueue _prompts;
     private readonly ISceneDal _sceneDal;
     private readonly ILogger<NpcAgentActions>? _logger;
@@ -201,6 +202,7 @@ public class NpcAgentActions
         Map.NpcMapQueries npcMap,
         IDataPortal<Map.TokenMover> tokenMover,
         IDataPortal<Map.TokenTurner> tokenTurner,
+        IDataPortal<Map.TokenPostureSetter> postureSetter,
         Map.TriggerPromptQueue prompts,
         ISceneDal sceneDal,
         ILogger<NpcAgentActions>? logger = null)
@@ -212,6 +214,7 @@ public class NpcAgentActions
         _npcMap = npcMap;
         _tokenMover = tokenMover;
         _tokenTurner = tokenTurner;
+        _postureSetter = postureSetter;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -513,6 +516,29 @@ public class NpcAgentActions
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
         return Map.MapTargeting.DefenderMoving(interaction.AttackerData);
+    }
+
+    /// <summary>
+    /// Whether the battle map says the NPC is prone or crouching against an attack on it (its token's posture, against
+    /// a ranged attack: <see cref="Map.MapTargeting.DefenderProne"/>, <see cref="Map.MapTargeting.DefenderCrouching"/>;
+    /// stage 21): the defaults when the agent doesn't say, as on a player's defense panel.
+    /// </summary>
+    public async Task<(bool Prone, bool Crouching)> GetSuggestedPostureAsync(Guid tableId, Guid interactionId)
+    {
+        var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
+        // As the NPC's token stands now (it may have dropped prone since the attack was made); a map that can't be read
+        // leaves the attack's facts (a default never fails the defense)
+        Threa.Dal.Dto.TokenPosture? now;
+        try
+        {
+            now = await _map.PostureOfAsync(tableId, interaction.DefenderId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Reading the posture of NPC {NpcId} at table {TableId} failed; using the attack's map facts", interaction.DefenderId, tableId);
+            now = null;
+        }
+        return (Map.MapTargeting.DefenderProne(interaction.AttackerData, now), Map.MapTargeting.DefenderCrouching(interaction.AttackerData, now));
     }
 
     /// <summary>
@@ -1883,6 +1909,55 @@ public class NpcAgentActions
             : $"{npc.Name} already faces {FacingText(turned.Rotation)}{toward}.";
         return AgentActionResult.From(AgentActionOutcome.Done, message, null);
     }
+
+    /// <summary>
+    /// Sets how the NPC's token stands on the battle map (design/BATTLE_MAP.md "Prone and crouching (stage 21)"): Standing,
+    /// Crouching or Prone, at once (not a proposal, as a move isn't), through <see cref="Map.TokenPostureSetter"/> as the
+    /// table's agent. Dropping to a crouch or prone, and rising from a crouch, are free; standing up from prone in
+    /// combat is an action the NPC pays with <paramref name="costType"/> (null: 1 AP + 1 FAT when it can, else 2 AP),
+    /// ending its concentration and parry mode. Crouching or prone is +2 TV against ranged attacks on it; prone, it crawls
+    /// (1 m a round, no sprint). The change is logged for the table in combat (an NPC players see).
+    /// </summary>
+    /// <exception cref="AgentActionException">It can't (no map or token, locked, can't act, can't pay to stand up).</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> SetPostureAsync(Guid tableId, int npcId, Threa.Dal.Dto.TokenPosture posture, ActionCostType? costType)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var plan = await _npcMap.PlanPostureAsync(tableId, npcId, npc.Name);
+        if (plan.Refusal is { } refusal)
+            throw new AgentActionException(refusal);
+        var describe = Map.MapMovement.Describe(posture).ToLowerInvariant();
+        if (plan.Posture == posture)
+            return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} is already {describe}.", null);
+        var cost = costType ?? ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value);
+        Map.TokenPostureSetter set;
+        try
+        {
+            set = await _postureSetter.ExecuteAsync(tableId, plan.TokenId, posture, cost);
+        }
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
+        {
+            throw new AgentActionException($"{npc.Name} can't change posture: {PostureFailure(ex)}.");
+        }
+        var message = set.Paid
+            ? $"{npc.Name} stood up{(posture == Threa.Dal.Dto.TokenPosture.Crouching ? " into a crouch" : "")}: an action ({Describe(ActionCost.For(cost))})."
+            : set.Changed
+                ? $"{npc.Name} is {describe} now (free)."
+                : $"{npc.Name} is already {Map.MapMovement.Describe(set.Posture).ToLowerInvariant()}.";
+        if (posture == Threa.Dal.Dto.TokenPosture.Prone && set.Changed)
+            message += $" Prone, it crawls: {GameRules.CrawlMetersPerRound} m a round and no sprint until it stands up (an action in combat).";
+        return AgentActionResult.From(AgentActionOutcome.Done, message, null);
+    }
+
+    /// <summary>Why <see cref="Map.TokenPostureSetter"/> didn't change the posture, for the agent.</summary>
+    private static string PostureFailure(Exception ex) => (ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to change that token",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        Csla.Security.SecurityException => "it isn't allowed to change that token",
+        _ => ex.Message
+    }).TrimEnd('.');
 
     /// <summary>Why <see cref="Map.TokenTurner"/> didn't turn the token, for the agent.</summary>
     private static string TurnFailure(Exception ex) => (ex switch

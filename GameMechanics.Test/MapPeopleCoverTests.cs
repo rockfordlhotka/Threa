@@ -134,6 +134,18 @@ public class MapPeopleCoverTests : TestBase
         Assert.IsFalse(MapCover.StandsInTheWay(new SceneTokenDto { Kind = SceneTokenKind.Character, CharacterId = 1 }), "A character that is gone");
     }
 
+    // Stage 21 (Rocky 2026-12-08): a prone token gives no cover from people; a crouching one still stands in the way
+    [TestMethod]
+    [DataRow(TokenPosture.Standing, true)]
+    [DataRow(TokenPosture.Crouching, true)]
+    [DataRow(TokenPosture.Prone, false)]
+    public void StandsInTheWay_Posture_ProneNever(TokenPosture posture, bool stands) =>
+        Assert.AreEqual(stands, MapCover.StandsInTheWay(new SceneTokenDto
+        {
+            Kind = SceneTokenKind.Character, CharacterId = 1, Posture = posture,
+            Character = new SceneTokenCharacterDto { Name = "Bram" }
+        }));
+
     [TestMethod]
     public void InTheWayText_NamedAndUnnamed_EachPersonOnce()
     {
@@ -354,6 +366,22 @@ public class MapPeopleCoverTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(TokenPosture.Prone, false, DisplayName = "Prone: not in the way")]
+    [DataRow(TokenPosture.Crouching, true, DisplayName = "Crouching: still in the way")]
+    public async Task GetFactsAsync_PersonByPosture_ProneDoesntBlock(TokenPosture posture, bool inTheWay)
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Alia, 1.5, 1.5), (w.Bram, 5.5, 1.5), (w.Goblin, 10.5, 1.5));
+        var bram = (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == w.Bram);
+        await SceneDal.SetTokenPostureAsync(bram.Id, posture);
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
+
+        Assert.AreEqual(inTheWay ? CoverType.Half : CoverType.None, facts.SuggestedCover);
+        Assert.AreEqual(inTheWay ? 1 : 0, facts.InTheWay.Count);
+    }
+
+    [TestMethod]
     public async Task GetFactsAsync_WallsGiveThreeQuarters_TheWallsWin()
     {
         var w = await SetupAsync();
@@ -429,6 +457,37 @@ public class MapPeopleCoverTests : TestBase
         Assert.IsTrue(result.Done, result.Message);
         var notice = Services!.GetRequiredService<TriggerPromptQueue>().GetPending(w.TableId).Single();
         StringAssert.Contains(notice.Summary, "nothing is there, so the attack misses. Lurker was in the line of fire. Your call");
+    }
+
+    // Stage 21: the GM's line on a miss (read from the scene at resolution) leaves a prone person out too
+    [TestMethod]
+    public async Task FireBlindMissAsync_ShotOverSomeoneProne_TheGmsNoticeDoesntNameThem()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Alia, 1.5, 1.5), (w.Lurker, 5.5, 1.5));
+        var lurker = (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == w.Lurker);
+        await SceneDal.SetTokenPostureAsync(lurker.Id, TokenPosture.Prone);
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var alia = await dal.GetCharacterAsync(w.Alia);
+        alia.ActionPointMax = 10;
+        alia.ActionPointAvailable = 6;
+        alia.FatValue = 10;
+        await dal.SaveCharacterAsync(alia);
+        var spot = new MapPoint(10.5, 1.5);
+        var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.Alia, spot);
+        var shot = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Bow",
+            ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, Map = blind.Facts, BlindSpot = spot
+        };
+
+        var result = await Services!.GetRequiredService<TargetedExchange>()
+            .FireBlindMissAsync(w.TableId, w.Alia, "Alia", shot, MapQueries.SpotText(spot));
+
+        Assert.IsTrue(result.Done, result.Message);
+        var notice = Services!.GetRequiredService<TriggerPromptQueue>().GetPending(w.TableId).Single();
+        StringAssert.Contains(notice.Summary, "nothing is there, so the attack misses.");
+        Assert.IsFalse(notice.Summary.Contains("Lurker"), notice.Summary);
     }
 
     // ----- The attack and the defense -----

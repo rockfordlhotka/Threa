@@ -746,12 +746,25 @@ public class TargetingDefenderData
     /// </summary>
     public int DamageClass { get; init; } = 1;
 
+    // Stage 19: how the defender's token lay (stage 21) when the defense was locked in (ExchangePayments.LockInDefenseAsync,
+    // for a ranged attack with the map's facts), so a prone/crouching the map filled in is still told from one set by hand
+    // when the exchange resolves; null when not read. Internal: the server's own record
+    internal Threa.Dal.Dto.TokenPosture? MapPosture { get; init; }
+
+    /// <summary>A copy with <see cref="MapPosture"/> (stage 19), everything else kept.</summary>
+    internal TargetingDefenderData WithMapPosture(Threa.Dal.Dto.TokenPosture? posture) =>
+        Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, posture);
+
     /// <summary>
     /// The defense as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): a copy with the
-    /// cover, moving and light the map gives now (each changed only where the map had filled it in); everything else,
-    /// what was paid and the equipment attached at lock-in included, is kept.
+    /// cover, moving, prone/crouching and light the map gives now (each changed only where the map had filled it in);
+    /// everything else, what was paid and the equipment attached at lock-in included, is kept.
     /// </summary>
-    public TargetingDefenderData AtResolution(CoverType cover, bool isMoving, int lightTV) => new()
+    public TargetingDefenderData AtResolution(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching) =>
+        Copy(cover, isMoving, lightTV, isProne, isCrouching, MapPosture);
+
+    private TargetingDefenderData Copy(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching,
+        Threa.Dal.Dto.TokenPosture? mapPosture) => new()
     {
         IsDefenseless = IsDefenseless,
         MultipleActionPenalty = MultipleActionPenalty,
@@ -759,8 +772,9 @@ public class TargetingDefenderData
         IsMoving = isMoving,
         Cover = cover,
         LightTV = lightTV,
-        IsProne = IsProne,
-        IsCrouching = IsCrouching,
+        IsProne = isProne,
+        IsCrouching = isCrouching,
+        MapPosture = mapPosture,
         Size = Size,
         DefenseCostType = DefenseCostType,
         APBoost = APBoost,

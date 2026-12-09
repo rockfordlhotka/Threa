@@ -86,6 +86,16 @@ public class EffectTemplateDto : IMobileObject
     /// </summary>
     public NextEffect? NextEffect { get; set; }
 
+    /// <summary>
+    /// The battle map effect played at the character's token when this template is put on someone
+    /// on the table's active scene (design/BATTLE_MAP.md "Built (stage 25)"; a name that plays at a
+    /// point, as item settings name effects); null: none.
+    /// </summary>
+    public string? MapEffect { get; set; }
+
+    /// <summary>The map effect's color, CSS hex (null: the effect's own).</summary>
+    public string? MapEffectColor { get; set; }
+
     #region IMobileObject implementation
 
     /// <summary>
@@ -108,6 +118,8 @@ public class EffectTemplateDto : IMobileObject
         info.AddValue(nameof(CreatedAt), CreatedAt);
         info.AddValue(nameof(UpdatedAt), UpdatedAt);
         info.AddValue(nameof(NextEffect), Dto.NextEffect.ToJson(NextEffect));
+        info.AddValue(nameof(MapEffect), MapEffect);
+        info.AddValue(nameof(MapEffectColor), MapEffectColor);
     }
 
     /// <summary>
@@ -130,6 +142,8 @@ public class EffectTemplateDto : IMobileObject
         CreatedAt = info.GetValue<DateTime>(nameof(CreatedAt));
         UpdatedAt = info.GetValue<DateTime?>(nameof(UpdatedAt));
         NextEffect = Dto.NextEffect.FromJson(info.GetValue<string?>(nameof(NextEffect)));
+        MapEffect = info.GetValue<string?>(nameof(MapEffect));
+        MapEffectColor = info.GetValue<string?>(nameof(MapEffectColor));
     }
 
     /// <summary>

@@ -79,6 +79,16 @@ public record BatchActionRequest
     public string? NextEffectJson { get; set; }
 
     /// <summary>
+    /// For EffectAdd: the battle map effect played at each character's token on the table's active
+    /// scene once the effect is on them (design/BATTLE_MAP.md "Built (stage 25)": the picked
+    /// template's; null: none). It never fails the batch.
+    /// </summary>
+    public string? MapEffect { get; set; }
+
+    /// <summary>For EffectAdd: the map effect's color, CSS hex (null: the effect's own).</summary>
+    public string? MapEffectColor { get; set; }
+
+    /// <summary>
     /// For EffectRemove: list of effect names to remove.
     /// </summary>
     public List<string> EffectNamesToRemove { get; set; } = new();

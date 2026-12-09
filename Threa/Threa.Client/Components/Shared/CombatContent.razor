@@ -81,7 +81,7 @@
                                   OnMedical="() => combatMode = CombatMode.Medical"
                                   OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
                                   OnRest="StartRest"
-                                  OnSprint="() => combatMode = CombatMode.Sprint"
+                                  OnSprint="OpenSprintAsync"
                                   ShowSearch="@(Table != null && searchMapUp && Character?.IsNpc != true)"
                                   OnSearch="() => combatMode = CombatMode.Search"
                                   OnActivate="() => combatMode = CombatMode.ActivateImplant"
@@ -262,7 +262,7 @@
     }
     else if (combatMode == CombatMode.Sprint)
     {
-        <SprintPanel Character="Character" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
+        <SprintPanel Character="Character" Prone="@sprintProne" MapError="@sprintMapError" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
     }
     else if (combatMode == CombatMode.Search)
     {
@@ -855,15 +855,56 @@
         StateHasChanged();
     }
 
+    // Stage 21: whether the character lies prone on the battle map, read when the Sprint screen opens, so the screen
+    // shows the refusal itself (and the map's error when it can't be read); ConfirmSprint reads it again
+    private bool sprintProne;
+    private string? sprintMapError;
+
+    private async Task OpenSprintAsync()
+    {
+        sprintProne = false;
+        sprintMapError = null;
+        if (Table != null && Character != null)
+        {
+            try
+            {
+                sprintProne = await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Reading the posture of character {CharacterId} failed", Character.Id);
+                sprintMapError = $"The battle map couldn't be read ({Threa.Services.UserErrors.Describe(ex)}): close this and try again.";
+            }
+        }
+        combatMode = CombatMode.Sprint;
+    }
+
     // Sprints through CombatService (MOVEMENT.md): an action that ends concentration and parry
     // mode; a full-round sprint also holds the round's other AP
     private async Task ConfirmSprint((GameMechanics.Combat.SprintKind Kind, GameMechanics.Combat.ActionCost Cost) choice)
     {
         if (Character == null) return;
+        // Stage 21: a character prone on the battle map crawls and can't sprint (CombatService refuses it; its own token is
+        // read whether or not players are shown it). A map that can't be read refuses the sprint rather than guess.
+        var prone = false;
+        if (Table != null)
+        {
+            try
+            {
+                prone = await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Reading the posture of character {CharacterId} failed", Character.Id);
+                LogActivity($"{Character.Name} didn't sprint: the battle map couldn't be read ({Threa.Services.UserErrors.Describe(ex)}). Try again.", ActivityCategory.Combat);
+                combatMode = CombatMode.Default;
+                return;
+            }
+        }
         GameMechanics.Combat.SprintOutcome outcome;
         try
         {
-            outcome = CombatService.Sprint(Character, choice.Kind, choice.Cost);
+            outcome = CombatService.Sprint(Character, choice.Kind, choice.Cost, prone);
         }
         catch (InvalidOperationException ex)
         {

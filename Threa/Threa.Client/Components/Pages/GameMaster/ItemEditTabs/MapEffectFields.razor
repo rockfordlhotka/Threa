@@ -11,7 +11,7 @@
     <td>
         <select class="form-control" @bind="Settings.ShotEffect" @bind:after="Changed" data-testid="map-shot-effect">
             <option value="">(@ShotDefault)</option>
-            @Options(Settings.ShotEffect)
+            @Options(Settings.ShotEffect, MapEffectNames.Known)
         </select>
         <small class="text-muted">Played from the shooter to the target when a shot resolves on the map</small>
     </td>
@@ -21,8 +21,12 @@
     <td>
         <select class="form-control" @bind="Settings.ImpactEffect" @bind:after="Changed" data-testid="map-impact-effect">
             <option value="">(@ImpactDefault)</option>
-            @Options(Settings.ImpactEffect)
+            @Options(Settings.ImpactEffect, MapEffectNames.ForImpact)
         </select>
+        @if (MapEffectNames.Travels(MapEffectNames.Normalize(Settings.ImpactEffect)))
+        {
+            <small class="text-danger d-block" data-testid="map-impact-effect-travels">@MapEffectNames.ImpactTravels</small>
+        }
         <small class="text-muted">Played on the target when the shot hits (a miss shows a puff beside it)</small>
     </td>
 </tr>
@@ -68,14 +72,15 @@
     [Parameter]
     public EventCallback OnChanged { get; set; }
 
-    // The known names, and a name set some other way (kept, so saving doesn't drop it)
-    private static RenderFragment Options(string? current) => __builder =>
+    // The names offered (a hit effect only those that play at a point, stage 25 review), and a name set some
+    // other way (kept, so saving doesn't drop it; a hit effect that travels is refused when saving)
+    private static RenderFragment Options(string? current, IReadOnlyList<(string Name, string Looks)> offered) => __builder =>
     {
-        foreach (var (name, looks) in MapEffectNames.Known)
+        foreach (var (name, looks) in offered)
         {
             <option value="@name">@name: @looks</option>
         }
-        if (!string.IsNullOrWhiteSpace(current) && !MapEffectNames.Known.Any(k => k.Name == current))
+        if (!string.IsNullOrWhiteSpace(current) && !offered.Any(k => k.Name == current))
         {
             <option value="@current">@current</option>
         }

@@ -28,7 +28,7 @@ GM hides and reveals parts of the map; each player sees only what their characte
 | Area | Today | With a map |
 |------|-------|-----------|
 | Range | The attacker picks a `RangeCategory` (`AttackChoices.Range`, medium by default) | Filled in from the distance and the weapon's Short Range |
-| Cover, posture | The defender declares `Cover`, `IsMoving`, `IsProne`, `IsCrouching` (`DefenseChoices`) | Cover and moving are filled in; prone and crouching stay declared (or become token states) |
+| Cover, posture | The defender declares `Cover`, `IsMoving`, `IsProne`, `IsCrouching` (`DefenseChoices`) | Cover and moving are filled in; prone and crouching are token states that fill them in (stage 21) |
 | Attacker moving | `AttackChoices.IsMoving` (-2 AV), declared | Filled in from movement this round |
 | Movement | MOVEMENT.md rules; `Movement`, `SprintResolver` are test-only, nothing on the live path charges for a sprint | Measured per round; sprint paid through `CombatService` |
 | NPC hidden | `Character.VisibleToPlayers`, `NpcVisibilitySetter` | The same flag hides the token |
@@ -300,6 +300,7 @@ Token
                           // lights come from its effects and items (stage 14), not stored here
   MovedThisRound          // meters, for the movement rules (stage 8)
   RoundSprint             // the sprint taken this round: none, sprint, full round (stage 8)
+  Posture                 // a character token: Standing, Crouching or Prone (stage 21)
 ```
 
 - A character has at most one token per scene. Joining a table doesn't place one; the GM places
@@ -1514,7 +1515,8 @@ people").
 - **Who stands in the way** (`MapCover.StandsInTheWay`, the one place that says it): a character token whose character
   is still there, any side, not the attacker or the target. Not an object token (an object's cover is its object walls,
   stage 7). Not a character who is **down**, dead or passed out (default; for Rocky: they lie on the floor, as a prone
-  one will). Stage 21's Prone posture plugs in there and nowhere else ("a prone token doesn't block"). "Not a token on
+  one does). Not a token lying **prone** (stage 21, built there: `SceneTokenDto.Posture` Prone; "a prone token doesn't
+  block"; a crouching one still does), in the facts and in the GM's line on a miss alike. "Not a token on
   a layer out of play" is already true: only object tokens are on layers; character tokens are always on the Tokens
   layer.
 - **The line of fire** (`MapCover.InLineOfFire`): the straight segment from the attacker's token's middle to the
@@ -1694,11 +1696,16 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
 - **Every path**: an exchange resolves in one place, `TargetingInteractionManager.ResolveInteractionAsync` (both
   sides locked in, the GM locking in a side, `ExchangePayments.EndOfRoundAsync`'s passive defense or forced
   resolution). Just before it rolls, the manager asks its `IExchangeResolutionCheck` (`GameMechanics/Messaging`;
-  registered as `Map.MapResolutionCheck`, a singleton; a manager without one resolves as before) for the sides as
-  they resolve (`ExchangeAtResolution`: the sides and the changes, or `CallOff`). The check is read before the
-  exchange's lock (it's async) on the sides as they are, and only counts for those sides: one changed meanwhile is
-  read again (`MaxResolutionChecks`, 3), then it resolves as it is. A map that can't be read (an error) resolves it as
-  its sides left it.
+  registered as `Map.MapResolutionCheck`, a singleton; a manager without one resolves as before). The check reads the
+  map's facts once, before the exchange's lock (reading is async), for the attack as it is (`ReadAsync`), and returns a
+  pure rule (`ExchangeResolutionRule`) that the manager applies **under the lock, to the sides exactly as they
+  resolve** (`ExchangeAtResolution`: the sides and the changes, or `CallOff`): a defense changed meanwhile is the one
+  checked and rolled (the facts don't depend on it). An attack replaced while its facts were read (they were read for
+  the old one) is read once more; replaced again, the exchange is called off ("the exchange kept changing as it
+  resolved; try again."), refunded: it is **never resolved unchecked** (review of #333). A call-off is decided and made
+  (`Cancelled`, `CancelReason`, `CalledOffAtResolution`) in that one locked step, so no resolve or cancel lands in
+  between; the event (refunds), publish and queue follow outside the lock. A map that can't be read (an error) resolves
+  it as its sides left it, logged (default; for Rocky: failing the exchange for a broken map would stall combat).
 - **Server-side**: `MapResolutionCheck` reads the scene in a scope of its own, apart from the caller's flow
   (`MapQueries.GetFactsAtResolutionAsync`, internal: the facts as a GM's are, every token counted, so the result
   can't depend on who locked in last; reading as the last one to lock in would give a player who defends against an
@@ -1714,19 +1721,27 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
   counts as a move (default; for Rocky: the map can't tell a correction from a move; stage 8 doesn't record a GM's
   move of a player character in `MovedThisRound`, but its place changes). The map's moving now is "moved this round"
   (stage 8's rule) or moved since.
-- **Which values the map filled** (`MapResolution.Apply`): the facts the attack was built with are kept on it
-  (`TargetingAttackerData.Map`), and a value **still equal to what the map filled in from them** follows the map; any
-  other value was changed by hand and stays. The attacker's `IsMoving` against `Map.AttackerMoving`, its `Range`
-  against `MapRangeCategory` (Extreme for beyond); the defense's `Cover` against `MapTargeting.DefenderCover(attack)`,
-  `IsMoving` against `DefenderMoving`, `LightTV` against `DefenderLightTV` (stage 16's light: it fits the same way, so
-  it is built: melee and ranged). No flags are stored: the defaults are worked out from the facts as built, which is
-  what every builder fills in. A value set by hand to exactly what the map said counts as the map's (default; for
+- **Which values the map filled** (`MapResolution.Apply`): the facts the attack's defaults were filled in from are kept
+  on it (`TargetingAttackerData.MapFilledFrom`: an internal `MapAsBuilt` set by `WithMap` and kept when a melee
+  attack's facts are read again at lock-in, `WithMeleeFacts`, which replaces `Map`), and a value **still equal to what
+  the map filled in from them, or from the facts read again since** (`Map`; a defense can be built before or after the
+  attack's lock-in), follows the map; any other value was changed by hand and stays. The attacker's `IsMoving` against
+  `AttackerMoving`, its `Range` against `MapRangeCategory` (Extreme for beyond); the defense's `Cover` against the
+  suggested cover, `IsMoving` against `TargetMoving`, `LightTV` against the light's modifier (stage 16's light: it fits
+  the same way, so it is built: melee and ranged), and, against a ranged attack, `IsProne`/`IsCrouching` against the
+  defender's posture (stage 21, below). Only the posture needs a record of its own: stage 21 fills it from the token as
+  it lies when the defense is built, not from the attack's facts, so `ExchangePayments.LockInDefenseAsync` notes how the
+  defender's token lies as the defense is locked in (`TargetingDefenderData.MapPosture`, internal; read with
+  `MapQueries.PostureOfAsync`), and the posture is the map's when it matches that, the attack's facts as built or as
+  read again. Otherwise no flags are stored: the defaults are worked out from the facts, which is what every builder
+  fills in. A value set by hand to exactly what the map said counts as the map's (default; for
   Rocky: an NPC agent's explicit `moving: false` when the map also said not moving then follows the map). The range
   category needs the weapon's four range values at resolution: `TargetingAttackerData.WeaponRanges`
   (`WeaponRangeValues`, set by `AttackOptions.BuildRanged`).
 - **Changes, ranged only for moving, range and cover** (as built: the -2 AV and +2 TV are ranged modifiers, and cover
   counts against ranged attacks): "Ligo moved: -2 AV", "Bram moved: +2 TV", "now at Long range (TV 10)", "cover now
-  half (Goblin in the way)" / "cover now three-quarters" / "no cover now"; the light (melee and ranged): "light now +1
+  half (Goblin in the way)" / "cover now three-quarters" / "no cover now", "Guard 1 is now prone: +2 TV" / "...is now
+  crouching: +2 TV" / "...is now standing: no +2 TV for prone or crouching"; the light (melee and ranged): "light now +1
   TV (dim light on the target)", "no light modifier now". The changed sides (`TargetingAttackerData.AtResolution`, with
   the new facts, `MapChangesToAttack`/`MapChangesToDefense`; `TargetingDefenderData.AtResolution`, everything paid and
   attached at lock-in kept) become the exchange's `AttackerData`/`DefenderData`, so the hit and the attacker's
@@ -1742,28 +1757,130 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
   neither sees nor senses it now ("Ligo can't see Brigand any more."). Only sensed (within 1.5 m in the dark) isn't out
   of sight: the light's modifier follows instead (+2 melee, +4 ranged). An attack whose target was already unseen when
   built (the GM's NPC attacking at +4, the party's Shared vision) isn't called off for sight, only for a wall (default;
-  for Rocky). Each reason ends "(The map was read again as the exchange resolved.)". An attack the GM allowed anyway
+  for Rocky). Each reason ends "(The map was read again as the exchange resolved.)". The reason reaches the other side's
+  player (the modal, the table's log), so when either token is one players aren't shown (a GM-hidden NPC,
+  `SceneView.PlayersSee`; internal `MapTargetFacts.AttackerHiddenFromPlayers`/`TargetHiddenFromPlayers`) it gives no
+  distance or range value ("Ligo is out of range: beyond the Bow's Extreme range.", "...is out of reach: the Sword reaches
+  Range 1 (1 m)."). An attack the GM allowed anyway
   (`MapOverride`) is never called off; beyond Extreme it is shot at Extreme. The manager cancels it
   (`TargetingInteraction.CancelReason`, `CalledOffAtResolution`) instead of rolling: `ExchangePayments` refunds both
   sides as for any called-off exchange, the lock-in returns Ended with "This exchange was called off: <reason>", the
   table's log gets "Ligo's attack on Brigand was called off and refunded: <reason>" (once; the end of the round adds no
-  second line), the targeting modal says why.
+  second line), the targeting modal says why ("... Anything paid for it was refunded.": a passive defense paid nothing).
 - **As it is**: firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's
   facts (no map up, a token missing, a target the side didn't see), or a map that can't tell now (no scene, a token
   gone), resolves as it is.
-- **Posture**: stage 21 (prone, crouching) isn't on main yet, so a map-filled posture isn't followed at resolution;
-  when it lands, `MapResolution.Apply` is where it goes.
+- **Posture** (stage 21): against a ranged attack, a map-filled `IsProne`/`IsCrouching` follows the defender's token
+  as it lies at resolution (`MapTargetFacts.TargetPosture` now), as stage 21 fills it in: prone, crouching (+2 TV each)
+  or standing. Melee, as stage 21: posture isn't a melee modifier.
 - **NPC agents**: their exchanges resolve the same way. `attack`'s and `defend`'s results say what changed ("On the
   map as it resolved: ...", `AgentExchangeResult.MapChanges`), or why it was called off as it resolved ("...was called
-  off as it resolved: <reason> Its cost was refunded."); the `attack`, `defend` and `get_pending_attacks` descriptions
-  and SKILL.md say the facts are taken again.
+  off as it resolved: <reason> Its cost was refunded."; a defense says the refund only when it cost something: not a
+  passive defense or a free parry); the `attack`, `defend` and `get_pending_attacks` descriptions and SKILL.md say the
+  facts are taken again.
 - Tests: `MapResolutionTests` (deterministic dice, on a scene: the defender moved (+2 TV) or not, the attacker moved
   (-2 AV), a move away and back, a melee shuffle within reach changing nothing, the range category following the map,
   a range set by hand kept, someone stepping into the line of fire (½ cover, named), cover and moving changed by hand
   kept, an attacker's unticked moving kept; out of reach called off and both sides refunded with the log line, or kept
   when the GM allowed it; beyond Extreme called off, or shot at Extreme when allowed; behind a wall called off; firing
-  blind unchanged; the end of the round resolving with the map now, and calling one off once; `MapResolution.Apply`'s
-  light changes, out of sight, the moving flags, a medical patient out of reach, no map then or now).
+  blind unchanged; the end of the round resolving with the map now, and calling one off once; a GM-hidden attacker's
+  call-off reason without a distance; the defender's posture followed (prone, crouching, stood up since) or kept when
+  set by hand, and not for melee; `MapResolution.Apply`'s light changes, a melee light filled in before the lock-in's
+  re-read still followed and one set by hand kept, out of sight, the moving flags, a medical patient out of reach, no
+  map then or now) and `ExchangeResolutionCheckTests` (the manager with a fake check: concurrent resolves and a cancel
+  give one outcome everyone sees, a call-off made in the step that decides it, the rule seeing the final defense, an
+  attack replaced while read read again, one that keeps changing called off, a read that fails resolving as is).
+
+### Prone and crouching (stage 21)
+
+Rocky 2026-12-08 ("Decisions on #293", gap 5; MOVEMENT.md "Prone and Crouching", COMBAT_SYSTEM.md "Target Value
+Modifiers"):
+
+- A character token has a **posture**: Standing (the default), Crouching or Prone, stored on the token. Who may move a
+  token may set it (a player their own character's, the GM any, the table's NPC agent its NPCs'); refused while tokens
+  are locked, as moves are.
+- Going down (standing to a crouch, standing or a crouch to prone) is free, and so is rising from a crouch. **Standing
+  up from prone** (to standing or a crouch) is an **action** in combat, paid through `CombatService` like other actions
+  (1 AP + 1 FAT or 2 AP; it ends concentration and parry mode; refused in the usual words, and while a full-round action
+  holds the round's AP); out of combat it is free.
+- A prone token's round limit is **1 m** (crawling): no sprint offer while prone, and a sprint asked for is refused with
+  a clear message. If it stands up mid-round, what it already moved counts against the normal limits. Crouching doesn't
+  change movement.
+- Prone or crouching fills in the defense's `IsProne`/`IsCrouching` (+2 TV each, ranged) wherever the defender's data is
+  built, as a default still changeable on the exchange (like the moving flag).
+- A prone token gives no cover from people (stage 18, "Decisions on #293": that stage reads the token's `Posture`).
+- The canvas shows it; the Play page and the GM set it (buttons, and keys on the selected token in the style of the turn
+  handle's Q / E); the NPC agent has `set_posture` and sees others' postures in `get_surroundings`.
+
+**Built (stage 21): prone and crouching.**
+
+- **Storage**: `SceneTokens.Posture` (an integer, `TokenPosture` in `Threa.Dal/Dto/SceneDto.cs`: 0 Standing, 1 Crouching,
+  2 Prone; the migration adds the column, every existing token standing), read with every token (`SceneDal`'s
+  `TokenColumns`, `SceneTokenDto.Posture`) and set only by `ISceneDal.SetTokenPostureAsync` (one `UPDATE`). Rounds, time
+  skips and combat's end don't clear it (a character lying down stays down); a new token stands.
+- **`TokenPostureSetter`** (`GameMechanics/Map/TokenPostureSetter.cs`; `Execute(tableId, tokenId, posture)` and
+  `Execute(tableId, tokenId, posture, costType)`): the same rights as moving (`TokenMoveRule`,
+  `AccessChecks.CanMoveTokenAsync`); character tokens only (`NotACharacter`); for a player or the agent refused while
+  tokens are locked, off the active scene (a player) and, in combat, for a character who can't act (as `TokenTurner`).
+  The posture it has already changes and publishes nothing. Standing up from prone in combat (a player's or the agent's):
+  without a cost nothing changes and `ActionNeeded` says so, with `CostType` (`ActionCost.DefaultType`) and
+  `ActionRefusal` (`CombatService.StandUpRefusal`) to offer it; with a cost, in one unit of work it loads the stored
+  character, pays through **`CombatService.StandUp`** (an action: `Charge`, so it ends parry mode, after
+  `EndConcentrationForAction`; refused with `CannotPay`, which gives `FullRoundActions.HeldRefusal` while a full-round
+  action holds the AP), saves it and sets the posture (`Paid`). A free change given a cost isn't charged. Publishes
+  `TokensChanged` (every view fetches again: the badge and a prone token's limit), then in combat logs the change for the
+  table ("Alia drops prone.", "Alia crouches.", "Alia stands up (an action: 1 AP + 1 FAT)."; not an NPC hidden from
+  players), and after a paid stand-up a `CharacterUpdateMessage`.
+- **Crawling**: `MapMovement.LimitMeters(sprint, difficult, prone)` is `GameRules.CrawlMetersPerRound` (1 m) for a prone
+  token, whatever its sprint or terrain; `MapMovement.Check(..., prone)` refuses past it with no `SprintNeeded`
+  ("Alia is prone: crawling allows 1 m a round ... No sprint while prone: stand up first ..."). `TokenMover` reads the
+  token's posture: a metered move of a prone token is checked against the crawl, and a move with a sprint is refused
+  (`MapMovement.ProneSprintRefusal`) before anything is paid. The limit follows the posture now, so after standing up the
+  round's `MovedThisRound` (crawled meters included) counts against 4 m (or a sprint's). The Play page's Sprint tile (no
+  map) reads its own token's posture when its screen opens, which then shows the refusal with Sprint disabled
+  (`SprintPanel.Prone`), and again at Sprint (`MapQueries.PostureOfAsync`, which always gives a player their own character's) and
+  `CombatService.Sprint`/`SprintRefusal(..., prone)` refuse a prone character's sprint (nothing paid); a map that can't be
+  read refuses the sprint rather than allow it, and `TokenSprintRecorder` records no sprint on a prone token.
+  `SceneTokenInfo.Posture` and `RoundLimitMeters` (1 m prone) feed the Map tab's "Moved x / 1 m this round (crawling)".
+- **The defense**: `MapTargetFacts.TargetPosture` (from the target's token in `MapQueries.GetFactsAsync`, and a blind
+  shot's revealed target) and `MapTargeting.DefenderProne`/`DefenderCrouching` (ranged attacks only, with a map) fill in
+  the defense as `DefenderMoving` does: the defense panel's "Prone"/"Crouching" start ticked with "Prone on the map"
+  (`TargetingDefenderPanel.MapSuggestsProne`/`MapSuggestsCrouching`, from `TargetingModal`), the passive defense
+  `ExchangePayments` settles at a round's end, and the NPC agent's `defend` (`prone`/`crouching` now optional, default
+  `NpcAgentActions.GetSuggestedPostureAsync`). Unlike moving, the defense reads the defender's token as it stands when the
+  defense is built (review of #332: a defender who drops prone after seeing the attack gets the +2): `DefenderProne(attack,
+  now)` with `now` from `MapQueries.PostureOfAsync` (the panel when the defender's side opens, the agent's `defend`, the
+  passive defense at a round's end), the attack's facts only when it can't be read. Still a default the defender changes.
+- **Stairs** (stage 24): a token taken to another scene keeps its posture (a new token is made with it, a token already
+  there takes it): a prone character arrives prone, with no free stand-up.
+- **Canvas** (`threa-map.js`): tokens carry `posture`; a crouching token gets a "CROUCH" badge on its lower edge, a prone
+  one a red "PRONE" badge and its disc drawn flattened (`drawPosture`; `postureOf(id)` for browser tests). With a token
+  selected (the turn handle's selection), **C** crouches (again: stands) and **Z** drops prone (again: stands up); the
+  canvas calls `SetPosture` (`MapView.Posture.cs`). The Map tab's toolbar has Stand / Crouch / Prone buttons for the
+  viewer's own tokens (`map-posture-*`); standing up from prone in combat shows the stand-up offer
+  (`StandUpOfferPanel`: the cost, "Stand up" or "Stay down", or why it can't), paid through the Play page's owner
+  (`CharacterSaving.RunCommandAsync`). The GM table's map panel has a posture button on each character badge
+  (`gm-map-token-posture`: STAND, CROUCH, PRONE, a click moves it on), free.
+- **NPC agents**: `set_posture(npcId, posture, payWith?)` (not a proposal, as `turn`; `NpcAgentActions.SetPostureAsync`,
+  `NpcMapQueries.PlanPostureAsync`): standing up from prone in combat is paid at `payWith` (default 1 AP + 1 FAT when it
+  has the FAT). `get_surroundings` gives the NPC's `Posture`, each character's `Posture`, and in combat `Movement.Prone`
+  (1 m limit, no `NextSprint`); a prone NPC's `move` stops after 1 m and says why ("it is prone: crawling allows 1 m a round
+  and no sprint; set_posture Standing first"). NPC_AGENT_MCP.md and SKILL.md say so.
+- **Cover from people** (stage 18): a prone token is never in the line of fire (`MapCover.StandsInTheWay`, the one place:
+  so neither the facts' ½ cover and "in the way" note, the NPC's `get_surroundings` `InTheWay`, nor the GM's line on a
+  miss, `MapQueries.EveryoneInTheWayAsync`, counts it). A crouching token still stands in the way (default; for Rocky).
+- Tests: `MapPostureTests` (the crawl limit and check, storage and view, rights, lock, object tokens, can't act, free
+  changes, the stand-up offer and payment, can't pay, a held full-round action, `StandUp` ending parry mode and
+  concentration, crawling moves, the sprint refusal, standing up mid-round, the defense's defaults, the facts, the agent's
+  `set_posture`, surroundings and crawling move).
+- Decisions (defaults; for Rocky): the GM's posture changes are never charged (a GM standing an NPC up is free, as the
+  GM's moves are); a prone token's 1 m isn't lowered by difficult terrain; a passed-out or dead character keeps its
+  posture (nothing drops it prone; the GM sets it); the change is logged in combat only; C / Z as the keys (a held key
+  changes it once); the defense reads the posture when it is built, not again at lock-in (the defender's own choice
+  stands; stage 19 then follows a map-filled posture to how the token lies at resolution); the Play page's Sprint tile is refused for a
+  prone character rather than paid and wasted; a prone token dropped on a square grid stays where it is dropped instead of
+  settling in its square's middle (`threa-map.js`), since 1 m is less than a usual 1.5 m square and it could otherwise
+  never crawl.
 
 ### Area effects and locations
 
@@ -2255,9 +2372,89 @@ Blazor hears only finished gestures.
   impact on a point a shot is still flying to waits for it to arrive. With `prefers-reduced-motion`
   every effect is a still marker for about a second (a shot or beam: a line to the target).
   `shownEffects()` lists what is playing (for browser tests).
-- Not done: effect templates naming a map effect (`EffectSetter` doesn't know which template an
-  effect came from: cheap only once it does), lasting effects (regions and lights, later stages),
-  spell effects (magic isn't wired up), one tracer per round of a burst (one shot plays).
+- Not done: effect templates naming a map effect (stage 25 did it: "Built (stage 25)" below), lasting
+  effects (regions and lights, later stages), spell effects (magic isn't wired up), one tracer per
+  round of a burst (one shot plays).
+
+**Built (stage 25): default effects by weapon kind, effect templates naming a map effect** ("Decisions
+on #293", questions 46 and 47).
+
+- **What kind of ranged weapon** (one place: `RangedWeaponKinds.Of`, `GameMechanics/Combat/RangedWeaponKinds.cs`;
+  a `RangedWeaponKind` Unknown / Bow / Crossbow / Firearm / Energy / Thrown, read only for the map, never by
+  the rules). From what the item template already has, the first that says wins: (1) thrown: the ranged
+  settings' Is Thrown, or weapon type Thrown; (2) energy: the loaded round's Is Energy Ammo, reload type
+  Battery, a main damage type of Energy (the ranged settings' per-type modifiers, the round's, the
+  template's weapon damage or damage type; the type with the highest modifier, above 0), or an ammo type
+  with the word "energy", "laser", "plasma" or "blaster", or that is just "blast"; (3) the weapon type: Bow,
+  Crossbow; Pistol, Rifle, Shotgun, SMG a firearm; (4) the skill (the ranged skill, else the related skill):
+  "crossbow"; "bow", "longbow", "shortbow" or "archery"; "throw", "throwing", "thrown", "sling" or
+  "slingshot"; "gun", "handgun", "shotgun", "pistol", "rifle", "smg", "firearm" (and plurals); (5) the ammo
+  type: "bolt" a crossbow, "arrow" a bow; else unknown. Each is a whole word of the name (split on anything
+  but letters): a blowgun or speargun isn't a firearm, a blasting cap or blast grenade isn't energy. Energy
+  goes before the weapon type because a blaster is a Pistol.
+  Default; for Rocky: the ammo-type words for energy (the live Hand blaster is a Pistol on the handgun skill
+  whose only energy sign is its ammo type "blast"), and a sling's stone as a thrown object.
+- **The default shot** is `MapEffectChoice.DefaultShot(kind)`: `arrow`, `bolt`, `tracer` (firearm),
+  `beam` (energy), `thrown`, and the plain `shot` for unknown. It is only the fallback of
+  `MapEffectChoice.Ranged`: the round's setting, then the weapon's, then the kind's default, so any
+  explicit setting wins (and `none` still plays nothing). `AttackOptions` passes the weapon's template
+  (`MapEffectChoice.ForWeapon(template, ranged, round)`), and `MapEffectPublisher`'s lookup for an attack
+  built without its effects reads the template too. The NPC agent's attacks are built by `AttackOptions`,
+  so they get the same. The item editor's shot effect says what an unset one plays for that weapon
+  ("default for its kind: arrow"; `ItemTemplateEdit.DefaultShotEffect`, the weapon tab's and the weapon
+  implant's).
+- **Impacts, misses and heals stay as they were** (no kind needed its own: an arrow or bolt hitting is
+  the burst, a thrown grenade still explodes by its area setting). Default; for Rocky. A hit effect plays
+  on the target with no start, so the item editor's Hit select offers only `MapEffectNames.ForImpact` (those
+  that play at a point, and `none`), `ItemTemplateEdit` refuses a travelling one when saving
+  (`MapEffectNames.ImpactTravels`), and one stored before that counts as unset at play.
+- **Canvas** (`threa-map.js` `EFFECTS`): `arrow` (a shaft, head and fletching on a slight arc, pointing
+  along it), `bolt` (shorter and faster, flat), `tracer` (a fast thin streak with a muzzle flash and a wisp
+  of smoke), `thrown` (spinning end over end on a higher arc, its shadow on the ground line), all
+  travelling (`MapEffectNames.Travels`: from an unseen shooter they aren't sent, as a shot isn't), and
+  `aura` (a shimmering ring and rising sparkles on a token, or over a radius), offered for effect
+  templates (a buff or spell put on someone). Reduced motion: the travelling ones are a still line, aura a
+  still ring.
+- **Effect templates name a map effect**: `EffectTemplateDto.MapEffect`/`MapEffectColor` (columns added by
+  a migration, null for every existing template: default; for Rocky, no standard template was given one),
+  on `EffectTemplate` and `EffectForm`. The Effect Templates page's form (`EffectFormFields`) has a Map
+  effect select (`MapEffectNames.AtAPoint`: the known names that play at a point, not the travelling ones)
+  and a color. `EffectTemplateCreator`/`Updater` check it (`EffectTemplateRules.CheckMapEffect`: blank or
+  `none` is none; a travelling name or a non-name is refused, `BadMapEffect`; a bad color, `BadMapEffectColor`).
+- **Played when a template is put on someone** on the table's active scene, at the character's token
+  (`MapEffectPublisher.OnCharacterAsync`: a point anchored at the token, so `MapEffectVisibility` sends it
+  only to viewers sent that token: nothing about a hidden or unseen token reaches a player). Covered:
+  - the GM's effect form (`EffectFormModal`) adding a new effect: the form carries the picked template's
+    map effect (shown, and changeable, in the form for a new effect), and `EffectSetter`'s overload with a
+    map effect plays it; changing an existing effect plays nothing;
+  - region triggers' effects (`SceneTriggers` → `EffectSetter.ApplyTemplateAsync`, automatic or confirmed,
+    and `TriggerFirer`);
+  - the GM table's batch Add Effect from a template (`BatchEffectAddModal` → `BatchActionRequest.MapEffect`,
+    `BatchActionService.AddEffectAsync`: each character that got it and has a token).
+  Not covered: an item effect or next effect copied from a template (a copy, not "applied": no template
+  is known then).
+  `EffectSetter` works the message out inside its unit of work and publishes it after the commit
+  (`MapEffectPublisher.PlayOnCharacterAfterCommitAsync`, `IUnitOfWork.AfterCommit`: never on a rollback or a
+  refusal; queued only once the character is saved, so a failed save inside an outer unit whose caller
+  catches it and commits, as `SceneTriggers`' parts do, plays nothing); the batch publishes after its unit.
+  Any failure is logged and never fails the change. The batch modal keeps the picked template's map effect
+  only while the effect's type and name are still the template's (shown under the template button), and
+  "Save as template" keeps it while the type is (as the template's state is kept).
+- **The area template's Play effect** (`MapView`): next to the button, a select of Explosion (as before)
+  and every effect template that names a map effect ("Fireball (explosion)"); `MapEffectPlayer` plays the
+  picked one's name and color at the area's middle with its radius. The list is loaded once per GM view, in
+  the background (never on the view's update path; a failed load is tried again with a later view after a
+  wait that doubles, up to 5 minutes), and read again just before playing, so a template changed meanwhile
+  plays as it is now; one deleted, or no longer naming a map effect, plays nothing (the GM is told to pick
+  again). The batch's publish reads the scene and its tokens once for all its characters.
+- Tests: `MapEffectStage25Tests` (the kinds table, the defaults, settings winning, `AttackOptions`
+  carrying an arrow, the lookup's bolt, travelling names from a hidden shooter, the template rules, the
+  form both ways, `EffectSetter` playing once saved / nothing without a scene, token, valid name or on
+  an edit / nothing on a refusal / never failing, a hidden NPC's only for who was sent its token, the
+  batch, a failed save inside a committing outer unit playing nothing, hit effects that travel refused
+  and skipped, the editor's default for a weapon or implant, whole-word kinds: blowgun, speargun, blasting
+  cap, blast grenade, the Hand blaster's "blast"; the batch's one message per character with a token);
+  `MapRegionTests.Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied`.
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
@@ -2534,6 +2731,7 @@ read-modify-write in one unit of work):
 | `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
 | `TokenPlacer`, `TokenRemover`, `TokenSizer` (built, stage 20) | commands | The table's GM |
+| `TokenPostureSetter` (built, stage 21) | command | Who may move the token (rules apply; standing up from prone in combat is an action), or the GM (free) |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player or, for an NPC's token, the table's NPC agent (rules apply), or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
@@ -2569,7 +2767,7 @@ issue #293); until a decision is built the map reports the fact and applies noth
    ("Built (stage 17)").
 5. **Prone and crouching.** *Decided (Rocky 2026-12-08)*: token states; dropping prone or crouching
    is free, standing up from prone is an action, a prone token crawls 1 m a round; the state fills in
-   the defense's +2 TV. Stage 21.
+   the defense's +2 TV. Built in stage 21 ("Prone and crouching (stage 21)").
 6. **Noticing hidden things.** *Decided (Rocky 2026-12-08)*: secret doors, traps and hidden tokens get
    a notice TV; searching is an action, a check against it. Stage 22 (built: "Built (stage 22)").
 7. **Facing.** *Decided (Rocky 2026-12-07)*: no effect on attacks or defense (no flanking or rear
@@ -2617,7 +2815,7 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   prone is an action (paid through `CombatService`, 1 AP + 1 FAT or 2 AP, ends concentration). A prone
   token's round limit is 1 m (crawling; no sprint). Prone or crouching fills in the defense's
   `IsProne`/`IsCrouching` (+2 TV, ranged), still changeable on the exchange. The canvas shows it.
-  Stage 21.
+  Stage 21 (built: "Prone and crouching (stage 21)").
 - **Noticing (gap 6).** A secret door, a trap region and a token the GM hides can have a **notice
   TV** (none: only the GM reveals it). **Search** is an action: one noticing check (the standard
   Awareness skill, as its tile checks it, with the light and range modifiers stage 16 applies to noticing)
@@ -2740,10 +2938,11 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   region's or layer's name). Stage 24 (built).
 - **Default effects (question 46).** A ranged weapon or round with no effect settings gets a default
   by weapon type (arrow for bows, bolt for crossbows, tracer for firearms, beam for energy weapons, a
-  thrown object for thrown weapons) instead of the one plain shot. Stage 25.
+  thrown object for thrown weapons) instead of the one plain shot. Stage 25 (built: "Effects",
+  "Built (stage 25)").
 - **Effect templates name a map effect (question 47).** An effect template can name a map effect and
   colour, played at the token when the template is applied to a character on the active scene, and
-  by an area template's "Play effect". Stage 25.
+  by an area template's "Play effect". Stage 25 (built).
 
 ## Stages
 
@@ -2789,12 +2988,13 @@ One PR each; each leaves the app working.
 19. **Map facts at resolution** (built): facts taken again when the exchange resolves; moving during a
     ranged attack changes AV and TV; out of reach or sight calls it off.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
-21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
+21. **Prone and crouching** (built; "Prone and crouching (stage 21)"): token posture, standing up as an action, crawling,
+    the defense filled in, the canvas badge and keys, the agent's `set_posture`.
 22. **Noticing** (built; "Built (stage 22)" under "Decisions on #293"): notice TVs, the Search action, reveals per player.
 23. **Map and table** (built): stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".
 24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.
-25. **Effects**: default effects by weapon type, effect templates naming a map effect.
+25. **Effects** (built; "Built (stage 25)"): default effects by weapon type, effect templates naming a map effect.
 26. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
     per-player image cropping, a dropped lit torch as an object token, batteries as ammunition, remote
     viewing (clairvoyance, scrying sensors, drone cameras: seeing from somewhere else; Rocky 2026-12-07: not
