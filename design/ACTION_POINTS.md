@@ -101,7 +101,7 @@ AP exists in three states during a round:
 |-------|-------------|
 | **Available** | AP that can be spent on actions |
 | **Spent** | AP used this round: on actions, on buying time (phases bought back or forward), on toggling items, or on resting |
-| **Locked** | AP held back by resting; it returns in full at the end of the round |
+| **Locked** | AP held by a full-round action (a rest, a full-round sprint: [ACTIONS.md](ACTIONS.md#how-long-an-action-takes)); it returns in full at the end of the round, or at once if the action is spoiled |
 
 ### Paying for an Action
 
@@ -159,18 +159,22 @@ Severe injury affects both FAT recovery and action capability:
 
 Characters can choose to rest instead of taking combat actions:
 
-**Rest Mechanics**:
-- Costs AP (variable amount chosen by player)
-- Adds equivalent FAT healing to pending healing pool
+**Rest Mechanics** (a **full-round action**, [ACTIONS.md](ACTIONS.md#how-long-an-action-takes); built in
+issue #309 stage 1):
+- Costs AP (variable amount chosen by player), spent but not counted as an action
 - Locks remaining Available AP for the round
-- Character cannot take other actions that round
+- Character cannot take other actions that round (it ends any concentration and parry mode)
+- At the end of the round, when the rest completes, adds equivalent FAT healing to the pending
+  healing pool (before the pools apply, so it starts landing that round)
+- An active defense (allowed, paid from the locked AP) or dropping it spoils it: no FAT healing, the
+  AP rested stays spent, the rest of the locked AP comes back
 - Not allowed once the character has acted or spent AP this round (including an active defense or buying time)
 
 **Example**: A character with 4 Available AP chooses to rest with 2 AP:
-- 2 pending FAT healing is queued
-- Remaining 2 AP is locked
+- 2 AP spent; the remaining 2 AP is locked
 - No other actions possible until next round
-- At round end: locked AP returns in full, and recovery fills up to Max AP (not past it)
+- At round end: 2 pending FAT healing is queued, locked AP returns in full, and recovery fills up to
+  Max AP (not past it)
 
 ---
 

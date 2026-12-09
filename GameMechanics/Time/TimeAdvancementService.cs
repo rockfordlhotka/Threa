@@ -638,6 +638,22 @@ public class TimeAdvancementService
                     }
                     break;
 
+                case FullRoundActions.ConcentrationType:
+                    // A full-round (or N-round) action completed (ConcentrationBehavior did its part: a
+                    // rest's FAT recovery). A sprint or a rest says nothing more (it was logged when taken);
+                    // another action takes effect now, in the table's log
+                    if (result.Success)
+                    {
+                        var action = FullRoundActionPayload.FromJson(result.Payload);
+                        if (action is not { Kind: FullRoundActionKind.Action })
+                            return null;
+                        var tookEffect = $"{character.Name}'s {action.Name} takes effect.";
+                        advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
+                            GmOnly: ActivityLogVisibility.GmOnly(character)));
+                        return tookEffect;
+                    }
+                    break;
+
                 case "SustainedBreak":
                     // A sustained concentration ended: its linked effects are removed with the
                     // caster's pending removals, once every character is processed (ProcessThenSaveAsync)

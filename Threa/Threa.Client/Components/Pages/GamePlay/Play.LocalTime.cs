@@ -138,7 +138,8 @@ public partial class Play
     /// <summary>
     /// A concentration that completed in solo play: a pre-use skill is rolled now
     /// (<see cref="GameMechanics.Combat.CombatService.CompletePreUseSkill"/>, as the time system does at a table).
-    /// Solo play carries out no other deferred action.
+    /// A full-round action took effect at the end of the round (a rest's recovery is already in the pool):
+    /// one that isn't a sprint or a rest is logged. Solo play carries out no other deferred action.
     /// </summary>
     private void CompleteLocalConcentration()
     {
@@ -151,7 +152,15 @@ public partial class Play
         if (character?.LastConcentrationResult is not { } done)
             return;
         character.LastConcentrationResult = null;
-        if (character.IsDead || done.ActionType != "SkillUse" || !done.Success)
+        if (character.IsDead || !done.Success)
+            return;
+        if (done.ActionType == GameMechanics.Combat.FullRoundActions.ConcentrationType)
+        {
+            if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { Kind: GameMechanics.Combat.FullRoundActionKind.Action } action)
+                AddLogEntry($"{character.Name}'s {action.Name} takes effect.", ActivityCategory.Action);
+            return;
+        }
+        if (done.ActionType != "SkillUse")
             return;
         if (GameMechanics.Effects.Behaviors.SkillUsePayload.FromJson(done.Payload) is { } payload)
             AddLogEntry(Combat.CompletePreUseSkill(character, payload).Message, ActivityCategory.Action);

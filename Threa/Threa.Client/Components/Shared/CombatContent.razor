@@ -757,11 +757,12 @@
         if (!CombatView.CanRest(Character) || Character == null) return;
         var points = Math.Clamp(restPoints, 1, Character.ActionPoints.Available);
 
-        // Queues the FAT healing, holds the rest of the round's AP and ends parry mode
-        // (ACTION_POINTS.md "Rest Action"), as an NPC agent's rest does
+        // A full-round action: holds the rest of the round's AP and ends concentration and parry mode;
+        // the FAT comes back at the end of the round (ACTION_POINTS.md "Rest Action"), as an NPC agent's rest
+        string? broke;
         try
         {
-            CombatService.Rest(Character, points);
+            broke = CombatService.Rest(Character, points);
         }
         catch (InvalidOperationException ex)
         {
@@ -770,7 +771,9 @@
             return;
         }
 
-        LogActivity($"{Character.Name} rests with {points} AP, recovering some fatigue.", ActivityCategory.Health);
+        if (broke != null)
+            LogActivity(broke, ActivityCategory.Health);
+        LogActivity($"{Character.Name} rests with {points} AP: {points} FAT recovered at the end of the round.", ActivityCategory.Health);
 
         Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
 

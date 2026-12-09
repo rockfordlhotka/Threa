@@ -623,6 +623,11 @@ public class TokenMover : CommandBase<TokenMover>
                 var difficult = roundDifficult;
                 if (metered)
                 {
+                    // A full-round sprint is a full-round action: spoiled (an active defense, dropped), it
+                    // gives no more movement this round
+                    if (roundSprint == TokenRoundSprint.FullRound && token.CharacterId is { } sprinterId
+                        && FullRoundActions.Current(await characterPortal.FetchAsync(sprinterId)) is not { Payload.Kind: FullRoundActionKind.Sprint })
+                        throw new InvalidOperationException($"{name}'s full-round sprint was spoiled: no more movement this round.");
                     var check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
                     if (!check.Allowed && sprint is { } kind && token.CharacterId is { } characterId)
                     {

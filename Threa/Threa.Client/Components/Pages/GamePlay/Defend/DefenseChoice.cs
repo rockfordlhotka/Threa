@@ -98,9 +98,15 @@ public sealed record DefenseChoice(
         {
             if (!RequiresCost) return Character?.ActionPoints.Available ?? 0;
             var baseCost = CostType == ActionCostType.TwoAP ? 2 : 1;
-            return Math.Max(0, (Character?.ActionPoints.Available ?? 0) - baseCost);
+            return Math.Max(0, ActiveDefenseAP - baseCost);
         }
     }
+
+    // The AP an active defense can be paid from: the available AP, and the AP a full-round action
+    // holds this round (the defense spoils it, CombatService.CanPayActiveDefense)
+    public int ActiveDefenseAP => Character == null ? 0
+        : Character.ActionPoints.Available
+          + (FullRoundActions.Current(Character) is { IsFirstRound: true } ? Character.ActionPoints.Locked : 0);
 
     public int AvailableFATForBoost
     {
@@ -142,13 +148,35 @@ public sealed record DefenseChoice(
     public bool CanAct => Character?.ActionPoints.CanPay(CostType, BoostAPCost, BoostFATCost) == true;
 
     /// <summary>
+    /// Whether the character can pay for the chosen active defense with its boost, counting the AP a
+    /// full-round action holds (an active defense is allowed and spoils it: <see cref="CombatService.CanPayActiveDefense"/>).
+    /// </summary>
+    public bool CanPayDefense => Character != null && CombatService.CanPayActiveDefense(Character, Cost);
+
+    /// <summary>
     /// Whether the character can take an active defense at all (an action: 1 AP + 1 FAT, or
-    /// 2 AP, and <see cref="CharacterEdit.CanAct"/>). Disables the active defenses in the UI;
-    /// passive defense stays.
+    /// 2 AP, and <see cref="CharacterEdit.CanAct"/>; the AP a full-round action holds counts).
+    /// Disables the active defenses in the UI; passive defense stays.
     /// </summary>
     public bool CanPerformActiveDefense =>
         Character != null &&
+        (CombatService.CanPayActiveDefense(Character, ActionCost.For(ActionCostType.OneAPOneFat))
+         || CombatService.CanPayActiveDefense(Character, ActionCost.For(ActionCostType.TwoAP)));
+
+    /// <summary>
+    /// Whether the character can enter parry mode: an action, not a defense, so the AP a full-round action
+    /// holds doesn't count (<see cref="EnterParryUnavailableText"/> says why not).
+    /// </summary>
+    public bool CanEnterParryMode =>
+        Character != null &&
         (Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) || Character.ActionPoints.CanPay(ActionCostType.TwoAP));
+
+    /// <summary>Why parry mode can't be entered: a full-round action holds the round, or as for an active defense.</summary>
+    public string EnterParryUnavailableText =>
+        (Character != null ? FullRoundActions.HeldRefusal(Character) : null) ?? ActiveDefenseUnavailableText;
+
+    /// <summary>Whether an active defense now would spoil the full-round action holding the round.</summary>
+    public bool SpoilsFullRoundAction => Character != null && FullRoundActions.Current(Character) is { IsFirstRound: true };
 
     /// <summary>The character is dead: no defense, any attack hits (<see cref="LocalDefense.Hit"/>).</summary>
     public bool IsDefenseless => Character?.IsDead == true;
@@ -171,7 +199,7 @@ public sealed record DefenseChoice(
             // VIT 1) still defends passively (GAME_RULES_SPECIFICATION.md "Passing out and coming
             // to"); the dead take it as defenseless (IsDefenseless: any attack hits)
             if (!RequiresCost) return true;
-            return CanAct;
+            return CanPayDefense;
         }
     }
 }

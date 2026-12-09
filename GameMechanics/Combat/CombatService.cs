@@ -242,9 +242,40 @@ public class CombatService
     {
         if (data.DefenseType == DefenseType.Parry && data.IsInParryMode && !CombatStanceBehavior.IsInParryMode(defender))
             return $"{defender.Name} is no longer in parry mode: choose the defense again.";
-        if (GetDefenseCost(data) is { } cost && !defender.ActionPoints.CanPay(cost))
-            return "Not enough AP or FAT left for this defense.";
+        // An active defense may be paid from AP a full-round action holds (it spoils the action)
+        if (GetDefenseCost(data) is { } cost &&
+            !(IsActiveDefense(data) ? CanPayActiveDefense(defender, cost) : defender.ActionPoints.CanPay(cost)))
+            return FullRoundActions.HeldRefusal(defender) ?? "Not enough AP or FAT left for this defense.";
         return null;
+    }
+
+    /// <summary>
+    /// Whether the character can pay <paramref name="cost"/> for an active defense: as any action
+    /// (<see cref="ActionPoints.CanPay(ActionCost)"/>), or out of the AP a full-round action holds this
+    /// round (Rocky 2026-12-07: an active defense is allowed and spoils the action; design/ACTIONS.md
+    /// "How Long an Action Takes"). The Defend screen's affordability and <see cref="DefenseRefusal"/> use it.
+    /// </summary>
+    public static bool CanPayActiveDefense(CharacterEdit character, ActionCost cost)
+    {
+        var ap = character.ActionPoints;
+        if (ap.CanPay(cost))
+            return true;
+        return FullRoundActions.Current(character) is { IsFirstRound: true } && character.CanAct
+            && ap.Available + ap.Locked >= cost.AP && character.Fatigue.Value >= cost.FAT;
+    }
+
+    /// <summary>
+    /// The Defend screen's active defense spoils a full-round action holding the round (it breaks the
+    /// concentration, which gives back the held AP, before the defense is paid). Returns what happened,
+    /// or null when no full-round action holds the round. (A targeted exchange's defense is paid from
+    /// the held AP instead, and breaks the concentration when it resolves.)
+    /// </summary>
+    public static string? SpoilFullRoundActionForDefense(CharacterEdit character)
+    {
+        if (FullRoundActions.Current(character) is not { IsFirstRound: true } action)
+            return null;
+        ConcentrationBehavior.BreakConcentration(character, "Chose active defense - full-round action spoiled");
+        return $"{character.Name}'s {action.Name} is spoiled: an active defense is an action.";
     }
 
     /// <summary>
@@ -284,8 +315,13 @@ public class CombatService
         {
             bool endsParryMode = data.DefenseType != DefenseType.Parry;
             string? parryMode = endsParryMode ? CurrentParryMode(defender) : null;
+            // Paid out of the AP a full-round action holds (it's spoiled when the exchange resolves:
+            // CheckConcentrationUnderAttack, which gives back the rest)
+            int fromHeld = defender.ActionPoints.CanPay(cost.Value) ? 0 : cost.Value.AP - defender.ActionPoints.Available;
+            defender.ActionPoints.TakeFromHeld(fromHeld);
             Charge(defender, cost.Value, endsParryMode);
             data.ParryModeSkillName = parryMode;
+            data.PaidFromHeldAP = fromHeld;
         }
         else
         {
@@ -307,6 +343,9 @@ public class CombatService
             Refund(defender, cost.Value);
             if (data.DefenseType != DefenseType.Parry)
                 RestoreParryMode(defender, data.ParryModeSkillName);
+            // AP taken from a full-round action's hold goes back to it while the action still runs
+            if (data.PaidFromHeldAP > 0 && FullRoundActions.Current(defender) is { IsFirstRound: true })
+                defender.ActionPoints.ReturnToHeld(data.PaidFromHeldAP);
         }
         else
         {
@@ -343,7 +382,8 @@ public class CombatService
             case CombatStance.ParryMode when character.CannotActReason is { } cannotAct:
                 return $"{cannotAct}: {character.Name} can't enter parry mode.";
             case CombatStance.ParryMode when !character.ActionPoints.CanPay(parryModeCost):
-                return $"{character.Name} doesn't have the AP and FAT to enter parry mode ({parryModeCost.AP} AP + {parryModeCost.FAT} FAT).";
+                return FullRoundActions.HeldRefusal(character)
+                    ?? $"{character.Name} doesn't have the AP and FAT to enter parry mode ({parryModeCost.AP} AP + {parryModeCost.FAT} FAT).";
             case CombatStance.BlockWithShield when !options.HasShield:
                 return $"{character.Name} needs a shield to block with.";
             default:
@@ -392,8 +432,7 @@ public class CombatService
     private static void Charge(CharacterEdit character, ActionCost cost, bool endsParryMode = true)
     {
         if (!character.ActionPoints.CanPay(cost))
-            throw new InvalidOperationException(
-                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
+            throw new InvalidOperationException(CannotPay(character, cost));
         character.ActionPoints.PayAction(cost);
         if (endsParryMode)
             CombatStanceBehavior.EndParryMode(character);
@@ -403,10 +442,18 @@ public class CombatService
     private static void ChargeNonAction(CharacterEdit character, ActionCost cost)
     {
         if (!character.ActionPoints.CanPay(cost))
-            throw new InvalidOperationException(
-                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
+            throw new InvalidOperationException(CannotPay(character, cost));
         character.ActionPoints.Pay(cost);
     }
+
+    /// <summary>
+    /// Why the character can't pay <paramref name="cost"/>: a full-round action holds its round
+    /// (<see cref="FullRoundActions.HeldRefusal"/>), or it doesn't have the AP and FAT. Call when
+    /// <see cref="ActionPoints.CanPay(ActionCost)"/> fails.
+    /// </summary>
+    public static string CannotPay(CharacterEdit character, ActionCost cost) =>
+        FullRoundActions.HeldRefusal(character)
+        ?? $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
 
     private static void Refund(CharacterEdit character, ActionCost cost) =>
         character.ActionPoints.RefundAction(cost);
@@ -494,7 +541,7 @@ public class CombatService
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't use a skill.";
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+            return CannotPay(character, cost);
         if (skill.PreUseConcentrationRounds > 0 && !string.IsNullOrEmpty(skill.SkillId) &&
             character.GetConcentrationEffect() is { } effect &&
             ConcentrationState.FromJson(effect.BehaviorState) is { ConcentrationType: "PreUseSkill" } state &&
@@ -620,8 +667,7 @@ public class CombatService
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't act.");
         // Refuse before anything changes: an unaffordable check doesn't end concentration
         if (!character.ActionPoints.CanPay(cost))
-            throw new InvalidOperationException(
-                $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).");
+            throw new InvalidOperationException(CannotPay(character, cost));
         string? broke = EndConcentrationForAction(character, "Took action");
         var roll = RollAction(character, ActionAbilityScore.ForAttribute(character, attribute), cost, boost);
         return new SkillCheckOutcome(attribute, roll, targetValue, StartedPreUseConcentration: false,
@@ -639,7 +685,7 @@ public class CombatService
         if (healer.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {healer.Name} can't treat anyone.";
         if (!healer.ActionPoints.CanPay(cost))
-            return $"{healer.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+            return CannotPay(healer, cost);
         return null;
     }
 
@@ -727,11 +773,10 @@ public class CombatService
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't sprint.";
-        if (kind == SprintKind.FullRound &&
-            (character.ActionPoints.ActionsTakenThisRound > 0 || character.ActionPoints.Spent > 0))
-            return $"{character.Name} has already acted or spent AP this round: a full-round sprint takes the whole round.";
+        if (kind == SprintKind.FullRound && FullRoundActions.Refusal(character, "a full-round sprint") is { } fullRound)
+            return fullRound;
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+            return CannotPay(character, cost);
         return null;
     }
 
@@ -754,20 +799,86 @@ public class CombatService
     /// Sprints, as the Play page's Sprint does (MOVEMENT.md): an action paid with
     /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode.
     /// A sprint moves up to <see cref="Sprinting.SprintMeters"/>; a full-round sprint up to
-    /// <see cref="Sprinting.FullRoundMeters"/> and holds the round's other AP, so the character
-    /// can't act again this round. No roll: the distance is what the character may move (the map,
-    /// when there is one, measures it). Throws <see cref="InvalidOperationException"/> when
-    /// <see cref="SprintRefusal"/> refuses it.
+    /// <see cref="Sprinting.FullRoundMeters"/> and is a full-round action
+    /// (<see cref="FullRoundActions"/>): it holds the round's other AP, so the character can't act
+    /// again this round, and an active defense spoils it (no more movement this round). Its
+    /// movement still happens during the round. No roll: the distance is what the character may
+    /// move (the map, when there is one, measures it). Throws <see cref="InvalidOperationException"/>
+    /// when <see cref="SprintRefusal"/> refuses it.
     /// </summary>
     public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost)
     {
         if (SprintRefusal(character, kind, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
-        string? broke = EndConcentrationForAction(character, "Sprinted");
-        Charge(character, cost);
+        string? broke;
         if (kind == SprintKind.FullRound)
-            character.ActionPoints.HoldRestOfRound();
+            broke = StartFullRoundAction(character,
+                new FullRoundActionPayload { Kind = FullRoundActionKind.Sprint, Name = "Full-round sprint" },
+                () => Charge(character, cost));
+        else
+        {
+            broke = EndConcentrationForAction(character, "Sprinted");
+            Charge(character, cost);
+        }
         return new SprintOutcome(kind, Sprinting.Meters(kind), broke);
+    }
+
+    /// <summary>
+    /// Starts a full-round action (<see cref="FullRoundActions"/>; the caller has checked its refusal):
+    /// it's an action, so it ends any other concentration and parry mode; its concentration is added,
+    /// then <paramref name="pay"/> pays its cost, then the rest of the round's AP is held. Returns what
+    /// it did to the concentration it ended, or null.
+    /// </summary>
+    private string? StartFullRoundAction(CharacterEdit character, FullRoundActionPayload payload, Action pay)
+    {
+        string? broke = EndConcentrationForAction(character, $"Started {payload.Name}");
+        CombatStanceBehavior.EndParryMode(character);
+        var state = ConcentrationBehavior.CreateFullRoundActionState(payload);
+        var effect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, FullRoundActions.EffectName(payload),
+            null, (int?)null, state);
+        effect.Description = ConcentrationBehavior.GetProgressDescription(ConcentrationState.FromJson(state)!);
+        // Started before it's paid: a concentration the effects refuse is neither paid nor held
+        if (!character.Effects.AddEffect(effect))
+            throw new InvalidOperationException($"{character.Name} can't start {payload.Name} now.");
+        pay();
+        character.ActionPoints.HoldRestOfRound();
+        return broke;
+    }
+
+    /// <summary>
+    /// Why the character can't take <paramref name="name"/>, an action of <paramref name="rounds"/>
+    /// rounds (1: a full round), now, or null (<see cref="FullRoundActions.Refusal"/>, then the cost).
+    /// </summary>
+    public static string? LongActionRefusal(CharacterEdit character, string name, int rounds, ActionCost cost)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "Name the action.";
+        if (rounds < 1)
+            return "An action takes at least one round.";
+        if (FullRoundActions.Refusal(character, rounds == 1 ? $"{name} (a full-round action)" : $"{name} (it takes {rounds} rounds)") is { } refusal)
+            return refusal;
+        if (!character.ActionPoints.CanPay(cost))
+            return CannotPay(character, cost);
+        return null;
+    }
+
+    /// <summary>
+    /// Takes an action that takes a full round (<paramref name="rounds"/> 1) or several rounds
+    /// (design/ACTIONS.md "How Long an Action Takes"): an action paid with <paramref name="cost"/> that
+    /// ends concentration and parry mode and holds the round's other AP; it takes effect when its
+    /// concentration completes at the end of its last round (the time system logs "X's name takes
+    /// effect"). Later rounds of an N-round action are concentration: AP recovers as usual, and any
+    /// action spoils it. Stage 2 wires skills, items and the GM's ad hoc actions to it. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="LongActionRefusal"/> refuses it.
+    /// </summary>
+    /// <returns>What it did to the concentration it ended, or null.</returns>
+    public string? TakeLongAction(CharacterEdit character, string name, int rounds, ActionCost cost)
+    {
+        if (LongActionRefusal(character, name, rounds, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        return StartFullRoundAction(character,
+            new FullRoundActionPayload { Kind = FullRoundActionKind.Action, Name = name.Trim(), Rounds = rounds },
+            () => Charge(character, cost));
     }
 
     /// <summary>
@@ -792,17 +903,22 @@ public class CombatService
     }
 
     /// <summary>
-    /// Rests instead of acting, as the Play page's Rest and an NPC agent's rest do: each AP rested
-    /// recovers 1 FAT at the end of the round, and the round's other AP is held
-    /// (<see cref="ActionPoints.Rest"/>). Resting ends parry mode. Throws
-    /// <see cref="InvalidOperationException"/> when <see cref="RestRefusal"/> refuses it.
+    /// Rests instead of acting, as the Play page's Rest and an NPC agent's rest do: a full-round
+    /// action (<see cref="FullRoundActions"/>) paid with <paramref name="ap"/> AP (spent, not counted
+    /// as an action, <see cref="ActionPoints.Rest"/>) that holds the round's other AP. Each AP rested
+    /// recovers 1 FAT when it completes at the end of the round; an active defense, or dropping it,
+    /// spoils it (no recovery, the AP rested stays spent). Resting ends concentration and parry mode.
+    /// Throws <see cref="InvalidOperationException"/> when <see cref="RestRefusal"/> refuses it.
     /// </summary>
-    public void Rest(CharacterEdit character, int ap)
+    /// <returns>What it did to the concentration it ended, or null.</returns>
+    public string? Rest(CharacterEdit character, int ap)
     {
         if (RestRefusal(character, ap) is { } refusal)
             throw new InvalidOperationException(refusal);
-        CombatStanceBehavior.EndParryMode(character);
-        character.ActionPoints.Rest(ap);
+        // ActionPoints.Rest pays and holds; StartFullRoundAction's hold then holds nothing more
+        return StartFullRoundAction(character,
+            new FullRoundActionPayload { Kind = FullRoundActionKind.Rest, Name = "Rest", RestPoints = ap },
+            () => character.ActionPoints.Rest(ap));
     }
 
     /// <summary>
@@ -1117,7 +1233,8 @@ public class CombatService
     /// Checks"): an active defense is an action and breaks concentration; a passive defense makes
     /// a check, Focus AS + 4dF+ vs the attacker's AV, at -1 per 2 points of damage dealt, and a
     /// failure breaks it. Hit or miss. Returns what happened, or null when the defender wasn't
-    /// concentrating.
+    /// concentrating. A full-round action in its held round makes no check against a passive defense
+    /// (<see cref="FullRoundActions"/>: passive defense doesn't spoil it).
     /// </summary>
     public string? CheckConcentrationUnderAttack(CharacterEdit defender, bool activeDefense, int attackerAV, int damageDealt)
         => CheckConcentrationCore(defender, activeDefense, attackerAV, damageDealt);
@@ -1146,6 +1263,11 @@ public class CombatService
             ConcentrationBehavior.BreakConcentration(defender, "Chose active defense - concentration broken");
             return $"{defender.Name}'s concentration broke: an active defense is an action.";
         }
+
+        // A passive defense doesn't spoil a full-round action in its held round (Rocky 2026-12-07: passive
+        // defense still works): no Focus check. Being incapacitated still ends it (BreakConcentrationIfIncapacitated)
+        if (FullRoundActions.Current(defender) is { IsFirstRound: true } fullRound)
+            return $"{defender.Name} keeps at {fullRound.Name}: a passive defense doesn't spoil it.";
 
         var check = defender.CheckConcentration(attackerAV, Math.Max(0, damageDealt), _diceRoller);
         string penalty = check.DamagePenalty < 0 ? $" ({check.DamagePenalty} for damage)" : "";

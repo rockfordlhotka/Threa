@@ -46,6 +46,16 @@
             </div>
         }
 
+        @* Who is taking the whole round (or longer): a full-round action holds their AP (design/ACTIONS.md) *@
+        @foreach (var c in Shown.Where(c => !string.IsNullOrEmpty(c.FullRoundAction)).OrderBy(c => c.CharacterName))
+        {
+            <div class="small mb-1" title="Can't act again until it's done; an active defense spoils it.">
+                <i class="bi bi-hourglass-split me-1"></i>
+                <span class="@(c.CharacterId == CharacterId ? "fw-bold" : "")">@c.CharacterName</span>:
+                @c.FullRoundAction, @c.FullRoundUntil
+            </div>
+        }
+
         @if (IsGm)
         {
             @GmControls
@@ -218,6 +228,7 @@
                     <i class="bi @(declared ? "bi-check-circle-fill text-success" : "bi-circle") me-1"></i>
                     @c.CharacterName
                     @if (c.IsNpc) { <span class="badge bg-secondary ms-1">NPC</span> }
+                    @if (!string.IsNullOrEmpty(c.FullRoundAction)) { <span class="badge bg-info ms-1" title="@c.FullRoundUntil">@c.FullRoundAction</span> }
                 </span>
                 @if (buyBack)
                 {

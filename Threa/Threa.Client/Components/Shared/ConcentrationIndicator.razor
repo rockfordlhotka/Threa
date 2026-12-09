@@ -17,7 +17,14 @@
         @if (!Compact)
         {
             <div class="concentration-details mt-2">
-                @if (IsCastingTime)
+                @if (FullRound is { } fullRound)
+                {
+                    <small class="text-muted d-block">
+                        <i class="bi bi-hourglass-split"></i>
+                        @GameMechanics.Combat.FullRoundActions.Describe(fullRound)@(fullRound.IsFirstRound ? ": you can't act again this round; an active defense spoils it" : "")
+                    </small>
+                }
+                else if (IsCastingTime)
                 {
                     <div class="progress-section">
                         <small class="text-muted d-block mb-1">
@@ -60,6 +67,12 @@
                         {
                             <small class="text-danger d-block mb-1">
                                 <i class="bi bi-exclamation-triangle"></i> Dropping it gives @penalty.
+                            </small>
+                        }
+                        @if (FullRound != null)
+                        {
+                            <small class="text-danger d-block mb-1">
+                                <i class="bi bi-exclamation-triangle"></i> Dropping it spoils it: it doesn't happen, and what it cost isn't refunded.
                             </small>
                         }
                         <RadzenButton Text="Drop"

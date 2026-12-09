@@ -71,7 +71,8 @@ public class ConcentrationBehavior : IEffectBehavior
             || concentrationType == "WeaponUnload"
             || concentrationType == "MedicalHealing"
             || concentrationType == "PreUseSkill"
-            || concentrationType == "PostUseSkill";
+            || concentrationType == "PostUseSkill"
+            || concentrationType == Combat.FullRoundActions.ConcentrationType;
     }
 
     /// <summary>
@@ -210,8 +211,11 @@ public class ConcentrationBehavior : IEffectBehavior
     /// <summary>
     /// Gets a progress description string based on concentration type.
     /// </summary>
-    private static string GetProgressDescription(ConcentrationState state)
+    public static string GetProgressDescription(ConcentrationState state)
     {
+        // A full-round action says how long it takes: "Rest: until the end of the round"
+        if (Combat.FullRoundActions.From(state) is { } fullRound)
+            return Combat.FullRoundActions.Describe(fullRound);
         return state.ConcentrationType switch
         {
             "MagazineReload" => $"Loading magazine: {state.CurrentProgress}/{state.TotalRequired} rounds",
@@ -279,7 +283,30 @@ public class ConcentrationBehavior : IEffectBehavior
             case "SkillUse":
                 ExecuteSkillUse(character, state);
                 break;
+            case Combat.FullRoundActions.ConcentrationType:
+                ExecuteFullRoundAction(character, state);
+                break;
         }
+    }
+
+    /// <summary>
+    /// A full-round action completed at the end of its last round (<see cref="Combat.FullRoundActions"/>):
+    /// a rest's FAT recovery goes into the pending pool here, inside the effects' end of round and before
+    /// the pools are applied, so it lands this round. The result tells the time system (its log line).
+    /// The AP it held comes back with the round's (<see cref="ActionPoints.EndOfRound"/>).
+    /// </summary>
+    private static void ExecuteFullRoundAction(CharacterEdit character, ConcentrationState state)
+    {
+        var payload = Combat.FullRoundActionPayload.FromJson(state.DeferredActionPayload);
+        if (payload?.Kind == Combat.FullRoundActionKind.Rest && payload.RestPoints > 0)
+            character.Fatigue.PendingHealing += payload.RestPoints;
+        character.LastConcentrationResult = new ConcentrationCompletionResult
+        {
+            ActionType = Combat.FullRoundActions.ConcentrationType,
+            Payload = state.DeferredActionPayload,
+            Message = state.CompletionMessage ?? $"{character.Name}'s {payload?.Name ?? "action"} takes effect.",
+            Success = true
+        };
     }
 
     /// <summary>
@@ -436,6 +463,11 @@ public class ConcentrationBehavior : IEffectBehavior
     private void HandleCastingTimeInterruption(CharacterEdit character, ConcentrationState state)
     {
         var message = state.InterruptionMessage ?? $"{state.ConcentrationType ?? "Concentration"} interrupted!";
+
+        // A full-round action spoiled in its first round: the AP it held comes back (what it cost stays
+        // spent, and it doesn't happen: a spoiled rest recovers nothing)
+        if (Combat.FullRoundActions.From(state) is { IsFirstRound: true })
+            character.ActionPoints.ReleaseHeld();
 
         // A pre-use skill's concentration broken: it's never rolled, and the character's last check says so (an NPC
         // agent reads it in get_npc instead of an earlier roll)
@@ -1046,6 +1078,26 @@ public class ConcentrationBehavior : IEffectBehavior
             DeferredActionPayload = payload.Serialize(),
             CompletionMessage = $"Concentrated on {skillName}: it's rolled now.",
             InterruptionMessage = $"{skillName} concentration interrupted: not rolled."
+        }.Serialize();
+    }
+
+    /// <summary>
+    /// Creates state for a full-round action (<see cref="Combat.FullRoundActions"/>): a casting-time
+    /// concentration of <see cref="Combat.FullRoundActionPayload.Rounds"/> rounds (1 for a full round) whose
+    /// deferred action is the payload, carried out when it completes at the end of its last round.
+    /// </summary>
+    public static string CreateFullRoundActionState(Combat.FullRoundActionPayload payload)
+    {
+        payload.Rounds = Math.Max(1, payload.Rounds);
+        return new ConcentrationState
+        {
+            ConcentrationType = Combat.FullRoundActions.ConcentrationType,
+            TotalRequired = payload.Rounds,
+            CurrentProgress = 0,
+            RoundsPerTick = 1,
+            DeferredActionType = Combat.FullRoundActions.ConcentrationType,
+            DeferredActionPayload = payload.Serialize(),
+            InterruptionMessage = $"{payload.Name} spoiled: it doesn't happen."
         }.Serialize();
     }
 

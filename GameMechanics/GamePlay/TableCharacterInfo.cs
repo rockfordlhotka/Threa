@@ -190,6 +190,28 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         private set => LoadProperty(ConcentrationNameProperty, value);
     }
 
+    public static readonly PropertyInfo<string> FullRoundActionProperty = RegisterProperty<string>(nameof(FullRoundAction));
+    /// <summary>
+    /// The full-round (or N-round) action the character is taking, or empty: "Rest", "Full-round sprint"
+    /// (<see cref="Combat.FullRoundActions"/>). The round timeline shows it next to the character.
+    /// </summary>
+    public string FullRoundAction
+    {
+        get => GetProperty(FullRoundActionProperty);
+        private set => LoadProperty(FullRoundActionProperty, value);
+    }
+
+    public static readonly PropertyInfo<string> FullRoundUntilProperty = RegisterProperty<string>(nameof(FullRoundUntil));
+    /// <summary>
+    /// How long the full-round action lasts: "until the end of the round", "round 2 of 3, until the end of
+    /// round 3"; empty when there's none.
+    /// </summary>
+    public string FullRoundUntil
+    {
+        get => GetProperty(FullRoundUntilProperty);
+        private set => LoadProperty(FullRoundUntilProperty, value);
+    }
+
     // NPC-specific properties for dashboard display
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     /// <summary>
@@ -327,6 +349,13 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
                 else
                 {
                     ConcentrationName = concentrationEffect.Name;
+                }
+
+                // A full-round action, and how long it lasts
+                if (Combat.FullRoundActions.From(Effects.Behaviors.ConcentrationState.FromJson(stateJson)) is { } fullRound)
+                {
+                    FullRoundAction = fullRound.Name;
+                    FullRoundUntil = fullRound.Until;
                 }
             }
 

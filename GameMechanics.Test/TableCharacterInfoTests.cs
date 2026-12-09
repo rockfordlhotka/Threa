@@ -238,6 +238,54 @@ public class TableCharacterInfoTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(1, 0, "Full round: Rest", "Rest", "until the end of the round")]
+    [DataRow(3, 1, "3 rounds: Pick the lock", "Pick the lock", "round 2 of 3, until the end of round 3")]
+    public void TableCharacterInfo_FullRoundAction_SaysWhatAndUntilWhen(int rounds, int progress, string effectName, string name, string until)
+    {
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IChildDataPortal<TableCharacterInfo>>();
+        var state = GameMechanics.Effects.Behaviors.ConcentrationState.FromJson(
+            GameMechanics.Effects.Behaviors.ConcentrationBehavior.CreateFullRoundActionState(new GameMechanics.Combat.FullRoundActionPayload
+            {
+                Kind = name == "Rest" ? GameMechanics.Combat.FullRoundActionKind.Rest : GameMechanics.Combat.FullRoundActionKind.Action,
+                Name = name,
+                Rounds = rounds
+            }))!;
+        state.CurrentProgress = progress;
+        var character = new Character
+        {
+            Id = 1, PlayerId = 42, Name = "Alia", Species = "Human",
+            FatValue = 10, FatBaseValue = 10, VitValue = 15, VitBaseValue = 15, ActionPointAvailable = 0, ActionPointMax = 6,
+            Effects = [new CharacterEffect { Id = Guid.NewGuid(), EffectType = EffectType.Concentration, Name = effectName, IsActive = true, CustomProperties = state.Serialize() }]
+        };
+
+        var info = portal.FetchChild(new TableCharacter { TableId = Guid.NewGuid(), CharacterId = 1, PlayerId = 42, JoinedAt = DateTime.UtcNow }, character);
+
+        Assert.IsTrue(info.IsConcentrating);
+        Assert.AreEqual(name, info.FullRoundAction);
+        Assert.AreEqual(until, info.FullRoundUntil);
+    }
+
+    [TestMethod]
+    public void TableCharacterInfo_OtherConcentration_NoFullRoundAction()
+    {
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IChildDataPortal<TableCharacterInfo>>();
+        var character = new Character
+        {
+            Id = 1, PlayerId = 42, Name = "Alia", Species = "Human",
+            FatValue = 10, FatBaseValue = 10, VitValue = 15, VitBaseValue = 15, ActionPointAvailable = 6, ActionPointMax = 6,
+            Effects = [new CharacterEffect { Id = Guid.NewGuid(), EffectType = EffectType.Concentration, Name = "Concentrating: Lockpick", IsActive = true,
+                CustomProperties = GameMechanics.Effects.Behaviors.ConcentrationBehavior.CreatePreUseSkillState("lock", "Lockpick", 3) }]
+        };
+
+        var info = portal.FetchChild(new TableCharacter { TableId = Guid.NewGuid(), CharacterId = 1, PlayerId = 42, JoinedAt = DateTime.UtcNow }, character);
+
+        Assert.AreEqual("", info.FullRoundAction);
+        Assert.AreEqual("", info.FullRoundUntil);
+    }
+
+    [TestMethod]
     public void TableCharacterInfo_HandlesNullEffectsList_Gracefully()
     {
         // Arrange

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.GamePlay;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
@@ -329,6 +330,28 @@ public class MapMovementTests : TestBase
         Assert.AreEqual(0, alia.ActionPoints.Available, "the round's other AP is held");
         Assert.IsTrue(alia.ActionPoints.Locked > 0);
         Assert.AreEqual(TokenRoundSprint.FullRound, (await TokenAsync(w.AliceToken)).RoundSprint);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_FullRoundSprintSpoiled_NoMoreMovementThisRound()
+    {
+        // A full-round sprint is a full-round action (#309): spoiled (here dropped; an active defense
+        // does the same), its movement stops, though the round's 25 m limit is still recorded
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        Assert.IsTrue((await SprintAndMoveAsync(w, w.AliceToken, 10.5, 2.5, SprintKind.FullRound, ActionCostType.TwoAP)).Moved);
+        SignInAsPlayer(Alice);
+        Assert.IsTrue((await MoveAsync(w, w.AliceToken, 12.5, 2.5)).Moved, "while it runs, the sprint's movement goes on");
+
+        var alia = await CharacterAsync(w.AlicePc);
+        ConcentrationBehavior.BreakConcentration(alia, "Dropped");
+        _ = await alia.SaveAsync();
+        SignInAsPlayer(Alice);
+
+        var message = await RefusedAsync(() => MoveAsync(w, w.AliceToken, 14.5, 2.5));
+
+        StringAssert.Contains(message, "Alia's full-round sprint was spoiled: no more movement this round");
+        Assert.AreEqual(12.5, (await TokenAsync(w.AliceToken)).X, 1e-9);
     }
 
     [TestMethod]
