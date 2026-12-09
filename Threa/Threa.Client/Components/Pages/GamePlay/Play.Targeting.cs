@@ -456,7 +456,8 @@ public partial class Play
 
         return tableCharacters
             .Where(c => c.CharacterId != character.Id)
-            .Where(c => !c.IsNpc || c.VisibleToPlayers) // PCs always visible, NPCs only if revealed
+            // PCs always visible, NPCs only if revealed, or found by searching (stage 22: shown to this side)
+            .Where(c => !c.IsNpc || c.VisibleToPlayers || foundTargetIds.Contains(c.CharacterId))
             .Select(c => new TargetSelectionModal.TargetInfo
             {
                 CharacterId = c.CharacterId,

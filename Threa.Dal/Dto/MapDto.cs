@@ -224,6 +224,12 @@ public class MapWallDto
     /// <summary>Came from a map file (Universal VTT): a re-import replaces it; walls drawn in
     /// Threa are kept.</summary>
     public bool Imported { get; set; }
+
+    /// <summary>
+    /// A secret door's notice TV (design/BATTLE_MAP.md "Built (stage 22)"): a player character's Search finds it
+    /// with an Awareness AV of at least this; null: only the GM reveals it.
+    /// </summary>
+    public int? NoticeTV { get; set; }
 }
 
 /// <summary>
@@ -299,6 +305,12 @@ public class MapRegionDto
     /// light inside swallowed, and its edge stops sight (not movement) as a wall does.
     /// </summary>
     public bool Darkness { get; set; }
+
+    /// <summary>
+    /// A trap's notice TV (design/BATTLE_MAP.md "Built (stage 22)"): a player character's Search finds it (its
+    /// outline is shown to them) with an Awareness AV of at least this; null: only the GM knows of it.
+    /// </summary>
+    public int? NoticeTV { get; set; }
     public string Notes { get; set; } = string.Empty;
     public List<MapRegionTriggerDto> Triggers { get; set; } = [];
 }

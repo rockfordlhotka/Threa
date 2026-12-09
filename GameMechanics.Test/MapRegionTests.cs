@@ -339,8 +339,12 @@ public class MapRegionTests : TestBase
         var view = await Portal<SceneView>().FetchAsync(w.TableId);
 
         Assert.IsTrue(view.HasScene);
-        // Nothing in a SceneView carries regions or triggers
-        Assert.IsFalse(typeof(SceneView).GetProperties().Any(p => p.Name.Contains("Region") || p.Name.Contains("Trigger")));
+        // Nothing in a SceneView carries regions or triggers, but the outlines of trap regions a player's
+        // characters found by searching (stage 22: never a name, notes or triggers), and none were found here
+        Assert.IsFalse(typeof(SceneView).GetProperties().Any(p => (p.Name.Contains("Region") && p.Name != nameof(SceneView.FoundRegions)) || p.Name.Contains("Trigger")));
+        Assert.AreEqual(0, view.FoundRegions!.Count);
+        CollectionAssert.AreEquivalent(new[] { "Id", "Shape", "Points", "Radius", "EqualityContract" },
+            typeof(SceneFoundRegion).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Select(p => p.Name).ToArray());
         await Denied(() => Portal<SceneRegions>().FetchAsync(w.TableId));
     }
 

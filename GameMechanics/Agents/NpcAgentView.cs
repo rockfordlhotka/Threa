@@ -114,7 +114,9 @@ public sealed record AgentNpcDetail(
     string? LastConcentrationCheck = null,
     string Size = "Medium");
 
-/// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense.</summary>
+/// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense. <c>SuggestedCover</c>:
+/// the cover the battle map suggests for the NPC against it (a ranged attack's; <c>defend</c>'s default), with
+/// <c>CoverNote</c> saying who is in the line of fire when that is the reason (stage 18).</summary>
 public sealed record AgentPendingAttack(
     Guid InteractionId,
     int AttackerId,
@@ -126,7 +128,9 @@ public sealed record AgentPendingAttack(
     string? WeaponName,
     bool AttackerConfirmed,
     bool DefenderConfirmed,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string SuggestedCover = "None",
+    string? CoverNote = null);
 
 /// <summary>
 /// Thrown when an agent asks about a character that isn't one of its table's NPCs.
@@ -258,7 +262,10 @@ public class NpcAgentView
                 i.AttackerData.WeaponName,
                 i.AttackerConfirmed,
                 i.DefenderConfirmed,
-                i.CreatedAt))
+                i.CreatedAt,
+                // Stage 18: the cover the map suggests against it (`defend`'s default), and why when it is people in the way
+                Map.MapTargeting.DefenderCover(i.AttackerData).ToString(),
+                Map.MapTargeting.DefenderCoverNote(i.AttackerData) is { Length: > 0 } note ? note : null))
             .ToList();
     }
 

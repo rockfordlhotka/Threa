@@ -83,9 +83,29 @@ public partial class Play
         }
     }
 
+    // Stage 22: characters whose hidden tokens this character's side found by searching: targets like any other
+    private IReadOnlySet<int> foundTargetIds = new HashSet<int>();
+
+    private async Task LoadFoundTargetsAsync()
+    {
+        if (table == null || character == null)
+            return;
+        try
+        {
+            foundTargetIds = await MapTargetQueries.FoundCharacterIdsAsync(table.Id, character.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading what {CharacterId} found on the map failed", character.Id);
+        }
+    }
+
     private async Task OnMapTokenClickedAsync(SceneTokenInfo token)
     {
         mapTargetError = null;
+        // A hidden token the map shows as found (stage 22) is a target too
+        if (token.Found && token.CharacterId is { } foundId && !foundTargetIds.Contains(foundId))
+            await LoadFoundTargetsAsync();
         // Only another character this player may attack (the Actions tab's targets: not hidden NPCs)
         var target = token.CharacterId is { } id ? GetAvailableTargets().FirstOrDefault(t => t.CharacterId == id) : null;
         if (target == null)

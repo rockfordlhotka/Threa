@@ -31,4 +31,8 @@ public static class StandardSkills
     /// </summary>
     public static IReadOnlyList<SkillCheckContext> CheckContexts(CharacterEdit character) =>
         All.Select(s => SkillCheckContext.ForAnyone(character, s.Name, s.PrimaryAttribute)).ToList();
+
+    /// <summary>The Awareness skill as its tile checks it (<see cref="SkillCheckContext.ForAnyone"/>): what a Search rolls (stage 22).</summary>
+    public static SkillCheckContext Awareness(CharacterEdit character) =>
+        SkillCheckContext.ForAnyone(character, All[0].Name, All[0].PrimaryAttribute);
 }

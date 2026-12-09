@@ -797,6 +797,24 @@ works it out (`MapNoticing`, BATTLE_MAP.md "Far sight"); stage 16 added it to sk
 name) and to NPC agents' `get_surroundings`. Weapon scopes keep their own attack modifiers (RANGED_WEAPONS_SCIFI.md); this is
 about seeing.
 
+### Searching for Hidden Things
+
+Rocky 2026-12-08 (BATTLE_MAP.md "Decisions on #293", Noticing; built in stage 22): on the battle map a secret door,
+a trap region and a token the GM hides (a hidden NPC or object) can have a **notice TV** set by the GM; with none,
+only the GM reveals it.
+
+- **Search** is an action (1 AP + 1 FAT or 2 AP, in or out of combat; it ends concentration): **one** Awareness
+  check (the standard skill, AS + 4dF+ with the usual multiple-action penalty), compared against **each** hidden
+  thing with a notice TV within **4 m** (Range 2) of the searcher and in its sight. Each comparison adds that
+  thing's own light and range modifiers for noticing (above: -2 AS dim, -4 AS dark, range past 25 m); AV >= the
+  notice TV finds it.
+- What a character finds is shown to its player (to the whole party with shared vision): a secret door becomes an
+  ordinary door for them (seen and used), a trap's outline is shown, a hidden token is shown (and can be targeted as
+  any character they see). The GM sees every comparison and can still reveal anything to everyone. Once the GM hides
+  something again (an NPC or object hidden again, a door made secret again), what anyone found of it is forgotten:
+  it must be searched for again. The GM's fog reset forgets what the reset characters found.
+- NPCs don't search: they are the GM's, who knows what is hidden. A passive check on approach is the GM's call.
+
 ### Light Sources
 
 - A light has a **bright radius** and a **dim radius**, and may be a **cone** (a flashlight, a hooded

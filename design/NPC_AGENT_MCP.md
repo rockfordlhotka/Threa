@@ -300,6 +300,11 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
   whole map" switch (design/BATTLE_MAP.md "Built (stage 23)") changes only what players are shown: an NPC
   still sees for itself, and its attacks go by that.
+  Stage 18 (design/BATTLE_MAP.md "Built (stage 18)"): a character the NPC sees has `InTheWay` when someone stands in the
+  NPC's line of fire to it ("Bram in the way"; "someone" for a person the NPC doesn't see or only senses in the dark):
+  ½ cover, in its `Cover` unless walls give more; an NPC the GM hid from players never counts. The NPC's attacks carry the
+  same facts (the GM's summary names who is in the way, as the NPC sees them: "someone" for one it doesn't), and
+  `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s default) and `CoverNote`.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
@@ -320,3 +325,7 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   triggers. A trigger's damage on an NPC goes into its pending pools and wounds as any hit's does, so
   `get_npc` shows it; stairs that take an NPC's token to a scene that isn't up at the table leave it off
   the map for the agent (`OnMap` false) until the GM puts that scene up.
+- **No search** (design/BATTLE_MAP.md "Built (stage 22)"; Rocky 2026-12-08): NPCs are the GM's, who
+  knows what is hidden, so there is no `search` tool and the server's Search (`MapSearch`) refuses an
+  NPC. Notice TVs and what players' characters found never reach the agent; `get_surroundings` lists
+  secret doors as Secret, as before.
