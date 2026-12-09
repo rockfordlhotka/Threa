@@ -13,7 +13,7 @@ namespace GameMechanics.Combat;
 /// <see cref="ItemTemplate.Reach"/>, a range value, 1 (1 m) or 2 (4 m, "extended melee": polearms and spears); an
 /// unarmed attack and a medical action reach 1. Reach is distance only, between the tokens' edges, with
 /// <see cref="GameRules.MeleeReachToleranceMeters"/> of slack: squares don't count (on a 1.5 m grid a diagonal
-/// neighbour, 1.12 m away, is out of a Range 1 reach).
+/// neighbour, 1.12 m away, is within Range 1; on 3 m squares a neighbour beside you, 2 m away, needs Range 2).
 /// </summary>
 public static class MeleeReach
 {

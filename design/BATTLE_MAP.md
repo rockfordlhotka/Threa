@@ -1413,7 +1413,10 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
 - **The setting**: an item template's `Reach` (`ItemTemplate.Reach`, a range value, 1 by default; stored in the
   template's JSON document, read and written through `ItemTemplateEdit.Reach`, 1 or 2 by its rules). The item editor's
   Weapon and Implant tabs have a **Melee Reach** row (`ItemEditTabs/MeleeReachRow.razor`: Range 1 (1 m) / Range 2
-  (4 m)) for a weapon with melee use (not an unarmed one; a ranged one only with a melee skill). `Combat.MeleeReach`
+  (4 m), built from `GameRules.MeleeReach` to `MaxMeleeReach`) for a weapon with melee use (not an unarmed one; a
+  ranged one only with a melee skill). Threa.Admin's `weapons` and `ranged-weapons` CSV/TSV files carry an optional
+  `Reach` column (exported; on import an empty cell or no column keeps an existing template's, a new one gets 1;
+  outside 1-2 is refused). `Combat.MeleeReach`
   (GameMechanics) is the rule in one place: `Of(template)` (an unarmed or virtual attack, Punch and Kick, reaches 1
   whatever is stored; at most `GameRules.MaxMeleeReach`, 2), `Meters(reach)` (the range value's meters plus
   `GameRules.MeleeReachToleranceMeters`, 0.25: 1.25 m and 4.25 m), `InReach(meters, reach)`, `Longest(equipped items)`
@@ -1454,8 +1457,10 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   unknown), nor anyone without a map or tokens. Everywhere a medical action is built: the targeted Medical Action
   (`AttackOptions.WithMap` gives a medical action the facts and the refusal, `TargetingAttackerData.WithMap`; the Actions
   tab shows it with the GM's **Allow anyway**, no firing blind), the Play page's Medical screen (`MedicalMode`: each
-  patient's distance, "out of reach", the refusal under the Roll button; taken again from the tokens as they are when
-  the roll is made; the GM's character modal has **Allow anyway**, `IsGameMaster`), and the NPC agent's `treat`
+  patient's distance, "out of reach", the refusal under the Roll button; read again when a patient is chosen and on each
+  map update at the table that can move them (a token moved, placed or removed, a scene switched, walls, vision or
+  layers changed), and once more from the tokens as they are when the roll is made; a medical action keeps its SV
+  bonus and treatment rounds through the map and the GM's allowance; the GM's character modal has **Allow anyway**, `IsGameMaster`), and the NPC agent's `treat`
   (refused before the GM sees the proposal, and again when it's approved; "(The GM can allow it from the GM table.)").
 - Tests: `MapCombatTests` (distance only, the reach table, 3 m squares, weapons' reach, the refusal per weapon, the
   panel's switch, the GM's override, `MeleeWeaponFor`, `MeleeReach.Of`/`Longest`, medical reach), `MapAgentTests`

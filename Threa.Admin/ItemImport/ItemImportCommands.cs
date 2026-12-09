@@ -278,6 +278,8 @@ public class ImportRangedWeaponsCommand : AsyncCommand<ImportItemSettings>
         ImportValidation.SetEquipmentSlot(template, EquipmentSlot.MainHand);
         // Optional melee skill for close combat use
         template.RelatedSkill = row.MeleeSkill;
+        if (row.Reach is { } reach)
+            template.Reach = reach;
         template.DamageClass = row.DamageClass;
         template.DamageType = row.DamageType;
         // SVModifier/AVModifier columns are the ranged-property modifiers (set above).

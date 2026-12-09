@@ -655,6 +655,34 @@ public class MapCombatTests : TestBase
         Assert.AreEqual(0, MapTargeting.DefenderLightTV(allowed));
     }
 
+    [TestMethod]
+    [DataRow(1.0)]
+    [DataRow(6.0)]
+    public void WithMapAndAllowedByGm_MedicalAction_KeepSvBonusAndTreatmentRounds(double meters)
+    {
+        var options = SwordAndSpear();
+        var built = options.BuildMedical();
+        var medical = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.Medical,
+            SkillId = "first-aid",
+            SkillName = "First Aid",
+            SkillAS = 12,
+            MedicalSvBonus = 2,
+            TreatmentRounds = 5,
+            AttackerCharacterId = built.AttackerCharacterId
+        };
+
+        var mapped = options.WithMap(medical, Facts(meters), "Alia");
+        var allowed = mapped.AllowedByGm();
+
+        foreach (var data in new[] { mapped, allowed })
+        {
+            Assert.AreEqual(2, data.MedicalSvBonus);
+            Assert.AreEqual(5, data.TreatmentRounds);
+        }
+    }
+
     /// <summary>Attack options with one bow whose ranged settings are <paramref name="customProperties"/>.</summary>
     private AttackOptions BowWith(string customProperties)
     {

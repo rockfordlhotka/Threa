@@ -452,6 +452,8 @@ public class TargetingAttackerData
             SkillId = w != null ? w.SkillId : SkillId,
             SkillName = w != null ? w.SkillName : SkillName,
             SkillAS = w != null ? w.SkillAS : SkillAS,
+            MedicalSvBonus = MedicalSvBonus,
+            TreatmentRounds = TreatmentRounds,
             WeaponAVModifier = w != null ? w.WeaponAVModifier : WeaponAVModifier,
             WeaponSVModifier = w != null ? w.WeaponSVModifier : WeaponSVModifier,
             WeaponDamageClass = w != null ? w.WeaponDamageClass : WeaponDamageClass,

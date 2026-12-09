@@ -7,7 +7,9 @@
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> TableCharacterPortal
+@implements IDisposable
 @inject GameMechanics.Map.MapQueries MapQueries
+@inject GameMechanics.Messaging.IMapUpdateService MapUpdates
 @inject Microsoft.Extensions.Logging.ILogger<MedicalMode> Logger
 
 <div class="medical-mode">
@@ -465,6 +467,10 @@
     private string? patientRefusal;
     private bool allowedByGm;
     private string? mapError;
+    private IDisposable? mapSubscription;
+    private bool mapRefreshing;
+    private bool mapRefreshAgain;
+    private bool disposed;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -476,13 +482,77 @@
             // Not the dead, and not NPCs the GM is hiding from the players
             patients = list.Where(c => c.CharacterId != Character.Id && !c.IsDead && (!c.IsNpc || c.VisibleToPlayers))
                 .OrderBy(c => c.CharacterName).ToList();
-            patientFacts = await ReadMapAsync(() => MapQueries.GetFactsAsync(Table.Id, Character.Id, patients.Select(p => p.CharacterId)));
+
+            // The patients' distances follow the map: read again on each change at the table that can move them
+            // (a token moved, placed or removed, a scene switched, walls or vision changed)
+            mapSubscription?.Dispose();
+            mapSubscription = RendererInfo.IsInteractive ? MapUpdates.Subscribe(Table.Id, OnMapUpdate) : null;
+            await RefreshMapAsync();
         }
     }
 
-    // A map read that failed: treatment goes on as without a map (the error shown and logged)
+    // Map changes that can change a patient's distance, sight or line of sight
+    private static bool MovesPatients(GameMechanics.Messaging.MapUpdateKind kind) => kind is
+        GameMechanics.Messaging.MapUpdateKind.SceneActivated or GameMechanics.Messaging.MapUpdateKind.SceneDeactivated
+        or GameMechanics.Messaging.MapUpdateKind.TokensChanged or GameMechanics.Messaging.MapUpdateKind.TokenMoved
+        or GameMechanics.Messaging.MapUpdateKind.WallsChanged or GameMechanics.Messaging.MapUpdateKind.VisionChanged
+        or GameMechanics.Messaging.MapUpdateKind.LayersChanged;
+
+    // A change at the table (on the publisher's thread)
+    private void OnMapUpdate(GameMechanics.Messaging.MapUpdateMessage message)
+    {
+        if (disposed || !MovesPatients(message.Kind))
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+            await RefreshMapAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>
+    /// Reads what the map says about every patient now and, with a patient chosen, whether it refuses them. One read at
+    /// a time: a change arriving during one reads again once it is done (a burst of moves is one or two reads).
+    /// </summary>
+    private async Task RefreshMapAsync()
+    {
+        if (mapRefreshing)
+        {
+            mapRefreshAgain = true;
+            return;
+        }
+        mapRefreshing = true;
+        try
+        {
+            do
+            {
+                mapRefreshAgain = false;
+                if (Table == null || Character == null)
+                    return;
+                var tableId = Table.Id;
+                var healerId = Character.Id;
+                var ids = patients.Select(p => p.CharacterId).ToList();
+                patientFacts = await ReadMapAsync(() => MapQueries.GetFactsAsync(tableId, healerId, ids));
+                if (targetType == TargetType.Patient)
+                    patientRefusal = patientFacts != null && patientFacts.TryGetValue(patientId, out var facts)
+                        ? GameMechanics.Map.MapTargeting.MedicalRefusal(facts, patientName)
+                        : null;
+            }
+            while (mapRefreshAgain && !disposed);
+        }
+        finally
+        {
+            mapRefreshing = false;
+        }
+    }
+
+    // A map read that failed: treatment goes on as without a map (the error shown and logged). Each read clears the
+    // last one's error.
     private async Task<T?> ReadMapAsync<T>(Func<Task<T>> read) where T : class
     {
+        mapError = null;
         try
         {
             return await read();
@@ -507,13 +577,21 @@
         return facts == null ? null : GameMechanics.Map.MapTargeting.MedicalRefusal(facts, name);
     }
 
+    // Choosing a patient reads every patient's distance again (the list as the tokens are now) and the chosen one's refusal
     private async Task SelectPatient(GameMechanics.GamePlay.TableCharacterInfo patient)
     {
         targetType = TargetType.Patient;
         patientId = patient.CharacterId;
         patientName = patient.CharacterName;
         allowedByGm = false;
-        patientRefusal = await ReachRefusalAsync(patient.CharacterId, patient.CharacterName);
+        patientRefusal = null;
+        await RefreshMapAsync();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        mapSubscription?.Dispose();
     }
 
     private string PatientName => targetType switch
