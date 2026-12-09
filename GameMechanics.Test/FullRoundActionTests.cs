@@ -301,7 +301,7 @@ public class FullRoundActionTests : TestBase
 
         var note = combat.CheckConcentrationUnderAttack(c, activeDefense: false, attackerAV: 20, damageDealt: 0);
 
-        StringAssert.Contains(note, "concentration broke: Focus");
+        StringAssert.Contains(note, "Alia's Rest is spoiled: Focus");
         Assert.IsNull(FullRoundActions.Current(c), "the rest is spoiled");
         Assert.AreEqual(4, c.ActionPoints.Available, "the held AP comes back");
         Assert.AreEqual(0, c.ActionPoints.Locked);

@@ -1264,11 +1264,15 @@ public class CombatService
             return $"{defender.Name}'s concentration broke: an active defense is an action.";
         }
 
-        // A full-round action is concentration like any other: a failed Focus check spoils it (Rocky 2026-12-08)
+        // A full-round action is concentration like any other: a failed Focus check spoils it (Rocky 2026-12-08);
+        // the message says so, as the held AP comes back and the action doesn't happen
+        var fullRound = FullRoundActions.Current(defender);
         var check = defender.CheckConcentration(attackerAV, Math.Max(0, damageDealt), _diceRoller);
         string penalty = check.DamagePenalty < 0 ? $" ({check.DamagePenalty} for damage)" : "";
-        return check.Success
-            ? $"{defender.Name} keeps concentrating: Focus {check.Result}{penalty} vs AV {attackerAV}."
+        if (check.Success)
+            return $"{defender.Name} keeps concentrating: Focus {check.Result}{penalty} vs AV {attackerAV}.";
+        return fullRound != null
+            ? $"{defender.Name}'s {fullRound.Name} is spoiled: Focus {check.Result}{penalty} vs AV {attackerAV}."
             : $"{defender.Name}'s concentration broke: Focus {check.Result}{penalty} vs AV {attackerAV}.";
     }
 
