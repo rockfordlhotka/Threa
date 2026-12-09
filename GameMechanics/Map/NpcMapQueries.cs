@@ -580,7 +580,11 @@ public sealed class NpcMapQueries
                         return MeleeReach.InReach(MapGeometry.Distance(here, at), reach)
                             && Free(p)
                             && MapGeometry.HasLineOfSight(here, at, walls);
-                    }
+                    },
+                    // Stage 17: reach is distance only, so on large squares (over about 2.25 m for Range 1) no square's
+                    // middle is in reach of a target in the middle of its own; the last step then goes straight
+                    // toward the target and stops within reach
+                    Approach = from => ReachPoints(from, size.Radius, at, reach)
                 };
                 if (goal.Accept(self.Center))
                     return new NpcMovePlan { Refusal = $"{npcName} is already within reach of {targetName}." };
@@ -749,6 +753,27 @@ public sealed class NpcMapQueries
             SprintNote = stopsShort ? allowed.Note : null,
             InCombat = inCombat
         };
+    }
+
+    /// <summary>
+    /// Where a token of <paramref name="radius"/> coming straight from <paramref name="from"/> toward
+    /// <paramref name="target"/> would stand within <paramref name="reach"/> of it, edge to edge: at the reach's own
+    /// meters (1 m, 4 m), else nearer (half that, then almost touching); none when it is that near already.
+    /// </summary>
+    public static IEnumerable<MapPoint> ReachPoints(MapPoint from, double radius, MapFootprint target, int reach)
+    {
+        var away = from - target.Center;
+        var distance = from.DistanceTo(target.Center);
+        if (distance < MapGeometry.Epsilon)
+            yield break;
+        var nominal = MapRange.Meters(MeleeReach.Clamp(reach));
+        foreach (var gap in new[] { nominal, nominal / 2, MapMovement.ToleranceMeters })
+        {
+            var centers = radius + target.Radius + gap;
+            if (centers >= distance - MapGeometry.Epsilon)
+                continue;
+            yield return target.Center + away * (centers / distance);
+        }
     }
 
     private static List<(double X, double Y)> ToSquares(IReadOnlyList<MapPoint> path, double mps) =>

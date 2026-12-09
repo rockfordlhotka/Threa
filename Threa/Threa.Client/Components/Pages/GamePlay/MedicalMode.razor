@@ -114,9 +114,11 @@
                                                 </div>
                                                 @if (PatientFacts(patient.CharacterId) is { } facts)
                                                 {
-                                                    @* Stage 17: the battle map's distance; a patient out of the healer's reach is refused *@
-                                                    <div class="small @(chosen ? "" : facts.InReach() ? "text-muted" : "text-danger")" data-testid="medical-patient-map">
-                                                        <i class="bi bi-map"></i> @facts.Describe()@(facts.CanSee && !facts.InReach() ? ", out of reach" : "")
+                                                    @* Stage 17: the battle map's distance; a patient the map refuses (out of the healer's
+                                                       reach, unseen or behind a wall: MedicalRefusal, as choosing them says) is in red *@
+                                                    var refused = GameMechanics.Map.MapTargeting.MedicalRefusal(facts, patient.CharacterName) != null;
+                                                    <div class="small @(chosen ? "" : refused ? "text-danger" : "text-muted")" data-testid="medical-patient-map">
+                                                        <i class="bi bi-map"></i> @facts.Describe()@(!refused ? "" : facts.CanSee && facts.HasLineOfSight ? ", out of reach" : ", can't be reached")
                                                     </div>
                                                 }
                                             </div>

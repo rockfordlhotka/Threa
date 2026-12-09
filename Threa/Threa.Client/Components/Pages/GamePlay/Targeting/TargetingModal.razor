@@ -82,6 +82,7 @@
                                             IsBusy="@(IsAttacker && IsBusy)"
                                             InitialData="@Interaction.AttackerData"
                                             AvailableWeapons="@(IsAttacker ? AttackerAvailableWeapons : null)"
+                                            AllowMapOverride="@(IsAttacker && AllowMapOverride)"
                                             OnDataUpdated="UpdateAttackerData"
                                             OnConfirmChanged="ToggleAttackerConfirm" />
                 </div>
@@ -148,6 +149,11 @@
 
     [Parameter]
     public List<MeleeWeaponInfo>? AttackerAvailableWeapons { get; set; }
+
+    /// <summary>The GM runs the attacker's side (the GM table's character modal): an attack the battle map refuses
+    /// (a weapon switched to one that doesn't reach) can be allowed anyway.</summary>
+    [Parameter]
+    public bool AllowMapOverride { get; set; }
 
     [Parameter]
     public EventCallback<TargetingAttackerData> OnAttackerDataUpdated { get; set; }
@@ -233,6 +239,23 @@
 
     private async Task UpdateAttackerData(TargetingAttackerData data)
     {
+        // Stage 17: a melee weapon switched on the panel is checked against the tokens as they are now
+        if (IsAttacker && Interaction != null && data.ActionType == TargetingActionType.MeleeAttack && !data.FiredBlind
+            && data.WeaponName != Interaction.AttackerData.WeaponName)
+        {
+            try
+            {
+                // When the map can't tell now (no map up, a token gone), what it said when built stands, as at lock-in
+                var facts = await MapQueries.GetFactsAsync(Interaction.TableId, Interaction.AttackerId, Interaction.DefenderId);
+                if (facts.Known)
+                    data = data.WithMeleeFacts(facts);
+            }
+            catch (Exception ex)
+            {
+                // The map couldn't be read: the facts from when the attack was built stand (lock-in reads them again)
+                Logger.LogWarning(ex, "Reading the battle map for the weapon switched in exchange {InteractionId} failed", Interaction.InteractionId);
+            }
+        }
         await OnAttackerDataUpdated.InvokeAsync(data);
     }
 

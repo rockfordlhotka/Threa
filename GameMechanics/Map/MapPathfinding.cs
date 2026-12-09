@@ -21,6 +21,18 @@ public sealed record MapPathGoal
     /// <summary>With <see cref="Accept"/>: how far from <see cref="Point"/> an accepted point can be
     /// at most (keeps the search's estimate from overshooting).</summary>
     public double AcceptRadius { get; init; }
+
+    /// <summary>
+    /// With <see cref="Accept"/>: exact points (not square middles) the way may end at, as a last straight step from
+    /// the start or a square's middle near the goal (stage 17: within reach of a target on large squares, where no
+    /// square's middle is). Each is used only when <see cref="Accept"/> takes it and nothing stops the step; it costs
+    /// <see cref="ApproachPenalty"/> more than its length, so a square's middle that will do, a little farther, wins.
+    /// </summary>
+    public Func<MapPoint, IEnumerable<MapPoint>>? Approach { get; init; }
+
+    /// <summary>What ending at an <see cref="Approach"/> point costs over its length, in meters (the search's
+    /// default: one square).</summary>
+    public double? ApproachPenalty { get; init; }
 }
 
 /// <summary>
@@ -71,14 +83,19 @@ public static class MapPathfinding
         }
 
         int w = widthSquares, h = heightSquares;
-        const int StartNode = -1, GoalNode = -2;
+        const int StartNode = -1, GoalNode = -2, FirstApproachNode = -3;
         var mps = metersPerSquare;
+        // Exact end points offered by the goal's Approach: node FirstApproachNode - i is approaches[i]
+        var approaches = new List<MapPoint>();
+        var approachPenalty = goal.ApproachPenalty ?? mps;
         MapPoint At(int node) => node switch
         {
             StartNode => start,
             GoalNode => goal.Point,
+            <= FirstApproachNode => approaches[FirstApproachNode - node],
             _ => new MapPoint((node % w + 0.5) * mps, (node / w + 0.5) * mps)
         };
+        bool OnMap(MapPoint p) => p.X >= 0 && p.Y >= 0 && p.X <= w * mps && p.Y <= h * mps;
         double Estimate(MapPoint p) => goal.Accept == null
             ? p.DistanceTo(goal.Point)
             : Math.Max(0, p.DistanceTo(goal.Point) - goal.AcceptRadius);
@@ -110,6 +127,18 @@ public static class MapPathfinding
                 }
             if (goal.Accept == null && At(node).DistanceTo(goal.Point) <= goalReach)
                 yield return GoalNode;
+            // The last step to an exact point: from the start, or from a square's middle near the goal
+            if (goal.Accept is { } accepts && goal.Approach is { } approach && node >= StartNode
+                && (node == StartNode || At(node).DistanceTo(goal.Point) <= goal.AcceptRadius + 2 * mps))
+            {
+                foreach (var p in approach(At(node)))
+                {
+                    if (!OnMap(p) || !accepts(p))
+                        continue;
+                    approaches.Add(p);
+                    yield return FirstApproachNode - (approaches.Count - 1);
+                }
+            }
         }
 
         var cost = new Dictionary<int, double> { [StartNode] = 0 };
@@ -122,7 +151,7 @@ public static class MapPathfinding
         {
             if (!closed.Add(node))
                 continue;
-            if (node == GoalNode || node >= 0 && goal.Accept is { } accept && accept(At(node)))
+            if (node == GoalNode || node <= FirstApproachNode || node >= 0 && goal.Accept is { } accept && accept(At(node)))
             {
                 var path = new List<MapPoint>();
                 for (var n = node; ; n = parent[n])
@@ -142,7 +171,7 @@ public static class MapPathfinding
                 if (closed.Contains(next))
                     continue;
                 var there = At(next);
-                var through = cost[node] + here.DistanceTo(there);
+                var through = cost[node] + here.DistanceTo(there) + (next <= FirstApproachNode ? approachPenalty : 0);
                 if (cost.TryGetValue(next, out var known) && known <= through + MapGeometry.Epsilon)
                     continue;
                 if (!index.IsClear(here, there))

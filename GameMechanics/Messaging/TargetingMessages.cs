@@ -406,6 +406,20 @@ public class TargetingAttackerData
     public bool IsMovingFromMap => IsMoving && ActionType == TargetingActionType.RangedAttack
         && Map is { Known: true, AttackerMoving: true };
 
+    /// <summary>
+    /// A melee attack with the map's facts read again (stage 17: the tokens as they are now, at lock-in and when the
+    /// weapon is switched on the panel): the refusal is worked out again for its weapon's reach; a GM's "allow anyway"
+    /// stays. Anything else (a ranged or medical action, a blind attack at a spot) is returned as it is.
+    /// </summary>
+    public TargetingAttackerData WithMeleeFacts(global::GameMechanics.Map.MapTargetFacts facts)
+    {
+        if (ActionType != TargetingActionType.MeleeAttack || FiredBlind)
+            return this;
+        var refusal = global::GameMechanics.Map.MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts,
+            MapTargetName ?? "The target", reach: Reach, weaponName: WeaponName);
+        return WithCore(CurrentChoices(), null, facts, MapRangeCategory, refusal, MapOverride, BlindSpot, MapTargetName);
+    }
+
     /// <summary>A copy the GM allowed although the map refuses it.</summary>
     public TargetingAttackerData AllowedByGm() =>
         WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true, BlindSpot, MapTargetName);

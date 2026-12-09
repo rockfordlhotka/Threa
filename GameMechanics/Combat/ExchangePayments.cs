@@ -203,9 +203,13 @@ public sealed class ExchangePayments : IDisposable
                 return new LockInResult(LockInStatus.Confirmed, null, false);
 
             var data = attack ?? interaction.AttackerData;
-            // The battle map refuses it (stage 17: a melee weapon switched on the panel to one that doesn't reach), and
-            // the GM hasn't allowed it
-            if (data.IsRefusedByMap)
+            // Stage 17: a melee attack is checked again with the tokens as they are now (below: they may have moved
+            // since it was built; stage 19 checks everything again at resolution); a GM's allowance and a blind attack
+            // at a spot aren't
+            var recheck = data.ActionType == TargetingActionType.MeleeAttack && !data.FiredBlind && !data.MapOverride;
+            // The battle map refuses it (a melee weapon switched on the panel to one that doesn't reach), and the GM
+            // hasn't allowed it
+            if (!recheck && data.IsRefusedByMap)
                 return new LockInResult(LockInStatus.Refused, data.MapRefusal, false);
             // A ranged attack fires only with the rounds it needs loaded
             if (!data.HasEnoughAmmo)
@@ -217,6 +221,16 @@ public sealed class ExchangePayments : IDisposable
                 var stored = await portal.FetchAsync(interaction.AttackerId);
                 if (await ActingForRefusalAsync(sp, stored, interaction.TableId) is { } notYours)
                     return notYours;
+                if (recheck)
+                {
+                    // The map now; when it can't tell (no map up, a token gone), what it said when built stands
+                    var facts = await sp.GetRequiredService<Map.MapQueries>()
+                        .GetFactsAsync(interaction.TableId, interaction.AttackerId, interaction.DefenderId);
+                    if (facts.Known)
+                        data = data.WithMeleeFacts(facts);
+                    if (data.IsRefusedByMap)
+                        return data.MapRefusal;
+                }
                 if (!combat.CanPayAttackCost(stored, data))
                     return FullRoundActions.HeldRefusal(stored) ?? "Not enough AP or FAT left for this attack.";
                 combat.PayAttackCost(stored, data);

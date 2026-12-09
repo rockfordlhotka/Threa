@@ -1432,13 +1432,27 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   `InReach(reach)` (known, seen, and within the reach's meters, edge to edge). With the 0.25 m tolerance a diagonal
   neighbour on 1.5 m squares (1.12 m) is still within Range 1 (the decision's note that it falls out is the arithmetic
   without the tolerance; the tolerance was kept, as decided); on 3 m squares a neighbour beside you (2 m) is out of
-  Range 1 and within Range 2, a diagonal one (3.24 m) the same.
+  Range 1 and within Range 2, a diagonal one (3.24 m) the same. With stage 20's footprints (`MapTokenSize.Meters`)
+  a bigger token's edge is nearer: a Huge ogre (3 m) two 1.5 m squares away is 1 m off.
+- **A consequence for Rocky to decide: the canvas snaps dropped tokens to square middles.** On a square grid a token
+  a player (or the GM) drags settles in the middle of its square (`threa-map.js`, the token drop; not changed here).
+  Two Medium (1 m) tokens in neighbouring squares are then a square's width less 1 m apart, edge to edge, so with
+  squares over 2.25 m (1 m + Range 1's 1.25 m) **no two Medium tokens dropped on the grid are ever within Range 1**:
+  melee with a Range 1 weapon on such a map needs the GM's **Allow anyway** every time (Range 2 reaches a neighbour
+  up to 5.25 m squares). NPC agents aren't held to it (their `move` ends at an exact point, below). Ways out, none
+  built: no snapping on large squares, snapping to an exact point within reach of a token dropped next to, or reach
+  counted in squares again on large grids.
 - **Every reach reads the weapon's**: the attack carries its weapon's reach (`TargetingAttackerData.Reach`, set with
   the weapon by `With`); `AttackOptions.WithMap` checks it (`MapTargeting.Refusal(..., reach, weaponName)`: "Brute is
   out of reach: 3 m away; the Short sword reaches Range 1 (1 m)."). A weapon switched on the targeting panel is checked
   again (`TargetingAttackerData.With` with the map's facts and `MapTargetName`; only the reach can change, sight and
-  line of sight don't depend on the weapon; a GM's "allow anyway" stays); the panel shows the refusal and won't
-  confirm, and `ExchangePayments.LockInAttackAsync` refuses an attack the map refuses (nothing charged). When no weapon
+  line of sight don't depend on the weapon; a GM's "allow anyway" stays), with the map's facts read again for the
+  tokens as they are now (`TargetingModal`, `TargetingAttackerData.WithMeleeFacts`); the panel shows the refusal and
+  won't confirm, except that the GM's (the GM table's character modal, `AllowMapOverride`) offers **Allow anyway**
+  (`AllowedByGm` on the rebuilt attack). `ExchangePayments.LockInAttackAsync` refuses an attack the map refuses
+  (nothing charged), reading a melee attack's facts again first (where the tokens are now, not where they were when it
+  was built; a GM's allowance and a blind attack at a spot aren't checked again; stage 19 checks everything again at
+  resolution). When no weapon
   was chosen, the attack is made with one that reaches (`AttackOptions.MeleeWeaponFor(facts, preferred)`: the chosen
   or default weapon when it reaches or the map can't tell, else the first that does): the Actions tab's target pick,
   the Map tab's card ("Melee (Spear)"), firing blind at a spot, and the NPC agent's `attack` without a weapon. The
@@ -1446,7 +1460,13 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
 - **NPC agents**: `get_surroundings` reports `MeleeReach` (the longest reach of the NPC's equipped melee weapons,
   `NpcAgentActions` reads its items) and `MeleeReachMeters`, and each token's `InMeleeReach` is within it (with a line
   of sight); `move` toward a character stops within that reach (`NpcMapQueries.PlanMoveAsync(..., reach)`: a spearman
-  stops 3.5 m away, not beside its target); `attack` naming a weapon that doesn't reach is refused naming it.
+  stops 3.5 m away, not beside its target); `attack` naming a weapon that doesn't reach is refused naming it. With
+  reach distance only, on large squares (over 2.25 m for Range 1) no square's middle is within reach of a token in
+  the middle of its own, so the way's last step may end at an exact point (`MapPathGoal.Approach`,
+  `NpcMapQueries.ReachPoints`): straight toward the target from the start or a square's middle near it, wall-checked,
+  stopping at the reach's own meters (1 m, 4 m; else half that, else almost touching) where it is free and in sight.
+  A square's middle in reach still wins when it's within a square's walk of that (`ApproachPenalty`), so on 1.5 m
+  squares the NPC stops on a square as before.
 - **Leaving reach** (stage 8's log line): an opponent's reach is the longest of its equipped melee weapons
   (`TokenMover` reads them, `ICharacterItemDal`, only for opponents within Range 2 before the move and out of Range 1
   after it).
@@ -1457,16 +1477,19 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   unknown), nor anyone without a map or tokens. Everywhere a medical action is built: the targeted Medical Action
   (`AttackOptions.WithMap` gives a medical action the facts and the refusal, `TargetingAttackerData.WithMap`; the Actions
   tab shows it with the GM's **Allow anyway**, no firing blind), the Play page's Medical screen (`MedicalMode`: each
-  patient's distance, "out of reach", the refusal under the Roll button; read again when a patient is chosen and on each
+  patient's distance, in red with "out of reach" or "can't be reached" when `MedicalRefusal` refuses them, the refusal
+  under the Roll button; read again when a patient is chosen and on each
   map update at the table that can move them (a token moved, placed or removed, a scene switched, walls, vision or
   layers changed), and once more from the tokens as they are when the roll is made; a medical action keeps its SV
   bonus and treatment rounds through the map and the GM's allowance; the GM's character modal has **Allow anyway**, `IsGameMaster`), and the NPC agent's `treat`
   (refused before the GM sees the proposal, and again when it's approved; "(The GM can allow it from the GM table.)").
 - Tests: `MapCombatTests` (distance only, the reach table, 3 m squares, weapons' reach, the refusal per weapon, the
   panel's switch, the GM's override, `MeleeWeaponFor`, `MeleeReach.Of`/`Longest`, medical reach), `MapAgentTests`
-  (surroundings, a spearman's move, an attack without a weapon named, a weapon named that doesn't reach, `treat` out of
+  (surroundings, a spearman's move, moves into reach on 3 m squares (in line, diagonally, round a railing; a spear's
+  square middle) and on 1.5 m squares (a square's middle), `ReachPoints`, an attack without a weapon named, a weapon named that doesn't reach, `treat` out of
   reach / behind a wall / in reach / itself / without a map), `MapMovementTests` (leaving a spearman's reach, a spear
-  on the back, the diagonal neighbour), `ExchangePaymentsTests` (lock-in refused, or allowed by the GM),
+  on the back, the diagonal neighbour), `ExchangePaymentsTests` (lock-in refused, or allowed by the GM; refused when the tokens moved apart
+  since the attack was built, allowed when they moved together),
   `ItemTemplateSettingsTests` (the setting and its rules), `DalHardeningTests` (the migration).
 
 ### Cover

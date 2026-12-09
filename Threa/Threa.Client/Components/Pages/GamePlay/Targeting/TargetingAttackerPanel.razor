@@ -80,6 +80,20 @@
                             @* Stage 17: the weapon chosen doesn't reach the target on the battle map *@
                             <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="attack-reach-refusal">
                                 <i class="bi bi-map"></i> @reachRefusal
+                                @if (AllowMapOverride && !IsReadOnly && !IsConfirmed)
+                                {
+                                    @* The GM can allow it anyway (the map can be wrong), as the Actions tab offers *@
+                                    <button class="btn btn-sm btn-outline-danger ms-2 py-0" data-testid="attack-allow-anyway"
+                                            disabled="@IsBusy" @onclick="AllowAnywayAsync">
+                                        Allow anyway
+                                    </button>
+                                }
+                            </div>
+                        }
+                        else if (ActionType == TargetingActionType.MeleeAttack && InitialData is { MapOverride: true, MapRefusal: { } allowedRefusal })
+                        {
+                            <div class="alert alert-warning py-1 px-2 small mt-2 mb-0" data-testid="attack-reach-allowed">
+                                <i class="bi bi-map"></i> Allowed by the GM: @allowedRefusal
                             </div>
                         }
                     }
@@ -302,6 +316,11 @@
     [Parameter]
     public EventCallback<bool> OnConfirmChanged { get; set; }
 
+    /// <summary>The GM runs this side (the GM table's character modal): a weapon that doesn't reach the target can be
+    /// allowed anyway (<see cref="TargetingAttackerData.AllowedByGm"/>) instead of only keeping Confirm off.</summary>
+    [Parameter]
+    public bool AllowMapOverride { get; set; }
+
     // Local state
     private bool isMoving;
     private bool isCalledShot;
@@ -428,6 +447,13 @@
 
         var data = BuildAttackerData();
         await OnDataUpdated.InvokeAsync(data);
+    }
+
+    // The GM allows the attack with the weapon chosen although the map refuses it
+    private async Task AllowAnywayAsync()
+    {
+        if (IsReadOnly || !AllowMapOverride) return;
+        await OnDataUpdated.InvokeAsync(BuildAttackerData().AllowedByGm());
     }
 
     private async Task ToggleConfirm()

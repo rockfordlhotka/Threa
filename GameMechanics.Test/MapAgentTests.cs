@@ -82,7 +82,12 @@ public class MapAgentTests : TestBase
     }
 
     /// <summary>Puts up a 20 × 20 scene (1.5 m squares) with these walls and tokens (positions in squares).</summary>
-    private async Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens)
+    private Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens) =>
+        SceneWithSquaresAsync(tableId, Mps, walls, tokens);
+
+    /// <summary><see cref="SceneAsync"/> with squares of <paramref name="metersPerSquare"/>.</summary>
+    private async Task<int> SceneWithSquaresAsync(Guid tableId, double metersPerSquare, IEnumerable<MapWallDto> walls,
+        params (int CharacterId, double X, double Y)[] tokens)
     {
         var scene = await SceneDal.AddSceneAsync(new SceneDto
         {
@@ -90,7 +95,7 @@ public class MapAgentTests : TestBase
             Name = "Keep",
             Document = new MapDocumentDto
             {
-                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps },
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = metersPerSquare },
                 Walls = walls.ToList()
             }
         });
@@ -941,6 +946,93 @@ public class MapAgentTests : TestBase
         var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
 
         StringAssert.Contains(ex.Message, "already within reach of Alia");
+    }
+
+    // Reach is distance only (stage 17): on 3 m squares no square's middle is within Range 1 of a token in the middle of
+    // its own (a neighbour beside it is 2 m away, edge to edge), so the last step goes straight toward the target
+    [TestMethod]
+    [DataRow(4.5, 1.5, DisplayName = "In line")]
+    [DataRow(4.5, 3.5, DisplayName = "Diagonally")]
+    [DataRow(1.5, 5.5, DisplayName = "Straight down")]
+    public async Task Move_TowardOnThreeMeterSquares_EndsWithinReachOffTheSquares(double x, double y)
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [], (w.Goblin, 1.5, 1.5), (w.Alia, x, y));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        Assert.IsTrue(facts.InReach(1), $"{facts.Meters} m");
+        Assert.AreEqual(1.0, facts.Meters, 1e-6, "Straight toward her, stopping at Range 1's 1 m");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        static bool Middle(double v) => Math.Abs(v - Math.Floor(v) - 0.5) < 1e-6;
+        Assert.IsFalse(Middle(token.X) && Middle(token.Y), $"Not a square's middle: ({token.X}, {token.Y})");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardOnThreeMeterSquares_RoundAWall_EndsWithinReachInSight()
+    {
+        var w = await SetupAsync(combat: false);
+        // A railing between them (it stops movement, not sight), from the top edge down to y 3 (squares): the way goes
+        // round its end
+        var railing = Wall(3, 0, 3, 3);
+        railing.Sight = MapWallRestriction.None;
+        railing.Light = MapWallRestriction.None;
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [railing], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        Assert.IsTrue(facts.InReach(1), $"{facts.Meters} m");
+        Assert.IsTrue(facts.HasLineOfSight);
+        Assert.IsTrue((await TokenOfAsync(sceneId, w.Goblin)).X > 3, "Round the wall, on her side of it");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardOnThreeMeterSquares_WithASpear_ASquaresMiddleInReachWins()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        await GiveGoblinAsync(w, "Spear", 2);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((4.5, 1.5), (token.X, token.Y), "Range 2 (4.25 m) takes in the square beside her (2 m): its middle");
+    }
+
+    // On 1.5 m squares a square's middle within reach is still where it stops (as before stage 17's exact last step)
+    [TestMethod]
+    [DataRow(4.5, 1.5, 3.5, 1.5)]
+    [DataRow(5.5, 4.5, 4.5, 3.5)]
+    public async Task Move_TowardOnOneAndAHalfMeterSquares_StopsOnASquaresMiddle(double x, double y, double endX, double endY)
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, x, y));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((endX, endY), (token.X, token.Y));
+    }
+
+    [TestMethod]
+    public void ReachPoints_StraightTowardTheTarget_AtTheReachThenNearer()
+    {
+        var target = new MapFootprint(new MapPoint(10, 0), 1.0);
+
+        var points = NpcMapQueries.ReachPoints(new MapPoint(0, 0), 0.5, target, 1).ToList();
+
+        CollectionAssert.AreEqual(new[] { 8.0, 8.5, 10 - 1 - MapMovement.ToleranceMeters }, points.Select(p => Math.Round(p.X, 9)).ToArray());
+        Assert.IsTrue(points.All(p => p.Y == 0));
+        Assert.AreEqual(0, NpcMapQueries.ReachPoints(new MapPoint(9, 0), 0.5, target, 1).Count(), "Already that near");
     }
 
     [TestMethod]

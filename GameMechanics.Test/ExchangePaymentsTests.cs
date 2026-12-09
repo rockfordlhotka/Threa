@@ -278,6 +278,57 @@ public class ExchangePaymentsTests : TestBase
         }
     }
 
+    // Stage 17 (review): a melee attack is checked again at lock-in with the tokens where they are now, not where they
+    // were when it was built (1.5 m squares, 1 m tokens)
+    [TestMethod]
+    [DataRow(2.5, true, DisplayName = "Built beside him, he stepped away: refused")]
+    [DataRow(5.5, false, DisplayName = "Built 5 m off (refused then), he came beside him: locks in")]
+    public async Task LockInAttackAsync_MeleeTokensMovedSinceBuilt_TheMapNowDecides(double builtAt, bool refused)
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var scenes = Services!.GetRequiredService<ISceneDal>();
+        var scene = await scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = TableId,
+            Name = "Yard",
+            Document = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 1.5 } }
+        });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = ligo, Name = "Ligo", X = 1.5, Y = 1.5 });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = brigand, Name = "Brigand", X = builtAt, Y = 1.5 });
+        await Services!.GetRequiredService<ITableDal>().SetActiveSceneAsync(TableId, scene.Id);
+        var maps = Services!.GetRequiredService<GameMechanics.Map.MapQueries>();
+        var attack = new AttackOptionsFacts(Sword()).With(await maps.GetFactsAsync(TableId, ligo, brigand));
+        Assert.AreEqual(builtAt > 2.5, attack.IsRefusedByMap, "As built");
+        // Then he moves: away from Ligo, or up beside him
+        var token = (await scenes.GetTokensAsync(scene.Id)).Single(t => t.CharacterId == brigand);
+        await scenes.MoveTokenAsync(token.Id, builtAt > 2.5 ? 2.5 : 5.5, 1.5);
+        var id = await StartAsync(ligo, brigand, attack);
+
+        var result = await Payments.LockInAttackAsync(Caller, id);
+
+        Assert.AreEqual(refused ? LockInStatus.Refused : LockInStatus.Confirmed, result.Status, result.Message);
+        if (refused)
+        {
+            Assert.AreEqual("Brigand is out of reach: 5 m away; the Sword reaches Range 1 (1 m).", result.Message);
+            Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Nothing charged");
+        }
+        else
+        {
+            Assert.IsFalse(Targeting.GetInteraction(id)!.AttackerData.IsRefusedByMap, "Confirmed with the map as it is now");
+        }
+    }
+
+    // A melee attack with the map's facts, as AttackOptions.WithMap builds it
+    private sealed record AttackOptionsFacts(TargetingAttackerData Attack)
+    {
+        public TargetingAttackerData With(GameMechanics.Map.MapTargetFacts facts) =>
+            Attack.WithMap(facts, null, GameMechanics.Map.MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts, "Brigand",
+                weaponName: Attack.WeaponName), targetName: "Brigand");
+    }
+
     [TestMethod]
     public async Task LockInAttackAsync_TwoClicksAtOnce_ChargesOnce()
     {
