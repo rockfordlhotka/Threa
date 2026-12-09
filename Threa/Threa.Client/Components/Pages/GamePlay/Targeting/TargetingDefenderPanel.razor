@@ -145,6 +145,25 @@
                                 </small>
                             }
                         </div>
+
+                        @* Stage 20: the target's size starts at the species' size; the defender (or the GM) can change it *@
+                        <div class="mt-2">
+                            <label class="form-label" for="defenderSize">Size</label>
+                            <select class="form-select form-select-sm" id="defenderSize" data-testid="defense-size"
+                                    disabled="@IsReadOnly"
+                                    @bind="size" @bind:after="OnDataChanged">
+                                @foreach (var s in GameMechanics.Reference.SpeciesSizes.All)
+                                {
+                                    <option value="@s">@SizeLabel(s)</option>
+                                }
+                            </select>
+                            @if (!IsReadOnly)
+                            {
+                                <small class="@(size == Options.Size ? "text-info" : "text-warning") d-block" data-testid="defense-species-size">
+                                    <i class="bi bi-person"></i> Species size: @GameMechanics.Reference.SpeciesSizes.Name(Options.Size)@(size == Options.Size ? "" : $"; changed to {GameMechanics.Reference.SpeciesSizes.Name(size)}")
+                                </small>
+                            }
+                        </div>
                     </div>
                 }
 
@@ -202,7 +221,7 @@
             {
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <span>Total TV Modifier:</span>
-                    <strong class="text-success">+@GetTotalTVModifier()</strong>
+                    <strong class="text-success">@GetTotalTVModifier().ToString("+0;-0;+0")</strong>
                 </div>
             }
             <button class="btn @(IsConfirmed ? "btn-success" : "btn-info") w-100"
@@ -288,6 +307,8 @@
     private bool isProne;
     private bool isCrouching;
     private CoverType cover = CoverType.None;
+    // Stage 20: the defender's size against a ranged attack (the species' until changed)
+    private TargetSize size = TargetSize.Normal;
     private int lightTV;
     private int apBoost;
     private int fatBoost;
@@ -303,6 +324,7 @@
             isProne = InitialData.IsProne;
             isCrouching = InitialData.IsCrouching;
             cover = InitialData.Cover;
+            size = InitialData.Size;
             lightTV = InitialData.LightTV;
             apBoost = InitialData.APBoost;
             fatBoost = InitialData.FATBoost;
@@ -318,6 +340,8 @@
                 isMoving = true;
             if (MapSuggestedLight is { } suggestedLight)
                 lightTV = suggestedLight.Value;
+            // ...and the species' size (stage 20), with a map or without
+            size = Options.Size;
         }
 
         // Stage 16: against an attacker the defender can't see, only passive defense
@@ -399,6 +423,9 @@
             CoverType.ThreeQuarters => 2,
             _ => 0
         };
+        // Stage 20: the target's size counts against a ranged attack (Tiny +2 ... Huge -2)
+        if (IsRangedAttack)
+            modifier += RangeModifiers.GetSizeModifier(size);
         // Stage 16: the light stacks with cover
         return modifier + lightTV;
     }
@@ -432,6 +459,7 @@
             IsProne = isProne,
             IsCrouching = isCrouching,
             Cover = cover,
+            Size = size,
             LightTV = lightTV
         });
 
@@ -454,6 +482,9 @@
         var text = $"+{tv} TV";
         return why.Count == 0 ? text : $"{string.Join(" / ", why)} ({text})";
     }
+
+    // "Large (2 m, -1 TV)"
+    private static string SizeLabel(TargetSize s) => GameMechanics.Reference.SpeciesSizes.Describe(s);
 
     private static string Describe(CoverType c) => c switch
     {

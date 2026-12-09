@@ -512,7 +512,7 @@ public class DoorSetter : CommandBase<DoorSetter>
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId });
     }
 
-    private static double Radius(SceneTokenDto token) => (token.SizeMeters > 0 ? token.SizeMeters : 1.0) / 2;
+    private static double Radius(SceneTokenDto token) => MapTokenSize.Meters(token) / 2;
 
     /// <summary>Whether a token can reach a door: near enough, and nothing in the way.</summary>
     public enum DoorReach

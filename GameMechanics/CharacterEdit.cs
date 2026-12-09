@@ -633,6 +633,20 @@ namespace GameMechanics
     public IReadOnlyList<Guid> TableIds =>
       GetProperty(TableIdsProperty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse).ToList();
 
+    public static readonly PropertyInfo<Combat.TargetSize> SpeciesSizeProperty =
+      RegisterProperty<Combat.TargetSize>(nameof(SpeciesSize), "Species size", Combat.TargetSize.Normal);
+    /// <summary>
+    /// The size of the character's species (design/BATTLE_MAP.md "Built (stage 20)", <see cref="Reference.SpeciesSizes"/>):
+    /// the target size TV modifier against a ranged attack on it, which <see cref="Combat.DefenseOptions"/> fills in.
+    /// Read from the species when the character is fetched or created (and when its species changes,
+    /// <see cref="UpdateSpeciesModifiers"/>); not stored with the character. Medium for a species without one.
+    /// </summary>
+    public Combat.TargetSize SpeciesSize
+    {
+      get => GetProperty(SpeciesSizeProperty);
+      private set => LoadProperty(SpeciesSizeProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     [Display(Name = "Is NPC")]
     public bool IsNpc
@@ -1136,6 +1150,7 @@ namespace GameMechanics
     /// <param name="newSpeciesInfo">The new species information with modifiers.</param>
     public void UpdateSpeciesModifiers(Reference.SpeciesInfo? newSpeciesInfo)
     {
+      SpeciesSize = newSpeciesInfo?.Size ?? Combat.TargetSize.Normal;
       if (AttributeList == null) return;
       
       foreach (var attribute in AttributeList)
@@ -1448,6 +1463,7 @@ namespace GameMechanics
         DamageClass = 1;
         PlayerId = playerId;
         Species = species?.Id ?? "Human";
+        SpeciesSize = species?.Size ?? Combat.TargetSize.Normal;
         Setting = GameSettings.Default;
 
         // Apply species modifiers to attributes during creation
@@ -1490,6 +1506,7 @@ namespace GameMechanics
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
         nameof(TableIds),
+        nameof(SpeciesSize),
         nameof(SkillDefinitions),
         nameof(Version),
         nameof(TotalBaseValue),
@@ -1551,6 +1568,7 @@ namespace GameMechanics
         var speciesList = await speciesPortal.FetchAsync();
         var speciesInfo = speciesList.FirstOrDefault(s => s.Id == existing.Species);
         AttributeList = attributePortal.FetchChild(existing.AttributeList, speciesInfo);
+        SpeciesSize = speciesInfo?.Size ?? Combat.TargetSize.Normal;
 
         Skills = skillPortal.FetchChild(existing.Skills);
 

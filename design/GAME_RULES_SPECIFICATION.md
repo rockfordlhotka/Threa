@@ -136,6 +136,24 @@ Each non-Human species applies specific modifiers to the base Human attribute ca
   - **Bearing (SOC)**: 4dF + 9 (-1 modifier to attribute)
   - All other attributes: 4dF + 10
 
+### Species Size
+
+A species has a size (Rocky 2026-12-08; design/BATTLE_MAP.md "Decisions on #293", "Token size"): Tiny, Small,
+Medium, Large or Huge, **Medium by default**, set in the species editor. Every species above is Medium (a GM can
+change one; Halflings are left Medium until someone decides otherwise). The size gives:
+
+| Size | Target size TV modifier (ranged attacks on it) | Battle map footprint |
+|------|-----------------------------------------------|----------------------|
+| Tiny | +2 | 0.5 m |
+| Small | +1 | 0.75 m |
+| Medium | 0 | 1 m |
+| Large | -1 | 2 m |
+| Huge | -2 | 3 m |
+
+The modifier is filled in on the character's defense against a ranged attack, with a battle map or without, and
+can be changed there like the other conditions (COMBAT_SYSTEM.md "Target Value Modifiers"). The GM can size one
+token on the map by hand; that changes its footprint, not the TV modifier.
+
 ### Attribute Usage and Relationships
 
 #### Direct Attribute Effects

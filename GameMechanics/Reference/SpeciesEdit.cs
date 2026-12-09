@@ -105,6 +105,17 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         set => SetProperty(SocModifierProperty, value);
     }
 
+    public static readonly PropertyInfo<Combat.TargetSize> SizeProperty = RegisterProperty<Combat.TargetSize>(nameof(Size), "Size", Combat.TargetSize.Normal);
+    /// <summary>
+    /// The species' size (design/BATTLE_MAP.md "Built (stage 20)"): its characters' tokens' footprint and the
+    /// target size TV modifier against ranged attacks on them (<see cref="SpeciesSizes"/>). Medium by default.
+    /// </summary>
+    public Combat.TargetSize Size
+    {
+        get => GetProperty(SizeProperty);
+        set => SetProperty(SizeProperty, value);
+    }
+
     /// <summary>
     /// Attribute names this object edits directly. Modifiers stored for any other
     /// attribute are carried through a save unchanged.
@@ -122,6 +133,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Name = string.Empty;
             Description = string.Empty;
             AttributeModifiersJson = string.Empty;
+            Size = Combat.TargetSize.Normal;
             StrModifier = 0;
             DexModifier = 0;
             EndModifier = 0;
@@ -149,6 +161,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Id = data.Id;
             Name = data.Name;
             Description = data.Description;
+            Size = SpeciesSizes.Parse(data.Size);
 
             // Load attribute modifiers
             StrModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "STR")?.Modifier ?? 0;
@@ -204,6 +217,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Id = Id,
             Name = Name,
             Description = Description,
+            Size = SpeciesSizes.Store(Size),
             AttributeModifiers = modifiers
         };
 

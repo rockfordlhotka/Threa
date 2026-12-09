@@ -92,6 +92,12 @@ public interface ISceneDal
     /// </summary>
     Task TurnTokenAsync(Guid id, double rotation);
 
+    /// <summary>
+    /// Sets a token's <see cref="SceneTokenDto.SizeMeters"/> only (stage 20: the size the GM gives a character token;
+    /// 0 for its species' size). Throws <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task SetTokenSizeAsync(Guid id, double sizeMeters);
+
     /// <summary>Deletes a token. A missing token does nothing.</summary>
     Task RemoveTokenAsync(Guid id);
 

@@ -148,7 +148,7 @@ public static class SceneFogs
                     continue;
                 var latest = group.OrderByDescending(r => r.GameTime).First();
                 lastSeen.Add(new SceneLastSeen(token.Id, NameOf(token), token.Kind.ToString(), token.Character?.IsNpc ?? false,
-                    latest.X, latest.Y, token.SizeMeters > 0 ? token.SizeMeters : MapFootprint.HumanSize, latest.GameTime, Ago(now - latest.GameTime)));
+                    latest.X, latest.Y, MapTokenSize.Meters(token), latest.GameTime, Ago(now - latest.GameTime)));
             }
         }
         // A far sight's cone (design/BATTLE_MAP.md "Far sight") is drawn as another polygon of its eye's,

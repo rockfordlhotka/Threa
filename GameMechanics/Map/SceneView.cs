@@ -597,10 +597,28 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
     }
 
     public static readonly PropertyInfo<double> SizeMetersProperty = RegisterProperty<double>(nameof(SizeMeters));
+    /// <summary>Its footprint across, in meters (<see cref="MapTokenSize.Meters"/>: a character's species' size unless the GM sized the token).</summary>
     public double SizeMeters
     {
         get => GetProperty(SizeMetersProperty);
         private set => LoadProperty(SizeMetersProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> SizeSetByGmProperty = RegisterProperty<bool>(nameof(SizeSetByGm));
+    /// <summary>A character token the GM sized by hand (stage 20, <see cref="TokenSizer"/>); else it follows its species.</summary>
+    public bool SizeSetByGm
+    {
+        get => GetProperty(SizeSetByGmProperty);
+        private set => LoadProperty(SizeSetByGmProperty, value);
+    }
+
+    public static readonly PropertyInfo<Combat.TargetSize> SpeciesSizeProperty =
+        RegisterProperty<Combat.TargetSize>(nameof(SpeciesSize), "Species size", Combat.TargetSize.Normal);
+    /// <summary>A character token's species' size (stage 20; Medium for an object).</summary>
+    public Combat.TargetSize SpeciesSize
+    {
+        get => GetProperty(SpeciesSizeProperty);
+        private set => LoadProperty(SpeciesSizeProperty, value);
     }
 
     public static readonly PropertyInfo<double> RotationProperty = RegisterProperty<double>(nameof(Rotation));
@@ -766,7 +784,9 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
             : string.IsNullOrWhiteSpace(token.Character?.ImageUrl) ? null : token.Character.ImageUrl;
         X = token.X;
         Y = token.Y;
-        SizeMeters = token.SizeMeters > 0 ? token.SizeMeters : 1.0;
+        SizeMeters = MapTokenSize.Meters(token);
+        SizeSetByGm = MapTokenSize.SetByGm(token);
+        SpeciesSize = MapTokenSize.SpeciesSize(token);
         Rotation = token.Rotation;
         IsNpc = token.Character?.IsNpc ?? false;
         HiddenFromPlayers = !SceneView.PlayersSee(token);

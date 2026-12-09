@@ -926,7 +926,7 @@ public sealed class SceneVisibility
         var visibility = VisibilityOf(scene);
         foreach (var t in tokens.OrderBy(t => t.Id))
             key.Append(CultureInfo.InvariantCulture,
-                $"|{t.Id:N},{t.X:R},{t.Y:R},{t.SizeMeters:R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{(IsPartyToken(t) ? MapSenses.Of(t).SightKey(visibility) : MapSenses.Of(t).Key)}");
+                $"|{t.Id:N},{t.X:R},{t.Y:R},{MapTokenSize.Meters(t):R},{(SceneView.PlayersSee(t, scene.Document) ? 1 : 0)},{(IsPartyToken(t) ? t.CharacterId : 0)},{MapTargetTraits.Of(t).Key},{(IsPartyToken(t) ? MapSenses.Of(t).SightKey(visibility) : MapSenses.Of(t).Key)}");
         return key.ToString();
     }
 }

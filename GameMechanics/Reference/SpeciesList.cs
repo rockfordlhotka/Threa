@@ -81,6 +81,15 @@ namespace GameMechanics.Reference
             private set => LoadProperty(AttributeModifiersProperty, value);
         }
 
+        public static readonly PropertyInfo<Combat.TargetSize> SizeProperty =
+            RegisterProperty<Combat.TargetSize>(nameof(Size), "Size", Combat.TargetSize.Normal);
+        /// <summary>The species' size (<see cref="SpeciesSizes"/>): Medium unless set.</summary>
+        public Combat.TargetSize Size
+        {
+            get => GetProperty(SizeProperty);
+            private set => LoadProperty(SizeProperty, value);
+        }
+
         /// <summary>
         /// Whether this species can be deleted.
         /// Human cannot be deleted.
@@ -110,7 +119,8 @@ namespace GameMechanics.Reference
             Id = species.Id ?? string.Empty;
             Name = species.Name ?? string.Empty;
             Description = species.Description ?? string.Empty;
-            
+            Size = SpeciesSizes.Parse(species.Size);
+
             try
             {
                 AttributeModifiers = modifiersPortal.FetchChild(species.AttributeModifiers ?? new List<Threa.Dal.Dto.SpeciesAttributeModifier>());

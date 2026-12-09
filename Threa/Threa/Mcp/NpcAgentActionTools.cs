@@ -64,7 +64,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "A target it doesn't see at all can't be named: fire blind at a spot instead (atX/atY in squares: where it " +
                  "last saw it, from get_surroundings' LastSeen, or a noise): whoever is there is attacked at +4 TV ranged, " +
                  "+2 melee (the spot within reach); if nobody is, the attack is still made (paid, rounds used) and misses, " +
-                 "and the GM is told.")]
+                 "and the GM is told. The target's size (its species': Tiny +2, Small +1, Large -1, Huge -2 TV against a ranged " +
+                 "attack; get_surroundings' Size) is filled in on its defense, with a map or without.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
@@ -124,7 +125,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "BlockWithShield: ShieldBlock); otherwise you may be asked, or it's Passive (free). Against an attacker the " +
                  "NPC can't see (in the dark, invisible, out of its sight: the map from its side) only Passive is allowed. " +
                  "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
-                 "+2 for a melee attacker that can't see it, +4 for a shot fired blind.")]
+                 "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack the target size modifier (size) starts at " +
+                 "the NPC's species' size (Tiny +2, Small +1, Large -1, Huge -2 TV; get_surroundings and get_npc give it).")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
@@ -138,6 +140,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
         [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
         [Description("Optional: the light's TV modifier, 0 to 4. Default: what the battle map suggests (dim +1 ranged, unseen +2 melee, firing blind +4).")] int? light = null,
+        [Description("Optional, against ranged attacks: the NPC's size, Tiny, Small, Normal (Medium), Large or Huge. Default: its species' size.")] string? size = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -149,12 +152,16 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
+            // Stage 20: null keeps the NPC's species' size
+            TargetSize? targetSize = string.IsNullOrWhiteSpace(size) ? null
+                : size.Trim().Equals("Medium", StringComparison.OrdinalIgnoreCase) ? TargetSize.Normal
+                : ParseEnum<TargetSize>(size, nameof(size));
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
             // with these choices
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType, LightTV = lightTV
+                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType, Size = targetSize, LightTV = lightTV
             });
             if (defenseType is null)
             {
@@ -178,6 +185,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 IsProne = prone,
                 IsCrouching = crouching,
                 Cover = coverType,
+                Size = targetSize,
                 LightTV = lightTV
             };
             return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
@@ -524,7 +532,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "for noticing it by sight at its distance: -1 per doubling past 25 m, halved if it moved this round, a far " +
                  "sight's magnification in its cone); LightHere, the light where the NPC stands (its stealth: +1 dim, +2 dark, " +
                  "-2 while it carries a lit light) and SeesInHere, the light it sees in there (close work: -1 dim, -4 dark, no " +
-                 "reading in the dark). Without a " +
+                 "reading in the dark). Size (stage 20): each token's SizeMeters, its footprint across (a character's species' size, " +
+                 "Tiny 0.5 m, Small 0.75, Medium 1, Large 2, Huge 3, unless the GM sized the token: distances and reach are edge " +
+                 "to edge), and a character's Size, its species' size (against a ranged attack Tiny +2, Small +1, Large -1, " +
+                 "Huge -2 TV, filled in on the target's defense); the NPC's own SizeMeters and Size too. Without a " +
                  "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
                  "what the NPC remembers seeing.")]
     public async Task<NpcSurroundings> GetSurroundingsAsync(

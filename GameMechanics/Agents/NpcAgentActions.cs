@@ -546,6 +546,7 @@ public class NpcAgentActions
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
             Cover = choices.Cover,
+            Size = choices.Size,
             LightTV = choices.LightTV
         };
         return options.Validate(withPreferred, attackType) is null ? preferred : null;
@@ -641,6 +642,9 @@ public class NpcAgentActions
                       $"{interaction.AttackerData.WeaponName ?? Describe(interaction.AttackerData.ActionType)}: {choices.DefenseType}" +
                       (cost is { } c ? $" ({Describe(c)})" : " (free)") +
                       (choices.LightTV != 0 ? $"; light +{choices.LightTV} TV" : "") +
+                      // Stage 20: the size counts against a ranged attack
+                      (interaction.AttackerData.ActionType == TargetingActionType.RangedAttack && defense.Size != TargetSize.Normal
+                          ? $"; {Reference.SpeciesSizes.Name(defense.Size)} {RangeModifiers.GetSizeModifier(defense.Size):+0;-0} TV" : "") +
                       (options.AttackerUnseen ? $"; it can't see {interaction.AttackerName}: passive only" : "");
         return new DefensePlan(npc, interaction, options, summary);
     }

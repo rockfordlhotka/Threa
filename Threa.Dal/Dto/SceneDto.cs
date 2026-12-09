@@ -109,8 +109,13 @@ public class SceneTokenDto
     /// <summary>Degrees clockwise.</summary>
     public double Rotation { get; set; }
 
-    /// <summary>The footprint's diameter in meters: 1.0 for a human.</summary>
-    public double SizeMeters { get; set; } = 1.0;
+    /// <summary>
+    /// The footprint's diameter in meters as set on the token: an object token's size (1.0 for a human-sized
+    /// thing), or the size the GM gave a character token by hand. 0 (not set): a character token takes its
+    /// species' size, an object 1 m (design/BATTLE_MAP.md "Built (stage 20)"). Readers use the footprint
+    /// GameMechanics works out (<c>MapTokenSize.Meters</c>), not this.
+    /// </summary>
+    public double SizeMeters { get; set; }
 
     /// <summary>Hidden from players (Object tokens; a Character token follows <c>Character.VisibleToPlayers</c>).</summary>
     public bool Hidden { get; set; }
@@ -203,6 +208,12 @@ public class SceneTokenCharacterDto
 
     /// <summary>The creature gives off no heat (undead, a robot): thermal sight doesn't see it (stage 15).</summary>
     public bool IsCold { get; set; }
+
+    /// <summary>
+    /// Its species' size as stored (<see cref="Species.Size"/>; stage 20): the token's footprint unless the GM
+    /// sized the token. Null when the species has none (or is gone): Medium.
+    /// </summary>
+    public string? SpeciesSize { get; set; }
 }
 
 /// <summary>

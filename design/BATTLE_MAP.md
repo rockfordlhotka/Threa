@@ -293,7 +293,8 @@ Token
   CharacterId?            // PCs and NPCs are both Characters (IsNpc)
   ItemTemplateId?, Name, ImageId?    // Object tokens: loot, a torch on the floor, a barricade
   X, Y, Elevation, Rotation   // Rotation: facing, turned by hand (stage 13); aims carried cones
-  SizeMeters              // footprint diameter; 1.0 for a human
+  SizeMeters              // footprint diameter as set: an object's size, or the GM's size for a
+                          // character token; 0 = not set: its species' size (stage 20), 1 m for an object
   Hidden                  // Object tokens; a Character token follows Character.VisibleToPlayers
   Light?                  // an Object token's light: radii, color, cone (stage 12); a character's
                           // lights come from its effects and items (stage 14), not stored here
@@ -305,6 +306,58 @@ Token
   the party (a "place party here" tool) or drags from the character panels.
 - Token art is the character's `ImageUrl` (portrait in a ring) unless a top-down image is set.
 - Vision (how far, in what light) belongs to the character, not the token: see Rules gaps.
+- A character token's footprint is its species' size unless the GM sized that token (Rocky 2026-12-08,
+  "Decisions on #293": Tiny 0.5 m, Small 0.75 m, Medium 1 m, Large 2 m, Huge 3 m).
+
+**Built (stage 20): token size.**
+
+- **The species' size**: `Species.Size` (`Threa.Dal/Dto/Species.cs`, the name of a `TargetSize` in the species'
+  JSON document; null or unknown reads as Normal) is read by `SpeciesSizes.Parse` (`GameMechanics/Reference/SpeciesSizes.cs`,
+  which also has the footprints, `FootprintMeters`, the names people read, `Name`, "Medium" for Normal, and the picker
+  text, `Describe`). It is the live targeted path's `TargetSize` (`GameMechanics/Combat/RangeModifiers.cs`, the one
+  `TargetingDefenderData.Size` uses), not the older one in `ActionRequestBuilder.cs`. Staff set it in the species
+  editor (`SpeciesEdit.Size`, a select on `/gamemaster/species/{id}`; the species list shows it); `SpeciesInfo.Size`
+  carries it. Stage 20's migration stores Normal on every species that has none (all existing ones: Rocky, existing species
+  get Normal) and sets character tokens back to "not set" (below).
+- **The token's footprint** is read in one place, `MapTokenSize.Meters(token)` (`GameMechanics/Map/MapTokenSize.cs`):
+  a stored `SizeMeters` above 0 is the token's own (an object's, or the GM's for a character), else a character token
+  takes its species' footprint and an object 1 m. The species' size comes with the token (`SceneTokenCharacterDto.SpeciesSize`,
+  read in `SceneDal`'s token SQL from the character's species row), so nothing loads characters for it. Every reader
+  goes through it: `MapQueries.Footprint` (distances edge to edge, melee reach, cover, the targeting facts, a move's
+  end not on another token, the NPC agent's facts and pathfinding into reach), `SceneVisibility` (whether a token is
+  seen, and its cache key, so a size change is seen again), `SceneFog` (last-seen markers), `MapWallCommands` (a token
+  at a door), and `SceneTokenInfo.SizeMeters` (the canvas and area templates, `MapTemplate.TokensIn`). A species' size
+  changed in the editor reaches every token of that species on its next read (nothing is copied onto tokens); the
+  maps redraw it on their next update (default; for Rocky: a species edit publishes nothing to the tables).
+- **"Unset" vs. a GM-set 1 m**: a stored `SizeMeters` of **0 is "not set"** (the token follows its species); any size
+  the GM gives is at least 0.2 m, so a GM-set 1 m is 1 m whatever the species. `TokenPlacer` places character tokens
+  at 0; the migration sets every existing character token to 0 (until now they were all placed at 1 m and nothing
+  could size one by hand, so no GM's size is lost). `SceneTokenDto.SizeMeters` defaults to 0.
+- **The GM's size**: `TokenSizer` (`GameMechanics/Map/TokenSizer.cs`; the table's GM; a character token on any of the
+  table's scenes; objects are refused, they are sized in the object panel with `ObjectTokenEditor`) sets a size,
+  kept to 0.2-20 m (`ObjectTokenSpec.MinSizeMeters`/`MaxSizeMeters`, rounded to the millimetre), or null for the
+  species' size again; one `UPDATE` (`ISceneDal.SetTokenSizeAsync`), then `TokensChanged`. On the GM table's map
+  panel each character token's badge has a size button (`gm-map-token-size-pick`) that opens a row: the size now
+  ("its species' size (Large)" or "sized by you"), a meters box and "Set size", and "Back to species size" when the GM
+  sized it. `SceneTokenInfo.SizeSetByGm` and `SpeciesSize` carry what the row shows.
+- **The target's size**: `CharacterEdit.SpeciesSize` (loaded from the species when the character is fetched or
+  created, and changed by `UpdateSpeciesModifiers` when the species is; not stored with the character) gives
+  `DefenseOptions.Size`, and `DefenseOptions.Build` fills in `TargetingDefenderData.Size` from it unless
+  `DefenseChoices.Size` says otherwise. Every defense is built there (the Play page's and the GM's defense panel, the
+  NPC agent's `defend`, the passive defense `ExchangePayments` locks in at the end of a round), so the size is filled
+  in with a map or without. The defense panel (`TargetingDefenderPanel`) shows a **Size** select with the ranged
+  conditions (`defense-size`), starting at the species' size and saying so ("Species size: Large"); the defender or
+  the GM can change it. It counts against ranged attacks only, as built before (`TargetingResolver.ResolveRangedAttack`).
+  A GM-sized token doesn't change it (default; for Rocky: the size modifier follows the species, not a token sized
+  by hand). The local (no exchange) ranged attack's size select keeps its manual choice; its labels said Tiny -4 ...
+  Huge +4 and now give the rule's values (Tiny +2, Small +1, Large -1, Huge -2).
+- **NPC agents**: `get_surroundings` gives each token's `SizeMeters` (its footprint) and a character's `Size` (its
+  species'), and the NPC's own; `get_npc` gives `Size`; `defend` takes an optional `size` (default the species');
+  the agent's attacks get the target's size filled in on the target's defense like anyone's, and the tool
+  descriptions say so. A proposal's summary names a non-Medium size against a ranged attack.
+- Not done (for Rocky): `TokenPlacer` still spreads a party on neighbouring squares whatever their size, so a Large
+  token placed next to another can overlap it until moved; the Halfling and other seeded species stay Medium (no
+  size was decided for them).
 
 ### Images
 
@@ -2004,7 +2057,7 @@ read-modify-write in one unit of work):
 |-------|------|-----|
 | `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
-| `TokenPlacer`, `TokenRemover` | commands | The table's GM |
+| `TokenPlacer`, `TokenRemover`, `TokenSizer` (built, stage 20) | commands | The table's GM |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player or, for an NPC's token, the table's NPC agent (rules apply), or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
@@ -2058,7 +2111,8 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   nothing is rolled or applied. NPC agents get the same facts. Stage 18.
 - **Token size (gap 3).** A species has a size (`TargetSize`, Medium by default, set in the species
   editor). A token's footprint is its species' (0.5 / 0.75 / 1 / 2 / 3 m) unless the GM has sized
-  that token, and the defender's `Size` is filled in from it (with a map or without). Stage 20.
+  that token, and the defender's `Size` is filled in from it (with a map or without). Stage 20 (built:
+  "Tokens", "Built (stage 20)"; "unset" is a stored size of 0, the GM's sizes are 0.2 m and up).
 - **Reach (gap 4, question 18).** A melee weapon template has a **Reach**, a range value: 1 (1 m) or
   2 (4 m, COMBAT_SYSTEM.md's "extended melee"); unarmed is 1. A migration sets polearm and spear
   templates to 2 (the PR lists which). Reach is distance only, edge to edge with the 0.25 m tolerance:
@@ -2165,7 +2219,7 @@ One PR each; each leaves the app working.
 18. **Cover from people**: characters in the line of fire give ½ cover, the GM's line on a miss.
 19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
     ranged attack changes AV and TV; out of reach or sight calls it off.
-20. **Token size**: species size, footprints and the target's size from it.
+20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
 21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
 22. **Noticing**: notice TVs, the Search action, reveals per player.
 23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,

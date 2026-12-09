@@ -29,7 +29,9 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
     [Description("Gets one NPC's full sheet: attributes, skills with ability scores (AS), equipped " +
                  "items, active effects, combat stance (set_stance) and pools, and LastConcentrationCheck: the roll of " +
                  "the last skill it used that needs concentration first (use_skill), made when that concentration " +
-                 "completed, or why it wasn't rolled. Only NPCs at your table.")]
+                 "completed, or why it wasn't rolled. Size: its species' size (Tiny, Small, Medium, Large, Huge): its token's " +
+                 "footprint on the battle map unless the GM sized it, and the target size modifier against a ranged attack on it " +
+                 "(Tiny +2, Small +1, Large -1, Huge -2 TV), filled in on its defense. Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(
         [Description("The NPC's character id, from get_table_state.")] int characterId)
     {

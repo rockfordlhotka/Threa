@@ -18,7 +18,8 @@ public class SceneDal : ISceneDal
         json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
         json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
         t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @",
-        " + CharacterVision + @", json_extract(c.Json, '$.IsCold')
+        " + CharacterVision + @", json_extract(c.Json, '$.IsCold'),
+        (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species'))
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
@@ -538,6 +539,27 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetTokenSizeAsync(Guid id, double sizeMeters)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET SizeMeters = @Size WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Size", sizeMeters);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error sizing the token", ex);
+        }
+    }
+
     public async Task RemoveTokenAsync(Guid id)
     {
         using var connection = _db.Open();
@@ -647,7 +669,9 @@ public class SceneDal : ISceneDal
             VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25),
             Lights = ReadArray<EffectLightDto>(reader, 29),
             Vision = ReadArray<EffectVisionDto>(reader, 30),
-            IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0
+            IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0,
+            // Stage 20: the species' size as stored (a name; GameMechanics reads it)
+            SpeciesSize = reader.IsDBNull(32) ? null : reader.GetValue(32)?.ToString()
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
         RoundDifficultTerrain = reader.GetInt64(20) != 0,

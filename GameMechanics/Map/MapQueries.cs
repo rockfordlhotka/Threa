@@ -487,7 +487,7 @@ public sealed class MapQueries
     /// <summary>A stored token's footprint in meters.</summary>
     public static MapFootprint Footprint(SceneTokenDto token, double metersPerSquare) =>
         new(new MapPoint(token.X * metersPerSquare, token.Y * metersPerSquare),
-            token.SizeMeters > 0 ? token.SizeMeters : MapFootprint.HumanSize, token.Elevation);
+            MapTokenSize.Meters(token), token.Elevation);
 
     // A table's active scene as MapQueries reads it
     private sealed record ActiveMapScene(GameTable Table, SceneDto Scene, IReadOnlyList<SceneTokenDto> Tokens, IReadOnlyList<MapWall> Walls, double MetersPerSquare)

@@ -28,6 +28,13 @@ public class Species
     public List<SpeciesAttributeModifier> AttributeModifiers { get; set; } = [];
 
     /// <summary>
+    /// The species' size (design/BATTLE_MAP.md "Built (stage 20)"): the name of a size category (Tiny,
+    /// Small, Normal, Large, Huge; "Medium" reads as Normal). Null, empty or unknown reads as Normal, so
+    /// species stored before sizes existed are Medium. GameMechanics reads it (<c>SpeciesSizes.Parse</c>).
+    /// </summary>
+    public string? Size { get; set; }
+
+    /// <summary>
     /// Whether this species can be deleted.
     /// Human cannot be deleted as it's the baseline species.
     /// </summary>
