@@ -1010,6 +1010,7 @@ public class NpcAgentActions
         if (decision != ProposalStatus.Approved)
             return NotApproved(decision, proposal, cancellationToken);
 
+        string? broke = null;
         try
         {
             // The table may have moved on since the proposal: check again with fresh state
@@ -1017,7 +1018,8 @@ public class NpcAgentActions
             await PlanRestAsync(tableId, npcId, ap);
             await ChangeNpcAsync(npcId, n =>
             {
-                _combat.Rest(n, ap);
+                // A rest is a full-round action: it ends the NPC's concentration (said in the log)
+                broke = _combat.Rest(n, ap);
                 return Task.FromResult(true);
             });
         }
@@ -1026,9 +1028,11 @@ public class NpcAgentActions
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't rest now: {ex.Message}", proposal.Id);
         }
 
+        if (broke != null)
+            _activityLog.Publish(tableId, broke, TableTimeService.GmSource, ActivityCategory.Health);
         string done = $"{npc.Name} rests with {ap} AP: {ap} FAT recovered at the end of the round, unless an active defense spoils it.";
         _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Health);
-        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
+        return AgentActionResult.From(AgentActionOutcome.Done, broke != null ? $"{broke} {done}" : done, proposal.Id);
     }
 
     private async Task<CharacterEdit> PlanRestAsync(Guid tableId, int npcId, int ap)

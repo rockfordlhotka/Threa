@@ -155,7 +155,8 @@ public static class FullRoundActions
     /// </summary>
     public static string? HeldRefusal(CharacterEdit character) =>
         IsHolding(character) && Current(character) is { } action
-            ? $"{character.Name} is taking a full-round action ({action.Name}): drop it first, which spoils it."
+            ? $"{character.Name} is taking {(action.Rounds <= 1 ? "a full-round action" : $"an action that takes {action.Rounds} rounds")} " +
+              $"({action.Name}): drop it first, which spoils it."
             : null;
 
     /// <summary>The effect's name: "Full round: Rest", "3 rounds: Pick the lock".</summary>

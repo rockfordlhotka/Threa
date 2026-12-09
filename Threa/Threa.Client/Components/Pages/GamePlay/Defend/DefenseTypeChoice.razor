@@ -53,17 +53,17 @@
                     <input class="form-check-input" type="radio" name="defenseType"
                            id="defEnterParry" value="EnterParry"
                            checked="@(Choice.Type == DefenseTypeOption.EnterParry)"
-                           disabled="@(!HasWeaponEquipped || !Choice.CanPerformActiveDefense)"
+                           disabled="@(!HasWeaponEquipped || !Choice.CanEnterParryMode)"
                            @onchange="@(() => OnSelect.InvokeAsync(DefenseTypeOption.EnterParry))">
-                    <label class="form-check-label @(!HasWeaponEquipped || !Choice.CanPerformActiveDefense ? "text-muted" : "")" for="defEnterParry">
+                    <label class="form-check-label @(!HasWeaponEquipped || !Choice.CanEnterParryMode ? "text-muted" : "")" for="defEnterParry">
                         <strong>Enter Parry Mode</strong>
                         @if (!HasWeaponEquipped)
                         {
                             <small class="text-danger d-block">Requires a melee weapon in hand.</small>
                         }
-                        else if (!Choice.CanPerformActiveDefense)
+                        else if (!Choice.CanEnterParryMode)
                         {
-                            <small class="text-danger d-block">@Choice.ActiveDefenseUnavailableText</small>
+                            <small class="text-danger d-block">@Choice.EnterParryUnavailableText</small>
                         }
                         else
                         {

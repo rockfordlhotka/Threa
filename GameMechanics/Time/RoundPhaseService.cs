@@ -184,7 +184,7 @@ public class RoundPhaseService
         int max = RoundPhaseCosts.MaxBuyBack(character!, costType);
         if (phases > max)
             return new RoundPhaseResult(state, max == 0
-                ? $"{character!.Name} can't afford to buy back any phases."
+                ? Combat.FullRoundActions.HeldRefusal(character!) ?? $"{character!.Name} can't afford to buy back any phases."
                 : $"{character!.Name} can buy back at most {max} phase{(max == 1 ? "" : "s")}.");
 
         return new RoundPhaseResult(state, null);
@@ -228,9 +228,9 @@ public class RoundPhaseService
             return new RoundPhaseResult(state, $"{cannotAct}.");
         int units = kind == PhaseSlotKind.Extra ? 1 : 0;
         if (!RoundPhaseCosts.CanAfford(character, units, costType))
-            return new RoundPhaseResult(state, kind == PhaseSlotKind.Extra
+            return new RoundPhaseResult(state, Combat.FullRoundActions.HeldRefusal(character) ?? (kind == PhaseSlotKind.Extra
                 ? $"{character.Name} can't afford an extra action."
-                : $"{character.Name} can't afford an action.");
+                : $"{character.Name} can't afford an action."));
 
         return new RoundPhaseResult(state, null);
     }

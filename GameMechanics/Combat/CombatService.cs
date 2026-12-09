@@ -1233,7 +1233,8 @@ public class CombatService
     /// Checks"): an active defense is an action and breaks concentration; a passive defense makes
     /// a check, Focus AS + 4dF+ vs the attacker's AV, at -1 per 2 points of damage dealt, and a
     /// failure breaks it. Hit or miss. Returns what happened, or null when the defender wasn't
-    /// concentrating.
+    /// concentrating. A full-round action in its held round makes no check against a passive defense
+    /// (<see cref="FullRoundActions"/>: passive defense doesn't spoil it).
     /// </summary>
     public string? CheckConcentrationUnderAttack(CharacterEdit defender, bool activeDefense, int attackerAV, int damageDealt)
         => CheckConcentrationCore(defender, activeDefense, attackerAV, damageDealt);
@@ -1262,6 +1263,11 @@ public class CombatService
             ConcentrationBehavior.BreakConcentration(defender, "Chose active defense - concentration broken");
             return $"{defender.Name}'s concentration broke: an active defense is an action.";
         }
+
+        // A passive defense doesn't spoil a full-round action in its held round (Rocky 2026-12-07: passive
+        // defense still works): no Focus check. Being incapacitated still ends it (BreakConcentrationIfIncapacitated)
+        if (FullRoundActions.Current(defender) is { IsFirstRound: true } fullRound)
+            return $"{defender.Name} keeps at {fullRound.Name}: a passive defense doesn't spoil it.";
 
         var check = defender.CheckConcentration(attackerAV, Math.Max(0, damageDealt), _diceRoller);
         string penalty = check.DamagePenalty < 0 ? $" ({check.DamagePenalty} for damage)" : "";

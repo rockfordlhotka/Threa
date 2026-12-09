@@ -104,7 +104,7 @@ public sealed record DefenseChoice(
 
     // The AP an active defense can be paid from: the available AP, and the AP a full-round action
     // holds this round (the defense spoils it, CombatService.CanPayActiveDefense)
-    private int ActiveDefenseAP => Character == null ? 0
+    public int ActiveDefenseAP => Character == null ? 0
         : Character.ActionPoints.Available
           + (FullRoundActions.Current(Character) is { IsFirstRound: true } ? Character.ActionPoints.Locked : 0);
 
@@ -162,6 +162,18 @@ public sealed record DefenseChoice(
         Character != null &&
         (CombatService.CanPayActiveDefense(Character, ActionCost.For(ActionCostType.OneAPOneFat))
          || CombatService.CanPayActiveDefense(Character, ActionCost.For(ActionCostType.TwoAP)));
+
+    /// <summary>
+    /// Whether the character can enter parry mode: an action, not a defense, so the AP a full-round action
+    /// holds doesn't count (<see cref="EnterParryUnavailableText"/> says why not).
+    /// </summary>
+    public bool CanEnterParryMode =>
+        Character != null &&
+        (Character.ActionPoints.CanPay(ActionCostType.OneAPOneFat) || Character.ActionPoints.CanPay(ActionCostType.TwoAP));
+
+    /// <summary>Why parry mode can't be entered: a full-round action holds the round, or as for an active defense.</summary>
+    public string EnterParryUnavailableText =>
+        (Character != null ? FullRoundActions.HeldRefusal(Character) : null) ?? ActiveDefenseUnavailableText;
 
     /// <summary>Whether an active defense now would spoil the full-round action holding the round.</summary>
     public bool SpoilsFullRoundAction => Character != null && FullRoundActions.Current(Character) is { IsFirstRound: true };

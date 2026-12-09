@@ -398,6 +398,9 @@ resting are full-round actions under this rule instead of rules of their own.
   apply: a rest's FAT goes into the pending pool there, so it starts landing that round. The time
   system logs a generic action as "X's name takes effect" (GM-only for a hidden NPC); a sprint or rest
   says nothing more. Solo play logs it the same way.
+- A passive defense doesn't spoil it: in its held round there's no Focus check against the attacker's
+  AV (`CombatService.CheckConcentrationUnderAttack`); later rounds of an N-round action are ordinary
+  concentration and make the check.
 - Any removal of the concentration spoils it (a drop, the GM's removal, an active defense,
   incapacitation): the held AP comes back (`ActionPoints.ReleaseHeld`), the cost stays spent, the
   action doesn't happen.

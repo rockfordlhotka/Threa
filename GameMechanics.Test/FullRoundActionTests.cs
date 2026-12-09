@@ -134,7 +134,7 @@ public class FullRoundActionTests : TestBase
         c.Fatigue.Value = TiredFat;
         combat.Rest(c, 2);
 
-        var check = Assert.ThrowsExactly<InvalidOperationException>(() => combat.CheckAttribute(c, "STR", 8, OneAPOneFat));
+        var check = Assert.ThrowsExactly<InvalidOperationException>(() => combat.CheckAttribute(c, "STR", GameRules.StandardTV, OneAPOneFat));
         StringAssert.Contains(check.Message, "Alia is taking a full-round action (Rest): drop it first, which spoils it.");
         StringAssert.Contains(CombatService.SprintRefusal(c, SprintKind.Sprint, OneAPOneFat), "full-round action (Rest)");
         Assert.IsFalse(combat.CanPayAttackCost(c, new TargetingAttackerData { ActionCostType = ActionCostType.OneAPOneFat }));
@@ -235,7 +235,7 @@ public class FullRoundActionTests : TestBase
         c.EndOfRound(EffectPortal, _dice);
         _dice.Queue4dFPlusResults(0);
 
-        var outcome = combat.CheckAttribute(c, "STR", 8, OneAPOneFat);
+        var outcome = combat.CheckAttribute(c, "STR", GameRules.StandardTV, OneAPOneFat);
 
         Assert.IsNotNull(outcome.ConcentrationNote);
         Assert.IsNull(FullRoundActions.Current(c));
@@ -247,7 +247,7 @@ public class FullRoundActionTests : TestBase
     #region Spoiling
 
     [TestMethod]
-    public void Drop_HeldApReleasedCostNotRefundedNoHealing()
+    public void BreakConcentration_Resting_HeldApReleasedCostNotRefundedNoHealing()
     {
         var (combat, c) = Setup();
         c.Fatigue.Value = TiredFat;
@@ -288,6 +288,31 @@ public class FullRoundActionTests : TestBase
         Assert.AreEqual(0, c.ActionPoints.Locked);
         c.EndOfRound(EffectPortal, _dice);
         Assert.AreEqual(TiredFat - 1, c.Fatigue.Value, "the dodge's FAT paid; the spoiled rest recovers nothing");
+    }
+
+    [TestMethod]
+    public void CheckConcentrationUnderAttack_PassiveDefenseWhileResting_NoCheckAndTheRestGoesOn()
+    {
+        var (combat, c) = Setup();
+        c.Fatigue.Value = TiredFat;
+        combat.Rest(c, 2);
+        _dice.Queue4dFPlusResults(-10); // a Focus check, if one were made, would fail
+
+        var note = combat.CheckConcentrationUnderAttack(c, activeDefense: false, attackerAV: 20, damageDealt: 0);
+
+        StringAssert.Contains(note, "a passive defense doesn't spoil it");
+        Assert.AreEqual(FullRoundActionKind.Rest, FullRoundActions.Current(c)?.Payload.Kind);
+        Assert.AreEqual(4, c.ActionPoints.Locked);
+    }
+
+    [TestMethod]
+    public void HeldRefusal_ThreeRoundAction_SaysHowManyRounds()
+    {
+        var (combat, c) = Setup();
+        combat.TakeLongAction(c, "Pick the lock", 3, OneAPOneFat);
+
+        Assert.AreEqual("Alia is taking an action that takes 3 rounds (Pick the lock): drop it first, which spoils it.",
+            FullRoundActions.HeldRefusal(c));
     }
 
     [TestMethod]

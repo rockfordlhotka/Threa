@@ -60,7 +60,7 @@
                             <strong>2. Action Cost</strong>
                         </div>
                         <div class="card-body">
-                            <ActionCostSelector AP="@(Character?.ActionPoints.Available ?? 0)"
+                            <ActionCostSelector AP="@(defenseType == DefenseTypeOption.EnterParry ? Character?.ActionPoints.Available ?? 0 : choice.ActiveDefenseAP)"
                                                 Fat="@(Character?.Fatigue.Value ?? 0)"
                                                 OnCostTypeSelected="OnCostTypeChanged" />
                         </div>
