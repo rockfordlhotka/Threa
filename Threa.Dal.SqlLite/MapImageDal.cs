@@ -256,36 +256,24 @@ public class MapImageDal : IMapImageDal
     public async Task<bool> SetPortraitAsync(CharacterPortraitDto portrait)
     {
         ArgumentNullException.ThrowIfNull(portrait);
+        using var connection = _db.Open();
         try
         {
-            // The row and the replaced copy's cleanup together
-            return await _db.RunAsync(async () =>
-            {
-                using var connection = _db.Open();
-                int? replaced = null;
-                using (var get = connection.CreateCommand("SELECT ImageId FROM CharacterPortraits WHERE CharacterId = @CharacterId"))
-                {
-                    get.Parameters.AddWithValue("@CharacterId", portrait.CharacterId);
-                    if (await get.ExecuteScalarAsync() is { } value and not DBNull)
-                        replaced = Convert.ToInt32(value);
-                }
-                // Written only while the character's portrait is still that URL (a download that finishes
-                // after the player changed it is old news)
-                using var command = connection.CreateCommand(@"
-                    INSERT INTO CharacterPortraits (CharacterId, SourceUrl, ImageId, AttemptedAt)
-                    SELECT @CharacterId, @SourceUrl, @ImageId, @AttemptedAt FROM Characters
-                        WHERE Id = @CharacterId AND json_extract(Json, '$.ImageUrl') = @SourceUrl
-                    ON CONFLICT(CharacterId) DO UPDATE SET
-                        SourceUrl = excluded.SourceUrl, ImageId = excluded.ImageId, AttemptedAt = excluded.AttemptedAt");
-                command.Parameters.AddWithValue("@CharacterId", portrait.CharacterId);
-                command.Parameters.AddWithValue("@SourceUrl", portrait.SourceUrl ?? string.Empty);
-                command.Parameters.AddWithValue("@ImageId", (object?)portrait.ImageId ?? DBNull.Value);
-                command.Parameters.AddWithValue("@AttemptedAt", MapDal.WriteDate(portrait.AttemptedAt));
-                var written = await command.ExecuteNonQueryAsync() > 0;
-                if (written && replaced is { } old && old != portrait.ImageId)
-                    await DeleteCopyIfUnusedAsync(connection, old);
-                return written;
-            });
+            // One statement: written only while the character's portrait is still that URL (a download that
+            // finishes after the player changed it is old news), and only while its image is still stored
+            // (review of #328: a copy shared with a character deleted meanwhile may be gone)
+            using var command = connection.CreateCommand(@"
+                INSERT INTO CharacterPortraits (CharacterId, SourceUrl, ImageId, AttemptedAt)
+                SELECT @CharacterId, @SourceUrl, @ImageId, @AttemptedAt FROM Characters
+                    WHERE Id = @CharacterId AND json_extract(Json, '$.ImageUrl') = @SourceUrl
+                        AND (@ImageId IS NULL OR EXISTS (SELECT 1 FROM MapImages WHERE Id = @ImageId))
+                ON CONFLICT(CharacterId) DO UPDATE SET
+                    SourceUrl = excluded.SourceUrl, ImageId = excluded.ImageId, AttemptedAt = excluded.AttemptedAt");
+            command.Parameters.AddWithValue("@CharacterId", portrait.CharacterId);
+            command.Parameters.AddWithValue("@SourceUrl", portrait.SourceUrl ?? string.Empty);
+            command.Parameters.AddWithValue("@ImageId", (object?)portrait.ImageId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@AttemptedAt", MapDal.WriteDate(portrait.AttemptedAt));
+            return await command.ExecuteNonQueryAsync() > 0;
         }
         catch (Exception ex)
         {
@@ -293,33 +281,16 @@ public class MapImageDal : IMapImageDal
         }
     }
 
-    public async Task<bool> RemoveStalePortraitAsync(int characterId)
+    public async Task<bool> DeletePortraitAsync(int characterId, string sourceUrl)
     {
+        using var connection = _db.Open();
         try
         {
-            return await _db.RunAsync(async () =>
-            {
-                using var connection = _db.Open();
-                int? imageId;
-                using (var get = connection.CreateCommand(@"
-                    SELECT p.ImageId FROM CharacterPortraits p LEFT JOIN Characters c ON c.Id = p.CharacterId
-                    WHERE p.CharacterId = @CharacterId AND (c.Id IS NULL OR json_extract(c.Json, '$.ImageUrl') IS NOT p.SourceUrl)"))
-                {
-                    get.Parameters.AddWithValue("@CharacterId", characterId);
-                    using var reader = await get.ExecuteReaderAsync();
-                    if (!reader.Read())
-                        return false;
-                    imageId = reader.IsDBNull(0) ? null : reader.GetInt32(0);
-                }
-                using (var delete = connection.CreateCommand("DELETE FROM CharacterPortraits WHERE CharacterId = @CharacterId"))
-                {
-                    delete.Parameters.AddWithValue("@CharacterId", characterId);
-                    await delete.ExecuteNonQueryAsync();
-                }
-                if (imageId is { } id)
-                    await DeleteCopyIfUnusedAsync(connection, id);
-                return true;
-            });
+            using var command = connection.CreateCommand(
+                "DELETE FROM CharacterPortraits WHERE CharacterId = @CharacterId AND SourceUrl = @SourceUrl");
+            command.Parameters.AddWithValue("@CharacterId", characterId);
+            command.Parameters.AddWithValue("@SourceUrl", sourceUrl ?? string.Empty);
+            return await command.ExecuteNonQueryAsync() > 0;
         }
         catch (Exception ex)
         {
@@ -327,12 +298,19 @@ public class MapImageDal : IMapImageDal
         }
     }
 
-    public async Task<bool> DeletePortraitCopyIfUnusedAsync(int imageId)
+    public async Task<bool> DeleteUnreferencedAsync(int imageId, bool portraitCopyOnly)
     {
         using var connection = _db.Open();
         try
         {
-            return await DeleteCopyIfUnusedAsync(connection, imageId);
+            // The guard and the delete in one statement, so nothing can start referring to it in between
+            using var command = connection.CreateCommand(@"
+                DELETE FROM MapImages WHERE Id = @ImageId AND (@CopyOnly = 0 OR PortraitCopy <> 0)
+                    AND NOT EXISTS (SELECT 1 FROM MapImageUses WHERE ImageId = @ImageId)
+                    AND NOT EXISTS (SELECT 1 FROM CharacterPortraits WHERE ImageId = @ImageId)");
+            command.Parameters.AddWithValue("@ImageId", imageId);
+            command.Parameters.AddWithValue("@CopyOnly", portraitCopyOnly ? 1 : 0);
+            return await command.ExecuteNonQueryAsync() > 0;
         }
         catch (Exception ex)
         {
@@ -345,9 +323,14 @@ public class MapImageDal : IMapImageDal
         using var connection = _db.Open();
         try
         {
-            using var command = connection.CreateCommand("UPDATE MapImages SET PortraitCopy = 0 WHERE Id = @Id AND PortraitCopy <> 0");
+            using var command = connection.CreateCommand("UPDATE MapImages SET PortraitCopy = 0 WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", imageId);
-            await command.ExecuteNonQueryAsync();
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Map image {imageId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -373,26 +356,6 @@ public class MapImageDal : IMapImageDal
         {
             throw new OperationFailedException($"Error counting player {playerId}'s portrait copies", ex);
         }
-    }
-
-    /// <summary>
-    /// The statement that deletes the portrait copies (<see cref="MapImageDto.PortraitCopy"/>) of character
-    /// <c>@Id</c>'s portrait row that nothing else uses: run before the row itself is deleted (a character's delete).
-    /// </summary>
-    internal const string DeleteCharacterPortraitCopiesSql = @"
-        DELETE FROM MapImages WHERE PortraitCopy <> 0
-            AND Id IN (SELECT ImageId FROM CharacterPortraits WHERE CharacterId = @Id AND ImageId IS NOT NULL)
-            AND NOT EXISTS (SELECT 1 FROM MapImageUses u WHERE u.ImageId = MapImages.Id)
-            AND NOT EXISTS (SELECT 1 FROM CharacterPortraits p WHERE p.ImageId = MapImages.Id AND p.CharacterId <> @Id);";
-
-    private static async Task<bool> DeleteCopyIfUnusedAsync(DbSession connection, int imageId)
-    {
-        using var command = connection.CreateCommand(@"
-            DELETE FROM MapImages WHERE Id = @ImageId AND PortraitCopy <> 0
-                AND NOT EXISTS (SELECT 1 FROM MapImageUses WHERE ImageId = @ImageId)
-                AND NOT EXISTS (SELECT 1 FROM CharacterPortraits WHERE ImageId = @ImageId)");
-        command.Parameters.AddWithValue("@ImageId", imageId);
-        return await command.ExecuteNonQueryAsync() > 0;
     }
 
     private static MapImageDto ReadInfo(SqliteDataReader reader) => new()

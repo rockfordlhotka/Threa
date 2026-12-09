@@ -73,6 +73,15 @@ public interface ISceneDal
     Task<SceneTokenDto?> GetTokenAsync(Guid id);
 
     /// <summary>
+    /// The tokens of these characters on a scene, with their characters (stage 23: a portrait check reads only
+    /// these, not the whole scene).
+    /// </summary>
+    Task<List<SceneTokenDto>> GetCharacterTokensAsync(int sceneId, IReadOnlyCollection<int> characterIds);
+
+    /// <summary>A scene's vision mode and whole-map switch without its document, or null when there is none.</summary>
+    Task<SceneViewSettingsDto?> GetViewSettingsAsync(int sceneId);
+
+    /// <summary>
     /// Inserts a token (a new <see cref="SceneTokenDto.Id"/> is given if it's empty). A second
     /// token for the same character on the same scene throws <see cref="DuplicateKeyException"/>
     /// (any other failure, a reused token id included, is an <see cref="OperationFailedException"/>).

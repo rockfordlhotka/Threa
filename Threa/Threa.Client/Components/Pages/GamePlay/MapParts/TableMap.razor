@@ -44,7 +44,7 @@
             return;
         try
         {
-            theme = (await tablePortal.FetchAsync(TableId)).Theme;
+            theme = (await tablePortal.FetchAsync(TableId)).Theme ?? "fantasy";
         }
         catch (Exception ex)
         {

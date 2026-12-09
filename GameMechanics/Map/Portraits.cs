@@ -121,18 +121,20 @@ public sealed class PortraitStore
             return PortraitStoreResult.NotFound;
         }
         var url = character.ImageUrl ?? string.Empty;
+        var existing = await _images.GetPortraitAsync(characterId);
         if (!PortraitUrls.IsOutside(url))
         {
-            // A copy of the portrait it had before goes (review of #328: nothing is left behind)
-            await _images.RemoveStalePortraitAsync(characterId);
+            // The row and copy of the portrait it had before go (review of #328: nothing is left behind)
+            if (existing != null && await _images.DeletePortraitAsync(characterId, existing.SourceUrl) && existing.ImageId is { } old)
+                await PortraitCopies.DeleteIfUnusedAsync(_images, old);
             return PortraitStoreResult.NotOutside;
         }
-        var existing = await _images.GetPortraitAsync(characterId);
         if (existing != null && existing.SourceUrl == url)
         {
-            if (existing.ImageId != null)
+            // A copy that is gone (review of #328) isn't stored: downloaded again
+            if (existing.ImageId is { } id && await _images.GetInfoAsync(id) != null)
                 return PortraitStoreResult.AlreadyStored;
-            if (DateTime.UtcNow - existing.AttemptedAt < RetryAfter)
+            if (existing.ImageId == null && DateTime.UtcNow - existing.AttemptedAt < RetryAfter)
                 return PortraitStoreResult.RecentlyFailed;
         }
 
@@ -142,7 +144,10 @@ public sealed class PortraitStore
         {
             _logger.LogInformation("Character {CharacterId}'s portrait wasn't downloaded: its player has {Count} portrait copies ({Bytes} bytes)",
                 characterId, usage.Count, usage.Bytes);
-            return await RecordAsync(characterId, url, null) ? PortraitStoreResult.OverLimit : PortraitStoreResult.Changed;
+            if (!await RecordAsync(characterId, url, null))
+                return PortraitStoreResult.Changed;
+            await ReplacedAsync(existing, null);
+            return PortraitStoreResult.OverLimit;
         }
 
         int? imageId = null;
@@ -158,7 +163,7 @@ public sealed class PortraitStore
                 {
                     _logger.LogInformation("Character {CharacterId}'s portrait wasn't kept: its player's portrait copies would pass {Max} bytes",
                         characterId, MaxCopyBytesPerPlayer);
-                    await _images.DeletePortraitCopyIfUnusedAsync(image.Id);
+                    await PortraitCopies.DeleteIfUnusedAsync(_images, image.Id);
                     imageId = null;
                     overLimit = true;
                 }
@@ -181,11 +186,17 @@ public sealed class PortraitStore
 
         if (!await RecordAsync(characterId, url, imageId))
         {
-            // Changed meanwhile: the copy just stored is nobody's
+            // Not written: the copy just stored is nobody's
             if (imageId is { } orphan)
-                await _images.DeletePortraitCopyIfUnusedAsync(orphan);
-            return PortraitStoreResult.Changed;
+                await PortraitCopies.DeleteIfUnusedAsync(_images, orphan);
+            // The portrait changed meanwhile, or the copy was deleted meanwhile (review of #328: a copy shared
+            // with a character deleted while this downloaded): then this try is a failure, tried again later
+            if (imageId == null || !await StillUrlAsync(characterId, url) || !await RecordAsync(characterId, url, null))
+                return PortraitStoreResult.Changed;
+            await ReplacedAsync(existing, null);
+            return PortraitStoreResult.Failed;
         }
+        await ReplacedAsync(existing, imageId);
         if (imageId == null)
             return overLimit ? PortraitStoreResult.OverLimit : PortraitStoreResult.Failed;
         // The maps at its tables draw the copy now
@@ -203,6 +214,48 @@ public sealed class PortraitStore
             ImageId = imageId,
             AttemptedAt = DateTime.UtcNow
         });
+
+    // The copy of the portrait row a new one replaced goes, once nothing else uses it (review of #328)
+    private async Task ReplacedAsync(CharacterPortraitDto? before, int? now)
+    {
+        if (before?.ImageId is { } old && old != now)
+            await PortraitCopies.DeleteIfUnusedAsync(_images, old);
+    }
+
+    private async Task<bool> StillUrlAsync(int characterId, string url)
+    {
+        try
+        {
+            return (await _characters.GetCharacterAsync(characterId)).ImageUrl == url;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// When a portrait copy goes (design/BATTLE_MAP.md "Built (stage 23)"; review of #328: the rule is
+/// GameMechanics', the DAL only stores, reads and deletes): an image downloaded as a portrait
+/// (<see cref="MapImageDto.PortraitCopy"/>; an upload of the same bytes is a GM's map art and stays) that no
+/// character's current portrait, map or scene uses. Called when a portrait row is replaced or removed, a
+/// character is deleted, or a copy just stored isn't kept.
+/// </summary>
+public static class PortraitCopies
+{
+    /// <summary>Deletes image <paramref name="imageId"/> if it is a portrait copy nothing uses; returns whether it went.</summary>
+    public static async Task<bool> DeleteIfUnusedAsync(IMapImageDal images, int imageId)
+    {
+        if (await images.GetInfoAsync(imageId) is not { PortraitCopy: true })
+            return false;
+        var uses = await images.GetUsesAsync(imageId);
+        if (uses.MapOwnerIds.Count > 0 || uses.SceneTableIds.Count > 0 || uses.PortraitCharacterIds.Count > 0)
+            return false;
+        // The DAL's guard checks again in the same statement as the delete (any row referring to it, a
+        // portrait row for an old URL too), so a use that starts in between keeps it
+        return await images.DeleteUnreferencedAsync(imageId, portraitCopyOnly: true);
+    }
 }
 
 /// <summary>Asks for a character's portrait from another site to be downloaded and stored (in the background).</summary>
@@ -211,9 +264,10 @@ public interface IPortraitDownloads
     /// <summary>
     /// Asks for character <paramref name="characterId"/>'s portrait (<paramref name="imageUrl"/>, its URL now)
     /// to be stored, if it is on another site, and for the copy of a portrait it had before to be removed.
-    /// Returns at once; repeated asks for the same URL within a few minutes are ignored.
+    /// Returns at once; repeated asks for the same URL within a few minutes are ignored, except a save's
+    /// (<paramref name="portraitChanged"/>: the player set it, perhaps back to a URL asked for a moment ago).
     /// </summary>
-    void Request(int characterId, string? imageUrl);
+    void Request(int characterId, string? imageUrl, bool portraitChanged = false);
 }
 
 /// <summary>
@@ -251,14 +305,16 @@ public sealed class PortraitDownloadQueue : IPortraitDownloads, IDisposable
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PortraitDownloadQueue>.Instance;
     }
 
-    public void Request(int characterId, string? imageUrl)
+    public void Request(int characterId, string? imageUrl, bool portraitChanged = false)
     {
         if (_stop.IsCancellationRequested)
             return;
         var now = DateTime.UtcNow;
         // A portrait that isn't another site's is asked for too: the copy of the one before is removed
         var key = (characterId, PortraitUrls.IsOutside(imageUrl) ? imageUrl!.Trim() : string.Empty);
-        if (_asked.TryGetValue(key, out var at) && now - at < QuietTime)
+        // A save that changed the portrait isn't held back by the quiet time (review of #328): the URL may be
+        // one asked for minutes ago, set back, whose row and copy must follow it
+        if (!portraitChanged && _asked.TryGetValue(key, out var at) && now - at < QuietTime)
             return;
         if (_asked.Count > 4 * Capacity)
         {

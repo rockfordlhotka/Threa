@@ -7,6 +7,8 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Effects;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.GamePlay;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
@@ -52,6 +54,8 @@ public class MapPortraitTests : TestBase
             _ => Array.Empty<IPAddress>()
         })));
         services.AddSingleton<IPortraitDownloads>(_requests);
+        // The image DAL with a hook before a portrait row is written (a race made to happen)
+        services.AddScoped<IMapImageDal>(sp => new HookedImageDal(new Threa.Dal.Sqlite.MapImageDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>()), this));
     }
 
     private sealed record World(Guid TableId, int SceneId, int AlicePc, int BobPc, int HiddenNpc, int Plain);
@@ -305,7 +309,7 @@ public class MapPortraitTests : TestBase
         var imageId = (await ImageDal.GetPortraitAsync(w.AlicePc))!.ImageId!.Value;
         Assert.IsTrue((await ImageDal.GetInfoAsync(imageId))!.PortraitCopy);
 
-        await CharacterDal.DeleteCharacterAsync(w.AlicePc);
+        await Portal<CharacterEdit>().DeleteAsync(w.AlicePc);
 
         Assert.IsNull(await ImageDal.GetPortraitAsync(w.AlicePc));
         Assert.IsNull(await ImageDal.GetInfoAsync(imageId), "the copy is nobody's now: deleted");
@@ -388,7 +392,7 @@ public class MapPortraitTests : TestBase
         await Store.StoreAsync(w.AlicePc);
         Assert.IsNotNull(await ImageDal.GetInfoAsync(imageId), "the twin still uses it");
 
-        await CharacterDal.DeleteCharacterAsync(second.Id);
+        await Portal<CharacterEdit>().DeleteAsync(second.Id);
         Assert.IsNull(await ImageDal.GetInfoAsync(imageId), "nobody does now");
     }
 
@@ -650,6 +654,106 @@ public class MapPortraitTests : TestBase
         Assert.AreEqual(MapImageReadStatus.Ok, await ReadAsAsync(imageId, Alice), "still hers to see: she's its uploader");
     }
 
+    // ----- Review round 2 of #328 -----
+
+    // Run once, just before the next portrait row is written
+    private Func<CharacterPortraitDto, Task>? _beforeSetPortrait;
+
+    [TestMethod]
+    public async Task SetPortraitAsync_ImageGone_WritesNothing()
+    {
+        var w = await SetupAsync();
+
+        Assert.IsFalse(await ImageDal.SetPortraitAsync(new CharacterPortraitDto
+        {
+            CharacterId = w.AlicePc, SourceUrl = AliaUrl, ImageId = 99999, AttemptedAt = DateTime.UtcNow
+        }));
+        Assert.IsNull(await ImageDal.GetPortraitAsync(w.AlicePc));
+    }
+
+    [TestMethod]
+    public async Task StoreAsync_SharedCopyDeletedBeforeTheRowIsWritten_RecordedAsAFailureNotAMissingImage()
+    {
+        // Alia and her twin share one copy; the twin is deleted while Alia's download finishes
+        var w = await SetupAsync();
+        var twin = Portal<CharacterEdit>().Create(Alice);
+        twin.Name = "Alia's twin";
+        twin.ImageUrl = AliaUrl;
+        twin = await twin.SaveAsync();
+        await Store.StoreAsync(twin.Id);
+        var shared = (await ImageDal.GetPortraitAsync(twin.Id))!.ImageId!.Value;
+        _beforeSetPortrait = async _ =>
+        {
+            SignIn(42, Roles.Administrator, Roles.GameMaster, Roles.Player);
+            await Portal<CharacterEdit>().DeleteAsync(twin.Id);
+        };
+
+        Assert.AreEqual(PortraitStoreResult.Failed, await Store.StoreAsync(w.AlicePc));
+
+        Assert.IsNull(await ImageDal.GetInfoAsync(shared), "the copy went with the twin");
+        var portrait = (await ImageDal.GetPortraitAsync(w.AlicePc))!;
+        Assert.IsNull(portrait.ImageId, "recorded as a failure, not pointing at a missing image");
+        await PlaceAsync(w, w.AlicePc, 2.5, 2.5);
+        Assert.AreEqual(AliaUrl, ImageOf(await ViewAsync(w), "Alia"), "the token keeps the URL");
+    }
+
+    [TestMethod]
+    public async Task StoreAsync_StoredCopyGone_NotStoredSoDownloadedAgain()
+    {
+        var w = await SetupAsync();
+        await Store.StoreAsync(w.AlicePc);
+        var first = (await ImageDal.GetPortraitAsync(w.AlicePc))!.ImageId!.Value;
+        await PlaceAsync(w, w.AlicePc, 2.5, 2.5);
+        // The image is gone, its row left (as a race could leave it)
+        using (var connection = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().Open())
+        using (var command = connection.CreateCommand($"DELETE FROM MapImages WHERE Id = {first}"))
+            await command.ExecuteNonQueryAsync();
+
+        Assert.AreEqual(AliaUrl, ImageOf(await ViewAsync(w), "Alia"), "the map doesn't draw a missing copy");
+        _requests.Clear();
+        await ViewAsync(w);
+        CollectionAssert.Contains(_requests.Asked, (w.AlicePc, AliaUrl), "asked for again");
+
+        Assert.AreEqual(PortraitStoreResult.Stored, await Store.StoreAsync(w.AlicePc));
+        var second = (await ImageDal.GetPortraitAsync(w.AlicePc))!.ImageId!.Value;
+        Assert.AreEqual(MapImageService.UrlFor(second), ImageOf(await ViewAsync(w), "Alia"));
+    }
+
+    [TestMethod]
+    public async Task KeepAsUploadAsync_NoSuchImage_NotFound()
+    {
+        await SetupAsync();
+
+        await Assert.ThrowsAsync<NotFoundException>(() => ImageDal.KeepAsUploadAsync(99999));
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_InvisibleTokenWithTheWholeMap_SameRuleAsTheMap()
+    {
+        // Review of #328: the portrait goes to whoever the map shows the token to (SceneView.WholeMapShows)
+        var w = await SetupAsync();
+        await Portal<VisionModeSetter>().ExecuteAsync(w.TableId, SceneVisionMode.PerCharacter);
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 6.0, 0, 6, 10 }, WallKind.Wall);
+        await Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.HiddenNpc, true);
+        await PlaceAsync(w, w.AlicePc, 2.5, 2.5);
+        await PlaceAsync(w, w.BobPc, 3.5, 2.5);
+        await PlaceAsync(w, w.HiddenNpc, 10.5, 2.5);
+        await Store.StoreAsync(w.HiddenNpc);
+        var imageId = (await ImageDal.GetPortraitAsync(w.HiddenNpc))!.ImageId!.Value;
+        await Portal<PlayersSeeAllSetter>().ExecuteAsync(w.TableId, true);
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.HiddenNpc, (Guid?)null, EffectType.SpellEffect, "Invisibility", "",
+            new EffectState { Vision = new EffectVisionDto { Invisible = true } }.Serialize(), (long?)3600, true);
+        await Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AlicePc, (Guid?)null, EffectType.SpellEffect, "See invisible", "",
+            new EffectState { Vision = new EffectVisionDto { SeeInvisible = true } }.Serialize(), (long?)3600, true);
+
+        var alice = await ViewAsync(w, Alice);
+        var bob = await ViewAsync(w, Bob);
+
+        Assert.IsTrue(alice.Tokens!.Any(t => t.Name == "Lurker"), "she sees invisible: shown on the whole map");
+        Assert.AreEqual(MapImageReadStatus.Ok, await ReadAsAsync(imageId, Alice), "so its portrait is hers to fetch");
+        Assert.IsFalse(bob.Tokens!.Any(t => t.Name == "Lurker"));
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, await ReadAsAsync(imageId, Bob), "not shown to Bob: nor its portrait");
+    }
     // ----- Helpers -----
 
     /// <summary>The background asks, recorded instead of run.</summary>
@@ -659,9 +763,36 @@ public class MapPortraitTests : TestBase
 
         public void Clear() => Asked.Clear();
 
-        public void Request(int characterId, string? imageUrl) => Asked.Add((characterId, imageUrl ?? string.Empty));
+        public void Request(int characterId, string? imageUrl, bool portraitChanged = false) => Asked.Add((characterId, imageUrl ?? string.Empty));
     }
 
+    /// <summary>The image DAL, running the test's hook (once) before a portrait row is written.</summary>
+    private sealed class HookedImageDal(IMapImageDal inner, MapPortraitTests test) : IMapImageDal
+    {
+        public Task<MapImageDto> AddOrGetAsync(MapImageDto image, Stream content, CancellationToken cancellationToken = default) =>
+            inner.AddOrGetAsync(image, content, cancellationToken);
+        public Task<MapImageDto?> GetInfoAsync(int id) => inner.GetInfoAsync(id);
+        public Task<MapImageDto?> GetInfoByHashAsync(string hash, int uploadedByPlayerId) => inner.GetInfoByHashAsync(hash, uploadedByPlayerId);
+        public Task<Stream?> OpenReadAsync(int id) => inner.OpenReadAsync(id);
+        public Task DeleteAsync(int id) => inner.DeleteAsync(id);
+        public Task<MapImageUsesDto> GetUsesAsync(int imageId) => inner.GetUsesAsync(imageId);
+        public Task<CharacterPortraitDto?> GetPortraitAsync(int characterId) => inner.GetPortraitAsync(characterId);
+        public Task<bool> DeletePortraitAsync(int characterId, string sourceUrl) => inner.DeletePortraitAsync(characterId, sourceUrl);
+        public Task<bool> DeleteUnreferencedAsync(int imageId, bool portraitCopyOnly) => inner.DeleteUnreferencedAsync(imageId, portraitCopyOnly);
+        public Task KeepAsUploadAsync(int imageId) => inner.KeepAsUploadAsync(imageId);
+        public Task<PortraitCopyUsageDto> GetPortraitCopyUsageAsync(int playerId, int? exceptImageId = null) =>
+            inner.GetPortraitCopyUsageAsync(playerId, exceptImageId);
+
+        public async Task<bool> SetPortraitAsync(CharacterPortraitDto portrait)
+        {
+            if (test._beforeSetPortrait is { } hook)
+            {
+                test._beforeSetPortrait = null;
+                await hook(portrait);
+            }
+            return await inner.SetPortraitAsync(portrait);
+        }
+    }
     /// <summary>A body that gives its first bytes, then fails as a connection dropped mid-stream does.</summary>
     private sealed class BrokenStream(byte[] bytes) : Stream
     {

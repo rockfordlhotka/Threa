@@ -54,26 +54,32 @@ public interface IMapImageDal
     /// <summary>
     /// Records a portrait download for its character (a stored image, or a failure with a null
     /// <see cref="CharacterPortraitDto.ImageId"/>), replacing the character's row, but only while the
-    /// character's portrait URL is still <see cref="CharacterPortraitDto.SourceUrl"/>: returns false (writing
-    /// nothing) when it has changed since, or the character is gone. The image of the row it replaces is
-    /// deleted when it is a portrait copy nothing else uses (<see cref="DeletePortraitCopyIfUnusedAsync"/>).
+    /// character's portrait URL is still <see cref="CharacterPortraitDto.SourceUrl"/> and the image is still
+    /// stored: returns false (writing nothing) when the URL has changed since, the character is gone or the
+    /// image is. It deletes nothing: the copy a row replaced is the caller's to delete
+    /// (<see cref="DeleteUnreferencedAsync"/>).
     /// </summary>
     Task<bool> SetPortraitAsync(CharacterPortraitDto portrait);
 
     /// <summary>
-    /// Deletes character <paramref name="characterId"/>'s portrait row if it is stale (taken from a URL that
-    /// isn't the character's portrait now, or the character is gone), and its image when that is a portrait
-    /// copy nothing else uses. Returns whether a row was deleted.
+    /// Deletes character <paramref name="characterId"/>'s portrait row while it is still the row for
+    /// <paramref name="sourceUrl"/> (one written for another URL meanwhile stays). Returns whether it was deleted.
     /// </summary>
-    Task<bool> RemoveStalePortraitAsync(int characterId);
+    Task<bool> DeletePortraitAsync(int characterId, string sourceUrl);
 
     /// <summary>
-    /// Deletes image <paramref name="imageId"/> if it is a portrait copy (<see cref="MapImageDto.PortraitCopy"/>)
-    /// that no portrait row and no map or scene (<c>MapImageUses</c>) uses. Returns whether it was deleted.
+    /// A guarded delete by id: deletes image <paramref name="imageId"/> only while no row refers to it (the
+    /// <c>MapImageUses</c> index, any <c>CharacterPortraits</c> row) and, with <paramref name="portraitCopyOnly"/>,
+    /// only if it is marked <see cref="MapImageDto.PortraitCopy"/>; the check and the delete are one statement, so
+    /// nothing can start using it in between. Which images should go is the caller's rule (GameMechanics'
+    /// <c>PortraitCopies</c>). Returns whether it was deleted.
     /// </summary>
-    Task<bool> DeletePortraitCopyIfUnusedAsync(int imageId);
+    Task<bool> DeleteUnreferencedAsync(int imageId, bool portraitCopyOnly);
 
-    /// <summary>Marks image <paramref name="imageId"/> as uploaded, not only a portrait copy (an upload of the same bytes).</summary>
+    /// <summary>
+    /// Marks image <paramref name="imageId"/> as uploaded, not only a portrait copy (an upload of the same bytes).
+    /// Throws <see cref="NotFoundException"/> when there is no such image.
+    /// </summary>
     Task KeepAsUploadAsync(int imageId);
 
     /// <summary>

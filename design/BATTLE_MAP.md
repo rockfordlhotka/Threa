@@ -2149,21 +2149,29 @@ Blazor hears only finished gestures.
   `GameMechanics/Map/Portraits.cs`) fetches it with `PortraitFetcher` and stores it with
   `MapImageService.StoreAsync`, the upload's own path (a temporary file, SHA-256, the 30 MB cap counted
   while streaming, the type and size sniffed from the bytes: PNG, JPEG or WebP up to 8192 px), as the
-  character's player's image (its uploader). Storage (migration 20): `CharacterPortraits` (CharacterId
+  character's player's image (its uploader). Storage (migration 22; 21 is the reach PR's): `CharacterPortraits` (CharacterId
   key, SourceUrl, ImageId, null for a failed try, AttemptedAt; indexed by ImageId), read and written
   through `IMapImageDal.GetPortraitAsync`/`SetPortraitAsync` (written only while the character's
-  `ImageUrl` is still that URL: a download that finishes after the portrait changed is dropped); a
-  character's row goes with it, and with its image. The token's reader joins it for the character's
-  current URL (`SceneTokenCharacterDto.PortraitImageId`), and `SceneTokenInfo.ImageUrl` is the copy's
+  `ImageUrl` is still that URL, so a download that finishes after the portrait changed is dropped, and
+  only while its image is still stored: a copy shared with a character deleted meanwhile may be gone, and
+  then the try is recorded as a failure; review of #328); a character's row goes with it. The token's
+  reader joins it for the character's current URL while its image is still stored
+  (`SceneTokenCharacterDto.PortraitImageId`; a missing image is "not stored": the URL is drawn and the
+  portrait asked for again), and `SceneTokenInfo.ImageUrl` is the copy's
   `/maps/images/{id}` once there is one, else the URL as before (a failed download: initials, as
   before). The character keeps its URL: other pages show it in an `<img>`, which needs no CORS.
 - **Copies aren't left behind** (review of #328). A downloaded image is marked `MapImages.PortraitCopy`
-  (migration 20; an upload of the same bytes by the same player clears it: it is that GM's map art
-  then). A copy is deleted once no portrait row and no map or scene (`MapImageUses`) uses it
-  (`IMapImageDal.DeletePortraitCopyIfUnusedAsync`): when `SetPortraitAsync` replaces a row (a new URL's
-  copy or failure), when the portrait is no longer another site's (`PortraitStore` removes the stale row,
-  `RemoveStalePortraitAsync`; `CharacterEdit`'s save asks for that too), when the character is deleted,
-  and the copy just stored when the portrait changed while it downloaded. Two characters of one player
+  (migration 22; an upload of the same bytes by the same player clears it: it is that GM's map art
+  then). A copy is deleted once no character's current portrait and no map or scene uses it. **The rule
+  is GameMechanics'** (`PortraitCopies.DeleteIfUnusedAsync`; review of #328, CLAUDE.md "Rules stay out of
+  the DAL"): it reads the image and its uses, then asks the DAL for a guarded delete by id
+  (`IMapImageDal.DeleteUnreferencedAsync`: deleted only while no `MapImageUses` or `CharacterPortraits` row
+  refers to it, and with the flag only a copy; the check and the delete are one statement, so a use that
+  starts in between keeps it; the DAL decides nothing). It runs when `PortraitStore` replaces a row (a new
+  URL's copy or failure), when the portrait is no longer another site's (`PortraitStore` deletes the old
+  row, `IMapImageDal.DeletePortraitAsync`, guarded by its URL; `CharacterEdit`'s save asks for that too),
+  when the character is deleted (`CharacterEdit`'s delete; `Threa.Admin`'s own delete leaves the copy),
+  and for the copy just stored when the portrait changed while it downloaded. Two characters of one player
   with the same picture share one copy, kept while either uses it. **Caps per player** (for Rocky):
   `PortraitStore.MaxCopiesPerPlayer` 200 copies and `MaxCopyBytesPerPlayer` 200 MB, counting the copies
   of every character the player owns (a GM's NPCs are the GM's), leaving out the copy a new download
@@ -2179,7 +2187,8 @@ Blazor hears only finished gestures.
   at a time, each in a scope of its own, started without the first caller's execution context (its user,
   an ambient unit of work); a queue of 256 that drops what doesn't fit, since the next view asks again
   (a dropped ask isn't remembered as asked); the same character and URL asked again within 10 minutes
-  ignored). Once a copy is stored,
+  ignored, except from a save that changed the portrait (review of #328: one set back to a URL asked for
+  minutes ago is asked for again, so its row and copy follow it)). Once a copy is stored,
   the character's tables get `TokensChanged` and their maps draw it. A failed try is recorded and that
   URL tried again only after `PortraitStore.RetryAfter` (24 hours); a new URL is tried at once.
 - **The download is safe** (`PortraitFetcher`, `PublicAddresses`; the server fetches a URL a user
@@ -2205,15 +2214,18 @@ Blazor hears only finished gestures.
   `AccessChecks.CanReadMapImageAsync` lets see it whoever may read the character (its player, game
   masters and administrators, the table's NPC agent for a character at its table: who may read its
   URL today) and a player at a table whose **active** scene has that character's token where players
-  may see it (`SceneView.PlayersSee`: not an NPC the GM hides) **and that player has been shown it there**
-  (review of #328; for Rocky): the scene shows players the whole map and the token isn't invisible, or
-  it is a party member's token with shared sight, or one of the player's characters (the party's, with
-  shared sight) has a last-seen marker for it on the scene (what they see now or saw: the record vision
-  keeps). A token in their fog they never saw isn't theirs to fetch (image ids are sequential). Its
-  uploader (the character's player) always. Nobody else: a portrait the character no longer uses isn't
-  a use, and a scene taken down shows it to nobody new. (With the whole map on, an invisible token seen
-  only because an eye sees invisible but out of its sight gets no portrait, initials: shown less, never
-  more.)
+  may see it (`SceneView.PlayersSee`: not an NPC the GM hides) **and that player is shown it there**
+  (review of #328; for Rocky): with the whole map on, by `SceneView.WholeMapShows`, the one rule the map
+  sends tokens by (an invisible token only to a viewer one of whose characters sees invisible or sees it
+  now, or whose own or shared party token it is); otherwise a party member's token with shared sight, or
+  one that one of the player's characters (the party's, with shared sight) has a last-seen marker for on
+  the scene (what they see now or saw: the record vision keeps). A token in their fog they never saw
+  isn't theirs to fetch (image ids are sequential). The check reads only what it needs: the scene's vision
+  mode and switch (`ISceneDal.GetViewSettingsAsync`), the tokens of that character and the viewer's
+  (`GetCharacterTokensAsync`) and the markers for that one token
+  (`ISceneExplorationDal.GetLastSeenOfTokenAsync`); never the scene document, every token or the fog
+  masks. Its uploader (the character's player) always. Nobody else: a portrait the character no longer
+  uses isn't a use, and a scene taken down shows it to nobody new.
 - **The full-window map's theme.** `/table/{id}/map` (`TableMap.razor`) fetches the table (`TableEdit`,
   as the Play page does) and applies its theme with `threaTheme.apply`, as the GM table and the Play page
   do, and follows the GM's changes (`TableUpdateMessage` "ThemeChanged").
@@ -2225,14 +2237,19 @@ Blazor hears only finished gestures.
   square, as placing always did). **A character already on the scene moves there** (what
   `TokenPlacer` already does: one token per character per scene). The "Place a character" list and
   "Place the party here" stay.
-- **Players see the whole map.** `Scenes.PlayersSeeAll` (migration 20; a column of its own, like the
+- **Players see the whole map.** `Scenes.PlayersSeeAll` (migration 22; a column of its own, like the
   vision mode; off by default, per scene), set by the GM's `PlayersSeeAllSetter` (the table's GM, the
   active scene, `ISceneDal.SetPlayersSeeAllAsync`), which publishes `VisionChanged` (only when it
   changes). With it on, a player's `SceneView`, and the GM's "See as" the party (which the table-facing
   screen starts on) or a character (what that player is shown; review of #328), has no `Fog`, every
   token players may see whoever sees it (never an NPC the GM hides, a hidden object, an object on a
-  layer out of play; never the GM layer), every door players may see and every light's glow; players
-  with no token there see the map too. **Invisibility isn't fog** (review of #328): it is the token's own
+  layer out of play; never the GM layer) and every door players may see; players with no token there
+  see the map too. **Glows** (review of #328; for Rocky; `SceneFogs.WholeMapGlows`): the document's own
+  lights in play that aren't on a GM layer, the lights of the tokens the viewer is sent, and, as without
+  the switch, any light whose area meets what their eyes see now. Never a token-borne glow elsewhere on
+  the map from a token they aren't sent (a hidden NPC's torch, an invisible one's, a GM-layer object's):
+  it would show where the token is. Rocky's 2026-12-07 "a hidden carrier's glow shows" was about what
+  players see; it still holds where they see the light, not across the whole map. **Invisibility isn't fog** (review of #328): it is the token's own
   state (stage 15), so an invisible token is left out unless one of the viewer's eyes sees invisible
   (or sees it now), or it is their own; magical darkness, which works like fog, doesn't hide what is in
   it from the whole map. **It changes what players are shown, not the rules**: what each character sees

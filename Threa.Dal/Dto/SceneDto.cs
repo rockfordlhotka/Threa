@@ -261,6 +261,14 @@ public class CharacterPortraitDto
     public DateTime AttemptedAt { get; set; }
 }
 
+/// <summary>A scene's settings for what players are shown (no document): <c>ISceneDal.GetViewSettingsAsync</c>.</summary>
+public class SceneViewSettingsDto
+{
+    public SceneVisionMode VisionMode { get; set; }
+
+    public bool PlayersSeeAll { get; set; }
+}
+
 /// <summary>How many portrait copies (<see cref="MapImageDto.PortraitCopy"/>) a player has stored, and their bytes.</summary>
 public class PortraitCopyUsageDto
 {

@@ -72,6 +72,27 @@ public class PortraitDownloadQueueTests : TestBase
     }
 
     [TestMethod]
+    public async Task Request_SaveSetsThePortraitBackWithinTheQuietTime_AskedAgain()
+    {
+        // Review of #328: a portrait set back to a URL asked for a moment ago is asked for again (its row
+        // and copy follow it); a view's repeated ask is still held back
+        InitServices(seedData: false);
+        _gate.Set();
+        using var queue = new PortraitDownloadQueue(Services!.GetRequiredService<IServiceScopeFactory>());
+        queue.Request(1, Url(1));
+        await WaitForStoresAsync(1);
+        queue.Request(1, Url(2), portraitChanged: true);
+        await WaitForStoresAsync(2);
+
+        queue.Request(1, Url(1));
+        await Task.Delay(200);
+        Assert.AreEqual(2, Volatile.Read(ref _stores), "a view's ask within the quiet time: held back");
+        queue.Request(1, Url(1), portraitChanged: true);
+
+        await WaitForStoresAsync(3);
+    }
+
+    [TestMethod]
     public async Task Request_WorkerStarted_NotInTheCallersExecutionContext()
     {
         InitServices(seedData: false);

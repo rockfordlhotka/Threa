@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
@@ -395,6 +396,53 @@ public class SceneDal : ISceneDal
         catch (Exception ex)
         {
             throw new OperationFailedException("Error getting the scene's tokens", ex);
+        }
+    }
+
+    public async Task<List<SceneTokenDto>> GetCharacterTokensAsync(int sceneId, IReadOnlyCollection<int> characterIds)
+    {
+        var ids = characterIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(
+                $"SELECT {TokenColumns} WHERE t.SceneId = @SceneId AND t.CharacterId IN ({string.Join(", ", ids.Select((_, i) => "@C" + i))})");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            for (var i = 0; i < ids.Count; i++)
+                command.Parameters.AddWithValue("@C" + i, ids[i]);
+            using var reader = await command.ExecuteReaderAsync();
+            var tokens = new List<SceneTokenDto>();
+            while (reader.Read())
+                tokens.Add(ReadToken(reader));
+            return tokens;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the scene's tokens", ex);
+        }
+    }
+
+    public async Task<SceneViewSettingsDto?> GetViewSettingsAsync(int sceneId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("SELECT VisionMode, PlayersSeeAll FROM Scenes WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            using var reader = await command.ExecuteReaderAsync();
+            if (!reader.Read())
+                return null;
+            return new SceneViewSettingsDto
+            {
+                VisionMode = (SceneVisionMode)reader.GetInt32(0),
+                PlayersSeeAll = reader.GetInt64(1) != 0
+            };
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException($"Error getting scene {sceneId}", ex);
         }
     }
 

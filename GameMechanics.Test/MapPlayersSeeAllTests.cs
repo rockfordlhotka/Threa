@@ -286,6 +286,63 @@ public class MapPlayersSeeAllTests : TestBase
         CollectionAssert.AreEqual(new[] { "Alia", "Crate" }, Names(await ViewAsync(w, Bob)), "per character: Bob has no such eye");
     }
 
+    // ----- Glows (review of #328): never one that shows where a token they aren't sent is -----
+
+    private static EffectLightDto Torchlight => new() { BrightMeters = 3, DimMeters = 6, Color = "#FFB45A" };
+
+    private Task TorchAsync(World w, int characterId) =>
+        Portal<EffectSetter>().ExecuteAsync(w.TableId, characterId, (Guid?)null, EffectType.SpellEffect, "Torch", "",
+            new EffectState { Light = Torchlight }.Serialize(), (long?)3600, true);
+
+    private static bool GlowAt(SceneView view, double x, double y) =>
+        view.Lights!.Any(l => Math.Abs(l.X - x) < 0.01 && Math.Abs(l.Y - y) < 0.01);
+
+    [TestMethod]
+    public async Task SceneView_PlayersSeeAll_GlowsOnlyOfTokensTheyAreSentAndTheMapsOwn()
+    {
+        var w = await SetupAsync();
+        await ShowWholeMapAsync(w);
+        // The guard (players may see him) and the hidden NPC carry torches, behind the wall from Alia (the guard
+        // far enough that his light doesn't reach her side: no glow she'd be sent anyway)
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.Guard, 13.5, 8.5);
+        await TorchAsync(w, w.Guard);
+        await TorchAsync(w, w.HiddenNpc);
+        // A lamp on the map, and a GM's marker light on a GM layer
+        var gmLayer = (await Portal<SceneLayerEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLayerChange.AddLayer(MapLayerKind.Gm, "Traps"))).Id;
+        await Portal<SceneLightEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLightChange.Add(
+            new MapLightDto { Position = new MapPointDto { X = 16.5, Y = 2.5 }, BrightRadius = 1, DimRadius = 2, Color = "#FFCC66" }));
+        await Portal<SceneLightEditor>().ExecuteAsync(w.TableId, w.SceneId, MapLightChange.Add(
+            new MapLightDto { Position = new MapPointDto { X = 17.5, Y = 8.5 }, BrightRadius = 1, DimRadius = 2, Color = "#FF0000", LayerId = gmLayer }));
+
+        var alice = await ViewAsync(w, Alice);
+        var gm = await ViewAsync(w);
+
+        Assert.IsTrue(GlowAt(alice, 13.5, 8.5), "the guard's torch: she is shown him");
+        Assert.IsFalse(GlowAt(alice, 10.5, 5.5), "never the hidden NPC's: it would show where he is");
+        Assert.IsTrue(GlowAt(alice, 16.5, 2.5), "the map's own lamp");
+        Assert.IsFalse(GlowAt(alice, 17.5, 8.5), "not a light on a GM layer");
+        Assert.IsTrue(GlowAt(gm, 10.5, 5.5) && GlowAt(gm, 17.5, 8.5), "the GM sees every light");
+
+        await EffectAsync(w, w.Guard, new EffectVisionDto { Invisible = true }, "Invisibility");
+        Assert.IsFalse(GlowAt(await ViewAsync(w, Alice), 13.5, 8.5), "invisible now: not sent, nor his torch's glow");
+    }
+
+    [TestMethod]
+    public async Task SceneView_PlayersSeeAllHiddenCarrierInSight_GlowAsWithoutTheSwitch()
+    {
+        // Rocky 2026-12-07: a hidden carrier's light is seen where its light reaches what they see
+        var w = await SetupAsync();
+        await TorchAsync(w, w.HiddenNpc);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.HiddenNpc, 3.5, 5.5);
+        Assert.IsTrue(GlowAt(await ViewAsync(w, Alice), 3.5, 5.5), "without the switch: its glow, not its token");
+
+        await ShowWholeMapAsync(w);
+
+        var alice = await ViewAsync(w, Alice);
+        Assert.IsTrue(GlowAt(alice, 3.5, 5.5), "the same with the whole map shown");
+        Assert.IsFalse(alice.Tokens!.Any(t => t.Name == "Lurker"));
+    }
+
     [TestMethod]
     public async Task SceneView_PlayersSeeAllInvisiblePlayerCharacter_ShownToItsPlayer()
     {

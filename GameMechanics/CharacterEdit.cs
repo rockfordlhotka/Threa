@@ -1710,7 +1710,7 @@ namespace GameMechanics
           || !GameMechanics.Map.PortraitUrls.IsOutside(url) && !GameMechanics.Map.PortraitUrls.IsOutside(before))
         return;
       var id = Id;
-      unitOfWork.AfterCommit(() => portraits.Request(id, url));
+      unitOfWork.AfterCommit(() => portraits.Request(id, url, portraitChanged: true));
     }
 
     [Update]
@@ -1819,11 +1819,16 @@ namespace GameMechanics
 
     [Delete]
     private async Task DeleteAsync(int id, [Inject] ICharacterDal dal, [Inject] ITableDal tableDal,
+      [Inject] IMapImageDal images,
       [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
       // The tables it's at: its tokens on their maps go with it
       List<GameTable> tables = mapUpdates == null ? [] : await tableDal.GetTablesForCharacterAsync(id);
+      // Stage 23: its stored portrait's copy goes too, once nothing else uses it (review of #328)
+      var portrait = await images.GetPortraitAsync(id);
       await dal.DeleteCharacterAsync(id);
+      if (portrait?.ImageId is { } copy)
+        await GameMechanics.Map.PortraitCopies.DeleteIfUnusedAsync(images, copy);
       foreach (var table in tables)
         GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, table.Id);
     }

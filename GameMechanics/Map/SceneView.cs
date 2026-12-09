@@ -461,17 +461,16 @@ public class SceneView : ReadOnlyBase<SceneView>
             // every door players may see, every light's glow. Only what they're shown: what their characters
             // see is still recorded above, and attacks, refusals and light still go by it (MapQueries). The
             // GM's "See as" a character or the party shows what that player is shown: the whole map too.
-            // Invisibility is the token's own state, not fog (review of #328): an invisible token is shown
-            // only when one of the viewer's eyes sees invisible (or sees it now), or it is their own
-            var viewerEyes = through.Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]).ToList();
-            var seesInvisible = viewerEyes.Any(e => e.Senses.SeeInvisible);
-            Tokens = tokenPortal.FetchChild(tokens.Where(t => SceneView.PlayersSee(t, scene.Document)
-                    && (!MapTargetTraits.Of(t).Invisible || seesInvisible
-                        || viewerEyes.Any(e => e.TokenId == t.Id || e.Sees.Contains(t.Id))
-                        || t.CharacterId is { } cid && own.Contains(cid))).ToList(),
-                false, isGm, scene.TokensLocked, scene.Document);
+            // Invisibility is the token's own state, not fog (review of #328): WholeMapShows, the one rule
+            // (the image endpoint's portrait check uses it too)
+            var viewerTokens = tokens.Where(t => SceneVisibility.IsPartyToken(t) && t.CharacterId is { } vid
+                && (through.Contains(vid) || own.Contains(vid))).ToList();
+            var seenNow = through.Where(vision.Eyes.ContainsKey).SelectMany(id => vision.Eyes[id].Sees).ToHashSet();
+            var sent = tokens.Where(t => WholeMapShows(t, scene.Document, viewerTokens, seenNow.Contains)).ToList();
+            Tokens = tokenPortal.FetchChild(sent, false, isGm, scene.TokensLocked, scene.Document);
             Fog = null;
-            Lights = SceneFogs.Glows(vision, scene.Document, through, all: true);
+            // Only glows that don't give away a token they aren't sent (review of #328, SceneFogs.WholeMapGlows)
+            Lights = SceneFogs.WholeMapGlows(vision, scene.Document, through, sent);
             Walls = wallPortal.FetchChild(scene.Document.Walls
                 .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId)).ToList(), false);
             return;
@@ -542,6 +541,25 @@ public class SceneView : ReadOnlyBase<SceneView>
     /// </summary>
     public static bool PlayersSeeImage(MapDocumentDto doc, IEnumerable<SceneTokenDto> tokens, int imageId) =>
         PlayersSeeImage(doc, imageId) || tokens.Any(t => t.ImageId == imageId && PlayersSee(t, doc));
+
+    /// <summary>
+    /// Stage 23's one rule for what a player is shown while the GM shows players the whole map (design/BATTLE_MAP.md
+    /// "Built (stage 23)"; review of #328): every token players may see (<see cref="PlayersSee(SceneTokenDto, MapDocumentDto)"/>,
+    /// or <see cref="PlayersSee(SceneTokenDto)"/> without the document, enough for a character token), except an
+    /// invisible one, which is shown only when it is one of <paramref name="viewerTokens"/> (the viewer's own
+    /// or, with shared sight, the party's), one of them sees invisible, or one of their eyes sees it now
+    /// (<paramref name="seenNow"/>). <see cref="SceneView"/> sends tokens by it and
+    /// <see cref="Security.AccessChecks.CanReadMapImageAsync"/> lets a player fetch a portrait by it.
+    /// </summary>
+    public static bool WholeMapShows(SceneTokenDto token, MapDocumentDto? doc, IReadOnlyCollection<SceneTokenDto> viewerTokens,
+        Func<Guid, bool> seenNow)
+    {
+        if (doc != null ? !PlayersSee(token, doc) : token.Kind != SceneTokenKind.Character || !PlayersSee(token))
+            return false;
+        return !MapTargetTraits.Of(token).Invisible
+            || viewerTokens.Any(v => v.Id == token.Id || MapSenses.Of(v).SeeInvisible)
+            || seenNow(token.Id);
+    }
 
     /// <summary>
     /// Whether a viewer who doesn't see everything may see a token, by the token alone: not an NPC
