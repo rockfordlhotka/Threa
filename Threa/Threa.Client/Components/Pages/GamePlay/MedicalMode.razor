@@ -7,11 +7,19 @@
 @inject GameMechanics.Combat.CombatService CombatService
 @inject Radzen.DialogService DialogService
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> TableCharacterPortal
+@implements IDisposable
+@inject GameMechanics.Map.MapQueries MapQueries
+@inject GameMechanics.Messaging.IMapUpdateService MapUpdates
+@inject Microsoft.Extensions.Logging.ILogger<MedicalMode> Logger
 
 <div class="medical-mode">
     @if (errorMessage != null)
     {
         <div class="alert alert-danger">@errorMessage</div>
+    }
+    @if (mapError != null)
+    {
+        <div class="alert alert-warning py-1" data-testid="medical-map-error">@mapError</div>
     }
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="mb-0"><i class="bi bi-heart-pulse text-success"></i> Medical Treatment</h4>
@@ -104,6 +112,15 @@
                                                     FAT: @patient.FatValue/@patient.FatMax |
                                                     VIT: @patient.VitValue/@patient.VitMax
                                                 </div>
+                                                @if (PatientFacts(patient.CharacterId) is { } facts)
+                                                {
+                                                    @* Stage 17: the battle map's distance; a patient the map refuses (out of the healer's
+                                                       reach, unseen or behind a wall: MedicalRefusal, as choosing them says) is in red *@
+                                                    var refused = GameMechanics.Map.MapTargeting.MedicalRefusal(facts, patient.CharacterName) != null;
+                                                    <div class="small @(chosen ? "" : refused ? "text-danger" : "text-muted")" data-testid="medical-patient-map">
+                                                        <i class="bi bi-map"></i> @facts.Describe()@(!refused ? "" : facts.CanSee && facts.HasLineOfSight ? ", out of reach" : ", can't be reached")
+                                                    </div>
+                                                }
                                             </div>
                                             @if (chosen)
                                             {
@@ -256,6 +273,23 @@
                         }
                     </div>
                     <div class="card-footer">
+                        @if (targetType == TargetType.Patient && patientRefusal != null)
+                        {
+                            @* Stage 17 (Rocky 2026-12-08): the patient must be within the healer's Range 1 reach on the
+                               battle map; the GM can allow it anyway, as for attacks *@
+                            <div class="alert @(allowedByGm ? "alert-warning" : "alert-danger") py-2 small" data-testid="medical-map-refusal">
+                                <i class="bi bi-map"></i> @(allowedByGm ? "Allowed by the GM: " : "")@patientRefusal
+                                @if (IsGameMaster && !allowedByGm)
+                                {
+                                    <div class="mt-2">
+                                        <button type="button" class="btn btn-sm btn-warning" data-testid="medical-allow-anyway"
+                                                @onclick="() => allowedByGm = true">
+                                            <i class="bi bi-unlock"></i> Allow anyway
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        }
                         <button class="btn btn-success btn-lg w-100"
                                 @onclick="RollCheck"
                                 disabled="@(!CanRoll())"
@@ -414,6 +448,13 @@
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }
 
+    /// <summary>
+    /// The GM runs this character (the GM table's character modal): a patient the battle map puts out of reach can be
+    /// treated anyway ("Allow anyway"). A player's is refused.
+    /// </summary>
+    [Parameter]
+    public bool IsGameMaster { get; set; }
+
     // Who is treated: the character, another character at the table, or someone who isn't at it
     private enum TargetType { None, Self, Patient, Other }
 
@@ -421,6 +462,17 @@
     private int patientId;
     private string patientName = "";
     private Guid? patientsTableId;
+
+    // Stage 17: what the battle map says about each patient (distance from the healer), when a map is up; the chosen
+    // patient's refusal (out of the healer's Range 1 reach) and whether the GM allowed it anyway
+    private IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>? patientFacts;
+    private string? patientRefusal;
+    private bool allowedByGm;
+    private string? mapError;
+    private IDisposable? mapSubscription;
+    private bool mapRefreshing;
+    private bool mapRefreshAgain;
+    private bool disposed;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -432,14 +484,116 @@
             // Not the dead, and not NPCs the GM is hiding from the players
             patients = list.Where(c => c.CharacterId != Character.Id && !c.IsDead && (!c.IsNpc || c.VisibleToPlayers))
                 .OrderBy(c => c.CharacterName).ToList();
+
+            // The patients' distances follow the map: read again on each change at the table that can move them
+            // (a token moved, placed or removed, a scene switched, walls or vision changed)
+            mapSubscription?.Dispose();
+            mapSubscription = RendererInfo.IsInteractive ? MapUpdates.Subscribe(Table.Id, OnMapUpdate) : null;
+            await RefreshMapAsync();
         }
     }
 
-    private void SelectPatient(GameMechanics.GamePlay.TableCharacterInfo patient)
+    // Map changes that can change a patient's distance, sight or line of sight
+    private static bool MovesPatients(GameMechanics.Messaging.MapUpdateKind kind) => kind is
+        GameMechanics.Messaging.MapUpdateKind.SceneActivated or GameMechanics.Messaging.MapUpdateKind.SceneDeactivated
+        or GameMechanics.Messaging.MapUpdateKind.TokensChanged or GameMechanics.Messaging.MapUpdateKind.TokenMoved
+        or GameMechanics.Messaging.MapUpdateKind.WallsChanged or GameMechanics.Messaging.MapUpdateKind.VisionChanged
+        or GameMechanics.Messaging.MapUpdateKind.LayersChanged;
+
+    // A change at the table (on the publisher's thread)
+    private void OnMapUpdate(GameMechanics.Messaging.MapUpdateMessage message)
+    {
+        if (disposed || !MovesPatients(message.Kind))
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+            await RefreshMapAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>
+    /// Reads what the map says about every patient now and, with a patient chosen, whether it refuses them. One read at
+    /// a time: a change arriving during one reads again once it is done (a burst of moves is one or two reads).
+    /// </summary>
+    private async Task RefreshMapAsync()
+    {
+        if (mapRefreshing)
+        {
+            mapRefreshAgain = true;
+            return;
+        }
+        mapRefreshing = true;
+        try
+        {
+            do
+            {
+                mapRefreshAgain = false;
+                if (Table == null || Character == null)
+                    return;
+                var tableId = Table.Id;
+                var healerId = Character.Id;
+                var ids = patients.Select(p => p.CharacterId).ToList();
+                patientFacts = await ReadMapAsync(() => MapQueries.GetFactsAsync(tableId, healerId, ids));
+                if (targetType == TargetType.Patient)
+                    patientRefusal = patientFacts != null && patientFacts.TryGetValue(patientId, out var facts)
+                        ? GameMechanics.Map.MapTargeting.MedicalRefusal(facts, patientName)
+                        : null;
+            }
+            while (mapRefreshAgain && !disposed);
+        }
+        finally
+        {
+            mapRefreshing = false;
+        }
+    }
+
+    // A map read that failed: treatment goes on as without a map (the error shown and logged). Each read clears the
+    // last one's error.
+    private async Task<T?> ReadMapAsync<T>(Func<Task<T>> read) where T : class
+    {
+        mapError = null;
+        try
+        {
+            return await read();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the battle map for a treatment by character {CharacterId} failed", Character?.Id);
+            mapError = $"The map couldn't be read (treating as without a map): {Threa.Services.UserErrors.Describe(ex)}";
+            return null;
+        }
+    }
+
+    private GameMechanics.Map.MapTargetFacts? PatientFacts(int characterId) =>
+        patientFacts != null && patientFacts.TryGetValue(characterId, out var facts) && facts.Known ? facts : null;
+
+    // Why the map refuses treating this patient now (the tokens as they are), or null
+    private async Task<string?> ReachRefusalAsync(int characterId, string name)
+    {
+        if (Table == null || Character == null)
+            return null;
+        var facts = await ReadMapAsync(() => MapQueries.GetFactsAsync(Table.Id, Character.Id, characterId));
+        return facts == null ? null : GameMechanics.Map.MapTargeting.MedicalRefusal(facts, name);
+    }
+
+    // Choosing a patient reads every patient's distance again (the list as the tokens are now) and the chosen one's refusal
+    private async Task SelectPatient(GameMechanics.GamePlay.TableCharacterInfo patient)
     {
         targetType = TargetType.Patient;
         patientId = patient.CharacterId;
         patientName = patient.CharacterName;
+        allowedByGm = false;
+        patientRefusal = null;
+        await RefreshMapAsync();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        mapSubscription?.Dispose();
     }
 
     private string PatientName => targetType switch
@@ -477,9 +631,12 @@
         return Character.Skills.Where(s => s.IsMedicalSkill);
     }
 
+    // Yourself, or someone not at the table: the map never refuses those
     private void SelectTarget(TargetType type)
     {
         targetType = type;
+        patientRefusal = null;
+        allowedByGm = false;
     }
 
     private void OnCostTypeChanged(ActionCostType type)
@@ -535,6 +692,7 @@
     // The same rule an NPC agent's treat uses (CombatService.TreatmentRefusal)
     private bool CanRoll() =>
         !busy && !hasRolled && Character != null && selectedSkill != null && targetType != TargetType.None &&
+        (targetType != TargetType.Patient || patientRefusal == null || allowedByGm) &&
         GameMechanics.Combat.CombatService.TreatmentRefusal(Character, selectedSkill, Cost) == null;
 
     private async Task RollCheck()
@@ -543,6 +701,14 @@
         busy = true;
         try
         {
+            // Stage 17: the patient within reach as the tokens are now (they may have moved since it was picked)
+            if (targetType == TargetType.Patient && !allowedByGm)
+            {
+                patientRefusal = await ReachRefusalAsync(patientId, patientName);
+                if (patientRefusal != null)
+                    return;
+            }
+
             // Treatment is an action and ends concentration: ask first
             if (Character.GetConcentrationEffect() is { } concentrationEffect &&
                 ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)

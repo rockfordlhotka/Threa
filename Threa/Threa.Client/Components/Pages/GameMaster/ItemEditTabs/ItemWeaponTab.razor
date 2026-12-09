@@ -57,6 +57,11 @@
         </td>
     </tr>
 
+    @if (HasMeleeUse)
+    {
+        <MeleeReachRow Item="Item" />
+    }
+
     <tr>
         <td colspan="2"><strong>Weapon Damage by Type</strong></td>
     </tr>
@@ -161,4 +166,8 @@
     // loaded round can still change it: an energy round, a round's own setting)
     private string ShotDefault =>
         $"default for its kind: {GameMechanics.Map.MapEffectChoice.DefaultShot(RangedWeaponKinds.Of(Item.WeaponType, Item.RelatedSkill, Item.DamageType, Item.WeaponDamage, RangedProps, null))}";
+
+    // A melee weapon, or a ranged one with a melee skill (a spear thrown or thrust); not an unarmed attack (it reaches 1)
+    private bool HasMeleeUse => Item.WeaponType != WeaponType.Unarmed
+        && (!IsRangedWeaponType || !string.IsNullOrWhiteSpace(Item.RelatedSkill));
 }

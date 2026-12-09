@@ -254,14 +254,14 @@ public sealed class AttackOptions
     /// reach"; <see cref="Map.MapTargeting"/>): a ranged attack's range category from the distance and
     /// its weapon's range values (with <paramref name="fillRange"/>; an agent that named a range keeps
     /// it), and why the map refuses it, if it does (no line of sight, beyond Extreme, melee out of
-    /// reach); with <paramref name="fillMoving"/>, a ranged attack is "moving" when the attacker's
-    /// token has moved this round (stage 8; an agent that said it isn't moving keeps that). Unchanged
-    /// when the map doesn't know (no active scene, a token missing) or for a medical action.
+    /// reach: the weapon's reach, stage 17; a medical action's patient beyond Range 1); with <paramref name="fillMoving"/>,
+    /// a ranged attack is "moving" when the attacker's token has moved this round (stage 8; an agent that said it isn't
+    /// moving keeps that). Unchanged when the map doesn't know (no active scene, a token missing).
     /// </summary>
     public TargetingAttackerData WithMap(TargetingAttackerData attack, Map.MapTargetFacts? facts, string targetName,
         bool fillRange = true, bool fillMoving = true)
     {
-        if (facts is not { Known: true } || attack.ActionType == TargetingActionType.Medical)
+        if (facts is not { Known: true })
             return attack;
         RangeCategory? category = null;
         RangedWeaponInfo? weapon = null;
@@ -273,9 +273,28 @@ public sealed class AttackOptions
             if (weapon != null && facts.CanSee)
                 category = Map.MapTargeting.RangeCategory(facts, weapon);
         }
-        var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon);
-        return attack.WithMap(facts, category, refusal, fillRange, fillMoving);
+        // Stage 17: a melee attack reaches its weapon's reach; a medical action Range 1
+        var refusal = Map.MapTargeting.Refusal(attack.ActionType, facts, targetName, category, weapon,
+            attack.ActionType == TargetingActionType.MeleeAttack ? attack.Reach : GameRules.MeleeReach,
+            attack.ActionType == TargetingActionType.MeleeAttack ? attack.WeaponName : null);
+        return attack.WithMap(facts, category, refusal, fillRange, fillMoving, targetName);
     }
+
+    /// <summary>
+    /// The melee weapon to strike a target with when none was chosen (stage 17): <paramref name="preferred"/> (default
+    /// <see cref="DefaultMeleeWeapon"/>) when it reaches the target, or the map can't tell; else the first melee weapon
+    /// that reaches it (a spear when the sword doesn't); else <paramref name="preferred"/>, which the map then refuses.
+    /// </summary>
+    public MeleeWeaponInfo MeleeWeaponFor(Map.MapTargetFacts? facts, MeleeWeaponInfo? preferred = null)
+    {
+        var weapon = preferred ?? DefaultMeleeWeapon;
+        if (facts is not { Known: true, CanSee: true } || facts.InReach(weapon.Reach))
+            return weapon;
+        return MeleeWeapons.FirstOrDefault(w => facts.InReach(w.Reach)) ?? weapon;
+    }
+
+    /// <summary>The longest reach of the character's melee weapons (1 unarmed; stage 17).</summary>
+    public int LongestMeleeReach => MeleeReach.Longest(MeleeWeapons);
 
     /// <summary>
     /// The attack made blind at <paramref name="spot"/> (stage 16, firing blind: squares on the active scene), with
@@ -290,7 +309,7 @@ public sealed class AttackOptions
         if (attack.ActionType == TargetingActionType.Medical)
             return attack;
         if (blind.Refusal != null)
-            return attack.WithMap(blind.Facts, null, blind.Refusal, false, false).AimedBlindAt(spot);
+            return attack.WithMap(blind.Facts, null, blind.Refusal, false, false, "The spot").AimedBlindAt(spot);
         return WithMap(attack, blind.Facts, "The spot", fillRange, fillMoving).AimedBlindAt(spot);
     }
 
@@ -380,6 +399,7 @@ public sealed class AttackOptions
             DamageType = damageType,
             WeaponDamageModifiers = damageModifiers,
             IsVirtual = isVirtual,
+            Reach = isVirtual ? GameRules.MeleeReach : MeleeReach.Of(template),
             Description = template.ShortDescription
         };
     }

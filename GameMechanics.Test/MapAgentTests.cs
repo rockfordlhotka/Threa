@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Agents;
 using GameMechanics.Map;
+using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -81,7 +82,12 @@ public class MapAgentTests : TestBase
     }
 
     /// <summary>Puts up a 20 × 20 scene (1.5 m squares) with these walls and tokens (positions in squares).</summary>
-    private async Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens)
+    private Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls, params (int CharacterId, double X, double Y)[] tokens) =>
+        SceneWithSquaresAsync(tableId, Mps, walls, tokens);
+
+    /// <summary><see cref="SceneAsync"/> with squares of <paramref name="metersPerSquare"/>.</summary>
+    private async Task<int> SceneWithSquaresAsync(Guid tableId, double metersPerSquare, IEnumerable<MapWallDto> walls,
+        params (int CharacterId, double X, double Y)[] tokens)
     {
         var scene = await SceneDal.AddSceneAsync(new SceneDto
         {
@@ -89,7 +95,7 @@ public class MapAgentTests : TestBase
             Name = "Keep",
             Document = new MapDocumentDto
             {
-                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps },
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = metersPerSquare },
                 Walls = walls.ToList()
             }
         });
@@ -866,6 +872,272 @@ public class MapAgentTests : TestBase
         StringAssert.Contains(ex.Message, "Goblin can't see Alia");
         StringAssert.Contains(ex.Message, "GM can allow it");
         Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    // ----- Stage 17: reach (Rocky 2026-12-08) -----
+
+    /// <summary>Gives the Goblin a melee weapon in <paramref name="slot"/> (a spear reaches Range 2).</summary>
+    private async Task GiveGoblinAsync(World w, string name, int reach, EquipmentSlot slot = EquipmentSlot.MainHand)
+    {
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = name, ItemType = ItemType.Weapon, WeaponType = reach > 1 ? WeaponType.Polearm : WeaponType.Sword, Reach = reach,
+            EquipmentSlot = slot, RelatedSkill = reach > 1 ? "Polearms" : "Swords", DamageClass = 1, DamageType = "Piercing", IsActive = true
+        });
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var item = await itemDal.AddItemAsync(new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = w.Goblin, StackSize = 1 });
+        await itemDal.EquipItemAsync(item.Id, [slot]);
+    }
+
+    private async Task<NpcProposal> ProposalAsync(World w, Task<AgentActionResult> call)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            if (call.IsFaulted)
+                await call;
+            if (Queue.GetPending(w.TableId).FirstOrDefault() is { } proposal)
+                return proposal;
+            await Task.Delay(10);
+        }
+        throw new AssertFailedException("No proposal reached the GM.");
+    }
+
+    [TestMethod]
+    [DataRow(false, 1, 1.25, false)]
+    [DataRow(true, 2, 4.25, true)]
+    public async Task GetSurroundings_LongestMeleeReach_InMeleeReachByIt(bool spear, int reach, double reachMeters, bool inReach)
+    {
+        var w = await SetupAsync();
+        // Alia 3 squares east: 3.5 m edge to edge
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinAsync(w, "Short sword", 1);
+        if (spear)
+            await GiveGoblinAsync(w, "Spear", 2, EquipmentSlot.OffHand);
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.AreEqual(reach, s.MeleeReach);
+        Assert.AreEqual(reachMeters, s.MeleeReachMeters, 1e-9);
+        Assert.AreEqual(inReach, s.Sees.Single().InMeleeReach);
+    }
+
+    [TestMethod]
+    public async Task Move_TowardWithASpear_StopsWithinItsReach()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 6.5, 1.5));
+        await GiveGoblinAsync(w, "Spear", 2);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "(3 m, now within reach), now at (3.5, 1.5)");
+        Assert.AreEqual((3.5, 1.5), ((await TokenOfAsync(sceneId, w.Goblin)).X, (await TokenOfAsync(sceneId, w.Goblin)).Y),
+            "4.25 m reach: it stops 3.5 m from Alia, not next to her");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardWithASpear_AlreadyWithinItsReach_Refused()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinAsync(w, "Spear", 2);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.MoveAsync(w.TableId, w.Goblin, new NpcMoveRequest { TowardCharacterId = w.Alia }, null));
+
+        StringAssert.Contains(ex.Message, "already within reach of Alia");
+    }
+
+    // Reach is distance only (stage 17): on 3 m squares no square's middle is within Range 1 of a token in the middle of
+    // its own (a neighbour beside it is 2 m away, edge to edge), so the last step goes straight toward the target
+    [TestMethod]
+    [DataRow(4.5, 1.5, DisplayName = "In line")]
+    [DataRow(4.5, 3.5, DisplayName = "Diagonally")]
+    [DataRow(1.5, 5.5, DisplayName = "Straight down")]
+    public async Task Move_TowardOnThreeMeterSquares_EndsWithinReachOffTheSquares(double x, double y)
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [], (w.Goblin, 1.5, 1.5), (w.Alia, x, y));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        Assert.IsTrue(facts.InReach(1), $"{facts.Meters} m");
+        Assert.AreEqual(1.0, facts.Meters, 1e-6, "Straight toward her, stopping at Range 1's 1 m");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        static bool Middle(double v) => Math.Abs(v - Math.Floor(v) - 0.5) < 1e-6;
+        Assert.IsFalse(Middle(token.X) && Middle(token.Y), $"Not a square's middle: ({token.X}, {token.Y})");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardOnThreeMeterSquares_RoundAWall_EndsWithinReachInSight()
+    {
+        var w = await SetupAsync(combat: false);
+        // A railing between them (it stops movement, not sight), from the top edge down to y 3 (squares): the way goes
+        // round its end
+        var railing = Wall(3, 0, 3, 3);
+        railing.Sight = MapWallRestriction.None;
+        railing.Light = MapWallRestriction.None;
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [railing], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        Assert.IsTrue(facts.InReach(1), $"{facts.Meters} m");
+        Assert.IsTrue(facts.HasLineOfSight);
+        Assert.IsTrue((await TokenOfAsync(sceneId, w.Goblin)).X > 3, "Round the wall, on her side of it");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardOnThreeMeterSquares_WithASpear_ASquaresMiddleInReachWins()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneWithSquaresAsync(w.TableId, 3.0, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        await GiveGoblinAsync(w, "Spear", 2);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((4.5, 1.5), (token.X, token.Y), "Range 2 (4.25 m) takes in the square beside her (2 m): its middle");
+    }
+
+    // On 1.5 m squares a square's middle within reach is still where it stops (as before stage 17's exact last step)
+    [TestMethod]
+    [DataRow(4.5, 1.5, 3.5, 1.5)]
+    [DataRow(5.5, 4.5, 4.5, 3.5)]
+    public async Task Move_TowardOnOneAndAHalfMeterSquares_StopsOnASquaresMiddle(double x, double y, double endX, double endY)
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, x, y));
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "now within reach");
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((endX, endY), (token.X, token.Y));
+    }
+
+    [TestMethod]
+    public void ReachPoints_StraightTowardTheTarget_AtTheReachThenNearer()
+    {
+        var target = new MapFootprint(new MapPoint(10, 0), 1.0);
+
+        var points = NpcMapQueries.ReachPoints(new MapPoint(0, 0), 0.5, target, 1).ToList();
+
+        CollectionAssert.AreEqual(new[] { 8.0, 8.5, 10 - 1 - MapMovement.ToleranceMeters }, points.Select(p => Math.Round(p.X, 9)).ToArray());
+        Assert.IsTrue(points.All(p => p.Y == 0));
+        Assert.AreEqual(0, NpcMapQueries.ReachPoints(new MapPoint(9, 0), 0.5, target, 1).Count(), "Already that near");
+    }
+
+    [TestMethod]
+    public async Task Attack_NoWeaponNamed_TheOneThatReaches()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinAsync(w, "Short sword", 1);
+        await GiveGoblinAsync(w, "Spear", 2, EquipmentSlot.OffHand);
+
+        var attack = Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, null, new AttackChoices { UsePhysicality = false });
+        var proposal = await ProposalAsync(w, attack);
+
+        StringAssert.Contains(proposal.Summary, "Goblin attacks Alia with Spear");
+        Queue.Reject(proposal.Id);
+        await attack;
+    }
+
+    [TestMethod]
+    public async Task Attack_WeaponThatDoesNotReachNamed_RefusedNamingIt()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinAsync(w, "Short sword", 1);
+        await GiveGoblinAsync(w, "Spear", 2, EquipmentSlot.OffHand);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, "Short sword", null));
+
+        Assert.AreEqual("Alia is out of reach: 3.5 m away; the Short sword reaches Range 1 (1 m). (The GM can allow it from the GM table.)", ex.Message);
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    private async Task TeachGoblinFirstAidAsync(World w)
+    {
+        var goblin = await GoblinAsync(w);
+        await goblin.Skills.AddSkillAsync("First-Aid", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        _ = await goblin.SaveAsync();
+    }
+
+    [TestMethod]
+    public async Task Treat_PatientOutOfReach_RefusedBeforeTheGmSeesIt()
+    {
+        var w = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await TeachGoblinFirstAidAsync(w);
+        SignInAsAgent(w.TableId);
+        // Alia two squares east: 2 m edge to edge, past Range 1
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 3.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(
+            () => Actions.TreatAsync(w.TableId, w.Goblin, w.Alia, null, ActionCostType.OneAPOneFat, 0, 0));
+
+        Assert.AreEqual("Alia is out of reach: 2 m away; a medical action needs the patient within Range 1 (1 m). " +
+                        "(The GM can allow it from the GM table.)", ex.Message);
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Treat_PatientBehindAWall_Refused()
+    {
+        var w = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await TeachGoblinFirstAidAsync(w);
+        SignInAsAgent(w.TableId);
+        await SceneAsync(w.TableId, [Wall(2, 0, 2, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 2.5, 1.5));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(
+            () => Actions.TreatAsync(w.TableId, w.Goblin, w.Alia, null, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, "no line of sight");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "A diagonal neighbour (1.12 m): in reach")]
+    [DataRow(false, DisplayName = "Itself, far from anyone: never refused")]
+    public async Task Treat_InReachOrItself_GoesToTheGm(bool other)
+    {
+        var w = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await TeachGoblinFirstAidAsync(w);
+        SignInAsAgent(w.TableId);
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 2.5, 2.5));
+
+        var treat = Actions.TreatAsync(w.TableId, w.Goblin, other ? w.Alia : w.Goblin, null, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await ProposalAsync(w, treat);
+
+        StringAssert.Contains(proposal.Summary, other ? "Goblin treats Alia" : "Goblin treats itself");
+        Queue.Reject(proposal.Id);
+        Assert.AreEqual("Rejected", (await treat).Outcome);
+    }
+
+    [TestMethod]
+    public async Task Treat_NoMapUp_NeverRefusedByTheMap()
+    {
+        var w = await SetupAsync();
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await TeachGoblinFirstAidAsync(w);
+        SignInAsAgent(w.TableId);
+
+        var treat = Actions.TreatAsync(w.TableId, w.Goblin, w.Alia, null, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await ProposalAsync(w, treat);
+
+        Queue.Reject(proposal.Id);
+        Assert.AreEqual("Rejected", (await treat).Outcome);
     }
 
     // ----- MapPathfinding -----

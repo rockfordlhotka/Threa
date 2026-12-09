@@ -343,8 +343,8 @@ public class MapTokenSizeTests : TestBase
         var facts = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.Archer, [w.Ogre, w.Pixie]);
 
         Assert.AreEqual(1.0, facts[w.Ogre].Meters, 1e-9);
-        Assert.IsTrue(facts[w.Ogre].InMeleeReach);
-        Assert.IsFalse(facts[w.Pixie].InMeleeReach, "A tiny pixie two squares away isn't");
+        Assert.IsTrue(facts[w.Ogre].InReach(1));
+        Assert.IsFalse(facts[w.Pixie].InReach(1), "A tiny pixie two squares away isn't");
     }
 
     [TestMethod]

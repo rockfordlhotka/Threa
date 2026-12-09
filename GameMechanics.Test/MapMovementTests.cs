@@ -633,6 +633,64 @@ public class MapMovementTests : TestBase
         Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
     }
 
+    /// <summary>Gives <paramref name="characterId"/> a spear (Reach 2) in hand, or one slung on its back.</summary>
+    private async Task GiveSpearAsync(int characterId, EquipmentSlot slot = EquipmentSlot.MainHand)
+    {
+        var spear = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Spear", ItemType = ItemType.Weapon, WeaponType = WeaponType.Polearm, Reach = 2,
+            EquipmentSlots = [EquipmentSlot.MainHand, EquipmentSlot.Back], RelatedSkill = "Polearms", DamageClass = 1, IsActive = true
+        });
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var item = await itemDal.AddItemAsync(new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = spear.Id, OwnerCharacterId = characterId, StackSize = 1 });
+        await itemDal.EquipItemAsync(item.Id, [slot]);
+    }
+
+    // Stage 17: an opponent's reach is the longest of its equipped melee weapons (a spear: Range 2, 4.25 m edge to edge)
+    [TestMethod]
+    [DataRow(true, 1.5, true)]    // 3.5 m to 5 m: out of the spear's reach
+    [DataRow(true, 2.0, false)]   // 3.5 m to 4.25 m: still within it
+    [DataRow(false, 1.5, false)]  // unarmed: 3.5 m was never within its reach
+    public async Task TokenMover_LeavesASpearmansReach_ByItsWeaponsReach(bool spear, double toX, bool logged)
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 5.5, 2.5); // 3 squares east of Alia: 3.5 m edge to edge
+        if (spear)
+            await GiveSpearAsync(w.Npc);
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, toX, 2.5));
+
+        Assert.AreEqual(logged, log.Contains("Alia leaves Goblin's reach (may allow an opportunity attack, GM's call)."), string.Join(" | ", log));
+    }
+
+    [TestMethod]
+    public async Task TokenMover_SpearSlungOnTheBack_NotInHand_ReachOne()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 5.5, 2.5);
+        await GiveSpearAsync(w.Npc, EquipmentSlot.Back);
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, 1.5, 2.5));
+
+        Assert.IsFalse(log.Any(l => l.Contains("reach")), string.Join(" | ", log));
+    }
+
+    [TestMethod]
+    public async Task TokenMover_LeavesADiagonalNeighbour_InRangeOneByTheTolerance_Logged()
+    {
+        // Reach is distance only: on 1.5 m squares a diagonal neighbour is 1.12 m away, within Range 1's 1 m with the
+        // 0.25 m tolerance, so leaving it is logged
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.Npc, 3.5, 3.5);
+        SignInAsPlayer(Alice);
+
+        var log = await CollectLogAsync(w.TableId, () => MoveAsync(w, w.AliceToken, 1.5, 2.5));
+
+        Assert.IsTrue(log.Contains("Alia leaves Goblin's reach (may allow an opportunity attack, GM's call)."), string.Join(" | ", log));
+    }
+
     [TestMethod]
     public async Task TokenMover_CrossedDifficultTerrainEarlierThisRound_LowerLimitForLaterMoves()
     {

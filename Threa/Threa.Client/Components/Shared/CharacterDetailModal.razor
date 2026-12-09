@@ -237,6 +237,7 @@
                                 maxFATBoost="@GetTargetingMaxFATBoost()"
                                 DefenderOptions="@GetDefenderDefenseOptions()"
                                 AttackerAvailableWeapons="@(isTargetingAttacker ? targetingAttackerWeapons : null)"
+                                AllowMapOverride="true"
                                 OnAttackerDataUpdated="UpdateTargetingAttackerData"
                                 OnDefenderDataUpdated="UpdateTargetingDefenderData"
                                 OnAttackerConfirmChanged="ToggleTargetingAttackerConfirm"

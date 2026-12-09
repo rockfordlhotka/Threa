@@ -1396,7 +1396,7 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   builds the attack.
 - Beyond Extreme: the attack is refused with a message (RANGED_WEAPONS_SCIFI.md notes the
   Extreme-range limit as not implemented; the map makes it implementable).
-- Melee needs the target within reach (Range 1, plus the weapon's reach if weapons gain one).
+- Melee needs the target within reach: the weapon's Reach, Range 1 or 2 (stage 17, "Built (stage 17)" below).
 - **Decided (Rocky 2026-12-06): round up.** A distance past a range value's meters is the next
   range value (17 m is past a bow's Short Range of 4 = 16 m). `Movement.MetersToRange` rounds
   down today; weapon range gets its own conversion, and COMBAT_SYSTEM.md says so.
@@ -1407,6 +1407,90 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   beyond Extreme are **refusals** for players and agents, with a GM "allow anyway" on the GM table
   (the map can be wrong or behind the fiction). Range category and cover are **filled in** and
   shown; the GM can change them.
+
+**Built (stage 17): reach.** Rocky 2026-12-08 ("Decisions on #293": gap 4, questions 18 and 20).
+
+- **The setting**: an item template's `Reach` (`ItemTemplate.Reach`, a range value, 1 by default; stored in the
+  template's JSON document, read and written through `ItemTemplateEdit.Reach`, 1 or 2 by its rules). The item editor's
+  Weapon and Implant tabs have a **Melee Reach** row (`ItemEditTabs/MeleeReachRow.razor`: Range 1 (1 m) / Range 2
+  (4 m), built from `GameRules.MeleeReach` to `MaxMeleeReach`) for a weapon with melee use (not an unarmed one; a
+  ranged one only with a melee skill). Threa.Admin's `weapons` and `ranged-weapons` CSV/TSV files carry an optional
+  `Reach` column (exported; on import an empty cell or no column keeps an existing template's, a new one gets 1;
+  outside 1-2 is refused). `Combat.MeleeReach`
+  (GameMechanics) is the rule in one place: `Of(template)` (an unarmed or virtual attack, Punch and Kick, reaches 1
+  whatever is stored; at most `GameRules.MaxMeleeReach`, 2), `Meters(reach)` (the range value's meters plus
+  `GameRules.MeleeReachToleranceMeters`, 0.25: 1.25 m and 4.25 m), `InReach(meters, reach)`, `Longest(equipped items)`
+  (the longest reach among the melee weapons a melee attack can be made with, `WeaponSelector.GetMeleeWeapons`: in
+  hand, or an implant weapon; 1 without one). `MeleeWeaponInfo.Reach` carries a weapon's reach into `AttackOptions`.
+- **The migration** sets Reach 2 on the existing polearm and spear templates: weapon templates of the `Polearm` weapon
+  type, or whose name has a polearm or spear word (spear, pike, halberd, glaive, poleaxe, polearm, partisan, bardiche,
+  naginata, voulge, guisarme, ranseur, lance), and no reach yet. On the local copy of the data that is **Pike**,
+  **Halberd** and **Spear**. Not **Staff** (it uses the polearms skill, but a quarterstaff isn't a reach weapon) nor
+  **Javelin** (a throwing weapon with a staff skill): default; for Rocky, who sets either in the item editor.
+- **Distance only**: `MapQueries.MeleeReach(gridMeters, ...)` and "squares that touch, diagonals included, are always
+  in reach" (stage 7) are gone; `MapTargetFacts` no longer carries `InMeleeReach`/`MeleeReachMeters` but answers
+  `InReach(reach)` (known, seen, and within the reach's meters, edge to edge). With the 0.25 m tolerance a diagonal
+  neighbour on 1.5 m squares (1.12 m) is still within Range 1 (the decision's note that it falls out is the arithmetic
+  without the tolerance; the tolerance was kept, as decided); on 3 m squares a neighbour beside you (2 m) is out of
+  Range 1 and within Range 2, a diagonal one (3.24 m) the same. With stage 20's footprints (`MapTokenSize.Meters`)
+  a bigger token's edge is nearer: a Huge ogre (3 m) two 1.5 m squares away is 1 m off.
+- **A consequence for Rocky to decide: the canvas snaps dropped tokens to square middles.** On a square grid a token
+  a player (or the GM) drags settles in the middle of its square (`threa-map.js`, the token drop; not changed here).
+  Two Medium (1 m) tokens in neighbouring squares are then a square's width less 1 m apart, edge to edge, so with
+  squares over 2.25 m (1 m + Range 1's 1.25 m) **no two Medium tokens dropped on the grid are ever within Range 1**:
+  melee with a Range 1 weapon on such a map needs the GM's **Allow anyway** every time (Range 2 reaches a neighbour
+  up to 5.25 m squares). NPC agents aren't held to it (their `move` ends at an exact point, below). Ways out, none
+  built: no snapping on large squares, snapping to an exact point within reach of a token dropped next to, or reach
+  counted in squares again on large grids.
+- **Every reach reads the weapon's**: the attack carries its weapon's reach (`TargetingAttackerData.Reach`, set with
+  the weapon by `With`); `AttackOptions.WithMap` checks it (`MapTargeting.Refusal(..., reach, weaponName)`: "Brute is
+  out of reach: 3 m away; the Short sword reaches Range 1 (1 m)."). A weapon switched on the targeting panel is checked
+  again (`TargetingAttackerData.With` with the map's facts and `MapTargetName`; only the reach can change, sight and
+  line of sight don't depend on the weapon; a GM's "allow anyway" stays), with the map's facts read again for the
+  tokens as they are now (`TargetingModal`, `TargetingAttackerData.WithMeleeFacts`); the panel shows the refusal and
+  won't confirm, except that the GM's (the GM table's character modal, `AllowMapOverride`) offers **Allow anyway**
+  (`AllowedByGm` on the rebuilt attack). `ExchangePayments.LockInAttackAsync` refuses an attack the map refuses
+  (nothing charged), reading a melee attack's facts again first (where the tokens are now, not where they were when it
+  was built; a GM's allowance and a blind attack at a spot aren't checked again; stage 19 checks everything again at
+  resolution). When no weapon
+  was chosen, the attack is made with one that reaches (`AttackOptions.MeleeWeaponFor(facts, preferred)`: the chosen
+  or default weapon when it reaches or the map can't tell, else the first that does): the Actions tab's target pick,
+  the Map tab's card ("Melee (Spear)"), firing blind at a spot, and the NPC agent's `attack` without a weapon. The
+  target list's "out of reach" uses the character's longest reach (the weapon that reaches is picked).
+- **NPC agents**: `get_surroundings` reports `MeleeReach` (the longest reach of the NPC's equipped melee weapons,
+  `NpcAgentActions` reads its items) and `MeleeReachMeters`, and each token's `InMeleeReach` is within it (with a line
+  of sight); `move` toward a character stops within that reach (`NpcMapQueries.PlanMoveAsync(..., reach)`: a spearman
+  stops 3.5 m away, not beside its target); `attack` naming a weapon that doesn't reach is refused naming it. With
+  reach distance only, on large squares (over 2.25 m for Range 1) no square's middle is within reach of a token in
+  the middle of its own, so the way's last step may end at an exact point (`MapPathGoal.Approach`,
+  `NpcMapQueries.ReachPoints`): straight toward the target from the start or a square's middle near it, wall-checked,
+  stopping at the reach's own meters (1 m, 4 m; else half that, else almost touching) where it is free and in sight.
+  A square's middle in reach still wins when it's within a square's walk of that (`ApproachPenalty`), so on 1.5 m
+  squares the NPC stops on a square as before.
+- **Leaving reach** (stage 8's log line): an opponent's reach is the longest of its equipped melee weapons
+  (`TokenMover` reads them, `ICharacterItemDal`, only for opponents within Range 2 before the move and out of Range 1
+  after it).
+- **Medical reach**: a medical action on someone else is refused, with a battle map up, unless the patient is within
+  Range 1 of the healer (`MapTargeting.MedicalRefusal`: "Alia is out of reach: 2 m away; a medical action needs the
+  patient within Range 1 (1 m)."); also refused when the healer's side doesn't see the patient or the map shows no line
+  of sight (default; for Rocky: you can't reach through a wall). Treating yourself never is (the facts for oneself are
+  unknown), nor anyone without a map or tokens. Everywhere a medical action is built: the targeted Medical Action
+  (`AttackOptions.WithMap` gives a medical action the facts and the refusal, `TargetingAttackerData.WithMap`; the Actions
+  tab shows it with the GM's **Allow anyway**, no firing blind), the Play page's Medical screen (`MedicalMode`: each
+  patient's distance, in red with "out of reach" or "can't be reached" when `MedicalRefusal` refuses them, the refusal
+  under the Roll button; read again when a patient is chosen and on each
+  map update at the table that can move them (a token moved, placed or removed, a scene switched, walls, vision or
+  layers changed), and once more from the tokens as they are when the roll is made; a medical action keeps its SV
+  bonus and treatment rounds through the map and the GM's allowance; the GM's character modal has **Allow anyway**, `IsGameMaster`), and the NPC agent's `treat`
+  (refused before the GM sees the proposal, and again when it's approved; "(The GM can allow it from the GM table.)").
+- Tests: `MapCombatTests` (distance only, the reach table, 3 m squares, weapons' reach, the refusal per weapon, the
+  panel's switch, the GM's override, `MeleeWeaponFor`, `MeleeReach.Of`/`Longest`, medical reach), `MapAgentTests`
+  (surroundings, a spearman's move, moves into reach on 3 m squares (in line, diagonally, round a railing; a spear's
+  square middle) and on 1.5 m squares (a square's middle), `ReachPoints`, an attack without a weapon named, a weapon named that doesn't reach, `treat` out of
+  reach / behind a wall / in reach / itself / without a map), `MapMovementTests` (leaving a spearman's reach, a spear
+  on the back, the diagonal neighbour), `ExchangePaymentsTests` (lock-in refused, or allowed by the GM; refused when the tokens moved apart
+  since the attack was built, allowed when they moved together),
+  `ItemTemplateSettingsTests` (the setting and its rules), `DalHardeningTests` (the migration).
 
 ### Cover
 
@@ -1501,7 +1585,7 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   optional; an explicit `false` wins, `AttackChoices.MovingFromMap`), and the attack's summary for
   the GM says when it came from the map.
 - Leaving reach: when a player's move in combat takes their token from within an opponent's melee
-  reach (`MapQueries.MeleeReach`, stage 7's) to outside it, the activity log says "Alia leaves
+  reach (since stage 17 the longest reach of the opponent's equipped melee weapons, by distance) to outside it, the activity log says "Alia leaves
   Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
   character tokens (player characters and friendly NPCs against hostile NPCs, by the NPC's
   `DefaultDisposition`; a neutral NPC is nobody's) who can act; NPCs hidden from players are left
@@ -1548,12 +1632,10 @@ is how environmental spells get a place once magic is wired up.
   sight" and "Short on the map" (or "changed to Medium"); the range stays the attacker's to change.
   The range → TV conversion (`RangeModifiers.GetBaseTV`) is untouched.
 - Refusals (Rocky 2026-12-06): no line of sight (melee and ranged), beyond the weapon's Extreme
-  range, and melee out of reach. Melee reach (`MapQueries.MeleeReach`) is Range 1 (1 m) plus
-  `MeleeReachToleranceMeters` (0.25 m), and on a square grid at least the edge gap between the two
-  tokens in diagonal squares (plus 5 cm): tokens in squares that touch, diagonals included, are
-  always in reach. On 1.5 m squares that is 1.25 m (diagonal neighbours are 1.12 m apart; two
-  squares away, 2 m, is out), on 3 m squares 3.29 m (diagonal neighbours 3.24 m; two squares away,
-  5 m, is out). A medical action is never refused by the map. Players: the Actions tab's target list
+  range, and melee out of reach. Melee reach was Range 1 (1 m) plus a 0.25 m tolerance, and on a
+  square grid at least the edge gap between tokens in diagonal squares, so squares that touch were
+  always in reach; **stage 17 replaced it**: reach is the weapon's (Range 1 or 2), by distance only,
+  and a medical action needs the patient within Range 1 ("Built (stage 17)" above). Players: the Actions tab's target list
   shows the refusal and starts nothing; NPC agents: `attack` fails with the reason before anything
   reaches the GM. The GM: the GM table's character modal shows the refusal with **Allow anyway**
   (`TargetingAttackerData.AllowedByGm`); the attack panel then says "Allowed by the GM: ...". An
@@ -1824,7 +1906,7 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   (`NpcSeenToken`: character id, name, PlayerCharacter / Npc / Object, position in squares, meters edge to
   edge, range value, bearing in degrees clockwise from north = up the map and compass point, the cover the
   token has against the NPC's ranged attack (`MapCover.Suggest`, Full read as ThreeQuarters as the rules
-  count it), in melee reach (`MapQueries.MeleeReach`, with a line of sight), moving this round, down
+  count it), in melee reach (since stage 17 its longest melee weapon's reach, `MeleeReach`, with a line of sight), moving this round, down
   (dead or passed out), hidden from players); `LastSeen` markers (`NpcLastSeenMarker`: the spot, its
   distance and bearing, seconds and "2 rounds ago"), **never a lost token's true position**; the doors it
   sees (`NpcVisibleDoor`: Door or Secret, Open / Closed / Locked as they are, its middle; a door is seen
@@ -1867,7 +1949,7 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
     searching again with the doors it sees open (a door it doesn't see, a secret one above all, is
     never named); no way at all is "can't find a way there". An agent door tool is a later step.
   - **Toward a character it sees**: the end is the nearest square (along the way) whose middle is
-    within melee reach of the target (`MapQueries.MeleeReach` on the grid, as attacks count it), from
+    within melee reach of the target (since stage 17 the NPC's longest melee weapon's reach, by distance), from
     which it has a line of sight to it, and where its token wouldn't overlap anyone's, the target's
     included; already in reach is refused, and so is a target with no such square it can get to ("can't
     get within reach of Alia: no free square in reach of it", a corridor with someone in the way). **Toward one it has lost sight of**: to the last-seen spot (it goes to look). One
@@ -2236,7 +2318,8 @@ issue #293); until a decision is built the map reports the fact and applies noth
    Small 0.75 m, Medium 1 m, Large 2 m, Huge 3 m), and so does the target's size modifier; the GM can
    still size one token. Stage 20.
 4. **Reach.** *Decided (Rocky 2026-12-08)*: a melee weapon's **Reach** setting, Range 1 or 2
-   (polearms and spears 2); reach is measured edge to edge, squares don't matter. Stage 17.
+   (polearms and spears 2); reach is measured edge to edge, squares don't matter. Built in stage 17
+   ("Built (stage 17)").
 5. **Prone and crouching.** *Decided (Rocky 2026-12-08)*: token states; dropping prone or crouching
    is free, standing up from prone is an action, a prone token crawls 1 m a round; the state fills in
    the defense's +2 TV. Stage 21.
@@ -2266,12 +2349,13 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
 - **Reach (gap 4, question 18).** A melee weapon template has a **Reach**, a range value: 1 (1 m) or
   2 (4 m, COMBAT_SYSTEM.md's "extended melee"); unarmed is 1. A migration sets polearm and spear
   templates to 2 (the PR lists which). Reach is distance only, edge to edge with the 0.25 m tolerance:
-  the "squares that touch are always in reach" rule goes (on a 1.5 m grid a diagonal neighbour,
-  1.12 m away, is out of a Range 1 reach). Every reach reads the weapon's: the melee refusal, the NPC
+  the "squares that touch are always in reach" rule goes (on 3 m squares a neighbour 2 m away is out
+  of a Range 1 reach; on a 1.5 m grid a diagonal neighbour, 1.12 m away, is still within 1 m and the
+  tolerance). Every reach reads the weapon's: the melee refusal, the NPC
   agent's move into reach, "leaves X's reach" (the longest reach of the hostile's equipped weapons).
-  Stage 17.
+  Built in stage 17.
 - **Medical reach (question 20).** A medical action on someone else is refused unless the patient is
-  within the healer's Range 1 reach; the GM can allow it anyway, as for attacks. Stage 17.
+  within the healer's Range 1 reach; the GM can allow it anyway, as for attacks. Built in stage 17.
 - **Map facts at resolution (question 21).** The map's facts are taken again when the exchange
   resolves. Rocky: *"the important thing is that there are AV and TV changes if the attacker or
   defender moves during a ranged attack."* So at resolution: an attacker who moved since the attack
@@ -2365,7 +2449,7 @@ One PR each; each leaves the app working.
 16. **Light in the rules** (built): light in the map facts, suggested modifiers, firing blind, passive-only
     defense against unseen attackers, the skills' sight setting and its suggestion in skill checks,
     stealth while carrying a light, noticing at range (`MapNoticing`); NPC agents too.
-17. **Reach**: the melee weapon's Reach setting and its migration, reach by distance only, every
+17. **Reach** (built): the melee weapon's Reach setting and its migration, reach by distance only, every
     reach reading the weapon's, the medical action's reach ("Decisions on #293").
 18. **Cover from people**: characters in the line of fire give ½ cover, the GM's line on a miss.
 19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
