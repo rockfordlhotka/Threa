@@ -42,6 +42,8 @@ public partial class MapView
 
     private List<MapRegionDto> regions = [];
     private List<MapLayerDto> regionLayers = [];
+    // Stage 24: the table's other scenes, where a trigger's stairs may go
+    private List<SceneSummaryDto> otherScenes = [];
     private int? regionSceneId;
     private MapRegionDto? selectedRegion;
     private MapRegionShape regionShape = MapRegionShape.Rectangle;
@@ -85,6 +87,7 @@ public partial class MapView
                     var set = await RegionsPortal.FetchAsync(TableId);
                     regions = set.Regions();
                     regionLayers = set.Layers();
+                    otherScenes = set.OtherScenes();
                     regionSceneId = set.SceneId;
                     regionsLoaded = true;
                 }

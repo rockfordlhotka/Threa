@@ -126,7 +126,16 @@ public static class MapRegionChanges
     /// doesn't re-arm it: <see cref="Rearm"/> does); on a library map nothing has fired. Throws
     /// <see cref="InvalidOperationException"/> when the region is gone or there are too many triggers.
     /// </summary>
-    public static MapRegionDto Update(MapDocumentDto doc, MapRegionDto settings, bool isScene)
+    public static MapRegionDto Update(MapDocumentDto doc, MapRegionDto settings, bool isScene) =>
+        Update(doc, settings, isScene, null);
+
+    /// <summary>
+    /// <see cref="Update(MapDocumentDto, MapRegionDto, bool)"/> with the table's other scenes a trigger's
+    /// stairs may go to (stage 24): <paramref name="otherScene"/> gives a scene id's name and size, or
+    /// null for one that isn't the table's (or is this scene): such stairs are dropped, as are all
+    /// stairs on a library map; a point on the other scene is kept on it.
+    /// </summary>
+    public static MapRegionDto Update(MapDocumentDto doc, MapRegionDto settings, bool isScene, Func<int, TriggerSceneInfo?>? otherScene)
     {
         var region = doc.Regions.FirstOrDefault(r => r.Id == settings.Id)
             ?? throw new InvalidOperationException(RegionMessages.RegionGone);
@@ -141,7 +150,7 @@ public static class MapRegionChanges
         var kept = new List<MapRegionTriggerDto>();
         foreach (var t in triggers)
         {
-            var trigger = Clean(doc, t);
+            var trigger = Clean(doc, t, isScene ? otherScene : null);
             if (trigger.Id == Guid.Empty || kept.Any(k => k.Id == trigger.Id))
                 trigger.Id = Guid.NewGuid();
             trigger.Fired = isScene && stored.TryGetValue(trigger.Id, out var was) && was.Fired;
@@ -175,7 +184,31 @@ public static class MapRegionChanges
         return true;
     }
 
-    // A trigger as the editor may set it: known values, texts trimmed and capped, a point on the map
+    /// <summary>The highest SV a trigger's damage may have (stage 24).</summary>
+    public const int MaxDamageSV = 30;
+
+    // A trigger as the editor may set it: known values, texts trimmed and capped, a point on the map;
+    // stairs only to another scene of the table (otherScene; none on a library map), instead of a move
+    // on this one
+    private static MapRegionTriggerDto Clean(MapDocumentDto doc, MapRegionTriggerDto t, Func<int, TriggerSceneInfo?>? otherScene)
+    {
+        var trigger = Clean(doc, t);
+        if (t.MoveToSceneId is not { } sceneId || otherScene?.Invoke(sceneId) is not { } scene)
+            return trigger;
+        trigger.MoveToSceneId = sceneId;
+        trigger.MoveToSceneName = Text(scene.Name, MaxNameLength) ?? $"Scene {sceneId}";
+        trigger.MoveToScenePoint = t.MoveToScenePoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y)
+            ? new MapPointDto
+            {
+                X = Math.Round(Math.Clamp(p.X, 0, Math.Max(scene.WidthSquares, 0)), 3),
+                Y = Math.Round(Math.Clamp(p.Y, 0, Math.Max(scene.HeightSquares, 0)), 3)
+            }
+            : null;
+        trigger.MoveToRegionId = null;
+        trigger.MoveToPoint = null;
+        return trigger;
+    }
+
     private static MapRegionTriggerDto Clean(MapDocumentDto doc, MapRegionTriggerDto t) => new()
     {
         Id = t.Id,
@@ -198,6 +231,10 @@ public static class MapRegionChanges
         LightOn = t.LightOn,
         MoveToRegionId = t.MoveToRegionId is { } to && doc.Regions.Any(r => r.Id == to) ? to : null,
         MoveToPoint = t.MoveToPoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y) ? OnMap(doc, p.X, p.Y) : null,
+        // Damage (stage 24): a fixed SV, a known type (Bashing otherwise) and location (the torso otherwise)
+        DamageSV = t.DamageSV is { } sv ? Math.Clamp(sv, 0, MaxDamageSV) : null,
+        DamageType = t.DamageSV == null ? null : TriggerDamage.TypeOf(t).ToString(),
+        DamageLocation = t.DamageSV == null ? null : TriggerDamage.LocationOf(t).ToString(),
         GmNote = Text(t.GmNote, MaxTextLength)
     };
 
@@ -227,6 +264,32 @@ public static class MapRegionChanges
             double.IsFinite(value) ? Math.Round(Math.Clamp(value, 0, Math.Max(size, 0)), 3) : 0;
         return new MapPointDto { X = One(x, doc.Grid.WidthSquares), Y = One(y, doc.Grid.HeightSquares) };
     }
+}
+
+/// <summary>Another scene of the table a trigger's stairs may go to (stage 24): its name and size in squares.</summary>
+public sealed record TriggerSceneInfo(string Name, int WidthSquares, int HeightSquares);
+
+/// <summary>
+/// A trigger's damage (stage 24, design/BATTLE_MAP.md "Decisions on #293", question 40): a fixed SV of
+/// one damage type at one hit location, dealt through the damage path as a hit is (armor absorbs). The
+/// trigger makes no roll of its own; the damage path rolls what it rolls for any hit (the armor skill
+/// check, the damage table's dice for the SV).
+/// </summary>
+public static class TriggerDamage
+{
+    /// <summary>Where the damage lands when the trigger doesn't say: the torso (default; for Rocky).</summary>
+    public const Combat.HitLocation DefaultLocation = Combat.HitLocation.Torso;
+
+    /// <summary>The trigger's damage type (Bashing when unknown).</summary>
+    public static Combat.DamageType TypeOf(MapRegionTriggerDto t) =>
+        Enum.TryParse<Combat.DamageType>(t.DamageType, ignoreCase: true, out var type) && Enum.IsDefined(type) ? type : Combat.DamageType.Bashing;
+
+    /// <summary>The trigger's hit location (<see cref="DefaultLocation"/> when unknown).</summary>
+    public static Combat.HitLocation LocationOf(MapRegionTriggerDto t) =>
+        Enum.TryParse<Combat.HitLocation>(t.DamageLocation, ignoreCase: true, out var location) && Enum.IsDefined(location) ? location : DefaultLocation;
+
+    /// <summary>"SV 4 Cutting (Torso)".</summary>
+    public static string Describe(MapRegionTriggerDto t) => $"SV {t.DamageSV ?? 0} {TypeOf(t)} ({LocationOf(t)})";
 }
 
 /// <summary>Where a path crosses a region's edge.</summary>
@@ -486,7 +549,8 @@ public static class RegionTriggers
     /// <summary>Whether a trigger does anything beyond telling the GM (and stopping the token, which happens at once).</summary>
     public static bool HasActions(MapRegionTriggerDto t) =>
         !string.IsNullOrWhiteSpace(t.Message) || t.RevealLayerId != null || t.HideLayerId != null
-        || t.EffectTemplateId != null || t.DoorId != null || t.LightId != null || t.MoveToRegionId != null || t.MoveToPoint != null;
+        || t.EffectTemplateId != null || t.DoorId != null || t.LightId != null || t.MoveToRegionId != null || t.MoveToPoint != null
+        || t.MoveToSceneId != null || t.DamageSV != null;
 
     /// <summary>What a trigger would do, one phrase each ("put Prone on Alia"), for the GM's prompt.</summary>
     public static List<string> Describe(MapDocumentDto doc, MapRegionTriggerDto t, string tokenName)
@@ -502,11 +566,16 @@ public static class RegionTriggers
             parts.Add($"hide the layer {LayerName(hide)}");
         if (t.EffectTemplateId != null)
             parts.Add($"put {(string.IsNullOrWhiteSpace(t.EffectName) ? "an effect" : t.EffectName)} on {who}");
+        if (t.DamageSV != null)
+            parts.Add($"deal {who} {TriggerDamage.Describe(t)} damage");
         if (t.DoorId is { } doorId)
             parts.Add(MapWallChanges.DoorPhrase(doc.Walls.FirstOrDefault(w => w.Id == doorId)?.Door ?? MapDoorKind.Door, t.DoorState));
         if (t.LightId is { } lightId)
             parts.Add($"turn the light {(doc.Lights.FirstOrDefault(l => l.Id == lightId) is { } light ? MapLightInfo.LabelOf(light) : "(gone)")} {(t.LightOn ? "on" : "off")}");
-        if (t.MoveToRegionId is { } to)
+        if (t.MoveToSceneId != null)
+            parts.Add($"take {who} to the scene {(string.IsNullOrWhiteSpace(t.MoveToSceneName) ? "(another scene)" : t.MoveToSceneName)}"
+                + (t.MoveToScenePoint is { } sp ? $" at ({MapMovement.M(sp.X)}, {MapMovement.M(sp.Y)})" : ""));
+        else if (t.MoveToRegionId is { } to)
             parts.Add($"move {who} to {(doc.Regions.FirstOrDefault(r => r.Id == to)?.Name is { Length: > 0 } rn ? rn : "another region")}");
         else if (t.MoveToPoint is { } p)
             parts.Add($"move {who} to ({MapMovement.M(p.X)}, {MapMovement.M(p.Y)})");
@@ -614,7 +683,13 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int sceneId, string regionJson,
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
-        ChangeAsync(tableId, sceneId, doc => MapRegionChanges.Update(doc, MapRegionJson.Deserialize(regionJson), isScene: true).Id, sceneDal, unitOfWork, updates);
+        ChangeAsync(tableId, sceneId, async doc =>
+        {
+            // Stairs (stage 24) go only to another of the table's scenes
+            var others = (await sceneDal.GetScenesByTableAsync(tableId)).Where(s => s.Id != sceneId)
+                .ToDictionary(s => s.Id, s => new TriggerSceneInfo(s.Name, s.WidthSquares, s.HeightSquares));
+            return MapRegionChanges.Update(doc, MapRegionJson.Deserialize(regionJson), isScene: true, id => others.GetValueOrDefault(id)).Id;
+        }, sceneDal, unitOfWork, updates);
 
     /// <summary>Deletes a region (one already gone does nothing).</summary>
     [Execute]
@@ -628,7 +703,11 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
         ChangeAsync(tableId, sceneId, doc => rearm && MapRegionChanges.Rearm(doc, regionId) ? regionId : Guid.Empty, sceneDal, unitOfWork, updates);
 
-    private async Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, Guid> change,
+    private Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, Guid> change,
+        ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates) =>
+        ChangeAsync(tableId, sceneId, doc => Task.FromResult(change(doc)), sceneDal, unitOfWork, updates);
+
+    private async Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, Task<Guid>> change,
         ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates)
     {
         var darknessChanged = false;
@@ -647,7 +726,7 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
             // Stage 15: a darkness region drawn, changed or deleted changes what everyone sees
             var darknessBefore = MapDarkness.RegionsKey(scene.Document);
-            var id = change(scene.Document);
+            var id = await change(scene.Document);
             if (id != Guid.Empty)
             {
                 await sceneDal.SaveSceneDocumentAsync(scene);
@@ -741,17 +820,29 @@ public class SceneRegions : ReadOnlyBase<SceneRegions>
         private set => LoadProperty(LayersJsonProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> OtherScenesJsonProperty = RegisterProperty<string?>(nameof(OtherScenesJson));
+    /// <summary>The table's other scenes (stage 24: where a trigger's stairs may go); <see cref="OtherScenes"/> reads them.</summary>
+    public string? OtherScenesJson
+    {
+        get => GetProperty(OtherScenesJsonProperty);
+        private set => LoadProperty(OtherScenesJsonProperty, value);
+    }
+
     /// <summary>A fresh copy of the regions, to show or edit.</summary>
     public List<MapRegionDto> Regions() => MapRegionJson.DeserializeList<MapRegionDto>(RegionsJson);
 
     /// <summary>A fresh copy of the layers.</summary>
     public List<MapLayerDto> Layers() => MapRegionJson.DeserializeList<MapLayerDto>(LayersJson);
 
+    /// <summary>The table's scenes but this one (id, name, size), by name.</summary>
+    public List<SceneSummaryDto> OtherScenes() => MapRegionJson.DeserializeList<SceneSummaryDto>(OtherScenesJson);
+
     [Fetch]
     private async Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal)
     {
         RegionsJson = "[]";
         LayersJson = "[]";
+        OtherScenesJson = "[]";
         if ((await tableDal.GetTableAsync(tableId)).ActiveSceneId is not { } sceneId)
             return;
         SceneDto scene;
@@ -766,5 +857,7 @@ public class SceneRegions : ReadOnlyBase<SceneRegions>
         SceneId = scene.Id;
         RegionsJson = MapRegionJson.SerializeList(scene.Document.Regions);
         LayersJson = MapRegionJson.SerializeList(scene.Document.Layers);
+        OtherScenesJson = MapRegionJson.SerializeList((await sceneDal.GetScenesByTableAsync(tableId))
+            .Where(s => s.Id != scene.Id).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Id).ToList());
     }
 }

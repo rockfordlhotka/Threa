@@ -168,10 +168,34 @@
                                 <option value="@NewEffectChoice">New effect...</option>
                             </select>
                         </div>
+                        @* Stage 24: a fixed SV through the damage path (armor absorbs; the trigger rolls nothing) *@
+                        <div>
+                            <label class="form-label mb-0" title="A fixed SV dealt to the token's character as a hit is: armor absorbs it. Nothing is rolled for the trigger itself.">Damage (SV)</label>
+                            <div class="input-group input-group-sm">
+                                <input type="number" class="form-control" style="width: 5em" min="0" max="@MapRegionChanges.MaxDamageSV" placeholder="None"
+                                       value="@t.DamageSV" @onchange="e => SetDamage(t, e)" data-testid="trigger-damage-sv" />
+                                @if (t.DamageSV != null)
+                                {
+                                    <select class="form-select form-select-sm" style="min-width: 7.5em" value="@TriggerDamage.TypeOf(t)" @onchange="e => t.DamageType = (string?)e.Value" data-testid="trigger-damage-type">
+                                        @foreach (var type in Enum.GetValues<GameMechanics.Combat.DamageType>())
+                                        {
+                                            <option value="@type">@type</option>
+                                        }
+                                    </select>
+                                    <select class="form-select form-select-sm" style="min-width: 7.5em" value="@TriggerDamage.LocationOf(t)" @onchange="e => t.DamageLocation = (string?)e.Value"
+                                            title="Where it lands (armor there absorbs it)" data-testid="trigger-damage-location">
+                                        @foreach (var location in Enum.GetValues<GameMechanics.Combat.HitLocation>())
+                                        {
+                                            <option value="@location">@location</option>
+                                        }
+                                    </select>
+                                }
+                            </div>
+                        </div>
                         <div>
                             <label class="form-label mb-0">Door</label>
                             <div class="input-group input-group-sm">
-                                <select class="form-select form-select-sm" value="@(t.DoorId?.ToString() ?? "")" @onchange="e => t.DoorId = ParseGuid(e)">
+                                <select class="form-select form-select-sm" value="@(t.DoorId?.ToString() ?? "")" @onchange="e => t.DoorId = ParseGuid(e)" data-testid="trigger-door">
                                     <option value="">None</option>
                                     @foreach (var (id, label) in Doors)
                                     {
@@ -210,7 +234,7 @@
                         </div>
                         <div>
                             <label class="form-label mb-0">Reveal layer</label>
-                            <select class="form-select form-select-sm" value="@(t.RevealLayerId?.ToString() ?? "")" @onchange="e => t.RevealLayerId = ParseGuid(e)">
+                            <select class="form-select form-select-sm" value="@(t.RevealLayerId?.ToString() ?? "")" @onchange="e => t.RevealLayerId = ParseGuid(e)" data-testid="trigger-reveal">
                                 <option value="">None</option>
                                 @foreach (var l in Layers.Where(l => GameMechanics.Map.MapLayers.CanReveal(l.Kind)))
                                 {
@@ -238,8 +262,27 @@
                                     {
                                         <option value="@other.Id">@other.Name</option>
                                     }
+                                    @* Stage 24: stairs to another of the table's scenes (always asks the GM) *@
+                                    @if (ForScene && (OtherScenes.Count > 0 || t.MoveToSceneId != null))
+                                    {
+                                        <optgroup label="Another scene (stairs: always asks you)">
+                                            @foreach (var scene in OtherScenes)
+                                            {
+                                                <option value="@(ScenePrefix + scene.Id)">@scene.Name</option>
+                                            }
+                                            @if (t.MoveToSceneId is { } gone && OtherScenes.All(s => s.Id != gone))
+                                            {
+                                                <option value="@(ScenePrefix + gone)">@(t.MoveToSceneName ?? "(deleted scene)")</option>
+                                            }
+                                        </optgroup>
+                                    }
                                 </select>
-                                @if (t.MoveToRegionId == null && t.MoveToPoint is { } point)
+                                @if (t.MoveToSceneId != null && t.MoveToScenePoint is { } scenePoint)
+                                {
+                                    <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="scenePoint.X" title="Squares from the left, on that scene" data-testid="trigger-scene-x" />
+                                    <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="scenePoint.Y" title="Squares from the top, on that scene" data-testid="trigger-scene-y" />
+                                }
+                                else if (t.MoveToRegionId == null && t.MoveToPoint is { } point)
                                 {
                                     <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="point.X" title="Squares from the left" />
                                     <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="point.Y" title="Squares from the top" />
@@ -415,12 +458,50 @@
         }
     }
 
+    /// <summary>The table's other scenes (stage 24: where stairs may go; a scene's editor only).</summary>
+    [Parameter] public IReadOnlyList<SceneSummaryDto> OtherScenes { get; set; } = [];
+
+    private const string ScenePrefix = "scene:";
+
     private static string MoveChoice(MapRegionTriggerDto t) =>
-        t.MoveToRegionId?.ToString() ?? (t.MoveToPoint != null ? "point" : "");
+        t.MoveToSceneId is { } sceneId ? ScenePrefix + sceneId
+        : t.MoveToRegionId?.ToString() ?? (t.MoveToPoint != null ? "point" : "");
+
+    // Stage 24: an empty SV is no damage; Bashing at the torso until the GM picks otherwise
+    private static void SetDamage(MapRegionTriggerDto t, ChangeEventArgs e)
+    {
+        if (int.TryParse((string?)e.Value, out var sv))
+        {
+            t.DamageSV = Math.Clamp(sv, 0, MapRegionChanges.MaxDamageSV);
+            t.DamageType ??= TriggerDamage.TypeOf(t).ToString();
+            t.DamageLocation ??= TriggerDamage.LocationOf(t).ToString();
+        }
+        else
+        {
+            t.DamageSV = null;
+            t.DamageType = null;
+            t.DamageLocation = null;
+        }
+    }
 
     private void SetMove(MapRegionTriggerDto t, ChangeEventArgs e)
     {
         var value = (string?)e.Value;
+        if (value?.StartsWith(ScenePrefix) == true && int.TryParse(value[ScenePrefix.Length..], out var sceneId))
+        {
+            // Stairs: to the other scene's middle until the GM says where
+            var scene = OtherScenes.FirstOrDefault(s => s.Id == sceneId);
+            if (t.MoveToSceneId != sceneId)
+                t.MoveToScenePoint = scene != null ? new MapPointDto { X = scene.WidthSquares / 2.0, Y = scene.HeightSquares / 2.0 } : null;
+            t.MoveToSceneId = sceneId;
+            t.MoveToSceneName = scene?.Name ?? t.MoveToSceneName;
+            t.MoveToRegionId = null;
+            t.MoveToPoint = null;
+            return;
+        }
+        t.MoveToSceneId = null;
+        t.MoveToSceneName = null;
+        t.MoveToScenePoint = null;
         if (value == "point")
         {
             t.MoveToRegionId = null;

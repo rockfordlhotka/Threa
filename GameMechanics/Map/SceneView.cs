@@ -455,8 +455,9 @@ public class SceneView : ReadOnlyBase<SceneView>
             .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId) && SeenWall(seen, w)).ToList(), false);
     }
 
-    // A wall any cell around its middle or ends has been seen in (walls run along cell edges)
-    private static bool SeenWall(FogMask seen, MapWallDto wall)
+    // A wall any cell around its middle or ends has been seen in (walls run along cell edges); stage 24's
+    // trigger log asks it of a door too
+    internal static bool SeenWall(FogMask seen, MapWallDto wall)
     {
         const double nudge = 0.05;
         foreach (var (x, y) in new[] { (wall.A.X, wall.A.Y), (wall.B.X, wall.B.Y), ((wall.A.X + wall.B.X) / 2, (wall.A.Y + wall.B.Y) / 2) })

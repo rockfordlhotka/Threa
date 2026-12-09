@@ -1526,8 +1526,8 @@ A region is a shape with zero or more triggers:
 - **When**: a token enters; a token leaves; a token ends its round inside; the GM fires it by hand.
 - **Then**, any of: tell the GM (always); stop the token at the edge; show a message to the table
   or the player; reveal or hide a layer; apply an effect template to the token's character
-  (through the existing `EffectSetter` path); open, close or lock a door; switch a light; move the
-  token (a pit, a teleporter, stairs to another scene).
+  (through the existing `EffectSetter` path); deal a fixed amount of damage (stage 24); open, close
+  or lock a door; switch a light; move the token (a pit, a teleporter, stairs to another scene).
 
 Filters: player characters only, NPCs only, once only, armed/disarmed.
 
@@ -1592,7 +1592,9 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   then the GM is asked instead, so nothing gives the NPC away. **The table's activity log never
   names a region and never carries a message meant for one player** (Rocky to confirm the wording):
   it gets only what the party could see happen, "Alia sets something off: Prone on Alia." (an
-  effect, a token moved; a door or layer is left out, as it could give a secret door or room away),
+  effect, a token moved; a door or layer is left out, as it could give a secret door or room away;
+  stage 24 tells the table of a door the party has seen and of a layer change, without names: "Built
+  (stage 24)"),
   and names only tokens the party sees now (stage 5 vision: every party character's sight, the
   party's own tokens; a goblin behind a wall isn't named, and when vision can't say, nobody is); a
   message to the table is its own announcement; a failure (a round-end check that failed too) goes
@@ -1640,6 +1642,69 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   token at the edge (as built) or let it step in (a pit's "you fall in" is the GM's Apply with a
   move); end-of-round triggers on time skips; prompts surviving a restart (a scene table instead of
   memory).
+
+**Built (stage 24): stairs to another scene, damage, doors and layers in the table's log** (Rocky
+2026-12-08, "Decisions on #293", questions 39 and 40).
+
+- Model (`MapRegionTriggerDto`, JSON in the documents, no migration): `MoveToSceneId` (+ `MoveToSceneName`,
+  the scene's name when chosen, for the prompt) and `MoveToScenePoint` (squares on that scene; its middle
+  when none); `DamageSV`, `DamageType` and `DamageLocation` (the enums' names, as the DAL has no
+  GameMechanics types). Cleaning (`MapRegionChanges.Update`): stairs are kept only on a scene and only to
+  another scene of the same table (`SceneRegionEditor` passes the table's scenes; the stored scene's name
+  is kept, the point clamped onto that scene), and they replace a move on this scene (`MoveToRegionId`/
+  `MoveToPoint` cleared); a library map's stairs are dropped (it has no scenes). Damage: SV 0 to
+  `MapRegionChanges.MaxDamageSV` (30; default; for Rocky), an unknown type reads as Bashing, an unknown or
+  missing location as the torso (`TriggerDamage.DefaultLocation`; default; for Rocky: a location is needed
+  because armor covers locations and wounds are taken at one, and picking one at random would be a roll);
+  no SV clears the type and location. Damage class 1 against the character's own class (default; for
+  Rocky).
+- **Stairs** (`SceneTriggers.StairsAsync`): **always a GM prompt**, whatever the trigger's automatic
+  setting (`DispatchAsync`: "(automatic, but its stairs go to another scene: you confirm)"), since players
+  see only the active scene. The prompt carries the scene (`TriggerPrompt.ToSceneId`/`ToSceneName`) and the
+  card has **Also put Cellar up at the table**: `TriggerResolver`'s overload with `activateScene` runs
+  `SceneActivator` (the GM's own command, so the GM's check runs again) after the move, if a token went
+  (`TriggerRun.MovedToSceneId`; `ActivatedSceneId` says it was). In one unit of work: the target scene is
+  read (gone, or not the table's: "The scene the stairs go to is no longer at the table.", the token
+  stays), the tokens as stored now (one moved off the scene since stays), spread over free squares round
+  the point as the GM places the party (`TokenLayout.Spread`, square grids); a character that already has
+  a token on that scene has **that token moved** (one token per character per scene, `ISceneDal.AddTokenAsync`'s
+  duplicate key), else its token is made there as it was (name, art, size, facing, elevation, light); then
+  its token here is removed. Both scenes' views get `TokensChanged`. **Object tokens** never fire triggers,
+  so stairs never move one. **An NPC's token** goes as a player character's does; its visibility is its
+  character's, so a hidden NPC stays hidden there; its agent sees it off the map (`OnMap` false) until
+  that scene is up (agents read the active scene). The GM's **Fire** button runs a stairs trigger at once
+  (the GM asked; default; for Rocky), without putting the scene up (the scene list does that). A deleted
+  scene's stairs elsewhere aren't cleared (another scene's document); they say so when applied and are
+  dropped on the region's next edit.
+- **Damage** (`CombatService.ApplyFixedDamageAsync`, `FixedDamageOutcome`): the target's equipped armor and
+  Armor skill as `AttachDefenderEquipmentAsync` gives a defender (no shield: nothing was blocked) in
+  `MultiDamageResolver` with `WeaponDamageProfile.FromSingle(type, 0)` at the fixed SV, then
+  `ApplyDamageAsync` (pending FAT/VIT, wounds at the location, the armor's durability written to the items),
+  and an incapacitating hit breaks concentration (`BreakConcentrationIfIncapacitated`; no concentration
+  check, as it isn't an attack: default; for Rocky). The trigger makes no roll; the damage path's own rolls
+  (the armor skill check, the damage table's dice) are made as for any hit. `SceneTriggers` runs it on the
+  stored character in one unit of work (`GmCharacterChange.RunAsync`, the clock brought up to the table's,
+  as wounds are timed), for each token's character, automatic or GM-confirmed, and publishes a
+  `CharacterUpdateMessage` (Damage), so an NPC's sheet and agent see it as any damage. The GM sees what
+  was dealt: the notice card, or (applying a prompt) an info line on the Map triggers card, "dealt Alia SV 4
+  Bashing (Torso): 3 FAT and 1 VIT damage (armor: Breastplate: 40 → 38)" or "no damage (the armor took it
+  all)". The table reads it as an exchange's hit is logged, only for a token the party sees: "Alia sets
+  something off: Alia takes 3 FAT and 1 VIT damage."
+- **The log** (`TriggerOutcome.OwnLine`, `TriggerLog`): the wording stays ("Alia sets something off: Prone on
+  Alia.", never a region or layer name, never a message meant for one player); stairs add "Alia left the
+  map" (the other scene's name is the GM's). Door and layer changes are their own lines, each once a firing:
+  a **door** (or shutter) the party has seen (`PartyView.SeesDoor`: shown to players, so not secret and on a
+  layer in play, and any party character has explored it or sees it now: the union of the party's
+  characters, per-character or shared vision alike, as a player's `SceneView` sends doors; read before the
+  trigger changes anything) that opens or closes as players see it (locked looks closed: `TriggerLog.DoorChange`)
+  → "A door opens." / "A door closes." ("A shutter opens." / "A shutter closes." for a shuttered window;
+  default; for Rocky); a **layer** revealed **or hidden** → "The scene changes." (hiding too, as it changes
+  what players are shown; default; for Rocky), never the layer's name.
+- Editor (`RegionEditorPanel.razor`): **Damage (SV)** (empty: none) with the type and location; the **Move
+  the token to** list gets "Another scene (stairs: always asks you)" with the table's other scenes
+  (`SceneRegions.OtherScenes`, a scene's editor only) and the spot on it (squares, its middle at first).
+  `TriggerPromptsPanel.razor`: the put-up checkbox on a stairs prompt and what applying did.
+- Tests: `MapTriggerActionTests`.
 
 ### NPC agents (MCP)
 
@@ -2112,10 +2177,10 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
 - **Trigger actions (question 40).** *Stairs*: move the token to a spot on another scene of the table
   (always a GM prompt, never automatic, since players see only the active scene; the GM can make that
   scene active with it). *Damage*: a fixed SV and damage type through the damage path (armor
-  absorbs; triggers still never roll). Stage 24.
+  absorbs; triggers still never roll). Stage 24 (built).
 - **Trigger log (question 39).** The wording stays; door and layer changes from triggers are now
   logged to the table when players can see them ("A door opens.", "The scene changes."; never a
-  region's or layer's name). Stage 24.
+  region's or layer's name). Stage 24 (built).
 - **Default effects (question 46).** A ranged weapon or round with no effect settings gets a default
   by weapon type (arrow for bows, bolt for crossbows, tracer for firearms, beam for energy weapons, a
   thrown object for thrown weapons) instead of the one plain shot. Stage 25.
@@ -2170,7 +2235,7 @@ One PR each; each leaves the app working.
 22. **Noticing**: notice TVs, the Search action, reveals per player.
 23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".
-24. **Triggers**: stairs to another scene, damage, door and layer changes in the table's log.
+24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.
 25. **Effects**: default effects by weapon type, effect templates naming a map effect.
 26. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
     per-player image cropping, a dropped lit torch as an object token, batteries as ammunition, remote

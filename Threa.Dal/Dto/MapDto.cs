@@ -400,6 +400,31 @@ public class MapRegionTriggerDto
     /// <summary>...or to this point (squares), when no region is given.</summary>
     public MapPointDto? MoveToPoint { get; set; }
 
+    /// <summary>
+    /// Stairs (stage 24): moves the token to <see cref="MoveToScenePoint"/> on this other scene of the
+    /// same table (a scene document's only; a library map has no scenes). Always asks the GM, whatever
+    /// <see cref="Automatic"/> says. Instead of <see cref="MoveToRegionId"/>/<see cref="MoveToPoint"/>.
+    /// </summary>
+    public int? MoveToSceneId { get; set; }
+
+    /// <summary>The scene's name when it was chosen (for the prompt; the scene is read when it's applied).</summary>
+    public string? MoveToSceneName { get; set; }
+
+    /// <summary>Where on <see cref="MoveToSceneId"/> (squares; that scene's middle when none).</summary>
+    public MapPointDto? MoveToScenePoint { get; set; }
+
+    /// <summary>
+    /// Damage (stage 24): a fixed SV dealt to the token's character through the damage path (armor
+    /// absorbs; the trigger itself makes no roll). Null: none.
+    /// </summary>
+    public int? DamageSV { get; set; }
+
+    /// <summary>The damage type's name ("Bashing", "Cutting", "Piercing", "Projectile", "Energy"); Bashing when unknown.</summary>
+    public string? DamageType { get; set; }
+
+    /// <summary>The hit location's name ("Torso", "Head", "LeftLeg"...); Torso when none.</summary>
+    public string? DamageLocation { get; set; }
+
     /// <summary>For the GM only, on the prompt: "Dodge check TV 8 or fall: 2d6".</summary>
     public string? GmNote { get; set; }
 }

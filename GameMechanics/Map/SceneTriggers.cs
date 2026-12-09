@@ -58,19 +58,57 @@ public sealed record TriggerPrompt
     /// <summary>How many firings of the same trigger a notice stands for (they are merged).</summary>
     public int Times { get; init; } = 1;
 
+    /// <summary>
+    /// Stage 24: the other scene the trigger's stairs take the tokens to (null: none), so the GM can put
+    /// it up at the table when applying it; <see cref="ToSceneName"/> its name.
+    /// </summary>
+    public int? ToSceneId { get; init; }
+    public string? ToSceneName { get; init; }
+
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
 }
 
 /// <summary>
 /// One thing a trigger did: <see cref="ForGm"/> in full ("told Alia's player \"...\"", "revealed the
 /// layer Secret room"); <see cref="ForTable"/> what the table may read in its activity log (null:
-/// nothing: a message to one player, a layer or door that could give the map away, a token the
-/// party doesn't see, a failure).
+/// nothing: a message to one player, a door the party hasn't seen, a token the party doesn't see, a
+/// failure). <see cref="OwnLine"/> (stage 24): a sentence of its own in the log ("A door opens.", "The
+/// scene changes."), never tied to who set the trigger off.
 /// </summary>
-public sealed record TriggerOutcome(string ForGm, string? ForTable);
+public sealed record TriggerOutcome(string ForGm, string? ForTable, bool OwnLine = false);
 
-/// <summary>What one firing of a trigger did, and whom the table may be told set it off (the tokens the party sees; empty: nobody).</summary>
-public sealed record TriggerRun(IReadOnlyList<TriggerOutcome> Done, string TableName);
+/// <summary>
+/// What one firing of a trigger did, and whom the table may be told set it off (the tokens the party
+/// sees; empty: nobody). <see cref="MovedToSceneId"/>: the scene its stairs took a token to (stage 24;
+/// null: none did).
+/// </summary>
+public sealed record TriggerRun(IReadOnlyList<TriggerOutcome> Done, string TableName)
+{
+    public int? MovedToSceneId { get; init; }
+}
+
+/// <summary>The trigger log's own lines (stage 24, design/BATTLE_MAP.md "Decisions on #293", question 39).</summary>
+public static class TriggerLog
+{
+    public const string DoorOpens = "A door opens.";
+    public const string DoorCloses = "A door closes.";
+    public const string ShutterOpens = "A shutter opens.";
+    public const string ShutterCloses = "A shutter closes.";
+    public const string SceneChanges = "The scene changes.";
+
+    /// <summary>
+    /// What players see of a door going from <paramref name="before"/> to <paramref name="after"/>: a
+    /// locked door looks closed to them, so only opening and closing is told; null when nothing they
+    /// could see changed (closed to locked), or for a secret door (players are never shown one).
+    /// </summary>
+    public static string? DoorChange(MapDoorKind kind, MapDoorState before, MapDoorState after)
+    {
+        if (!MapWallChanges.PlayersUse(kind) || (before == MapDoorState.Open) == (after == MapDoorState.Open))
+            return null;
+        var opens = after == MapDoorState.Open;
+        return kind == MapDoorKind.Shutter ? (opens ? ShutterOpens : ShutterCloses) : (opens ? DoorOpens : DoorCloses);
+    }
+}
 
 /// <summary>
 /// The trigger prompts and notices waiting for each table's GM. In memory (a singleton), as NPC
@@ -222,6 +260,7 @@ public sealed class SceneTriggers
     private readonly IActivityLogService? _activityLog;
     private readonly ITimeEventPublisher? _publisher;
     private readonly ILogger<SceneTriggers>? _logger;
+    private readonly Combat.CombatService? _combat;
 
     /// <summary>Who a trigger's message to the table is logged as.</summary>
     public const string LogSource = "Map";
@@ -229,8 +268,9 @@ public sealed class SceneTriggers
     public SceneTriggers(ITableDal tableDal, ISceneDal sceneDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal, TriggerPromptQueue prompts,
         SceneVisibility? visibility = null, IMapUpdateService? updates = null, IActivityLogService? activityLog = null,
-        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null)
+        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null, Combat.CombatService? combat = null)
     {
+        _combat = combat;
         _tableDal = tableDal;
         _sceneDal = sceneDal;
         _templateDal = templateDal;
@@ -279,11 +319,15 @@ public sealed class SceneTriggers
                 Summary = summary,
                 Actions = actions,
                 GmNote = first.Trigger.GmNote,
-                IsNotice = notice
+                IsNotice = notice,
+                ToSceneId = notice ? null : first.Trigger.MoveToSceneId,
+                ToSceneName = notice ? null : first.Trigger.MoveToSceneName
             };
+            // Stairs to another scene (stage 24) always ask the GM: players see only the active scene
+            var stairs = first.Trigger.MoveToSceneId != null;
             try
             {
-                if (first.Trigger.Automatic && tokens.All(SceneView.PlayersSee))
+                if (first.Trigger.Automatic && !stairs && tokens.All(SceneView.PlayersSee))
                 {
                     var run = await RunAsync(tableId, sceneId, first.Region.Id, first.Trigger.Id, tokens.Select(t => t.Id).ToList());
                     // The table reads what it could see happen; the GM's notice has the whole of it
@@ -291,7 +335,9 @@ public sealed class SceneTriggers
                     _prompts.Submit(Prompt($"{what} (automatic)", run.Done.Select(d => d.ForGm).ToList(), notice: true));
                     continue;
                 }
-                _prompts.Submit(Prompt(what + (first.Trigger.Automatic ? " (automatic, but players don't see a token)" : ""),
+                _prompts.Submit(Prompt(what + (!first.Trigger.Automatic ? ""
+                        : stairs ? " (automatic, but its stairs go to another scene: you confirm)"
+                        : " (automatic, but players don't see a token)"),
                     RegionTriggers.Describe(doc, first.Trigger, name), notice: false));
             }
             catch (Exception ex)
@@ -310,11 +356,15 @@ public sealed class SceneTriggers
     /// </summary>
     internal void LogForTable(Guid tableId, TriggerRun run, bool named)
     {
-        var seen = run.Done.Where(d => d.ForTable != null).Select(d => d.ForTable!).ToList();
-        if (seen.Count == 0)
-            return;
-        var who = named && run.TableName.Length > 0 ? $"{run.TableName} sets something off" : "Something happens";
-        _activityLog?.Publish(tableId, $"{who}: {string.Join("; ", seen)}.", LogSource, ActivityCategory.General);
+        var seen = run.Done.Where(d => d.ForTable != null && !d.OwnLine).Select(d => d.ForTable!).ToList();
+        if (seen.Count > 0)
+        {
+            var who = named && run.TableName.Length > 0 ? $"{run.TableName} sets something off" : "Something happens";
+            _activityLog?.Publish(tableId, $"{who}: {string.Join("; ", seen)}.", LogSource, ActivityCategory.General);
+        }
+        // Stage 24: a door players have seen open or close, a layer revealed or hidden, each said once
+        foreach (var line in run.Done.Where(d => d.ForTable != null && d.OwnLine).Select(d => d.ForTable!).Distinct())
+            _activityLog?.Publish(tableId, line, LogSource, ActivityCategory.General);
     }
 
     /// <summary>A notice for the GM that something went wrong with the map's triggers (never the table's log).</summary>
@@ -333,7 +383,7 @@ public sealed class SceneTriggers
             IsNotice = true
         });
 
-    private static string UserMessage(Exception ex) =>
+    internal static string UserMessage(Exception ex) =>
         ex is InvalidOperationException ? ex.Message : (ex as DataPortalException)?.BusinessExceptionMessage ?? "something went wrong.";
 
     /// <summary>
@@ -341,24 +391,30 @@ public sealed class SceneTriggers
     /// own tokens), among those players are shown at all. When vision can't say, nobody (the log then
     /// names no one).
     /// </summary>
-    private async Task<HashSet<Guid>> PartySeesAsync(Guid tableId, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
+    private async Task<PartyView> PartySeesAsync(Guid tableId, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens)
     {
         var seen = new HashSet<Guid>();
         if (_visibility == null)
         {
             seen.UnionWith(tokens.Where(SceneView.PlayersSee).Select(t => t.Id));
-            return seen;
+            return new PartyView(seen, null);
         }
+        FogMask looked;
         try
         {
             var now = CharacterChronicle.TableTime(await _tableDal.GetTableAsync(tableId));
             var vision = await _visibility.GetAsync(scene, tokens, now);
+            // Stage 24: where any party character has looked (explored, or sees now), as a player's
+            // SceneView sends the doors there: per character or shared, the party's doors
+            looked = vision.Shape.Empty();
             foreach (var id in vision.Party)
             {
+                looked.UnionWith(vision.ExploredBy(id));
                 if (vision.Eyes.TryGetValue(id, out var eye))
                 {
                     seen.UnionWith(eye.Sees);
                     seen.Add(eye.TokenId);
+                    looked.UnionWith(eye.VisibleNow);
                 }
             }
             seen.UnionWith(tokens.Where(SceneVisibility.IsPartyToken).Select(t => t.Id));
@@ -366,11 +422,23 @@ public sealed class SceneTriggers
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "What the party sees on scene {SceneId} couldn't be worked out for a trigger", scene.Id);
-            return [];
+            return new PartyView([], null);
         }
         var shown = tokens.Where(SceneView.PlayersSee).Select(t => t.Id).ToHashSet();
         seen.IntersectWith(shown);
-        return seen;
+        return new PartyView(seen, looked);
+    }
+
+    // The tokens the party sees now and where it has looked (null: vision couldn't say, or there is no
+    // vision: then no door is said to be seen)
+    private sealed record PartyView(HashSet<Guid> Seen, FogMask? Looked)
+    {
+        public bool Contains(Guid tokenId) => Seen.Contains(tokenId);
+
+        /// <summary>A door players are shown (not secret, on a layer in play and not a GM layer) that the party has seen.</summary>
+        public bool SeesDoor(MapDocumentDto doc, MapWallDto door) =>
+            Looked != null && MapWallChanges.PlayersUse(door.Door) && MapLayers.DoorShownToPlayers(doc, door.LayerId)
+            && SceneView.SeenWall(Looked, door);
     }
 
     /// <summary>
@@ -461,8 +529,9 @@ public sealed class SceneTriggers
                 if (name == null)
                     return null;
                 SceneCommand.Publish(_updates, SceneLayerReveal.Message(tableId, sceneId));
-                // A layer's name can give the map away: the GM's only
-                return new TriggerOutcome($"{(visible ? "revealed" : "hid")} the layer {name}", null);
+                // A layer's name can give the map away: the GM's only; the table is told only that
+                // the scene changed (stage 24)
+                return new TriggerOutcome($"{(visible ? "revealed" : "hid")} the layer {name}", TriggerLog.SceneChanges, OwnLine: true);
             }, visible ? "the layer wasn't revealed" : "the layer wasn't hidden");
         }
 
@@ -470,17 +539,20 @@ public sealed class SceneTriggers
         if (trigger.DoorId is { } doorId)
             await Part(async () =>
             {
-                var kind = await _unitOfWork.RunAsync(async () =>
+                var (door, doc, before) = await _unitOfWork.RunAsync(async () =>
                 {
                     var stored = await _sceneDal.GetSceneAsync(sceneId);
                     var door = stored.Document.Walls.FirstOrDefault(w => w.Id == doorId && w.Door != MapDoorKind.None)
                         ?? throw new InvalidOperationException(WallMessages.DoorGone);
+                    var before = door.DoorState;
                     await _sceneDal.SetDoorStateAsync(sceneId, doorId, trigger.DoorState);
-                    return door.Door;
+                    return (door, stored.Document, before);
                 });
                 SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId });
-                // A door (a secret one) can give the map away: the GM's only
-                return new TriggerOutcome(MapWallChanges.DoorDone(kind, trigger.DoorState), null);
+                // Stage 24: the table hears of a door the party has seen open or close (a secret one,
+                // or one they haven't seen, could give the map away: the GM's only)
+                return new TriggerOutcome(MapWallChanges.DoorDone(door.Door, trigger.DoorState),
+                    seen.SeesDoor(doc, door) ? TriggerLog.DoorChange(door.Door, before, trigger.DoorState) : null, OwnLine: true);
             }, "the door wasn't changed");
 
         // The light (stage 12), in place as LightSetter switches it: checked and set in one unit of work
@@ -523,6 +595,40 @@ public sealed class SceneTriggers
                         seen.Contains(token.Id) ? $"{template.Name} on {NameOf(token)}" : null);
                 }, $"{template?.Name ?? trigger.EffectName ?? "The effect"} wasn't put on {NameOf(token)}");
             }
+        }
+
+        // Damage (stage 24): a fixed SV through the damage path (armor absorbs), on the character as
+        // stored in one unit of work, as an exchange's hit is applied
+        if (trigger.DamageSV is { } sv)
+        {
+            var type = TriggerDamage.TypeOf(trigger);
+            var location = TriggerDamage.LocationOf(trigger);
+            foreach (var token in tokens.Where(t => t.CharacterId != null))
+            {
+                var characterId = token.CharacterId!.Value;
+                await Part(async () =>
+                {
+                    if (_combat == null)
+                        throw new InvalidOperationException("Damage can't be dealt here.");
+                    Combat.FixedDamageOutcome? dealt = null;
+                    await GmCharacterChange.RunAsync(tableId, characterId,
+                        async character => dealt = await _combat.ApplyFixedDamageAsync(character, sv, type, location),
+                        _characterPortal, _tableDal, _unitOfWork, syncClock: true);
+                    await PublishCharacterAsync(tableId, characterId, $"SV {sv} {type} damage", CharacterUpdateType.Damage);
+                    var forGm = $"dealt {NameOf(token)} {TriggerDamage.Describe(trigger)}: {dealt!.Dealt}"
+                        + (dealt.DurabilityChanges.Count > 0 ? $" (armor: {string.Join(", ", dealt.DurabilityChanges)})" : "")
+                        + (dealt.ConcentrationNote is { } broke ? $"; {broke}" : "");
+                    // The table reads it as an exchange's hit is logged, if the party sees them
+                    return new TriggerOutcome(forGm, seen.Contains(token.Id) ? $"{NameOf(token)} takes {dealt.Dealt}" : null);
+                }, $"{NameOf(token)} wasn't dealt the damage");
+            }
+        }
+
+        // Stairs (stage 24): to a spot on another scene of the table (the GM confirmed: stairs always ask)
+        if (trigger.MoveToSceneId is { } toSceneId && tokens.Count > 0)
+        {
+            var toScene = await StairsAsync(tableId, sceneId, toSceneId, trigger.MoveToScenePoint, tokens, seen, done);
+            return new TriggerRun(done, Names(tokens.Where(t => seen.Contains(t.Id)))) { MovedToSceneId = toScene };
         }
 
         // The move: into another region (free squares inside it, nearest its middle first) or to a point
@@ -574,7 +680,99 @@ public sealed class SceneTriggers
         return new TriggerRun(done, Names(tokens.Where(t => seen.Contains(t.Id))));
     }
 
-    private async Task PublishCharacterAsync(Guid tableId, int characterId, string effectName)
+    /// <summary>
+    /// Stairs (stage 24): takes <paramref name="tokens"/> (character tokens; objects never fire
+    /// triggers) from scene <paramref name="fromSceneId"/> to <paramref name="at"/> on scene
+    /// <paramref name="toSceneId"/> of the same table (its middle when null), spread over free squares
+    /// round it as the GM places the party. A character has one token per scene: one that already has a
+    /// token there has that token moved; else its token is made there as it was (name, art, size,
+    /// facing, light). Either way the token it had here goes. Read and moved in one unit of work, then
+    /// both scenes' views are told. Adds what was done to <paramref name="done"/>; returns the scene the
+    /// tokens went to, or null when none went.
+    /// </summary>
+    private async Task<int?> StairsAsync(Guid tableId, int fromSceneId, int toSceneId, MapPointDto? at,
+        IReadOnlyList<SceneTokenDto> tokens, PartyView seen, List<TriggerOutcome> done)
+    {
+        try
+        {
+            var (toName, moved) = await _unitOfWork.RunAsync(async () =>
+            {
+                SceneDto target;
+                try
+                {
+                    target = await _sceneDal.GetSceneAsync(toSceneId);
+                }
+                catch (NotFoundException)
+                {
+                    throw new InvalidOperationException(StairsGone);
+                }
+                if (target.TableId != tableId || target.Id == fromSceneId)
+                    throw new InvalidOperationException(StairsGone);
+                var grid = target.Document.Grid;
+                var (cx, cy) = SceneCommand.Clamp(target, at?.X ?? grid.WidthSquares / 2.0, at?.Y ?? grid.HeightSquares / 2.0);
+                // The tokens as stored now (one moved or removed since it fired stays where it is)
+                var going = new List<SceneTokenDto>();
+                foreach (var token in tokens)
+                {
+                    if (await _sceneDal.GetTokenAsync(token.Id) is { SceneId: var on, CharacterId: not null } now && on == fromSceneId)
+                        going.Add(now);
+                }
+                var there = await _sceneDal.GetTokensAsync(toSceneId);
+                var characters = going.Select(t => t.CharacterId!.Value).ToHashSet();
+                var occupied = there.Where(t => t.CharacterId is not { } id || !characters.Contains(id)).Select(t => new MapPoint(t.X, t.Y)).ToList();
+                List<MapPoint> spots = grid.Kind == MapGridKind.Square
+                    ? TokenLayout.Spread(new MapPoint(cx, cy), going.Count, grid.WidthSquares, grid.HeightSquares, occupied)
+                    : [];
+                for (var i = 0; i < going.Count; i++)
+                {
+                    var token = going[i];
+                    var (x, y) = i < spots.Count ? (spots[i].X, spots[i].Y) : (cx, cy);
+                    if (there.FirstOrDefault(t => t.CharacterId == token.CharacterId) is { } existing)
+                        await _sceneDal.MoveTokenAsync(existing.Id, x, y);
+                    else
+                        await _sceneDal.AddTokenAsync(new SceneTokenDto
+                        {
+                            SceneId = toSceneId,
+                            Kind = SceneTokenKind.Character,
+                            CharacterId = token.CharacterId,
+                            Name = token.Name,
+                            ImageId = token.ImageId,
+                            X = x,
+                            Y = y,
+                            Elevation = token.Elevation,
+                            Rotation = token.Rotation,
+                            SizeMeters = token.SizeMeters,
+                            Hidden = token.Hidden,
+                            Light = token.Light?.Copy()
+                        });
+                    await _sceneDal.RemoveTokenAsync(token.Id);
+                }
+                return (target.Name, going);
+            });
+            if (moved.Count == 0)
+                return null;
+            SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = fromSceneId });
+            SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = toSceneId });
+            var movedIds = moved.Select(t => t.Id).ToHashSet();
+            var all = tokens.Where(t => movedIds.Contains(t.Id)).ToList();
+            var named = all.Where(t => seen.Contains(t.Id)).ToList();
+            // Another scene's name can give the map away: the GM's only
+            done.Add(new TriggerOutcome($"took {Names(all)} to the scene {toName}", named.Count == 0 ? null : $"{Names(named)} left the map"));
+            return toSceneId;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Stairs of a region trigger at table {TableId} failed", tableId);
+            done.Add(new TriggerOutcome($"the tokens weren't taken to the other scene ({UserMessage(ex)})", null));
+            return null;
+        }
+    }
+
+    /// <summary>The stairs' scene was deleted, or isn't the table's (stage 24).</summary>
+    public const string StairsGone = "The scene the stairs go to is no longer at the table.";
+
+    private async Task PublishCharacterAsync(Guid tableId, int characterId, string what,
+        CharacterUpdateType kind = CharacterUpdateType.EffectAdded)
     {
         if (_publisher == null)
             return;
@@ -586,8 +784,8 @@ public sealed class SceneTriggers
             {
                 CharacterId = characterId,
                 CampaignId = tableId.ToString(),
-                UpdateType = CharacterUpdateType.EffectAdded,
-                Description = $"{effectName} from a map trigger"
+                UpdateType = kind,
+                Description = $"{what} from a map trigger"
             });
         }
         catch (Exception ex)
@@ -689,9 +887,30 @@ public class TriggerResolver : CommandBase<TriggerResolver>
         private set => LoadProperty(DoneProperty, value);
     }
 
+    public static readonly PropertyInfo<int?> ActivatedSceneIdProperty = RegisterProperty<int?>(nameof(ActivatedSceneId));
+    /// <summary>Stage 24: the scene the trigger's stairs went to, put up at the table as the GM asked (null: none).</summary>
+    public int? ActivatedSceneId
+    {
+        get => ReadProperty(ActivatedSceneIdProperty);
+        private set => LoadProperty(ActivatedSceneIdProperty, value);
+    }
+
     [Execute]
-    private async Task ExecuteAsync(Guid tableId, Guid promptId, bool apply,
-        [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers)
+    private Task ExecuteAsync(Guid tableId, Guid promptId, bool apply,
+        [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers, [Inject] IDataPortal<SceneActivator> activator) =>
+        ResolveAsync(tableId, promptId, apply, false, prompts, triggers, activator);
+
+    /// <summary>
+    /// Stage 24: with <paramref name="activateScene"/>, a trigger whose stairs took tokens to another
+    /// scene also puts that scene up at the table (as <see cref="SceneActivator"/> does).
+    /// </summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, Guid promptId, bool apply, bool activateScene,
+        [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers, [Inject] IDataPortal<SceneActivator> activator) =>
+        ResolveAsync(tableId, promptId, apply, activateScene, prompts, triggers, activator);
+
+    private async Task ResolveAsync(Guid tableId, Guid promptId, bool apply, bool activateScene,
+        TriggerPromptQueue prompts, SceneTriggers triggers, IDataPortal<SceneActivator> activator)
     {
         if (prompts.Get(promptId) is not { } prompt || prompt.TableId != tableId || prompts.Take(promptId) == null)
             throw new InvalidOperationException(PromptGone);
@@ -701,6 +920,19 @@ public class TriggerResolver : CommandBase<TriggerResolver>
         var run = await triggers.RunAsync(tableId, prompt.SceneId, prompt.RegionId, prompt.TriggerId, prompt.TokenIds);
         Done = string.Join("; ", run.Done.Select(d => d.ForGm));
         triggers.LogForTable(tableId, run, named: true);
+        if (activateScene && run.MovedToSceneId is { } sceneId)
+        {
+            try
+            {
+                ActivatedSceneId = (await activator.ExecuteAsync(tableId, SceneActivation.Scene, sceneId)).SceneId;
+                Done += "; put that scene up at the table";
+            }
+            catch (Exception ex)
+            {
+                // The move has happened; the GM can still put the scene up from the scene list
+                Done += $"; the scene wasn't put up at the table ({SceneTriggers.UserMessage(ex)})";
+            }
+        }
     }
 }
 

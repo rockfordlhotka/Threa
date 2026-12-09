@@ -316,7 +316,7 @@
         <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
                            OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="SceneDoors" Lights="SceneLights" Selected="selectedRegion"
                            OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync" OnRearm="RearmRegionAsync"
-                           OnFire="FireTriggerAsync" OnClose="CloseRegionAsync" Busy="regionBusy" ForScene="true" />
+                           OnFire="FireTriggerAsync" OnClose="CloseRegionAsync" Busy="regionBusy" ForScene="true" OtherScenes="otherScenes" />
     }
 
     @if (loaded && view?.HasScene != true)
