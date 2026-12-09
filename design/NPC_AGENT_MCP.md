@@ -305,6 +305,12 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   ½ cover, in its `Cover` unless walls give more; an NPC the GM hid from players never counts. The NPC's attacks carry the
   same facts (the GM's summary names who is in the way, as the NPC sees them: "someone" for one it doesn't), and
   `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s default) and `CoverNote`.
+  Stage 19 (design/BATTLE_MAP.md "Built (stage 19)"): an NPC's exchanges resolve as everyone's: the map's facts are taken
+  again as one resolves, so a ranged attack's side that moved meanwhile counts as moving (-2 AV / +2 TV) and the range,
+  cover and light the map filled in follow where the tokens are then (a value the agent named stays its own; one equal to
+  the map's counts as the map's); a target out of reach, beyond Extreme or out of sight calls it off, refunded. `attack`'s
+  and `defend`'s results say what changed (`Exchange.MapChanges`, and "On the map as it resolved: ..." in the message) or
+  why it was called off ("...was called off as it resolved: <reason>"); the tool descriptions say so.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.

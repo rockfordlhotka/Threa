@@ -466,7 +466,10 @@ public sealed class ExchangePayments : IDisposable
         new(LockInStatus.Ended,
             interaction?.State == TargetingState.Resolved
                 ? "This exchange has already resolved."
-                : "This exchange was called off.",
+                : interaction is { CalledOffAtResolution: true, CancelReason: { } why }
+                    // Stage 19: the map, read again as it came to resolve, called it off (refunded)
+                    ? $"This exchange was called off: {why}"
+                    : "This exchange was called off.",
             false);
 
     #endregion
@@ -713,6 +716,9 @@ public sealed class ExchangePayments : IDisposable
         // The hit and the attacker's aftermath land before the round's processing
         await SettleLockedAsync(books);
         now = _targeting.GetInteraction(id) ?? now;
+        // Stage 19: called off as it came to resolve (the map read again); its line, with the reason, is already logged
+        if (now is { State: TargetingState.Cancelled, CalledOffAtResolution: true })
+            return null;
         return now.State == TargetingState.Resolved
             ? $"{name} resolved as {occasion}" + (defenderLockedIn ? "." : " (passive defense).")
             : $"{name} was called off as {occasion}.";
@@ -977,6 +983,12 @@ public sealed class ExchangePayments : IDisposable
     // owed; a resolved exchange's were spent. The refunds run apart from whoever made the change
     private void OnInteractionChanged(object? sender, TargetingChangedEventArgs e)
     {
+        // Stage 19: called off as it came to resolve (the map read again: out of reach, range or sight); the table's log
+        // says why, whatever path resolved it (the refunds follow, below)
+        if (e.Change == TargetingChange.Cancelled && e.Interaction is { CalledOffAtResolution: true } off)
+            _activityLog.Publish(off.TableId,
+                $"{off.AttackerName}'s {AttackNoun(off.AttackerData.ActionType)} on {off.DefenderName} was called off and refunded: {off.CancelReason}",
+                off.AttackerName, ActivityCategory.Combat);
         bool owes;
         lock (_lock)
         {
@@ -1027,6 +1039,9 @@ public sealed class ExchangePayments : IDisposable
         if (owes)
             _ = Detached(() => SettleAsync(e.Interaction.InteractionId));
     }
+
+    private static string AttackNoun(TargetingActionType type) =>
+        type == TargetingActionType.Medical ? "medical action" : "attack";
 
     private static void Owe(Books books, ref Payment? payment)
     {

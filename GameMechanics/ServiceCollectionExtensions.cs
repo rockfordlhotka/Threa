@@ -50,6 +50,9 @@ public static class ServiceCollectionExtensions
 
         // Targeting interactions between attacker and defender (needs an ITimeEventPublisher,
         // e.g. from AddInMemoryMessaging)
+        // ...which take the battle map's facts again as each one resolves (stage 19: moving, range, cover, light; out of
+        // reach, range or sight calls it off)
+        services.AddSingleton<Messaging.IExchangeResolutionCheck, Map.MapResolutionCheck>();
         services.AddSingleton<Messaging.TargetingInteractionManager>();
         services.AddSingleton<Messaging.ITargetingInteractionManager>(sp =>
             sp.GetRequiredService<Messaging.TargetingInteractionManager>());

@@ -67,7 +67,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "last saw it, from get_surroundings' LastSeen, or a noise): whoever is there is attacked at +4 TV ranged, " +
                  "+2 melee (the spot within reach); if nobody is, the attack is still made (paid, rounds used) and misses, " +
                  "and the GM is told. The target's size (its species': " + SpeciesSizes.TvList + " against a ranged " +
-                 "attack; get_surroundings' Size) is filled in on its defense, with a map or without.")]
+                 "attack; get_surroundings' Size) is filled in on its defense, with a map or without. The map's facts are taken " +
+                 "again when the exchange resolves: if the NPC or its target moved meanwhile, a ranged attack counts that side as " +
+                 "moving (-2 AV, or +2 TV), and the range and cover follow where they are now (only what the map filled in: " +
+                 "a value you named stays yours); a target now out of reach, beyond Extreme range or out of sight calls the " +
+                 "attack off and refunds it (unless the GM allowed it). The result's MapChanges says what changed.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
@@ -128,7 +132,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "NPC can't see (in the dark, invisible, out of its sight: the map from its side) only Passive is allowed. " +
                  "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
                  "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack the target size modifier (size) starts at " +
-                 "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it).")]
+                 "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it). The map's " +
+                 "facts are taken again when the exchange resolves: cover, moving and light left at the map's suggestion " +
+                 "follow where the tokens are then (a value you named stays yours), and the result's MapChanges says what changed.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,

@@ -44,6 +44,11 @@
             <div class="alert alert-warning text-center">
                 <i class="bi bi-exclamation-triangle fs-1"></i>
                 <p class="mb-0 mt-2">This attack has been cancelled.</p>
+                @if (Interaction.CalledOffAtResolution && Interaction.CancelReason is { } why)
+                {
+                    @* Stage 19: the map, read again as it came to resolve, called it off (refunded) *@
+                    <p class="mb-0 mt-2 small called-off-reason">@why Its cost was refunded.</p>
+                }
             </div>
             <button class="btn btn-secondary w-100 mt-3" @onclick="Close">
                 <i class="bi bi-x-lg"></i> Close

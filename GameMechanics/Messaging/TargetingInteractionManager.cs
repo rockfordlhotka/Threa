@@ -24,6 +24,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     private readonly ITimeEventPublisher _publisher;
     private readonly IDiceRoller _diceRoller;
     private readonly ILogger<TargetingInteractionManager> _logger;
+    private readonly IExchangeResolutionCheck? _resolutionCheck;
     private readonly object _queueLock = new();
 
     /// <inheritdoc />
@@ -32,14 +33,18 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     /// <summary>How long a resolved or cancelled exchange is kept (to read its result) before it is forgotten.</summary>
     public TimeSpan FinishedRetention { get; set; } = TimeSpan.FromMinutes(5);
 
+    /// <param name="resolutionCheck">What is checked again as each exchange resolves (stage 19: the battle map's facts,
+    /// <see cref="Map.MapResolutionCheck"/>); none: exchanges resolve as their sides left them.</param>
     public TargetingInteractionManager(
         ITimeEventPublisher publisher,
         IDiceRoller diceRoller,
-        ILogger<TargetingInteractionManager> logger)
+        ILogger<TargetingInteractionManager> logger,
+        IExchangeResolutionCheck? resolutionCheck = null)
     {
         _publisher = publisher;
         _diceRoller = diceRoller;
         _logger = logger;
+        _resolutionCheck = resolutionCheck;
     }
 
     /// <summary>
@@ -321,7 +326,11 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     /// Cancels a targeting interaction. A resolved exchange stays resolved (its result may
     /// already be applied), and cancelling twice does nothing.
     /// </summary>
-    public async Task CancelAsync(Guid interactionId, string? reason = null)
+    public Task CancelAsync(Guid interactionId, string? reason = null) =>
+        CancelAsync(interactionId, reason, atResolution: false);
+
+    // CancelAsync; `atResolution`: called off as it came to resolve (stage 19, the map's facts taken again)
+    private async Task CancelAsync(Guid interactionId, string? reason, bool atResolution)
     {
         if (!_interactions.TryGetValue(interactionId, out var interaction))
         {
@@ -335,6 +344,8 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 return;
             }
             interaction.State = TargetingState.Cancelled;
+            interaction.CancelReason = reason;
+            interaction.CalledOffAtResolution = atResolution;
             interaction.UpdatedAt = DateTime.UtcNow;
         }
 
@@ -373,7 +384,37 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             return null;
         }
 
+        // Stage 19: what is checked again as it resolves (the battle map's facts taken again: moving, range, cover,
+        // light; out of reach, range or sight calls it off). Read before the exchange's lock (it's async), on the sides
+        // as they are; if a side changes meanwhile it is read again
+        ExchangeAtResolution? check = null;
+        TargetingAttackerData? checkedAttack = null;
+        TargetingDefenderData? checkedDefense = null;
+        for (int attempt = 0; _resolutionCheck != null && attempt < MaxResolutionChecks; attempt++)
+        {
+            lock (LockFor(interactionId))
+            {
+                if (IsFinished(interaction) || interaction.DefenderData == null)
+                    break; // as below
+                if (ReferenceEquals(checkedAttack, interaction.AttackerData) && ReferenceEquals(checkedDefense, interaction.DefenderData))
+                    break; // read on the sides as they are
+                checkedAttack = interaction.AttackerData;
+                checkedDefense = interaction.DefenderData;
+            }
+            try
+            {
+                check = await _resolutionCheck.CheckAsync(interaction, checkedAttack!, checkedDefense!);
+            }
+            catch (Exception ex)
+            {
+                // The map can't be read: the exchange resolves as its sides left it
+                _logger.LogWarning(ex, "Checking interaction {InteractionId} again at resolution failed; it resolves as it is", interactionId);
+                check = null;
+            }
+        }
+
         TargetingResolutionData resolution;
+        string? callOff = null;
         lock (LockFor(interactionId))
         {
             if (interaction.State == TargetingState.Resolved)
@@ -390,27 +431,36 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 return null;
             }
 
-            // The roll and the state change happen under the exchange's lock, so cancels, late
-            // updates and other resolves see either the whole result or none of it. If the
-            // resolver throws, nothing has changed and the exchange can still be cancelled.
-            var attackerData = interaction.AttackerData;
-            var defenderData = interaction.DefenderData;
-            if (attackerData.ActionType == TargetingActionType.RangedAttack)
+            // The check holds only for the sides it read (a side changed after the last read resolves as it is)
+            if (check != null && (!ReferenceEquals(checkedAttack, interaction.AttackerData) || !ReferenceEquals(checkedDefense, interaction.DefenderData)))
+                check = null;
+            if (check?.CallOff is { } reason)
             {
-                resolution = TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller);
-            }
-            else if (attackerData.ActionType == TargetingActionType.Medical)
-            {
-                resolution = TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller);
+                callOff = reason;
+                resolution = null!;
             }
             else
             {
-                resolution = TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller);
+                var attack = check?.Attack ?? interaction.AttackerData;
+                var defense = check?.Defense ?? interaction.DefenderData;
+                resolution = ResolveLocked(attack, defense);
+                if (check != null)
+                    resolution.MapChanges.AddRange(check.Changes);
+                // The sides as they resolved (what the result, the hit and the attacker's aftermath read)
+                interaction.AttackerData = attack;
+                interaction.DefenderData = defense;
+                interaction.Resolution = resolution;
+                interaction.State = TargetingState.Resolved;
+                interaction.UpdatedAt = DateTime.UtcNow;
             }
+        }
 
-            interaction.Resolution = resolution;
-            interaction.State = TargetingState.Resolved;
-            interaction.UpdatedAt = DateTime.UtcNow;
+        if (callOff != null)
+        {
+            // Called off and refunded (ExchangePayments follows the change), never rolled
+            _logger.LogInformation("Interaction {InteractionId} called off at resolution: {Reason}", interactionId, callOff);
+            await CancelAsync(interactionId, callOff, atResolution: true);
+            return null;
         }
 
         _logger.LogInformation("Resolved targeting interaction {InteractionId}: Hit={IsHit}, SV={SV}",
@@ -437,6 +487,19 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         return resolution;
     }
+
+    /// <summary>How many times the resolution check is read again when a side changes while it is read.</summary>
+    private const int MaxResolutionChecks = 3;
+
+    // The roll, under the exchange's lock, so cancels, late updates and other resolves see either the whole result or
+    // none of it. If the resolver throws, nothing has changed and the exchange can still be cancelled.
+    private TargetingResolutionData ResolveLocked(TargetingAttackerData attackerData, TargetingDefenderData defenderData) =>
+        attackerData.ActionType switch
+        {
+            TargetingActionType.RangedAttack => TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller),
+            TargetingActionType.Medical => TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller),
+            _ => TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller)
+        };
 
     /// <summary>
     /// Connects the publisher if nobody has yet. The GM and play pages connect it, but a

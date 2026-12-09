@@ -378,6 +378,35 @@ public class TargetingAttackerData
     public string? MapTargetName { get; init; }
 
     /// <summary>
+    /// A ranged attack's weapon's four range values (set with the weapon, <see cref="AttackOptions.BuildRanged"/>), so
+    /// the range category can be worked out again from the distance when the exchange resolves (stage 19); null for
+    /// other attacks.
+    /// </summary>
+    public WeaponRangeValues? WeaponRanges { get; init; }
+
+    /// <summary>
+    /// Stage 19: what the map changed on the attacker's side when the exchange resolved ("Alia moved: -2 AV"), for the
+    /// attack's breakdown; empty when nothing did (set only by <see cref="AtResolution"/>).
+    /// </summary>
+    public IReadOnlyList<string> MapChangesToAttack { get; init; } = [];
+
+    /// <summary>
+    /// Stage 19: what the map changed on the defender's TV when the exchange resolved ("Bram moved: +2 TV", "now at Long
+    /// range (TV 10)", "cover now half (Goblin in the way)"), for the defense's breakdown; empty when nothing did.
+    /// </summary>
+    public IReadOnlyList<string> MapChangesToDefense { get; init; } = [];
+
+    /// <summary>
+    /// The attack as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): with the map's facts
+    /// taken again (<paramref name="facts"/>, the range category from them, the refusal, which only a GM's allowance lets
+    /// through), the range and moving it resolves with, and what changed.
+    /// </summary>
+    public TargetingAttackerData AtResolution(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal,
+        RangeCategory? range, bool isMoving, IReadOnlyList<string> attackChanges, IReadOnlyList<string> defenseChanges) =>
+        WithCore(CurrentChoices(range, isMoving), null, facts, mapRange, refusal, MapOverride, BlindSpot, MapTargetName,
+            attackChanges, defenseChanges);
+
+    /// <summary>
     /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
     /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
     /// only the GM can let that attack go ahead). With <paramref name="fillMoving"/>, a ranged
@@ -454,7 +483,8 @@ public class TargetingAttackerData
 
     private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
         global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride,
-        global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName)
+        global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName,
+        IReadOnlyList<string>? attackChanges = null, IReadOnlyList<string>? defenseChanges = null)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -510,7 +540,10 @@ public class TargetingAttackerData
             MapOverride = mapOverride,
             MapTargetName = mapTargetName,
             BlindSpot = blindSpot,
-            MapEffects = MapEffects
+            MapEffects = MapEffects,
+            WeaponRanges = WeaponRanges,
+            MapChangesToAttack = attackChanges ?? [],
+            MapChangesToDefense = defenseChanges ?? []
         };
     }
 
@@ -520,6 +553,20 @@ public class TargetingAttackerData
     /// attacks, or one built without them (they are then looked up when it resolves).
     /// </summary>
     public global::GameMechanics.Map.MapShotEffects? MapEffects { get; init; }
+}
+
+/// <summary>
+/// A ranged weapon's four range values (COMBAT_SYSTEM.md "Weapon Range Categories"; range values, not meters), as the
+/// attack carries them (<see cref="TargetingAttackerData.WeaponRanges"/>).
+/// </summary>
+public sealed record WeaponRangeValues(int Short, int Medium, int Long, int Extreme)
+{
+    /// <summary>Whether the ranges are set (a weapon without a Short Range has unknown ranges: never out of range).</summary>
+    public bool HasRanges => Short > 0 && Extreme > 0;
+
+    /// <summary>The range category at <paramref name="rangeValue"/> (OutOfRange beyond Extreme); null without ranges.</summary>
+    public RangeCategory? CategoryAt(int rangeValue) =>
+        HasRanges ? RangeModifiers.DetermineRangeCategory(rangeValue, Short, Medium, Long, Extreme) : null;
 }
 
 /// <summary>
@@ -689,6 +736,37 @@ public class TargetingDefenderData
     /// class applies as rolled; each class of difference is a factor of 10.
     /// </summary>
     public int DamageClass { get; init; } = 1;
+
+    /// <summary>
+    /// The defense as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): a copy with the
+    /// cover, moving and light the map gives now (each changed only where the map had filled it in); everything else,
+    /// what was paid and the equipment attached at lock-in included, is kept.
+    /// </summary>
+    public TargetingDefenderData AtResolution(CoverType cover, bool isMoving, int lightTV) => new()
+    {
+        IsDefenseless = IsDefenseless,
+        MultipleActionPenalty = MultipleActionPenalty,
+        DefenseType = DefenseType,
+        IsMoving = isMoving,
+        Cover = cover,
+        LightTV = lightTV,
+        IsProne = IsProne,
+        IsCrouching = IsCrouching,
+        Size = Size,
+        DefenseCostType = DefenseCostType,
+        APBoost = APBoost,
+        FATBoost = FATBoost,
+        DodgeAS = DodgeAS,
+        ParryAS = ParryAS,
+        ShieldAS = ShieldAS,
+        ArmorAS = ArmorAS,
+        Armor = Armor,
+        Shield = Shield,
+        IsInParryMode = IsInParryMode,
+        ParryModeSkillName = ParryModeSkillName,
+        PaidFromHeldAP = PaidFromHeldAP,
+        DamageClass = DamageClass
+    };
 }
 
 /// <summary>
@@ -861,6 +939,13 @@ public class TargetingResolutionData
     /// Breakdown of defense calculation.
     /// </summary>
     public string DefenseBreakdown { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Stage 19 (design/BATTLE_MAP.md "Map facts at resolution"): what the battle map changed when the exchange resolved,
+    /// one line each ("Bram moved: +2 TV", "now at Long range (TV 10)", "cover now half (Goblin in the way)"); empty when
+    /// nothing did. Also in <see cref="AttackBreakdown"/> and <see cref="DefenseBreakdown"/>.
+    /// </summary>
+    public List<string> MapChanges { get; init; } = [];
 
     // === Physicality damage-bonus check (melee hits only) ===
 

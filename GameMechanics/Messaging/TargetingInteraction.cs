@@ -88,6 +88,16 @@ public class TargetingInteraction
     /// </summary>
     public TargetingResolutionData? Resolution { get; set; }
 
+    /// <summary>Why the exchange was called off (the reason given to <see cref="ITargetingInteractionManager.CancelAsync"/>), or null.</summary>
+    public string? CancelReason { get; set; }
+
+    /// <summary>
+    /// Stage 19: the exchange was called off when it came to resolve, because of where the tokens were then (out of
+    /// reach, beyond Extreme range, out of sight; <see cref="IExchangeResolutionCheck"/>); <see cref="CancelReason"/>
+    /// says why. Refunded as any called-off exchange.
+    /// </summary>
+    public bool CalledOffAtResolution { get; set; }
+
     /// <summary>
     /// When this interaction was created.
     /// </summary>

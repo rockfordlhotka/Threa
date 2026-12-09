@@ -53,6 +53,14 @@
                     </div>
                 </div>
 
+                @if (Resolution.MapChanges.Count > 0)
+                {
+                    @* Stage 19: the map's facts were taken again as the exchange resolved *@
+                    <div class="alert alert-info py-1 px-2 mt-2 mb-0 small map-changes-at-resolution">
+                        <i class="bi bi-map"></i> On the map as it resolved: @string.Join(", ", Resolution.MapChanges)
+                    </div>
+                }
+
                 <hr />
 
                 <div class="text-center">

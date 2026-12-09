@@ -117,6 +117,32 @@ restart: pages say the result wasn't applied). An exchange resolved without the 
 locked a side in (its sides confirmed straight through the manager, as some tests do) waits for an
 explicit call for that side.
 
+## The map at resolution (stage 19)
+
+(Rocky 2026-12-08, BATTLE_MAP.md "Map facts at resolution"; COMBAT_SYSTEM.md "Map facts at resolution".)
+Every path that resolves an exchange goes through `TargetingInteractionManager.ResolveInteractionAsync`
+(both sides locked in, the GM locking in a side, the end of the round's passive defense or forced
+resolution). Just before it rolls, it asks its `IExchangeResolutionCheck` (`Map.MapResolutionCheck`) for
+the sides as they resolve: the battle map's facts are read again server-side, from the tokens as they are
+now, and `Map.MapResolution.Apply` either
+
+- **calls it off** (out of reach, beyond Extreme, out of sight, unless the GM allowed the attack): the
+  manager cancels it with the reason (`TargetingInteraction.CancelReason`,
+  `CalledOffAtResolution`) instead of rolling, so it is refunded as any called-off exchange (both sides,
+  once, on the stored characters); the lock-in that would have resolved it returns **Ended** with "This
+  exchange was called off: <reason>", the table's log gets one line ("Ligo's attack on Brigand was called
+  off and refunded: ..."; the end of the round doesn't log it twice), the modal says why; or
+- **changes what the map filled in** (moving, range, cover, light; a value a side changed by hand stays):
+  the exchange resolves with the changed sides, which become its `AttackerData`/`DefenderData` (what the
+  hit and the attacker's aftermath read), and the result lists the changes (`TargetingResolutionData.MapChanges`,
+  and in the attack's and defense's breakdowns).
+
+Nothing is charged or refunded differently: the costs were paid at lock-in and stay as they were. The
+check is read before the exchange's lock (it is async) and only counts for the sides it read: a side
+changed meanwhile is read again (three times at most, then it resolves as it is). A map that can't be
+read resolves the exchange as its sides left it. This is the one way a defender's own movement can end an
+attack the attacker has locked in (stepping out of reach or out of sight before it resolves: Rocky's rule).
+
 ## End of round
 
 (Rocky 2026-12-06.) When the GM ends the round (`TableTimeService.AdvanceRoundsAsync`, also through
@@ -159,6 +185,10 @@ Nothing on the defender's side calls off an exchange the attacker has locked in 
   then. A defender no longer at the table (deleted, archived, removed) is different: they didn't
   escape, they're gone, so the attacker's page may call it off, and the end of the round does;
 - the GM table leaving unlocks its NPC defenses (as before), which also keeps the exchange open.
+
+The battle map is the exception (stage 19, Rocky 2026-12-08): a defender who steps out of reach, beyond
+the weapon's Extreme range or out of sight before the exchange resolves calls it off, refunded ("The map
+at resolution" above).
 
 The attacker (or the GM, for the attacker) may still call off their own attack before it resolves,
 and it is refunded.

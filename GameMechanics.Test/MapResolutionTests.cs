@@ -1,0 +1,615 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Principal;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Map;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Stage 19 (Rocky 2026-12-08, design/BATTLE_MAP.md "Map facts at resolution"): when a targeted exchange resolves, the
+/// battle map's facts are taken again from where the tokens are now. An attacker who moved since is moving (-2 AV), a
+/// defender who moved is moving (+2 TV), the range category and the cover follow the map; a value a side changed by
+/// hand stays theirs; out of reach, beyond Extreme or out of sight calls the exchange off and refunds it (unless the GM
+/// allowed it); the result says what changed.
+/// </summary>
+/// <remarks>1.5 m squares, Medium (1 m) tokens: Ligo at (1.5, 1.5), the Brigand 4 squares east (5 m between the edges,
+/// Range 3: a Bow's Short range, 4/5/6/7, TV 6).</remarks>
+[TestClass]
+public class MapResolutionTests : TestBase
+{
+    private const int PlayerId = 7;
+    private const double Mps = 1.5;
+    private static readonly Guid TableId = Guid.NewGuid();
+    private DeterministicDiceRoller _dice = new();
+    private int _sceneId;
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+    private ExchangePayments Payments => Services!.GetRequiredService<ExchangePayments>();
+    private ITargetingInteractionManager Targeting => Services!.GetRequiredService<ITargetingInteractionManager>();
+    private IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
+    private ISceneDal Scenes => Services!.GetRequiredService<ISceneDal>();
+    private MapQueries Queries => Services!.GetRequiredService<MapQueries>();
+
+    // Every attack below misses (4dF+ -10), so nothing but the AV and TV is rolled
+    private void Init(params int[] attackRolls)
+    {
+        _dice = new DeterministicDiceRoller().Queue4dFPlusResults(attackRolls.Length > 0 ? attackRolls : [-10]);
+        InitServices(seedData: false);
+        Payments.RetryInterval = TimeSpan.FromMilliseconds(50);
+    }
+
+    /// <summary>A stored character with 6 AP and 10 FAT (an NPC, or player 7's character).</summary>
+    private async Task<int> CharacterAsync(string name, bool isNpc)
+    {
+        var character = Characters.Create(isNpc ? 42 : PlayerId);
+        character.Name = name;
+        character.IsNpc = isNpc;
+        character = await character.SaveAsync();
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await dal.GetCharacterAsync(character.Id);
+        dto.ActionPointMax = 10;
+        dto.ActionPointAvailable = 6;
+        dto.FatValue = 10;
+        await dal.SaveCharacterAsync(dto);
+        return character.Id;
+    }
+
+    private async Task<(int AP, int FAT)> PoolsAsync(int id)
+    {
+        var stored = await Characters.FetchAsync(id);
+        return (stored.ActionPoints.Available, stored.Fatigue.Value);
+    }
+
+    /// <summary>Ligo (a player character), the Brigand and Bram (NPCs) at an active table in combat, with a scene up.</summary>
+    private async Task<(int Ligo, int Brigand, int Bram)> TableAsync(double brigandX = 5.5, double bramX = 3.5, double bramY = 8.5,
+        int widthSquares = 60, params MapWallDto[] walls)
+    {
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var bram = await CharacterAsync("Bram", isNpc: true);
+        var tables = Services!.GetRequiredService<ITableDal>();
+        await tables.SaveTableAsync(new GameTable
+        {
+            Id = TableId, Name = "Resolution", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1, IsInCombat = true, StartTimeSeconds = 0
+        });
+        foreach (var id in new[] { ligo, brigand, bram })
+            await tables.AddCharacterToTableAsync(new TableCharacter { TableId = TableId, CharacterId = id, PlayerId = 42, JoinedAt = DateTime.UtcNow });
+        var scene = await Scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = TableId,
+            Name = "Yard",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = widthSquares, HeightSquares = 20, MetersPerSquare = Mps },
+                Walls = walls.ToList()
+            }
+        });
+        _sceneId = scene.Id;
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = ligo, Name = "Ligo", X = 1.5, Y = 1.5 });
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = brigand, Name = "Brigand", X = brigandX, Y = 1.5 });
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = bram, Name = "Bram", X = bramX, Y = bramY });
+        await tables.SetActiveSceneAsync(TableId, scene.Id);
+        return (ligo, brigand, bram);
+    }
+
+    private async Task MoveAsync(int characterId, double x, double y)
+    {
+        var token = (await Scenes.GetTokensAsync(_sceneId)).Single(t => t.CharacterId == characterId);
+        await Scenes.MoveTokenAsync(token.Id, x, y);
+    }
+
+    private async Task SetMovedAsync(int characterId, double meters)
+    {
+        var token = (await Scenes.GetTokensAsync(_sceneId)).Single(t => t.CharacterId == characterId);
+        await Scenes.SetRoundMovementAsync(token.Id, meters, TokenRoundSprint.None);
+    }
+
+    private static readonly WeaponRangeValues BowRanges = new(4, 5, 6, 7);
+
+    /// <summary>A shot with a Bow (AS 10), built with the map's facts as AttackOptions.WithMap builds it.</summary>
+    private static TargetingAttackerData Bow(MapTargetFacts facts)
+    {
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Bow", WeaponDamageClass = 1,
+            ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, WeaponRanges = BowRanges
+        };
+        var category = BowRanges.CategoryAt(facts.RangeValue);
+        return attack.WithMap(facts, category, MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, "Brigand", category),
+            targetName: "Brigand");
+    }
+
+    /// <summary>A sword swing (AS 10), built with the map's facts.</summary>
+    private static TargetingAttackerData Sword(MapTargetFacts facts)
+    {
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.MeleeAttack, SkillAS = 10, WeaponName = "Sword", WeaponDamageClass = 1,
+            ActionCostType = ActionCostType.OneAPOneFat
+        };
+        return attack.WithMap(facts, null, MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts, "Brigand", weaponName: "Sword"),
+            targetName: "Brigand");
+    }
+
+    /// <summary>A passive defense (Dodge AS 9) at what the map suggests, as the defense panel starts it.</summary>
+    private static TargetingDefenderData Passive(TargetingAttackerData attack) => new()
+    {
+        DefenseType = DefenseType.Passive,
+        DodgeAS = 9,
+        Cover = MapTargeting.DefenderCover(attack),
+        IsMoving = MapTargeting.DefenderMoving(attack),
+        LightTV = MapTargeting.DefenderLightTV(attack)
+    };
+
+    private async Task<Guid> StartAsync(int attacker, int defender, TargetingAttackerData attack)
+    {
+        var (interaction, _) = await Targeting.StartInteractionAsync(TableId, attacker, "Ligo", defender, "Brigand", attack);
+        return interaction.InteractionId;
+    }
+
+    /// <summary>Both sides locked in (the attack first): the exchange resolves, or is called off.</summary>
+    private async Task<(TargetingInteraction Interaction, LockInResult Defense)> ResolveAsync(Guid id, TargetingDefenderData defense)
+    {
+        var attack = await Payments.LockInAttackAsync(Caller, id);
+        Assert.IsTrue(attack.Confirmed, attack.Message);
+        var lockIn = await Payments.LockInDefenseAsync(Caller, id, defense);
+        return (Targeting.GetInteraction(id)!, lockIn);
+    }
+
+    #region Moving
+
+    [TestMethod]
+    [DataRow(false, 6, DisplayName = "Nobody moved: Short range, TV 6")]
+    [DataRow(true, 8, DisplayName = "The Brigand stepped along: +2 TV")]
+    public async Task Resolve_RangedDefenderMovedSinceBuilt_PlusTwoTVAndSaysSo(bool moves, int tv)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        var id = await StartAsync(ligo, brigand, attack);
+        if (moves)
+            await MoveAsync(brigand, 6.5, 1.5); // still Short (6.5 m, Range 3)
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        var result = interaction.Resolution!;
+        Assert.AreEqual(tv, result.DefenderTV);
+        Assert.AreEqual(moves, interaction.DefenderData!.IsMoving);
+        if (moves)
+        {
+            CollectionAssert.AreEqual(new[] { "Brigand moved: +2 TV" }, result.MapChanges);
+            StringAssert.Contains(result.DefenseBreakdown, "+ 2 (moving)");
+            StringAssert.Contains(result.DefenseBreakdown, "on the map at resolution: Brigand moved: +2 TV");
+        }
+        else
+            Assert.AreEqual(0, result.MapChanges.Count);
+    }
+
+    [TestMethod]
+    public async Task Resolve_RangedAttackerMovedSinceBuilt_MinusTwoAV()
+    {
+        Init(-10);
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.IsFalse(attack.IsMoving, "Not moving when built");
+        var id = await StartAsync(ligo, brigand, attack);
+        await Payments.LockInAttackAsync(Caller, id);
+        await MoveAsync(ligo, 2.5, 1.5); // a step toward him: Range 2, still Short
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        var result = interaction.Resolution!;
+        Assert.AreEqual(10 - 2 - 10, result.AttackerAV, "-2 AV for moving");
+        Assert.IsTrue(interaction.AttackerData.IsMoving);
+        CollectionAssert.AreEqual(new[] { "Ligo moved: -2 AV" }, result.MapChanges);
+        StringAssert.Contains(result.AttackBreakdown, "- 2 (moving)");
+        StringAssert.Contains(result.AttackBreakdown, "on the map at resolution: Ligo moved: -2 AV");
+    }
+
+    // A move away and back (the token's round movement grew, its place didn't change) is still a move
+    [TestMethod]
+    public async Task Resolve_DefenderMovedAwayAndBack_CountsAsMoving()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        var id = await StartAsync(ligo, brigand, attack);
+        await SetMovedAsync(brigand, 3);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(8, interaction.Resolution!.DefenderTV);
+    }
+
+    // A melee attack: moving is a ranged modifier (closing in and striking is ordinary melee)
+    [TestMethod]
+    public async Task Resolve_MeleeDefenderShuffledWithinReach_NothingChanges()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandX: 2.5);
+        var attack = Sword(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.IsFalse(attack.IsRefusedByMap, attack.MapRefusal);
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 2.5, 2.2);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
+        Assert.IsFalse(interaction.DefenderData!.IsMoving);
+    }
+
+    #endregion
+
+    #region Range and cover
+
+    [TestMethod]
+    public async Task Resolve_DefenderMovedFarther_RangeCategoryFollowsTheMap()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.AreEqual(RangeCategory.Short, attack.Range);
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 14.5, 1.5); // 18.5 m: Range 5, Medium
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        var result = interaction.Resolution!;
+        Assert.AreEqual(RangeCategory.Medium, interaction.AttackerData.Range);
+        Assert.AreEqual(8 + 2, result.DefenderTV, "Medium (TV 8), moving");
+        CollectionAssert.AreEquivalent(new[] { "now at Medium range (TV 8)", "Brigand moved: +2 TV" }, result.MapChanges);
+        StringAssert.Contains(result.DefenseBreakdown, "Medium range (8)");
+    }
+
+    // The attacker chose Long by hand: it stays theirs, whatever the map says now
+    [TestMethod]
+    public async Task Resolve_RangeSetByHand_StaysTheAttackers()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand)).With(new AttackChoices { Range = RangeCategory.Long });
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 14.5, 1.5);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(RangeCategory.Long, interaction.AttackerData.Range);
+        Assert.AreEqual(10 + 2, interaction.Resolution!.DefenderTV, "Long (TV 10), moving");
+        CollectionAssert.AreEqual(new[] { "Brigand moved: +2 TV" }, interaction.Resolution.MapChanges);
+    }
+
+    [TestMethod]
+    public async Task Resolve_SomeoneSteppedIntoTheLineOfFire_HalfCoverNamingThem()
+    {
+        Init();
+        var (ligo, brigand, bram) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.AreEqual(CoverType.None, MapTargeting.DefenderCover(attack));
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(bram, 3.5, 1.5); // between them
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        var result = interaction.Resolution!;
+        Assert.AreEqual(CoverType.Half, interaction.DefenderData!.Cover);
+        Assert.AreEqual(6 + 1, result.DefenderTV, "Short, half cover");
+        CollectionAssert.AreEqual(new[] { "cover now half (Bram in the way)" }, result.MapChanges);
+        StringAssert.Contains(result.DefenseBreakdown, "+ 1 (Half cover)");
+    }
+
+    // A value the defender changed by hand stays theirs: cover they gave themselves, moving they unticked
+    [TestMethod]
+    public async Task Resolve_DefenseChangedByHand_StaysTheDefenders()
+    {
+        Init();
+        var (ligo, brigand, bram) = await TableAsync();
+        await SetMovedAsync(brigand, 2); // he had moved before the attack: the map ticks "moving"
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.IsTrue(MapTargeting.DefenderMoving(attack));
+        var defense = Passive(attack);
+        defense = new TargetingDefenderData
+        {
+            DefenseType = DefenseType.Passive, DodgeAS = 9, Cover = CoverType.ThreeQuarters, IsMoving = false,
+            LightTV = defense.LightTV
+        };
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(bram, 3.5, 1.5);
+        await MoveAsync(brigand, 6.5, 1.5);
+
+        var (interaction, _) = await ResolveAsync(id, defense);
+
+        Assert.AreEqual(CoverType.ThreeQuarters, interaction.DefenderData!.Cover, "His three-quarters, not the map's half");
+        Assert.IsFalse(interaction.DefenderData.IsMoving, "He unticked moving");
+        Assert.AreEqual(6 + 2, interaction.Resolution!.DefenderTV, "Short, three-quarters cover");
+        Assert.AreEqual(0, interaction.Resolution.MapChanges.Count);
+    }
+
+    // The attacker (an NPC agent's explicit moving: false) said it isn't moving although the map said it had moved
+    [TestMethod]
+    public async Task Resolve_AttackerUntickedMoving_StaysTheAttackers()
+    {
+        Init(-10);
+        var (ligo, brigand, _) = await TableAsync();
+        await SetMovedAsync(ligo, 2);
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.IsTrue(attack.IsMoving);
+        attack = attack.With(new AttackChoices { IsMoving = false });
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(ligo, 2.5, 1.5);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(10 - 10, interaction.Resolution!.AttackerAV);
+        Assert.AreEqual(0, interaction.Resolution.MapChanges.Count);
+    }
+
+    #endregion
+
+    #region Called off
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "Out of reach: called off and refunded")]
+    [DataRow(true, DisplayName = "The GM allowed it: it resolves")]
+    public async Task Resolve_MeleeTargetSteppedOutOfReach_CalledOffAndRefundedUnlessTheGmAllowedIt(bool allowedByGm)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandX: 2.5);
+        var attack = Sword(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        if (allowedByGm)
+            attack = attack.AllowedByGm();
+        var id = await StartAsync(ligo, brigand, attack);
+        await Payments.LockInAttackAsync(Caller, id); // still beside him: locks in
+        Assert.AreEqual((5, 9), await PoolsAsync(ligo));
+        await MoveAsync(brigand, 6.5, 1.5);
+        var log = WatchLog();
+
+        var lockIn = await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData
+        {
+            DefenseType = DefenseType.Dodge, DodgeAS = 9, DefenseCostType = ActionCostType.OneAPOneFat
+        });
+
+        var interaction = Targeting.GetInteraction(id)!;
+        if (allowedByGm)
+        {
+            Assert.AreEqual(TargetingState.Resolved, interaction.State);
+            return;
+        }
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        Assert.IsTrue(interaction.CalledOffAtResolution);
+        StringAssert.StartsWith(interaction.CancelReason, "Brigand is out of reach: 6.5 m away; the Sword reaches Range 1 (1 m).");
+        Assert.AreEqual(LockInStatus.Ended, lockIn.Status);
+        StringAssert.Contains(lockIn.Message, "out of reach");
+        await Payments.SettleAsync(id);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo), "The attack is refunded");
+        Assert.AreEqual((6, 10), await PoolsAsync(brigand), "...and the dodge");
+        lock (log)
+            Assert.IsTrue(log.Any(l => l.StartsWith("Ligo's attack on Brigand was called off and refunded: Brigand is out of reach")),
+                string.Join(" | ", log));
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "Beyond Extreme: called off")]
+    [DataRow(true, DisplayName = "The GM allowed it: shot at Extreme")]
+    public async Task Resolve_RangedTargetBeyondExtreme_CalledOffUnlessTheGmAllowedIt(bool allowedByGm)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        if (allowedByGm)
+            attack = attack.AllowedByGm();
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 40, 1.5); // 56.75 m: Range 8, beyond the Bow's Extreme 7
+
+        var (interaction, lockIn) = await ResolveAsync(id, Passive(attack));
+
+        if (!allowedByGm)
+        {
+            Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+            StringAssert.StartsWith(interaction.CancelReason, "Brigand is out of range: 56.8 m away (Range 8), beyond the Bow's Extreme range (7).");
+            StringAssert.Contains(lockIn.Message, "out of range");
+            await Payments.SettleAsync(id);
+            Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Refunded");
+            return;
+        }
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(RangeCategory.Extreme, interaction.AttackerData.Range);
+        CollectionAssert.Contains(interaction.Resolution!.MapChanges, "now at Extreme range (TV 12)");
+    }
+
+    [TestMethod]
+    public async Task Resolve_TargetSteppedBehindAWall_CalledOffOutOfSight()
+    {
+        Init();
+        var wall = new MapWallDto { Id = Guid.NewGuid(), A = new() { X = 8, Y = 0 }, B = new() { X = 8, Y = 6 } };
+        var (ligo, brigand, _) = await TableAsync(walls: wall);
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        Assert.IsFalse(attack.IsRefusedByMap, attack.MapRefusal);
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 10.5, 1.5);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        StringAssert.StartsWith(interaction.CancelReason, "Brigand can't be seen from here: the map shows no line of sight.");
+        await Payments.SettleAsync(id);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo));
+    }
+
+    // Firing blind at a spot keeps its own rules: nothing is taken again
+    [TestMethod]
+    public async Task Resolve_FiredBlindAtASpot_KeepsItsOwnRules()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand)).AimedBlindAt(new MapPoint(5.5, 1.5));
+        var id = await StartAsync(ligo, brigand, attack);
+        await MoveAsync(brigand, 40, 1.5);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
+    }
+
+    #endregion
+
+    #region End of round
+
+    // The round ends with the attack locked in and the defense never answered: it resolves against a passive defense
+    // with the map's facts as they are then
+    [TestMethod]
+    public async Task EndOfRoundAsync_DefenderMovedMeanwhile_ResolvesWithTheMapNow()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        var id = await StartAsync(ligo, brigand, attack);
+        await Payments.LockInAttackAsync(Caller, id);
+        await MoveAsync(brigand, 14.5, 1.5);
+
+        var lines = await Payments.EndOfRoundAsync(Caller, TableId);
+
+        var interaction = Targeting.GetInteraction(id)!;
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(8 + 2, interaction.Resolution!.DefenderTV, "Medium, moving");
+        CollectionAssert.AreEquivalent(new[] { "now at Medium range (TV 8)", "Brigand moved: +2 TV" }, interaction.Resolution.MapChanges);
+        StringAssert.Contains(lines.Single(), "passive defense");
+    }
+
+    [TestMethod]
+    public async Task EndOfRoundAsync_DefenderOutOfRangeNow_CalledOffAndRefunded()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        var id = await StartAsync(ligo, brigand, attack);
+        await Payments.LockInAttackAsync(Caller, id);
+        await MoveAsync(brigand, 40, 1.5);
+        var log = WatchLog();
+
+        var lines = await Payments.EndOfRoundAsync(Caller, TableId);
+
+        var interaction = Targeting.GetInteraction(id)!;
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        Assert.IsTrue(interaction.CalledOffAtResolution);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Refunded before the round moves on");
+        Assert.AreEqual(0, lines.Count, "Logged once, with the reason");
+        lock (log)
+            Assert.AreEqual(1, log.Count(l => l.Contains("was called off and refunded: Brigand is out of range")), string.Join(" | ", log));
+    }
+
+    #endregion
+
+    #region The rule (MapResolution.Apply)
+
+    private static MapTargetFacts Facts(int rangeValue = 3, MapSeenLight light = MapSeenLight.Bright, bool attackerMoving = false,
+        bool targetMoving = false, MapSighting sighting = MapSighting.Seen) => new()
+    {
+        Known = true, Meters = rangeValue * rangeValue, RangeValue = rangeValue, TargetLight = light,
+        AttackerMoving = attackerMoving, TargetMoving = targetMoving, TargetSighting = sighting
+    };
+
+    [TestMethod]
+    [DataRow(MapSeenLight.Dim, MapSeenLight.Bright, 0, "no light modifier now", DisplayName = "Dim, then lit: +1 goes")]
+    [DataRow(MapSeenLight.Bright, MapSeenLight.Dim, 1, "light now +1 TV (dim light on the target)", DisplayName = "Lit, then dim: +1")]
+    [DataRow(MapSeenLight.Bright, MapSeenLight.Unseen, 4, "light now +4 TV (firing blind)", DisplayName = "Only sensed now (in the dark): +4")]
+    public void Apply_LightOnTheTargetChanged_TheMapsLightFollows(MapSeenLight then, MapSeenLight now, int lightTV, string change)
+    {
+        var attack = Bow(Facts(light: then));
+        var resolved = MapResolution.Apply(attack, Passive(attack),
+            Facts(light: now, sighting: now == MapSeenLight.Unseen ? MapSighting.Sensed : MapSighting.Seen),
+            false, false, "Ligo", "Brigand");
+
+        Assert.IsNotNull(resolved);
+        Assert.IsNull(resolved.CallOff);
+        Assert.AreEqual(lightTV, resolved.Defense.LightTV);
+        CollectionAssert.AreEqual(new[] { change }, resolved.Changes.ToList());
+    }
+
+    [TestMethod]
+    public void Apply_TargetNeitherSeenNorSensedNow_CalledOffOutOfSight()
+    {
+        var attack = Bow(Facts());
+
+        var resolved = MapResolution.Apply(attack, Passive(attack), Facts(light: MapSeenLight.Unseen, sighting: MapSighting.Unseen),
+            false, false, "Ligo", "Brigand");
+
+        Assert.IsNotNull(resolved);
+        StringAssert.StartsWith(resolved.CallOff, "Ligo can't see Brigand any more.");
+    }
+
+    [TestMethod]
+    [DataRow(false, false, 0, DisplayName = "Nobody moved: nothing")]
+    [DataRow(true, false, 1, DisplayName = "The attacker moved")]
+    [DataRow(false, true, 1, DisplayName = "The defender moved")]
+    [DataRow(true, true, 2, DisplayName = "Both moved")]
+    public void Apply_MovedSince_TheMovingFlagsFollow(bool attackerMoved, bool defenderMoved, int changes)
+    {
+        var attack = Bow(Facts());
+
+        var resolved = MapResolution.Apply(attack, Passive(attack), Facts(), attackerMoved, defenderMoved, "Ligo", "Brigand");
+
+        Assert.AreEqual(changes, resolved?.Changes.Count ?? 0);
+        if (resolved != null)
+        {
+            Assert.AreEqual(attackerMoved, resolved.Attack.IsMoving);
+            Assert.AreEqual(defenderMoved, resolved.Defense.IsMoving);
+        }
+    }
+
+    // A medical action whose patient walked out of Range 1 is called off; nothing else changes for one
+    [TestMethod]
+    public void Apply_MedicalPatientOutOfReach_CalledOff()
+    {
+        var near = Facts(rangeValue: 1) with { Meters = 0.5 };
+        var attack = new TargetingAttackerData { ActionType = TargetingActionType.Medical, SkillName = "First aid" }
+            .WithMap(near, null, null, targetName: "Brigand");
+
+        var resolved = MapResolution.Apply(attack, new TargetingDefenderData(), Facts(rangeValue: 3), true, true, "Ligo", "Brigand");
+
+        Assert.IsNotNull(resolved);
+        StringAssert.StartsWith(resolved.CallOff, "Brigand is out of reach: 9 m away; a medical action needs the patient within Range 1 (1 m).");
+        Assert.IsNull(MapResolution.Apply(attack, new TargetingDefenderData(), near, true, true, "Ligo", "Brigand"), "In reach: as it is");
+    }
+
+    [TestMethod]
+    public void Apply_NoMapWhenBuiltOrNow_AsItIs()
+    {
+        var plain = new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack, CurrentLoadedAmmo = 1 };
+        Assert.IsNull(MapResolution.Apply(plain, new TargetingDefenderData(), Facts(), true, true, "Ligo", "Brigand"), "Built without a map");
+        var attack = Bow(Facts());
+        Assert.IsNull(MapResolution.Apply(attack, Passive(attack), MapTargetFacts.Unknown, true, true, "Ligo", "Brigand"), "No map now");
+    }
+
+    #endregion
+
+    /// <summary>The activity log lines published for the table, in order.</summary>
+    private List<string> WatchLog()
+    {
+        var lines = new List<string>();
+        Services!.GetRequiredService<IActivityLogService>().Subscribe(TableId, m => { lock (lines) lines.Add(m.Message); });
+        return lines;
+    }
+}

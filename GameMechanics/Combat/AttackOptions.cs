@@ -236,6 +236,8 @@ public sealed class AttackOptions
 
             AmmoDamageModifier = weapon.AmmoDamageModifier,
             MapEffects = weapon.MapEffects,
+            // Stage 19: the range category is worked out again from the distance when the exchange resolves
+            WeaponRanges = new WeaponRangeValues(weapon.ShortRange, weapon.MediumRange, weapon.LongRange, weapon.ExtremeRange),
             SupportsSingle = weapon.SupportsSingle,
             SupportsBurst = weapon.SupportsBurst,
             SupportsSuppression = weapon.SupportsSuppression,

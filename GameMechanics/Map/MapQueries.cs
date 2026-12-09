@@ -121,6 +121,20 @@ public sealed record MapTargetFacts
     /// on the defense (<see cref="MapTargeting.DefenderMoving"/>).</summary>
     public bool TargetMoving { get; init; }
 
+    /// <summary>
+    /// Whether the attacker saw the target, only sensed it (within 1.5 m in the dark) or neither, by its own eye
+    /// (stage 16's rules sight, <see cref="SceneRulesSight.SightingOf"/>; Seen when the map can't tell). Stage 19: a
+    /// target the attacker saw or sensed when the facts were taken and neither sees nor senses at resolution is out of
+    /// sight (<see cref="MapResolution"/>).
+    /// </summary>
+    public MapSighting TargetSighting { get; init; } = MapSighting.Seen;
+
+    // Stage 19: where the tokens were when these facts were taken (meters, and the meters each had moved this round), so
+    // the exchange can tell at resolution whether either moved since (MapResolution.MovedSince). Internal: the server's
+    // own record, never something a page or an agent is given; null when the token wasn't read (unknown, unseen)
+    internal MapTokenPlace? AttackerPlace { get; init; }
+    internal MapTokenPlace? TargetPlace { get; init; }
+
     /// <summary>"12.5 m (Range 4), in sight, half cover", for screens and agents; empty when unknown.</summary>
     public string Describe()
     {
@@ -213,15 +227,33 @@ public sealed class MapQueries
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
     public async Task<IReadOnlyDictionary<int, MapTargetFacts>> GetFactsAsync(Guid tableId, int attackerId, IEnumerable<int> targetIds)
     {
-        var ids = targetIds.Distinct().ToList();
-        var result = ids.ToDictionary(id => id, _ => MapTargetFacts.Unknown);
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         // The table's GM (or an administrator) and its NPC agent see every token; a player only what
         // players are shown
         var seesAll = await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
             || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
+        return await FactsAsync(tableId, attackerId, targetIds, seesAll);
+    }
 
+    /// <summary>
+    /// Stage 19 (Rocky 2026-12-08, "Map facts at resolution"): the facts for <paramref name="attackerId"/> attacking
+    /// <paramref name="targetId"/> on the table's active scene as it stands now, read when the exchange resolves
+    /// (<see cref="MapResolutionCheck"/>). The server's own reading (no caller is asked; nothing here goes to a page as
+    /// it is): every token counts as a GM's facts do, so the result can't depend on who locked in last; the people in
+    /// the way are still named only as the attacker's side may know them, and never an NPC the GM hid
+    /// (<see cref="MapCover.CountsInTheWay"/>). <see cref="MapTargetFacts.Unknown"/> without a map or either token.
+    /// </summary>
+    internal async Task<MapTargetFacts> GetFactsAtResolutionAsync(Guid tableId, int attackerId, int targetId) =>
+        (await FactsAsync(tableId, attackerId, [targetId], seesAll: true))[targetId];
+
+    // GetFactsAsync's work, once the caller is checked: `seesAll` gives every token's facts (the GM, the agent, the
+    // server at resolution); else only tokens players are shown that the attacker's side sees now
+    private async Task<IReadOnlyDictionary<int, MapTargetFacts>> FactsAsync(Guid tableId, int attackerId, IEnumerable<int> targetIds,
+        bool seesAll)
+    {
+        var ids = targetIds.Distinct().ToList();
+        var result = ids.ToDictionary(id => id, _ => MapTargetFacts.Unknown);
         var scene = await LoadActiveSceneAsync(tableId);
         if (scene?.TokenOf(attackerId) is not { } attacker || !seesAll && !SceneView.PlayersSee(attacker, scene.Scene.Document))
             return result;
@@ -242,7 +274,8 @@ public sealed class MapQueries
                 {
                     result[id] = MapTargetFacts.Unseen(MapMovement.IsMoving(attacker.MovedThisRound)) with
                     {
-                        AttackerLightLevel = rules?.LightAt(attacker)
+                        AttackerLightLevel = rules?.LightAt(attacker),
+                        AttackerPlace = Place(attacker, scene.MetersPerSquare)
                     };
                     continue;
                 }
@@ -263,7 +296,11 @@ public sealed class MapQueries
                     TargetMoving = MapMovement.IsMoving(target.MovedThisRound),
                     TargetLight = rules?.LightOn(target) ?? MapSeenLight.Bright,
                     AttackerLightLevel = rules?.LightAt(attacker),
-                    TargetLightLevel = rules?.LightAt(target)
+                    TargetLightLevel = rules?.LightAt(target),
+                    // Stage 19: where both stood and whether the attacker saw or sensed it, to compare at resolution
+                    TargetSighting = rules?.SightingOf(target) ?? MapSighting.Seen,
+                    AttackerPlace = Place(attacker, scene.MetersPerSquare),
+                    TargetPlace = Place(target, scene.MetersPerSquare)
                 };
             }
         }
@@ -552,6 +589,10 @@ public sealed class MapQueries
             SuggestedCover = MapCover.Suggest(exposure, attacker, target)
         };
     }
+
+    // Stage 19: where a token is now and how far it has moved this round, for "moved since" at resolution
+    private static MapTokenPlace Place(SceneTokenDto token, double metersPerSquare) =>
+        new(token.X * metersPerSquare, token.Y * metersPerSquare, token.Elevation, token.MovedThisRound);
 
     /// <summary>A stored token's footprint in meters.</summary>
     public static MapFootprint Footprint(SceneTokenDto token, double metersPerSquare) =>

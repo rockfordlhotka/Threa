@@ -44,7 +44,8 @@ public sealed record AgentExchangeResult(
     int FatigueDamage,
     int VitalityDamage,
     int Wounds,
-    string? Summary);
+    string? Summary,
+    IReadOnlyList<string>? MapChanges = null);
 
 /// <summary>What an NPC agent's proposed action came to.</summary>
 public sealed record AgentActionResult(
@@ -353,6 +354,10 @@ public class NpcAgentActions
 
         if (done?.State != TargetingState.Resolved || done.Resolution is null)
         {
+            // Stage 19: called off as it came to resolve (the map read again: out of reach, range or sight); refunded
+            if (CalledOffAtResolution(interaction.InteractionId) is { } off)
+                return AgentActionResult.From(AgentActionOutcome.Cancelled,
+                    $"The attack on {plan.Target.CharacterName} was called off as it resolved: {off.CancelReason} Its cost was refunded.", proposal.Id);
             // Called off by the target or the GM (the exchange gives the cost back, and the parry
             // mode it ended), or nobody answered in time: call it off. If it resolved meanwhile,
             // go on with the result
@@ -369,9 +374,9 @@ public class NpcAgentActions
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
-            exchange.IsHit
+            (exchange.IsHit
                 ? $"{npc.Name} hit {plan.Target.CharacterName} (SV {exchange.SuccessValue})."
-                : $"{npc.Name} missed {plan.Target.CharacterName} (SV {exchange.SuccessValue}).",
+                : $"{npc.Name} missed {plan.Target.CharacterName} (SV {exchange.SuccessValue}).") + MapChangesText(exchange),
             proposal.Id, exchange);
     }
 
@@ -598,7 +603,10 @@ public class NpcAgentActions
         var lockIn = await _exchange.LockInDefenseAsync(interactionId, defense);
         if (lockIn.Status == LockInStatus.Ended)
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
+                CalledOffAtResolution(interactionId) is { } off
+                    // Stage 19: the map, read again as it resolved, called it off (refunded)
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened; the defense's cost was refunded."
+                    : $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
         if (!lockIn.Confirmed)
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the defense can't be made now: {lockIn.Message}", proposal.Id);
@@ -610,7 +618,9 @@ public class NpcAgentActions
             // Called off: the exchange gives the cost back
             await _exchange.SettleAsync(interactionId);
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                $"{plan.Interaction.AttackerName} called off the attack; nothing happened, and the defense's cost was refunded.", proposal.Id);
+                CalledOffAtResolution(interactionId) is { } off
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened; the defense's cost was refunded."
+                    : $"{plan.Interaction.AttackerName} called off the attack; nothing happened, and the defense's cost was refunded.", proposal.Id);
         }
         if (done.State != TargetingState.Resolved || done.Resolution is null)
         {
@@ -628,9 +638,9 @@ public class NpcAgentActions
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
-            exchange.IsHit
+            (exchange.IsHit
                 ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s)."
-                : $"{npc.Name} avoided {done.AttackerName}'s attack.",
+                : $"{npc.Name} avoided {done.AttackerName}'s attack.") + MapChangesText(exchange),
             proposal.Id, exchange);
     }
 
@@ -1974,8 +1984,18 @@ public class NpcAgentActions
             r.FATDamage,
             r.VITDamage,
             r.WoundCount,
-            string.IsNullOrEmpty(r.DamageSummary) ? null : r.DamageSummary);
+            string.IsNullOrEmpty(r.DamageSummary) ? null : r.DamageSummary,
+            // Stage 19: what the battle map changed as it resolved (the facts taken again)
+            r.MapChanges.Count > 0 ? r.MapChanges.ToList() : null);
     }
+
+    // Stage 19: " On the map as it resolved: Bram moved: +2 TV, now at Long range (TV 10)." ("" when nothing changed)
+    private static string MapChangesText(AgentExchangeResult exchange) =>
+        exchange.MapChanges is { Count: > 0 } changes ? $" On the map as it resolved: {string.Join(", ", changes)}." : "";
+
+    // Stage 19: why an exchange was called off as it came to resolve (the map read again), for the agent; null otherwise
+    private TargetingInteraction? CalledOffAtResolution(Guid interactionId) =>
+        _targeting.GetInteraction(interactionId) is { CalledOffAtResolution: true } off ? off : null;
 
     private static string Describe(ActionCost cost) =>
         (cost.AP, cost.FAT) switch

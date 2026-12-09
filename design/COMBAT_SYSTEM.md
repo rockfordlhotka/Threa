@@ -328,9 +328,17 @@ side); only the GM's line on a miss names it. Someone past the wall the line of 
 isn't in the way. On a **miss** with someone in the line of fire (the single shot, or every round of a burst),
 the GM decides whether the shot hit them: nothing is rolled or applied.
 
-**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): the map's
-facts are taken again when the exchange resolves, so moving during it changes the range, the cover and
-the moving modifiers.
+**Map facts at resolution** (Rocky 2026-12-08, issue #293; built in BATTLE_MAP.md stage 19): the map's
+facts are taken again when the exchange **resolves**, from where the tokens are then, so moving during an
+exchange counts. Against a **ranged** attack, an attacker who moved since the attack was set up is
+**moving (-2 AV)** and a defender who moved is **moving (+2 TV)**; the **range category** (the base TV)
+and the **cover** come from where they are now; the light's modifier follows the light on the target now
+(melee too). Only what the map filled in follows it: a value a side **changed by hand stays theirs**. A
+target now **out of reach** (melee; a medical action's patient out of Range 1), **beyond Extreme range**
+(ranged) or **out of sight** (a wall now in the way, or the attacker neither sees nor senses it any more)
+**calls the exchange off**: both sides get back what they paid, and the reason is given. An attack the GM
+allowed anyway isn't called off (beyond Extreme it is shot at Extreme). Firing blind at a spot keeps its
+own rules. The result says what changed ("Bram moved: +2 TV", "now at Long range (TV 10)").
 
 ### Weapon Range Categories
 
