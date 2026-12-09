@@ -67,12 +67,21 @@
     [Parameter]
     public EventCallback OnCancel { get; set; }
 
+    /// <summary>The character lies prone on the battle map (stage 21): it crawls and can't sprint; the screen says so.</summary>
+    [Parameter]
+    public bool Prone { get; set; }
+
+    /// <summary>Why the battle map couldn't be read, if it couldn't: no sprint until it can.</summary>
+    [Parameter]
+    public string? MapError { get; set; }
+
     private SprintKind kind = SprintKind.Sprint;
     private ActionCostType costType = ActionCostType.OneAPOneFat;
 
     private ActionCost Cost => ActionCost.For(costType);
 
-    private string? Refusal => Character == null ? "No character." : CombatService.SprintRefusal(Character, kind, Cost);
+    private string? Refusal => Character == null ? "No character."
+        : MapError ?? CombatService.SprintRefusal(Character, kind, Cost, Prone);
 
     protected override void OnInitialized()
     {

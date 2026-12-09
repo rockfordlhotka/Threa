@@ -521,8 +521,18 @@ public class NpcAgentActions
     public async Task<(bool Prone, bool Crouching)> GetSuggestedPostureAsync(Guid tableId, Guid interactionId)
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
-        // As the NPC's token stands now (it may have dropped prone since the attack was made)
-        var now = await _map.PostureOfAsync(tableId, interaction.DefenderId);
+        // As the NPC's token stands now (it may have dropped prone since the attack was made); a map that can't be read
+        // leaves the attack's facts (a default never fails the defense)
+        Threa.Dal.Dto.TokenPosture? now;
+        try
+        {
+            now = await _map.PostureOfAsync(tableId, interaction.DefenderId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Reading the posture of NPC {NpcId} at table {TableId} failed; using the attack's map facts", interaction.DefenderId, tableId);
+            now = null;
+        }
         return (Map.MapTargeting.DefenderProne(interaction.AttackerData, now), Map.MapTargeting.DefenderCrouching(interaction.AttackerData, now));
     }
 

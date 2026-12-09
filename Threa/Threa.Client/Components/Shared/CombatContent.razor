@@ -78,7 +78,7 @@
                                   OnMedical="() => combatMode = CombatMode.Medical"
                                   OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
                                   OnRest="StartRest"
-                                  OnSprint="() => combatMode = CombatMode.Sprint"
+                                  OnSprint="OpenSprintAsync"
                                   OnActivate="() => combatMode = CombatMode.ActivateImplant"
                                   OnReload="StartReload"
                                   OnUnload="() => combatMode = CombatMode.Unload" />
@@ -257,7 +257,7 @@
     }
     else if (combatMode == CombatMode.Sprint)
     {
-        <SprintPanel Character="Character" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
+        <SprintPanel Character="Character" Prone="@sprintProne" MapError="@sprintMapError" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
     }
 </div>
 
@@ -788,6 +788,30 @@
 
         combatMode = CombatMode.Default;
         StateHasChanged();
+    }
+
+    // Stage 21: whether the character lies prone on the battle map, read when the Sprint screen opens, so the screen
+    // shows the refusal itself (and the map's error when it can't be read); ConfirmSprint reads it again
+    private bool sprintProne;
+    private string? sprintMapError;
+
+    private async Task OpenSprintAsync()
+    {
+        sprintProne = false;
+        sprintMapError = null;
+        if (Table != null && Character != null)
+        {
+            try
+            {
+                sprintProne = await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Reading the posture of character {CharacterId} failed", Character.Id);
+                sprintMapError = $"The battle map couldn't be read ({Threa.Services.UserErrors.Describe(ex)}): close this and try again.";
+            }
+        }
+        combatMode = CombatMode.Sprint;
     }
 
     // Sprints through CombatService (MOVEMENT.md): an action that ends concentration and parry

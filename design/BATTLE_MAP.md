@@ -1726,7 +1726,8 @@ Modifiers"):
   token's posture: a metered move of a prone token is checked against the crawl, and a move with a sprint is refused
   (`MapMovement.ProneSprintRefusal`) before anything is paid. The limit follows the posture now, so after standing up the
   round's `MovedThisRound` (crawled meters included) counts against 4 m (or a sprint's). The Play page's Sprint tile (no
-  map) reads its own token's posture (`MapQueries.PostureOfAsync`, which always gives a player their own character's) and
+  map) reads its own token's posture when its screen opens, which then shows the refusal with Sprint disabled
+  (`SprintPanel.Prone`), and again at Sprint (`MapQueries.PostureOfAsync`, which always gives a player their own character's) and
   `CombatService.Sprint`/`SprintRefusal(..., prone)` refuse a prone character's sprint (nothing paid); a map that can't be
   read refuses the sprint rather than allow it, and `TokenSprintRecorder` records no sprint on a prone token.
   `SceneTokenInfo.Posture` and `RoundLimitMeters` (1 m prone) feed the Map tab's "Moved x / 1 m this round (crawling)".
