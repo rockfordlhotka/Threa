@@ -172,7 +172,8 @@
                         <div>
                             <label class="form-label mb-0" title="A fixed SV dealt to the token's character as a hit is: armor absorbs it. Nothing is rolled for the trigger itself.">Damage (SV)</label>
                             <div class="input-group input-group-sm">
-                                <input type="number" class="form-control" style="width: 5em" min="@MapRegionChanges.MinDamageSV" max="@MapRegionChanges.MaxDamageSV" placeholder="None"
+                                @* Keyed so that a value clamped or cleared to what was stored already (0, 50) shows as stored *@
+                                <input @key="(t.Id, damageVersion)" type="number" class="form-control" style="width: 5em" min="@MapRegionChanges.MinDamageSV" max="@MapRegionChanges.MaxDamageSV" placeholder="None"
                                        value="@t.DamageSV" @onchange="e => SetDamage(t, e)" data-testid="trigger-damage-sv" />
                                 @if (t.DamageSV != null)
                                 {
@@ -375,6 +376,7 @@
     private Guid? templatesFor;
     private bool templatesLoaded;
     private int effectSelectVersion;
+    private int damageVersion;
     private bool addingTemplate;
     private const string NewEffectChoice = "new";
 
@@ -476,8 +478,10 @@
         : t.MoveToRegionId?.ToString() ?? (t.MoveToPoint != null ? "point" : "");
 
     // Stage 24: an empty SV (or one below 1) is no damage; Bashing at the torso until the GM picks otherwise
-    private static void SetDamage(MapRegionTriggerDto t, ChangeEventArgs e)
+    private void SetDamage(MapRegionTriggerDto t, ChangeEventArgs e)
     {
+        // The box is drawn again with the value as stored, whatever was typed
+        damageVersion++;
         if (int.TryParse((string?)e.Value, out var sv) && sv >= MapRegionChanges.MinDamageSV)
         {
             t.DamageSV = Math.Min(sv, MapRegionChanges.MaxDamageSV);

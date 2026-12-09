@@ -73,18 +73,21 @@ public sealed record TriggerPrompt
 /// layer Secret room"); <see cref="ForTable"/> what the table may read in its activity log (null:
 /// nothing: a message to one player, a door the party hasn't seen, a token the party doesn't see, a
 /// failure). <see cref="OwnLine"/> (stage 24): a sentence of its own in the log ("A door opens.", "The
-/// scene changes."), never tied to who set the trigger off.
+/// scene changes."), never tied to who set the trigger off. <see cref="Failed"/>: a part that wasn't
+/// done (the GM's page shows it as an error).
 /// </summary>
-public sealed record TriggerOutcome(string ForGm, string? ForTable, bool OwnLine = false);
+public sealed record TriggerOutcome(string ForGm, string? ForTable, bool OwnLine = false, bool Failed = false);
 
 /// <summary>
 /// What one firing of a trigger did, and whom the table may be told set it off (the tokens the party
 /// sees; empty: nobody). <see cref="MovedToSceneId"/>: the scene its stairs took a token to (stage 24;
-/// null: none did).
+/// null: none did). <see cref="Failed"/>: some part wasn't done.
 /// </summary>
 public sealed record TriggerRun(IReadOnlyList<TriggerOutcome> Done, string TableName)
 {
     public int? MovedToSceneId { get; init; }
+
+    public bool Failed => Done.Any(d => d.Failed);
 }
 
 /// <summary>The trigger log's own lines (stage 24, design/BATTLE_MAP.md "Decisions on #293", question 39).</summary>
@@ -463,9 +466,12 @@ public sealed class SceneTriggers
     /// the scene): what concerns the scene (the table's message, layers, the door, the light) once, what
     /// concerns a token (its player's message, the effect, the move) for each. Returns what was done,
     /// one outcome each; a part that fails says so and the rest goes on. Throws
-    /// <see cref="InvalidOperationException"/> when the region or trigger is gone.
+    /// <see cref="InvalidOperationException"/> when the region or trigger is gone. With
+    /// <paramref name="stairsOnly"/> (stage 24: a prompt answered after its scene was taken down) only
+    /// the stairs are taken; the rest is skipped, and the GM is told so.
     /// </summary>
-    internal async Task<TriggerRun> RunAsync(Guid tableId, int sceneId, Guid regionId, Guid triggerId, IReadOnlyList<Guid> tokenIds)
+    internal async Task<TriggerRun> RunAsync(Guid tableId, int sceneId, Guid regionId, Guid triggerId, IReadOnlyList<Guid> tokenIds,
+        bool stairsOnly = false)
     {
         SceneDto scene;
         try
@@ -498,8 +504,26 @@ public sealed class SceneTriggers
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "Part of region trigger {TriggerId} at table {TableId} failed", triggerId, tableId);
-                done.Add(new TriggerOutcome($"{failed} ({UserMessage(ex)})", null));
+                done.Add(new TriggerOutcome($"{failed} ({UserMessage(ex)})", null, Failed: true));
             }
+        }
+
+        // Stage 24: the scene is no longer up (the GM put the stairs' scene up, or another): the stairs
+        // still take the tokens that set it off, but the door, layers, light, message, effect, damage and
+        // move are for a map players no longer see, so they aren't done (nor logged)
+        if (stairsOnly)
+        {
+            int? moved = null;
+            if (trigger.MoveToSceneId is not { } stairsTo || tokenIds.Count == 0)
+                // No stairs (any more): nothing of it is done
+                done.Add(new TriggerOutcome(NotDoneOffMap, null, Failed: true));
+            else
+            {
+                moved = await StairsAsync(tableId, sceneId, stairsTo, trigger.MoveToScenePoint, tokens, seen, done);
+                if (HasPartsBesidesStairs(trigger))
+                    done.Add(new TriggerOutcome(SkippedOffMap, null));
+            }
+            return new TriggerRun(done, Names(tokens.Where(t => seen.Contains(t.Id)))) { MovedToSceneId = moved };
         }
 
         // The message: to the table (its log and every map), or to each token's player
@@ -653,7 +677,7 @@ public sealed class SceneTriggers
         (double X, double Y)? to = targetRegion != null ? RegionTriggers.Middle(targetRegion)
             : trigger.MoveToRegionId == null && trigger.MoveToPoint is { } point ? (point.X, point.Y) : null;
         if (to == null && trigger.MoveToRegionId != null && tokens.Count > 0)
-            done.Add(new TriggerOutcome("the token wasn't moved (the region it goes to is gone)", null));
+            done.Add(new TriggerOutcome("the token wasn't moved (the region it goes to is gone)", null, Failed: true));
         if (to is { } destination && tokens.Count > 0)
             await Part(async () =>
             {
@@ -774,7 +798,7 @@ public sealed class SceneTriggers
             });
             if (moved.Count == 0)
             {
-                done.Add(new TriggerOutcome("the tokens weren't taken to the other scene (they are no longer on this scene)", null));
+                done.Add(new TriggerOutcome("the tokens weren't taken to the other scene (they are no longer on this scene)", null, Failed: true));
                 return null;
             }
             SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = fromSceneId });
@@ -789,13 +813,29 @@ public sealed class SceneTriggers
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "Stairs of a region trigger at table {TableId} failed", tableId);
-            done.Add(new TriggerOutcome($"the tokens weren't taken to the other scene ({UserMessage(ex)})", null));
+            done.Add(new TriggerOutcome($"the tokens weren't taken to the other scene ({UserMessage(ex)})", null, Failed: true));
             return null;
         }
     }
 
     /// <summary>The stairs' scene was deleted, or isn't the table's (stage 24).</summary>
     public const string StairsGone = "The scene the stairs go to is no longer at the table.";
+
+    /// <summary>Whether <paramref name="sceneId"/> is the scene up at the table now.</summary>
+    internal async Task<bool> IsActiveSceneAsync(Guid tableId, int sceneId) =>
+        (await _tableDal.GetTableAsync(tableId)).ActiveSceneId == sceneId;
+
+    /// <summary>A stairs prompt answered after its scene was taken down: the stairs were taken, the rest wasn't done (stage 24).</summary>
+    public const string SkippedOffMap = "the rest of the trigger was skipped (that map is no longer up)";
+
+    /// <summary>A prompt answered after its scene was taken down whose trigger has no stairs (any more) (stage 24).</summary>
+    public const string NotDoneOffMap = "the trigger wasn't carried out (that map is no longer up)";
+
+    /// <summary>Whether <paramref name="trigger"/> does anything besides its stairs (and telling the GM).</summary>
+    private static bool HasPartsBesidesStairs(MapRegionTriggerDto trigger) =>
+        trigger.Message is { Length: > 0 } || trigger.RevealLayerId != null || trigger.HideLayerId != null
+        || trigger.DoorId != null || trigger.LightId != null || trigger.EffectTemplateId != null
+        || trigger.DamageSV != null || trigger.MoveToRegionId != null || trigger.MoveToPoint != null;
 
     private async Task PublishCharacterAsync(Guid tableId, int characterId, string what,
         CharacterUpdateType kind = CharacterUpdateType.EffectAdded)
@@ -921,6 +961,14 @@ public class TriggerResolver : CommandBase<TriggerResolver>
         private set => LoadProperty(ActivatedSceneIdProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> FailedProperty = RegisterProperty<bool>(nameof(Failed));
+    /// <summary>Some part of it wasn't done (<see cref="Done"/> says which and why), or the scene wasn't put up as asked.</summary>
+    public bool Failed
+    {
+        get => ReadProperty(FailedProperty);
+        private set => LoadProperty(FailedProperty, value);
+    }
+
     [Execute]
     private Task ExecuteAsync(Guid tableId, Guid promptId, bool apply,
         [Inject] TriggerPromptQueue prompts, [Inject] SceneTriggers triggers, [Inject] IDataPortal<SceneActivator> activator) =>
@@ -943,8 +991,12 @@ public class TriggerResolver : CommandBase<TriggerResolver>
         Done = string.Empty;
         if (!apply || prompt.IsNotice)
             return;
-        var run = await triggers.RunAsync(tableId, prompt.SceneId, prompt.RegionId, prompt.TriggerId, prompt.TokenIds);
+        // Stage 24: a prompt kept when the GM put another scene up (stairs to it) is for a map players no
+        // longer see: only its stairs are taken
+        var stairsOnly = !await triggers.IsActiveSceneAsync(tableId, prompt.SceneId);
+        var run = await triggers.RunAsync(tableId, prompt.SceneId, prompt.RegionId, prompt.TriggerId, prompt.TokenIds, stairsOnly);
         Done = string.Join("; ", run.Done.Select(d => d.ForGm));
+        Failed = run.Failed;
         triggers.LogForTable(tableId, run, named: true);
         if (activateScene && run.MovedToSceneId is { } sceneId)
         {
@@ -961,6 +1013,7 @@ public class TriggerResolver : CommandBase<TriggerResolver>
             {
                 // The move has happened; the GM can still put the scene up from the scene list
                 Done += $"; the scene wasn't put up at the table ({SceneTriggers.UserMessage(ex)})";
+                Failed = true;
             }
         }
     }
@@ -988,12 +1041,21 @@ public class TriggerFirer : CommandBase<TriggerFirer>
         private set => LoadProperty(DoneProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> FailedProperty = RegisterProperty<bool>(nameof(Failed));
+    /// <summary>Some part of it wasn't done (<see cref="Done"/> says which and why).</summary>
+    public bool Failed
+    {
+        get => ReadProperty(FailedProperty);
+        private set => LoadProperty(FailedProperty, value);
+    }
+
     [Execute]
     private async Task ExecuteAsync(Guid tableId, Guid regionId, Guid triggerId,
         [Inject] SceneTriggers triggers)
     {
         var run = await triggers.FireByHandAsync(tableId, regionId, triggerId);
         Done = string.Join("; ", run.Done.Select(d => d.ForGm));
+        Failed = run.Failed;
         triggers.LogForTable(tableId, run, named: false);
     }
 }

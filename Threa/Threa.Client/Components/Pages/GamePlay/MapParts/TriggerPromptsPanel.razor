@@ -125,9 +125,9 @@
         {
             var result = await resolverPortal.ExecuteAsync(TableId, prompt.Id, apply, apply && activate.Contains(prompt.Id));
             activate.Remove(prompt.Id);
-            // A part that couldn't be done says so in what was done; otherwise the GM reads what was
-            // done (the damage dealt, stage 24)
-            if (apply && result.Done?.Contains("wasn't") == true)
+            // A part that couldn't be done (Failed) shows as an error with what was done; otherwise the
+            // GM reads what was done (the damage dealt, stage 24)
+            if (apply && result.Failed)
                 error = $"{prompt.RegionName}: {result.Done}.";
             else if (apply && !prompt.IsNotice && !string.IsNullOrEmpty(result.Done))
                 applied = $"{prompt.RegionName}: {result.Done}.";

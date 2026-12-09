@@ -1666,7 +1666,13 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   (`TriggerRun.MovedToSceneId`; `ActivatedSceneId` says it was). Putting a scene up drops the prompts for
   other scenes (`TriggerPromptQueue.KeepOnlyScene`), but a waiting stairs prompt to the scene now up stays (it
   still makes sense: another party member's stairs); the checkbox says beforehand how many others would go
-  (`WouldDrop`), and what applying did says how many went (`SceneActivator.DroppedPrompts`). In one unit of work: the target scene is
+  (`WouldDrop`), and what applying did says how many went (`SceneActivator.DroppedPrompts`). Such a prompt,
+  applied once its own scene is no longer up, takes **only its stairs** (`RunAsync`'s `stairsOnly`: the
+  door, layers, light, message, effect, damage and move are for a map players no longer see, so they
+  aren't done or logged); the GM reads "the rest of the trigger was skipped (that map is no longer up)"
+  (`SceneTriggers.SkippedOffMap`). What applying did says whether a part wasn't done
+  (`TriggerOutcome.Failed`, `TriggerRun.Failed`, `TriggerResolver.Failed`, `TriggerFirer.Failed`): the
+  Map triggers card and the Fire button show that as an error, not by reading the text. In one unit of work: the target scene is
   read (gone, or not the table's: "The scene the stairs go to is no longer at the table.", the token
   stays), the tokens as stored now (one moved off the scene since stays), spread over free squares round
   the point as the GM places the party (`TokenLayout.Spread`, square grids); a character that already has

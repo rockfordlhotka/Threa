@@ -389,6 +389,87 @@ public class MapTriggerActionTests : TestBase
     }
 
     [TestMethod]
+    public async Task Stairs_AppliedAfterItsSceneWasTakenDown_OnlyTheStairsAreTaken()
+    {
+        var w = await SetupAsync();
+        // One trigger with stairs, damage and a message to the table: Alia and the goblin each set it off
+        var trap = Stairs(w);
+        trap.DamageSV = 2;
+        trap.DamageType = "Bashing";
+        trap.Message = "The floor gives way!";
+        trap.MessageTo = MapTriggerMessageTo.Table;
+        await BandAsync(w, trap);
+        await MoveAsAliceAsync(w, 6, 2.5);
+        var goblin = await PlaceAsync(w, w.Npc, 2.5, 6.5);
+        SignInAsGm();
+        await Portal<TokenMover>().ExecuteAsync(w.TableId, goblin, 6.0, 6.5);
+        var pending = Prompts.GetPending(w.TableId);
+        var aliaStairs = pending.Single(p => p.TokenIds.Contains(w.AliceToken));
+        var goblinStairs = pending.Single(p => p.TokenIds.Contains(goblin));
+        var first = await Portal<TriggerResolver>().ExecuteAsync(w.TableId, aliaStairs.Id, true, true);
+        Assert.AreEqual(w.CellarId, first.ActivatedSceneId);
+        Assert.IsFalse(first.Failed);
+
+        TriggerResolver? second = null;
+        var log = await CollectLogAsync(w.TableId, async () =>
+            second = await Portal<TriggerResolver>().ExecuteAsync(w.TableId, goblinStairs.Id, true, false));
+
+        // The stairs are taken: the goblin follows her down
+        Assert.IsTrue((await SceneDal.GetTokensAsync(w.CellarId)).Any(t => t.CharacterId == w.Npc));
+        Assert.IsFalse((await SceneDal.GetTokensAsync(w.SceneId)).Any(t => t.CharacterId == w.Npc));
+        StringAssert.Contains(second!.Done, "took Goblin to the scene Cellar");
+        // The rest is for a map players no longer see: not done, not logged, and the GM is told
+        StringAssert.Contains(second.Done, SceneTriggers.SkippedOffMap);
+        Assert.IsFalse(second.Done!.Contains("dealt"), second.Done);
+        Assert.IsFalse(second.Failed, "skipping isn't a failure");
+        var npc = await CharacterAsync(w.Npc);
+        Assert.AreEqual(0, npc.Fatigue.PendingDamage + npc.Vitality.PendingDamage, "no damage on the old map");
+        Assert.IsFalse(log.Any(m => m.Contains("The floor gives way") || m.Contains("takes")), string.Join(" | ", log));
+    }
+
+    // ----- What the GM's page shows as an error (Failed) -----
+
+    [TestMethod]
+    public async Task Failed_StairsToADeletedScene_IsAFailure()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Stairs(w));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        SignInAsGm();
+        await Portal<SceneDeleter>().ExecuteAsync(w.TableId, w.CellarId);
+
+        var resolver = await ApplyAsync(w);
+
+        StringAssert.Contains(resolver.Done, "weren't taken to the other scene");
+        Assert.IsTrue(resolver.Failed, "a \"weren't\" is as much a failure as a \"wasn't\"");
+        Assert.AreEqual(w.SceneId, (await SceneDal.GetTokenAsync(w.AliceToken))!.SceneId);
+    }
+
+    [TestMethod]
+    public async Task Failed_TokenGoneFromTheScene_IsAFailure_ASuccessIsNot()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Stairs(w), Damage(2));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        SignInAsGm();
+        var damage = Prompts.GetPending(w.TableId).Single(p => p.ToSceneId == null);
+        var done = await Portal<TriggerResolver>().ExecuteAsync(w.TableId, damage.Id, true, false);
+        Assert.IsFalse(done.Failed, done.Done);
+        await Portal<TokenRemover>().ExecuteAsync(w.TableId, w.AliceToken);
+
+        var resolver = await ApplyAsync(w);
+
+        Assert.IsTrue(resolver.Failed, resolver.Done);
+    }
+
+    [TestMethod]
+    public void Failed_RunIsFailedWhenAnyPartIs()
+    {
+        Assert.IsFalse(new TriggerRun([new TriggerOutcome("moved Alia", "Alia moved")], "Alia").Failed);
+        Assert.IsTrue(new TriggerRun([new TriggerOutcome("moved Alia", null), new TriggerOutcome("the door wasn't changed", null, Failed: true)], "").Failed);
+    }
+
+    [TestMethod]
     public async Task Stairs_ApplyAndPutUp_MakesThatSceneActive()
     {
         var w = await SetupAsync();

@@ -203,7 +203,12 @@ public partial class MapView
     private async Task FireTriggerAsync((Guid RegionId, Guid TriggerId) which)
     {
         TriggerFirer? fired = null;
-        if (await RunRegionCommandAsync(async () => fired = await FirerPortal.ExecuteAsync(TableId, which.RegionId, which.TriggerId), "The trigger wasn't fired"))
+        if (!await RunRegionCommandAsync(async () => fired = await FirerPortal.ExecuteAsync(TableId, which.RegionId, which.TriggerId), "The trigger wasn't fired"))
+            return;
+        // A part that couldn't be done (Failed) shows as an error with what was done
+        if (fired?.Failed == true)
+            actionError = $"Fired: {fired.Done}.";
+        else
             notice = string.IsNullOrEmpty(fired?.Done) ? "Fired: nothing to do (no one it is for is inside)." : $"Fired: {fired!.Done}.";
     }
 
