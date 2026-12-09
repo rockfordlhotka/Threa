@@ -59,6 +59,8 @@ public readonly record struct ActionRoll(int AbilityScore, int MultipleActionPen
 /// after a success), or 0.</param>
 /// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
 /// <param name="Light">The light's AS modifier included in the roll (stage 16), or null when none.</param>
+/// <param name="TakesRounds">The check takes a full round (1) or N rounds (design/ACTIONS.md "How Long an Action
+/// Takes"): it started a full-round action, and the roll comes when that completes; 0 when it was rolled now.</param>
 public sealed record SkillCheckOutcome(
     string Name,
     ActionRoll? Roll,
@@ -66,8 +68,12 @@ public sealed record SkillCheckOutcome(
     bool StartedPreUseConcentration,
     int ConcentrationRounds,
     string? ConcentrationNote,
-    Map.LightModifier? Light = null)
+    Map.LightModifier? Light = null,
+    int TakesRounds = 0)
 {
+    /// <summary>It started a full-round (or N-round) action, rolled when that completes.</summary>
+    public bool StartedFullRoundAction => Roll == null && TakesRounds > 0;
+
     /// <summary>Roll total - TV; 0 when nothing was rolled.</summary>
     public int SuccessValue => Roll is { } r ? r.Total - TargetValue : 0;
 
@@ -75,7 +81,10 @@ public sealed record SkillCheckOutcome(
 
     /// <summary>The result as the activity log shows it.</summary>
     public string Describe(string characterName) => Roll is not { } r
-        ? $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete" +
+        ? StartedFullRoundAction
+            ? $"{characterName}: begins {Name}, taking {ActionDuration.Describe(TakesRounds)} (rolled {ActionDuration.WhenItTakesEffect(TakesRounds)}" +
+              (Light is { Value: not 0 } fullRoundLight ? $", {fullRoundLight.Describe("AS")}" : "") + ")"
+            : $"{characterName}: begins concentrating to use {Name} ({ConcentrationRounds} rounds; rolled when complete" +
           (Light is { Value: not 0 } carried ? $", {carried.Describe("AS")}" : "") + ")"
         : $"{characterName}: {Name}{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")} AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue} -> SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue}" +
           (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} rounds" : "");
@@ -85,9 +94,10 @@ public sealed record SkillCheckOutcome(
     /// activity log shows it: "Alia's Lockpick, concentration complete (-4 AS (dark)): AS 10 + 4dF+ (+3) = 13 vs TV 10,
     /// success (SV +3)".
     /// </summary>
-    public string DescribeAfterConcentration(string characterName) => Roll is not { } r
-        ? $"{characterName}'s {Name}, concentration complete: not rolled."
-        : $"{characterName}'s {Name}, concentration complete{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")}: " +
+    /// <param name="completed">What completed: "concentration complete", or "takes effect" for a full-round action.</param>
+    public string DescribeAfterConcentration(string characterName, string completed = "concentration complete") => Roll is not { } r
+        ? $"{characterName}'s {Name}, {completed}: not rolled."
+        : $"{characterName}'s {Name}, {completed}{(Light is { Value: not 0 } light ? $" ({light.Describe("AS")})" : "")}: " +
           $"AS {r.AbilityScore} + 4dF+ ({(r.Roll >= 0 ? "+" : "")}{r.Roll}) = {r.Total} vs TV {TargetValue}, " +
           $"{(Succeeded ? "success" : "failure")} (SV {(SuccessValue >= 0 ? "+" : "")}{SuccessValue})" +
           (ConcentrationRounds > 0 ? $"; concentrating {ConcentrationRounds} round{(ConcentrationRounds == 1 ? "" : "s")}" : "");
@@ -540,6 +550,9 @@ public class CombatService
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't use a skill.";
+        // A full-round or longer skill takes the whole round (design/ACTIONS.md "How Long an Action Takes")
+        if (skill.TakesRounds > 0 && FullRoundActions.Refusal(character, LongActionWhat(skill.Name, skill.TakesRounds)) is { } fullRound)
+            return fullRound;
         if (!character.ActionPoints.CanPay(cost))
             return CannotPay(character, cost);
         if (skill.PreUseConcentrationRounds > 0 && !string.IsNullOrEmpty(skill.SkillId) &&
@@ -552,7 +565,10 @@ public class CombatService
 
     /// <summary>
     /// Uses a skill (the Play page's skill check, an NPC agent's <c>use_skill</c>): an action, so it
-    /// ends concentration (the Play page asks first). A skill with pre-use concentration starts it
+    /// ends concentration (the Play page asks first). A skill that takes a full round or longer
+    /// (<see cref="SkillCheckContext.TakesRounds"/>, design/ACTIONS.md "How Long an Action Takes") starts a
+    /// full-round action instead of rolling (paid now, the round's other AP held), and the roll comes when it
+    /// completes (<see cref="CompleteFullRoundCheck"/>). A skill with pre-use concentration starts it
     /// instead of rolling: the action and boost are paid now, and the roll comes when it completes
     /// (<see cref="CompletePreUseSkill"/>, with the TV, boost, multiple-action penalty and light
     /// carried in its <see cref="SkillUsePayload"/>). Otherwise it rolls the skill AS + boost
@@ -567,6 +583,31 @@ public class CombatService
     {
         if (SkillCheckRefusal(character, skill, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
+
+        if (skill.TakesRounds > 0)
+        {
+            // It takes the whole round (or N), so nothing came before it: the penalty is 0, read as RollAction does
+            int fullRoundPenalty = ActionAbilityScore.MultipleActionPenalty(character);
+            var carried = light is { Value: not 0 } ? light : null;
+            string? brokeFull = StartFullRoundAction(character, new FullRoundActionPayload
+            {
+                Kind = FullRoundActionKind.Check,
+                Name = skill.Name,
+                Rounds = skill.TakesRounds,
+                Check = new SkillUsePayload
+                {
+                    SkillId = skill.SkillId,
+                    SkillName = skill.Name,
+                    TargetValue = targetValue,
+                    Boost = boost,
+                    MultipleActionPenalty = fullRoundPenalty,
+                    LightModifier = carried?.Value ?? 0,
+                    LightReason = carried?.Reason
+                }
+            }, () => Charge(character, cost));
+            return new SkillCheckOutcome(skill.Name, null, targetValue, StartedPreUseConcentration: false,
+                ConcentrationRounds: 0, ConcentrationNote: brokeFull, Light: carried, TakesRounds: skill.TakesRounds);
+        }
 
         if (skill.PreUseConcentrationRounds > 0)
         {
@@ -607,7 +648,10 @@ public class CombatService
     /// now (passed out, dead) or no longer has the skill isn't rolled. Either way the result is kept on the
     /// character (<see cref="CharacterEdit.LastConcentrationCheck"/>, where an NPC agent reads it).
     /// </summary>
-    public PreUseSkillCompletion CompletePreUseSkill(CharacterEdit character, SkillUsePayload payload)
+    /// <param name="completed">What completed, as the message says it: "concentration complete" (pre-use), or
+    /// "takes effect" (a full-round skill check, <see cref="CompleteFullRoundCheck"/>).</param>
+    public PreUseSkillCompletion CompletePreUseSkill(CharacterEdit character, SkillUsePayload payload,
+        string completed = "concentration complete")
     {
         var skill = (string.IsNullOrEmpty(payload.SkillId) ? null : SkillCheckContext.Find(character, payload.SkillId))
             ?? (string.IsNullOrEmpty(payload.SkillName) ? null : SkillCheckContext.Find(character, payload.SkillName));
@@ -615,9 +659,9 @@ public class CombatService
 
         PreUseSkillCompletion completion;
         if (character.CannotActReason is { } cannotAct)
-            completion = new($"{character.Name}'s {skillName}, concentration complete: not rolled ({cannotAct}).", null);
+            completion = new($"{character.Name}'s {skillName}, {completed}: not rolled ({cannotAct}).", null);
         else if (skill == null)
-            completion = new($"{character.Name}'s {skillName}, concentration complete: not rolled ({character.Name} no longer has the skill).", null);
+            completion = new($"{character.Name}'s {skillName}, {completed}: not rolled ({character.Name} no longer has the skill).", null);
         else
         {
             var light = payload.LightModifier != 0 ? new Map.LightModifier(payload.LightModifier, payload.LightReason) : null;
@@ -627,9 +671,42 @@ public class CombatService
             int postRounds = roll.Total - targetValue >= 0 ? StartPostUseConcentration(character, skill) : 0;
             var outcome = new SkillCheckOutcome(skill.Name, roll, targetValue, StartedPreUseConcentration: false,
                 ConcentrationRounds: postRounds, ConcentrationNote: null, Light: light);
-            completion = new(outcome.DescribeAfterConcentration(character.Name), outcome);
+            completion = new(outcome.DescribeAfterConcentration(character.Name, completed), outcome);
         }
 
+        character.LastConcentrationCheck = completion.Message;
+        character.LastConcentrationCheckAt = character.CurrentGameTimeSeconds;
+        return completion;
+    }
+
+    /// <summary>
+    /// The roll of a skill or attribute check that took a full round or longer (design/ACTIONS.md "How Long an
+    /// Action Takes"), when its full-round action completes at the end of its last round (the time system and solo
+    /// play call it, once, through <see cref="FullRoundActionCompleter"/>). A skill check is rolled as a completed
+    /// pre-use concentration is (<see cref="CompletePreUseSkill"/>: the AS as it stands now, the boost, penalty, TV
+    /// and light stored when it started); an attribute check rolls the attribute's AS now
+    /// (<see cref="ActionAbilityScore.ForAttribute"/>) the same way. Nothing more is paid. A character who can't
+    /// act now isn't rolled. The result is kept on the character (<see cref="CharacterEdit.LastConcentrationCheck"/>).
+    /// </summary>
+    public PreUseSkillCompletion CompleteFullRoundCheck(CharacterEdit character, FullRoundActionPayload payload)
+    {
+        var check = payload.Check ?? new SkillUsePayload { SkillName = payload.Name };
+        if (string.IsNullOrEmpty(payload.Attribute))
+            return CompletePreUseSkill(character, check, "takes effect");
+
+        string name = string.IsNullOrWhiteSpace(check.SkillName) ? payload.Attribute : check.SkillName;
+        PreUseSkillCompletion completion;
+        if (character.CannotActReason is { } cannotAct)
+            completion = new($"{character.Name}'s {name}, takes effect: not rolled ({cannotAct}).", null);
+        else
+        {
+            int targetValue = check.TargetValue ?? GameRules.StandardTV;
+            var roll = new ActionRoll(ActionAbilityScore.ForAttribute(character, payload.Attribute) + check.Boost + check.MultipleActionPenalty,
+                check.MultipleActionPenalty, _diceRoller.Roll4dFPlus());
+            var outcome = new SkillCheckOutcome(name == payload.Attribute ? name : $"{name} ({payload.Attribute})", roll, targetValue,
+                StartedPreUseConcentration: false, ConcentrationRounds: 0, ConcentrationNote: null);
+            completion = new(outcome.DescribeAfterConcentration(character.Name, "takes effect"), outcome);
+        }
         character.LastConcentrationCheck = completion.Message;
         character.LastConcentrationCheckAt = character.CurrentGameTimeSeconds;
         return completion;
@@ -658,13 +735,35 @@ public class CombatService
     /// An attribute check (the Play page's "Action", an NPC agent's <c>use_skill</c> with an
     /// attribute): an action that ends concentration, rolling the attribute's AS
     /// (<see cref="ActionAbilityScore.ForAttribute"/>) + boost + multiple-action penalty + 4dF+ vs
-    /// <paramref name="targetValue"/>. Throws <see cref="InvalidOperationException"/> if the
-    /// character can't act or pay.
+    /// <paramref name="targetValue"/>. One that takes a full round or longer (<paramref name="takesRounds"/>,
+    /// the GM's ad hoc action: design/ACTIONS.md "How Long an Action Takes") starts a full-round action named
+    /// <paramref name="name"/> instead, rolled when it completes (<see cref="CompleteFullRoundCheck"/>). Throws
+    /// <see cref="InvalidOperationException"/> if the character can't act or pay.
     /// </summary>
-    public SkillCheckOutcome CheckAttribute(CharacterEdit character, string attribute, int targetValue, ActionCost cost, int boost = 0)
+    /// <param name="takesRounds">0 (one action, rolled now), 1 (a full round) or N rounds.</param>
+    /// <param name="name">What the action is ("Climb the wall"), for a full-round one; the attribute when null.</param>
+    public SkillCheckOutcome CheckAttribute(CharacterEdit character, string attribute, int targetValue, ActionCost cost, int boost = 0,
+        int takesRounds = 0, string? name = null)
     {
         if (character.CannotActReason is { } cannotAct)
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't act.");
+        string actionName = string.IsNullOrWhiteSpace(name) ? attribute : name.Trim();
+        if (takesRounds > 0)
+        {
+            if (LongActionRefusal(character, actionName, takesRounds, cost) is { } refusal)
+                throw new InvalidOperationException(refusal);
+            int penalty = ActionAbilityScore.MultipleActionPenalty(character);
+            string? brokeFull = StartFullRoundAction(character, new FullRoundActionPayload
+            {
+                Kind = FullRoundActionKind.Check,
+                Name = actionName,
+                Rounds = takesRounds,
+                Attribute = attribute,
+                Check = new SkillUsePayload { SkillName = actionName, TargetValue = targetValue, Boost = boost, MultipleActionPenalty = penalty }
+            }, () => Charge(character, cost));
+            return new SkillCheckOutcome(actionName == attribute ? attribute : $"{actionName} ({attribute})", null, targetValue,
+                StartedPreUseConcentration: false, ConcentrationRounds: 0, ConcentrationNote: brokeFull, TakesRounds: takesRounds);
+        }
         // Refuse before anything changes: an unaffordable check doesn't end concentration
         if (!character.ActionPoints.CanPay(cost))
             throw new InvalidOperationException(CannotPay(character, cost));
@@ -855,7 +954,7 @@ public class CombatService
             return "Name the action.";
         if (rounds < 1)
             return "An action takes at least one round.";
-        if (FullRoundActions.Refusal(character, rounds == 1 ? $"{name} (a full-round action)" : $"{name} (it takes {rounds} rounds)") is { } refusal)
+        if (FullRoundActions.Refusal(character, LongActionWhat(name, rounds)) is { } refusal)
             return refusal;
         if (!character.ActionPoints.CanPay(cost))
             return CannotPay(character, cost);
@@ -872,14 +971,36 @@ public class CombatService
     /// <see cref="InvalidOperationException"/> when <see cref="LongActionRefusal"/> refuses it.
     /// </summary>
     /// <returns>What it did to the concentration it ended, or null.</returns>
-    public string? TakeLongAction(CharacterEdit character, string name, int rounds, ActionCost cost)
+    public string? TakeLongAction(CharacterEdit character, string name, int rounds, ActionCost cost) =>
+        TakeLongAction(character, new FullRoundActionPayload { Kind = FullRoundActionKind.Action, Name = name.Trim(), Rounds = rounds }, cost);
+
+    /// <summary>
+    /// Takes the full-round (or N-round) action <paramref name="payload"/> describes (its name and rounds; what it
+    /// carries out when it completes, <see cref="FullRoundActionCompleter"/>): refused as
+    /// <see cref="LongActionRefusal"/> refuses it, else it ends concentration and parry mode, pays
+    /// <paramref name="cost"/> and holds the round's other AP. Item activation uses it for a use or a toggle that
+    /// takes a full round (<see cref="Items.ItemActivationService"/>).
+    /// </summary>
+    /// <param name="isAction">The cost is an action's (counted, <see cref="ActionPoints.PayAction"/>); false for a
+    /// cost that isn't an action (an item effect's toggle AP, <see cref="ActionPoints.Pay"/>).</param>
+    /// <returns>What it did to the concentration it ended, or null.</returns>
+    public string? TakeLongAction(CharacterEdit character, FullRoundActionPayload payload, ActionCost cost, bool isAction = true)
     {
-        if (LongActionRefusal(character, name, rounds, cost) is { } refusal)
+        if (LongActionRefusal(character, payload.Name, payload.Rounds, cost) is { } refusal)
             throw new InvalidOperationException(refusal);
-        return StartFullRoundAction(character,
-            new FullRoundActionPayload { Kind = FullRoundActionKind.Action, Name = name.Trim(), Rounds = rounds },
-            () => Charge(character, cost));
+        payload.Name = payload.Name.Trim();
+        return StartFullRoundAction(character, payload, () =>
+        {
+            if (isAction)
+                Charge(character, cost);
+            else if (cost.AP > 0 || cost.FAT > 0)
+                ChargeNonAction(character, cost);
+        });
     }
+
+    // How a full-round action's refusal names it: "Lockpick (a full-round action)", "Ritual (it takes 3 rounds)"
+    private static string LongActionWhat(string name, int rounds) =>
+        rounds <= 1 ? $"{name} (a full-round action)" : $"{name} (it takes {rounds} rounds)";
 
     /// <summary>
     /// Why the character can't rest now, or null (ACTION_POINTS.md "Rest Action"): it must be

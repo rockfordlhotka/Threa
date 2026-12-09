@@ -1,6 +1,7 @@
 @using GameMechanics.Items
 @inject ItemActivationService ActivationService
 @inject GameMechanics.Messaging.IActivityLogService ActivityLog
+@inject Radzen.DialogService DialogService
 @using Threa.Dal.Dto
 
 <div class="activate-implant-mode">
@@ -43,6 +44,7 @@
                     {
                         var isActive = IsEffectActive(implant.Item.Id, effect);
                         var canAfford = effect.ToggleApCost == 0 || (Character?.ActionPoints.Available ?? 0) >= effect.ToggleApCost;
+                        var onRounds = ItemActivationService.ToggleOnRounds(effect);
                         <div class="list-group-item d-flex justify-content-between align-items-center">
                             <div>
                                 <strong>@effect.Name</strong>
@@ -58,6 +60,12 @@
                                     else
                                     {
                                         <span class="badge bg-success me-1">Free</span>
+                                    }
+                                    @if (onRounds > 0)
+                                    {
+                                        <span class="badge bg-light text-dark border me-1" title="Switching it on takes @GameMechanics.Combat.ActionDuration.Describe(onRounds): it comes on @GameMechanics.Combat.ActionDuration.WhenItTakesEffect(onRounds)">
+                                            <i class="bi bi-hourglass-split"></i> @GameMechanics.Combat.ActionDuration.Describe(onRounds)
+                                        </span>
                                     }
                                     @if (isActive)
                                     {
@@ -145,8 +153,16 @@
     private bool IsEffectActive(Guid itemId, ItemEffectDefinition effectDef) =>
         Character != null && ItemActivationService.IsOn(Character, itemId, effectDef);
 
-    private Task ToggleOn(Guid itemId, ItemEffectDefinition effectDef) =>
-        ToggleAsync(new ActivationRequest(ActivationKind.Activate, itemId, effectDef.Name));
+    private async Task ToggleOn(Guid itemId, ItemEffectDefinition effectDef)
+    {
+        // Switching on that takes a full round or longer is an action that ends concentration: ask first
+        if (Character != null && ItemActivationService.ToggleOnRounds(effectDef) > 0
+            && Character.GetConcentrationEffect() is { } concentration
+            && GameMechanics.Effects.Behaviors.ConcentrationState.FromJson(concentration.BehaviorState) is { } state
+            && !await Threa.Client.Components.Shared.ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name))
+            return;
+        await ToggleAsync(new ActivationRequest(ActivationKind.Activate, itemId, effectDef.Name));
+    }
 
     private Task ToggleOff(Guid itemId, ItemEffectDefinition effectDef) =>
         ToggleAsync(new ActivationRequest(ActivationKind.Deactivate, itemId, effectDef.Name));
@@ -199,7 +215,12 @@
             statusMessage = outcome != null ? $"{outcome.Message}." : refused ?? "Nothing changed.";
             isError = outcome == null;
             if (outcome != null && Table != null)
+            {
                 ActivityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
+                // A switch-on that takes a full round ended the concentration it interrupted
+                if (outcome.ConcentrationNote != null)
+                    ActivityLog.Publish(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
+            }
         }
         catch (Exception ex)
         {

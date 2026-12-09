@@ -217,7 +217,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "that needs concentration first starts it instead (the action and boosts are paid now) and is rolled " +
                  "when it completes (its AS then, with the boosts, the -1 AS of a later action and the light as at the start): " +
                  "get_npc's LastConcentrationCheck has that roll; one with " +
-                 "concentration after use starts that on a success." + WaitsForGm +
+                 "concentration after use starts that on a success. A skill that takes a full round or longer (get_npc's " +
+                 "TakesRounds: 1 a full round, N rounds) is the NPC's only action that round: refused once it has acted or " +
+                 "spent AP this round, paid now, the rest of its AP held; it's rolled at the end of its last round (get_npc's " +
+                 "LastConcentrationCheck), and an active defense or a failed Focus check spoils it." + WaitsForGm +
                  " With a battle map up, the light changes the AS by the skill's sight setting (stage 16): uses sight " +
                  "(Awareness, noticing) -2 dim, -4 dark, on what is noticed when you name it (noticeId: also -1 per doubling " +
                  "of its distance past 25 m, halved if it moved this round, its distance divided by a far sight's " +
@@ -419,7 +422,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "wired reflexes, a ring, a visor; lighting or putting out a torch, lantern or flashlight in hand: its light " +
                  "lights the map around the NPC, its cone where the NPC faces, and burns its fuel), as a player does on the Play page. get_inventory lists each item's " +
                  "Toggles with their AP cost and whether they're on. The cost (often free, sometimes 1 AP) isn't an action: " +
-                 "no multiple-action penalty, and concentration goes on." + WaitsForGm)]
+                 "no multiple-action penalty, and concentration goes on. Turning one on may take a full round or longer " +
+                 "(OnTakesRounds; lighting a torch: 1): then it's the NPC's only action that round (refused once it has acted " +
+                 "or spent AP this round; it ends concentration) and the effect comes on at the end of its last round; an " +
+                 "active defense or a failed Focus check spoils it. Turning one off is always at once." + WaitsForGm)]
     public async Task<AgentActionResult> ToggleEffectAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -438,7 +444,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Proposes that one of your NPCs uses an item it carries (a potion, a stim, food; get_inventory marks " +
                  "Usable ones), as a player does on the Play page: an action (1 AP + 1 FAT, or 2 AP) that ends any " +
                  "concentration. Its On Use effects apply for their duration, and a consumable is used up (one from its " +
-                 "stack). An item with no recorded effects is still used; the GM applies what it does." + WaitsForGm)]
+                 "stack). An item with no recorded effects is still used; the GM applies what it does. Using one may take a " +
+                 "full round or longer (get_inventory's UseTakesRounds): then it's the NPC's only action that round and its " +
+                 "effects apply at the end of its last round; an active defense or a failed Focus check spoils it." + WaitsForGm)]
     public async Task<AgentActionResult> UseItemAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,

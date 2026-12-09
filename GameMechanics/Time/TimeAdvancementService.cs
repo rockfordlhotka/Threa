@@ -102,6 +102,7 @@ public class TimeAdvancementService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDiceRoller _dice;
     private readonly CombatService _combat;
+    private readonly FullRoundActionCompleter _fullRound;
 
     public TimeAdvancementService(
         ITableDal tableDal,
@@ -112,8 +113,10 @@ public class TimeAdvancementService
         IItemTemplateDal templateDal,
         IUnitOfWork unitOfWork,
         IDiceRoller dice,
-        CombatService combat)
+        CombatService combat,
+        FullRoundActionCompleter fullRound)
     {
+        _fullRound = fullRound;
         _unitOfWork = unitOfWork;
         _dice = dice;
         _combat = combat;
@@ -641,13 +644,15 @@ public class TimeAdvancementService
                 case FullRoundActions.ConcentrationType:
                     // A full-round (or N-round) action completed (ConcentrationBehavior did its part: a
                     // rest's FAT recovery). A sprint or a rest says nothing more (it was logged when taken);
-                    // another action takes effect now, in the table's log
+                    // another action takes effect now (FullRoundActionCompleter: a check is rolled, an item
+                    // used or switched on), in the table's log
                     if (result.Success)
                     {
-                        var action = FullRoundActionPayload.FromJson(result.Payload);
-                        if (action is not { Kind: FullRoundActionKind.Action })
+                        // A payload that can't be read is the error path below: the GM is told
+                        var action = FullRoundActionPayload.FromJson(result.Payload)
+                            ?? throw new InvalidOperationException("its stored action can't be read");
+                        if (await _fullRound.CompleteAsync(character, action) is not { } tookEffect)
                             return null;
-                        var tookEffect = $"{character.Name}'s {action.Name} takes effect.";
                         advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
                             GmOnly: ActivityLogVisibility.GmOnly(character)));
                         return tookEffect;

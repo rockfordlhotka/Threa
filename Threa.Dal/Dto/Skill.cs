@@ -253,5 +253,15 @@ public class Skill
     /// Only applies when RequiresPostUseConcentration is true.
     /// </summary>
     public int PostUseInterruptionPenaltyRounds { get; set; } = 0;
+
+    /// <summary>
+    /// How long using the skill takes (design/ACTIONS.md "How Long an Action Takes"): one action (the
+    /// default), a full round or <see cref="TakesRounds"/> rounds. A full-round or longer skill is rolled
+    /// when it completes, at the end of its last round.
+    /// </summary>
+    public ActionTakes Takes { get; set; } = ActionTakes.OneAction;
+
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many (2 or more).</summary>
+    public int TakesRounds { get; set; }
 }
 

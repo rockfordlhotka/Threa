@@ -187,7 +187,12 @@ Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
   round** (lighting a torch) or **N rounds**. A full-round or longer one must be the character's only
   action that round, takes effect at the end of the round (or of its last round), and is spoiled by
   an active defense or any other AP-paid action (concentration). A toggle set to take no time is still
-  `ToggleApCost` alone, not an action.
+  `ToggleApCost` alone, not an action. **Built (issue #309 stage 2):** `ItemTemplate.UseTakes`/`UseTakesRounds`
+  (the item editor's Basic tab) and `ItemEffectDefinition.ToggleTakes`/`ToggleTakesRounds` (the item effect
+  dialog; switching **on** only: switching off is always at once). `ItemActivationService` starts a
+  full-round action and carries out the use or the switch-on when it completes (`CompleteAsync`, checking the
+  item again); a full-round switch-on still pays `ToggleApCost` as a cost that isn't an action, but as a
+  full-round action it ends concentration and holds the round (ACTIONS.md "Built (stage 2)").
 ### Implants
 
 Cybernetic/biotech implants use the same system with special equipment slots:

@@ -65,6 +65,8 @@ public sealed record AgentActionResult(
 /// concentration first, so nothing was rolled yet (<c>ConcentrationRounds</c> rounds); otherwise
 /// <c>ConcentrationRounds</c> is any post-use concentration a success started. A medical
 /// treatment's <c>Healing</c> is the FAT/VIT it heals, after <c>ConcentrationRounds</c> rounds.
+/// <c>TakesRounds</c>: the skill takes a full round (1) or N rounds, so a full-round action started and nothing was
+/// rolled yet (get_npc's LastConcentrationCheck has the roll when it completes); 0 otherwise.
 /// </summary>
 public sealed record AgentCheckResult(
     string Name,
@@ -76,7 +78,8 @@ public sealed record AgentCheckResult(
     bool Succeeded,
     bool StartedConcentration,
     int ConcentrationRounds,
-    int? Healing = null);
+    int? Healing = null,
+    int TakesRounds = 0);
 
 /// <summary>A proposal waiting for the GM, as an agent sees it.</summary>
 public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
@@ -125,10 +128,12 @@ public sealed record AgentInventoryItem(
     string? InCombat,
     bool Cursed,
     bool Usable,
-    IReadOnlyList<AgentToggle> Toggles);
+    IReadOnlyList<AgentToggle> Toggles,
+    int UseTakesRounds = 0);
 
-/// <summary>An item effect that can be turned on and off: its AP cost (0 = free; not an action) and whether it's on.</summary>
-public sealed record AgentToggle(string Effect, string? Description, int ApCost, bool IsOn);
+/// <summary>An item effect that can be turned on and off: its AP cost (0 = free; not an action), whether it's on, and how
+/// long turning it on takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 at once, 1 a full round, N rounds).</summary>
+public sealed record AgentToggle(string Effect, string? Description, int ApCost, bool IsOn, int OnTakesRounds = 0);
 
 /// <summary>
 /// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
@@ -735,8 +740,8 @@ public class NpcAgentActions
             Message = done,
             Source = TableTimeService.GmSource,
             Category = ActivityCategory.Combat,
-            // A pre-use start follows the log's visibility rule (a hidden NPC's is the GM's); the roll line doesn't yet
-            GmOnly = result.StartedPreUseConcentration && hiddenFromPlayers
+            // A pre-use or full-round start follows the log's visibility rule (a hidden NPC's is the GM's); the roll line doesn't yet
+            GmOnly = (result.StartedPreUseConcentration || result.StartedFullRoundAction) && hiddenFromPlayers
         });
         if (lightNote != null)
             done += " " + lightNote;
@@ -752,9 +757,13 @@ public class NpcAgentActions
         // The roll comes when the concentration completes (the time system rolls it): the agent reads it then
         if (result.StartedPreUseConcentration)
             done += $" When the concentration completes, {plan.Npc.Name}'s {result.Name} is rolled; get_npc's LastConcentrationCheck has the result.";
+        else if (result.StartedFullRoundAction)
+            done += $" It's {plan.Npc.Name}'s only action this round (an active defense or a failed Focus check spoils it); it's rolled " +
+                    $"{ActionDuration.WhenItTakesEffect(result.TakesRounds)}, and get_npc's LastConcentrationCheck has the result.";
         var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,
             result.TargetValue, result.Roll != null ? result.SuccessValue : null, result.Succeeded,
-            result.StartedPreUseConcentration, result.ConcentrationRounds);
+            result.StartedPreUseConcentration || result.StartedFullRoundAction, result.ConcentrationRounds,
+            TakesRounds: result.StartedFullRoundAction ? result.TakesRounds : 0);
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id, check: check);
     }
 
@@ -781,7 +790,9 @@ public class NpcAgentActions
             if (suggestion.CantRead is { } dark)
                 throw new AgentActionException($"{dark} {npc.Name} can't use {context.Name} in the dark (get_surroundings: SeesInHere).");
             var light = suggestion.Modifier.Value != 0 ? suggestion.Modifier : null;
-            return new CheckPlan(npc, context.PreUseConcentrationRounds > 0
+            return new CheckPlan(npc, context.TakesRounds > 0
+                ? $"begins {context.Name}, taking {ActionDuration.Describe(context.TakesRounds)} (AS {context.AbilityScore} now, rolled {ActionDuration.WhenItTakesEffect(context.TakesRounds)})"
+                : context.PreUseConcentrationRounds > 0
                 ? $"begins concentrating to use {context.Name} (AS {context.AbilityScore} now, {context.PreUseConcentrationRounds} rounds, rolled when it completes)"
                 : $"uses {context.Name} (AS {context.AbilityScore})", light);
         }
@@ -1285,8 +1296,10 @@ public class NpcAgentActions
                     npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip),
                     template != null && ItemActivationService.IsUsable(template),
                     template == null ? [] : ItemActivationService.ToggleableEffects(template)
-                        .Select(e => new AgentToggle(e.Name, e.Description, e.ToggleApCost, ItemActivationService.IsOn(npc, i.Id, e)))
-                        .ToList());
+                        .Select(e => new AgentToggle(e.Name, e.Description, e.ToggleApCost, ItemActivationService.IsOn(npc, i.Id, e),
+                            ItemActivationService.ToggleOnRounds(e)))
+                        .ToList(),
+                    template != null && ItemActivationService.IsUsable(template) ? ItemActivationService.UseRounds(template) : 0);
             })
             .ToList();
     }
@@ -1423,8 +1436,11 @@ public class NpcAgentActions
         var toggles = chosen.Template == null ? [] : ItemActivationService.ToggleableEffects(chosen.Template);
         var named = toggles.FirstOrDefault(e => effect == null || e.Name.Equals(effect.Trim(), StringComparison.OrdinalIgnoreCase));
         string cost = named is { ToggleApCost: > 0 } ? $" ({named.ToggleApCost} AP)" : " (free)";
+        // Turning it on may take a full round or longer (lighting a torch): a full-round action
+        string takes = on && named != null && ItemActivationService.ToggleOnRounds(named) is > 0 and var rounds
+            ? $", taking {ActionDuration.Describe(rounds)}" : "";
         return await ProposeActivationAsync(tableId, npc, request, ProposalKind.Toggle,
-            $"{npc.Name} turns {named?.Name ?? effect ?? "an effect"} of {ItemName(chosen)} {(on ? "on" : "off")}{cost}",
+            $"{npc.Name} turns {named?.Name ?? effect ?? "an effect"} of {ItemName(chosen)} {(on ? "on" : "off")}{cost}{takes}",
             ActionCostType.OneAPOneFat, cancellationToken);
     }
 
@@ -1441,8 +1457,10 @@ public class NpcAgentActions
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         var chosen = await FindItemAsync(npc, item, preferEquipped: false);
+        string takes = chosen.Template != null && ItemActivationService.UseRounds(chosen.Template) is > 0 and var rounds
+            ? $", taking {ActionDuration.Describe(rounds)}" : "";
         return await ProposeActivationAsync(tableId, npc, new ActivationRequest(ActivationKind.Use, chosen.Id), ProposalKind.UseItem,
-            $"{npc.Name} uses {ItemName(chosen)} ({Describe(ActionCost.For(costType))})", costType, cancellationToken);
+            $"{npc.Name} uses {ItemName(chosen)} ({Describe(ActionCost.For(costType))}{takes})", costType, cancellationToken);
     }
 
     private async Task<AgentActionResult> ProposeActivationAsync(Guid tableId, CharacterEdit npc, ActivationRequest request,

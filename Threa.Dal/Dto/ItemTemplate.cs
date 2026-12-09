@@ -129,6 +129,16 @@ public class ItemTemplate
     public int? BurnSeconds { get; set; }
 
     /// <summary>
+    /// How long using the item takes (design/ACTIONS.md "How Long an Action Takes"): one action (the
+    /// default), a full round or <see cref="UseTakesRounds"/> rounds; its On Use effects apply (and a
+    /// consumable is used up) when that completes.
+    /// </summary>
+    public ActionTakes UseTakes { get; set; } = ActionTakes.OneAction;
+
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many (2 or more).</summary>
+    public int UseTakesRounds { get; set; }
+
+    /// <summary>
     /// Whether this item has durability that can degrade.
     /// </summary>
     public bool HasDurability { get; set; }

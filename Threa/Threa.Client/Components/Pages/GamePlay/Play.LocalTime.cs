@@ -57,7 +57,7 @@ public partial class Play
             var outcome = character.EndOfRound(effectPortal, Dice);
             foreach (var change in outcome.Describe(character.Name))
                 AddLogEntry(change, ActivityCategory.Health);
-            CompleteLocalConcentration();
+            await CompleteLocalConcentrationAsync();
         }
 
         AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);
@@ -110,7 +110,7 @@ public partial class Play
             foreach (var happened in advance.Events)
                 foreach (var change in happened.Outcome.Describe(character.Name))
                     AddLogEntry(change, ActivityCategory.Health);
-            CompleteLocalConcentration();
+            await CompleteLocalConcentrationAsync();
             if (character.IsDead || character.CurrentGameTimeSeconds >= target)
                 break;
         }
@@ -132,6 +132,9 @@ public partial class Play
 
     [Inject] private GameMechanics.Combat.CombatService Combat { get; set; } = default!;
 
+    // What a full-round action does when it completes (a check rolled, an item used or switched on), as at a table
+    [Inject] private GameMechanics.Combat.FullRoundActionCompleter FullRoundCompleter { get; set; } = default!;
+
     // The injected roller for solo play's rounds (CLAUDE.md: everything that rolls takes it)
     [Inject] private GameMechanics.IDiceRoller Dice { get; set; } = default!;
 
@@ -139,9 +142,10 @@ public partial class Play
     /// A concentration that completed in solo play: a pre-use skill is rolled now
     /// (<see cref="GameMechanics.Combat.CombatService.CompletePreUseSkill"/>, as the time system does at a table).
     /// A full-round action took effect at the end of the round (a rest's recovery is already in the pool):
-    /// one that isn't a sprint or a rest is logged. Solo play carries out no other deferred action.
+    /// one that isn't a sprint or a rest is carried out and logged (<see cref="GameMechanics.Combat.FullRoundActionCompleter"/>:
+    /// a check rolled, an item used or switched on). Solo play carries out no other deferred action.
     /// </summary>
-    private void CompleteLocalConcentration()
+    private async Task CompleteLocalConcentrationAsync()
     {
         // An ended concentration's linked effects: in solo play only the character's own (the
         // time system does a table's); the record is carried out here so it doesn't pile up
@@ -156,8 +160,19 @@ public partial class Play
             return;
         if (done.ActionType == GameMechanics.Combat.FullRoundActions.ConcentrationType)
         {
-            if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { Kind: GameMechanics.Combat.FullRoundActionKind.Action } action)
-                AddLogEntry($"{character.Name}'s {action.Name} takes effect.", ActivityCategory.Action);
+            try
+            {
+                if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { } action
+                    && await FullRoundCompleter.CompleteAsync(character, action) is { } tookEffect)
+                    AddLogEntry(tookEffect, ActivityCategory.Action);
+            }
+            catch (Exception ex)
+            {
+                // As the time system does at a table: not carried out (its cost is spent), and said so
+                Logger.LogWarning(ex, "A completed full-round action failed for character {CharacterId}", character.Id);
+                AddLogEntry($"Error: {character.Name}'s completed full-round action wasn't carried out: {Threa.Services.UserErrors.Describe(ex)}",
+                    ActivityCategory.General);
+            }
             return;
         }
         if (done.ActionType != "SkillUse")

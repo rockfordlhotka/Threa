@@ -1,24 +1,53 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GameMechanics.Effects.Behaviors;
+using Threa.Dal.Dto;
 
 namespace GameMechanics.Combat;
 
 /// <summary>
-/// How long an action takes (design/ACTIONS.md "How Long an Action Takes"): one action, a full round
-/// (it takes effect at the end of the round) or N rounds. Stage 1 of issue #309 builds the rule
-/// (<see cref="FullRoundActions"/>); stage 2 adds this setting to skills, items and ad hoc actions.
+/// How long an action takes as rounds (design/ACTIONS.md "How Long an Action Takes"): the setting on a skill
+/// definition, an item's use, an item effect's toggle or an ad hoc action (<see cref="ActionTakes"/> and its
+/// rounds) as the rounds a full-round action runs: 0 for one action, 1 for a full round, N for N rounds.
 /// </summary>
-public enum ActionTakes
+public static class ActionDuration
 {
-    /// <summary>An ordinary action: it happens now, and the character may act again this round.</summary>
-    OneAction,
+    /// <summary>The fewest rounds a <see cref="ActionTakes.Rounds"/> setting takes.</summary>
+    public const int MinRounds = GameRules.MinMultiRoundActionRounds;
 
-    /// <summary>The whole round: nothing else this round, and it takes effect at the end of it.</summary>
-    FullRound,
+    /// <summary>The rounds a full-round action with this setting runs: 0 (one action), 1 (a full round) or N (2 or more).</summary>
+    public static int Rounds(ActionTakes takes, int takesRounds) => takes switch
+    {
+        ActionTakes.FullRound => 1,
+        ActionTakes.Rounds => System.Math.Max(MinRounds, takesRounds),
+        _ => 0
+    };
 
-    /// <summary>Several rounds: the first is a full round, the rest are concentration.</summary>
-    Rounds
+    /// <summary>The setting for <paramref name="rounds"/> (0 or less: one action; 1: a full round; more: N rounds).</summary>
+    public static (ActionTakes Takes, int TakesRounds) For(int rounds) => rounds switch
+    {
+        <= 0 => (ActionTakes.OneAction, 0),
+        1 => (ActionTakes.FullRound, 0),
+        _ => (ActionTakes.Rounds, rounds)
+    };
+
+    /// <summary>Why the setting is wrong, or null: N rounds is 2 or more.</summary>
+    public static string? Refusal(ActionTakes takes, int takesRounds) =>
+        takes == ActionTakes.Rounds && takesRounds < MinRounds
+            ? $"An action that takes several rounds takes {MinRounds} or more (a full round is its own setting)."
+            : null;
+
+    /// <summary>"one action", "a full round", "3 rounds".</summary>
+    public static string Describe(int rounds) => rounds switch
+    {
+        <= 0 => "one action",
+        1 => "a full round",
+        _ => $"{rounds} rounds"
+    };
+
+    /// <summary>When it takes effect: "at the end of the round", "at the end of round 3".</summary>
+    public static string WhenItTakesEffect(int rounds) =>
+        rounds <= 1 ? "at the end of the round" : $"at the end of round {rounds}";
 }
 
 /// <summary>What a full-round action is (<see cref="FullRoundActionPayload.Kind"/>).</summary>
@@ -30,8 +59,21 @@ public enum FullRoundActionKind
     /// <summary>A rest (ACTION_POINTS.md "Rest Action"): its FAT recovery lands at the end of the round.</summary>
     Rest,
 
-    /// <summary>Any other action (<see cref="CombatService.TakeLongAction"/>): it takes effect when it completes.</summary>
-    Action
+    /// <summary>Any other action (<see cref="CombatService.TakeLongAction(CharacterEdit, string, int, ActionCost)"/>):
+    /// it takes effect when it completes, with nothing rolled.</summary>
+    Action,
+
+    /// <summary>A skill or attribute check that takes a full round or longer (stage 2): rolled when it
+    /// completes (<see cref="FullRoundActionPayload.Check"/>, <see cref="FullRoundActionPayload.Attribute"/>).</summary>
+    Check,
+
+    /// <summary>Using an item that takes a full round or longer (stage 2): its On Use effects apply when it
+    /// completes (<see cref="FullRoundActionPayload.ItemId"/>).</summary>
+    ItemUse,
+
+    /// <summary>Turning on an item's effect that takes a full round or longer (stage 2: lighting a torch): it
+    /// comes on when it completes (<see cref="FullRoundActionPayload.ItemId"/>, <see cref="FullRoundActionPayload.EffectName"/>).</summary>
+    ItemToggle
 }
 
 /// <summary>
@@ -54,6 +96,25 @@ public class FullRoundActionPayload
     /// <summary>A rest's AP rested with: the FAT it recovers at the end of the round.</summary>
     [JsonPropertyName("restPoints")]
     public int RestPoints { get; set; }
+
+    /// <summary>
+    /// A <see cref="FullRoundActionKind.Check"/>'s roll as it was set up when it started: the skill (id and
+    /// name; for an attribute check the name is the action's), TV, boost, multiple-action penalty and light.
+    /// </summary>
+    [JsonPropertyName("check")]
+    public SkillUsePayload? Check { get; set; }
+
+    /// <summary>An attribute check's attribute ("WIL"), or null for a skill check.</summary>
+    [JsonPropertyName("attribute")]
+    public string? Attribute { get; set; }
+
+    /// <summary>The item used or switched on (<see cref="FullRoundActionKind.ItemUse"/>, <see cref="FullRoundActionKind.ItemToggle"/>).</summary>
+    [JsonPropertyName("itemId")]
+    public System.Guid? ItemId { get; set; }
+
+    /// <summary>The item effect switched on (<see cref="FullRoundActionKind.ItemToggle"/>).</summary>
+    [JsonPropertyName("effectName")]
+    public string? EffectName { get; set; }
 
     public string Serialize() => JsonSerializer.Serialize(this);
 
@@ -143,6 +204,9 @@ public static class FullRoundActions
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't act.";
+        // One already holds this round (a free one spends nothing): drop it first, which spoils it
+        if (Current(character) is { IsFirstRound: true } running)
+            return $"{character.Name} is already taking a full-round action ({running.Name}) this round: drop it first, which spoils it.";
         if (character.ActionPoints.ActionsTakenThisRound > 0 || character.ActionPoints.Spent > 0)
             return $"{character.Name} has already acted or spent AP this round: {what} takes the whole round.";
         return null;

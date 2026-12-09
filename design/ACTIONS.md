@@ -425,9 +425,45 @@ concentration (a post-use one with its interruption penalty); End Combat gives t
 rest or sprint taken before this was deployed keeps the old way (AP held, no concentration) until the
 round ends.
 
-**Stage 2** (not built): `Takes`/`TakesRounds` on skill definitions (the skill editor; existing skills
-One action), on item uses and toggles (the item effect dialog), and on the GM's ad hoc actions; Use
-Skill, Activate, the inventory's Use and the NPC agent's tools honor it.
+**Built (stage 2, issue #309): the settings.** `ActionTakes` (`Threa.Dal/Dto/ActionTakes.cs`: OneAction,
+FullRound, Rounds) and its rounds are stored in the JSON documents, so no migration: anything stored before
+takes one action. `ActionDuration.Rounds(takes, rounds)` turns a setting into the rounds a full-round action
+runs (0 one action, 1 a full round, N; N rounds is 2 or more, `ActionTakesRule`).
+
+- **Skill definitions**: `Skill.Takes`/`TakesRounds`, set in the GM's skill editor ("Using it takes"). A
+  skill that takes a full round or longer has no pre-use concentration (`SkillDefinitionEdit` refuses both:
+  its rounds are that concentration), nor a combat or medical skill (attacks and treatment don't honor it, so
+  those take one action). A check reads it from the definition (`SkillCheckContext.TakesRounds`,
+  `TakesRoundsOf`: a learned, chip-granted or untrained skill alike). `CombatService.UseSkill` then starts a
+  full-round action of kind `Check` (refusals from `SkillCheckRefusal`, `FullRoundActions.Refusal`) carrying
+  the roll as set up (`FullRoundActionPayload.Check`, a `SkillUsePayload`: TV, boost, multiple-action
+  penalty, light), and it is rolled when it completes, as a completed pre-use concentration is
+  (`CombatService.CompleteFullRoundCheck`: the AS as it stands then; "Alia's Ritual, takes effect: AS 10 +
+  4dF+ (+2) = 12 vs TV 8, success (SV +4)"; kept in `LastConcentrationCheck` for an NPC agent).
+- **An item's use**: `ItemTemplate.UseTakes`/`UseTakesRounds` (the item editor's Basic tab, "Using it
+  takes"). `ItemActivationService` starts a full-round action of kind `ItemUse`; the On Use effects apply,
+  and a consumable is used up, when it completes.
+- **An item effect's toggle**: `ItemEffectDefinition.ToggleTakes`/`ToggleTakesRounds` (the item effect
+  dialog, "Switching it on takes"; lighting a torch: a full round). It applies to switching **on**;
+  switching off is always at once. The toggle's AP (`ToggleApCost`) is paid when it starts, still not as an
+  action, but it is a full-round action: refused after acting or spending AP this round, it ends
+  concentration, holds the round, and the effect comes on (a fuel light timed by its fuel then) when it
+  completes (kind `ItemToggle`).
+- **The GM's ad hoc actions**: the Action screen (the Play page and the GM's character modal) takes a name
+  and how long it takes. With an attribute it is an attribute check rolled when it completes
+  (`CombatService.CheckAttribute` with `takesRounds` and a name); with no attribute ("No roll") it simply
+  takes effect (`TakeLongAction`).
+- **Completion**: `FullRoundActionCompleter.CompleteAsync` carries out a completed full-round action, for
+  the time system (`TimeAdvancementService`, logged at the table, a hidden NPC's GM-only) and solo play: a
+  plain action takes effect, a check is rolled, an item use or toggle happens
+  (`ItemActivationService.CompleteAsync`, which checks the item again: gone, no longer the character's, no
+  longer equipped, already on, out of fuel: "X's Use Healing salve is done, but not carried out: the item no
+  longer exists."). A sprint or a rest says nothing more.
+- **Screens and the agent**: Use Skill shows "Takes: a full round: rolled at the end of the round" and a
+  Begin button, with the refusal under it; Activate shows the switch-on time and asks before ending
+  concentration; the inventory's Use button names it. The NPC agent sees it (`get_npc` skills'
+  `TakesRounds`, `get_inventory`'s `UseTakesRounds` and each toggle's `OnTakesRounds`), its proposals say
+  "taking a full round", and `use_skill`, `use_item` and `toggle_effect` go through the same services.
 
 ### Outside Combat
 

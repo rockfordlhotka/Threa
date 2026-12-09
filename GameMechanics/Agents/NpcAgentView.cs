@@ -89,8 +89,9 @@ public sealed record AgentRoundTimeline(
 
 public sealed record AgentAttribute(string Name, int Value);
 
-/// <summary>A skill and its ability score (AS = attribute + level - 5 + modifiers).</summary>
-public sealed record AgentSkill(string Id, string Name, int Level, int AbilityScore, string Category);
+/// <summary>A skill and its ability score (AS = attribute + level - 5 + modifiers), and how long using it takes
+/// (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round, N rounds; design/ACTIONS.md "How Long an Action Takes").</summary>
+public sealed record AgentSkill(string Id, string Name, int Level, int AbilityScore, string Category, int TakesRounds = 0);
 
 public sealed record AgentItem(string Name, string Slot, string ItemType, string? DamageType);
 
@@ -219,7 +220,8 @@ public class NpcAgentView
             npc.AttributeList.Select(a => new AgentAttribute(a.Name, a.Value)).ToList(),
             npc.Skills
                 .OrderBy(s => s.Category.ToString()).ThenBy(s => s.Name)
-                .Select(s => new AgentSkill(s.Id, s.Name, s.Level, s.AbilityScore, s.Category.ToString()))
+                .Select(s => new AgentSkill(s.Id, s.Name, s.Level, s.AbilityScore, s.Category.ToString(),
+                    SkillCheckContext.TakesRoundsOf(npc, s.Id, s.Name)))
                 .ToList(),
             equipped.Select(ToAgentItem).ToList(),
             npc.Effects

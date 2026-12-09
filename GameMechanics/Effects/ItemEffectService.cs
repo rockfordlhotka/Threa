@@ -405,11 +405,13 @@ public class ItemEffectService
   /// <param name="character">The character.</param>
   /// <param name="itemId">The equipped item's ID.</param>
   /// <param name="effectDef">The toggleable effect definition to activate.</param>
+  /// <param name="paid">Its toggle AP was paid already (a toggle that took a full round, paid when it started).</param>
   /// <returns>Result of the toggle operation.</returns>
   public async Task<ItemEffectApplicationResult> ToggleImplantEffectOnAsync(
     CharacterEdit character,
     Guid itemId,
-    ItemEffectDefinition effectDef)
+    ItemEffectDefinition effectDef,
+    bool paid = false)
   {
     if (!effectDef.IsToggleable)
       return ItemEffectApplicationResult.Failed("This effect is not toggleable.");
@@ -421,7 +423,7 @@ public class ItemEffectService
       return ItemEffectApplicationResult.Failed("This effect is already active.");
 
     // Check and deduct AP cost (a paid toggle takes effort: not while the character can't act)
-    if (effectDef.ToggleApCost > 0)
+    if (effectDef.ToggleApCost > 0 && !paid)
     {
       if (character.CannotActReason is { } cannotAct)
         return ItemEffectApplicationResult.Failed($"{cannotAct}.");
