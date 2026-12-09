@@ -1,0 +1,81 @@
+@* The combat content's Search screen (design/BATTLE_MAP.md "Built (stage 22)"): one Awareness check against every
+   hidden thing within 4 m in the character's sight on the battle map; how to pay, then confirm or cancel *@
+@using GameMechanics.Combat
+
+<div class="card" data-testid="search-panel">
+    <div class="card-header">
+        <i class="bi bi-search"></i> <strong>Search</strong>
+    </div>
+    <div class="card-body">
+        <p class="small text-muted mb-2">
+            Look for hidden things (secret doors, traps, someone hiding) within @GameMechanics.GameRules.SearchMeters m of your
+            character, in sight: one Awareness check, an action.
+        </p>
+        <div class="d-flex gap-3 mb-2">
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="search-cost" id="search-cost-fat"
+                       checked="@(costType == ActionCostType.OneAPOneFat)" @onchange="() => costType = ActionCostType.OneAPOneFat" />
+                <label class="form-check-label" for="search-cost-fat">1 AP + 1 FAT</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="search-cost" id="search-cost-ap"
+                       checked="@(costType == ActionCostType.TwoAP)" @onchange="() => costType = ActionCostType.TwoAP" />
+                <label class="form-check-label" for="search-cost-ap">2 AP</label>
+            </div>
+        </div>
+        @if (Character != null && GameMechanics.Effects.Behaviors.ConcentrationBehavior.IsConcentrating(Character))
+        {
+            <div class="alert alert-warning py-1 small">Searching ends your concentration.</div>
+        }
+        @if (Refusal is { } refusal)
+        {
+            <div class="alert alert-secondary py-1 small">@refusal</div>
+        }
+        @if (Error != null)
+        {
+            <div class="alert alert-warning py-1 small" data-testid="search-error">@Error</div>
+        }
+        <div class="d-flex justify-content-center gap-2">
+            <button class="btn btn-success" @onclick="Confirm" disabled="@(Refusal != null || Busy)" data-testid="search-confirm">
+                <i class="bi bi-check"></i> Search
+            </button>
+            <button class="btn btn-outline-secondary" @onclick="OnCancel">
+                <i class="bi bi-x-lg"></i> Cancel
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public CharacterEdit? Character { get; set; }
+
+    /// <summary>A search is under way.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Why the last search couldn't be made (a refusal from the map).</summary>
+    [Parameter]
+    public string? Error { get; set; }
+
+    /// <summary>Search, paying this cost (the host runs <c>MapSearch.SearchAsync</c> through the owner).</summary>
+    [Parameter]
+    public EventCallback<ActionCost> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private ActionCostType costType = ActionCostType.OneAPOneFat;
+
+    private ActionCost Cost => ActionCost.For(costType);
+
+    private string? Refusal => Character == null ? "No character." : CombatService.SearchRefusal(Character, Cost);
+
+    protected override void OnInitialized()
+    {
+        if (Character != null)
+            costType = ActionCost.DefaultType(Character.ActionPoints.Available, Character.Fatigue.Value);
+    }
+
+    private Task Confirm() => OnConfirm.InvokeAsync(Cost);
+}

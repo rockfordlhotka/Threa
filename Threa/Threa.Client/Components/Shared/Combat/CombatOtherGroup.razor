@@ -1,4 +1,4 @@
-@* The combat content's Other tiles: medical, apply healing, rest, sprint, activate, reload and unload *@
+@* The combat content's Other tiles: medical, apply healing, rest, sprint, search, activate, reload and unload *@
 
 <div class="card combat-group-other mb-3">
     <div class="card-header">
@@ -33,6 +33,18 @@
                 <i class="bi bi-person-walking"></i>
                 <span>Sprint</span>
             </button>
+            @if (ShowSearch)
+            {
+                @* Stage 22: look for hidden things within GameRules.SearchMeters on the battle map (an Awareness check) *@
+                <button class="btn combat-tile combat-tile-other @(!CanAct ? "combat-tile-dimmed" : "")"
+                        @onclick="OnSearch"
+                        disabled="@(!CanAct)"
+                        data-testid="combat-search"
+                        title="@(CanAct ? $"Search for hidden things within {GameMechanics.GameRules.SearchMeters} m (an Awareness check; 1 AP + 1 FAT or 2 AP)" : "Search requires 1 AP + 1 FAT")">
+                    <i class="bi bi-search"></i>
+                    <span>Search</span>
+                </button>
+            }
             @if (HasToggleableItems)
             {
                 <button class="btn combat-tile combat-tile-other @(!CanActivate ? "combat-tile-dimmed" : "")"
@@ -97,6 +109,13 @@
 
     [Parameter]
     public EventCallback OnSprint { get; set; }
+
+    /// <summary>The character is at a table (the battle map's Search is offered: stage 22).</summary>
+    [Parameter]
+    public bool ShowSearch { get; set; }
+
+    [Parameter]
+    public EventCallback OnSearch { get; set; }
 
     [Parameter]
     public EventCallback OnActivate { get; set; }

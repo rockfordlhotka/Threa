@@ -608,6 +608,35 @@ public class MapPortraitTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReadAsync_HiddenNpcFoundBySearching_TheFindersPlayerOnly(bool wholeMap)
+    {
+        // Stage 22: a hidden NPC Alia found is shown to Alice as any other token, its portrait too
+        var w = await SetupAsync();
+        await Portal<VisionModeSetter>().ExecuteAsync(w.TableId, SceneVisionMode.PerCharacter);
+        await PlaceAsync(w, w.AlicePc, 2.5, 2.5);
+        await PlaceAsync(w, w.BobPc, 2.5, 4.5);
+        await PlaceAsync(w, w.HiddenNpc, 4.5, 2.5);
+        await Store.StoreAsync(w.HiddenNpc);
+        var imageId = (await ImageDal.GetPortraitAsync(w.HiddenNpc))!.ImageId!.Value;
+        if (wholeMap)
+            await Portal<PlayersSeeAllSetter>().ExecuteAsync(w.TableId, true);
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, await ReadAsAsync(imageId, Alice), "hidden, not found");
+
+        var token = (await SceneDal.GetTokensAsync(w.SceneId)).Single(t => t.CharacterId == w.HiddenNpc).Id;
+        await Services!.GetRequiredService<ISceneExplorationDal>().AddFindsAsync([new SceneFindDto
+        {
+            SceneId = w.SceneId, CharacterId = w.AlicePc, Kind = SceneFindKind.Token, ThingId = token
+        }]);
+        Services!.GetRequiredService<SceneVisionCache>().FindsChanged(w.SceneId);
+
+        Assert.IsTrue((await ViewAsync(w, Alice)).Tokens!.Any(t => t.Name == "Lurker"), "shown to her");
+        Assert.AreEqual(MapImageReadStatus.Ok, await ReadAsAsync(imageId, Alice), "and its portrait");
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, await ReadAsAsync(imageId, Bob), "not Borin's find (per character)");
+    }
+
+    [TestMethod]
     public async Task ReadAsync_NpcInTheirFog_OnlyOnceShownOrSeen()
     {
         // Review of #328: an NPC players may see, but behind a wall from Alia, never seen

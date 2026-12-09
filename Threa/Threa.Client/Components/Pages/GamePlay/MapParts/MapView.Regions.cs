@@ -16,7 +16,8 @@ namespace Threa.Client.Components.Pages.GamePlay.MapParts;
 // table's panel) the GM's view fetches the active scene's regions (SceneRegions: the GM's only;
 // players are never sent regions) and draws them; the region tools draw, change and delete them
 // (SceneRegionEditor) and fire a trigger by hand (TriggerFirer). Triggers' messages
-// (MapUpdateKind.TriggerMessage) show on every viewer's map they are for.
+// (MapUpdateKind.TriggerMessage) show on every viewer's map they are for. Stage 22: anyone else's view draws the
+// trap regions they found by searching (SceneView.FoundRegions, outlines only).
 public partial class MapView
 {
     /// <summary>The GM edits the scene's regions and triggers here (the GM table's panel).</summary>
@@ -77,7 +78,19 @@ public partial class MapView
                 selectedRegion = null;
                 regionsLoaded = false;
                 await map.InvokeVoidAsync("setRegionOptions", new { editRegions = false });
-                await map.InvokeVoidAsync("setRegions", (object)Array.Empty<object>());
+                // Stage 22: a player sees the outline of each trap region they found by searching (no name)
+                await map.InvokeVoidAsync("setRegions", (object)(view?.FoundRegions ?? []).Select(r => new
+                {
+                    id = r.Id,
+                    name = "",
+                    shape = r.Shape.ToString(),
+                    points = r.Points.Select(p => new { x = p.X, y = p.Y }).ToArray(),
+                    radius = r.Radius,
+                    terrain = "Normal",
+                    darkness = false,
+                    armed = 0,
+                    found = true
+                }).ToArray());
                 return;
             }
             if (fetch || !regionsLoaded || regionSceneId != view?.SceneId)
@@ -128,12 +141,15 @@ public partial class MapView
         switch (message.Kind)
         {
             case MapUpdateKind.RegionsChanged:
-                // Only the GM's view has regions to fetch again
+                // The GM's view fetches its regions again; a player's view with trap outlines it found (stage 22)
+                // fetches the view again, which carries them as they are now
                 if (CanEditRegions)
                 {
                     await PushRegionsAsync(fetch: true);
                     StateHasChanged();
                 }
+                else if (view?.FoundRegions is { Count: > 0 } && message.SceneId == view.SceneId)
+                    await ReloadAsync();
                 return true;
             case MapUpdateKind.TriggerMessage:
                 if (message.SceneId != view?.SceneId || string.IsNullOrEmpty(message.Text))

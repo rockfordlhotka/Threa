@@ -73,3 +73,34 @@ public class SceneLastSeenDto
     /// </summary>
     public bool SpotHidden { get; set; }
 }
+
+/// <summary>What a search found (design/BATTLE_MAP.md "Built (stage 22)").</summary>
+public enum SceneFindKind
+{
+    /// <summary>A secret door (a wall's id in the scene's document).</summary>
+    Door = 0,
+
+    /// <summary>A trap region (a region's id in the scene's document).</summary>
+    Region = 1,
+
+    /// <summary>A token the GM hides from players (a token's id).</summary>
+    Token = 2
+}
+
+/// <summary>
+/// One thing a character found on a scene by searching (design/BATTLE_MAP.md "Built (stage 22)"): one row of
+/// <c>SceneFinds</c>, kept with the scene's exploration and deleted with it (the scene, the table, the character,
+/// the character leaving the table).
+/// </summary>
+public class SceneFindDto
+{
+    public int SceneId { get; set; }
+    public int CharacterId { get; set; }
+    public SceneFindKind Kind { get; set; }
+
+    /// <summary>The door's, region's or token's id.</summary>
+    public Guid ThingId { get; set; }
+
+    /// <summary>The table's game time (seconds) when it was found.</summary>
+    public long GameTime { get; set; }
+}

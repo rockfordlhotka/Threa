@@ -111,6 +111,15 @@ public static class MapCover
     public static bool CountsInTheWay(SceneTokenDto token, MapDocumentDto doc) => SceneView.PlayersSee(token, doc);
 
     /// <summary>
+    /// <see cref="CountsInTheWay(SceneTokenDto, MapDocumentDto)"/> for an attack whose attacker's side found the hidden
+    /// tokens <paramref name="found"/> by searching (stage 22, <see cref="SceneFinds.FoundTokens"/>): a found hidden NPC is
+    /// shown to that side (<see cref="SceneView.ShownTo"/>), so it counts in the way as any shown token. Worked out from
+    /// the attacker's side whoever builds the attack (<see cref="MapQueries"/>), so the GM and the player get the same facts.
+    /// </summary>
+    public static bool CountsInTheWay(SceneTokenDto token, MapDocumentDto doc, IReadOnlySet<Guid> found) =>
+        SceneView.ShownTo(token, doc, found);
+
+    /// <summary>
     /// The people in the line of fire from <paramref name="attacker"/> to <paramref name="target"/> among
     /// <paramref name="tokens"/> (a scene's) against <paramref name="walls"/> (the scene's, in meters): every other token
     /// that <see cref="StandsInTheWay"/>, that <paramref name="counts"/> (<see cref="CountsInTheWay"/> for the facts; null:
