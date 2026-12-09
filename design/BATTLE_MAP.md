@@ -1602,7 +1602,7 @@ card style as NPC proposals) showing what it would do. Recommended default is **
 check tells the GM, who calls for it.
 
 Regions also carry passive properties: difficult terrain, darkness or light, "obscured" (fog
-cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegionDto.Darkness`.) Checks (does this trap get noticed?) are the GM's until there's a perception rule.
+cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegionDto.Darkness`.) Whether a trap is noticed: a region's notice TV and the Search action (stage 22, "Built (stage 22)" under "Decisions on #293"); a passive check on approach stays the GM's.
 
 **Built (stage 9): regions and triggers.**
 
@@ -1837,7 +1837,8 @@ Agents can't look at a picture, so they get the facts for one NPC at a time:
   - **No exits**: the map has no exit concept yet (a region that moves a token to another scene is
     stage 9's); doors are what it gets. A question for Rocky: what an exit is (map edges? marked regions?).
   - Secret doors are listed (as Secret) with their real state: NPCs are the GM's and may know their
-    home's doors; the agent decides what its NPC knows. A question for Rocky.
+    home's doors; the agent decides what its NPC knows. A question for Rocky. NPCs don't search (stage 22):
+    the agent has no search tool, and `MapSearch` refuses an NPC.
 - **`move(npc, toward | x,y, distance?, sprint?, payWith?)`** (`NpcAgentActions.MoveAsync`): **made at
   once** (Rocky 2026-12-07: "an agent should be able to move an npc it controls"; it was a proposal of
   kind `Move` until then, and that kind is gone). The result is `Done` with "Goblin moved toward Alia (9
@@ -2131,8 +2132,9 @@ Blazor hears only finished gestures.
   version, which is the editor's. A player's click on a door toggles it (not on the bare
   `/table/{id}/map` screen); the GM's opens a menu (only where the GM edits walls) (open, close, lock, and "Reveal to players" for
   a secret door, which makes it an ordinary door and keeps its other settings and state,
-  `MapWallChanges.Reveal`: finding one is the GM's until there's a rule,
-  Rules gap 6). Drawn: walls light grey, objects orange, windows cyan, doors a bar (open: the leaf
+  `MapWallChanges.Reveal`, to everyone; a player's character finds one by searching, stage 22, which makes
+  it an ordinary door for that player only, or the party with Shared vision: `MapWallList` sends it as
+  `MapWallChanges.AsFound`, and `DoorSetter` lets them use it). Drawn: walls light grey, objects orange, windows cyan, doors a bar (open: the leaf
   swung on its first end), locked red with a dot, secret violet (the GM only).
 - Every change publishes `MapUpdateKind.WallsChanged`; each map view fetches its view again.
 
@@ -2150,7 +2152,9 @@ read-modify-write in one unit of work):
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
 | `MapLightEditor`, `SceneLightEditor` (built, stage 12) | commands | The owning GM; the table's GM |
-| `DoorSetter`, `LightSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door or shutters |
+| `DoorSetter`, `LightSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door or shutters (or a secret door their character found, stage 22) |
+| `TokenNoticeSetter` (built, stage 22) | command | The table's GM: a hidden token's notice TV |
+| `MapSearch` (built, stage 22) | service | Search: a player character's player, or the table's GM for it (never an NPC) |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
 | `MapQueries`, `SceneVisibility`, `SceneTriggers` (built) | services | Called by `AttackOptions`/`DefenseOptions` builders, `TokenMover`, `TableTimeService` |
 | `NpcMapQueries` (built) | service | `NpcAgentActions` (the table's NPC agent, or its GM): an NPC's sight, surroundings and moves |
@@ -2179,7 +2183,7 @@ issue #293); until a decision is built the map reports the fact and applies noth
    is free, standing up from prone is an action, a prone token crawls 1 m a round; the state fills in
    the defense's +2 TV. Stage 21.
 6. **Noticing hidden things.** *Decided (Rocky 2026-12-08)*: secret doors, traps and hidden tokens get
-   a notice TV; searching is an action, a check against it. Stage 22.
+   a notice TV; searching is an action, a check against it. Stage 22 (built: "Built (stage 22)").
 7. **Facing.** *Decided (Rocky 2026-12-07)*: no effect on attacks or defense (no flanking or rear
    arcs); it only aims carried directional lights. Turned by hand, free (MOVEMENT.md "Free
    Positioning"): "Lighting", Facing.
@@ -2231,7 +2235,64 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   success reveals that thing to the searcher's player (and the party in Shared vision): a secret door
   becomes an ordinary door for them, a trap region shows its outline, a hidden token is shown. The GM
   sees each result and can still reveal to everyone. A passive check on approach is left to the GM.
-  Stage 22.
+  Stage 22 (built, below).
+
+  **Built (stage 22): noticing.**
+  - **Notice TVs**: `MapWallDto.NoticeTV` (a secret door's, kept only while it is secret: `MapWallChanges.Update`),
+    `MapRegionDto.NoticeTV` (any region; `MapRegionChanges.Update`) and `SceneTokenDto.NoticeTV` (the `SceneTokens.NoticeTV`
+    column, migration 23; set by the table GM's `TokenNoticeSetter`, `GameMechanics/Map/MapSearch.cs`). Null is none: only
+    the GM reveals it. `MapSearch.CleanNoticeTV` keeps a TV within `GameRules.MinNoticeTV` 1 and `MaxNoticeTV` 30
+    (*default; for Rocky*). The GM sets them in the wall editor (a secret door's "Notice TV"), the region editor and, for
+    a token players don't see (a hidden NPC, a hidden object), the eye button on the GM map panel's token list; the
+    GM's `SceneView` carries them (`MapWallInfo.NoticeTV`, `SceneTokenInfo.NoticeTV`), a player's never does.
+  - **Search** (`MapSearch.SearchAsync(tableId, characterId, cost)`, a scoped service; the Actions tab's Search tile,
+    `CombatOtherGroup` and `SearchPanel`, through the page's owner, `CharacterSaving.RunCommandAsync`): the character's
+    player or the table's GM; refused (nothing paid) when the character isn't at the table, no map is up, it has no
+    token on it, it is an NPC (`MapSearch.NpcsDontSearch`), or it can't act or pay (`CombatService.SearchRefusal`). In
+    one unit of work on the stored character: `CombatService.Search` pays (1 AP + 1 FAT or 2 AP, an action, in or out of
+    combat; ends concentration) and makes ONE roll of the standard Awareness skill as its tile checks it
+    (`StandardSkills.Awareness`: AS + 4dF+ with the multiple-action penalty; the skill's own pre-use concentration and
+    "takes" settings don't apply, a search is rolled now, *default; for Rocky*); then each hidden thing
+    (`MapSearch.Candidates`, pure) gets AV = the roll's total + its own light and range modifier, found when AV >= its TV.
+  - **What a search can find** (`MapSearch.Candidates`): a secret door with a notice TV on a layer players may see, a
+    region with a notice TV in play, and a token with a notice TV that players don't see (`MapSearch.HiddenInPlay`: an NPC
+    hidden from players, a hidden object on a layer players may be shown); not one the searcher (with Shared vision, the
+    party) already found (skipped, not compared again). Within `GameRules.SearchMeters` 4 m of the searcher's token's
+    **edge** (a door: any point of it; a region: any part of it; a token: footprint edge to edge) and **in its sight**: a
+    point of it inside the searcher's own sight polygon (`SceneRulesSight`, its piercing sight too; a door is tested 5 cm
+    off it on the searcher's side, a region on a 0.25 m grid over the reach) (*default; for Rocky*). The light modifier is
+    stage 16's for noticing (`LightRules.ForCheck` with the Awareness skill's sight setting): the light on the spot as
+    the searcher sees it (for a token `SceneRulesSight.LightOn`) plus `MapNoticing`'s range modifier (always 0 within
+    4 m unless magnified).
+  - **Who sees a find** (`SceneFinds`, stored in the `SceneFinds` table, migration 23: scene, character, kind Door / Region
+    / Token, thing id, game time; `ISceneExplorationDal.GetFindsAsync`/`AddFindsAsync`, INSERT OR IGNORE; deleted with the
+    scene, the table, the character, and the character leaving the table, as exploration is; the GM's fog reset leaves
+    them, *default; for Rocky*): per-character vision, the finder's player; Shared vision, every player (finds are the
+    party's). `SceneVisibility` puts the finds into the scene's vision state key (`SceneFinds.KeyFor`) and lets the
+    finders' eyes see a found hidden token; `SceneView` for a player sends a found secret door as an ordinary door
+    (`MapWallList`, `MapWallChanges.AsFound`; the stored wall stays secret, the GM still sees it so), a found token
+    (`SceneTokenInfo.Found`, not marked hidden; a found hidden token leaves no last-seen marker when it goes out of
+    sight) and a found region's outline (`SceneView.FoundRegions`: id, shape, points, radius; never its name, notes or
+    triggers), drawn amber on the canvas (`threa-map.js`). `DoorSetter` lets a player open and close a secret door their
+    character (Shared: the party) found, with the usual reach and lock rules. The GM's "Reveal to players" still
+    reveals a secret door to everyone.
+  - **The log**: the table's log gets the player line ("Alia searches and finds a secret door and a trap.", "... finds
+    Guard.", "... finds nothing."; to every player at the table, also with per-character vision, *default; for Rocky*)
+    and the GM a GM-only line with the roll and each comparison ("Alia searches: Awareness AS 9 + 4dF+ (+1) = 10; Secret
+    door at (5, 3) TV 10: AV 10, found; Pit TV 12: AV 8 (-2 AS (dim light on Pit)), missed."). A find publishes
+    `VisionChanged`, so map views fetch again; the searcher's AP and FAT a `CharacterUpdateMessage`.
+  - **NPCs don't search**: they are the GM's, who knows what is hidden; the NPC agent has no search tool
+    (NPC_AGENT_MCP.md) and `MapSearch` refuses an NPC.
+  - *Defaults; for Rocky*, besides those above: the Search tile is on the Actions tab with the other standard actions (it
+    shows at a table), not on the Map tab; no boost on the search; a found hidden token is shown to the finder but still
+    isn't a target for players' attacks (`MapQueries` keeps players' facts to what `SceneView.PlayersSee` allows: the GM
+    reveals the NPC to make it a target); there is no "reveal to players" for a region or a hidden object token (there
+    was none before); a found closed secret door is still "a wall in the way" in a move's refusal wording (players open
+    it first); a region trigger's log line that names tokens through the party's eyes may name a found hidden NPC.
+  - Tests: `MapNoticingTests` (notice TV bounds and the editors keeping them, `TokenNoticeSetter` GM-only, success and
+    failure, out of reach, behind a wall, no TV, already found, door / trap region / hidden NPC finds shown per
+    character and to the party with Shared vision, dim light's -2, one roll against several things, paying either way,
+    every refusal, `DoorSetter` on a found secret door, the stored finds and their cascades).
 - **Range (question 8).** The live rule stands: the range category gives the base TV (Short 6,
   Medium 8, Long 10, Extreme 12); COMBAT_SYSTEM.md is fixed to say so. Done with this decision.
 - **Sprints (questions 9, 10, 24).** The full-round sprint costs 1 AP + 1 FAT (or 2 AP) and holds the
@@ -2309,7 +2370,7 @@ One PR each; each leaves the app working.
     ranged attack changes AV and TV; out of reach or sight calls it off.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
 21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
-22. **Noticing**: notice TVs, the Search action, reveals per player.
+22. **Noticing** (built; "Built (stage 22)" under "Decisions on #293"): notice TVs, the Search action, reveals per player.
 23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".
 24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.

@@ -59,6 +59,13 @@ public sealed class SceneVision
     /// <summary>A character's last-seen records (none: empty).</summary>
     public IReadOnlyList<SceneLastSeenDto> LastSeenBy(int characterId) =>
         ExplorationRows.TryGetValue(characterId, out var row) ? row.LastSeen : [];
+
+    /// <summary>
+    /// What the characters found by searching (stage 22) as of this state (a find is part of the state: a new one
+    /// makes a new state). A party eye sees the hidden tokens its character knows of (found by it, or with Shared
+    /// vision by the party); a player's view adds the doors and regions they know of.
+    /// </summary>
+    public SceneFinds Finds { get; init; } = SceneFinds.None;
 }
 
 /// <summary>A player character's sight from its token (meters), and what it sees now.</summary>
@@ -108,7 +115,10 @@ public sealed class SceneEye
     /// <summary>Of <see cref="SeesLit"/>, the cells its darkvision sees (null: none): drawn whole, not cut to the lights' glows.</summary>
     public FogMask? SeesBySense { get; }
 
-    /// <summary>The tokens it sees now or senses near it (only tokens players may see; not its own): what it is shown.</summary>
+    /// <summary>
+    /// The tokens it sees now or senses near it (only tokens players may see, and stage 22's hidden tokens its character
+    /// knows of from a search; not its own): what it is shown.
+    /// </summary>
     public IReadOnlySet<Guid> Sees { get; }
 
     /// <summary>
@@ -423,13 +433,15 @@ public sealed class SceneVisibility
     public async Task<SceneVision> GetAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime)
     {
         var entry = _cache.For(scene.Id);
-        var key = StateKey(scene, tokens);
+        // Stage 22: what was found by searching is part of the state (a party eye sees the hidden tokens it knows of)
+        var finds = SceneFinds.Of(await _explorationDal.GetFindsAsync(scene.Id));
+        var key = StateKey(scene, tokens) + finds.KeyFor(scene.VisionMode);
         await entry.Lock.WaitAsync();
         try
         {
             if (entry.Current is { } current && current.StateKey == key)
                 return current;
-            var vision = Compute(entry, scene, tokens, key);
+            var vision = Compute(entry, scene, tokens, key, finds);
             await _unitOfWork.RunAsync(async () =>
             {
                 var rows = (await _explorationDal.GetExplorationAsync(scene.Id)).ToDictionary(r => r.CharacterId);
@@ -446,9 +458,10 @@ public sealed class SceneVisibility
                         changed = true;
                     if (eye?.SeenOnTheWay is { } onTheWay && mask.UnionWith(onTheWay))
                         changed = true;
+                    // A hidden token found by searching (stage 22) is shown, never remembered as a marker
                     var seen = eye == null
                         ? new Dictionary<Guid, (double X, double Y)>()
-                        : tokens.Where(t => eye.Sees.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
+                        : tokens.Where(t => eye.Sees.Contains(t.Id) && present.Contains(t.Id)).ToDictionary(t => t.Id, t => (t.X, t.Y));
                     if (MapVision.UpdateLastSeen(row.LastSeen, seen, present, eye?.VisibleNow ?? vision.Shape, gameTime))
                         changed = true;
                     if (changed)
@@ -816,8 +829,9 @@ public sealed class SceneVisibility
         return cones;
     }
 
-    private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key)
+    private static SceneVision Compute(SceneVisionCache.Entry entry, SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, string key, SceneFinds finds)
     {
+        var shared = scene.VisionMode == SceneVisionMode.Shared;
         var doc = scene.Document;
         var mps = MapWallMapping.MetersPerSquare(doc);
         EnsureGeometry(entry, scene, tokens);
@@ -838,7 +852,10 @@ public sealed class SceneVisibility
             if (entry.Current?.Eyes.TryGetValue(token.CharacterId!.Value, out var before) == true
                 && before.TokenId == token.Id && before.Center.DistanceTo(center) > MapGeometry.Epsilon)
                 onTheWay = SeenOnTheWay(entry, before.Center, center, mps, MapSenses.Of(token));
-            var eye = Look(entry, doc, tokens, token, token.CharacterId!.Value, polygon, piercing, t => SceneView.PlayersSee(t, doc), onTheWay);
+            // Stage 22: and the hidden tokens its character knows of from a search (the party's with Shared vision)
+            var found = finds.Known([token.CharacterId!.Value], shared, SceneFindKind.Token);
+            var eye = Look(entry, doc, tokens, token, token.CharacterId!.Value, polygon, piercing,
+                t => SceneView.PlayersSee(t, doc) || found.Contains(t.Id) && MapSearch.HiddenInPlay(t, doc), onTheWay);
             sight[sightKey] = eye.Sight;
             if (eye.PiercingSight != null)
                 piercingSight[sightKey] = eye.PiercingSight;
@@ -850,7 +867,7 @@ public sealed class SceneVisibility
         var onScene = tokens.Select(t => t.Id).ToHashSet();
         foreach (var gone in entry.FarSight.Keys.Where(id => !onScene.Contains(id)).ToList())
             entry.FarSight.Remove(gone);
-        return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []);
+        return new SceneVision(scene.Id, key, mps, shape, light, entry.LitCells, eyes, []) { Finds = finds };
     }
 
     // The cells seen from points along the straight line from `from` to `to` (meters), up to the first

@@ -66,6 +66,16 @@ public static class GameRules
     /// doubling (GAME_RULES_SPECIFICATION.md "Noticing at Range"; the battle map's `MapNoticing`).</summary>
     public const double NoticingFreeMeters = 25;
 
+    /// <summary>How far a Search reaches (Range 2: 4 m, edge of the searcher's token to the hidden thing; Rocky
+    /// 2026-12-08, design/BATTLE_MAP.md "Decisions on #293", Noticing).</summary>
+    public const double SearchMeters = 4;
+
+    /// <summary>The lowest notice TV the GM can give a hidden thing (design/BATTLE_MAP.md "Built (stage 22)").</summary>
+    public const int MinNoticeTV = 1;
+
+    /// <summary>The highest notice TV the GM can give a hidden thing.</summary>
+    public const int MaxNoticeTV = 30;
+
     // Light in the rules (GAME_RULES_SPECIFICATION.md "Light and Darkness" "Modifiers"; Rocky 2026-12-07;
     // the battle map's `LightRules`, design/BATTLE_MAP.md "Light in the rules (stage 16)")
 

@@ -23,6 +23,25 @@ public class MapWallList : ReadOnlyListBase<MapWallList, MapWallInfo>
     /// <summary>Whether a viewer who doesn't see everything is sent this wall: an ordinary door, or shutters (stage 12).</summary>
     public static bool PlayersGet(MapWallDto wall) => MapWallChanges.PlayersUse(wall.Door);
 
+    /// <summary>
+    /// A player's walls (stage 22): the ordinary doors and shutters, and the secret doors in
+    /// <paramref name="foundDoors"/> (their character, or the party, found them by searching) as ordinary doors.
+    /// </summary>
+    [FetchChild]
+    private void Fetch(List<MapWallDto> walls, HashSet<Guid> foundDoors, [Inject] IChildDataPortal<MapWallInfo> portal)
+    {
+        using (LoadListMode)
+        {
+            foreach (var wall in walls)
+            {
+                if (PlayersGet(wall))
+                    Add(portal.FetchChild(wall, false));
+                else if (wall.Door == MapDoorKind.Secret && foundDoors.Contains(wall.Id))
+                    Add(portal.FetchChild(MapWallChanges.AsFound(wall), false));
+            }
+        }
+    }
+
     [FetchChild]
     private void Fetch(List<MapWallDto> walls, bool seesAll, [Inject] IChildDataPortal<MapWallInfo> portal)
     {
@@ -171,6 +190,14 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         private set => LoadProperty(LayerIdProperty, value);
     }
 
+    public static readonly PropertyInfo<int?> NoticeTVProperty = RegisterProperty<int?>(nameof(NoticeTV));
+    /// <summary>A secret door's notice TV (stage 22; only in a view that sees everything; null: only the GM reveals it).</summary>
+    public int? NoticeTV
+    {
+        get => GetProperty(NoticeTVProperty);
+        private set => LoadProperty(NoticeTVProperty, value);
+    }
+
     /// <summary>Opened and closed (a door, a secret door, or shutters).</summary>
     public bool IsDoor => Kind is WallKind.Door or WallKind.SecretDoor or WallKind.ShutteredWindow;
 
@@ -188,7 +215,8 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         DoorState = DoorState,
         IsObject = Kind == WallKind.Object,
         Cover = Cover,
-        Imported = Imported
+        Imported = Imported,
+        NoticeTV = NoticeTV
     };
 
     [FetchChild]
@@ -216,6 +244,7 @@ public class MapWallInfo : ReadOnlyBase<MapWallInfo>
         DoorState = !seesAll && wall.DoorState == MapDoorState.Locked ? MapDoorState.Closed : wall.DoorState;
         Cover = wall.Cover;
         Imported = seesAll && wall.Imported;
+        NoticeTV = seesAll ? wall.NoticeTV : null;
     }
 }
 

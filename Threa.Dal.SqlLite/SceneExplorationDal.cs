@@ -102,4 +102,61 @@ public class SceneExplorationDal : ISceneExplorationDal
             throw new OperationFailedException("Error deleting the scene's exploration", ex);
         }
     }
+
+    public async Task<List<SceneFindDto>> GetFindsAsync(int sceneId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                SELECT SceneId, CharacterId, Kind, ThingId, GameTime
+                FROM SceneFinds WHERE SceneId = @SceneId ORDER BY CharacterId, Kind, ThingId");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            using var reader = await command.ExecuteReaderAsync();
+            var finds = new List<SceneFindDto>();
+            while (reader.Read())
+            {
+                finds.Add(new SceneFindDto
+                {
+                    SceneId = reader.GetInt32(0),
+                    CharacterId = reader.GetInt32(1),
+                    Kind = (SceneFindKind)reader.GetInt32(2),
+                    ThingId = Guid.Parse(reader.GetString(3)),
+                    GameTime = reader.GetInt64(4)
+                });
+            }
+            return finds;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the scene's finds", ex);
+        }
+    }
+
+    public async Task AddFindsAsync(IEnumerable<SceneFindDto> finds)
+    {
+        var rows = finds.ToList();
+        if (rows.Count == 0)
+            return;
+        using var connection = _db.Open();
+        try
+        {
+            foreach (var find in rows)
+            {
+                using var command = connection.CreateCommand(@"
+                    INSERT OR IGNORE INTO SceneFinds (SceneId, CharacterId, Kind, ThingId, GameTime)
+                    VALUES (@SceneId, @CharacterId, @Kind, @ThingId, @GameTime)");
+                command.Parameters.AddWithValue("@SceneId", find.SceneId);
+                command.Parameters.AddWithValue("@CharacterId", find.CharacterId);
+                command.Parameters.AddWithValue("@Kind", (int)find.Kind);
+                command.Parameters.AddWithValue("@ThingId", find.ThingId.ToString("D"));
+                command.Parameters.AddWithValue("@GameTime", find.GameTime);
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error recording the scene's finds", ex);
+        }
+    }
 }

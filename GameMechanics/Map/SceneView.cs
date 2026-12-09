@@ -295,6 +295,17 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(MapLightsProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<SceneFoundRegion>?> FoundRegionsProperty = RegisterProperty<IReadOnlyList<SceneFoundRegion>?>(nameof(FoundRegions));
+    /// <summary>
+    /// The trap regions a player's characters (or, with Shared vision, the party) found by searching (stage 22): their
+    /// outline only, never a name. Empty for the GM's own view (the GM's region tools show every region) and the agent's.
+    /// </summary>
+    public IReadOnlyList<SceneFoundRegion>? FoundRegions
+    {
+        get => GetProperty(FoundRegionsProperty);
+        private set => LoadProperty(FoundRegionsProperty, value);
+    }
+
     /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
     public const int ViewAsParty = 0;
 
@@ -350,6 +361,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         Layers = [];
         Notes = [];
         MapLights = [];
+        FoundRegions = [];
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false, new MapDocumentDto());
@@ -431,14 +443,22 @@ public class SceneView : ReadOnlyBase<SceneView>
         // Their own tokens, always
         foreach (var t in tokens.Where(t => t.CharacterId is { } id && own.Contains(id) && SceneVisibility.IsPartyToken(t)))
             visible.Add(t.Id);
-        var shown = tokens.Where(t => SceneView.PlayersSee(t, scene.Document) && visible.Contains(t.Id)).ToList();
+        // Stage 22: what they found by searching (their own characters', or the party's with Shared vision): hidden
+        // tokens shown when seen, secret doors as ordinary doors, trap regions' outlines
+        var foundTokens = vision.Finds.Known(through, shared, SceneFindKind.Token);
+        foundTokens.IntersectWith(tokens.Where(t => MapSearch.HiddenInPlay(t, scene.Document)).Select(t => t.Id));
+        var foundRegions = vision.Finds.Known(through, shared, SceneFindKind.Region);
+        FoundRegions = MapLayers.RegionsInPlay(scene.Document).Where(r => foundRegions.Contains(r.Id))
+            .Select(r => new SceneFoundRegion(r.Id, r.Shape, r.Points.Select(p => new MapPointDto { X = p.X, Y = p.Y }).ToList(), r.Radius))
+            .ToList();
+        var shown = tokens.Where(t => (SceneView.PlayersSee(t, scene.Document) || foundTokens.Contains(t.Id)) && visible.Contains(t.Id)).ToList();
         // Stage 15: shown only because an eye senses it near in the dark (no eye sees it)
         var eyes = through.Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]).ToList();
         var onlySensed = shown.Where(t => eyes.Any(e => e.Sensed.Contains(t.Id))
                 && !eyes.Any(e => e.TokenId == t.Id || e.Sees.Contains(t.Id) && !e.Sensed.Contains(t.Id))
                 && !(t.CharacterId is { } cid && own.Contains(cid)))
             .Select(t => t.Id).ToHashSet();
-        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document, onlySensed);
+        Tokens = tokenPortal.FetchChild(shown, false, isGm, scene.TokensLocked, scene.Document, onlySensed, foundTokens);
         Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
         Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
         Beacons = SceneFogs.Beacons(vision, through, Fog);
@@ -450,9 +470,11 @@ public class SceneView : ReadOnlyBase<SceneView>
             if (vision.Eyes.TryGetValue(id, out var eye))
                 seen.UnionWith(eye.VisibleNow);
         }
-        // Not a door on a layer out of play or a GM layer (stage 6): it isn't there for them
+        // Not a door on a layer out of play or a GM layer (stage 6): it isn't there for them; a secret door they
+        // found (stage 22) is an ordinary door to them
         Walls = wallPortal.FetchChild(scene.Document.Walls
-            .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId) && SeenWall(seen, w)).ToList(), false);
+            .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId) && SeenWall(seen, w)).ToList(),
+            vision.Finds.Known(through, shared, SceneFindKind.Door));
     }
 
     // A wall any cell around its middle or ends has been seen in (walls run along cell edges); stage 24's
@@ -527,17 +549,30 @@ public class SceneTokenList : ReadOnlyListBase<SceneTokenList, SceneTokenInfo>
     /// <summary>The tokens, <paramref name="onlySensed"/> marked as shown only because the viewer senses them (stage 15).</summary>
     [FetchChild]
     private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked, MapDocumentDto doc, HashSet<Guid> onlySensed,
-        [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext)
+        [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext) =>
+        Fetch(tokens, seesAll, isGameMaster, locked, doc, onlySensed, new HashSet<Guid>(), portal, applicationContext);
+
+    /// <summary>
+    /// As the other fetches, with the hidden tokens the viewer found by searching (<paramref name="found"/>, stage 22):
+    /// shown to them as any other token.
+    /// </summary>
+    [FetchChild]
+    private void Fetch(List<SceneTokenDto> tokens, bool seesAll, bool isGameMaster, bool locked, MapDocumentDto doc, HashSet<Guid> onlySensed,
+        HashSet<Guid> found, [Inject] IChildDataPortal<SceneTokenInfo> portal, [Inject] ApplicationContext applicationContext)
     {
         var user = applicationContext.User;
         using (LoadListMode)
         {
             foreach (var token in tokens)
             {
-                if (!seesAll && !SceneView.PlayersSee(token, doc))
+                var wasFound = !seesAll && found.Contains(token.Id);
+                if (!seesAll && !wasFound && !SceneView.PlayersSee(token, doc))
                     continue;
                 var mine = AccessChecks.IsOwnToken(user, token);
-                Add(portal.FetchChild(token, mine, isGameMaster || mine && !locked, doc, seesAll, onlySensed.Contains(token.Id)));
+                var info = portal.FetchChild(token, mine, isGameMaster || mine && !locked, doc, seesAll, onlySensed.Contains(token.Id));
+                if (wasFound)
+                    info.MarkFound();
+                Add(info);
             }
         }
     }
@@ -749,6 +784,32 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(OnlySensedProperty, value);
     }
 
+    public static readonly PropertyInfo<int?> NoticeTVProperty = RegisterProperty<int?>(nameof(NoticeTV));
+    /// <summary>
+    /// The TV a player character's Search must reach to find it while it's hidden (stage 22; the GM's view only; null:
+    /// none, only the GM reveals it).
+    /// </summary>
+    public int? NoticeTV
+    {
+        get => GetProperty(NoticeTVProperty);
+        private set => LoadProperty(NoticeTVProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> FoundProperty = RegisterProperty<bool>(nameof(Found));
+    /// <summary>A hidden token the player's character (or the party) found by searching (stage 22): shown to them.</summary>
+    public bool Found
+    {
+        get => GetProperty(FoundProperty);
+        private set => LoadProperty(FoundProperty, value);
+    }
+
+    // A hidden token shown to a player because they found it (stage 22): not "hidden" for them
+    internal void MarkFound()
+    {
+        Found = true;
+        HiddenFromPlayers = false;
+    }
+
     [FetchChild]
     private void Fetch(SceneTokenDto token, bool isMine, bool canMove, MapDocumentDto doc, bool seesAll) =>
         Fetch(token, isMine, canMove, doc, seesAll, false);
@@ -767,6 +828,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
             Hidden = token.Hidden;
             Light = token.Light?.Copy();
             IsInvisible = MapTargetTraits.Of(token).Invisible;
+            NoticeTV = token.NoticeTV;
         }
     }
 

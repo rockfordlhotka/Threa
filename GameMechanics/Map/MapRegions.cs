@@ -146,6 +146,8 @@ public static class MapRegionChanges
         region.Notes = Text(settings.Notes, MaxNotesLength) ?? string.Empty;
         region.Terrain = Enum.IsDefined(settings.Terrain) ? settings.Terrain : MapTerrain.Normal;
         region.Darkness = settings.Darkness;
+        // Stage 22: the TV a search must reach to find it (null: only the GM knows of it)
+        region.NoticeTV = MapSearch.CleanNoticeTV(settings.NoticeTV);
         var stored = region.Triggers.ToDictionary(t => t.Id);
         var kept = new List<MapRegionTriggerDto>();
         foreach (var t in triggers)

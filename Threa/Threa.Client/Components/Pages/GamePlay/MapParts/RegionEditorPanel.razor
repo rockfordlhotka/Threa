@@ -55,7 +55,7 @@
                             @onclick="() => OnSelect.InvokeAsync(r.Id)" data-testid="region-pick">
                         @r.Name
                     </button>
-                    <span class="item-meta">@ShapeName(r.Shape)@(r.Terrain == MapTerrain.Difficult ? ", difficult terrain" : "")@(r.Darkness ? ", magical darkness" : ""), @r.Triggers.Count trigger@(r.Triggers.Count == 1 ? "" : "s")</span>
+                    <span class="item-meta">@ShapeName(r.Shape)@(r.Terrain == MapTerrain.Difficult ? ", difficult terrain" : "")@(r.Darkness ? ", magical darkness" : "")@(r.NoticeTV is { } ntv ? $", notice TV {ntv}" : ""), @r.Triggers.Count trigger@(r.Triggers.Count == 1 ? "" : "s")</span>
                     @if (ForScene)
                     {
                         @foreach (var t in r.Triggers)
@@ -95,6 +95,14 @@
                 <div class="form-check mb-1" title="No light gets in, lights inside go dark, and nobody sees into or through it (it doesn't stop movement)">
                     <input id="region-darkness" type="checkbox" class="form-check-input" @bind="region.Darkness" data-testid="region-darkness" />
                     <label class="form-check-label" for="region-darkness">Magical darkness</label>
+                </div>
+                @* Stage 22: a trap a player character's Search can find (its outline is then shown to them) *@
+                <div>
+                    <label class="form-label mb-0" for="region-notice-tv">Notice TV</label>
+                    <input id="region-notice-tv" type="number" class="form-control form-control-sm" style="width: 6em"
+                           min="@GameMechanics.GameRules.MinNoticeTV" max="@GameMechanics.GameRules.MaxNoticeTV" placeholder="none"
+                           title="A search (Awareness) with an AV of at least this finds it and shows the player its outline; blank: players never learn of it"
+                           @bind="region.NoticeTV" data-testid="region-notice-tv" />
                 </div>
                 <div class="flex-grow-1">
                     <label class="form-label mb-0" for="region-notes">Notes (GM only)</label>

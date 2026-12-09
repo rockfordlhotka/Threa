@@ -19,6 +19,7 @@
 @inject IDataPortal<GameMechanics.Map.TokenSprintRecorder> SprintRecorderPortal
 @inject GameMechanics.Map.MapQueries MapQueries
 @inject GameMechanics.Map.BlindAttacks BlindAttacks
+@inject GameMechanics.Map.MapSearch MapSearch
 @inject Microsoft.Extensions.Logging.ILogger<CombatContent> Logger
 
 @* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
@@ -79,6 +80,8 @@
                                   OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
                                   OnRest="StartRest"
                                   OnSprint="() => combatMode = CombatMode.Sprint"
+                                  ShowSearch="Table != null"
+                                  OnSearch="() => combatMode = CombatMode.Search"
                                   OnActivate="() => combatMode = CombatMode.ActivateImplant"
                                   OnReload="StartReload"
                                   OnUnload="() => combatMode = CombatMode.Unload" />
@@ -257,6 +260,10 @@
     {
         <SprintPanel Character="Character" OnConfirm="ConfirmSprint" OnCancel="ReturnToDefault" />
     }
+    else if (combatMode == CombatMode.Search)
+    {
+        <SearchPanel Character="Character" Busy="searchBusy" Error="@searchError" OnConfirm="ConfirmSearchAsync" OnCancel="ReturnToDefault" />
+    }
 </div>
 
 @code {
@@ -310,7 +317,7 @@
     [Parameter]
     public IActivityLogService? ActivityLog { get; set; }
 
-    private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest, Sprint }
+    private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest, Sprint, Search }
     private CombatMode combatMode = CombatMode.Default;
 
     private List<GameMechanics.SkillEdit> attackSkills = new();
@@ -389,6 +396,7 @@
     {
         combatMode = CombatMode.Default;
         mapError = null;
+        searchError = null;
         selectedSkill = null;
     }
 
@@ -825,6 +833,41 @@
 
         combatMode = CombatMode.Default;
         StateHasChanged();
+    }
+
+    // Stage 22: Search, through the owner (CLAUDE.md "the save model"): MapSearch pays and rolls on the stored
+    // character and records what it found; the owner reloads its copy; the table's log already has it
+    private bool searchBusy;
+    private string? searchError;
+
+    private async Task ConfirmSearchAsync(GameMechanics.Combat.ActionCost cost)
+    {
+        if (Character == null || Table == null || searchBusy) return;
+        searchBusy = true;
+        searchError = null;
+        try
+        {
+            var (tableId, characterId) = (Table.Id, Character.Id);
+            GameMechanics.Map.SearchOutcome? outcome = null;
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner, async () =>
+                outcome = await MapSearch.SearchAsync(tableId, characterId, cost));
+            if (error != null || outcome?.Refusal != null)
+            {
+                searchError = error != null ? $"The search couldn't be made: {Threa.Services.UserErrors.Describe(error)}" : outcome!.Refusal;
+                return;
+            }
+            combatMode = CombatMode.Default;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Searching failed for character {CharacterId}", Character?.Id);
+            searchError = $"The search couldn't be made: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+        finally
+        {
+            searchBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     // Changes stance through CombatService (as an NPC agent's set_stance does): the free stances

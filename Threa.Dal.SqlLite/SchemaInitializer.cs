@@ -41,6 +41,7 @@ internal static class SchemaInitializer
         new(18, "Battle maps: effect templates for far sight (binoculars, a spyglass, a scope, a far-sight spell)", AddFarSightTemplates),
         new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
         new(20, "Token size: species are Medium; character tokens take their species' size (none was sized by hand)", AddSpeciesSize),
+        new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -688,6 +689,25 @@ internal static class SchemaInitializer
     {
         Execute(connection, transaction, "UPDATE Species SET Json = json_set(Json, '$.Size', 'Normal') WHERE json_extract(Json, '$.Size') IS NULL");
         Execute(connection, transaction, "UPDATE SceneTokens SET SizeMeters = 0 WHERE Kind = 0");
+    }
+
+    // Noticing (design/BATTLE_MAP.md "Built (stage 22)"): the TV a search must reach to find a token while it's
+    // hidden (null: only the GM reveals it; a secret door's and a trap region's are in the scene's document), and
+    // what each character found by searching, one row per scene, character and thing, kept with the exploration
+    private static void AddNoticing(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "NoticeTV"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN NoticeTV INTEGER NULL");
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS SceneFinds (
+                SceneId INTEGER NOT NULL,
+                CharacterId INTEGER NOT NULL,
+                Kind INTEGER NOT NULL,
+                ThingId TEXT NOT NULL,
+                GameTime INTEGER NOT NULL,
+                PRIMARY KEY (SceneId, CharacterId, Kind, ThingId)
+            );
+            CREATE INDEX IF NOT EXISTS IX_SceneFinds_CharacterId ON SceneFinds(CharacterId);");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

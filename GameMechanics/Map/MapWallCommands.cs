@@ -227,8 +227,31 @@ public static class MapWallChanges
         // A door isn't an object outline
         wall.IsObject = settings.IsObject && wall.Door == MapDoorKind.None;
         wall.Cover = wall.IsObject && Enum.IsDefined(settings.Cover) ? settings.Cover : MapWallCover.None;
+        // Stage 22: only a secret door has a notice TV (a revealed one no longer needs finding)
+        wall.NoticeTV = wall.Door == MapDoorKind.Secret ? MapSearch.CleanNoticeTV(settings.NoticeTV) : null;
         return wall;
     }
+
+    /// <summary>
+    /// A secret door as a player who found it is sent it (stage 22): a copy that is an ordinary door, every other
+    /// setting and its state kept, no notice TV; anything else as it is.
+    /// </summary>
+    public static MapWallDto AsFound(MapWallDto wall) => wall.Door != MapDoorKind.Secret ? wall : new MapWallDto
+    {
+        Id = wall.Id,
+        LayerId = wall.LayerId,
+        A = new MapPointDto { X = wall.A.X, Y = wall.A.Y },
+        B = new MapPointDto { X = wall.B.X, Y = wall.B.Y },
+        Move = wall.Move,
+        Sight = wall.Sight,
+        Light = wall.Light,
+        Direction = wall.Direction,
+        Door = MapDoorKind.Door,
+        DoorState = wall.DoorState,
+        IsObject = wall.IsObject,
+        Cover = wall.Cover,
+        Imported = wall.Imported
+    };
 
     /// <summary>Takes a wall off the document; false when it was already gone.</summary>
     public static bool Delete(MapDocumentDto doc, Guid wallId) => doc.Walls.RemoveAll(w => w.Id == wallId) > 0;
@@ -463,7 +486,7 @@ public class DoorSetter : CommandBase<DoorSetter>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, Guid doorId, MapDoorState state,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
-        [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] ISceneExplorationDal? explorationDal)
     {
         if (!Enum.IsDefined(state))
             throw new ArgumentOutOfRangeException(nameof(state));
@@ -482,11 +505,21 @@ public class DoorSetter : CommandBase<DoorSetter>
             }
             else
             {
-                // A secret door isn't there for players: the same answer as no door at all; nor is a
+                // A secret door isn't there for players: the same answer as no door at all (unless their
+                // character, or with Shared vision the party, found it by searching: stage 22); nor is a
                 // door on a layer out of play or a GM layer (stage 6). Shutters (stage 12) are used as
                 // doors are
-                if (door == null || !MapWallChanges.PlayersUse(door.Door) || !MapLayers.DoorShownToPlayers(scene.Document, door.LayerId))
+                if (door == null || !MapLayers.DoorShownToPlayers(scene.Document, door.LayerId))
                     throw new InvalidOperationException(WallMessages.DoorGone);
+                if (!MapWallChanges.PlayersUse(door.Door))
+                {
+                    var found = door.Door == MapDoorKind.Secret && explorationDal != null
+                        && SceneFinds.Of(await explorationDal.GetFindsAsync(scene.Id))
+                            .Known(await OwnCharactersAsync(tableDal, tableId, user), scene.VisionMode == SceneVisionMode.Shared, SceneFindKind.Door)
+                            .Contains(door.Id);
+                    if (!found)
+                        throw new InvalidOperationException(WallMessages.DoorGone);
+                }
                 if (state == MapDoorState.Locked)
                     throw new InvalidOperationException(WallMessages.OnlyGmLocks);
                 if (door.DoorState == MapDoorState.Locked)
@@ -513,6 +546,13 @@ public class DoorSetter : CommandBase<DoorSetter>
     }
 
     private static double Radius(SceneTokenDto token) => MapTokenSize.Meters(token) / 2;
+
+    // The caller's own characters at the table (whose finds make a secret door theirs to use)
+    private static async Task<List<int>> OwnCharactersAsync(ITableDal tableDal, Guid tableId, System.Security.Principal.IPrincipal user)
+    {
+        var me = ThreaPrincipal.PlayerId(user);
+        return me == null ? [] : (await tableDal.GetTableCharactersAsync(tableId)).Where(tc => tc.PlayerId == me).Select(tc => tc.CharacterId).ToList();
+    }
 
     /// <summary>Whether a token can reach a door: near enough, and nothing in the way.</summary>
     public enum DoorReach

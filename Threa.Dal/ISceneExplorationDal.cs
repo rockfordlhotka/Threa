@@ -25,4 +25,13 @@ public interface ISceneExplorationDal
 
     /// <summary>Deletes the rows of these characters on a scene (missing ones do nothing).</summary>
     Task DeleteExplorationAsync(int sceneId, IEnumerable<int> characterIds);
+
+    /// <summary>
+    /// What characters found on a scene by searching (design/BATTLE_MAP.md "Built (stage 22)"; none: an empty
+    /// list). Deleted with the scene, the table, the character and its leaving the table, as exploration is.
+    /// </summary>
+    Task<List<SceneFindDto>> GetFindsAsync(int sceneId);
+
+    /// <summary>Records finds; one already recorded (the same scene, character, kind and thing) is left as it is.</summary>
+    Task AddFindsAsync(IEnumerable<SceneFindDto> finds);
 }

@@ -90,6 +90,12 @@ public sealed record SceneLightGlow(double X, double Y, double BrightRadius, dou
     public bool Flicker { get; init; }
 }
 
+/// <summary>
+/// A trap region a player found by searching (stage 22, <see cref="SceneView.FoundRegions"/>): its outline only, in
+/// squares, as the region has it (a polygon's corners, a rectangle's two corners, a circle's middle and radius).
+/// </summary>
+public sealed record SceneFoundRegion(Guid Id, MapRegionShape Shape, IReadOnlyList<MapPointDto> Points, double Radius);
+
 /// <summary>A player character on the scene, for the GM's view-as and fog brush choices.</summary>
 public sealed record SceneCharacterChoice(int CharacterId, string Name);
 

@@ -121,6 +121,12 @@ public class SceneTokenDto
     public bool Hidden { get; set; }
 
     /// <summary>
+    /// While players don't see it (a hidden object, an NPC hidden from players), the TV a player character's Search
+    /// must reach to find it (design/BATTLE_MAP.md "Built (stage 22)"); null: only the GM reveals it.
+    /// </summary>
+    public int? NoticeTV { get; set; }
+
+    /// <summary>
     /// The layer an Object token is on (design/BATTLE_MAP.md "Built (stage 6)": an Objects layer; it
     /// comes into and goes out of play with that layer). Null for a Character token (the Tokens layer).
     /// </summary>
