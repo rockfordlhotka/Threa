@@ -57,6 +57,9 @@ public interface ISceneDal
     /// <summary>Sets a scene's visibility in meters, null for clear (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetVisibilityAsync(int sceneId, double? meters);
 
+    /// <summary>Sets whether players are shown the whole scene (stage 23; one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
+    Task SetPlayersSeeAllAsync(int sceneId, bool on);
+
     /// <summary>
     /// Deletes a scene with its tokens and image uses; a table it was active at has no active scene
     /// afterwards. A missing scene does nothing.

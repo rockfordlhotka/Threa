@@ -513,7 +513,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         // Not read-only: looking updates what the NPC remembers seeing (its last-seen records)
         ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("What one of your NPCs sees on the table's battle map, from its own eyes (walls, closed doors and darkness " +
-                 "hide things): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
+                 "hide things; the GM showing the players the whole map doesn't change what an NPC sees): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
                  "the Cover it has against the NPC's ranged attack, InMeleeReach, Moving this round, Down, OnlySensed: it isn't " +
                  "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +

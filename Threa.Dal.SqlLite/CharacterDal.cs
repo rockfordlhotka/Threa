@@ -31,10 +31,11 @@ namespace Threa.Dal.Sqlite
                 await _db.RunAsync(async () =>
                 {
                     using var connection = _db.Open();
-                    using var command = connection.CreateCommand(@"
+                    using var command = connection.CreateCommand(MapImageDal.DeleteCharacterPortraitCopiesSql + @"
                         DELETE FROM TableCharacters WHERE CharacterId = @Id;
                         DELETE FROM SceneTokens WHERE CharacterId = @Id;
                         DELETE FROM SceneExploration WHERE CharacterId = @Id;
+                        DELETE FROM CharacterPortraits WHERE CharacterId = @Id;
                         DELETE FROM JoinRequests WHERE CharacterId = @Id;
                         DELETE FROM ItemEffects WHERE ItemId IN
                             (SELECT Id FROM CharacterItems WHERE OwnerCharacterId = @Id);

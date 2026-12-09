@@ -34,14 +34,51 @@ public interface IMapImageDal
     /// </summary>
     Task<Stream?> OpenReadAsync(int id);
 
-    /// <summary>Deletes an image and its entries in the uses index. Nothing checks whether a map uses it.</summary>
+    /// <summary>Deletes an image, its entries in the uses index and the portrait rows that point at it. Nothing checks whether a map uses it.</summary>
     Task DeleteAsync(int id);
 
     /// <summary>
-    /// Who uses image <paramref name="imageId"/>: the owners of the library maps that place it and
-    /// the tables with a scene that does. Read from the <c>MapImageUses</c> index that map saves
+    /// Who uses image <paramref name="imageId"/>: the owners of the library maps that place it,
+    /// the tables with a scene that does, and the characters whose stored portrait it is. Read from the <c>MapImageUses</c> index that map saves
     /// (<see cref="IMapDal.SaveMapAsync"/>) and new scenes (<see cref="ISceneDal.AddSceneAsync"/>)
     /// keep, not from the documents.
     /// </summary>
     Task<MapImageUsesDto> GetUsesAsync(int imageId);
+
+    /// <summary>
+    /// Character <paramref name="characterId"/>'s stored portrait row (stage 23: a copy of a portrait from
+    /// another site, or a failed try), or null when there is none.
+    /// </summary>
+    Task<CharacterPortraitDto?> GetPortraitAsync(int characterId);
+
+    /// <summary>
+    /// Records a portrait download for its character (a stored image, or a failure with a null
+    /// <see cref="CharacterPortraitDto.ImageId"/>), replacing the character's row, but only while the
+    /// character's portrait URL is still <see cref="CharacterPortraitDto.SourceUrl"/>: returns false (writing
+    /// nothing) when it has changed since, or the character is gone. The image of the row it replaces is
+    /// deleted when it is a portrait copy nothing else uses (<see cref="DeletePortraitCopyIfUnusedAsync"/>).
+    /// </summary>
+    Task<bool> SetPortraitAsync(CharacterPortraitDto portrait);
+
+    /// <summary>
+    /// Deletes character <paramref name="characterId"/>'s portrait row if it is stale (taken from a URL that
+    /// isn't the character's portrait now, or the character is gone), and its image when that is a portrait
+    /// copy nothing else uses. Returns whether a row was deleted.
+    /// </summary>
+    Task<bool> RemoveStalePortraitAsync(int characterId);
+
+    /// <summary>
+    /// Deletes image <paramref name="imageId"/> if it is a portrait copy (<see cref="MapImageDto.PortraitCopy"/>)
+    /// that no portrait row and no map or scene (<c>MapImageUses</c>) uses. Returns whether it was deleted.
+    /// </summary>
+    Task<bool> DeletePortraitCopyIfUnusedAsync(int imageId);
+
+    /// <summary>Marks image <paramref name="imageId"/> as uploaded, not only a portrait copy (an upload of the same bytes).</summary>
+    Task KeepAsUploadAsync(int imageId);
+
+    /// <summary>
+    /// The portrait copies player <paramref name="playerId"/> has stored, leaving out
+    /// <paramref name="exceptImageId"/> (the copy a new download would replace).
+    /// </summary>
+    Task<PortraitCopyUsageDto> GetPortraitCopyUsageAsync(int playerId, int? exceptImageId = null);
 }

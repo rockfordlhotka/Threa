@@ -1675,7 +1675,9 @@ namespace GameMechanics
       [Inject] IChildDataPortal<ActionPoints> actionPointsPortal,
       [Inject] IChildDataPortal<EffectList> effectPortal,
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
-      [Inject] ISpeciesDal speciesDal)
+      [Inject] ISpeciesDal speciesDal,
+      [Inject] IUnitOfWork unitOfWork,
+      [Inject(AllowNull = true)] GameMechanics.Map.IPortraitDownloads? portraits)
     {
       await SyncSpeciesSizeAsync(speciesDal);
       var toSave = dal.GetBlank();
@@ -1695,6 +1697,20 @@ namespace GameMechanics
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
       Version = result.Version;
+      RequestPortrait(null, unitOfWork, portraits);
+    }
+
+    // Stage 23 (design/BATTLE_MAP.md "Built (stage 23)"): a portrait set to another site's image is
+    // downloaded once and stored for the map, in the background, once the save is in; one changed from
+    // another site's is asked for too, so the copy of the old one is removed
+    private void RequestPortrait(string? before, IUnitOfWork unitOfWork, GameMechanics.Map.IPortraitDownloads? portraits)
+    {
+      var url = ImageUrl;
+      if (portraits == null || url == before
+          || !GameMechanics.Map.PortraitUrls.IsOutside(url) && !GameMechanics.Map.PortraitUrls.IsOutside(before))
+        return;
+      var id = Id;
+      unitOfWork.AfterCommit(() => portraits.Request(id, url));
     }
 
     [Update]
@@ -1709,12 +1725,13 @@ namespace GameMechanics
       [Inject(AllowNull = true)] ItemManagementService? items,
       [Inject] IUnitOfWork unitOfWork,
       [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates,
-      [Inject] ISpeciesDal speciesDal)
+      [Inject] ISpeciesDal speciesDal,
+      [Inject(AllowNull = true)] GameMechanics.Map.IPortraitDownloads? portraits)
     {
       await SyncSpeciesSizeAsync(speciesDal);
       // The save, and the light items' fuel it writes back, together
       await unitOfWork.RunAsync(() => UpdateCoreAsync(dal, attributePortal, skillPortal, fatPortal, vitPortal,
-        actionPointsPortal, effectPortal, walletPortal, items, unitOfWork, mapUpdates));
+        actionPointsPortal, effectPortal, walletPortal, items, unitOfWork, mapUpdates, portraits));
     }
 
     private async Task UpdateCoreAsync(ICharacterDal dal,
@@ -1727,11 +1744,13 @@ namespace GameMechanics
       IChildDataPortal<WalletEditList> walletPortal,
       ItemManagementService? items,
       IUnitOfWork unitOfWork,
-      GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+      GameMechanics.Messaging.IMapUpdateService? mapUpdates,
+      GameMechanics.Map.IPortraitDownloads? portraits)
     {
       using (BypassPropertyChecks)
       {
         var existing = await dal.GetCharacterAsync(Id);
+        var portraitBefore = existing.ImageUrl;
         // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
         // stored, before this save changes them (copies: the effects' update reuses the stored objects)
         var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
@@ -1776,6 +1795,7 @@ namespace GameMechanics
         }
         await dal.SaveCharacterAsync(existing);
         Version = existing.Version;
+        RequestPortrait(portraitBefore, unitOfWork, portraits);
 
         // The character's lights changed (a torch lit or put out, a glow ended), or what its effects do
         // to sight (stage 15: darkness, invisibility, senses; its cold flag): its tables' maps relight,

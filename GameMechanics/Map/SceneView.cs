@@ -295,28 +295,43 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(MapLightsProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> PlayersSeeAllProperty = RegisterProperty<bool>(nameof(PlayersSeeAll));
+    /// <summary>
+    /// The GM shows players the whole map (stage 23, <see cref="PlayersSeeAllSetter"/>): a player's view (and
+    /// the GM's "See as" the party or a character) has no fog and every token players may see, except an
+    /// invisible one no eye of theirs sees invisible. Only what they are shown: the rules still go by each
+    /// character's own sight.
+    /// </summary>
+    public bool PlayersSeeAll
+    {
+        get => GetProperty(PlayersSeeAllProperty);
+        private set => LoadProperty(PlayersSeeAllProperty, value);
+    }
+
     /// <summary>The <see cref="ViewingAs"/> value for the party's shared view.</summary>
     public const int ViewAsParty = 0;
 
     [Fetch]
     private Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
         [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
-        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext) =>
-        LoadAsync(tableId, null, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext);
+        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext,
+        [Inject(AllowNull = true)] IPortraitDownloads? portraits) =>
+        LoadAsync(tableId, null, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, portraits);
 
     /// <summary>The table's GM sees the scene as character <paramref name="viewAs"/> sees it, or as the party (<see cref="ViewAsParty"/>).</summary>
     [Fetch]
     private async Task FetchAsync(Guid tableId, int viewAs, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
         [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
-        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext)
+        [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext,
+        [Inject(AllowNull = true)] IPortraitDownloads? portraits)
     {
         // The GM only (SceneViewRule)
-        await LoadAsync(tableId, viewAs, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext);
+        await LoadAsync(tableId, viewAs, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, portraits);
     }
 
     private async Task LoadAsync(Guid tableId, int? viewAs, ITableDal tableDal, ISceneDal sceneDal,
         IChildDataPortal<SceneTokenList> tokenPortal, IChildDataPortal<MapWallList> wallPortal,
-        SceneVisibility visibility, ApplicationContext applicationContext)
+        SceneVisibility visibility, ApplicationContext applicationContext, IPortraitDownloads? portraits)
     {
         Lights = [];
         Beacons = [];
@@ -374,7 +389,19 @@ public class SceneView : ReadOnlyBase<SceneView>
             BackgroundWidth = background.Width;
             BackgroundHeight = background.Height;
         }
+        PlayersSeeAll = scene.PlayersSeeAll;
         var tokens = await sceneDal.GetTokensAsync(scene.Id);
+        // Stage 23: a portrait from another site that has no stored copy yet (a character that had it
+        // before stored portraits, or one whose download is still running) is asked for in the background;
+        // the maps fetch their views again once it is stored
+        if (portraits != null)
+        {
+            foreach (var t in tokens)
+            {
+                if (t.CharacterId is { } characterId && t.Character is { PortraitImageId: null } c && PortraitUrls.IsOutside(c.ImageUrl))
+                    portraits.Request(characterId, c.ImageUrl);
+            }
+        }
         // Stage 6: the art on the other layers (a player only what players are drawn), and for the
         // GM the layers and notes
         Overlays = MapLayerViews.Overlays(scene.Document, seesAll);
@@ -427,7 +454,29 @@ public class SceneView : ReadOnlyBase<SceneView>
             shared = scene.VisionMode == SceneVisionMode.Shared;
         }
         var through = shared ? vision.Party : own;
-        var visible = through.Where(vision.Eyes.ContainsKey).SelectMany(id => vision.Eyes[id].Sees.Append(vision.Eyes[id].TokenId)).ToHashSet();
+        if (scene.PlayersSeeAll)
+        {
+            // Stage 23: the GM shows players the whole map: no fog, every token players may see whoever sees
+            // it (an NPC the GM hides, a hidden object and an object on a layer out of play still aren't sent),
+            // every door players may see, every light's glow. Only what they're shown: what their characters
+            // see is still recorded above, and attacks, refusals and light still go by it (MapQueries). The
+            // GM's "See as" a character or the party shows what that player is shown: the whole map too.
+            // Invisibility is the token's own state, not fog (review of #328): an invisible token is shown
+            // only when one of the viewer's eyes sees invisible (or sees it now), or it is their own
+            var viewerEyes = through.Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]).ToList();
+            var seesInvisible = viewerEyes.Any(e => e.Senses.SeeInvisible);
+            Tokens = tokenPortal.FetchChild(tokens.Where(t => SceneView.PlayersSee(t, scene.Document)
+                    && (!MapTargetTraits.Of(t).Invisible || seesInvisible
+                        || viewerEyes.Any(e => e.TokenId == t.Id || e.Sees.Contains(t.Id))
+                        || t.CharacterId is { } cid && own.Contains(cid))).ToList(),
+                false, isGm, scene.TokensLocked, scene.Document);
+            Fog = null;
+            Lights = SceneFogs.Glows(vision, scene.Document, through, all: true);
+            Walls = wallPortal.FetchChild(scene.Document.Walls
+                .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId)).ToList(), false);
+            return;
+        }
+        var visible =through.Where(vision.Eyes.ContainsKey).SelectMany(id => vision.Eyes[id].Sees.Append(vision.Eyes[id].TokenId)).ToHashSet();
         // Their own tokens, always
         foreach (var t in tokens.Where(t => t.CharacterId is { } id && own.Contains(id) && SceneVisibility.IsPartyToken(t)))
             visible.Add(t.Id);
@@ -780,9 +829,14 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         Kind = token.Kind;
         CharacterId = token.CharacterId;
         Name = token.Character is { Name: { Length: > 0 } name } ? name : token.Name;
+        // Stage 23: a portrait from another site is drawn from its stored copy once there is one (the
+        // canvas can't draw another site's image unless that site allows it); until then, or when the
+        // download failed, the URL as before (initials when the site refuses)
         ImageUrl = token.ImageId is { } imageId
             ? MapImageService.UrlFor(imageId)
-            : string.IsNullOrWhiteSpace(token.Character?.ImageUrl) ? null : token.Character.ImageUrl;
+            : token.Character?.PortraitImageId is { } portraitId
+                ? MapImageService.UrlFor(portraitId)
+                : string.IsNullOrWhiteSpace(token.Character?.ImageUrl) ? null : token.Character.ImageUrl;
         X = token.X;
         Y = token.Y;
         SizeMeters = MapTokenSize.Meters(token);
