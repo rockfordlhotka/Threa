@@ -325,6 +325,15 @@
     public bool MapSuggestsCrouching { get; set; }
 
     /// <summary>
+    /// The defender's token's posture those two come from (stage 21, <see cref="GameMechanics.Map.MapTargeting.DefenderPosture"/>),
+    /// or null when the map suggests none. Stage 19: kept on the defense built here
+    /// (<see cref="TargetingDefenderData.MapPostureBuiltFrom"/>), so prone/crouching left as suggested follow the token
+    /// at resolution and any set by hand stay.
+    /// </summary>
+    [Parameter]
+    public Threa.Dal.Dto.TokenPosture? MapPosture { get; set; }
+
+    /// <summary>
     /// The light's TV modifier the battle map suggests against this attack (stage 16,
     /// <see cref="GameMechanics.Map.MapTargeting.SuggestedLight"/>: dim +1 ranged, unseen +2 melee, firing blind +4), or
     /// null without a map: the starting light modifier, which the defender (or the GM) can change. Stacks with cover.
@@ -343,6 +352,8 @@
     private bool isMoving;
     private bool isProne;
     private bool isCrouching;
+    // Stage 19: the token's posture prone/crouching started from (MapPosture), kept on the defense
+    private Threa.Dal.Dto.TokenPosture? postureBuiltFrom;
     private CoverType cover = CoverType.None;
     // Stage 20: the defender's size against a ranged attack (the species' until changed)
     private TargetSize size = TargetSize.Normal;
@@ -360,6 +371,7 @@
             isMoving = InitialData.IsMoving;
             isProne = InitialData.IsProne;
             isCrouching = InitialData.IsCrouching;
+            postureBuiltFrom = InitialData.MapPostureBuiltFrom;
             cover = InitialData.Cover;
             size = InitialData.Size;
             lightTV = InitialData.LightTV;
@@ -380,6 +392,7 @@
                 isProne = true;
             if (MapSuggestsCrouching)
                 isCrouching = true;
+            postureBuiltFrom = MapPosture;
             if (MapSuggestedLight is { } suggestedLight)
                 lightTV = suggestedLight.Value;
             // ...and the species' size (stage 20), with a map or without
@@ -504,6 +517,7 @@
             IsMoving = isMoving,
             IsProne = isProne,
             IsCrouching = isCrouching,
+            MapPostureBuiltFrom = postureBuiltFrom,
             Cover = cover,
             Size = size,
             LightTV = lightTV

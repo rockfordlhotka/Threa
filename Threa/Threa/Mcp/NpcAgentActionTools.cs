@@ -68,7 +68,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "last saw it, from get_surroundings' LastSeen, or a noise): whoever is there is attacked at +4 TV ranged, " +
                  "+2 melee (the spot within reach); if nobody is, the attack is still made (paid, rounds used) and misses, " +
                  "and the GM is told. The target's size (its species': " + SpeciesSizes.TvList + " against a ranged " +
-                 "attack; get_surroundings' Size) is filled in on its defense, with a map or without.")]
+                 "attack; get_surroundings' Size) is filled in on its defense, with a map or without. The map's facts are taken " +
+                 "again when the exchange resolves: if the NPC or its target moved meanwhile, a ranged attack counts that side as " +
+                 "moving (-2 AV, or +2 TV), and the range and cover follow where they are now (only what the map filled in: " +
+                 "a value you named stays yours); a target now out of reach, beyond Extreme range or out of sight calls the " +
+                 "attack off and refunds it (unless the GM allowed it). The result's MapChanges says what changed.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
@@ -130,7 +134,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
                  "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack prone and crouching (+2 TV each) start at " +
                  "how its token stands on the map (set_posture), and the target size modifier (size) starts at " +
-                 "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it).")]
+                 "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it). The map's " +
+                 "facts are taken again when the exchange resolves: cover, moving, prone/crouching and light left at the map's " +
+                 "suggestion follow where the tokens are (and how the NPC's token lies) then (a value you named stays yours), " +
+                 "and the result's MapChanges says what changed.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
@@ -158,9 +165,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
             // Stage 21: prone and crouching from the token's posture now (not when the attack was made) unless the agent says
-            var (mapProne, mapCrouching) = prone == null || crouching == null
+            // (stage 19: the posture they came from is kept on the defense, so a default the agent left follows the token
+            // at resolution)
+            var (mapProne, mapCrouching, postureFrom) = prone == null || crouching == null
                 ? await actions.GetSuggestedPostureAsync(tableId, interactionId)
-                : (false, false);
+                : (false, false, null);
             var isProne = prone ?? mapProne;
             var isCrouching = crouching ?? mapCrouching;
             // Stage 20: null keeps the NPC's species' size
@@ -170,7 +179,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = isMoving, IsProne = isProne, IsCrouching = isCrouching, Cover = coverType, Size = targetSize, LightTV = lightTV
+                IsMoving = isMoving, IsProne = isProne, IsCrouching = isCrouching, MapPostureBuiltFrom = postureFrom,
+                Cover = coverType, Size = targetSize, LightTV = lightTV
             });
             if (defenseType is null)
             {
@@ -193,6 +203,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 IsMoving = isMoving,
                 IsProne = isProne,
                 IsCrouching = isCrouching,
+                MapPostureBuiltFrom = postureFrom,
                 Cover = coverType,
                 Size = targetSize,
                 LightTV = lightTV

@@ -640,7 +640,7 @@ public class MapPostureTests : TestBase
         SignInAsAgent(w.TableId);
         await Actions.SetPostureAsync(w.TableId, w.Goblin, TokenPosture.Prone, null);
 
-        var (prone, crouching) = await Actions.GetSuggestedPostureAsync(w.TableId, interaction.InteractionId);
+        var (prone, crouching, _) = await Actions.GetSuggestedPostureAsync(w.TableId, interaction.InteractionId);
 
         Assert.IsTrue(prone, "+2 TV: it is prone now");
         Assert.IsFalse(crouching);

@@ -29,6 +29,11 @@ public static class TargetingResolver
     private static string LightText(int lightTV) =>
         $"{(lightTV >= 0 ? "+" : "-")} {Math.Abs(lightTV)} (light)";
 
+    // Stage 19: what the battle map changed when the exchange resolved, at the end of a breakdown:
+    // "; on the map at resolution: Bram moved: +2 TV, now at Long range (TV 10)"
+    private static string AtResolutionText(IReadOnlyList<string> changes) =>
+        changes.Count == 0 ? string.Empty : $"; on the map at resolution: {string.Join(", ", changes)}";
+
     public static TargetingResolutionData ResolveMeleeAttack(
         TargetingAttackerData attackerData,
         TargetingDefenderData defenderData,
@@ -96,6 +101,7 @@ public static class TargetingResolver
             shieldBlock = null;
             defenseBreakdown += "; dead: no defense, the attack hits";
         }
+        defenseBreakdown += AtResolutionText(attackerData.MapChangesToDefense);
 
         int rawSV = av - tv;
         int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
@@ -147,6 +153,7 @@ public static class TargetingResolver
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {attackRoll} (roll) = AV {av}";
+        attackBreakdown += AtResolutionText(attackerData.MapChangesToAttack);
 
         string attackerNarrative = isHit
             ? GenerateHitNarrative(sv, hitLocation, attackerData.WeaponName ?? "weapon")
@@ -278,6 +285,7 @@ public static class TargetingResolver
             shieldBlock = null;
             defenseBreakdown += "; dead: no defense, the attack hits";
         }
+        defenseBreakdown += AtResolutionText(attackerData.MapChangesToDefense);
 
         // Each round: its TV, RV and, when it hits, its own location and damage
         var shotResults = new List<RangedShotResult>();
@@ -339,6 +347,7 @@ public static class TargetingResolver
         if (attackerData.APBoost + attackerData.FATBoost > 0)
             attackBreakdown += $" + {attackerData.APBoost + attackerData.FATBoost} (boost)";
         attackBreakdown += $" + {attackRoll} (roll) = AV {av}";
+        attackBreakdown += AtResolutionText(attackerData.MapChangesToAttack);
 
         string weaponName = attackerData.WeaponName ?? "weapon";
         string attackerNarrative = !isHit

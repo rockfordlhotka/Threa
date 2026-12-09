@@ -1660,7 +1660,8 @@ people").
   striking is ordinary melee): a token that has moved this round (`MovedThisRound` at least
   `MapMovement.MovingThresholdMeters`, 0.1 m, so a nudge isn't moving; only in combat) fills in `IsMoving` on its character's ranged attack (`AttackChoices.IsMoving`,
   -2 AV) and on its defense against a ranged attack (`DefenseChoices.IsMoving`, TV +2), as a default
-  the attacker, defender or GM can change, as stage 7 fills in range and cover
+  the attacker, defender or GM can change, as stage 7 fills in range and cover (taken again when the exchange
+  resolves, stage 19: a token that moved since counts)
   (`MapTargetFacts.AttackerMoving` / `TargetMoving` from `MapQueries`; `TargetingAttackerData.WithMap`
   ticks the attack's "moving", `IsMovingFromMap`; `MapTargeting.DefenderMoving` starts the defense
   panel's "moving" ticked and is in the passive defense an exchange settles at round end). An NPC
@@ -1679,6 +1680,139 @@ people").
 - On a 1.5 m grid free positioning is two squares straight (3 m) or one diagonal and one straight
   (3.6 m); two diagonal squares are 4.24 m and need a sprint. Limits have 1 cm of slack
   (`MapMovement.ToleranceMeters`).
+
+### Map facts at resolution (stage 19)
+
+Rocky 2026-12-08 ("Decisions on #293", question 21): *"the important thing is that there are AV and TV
+changes if the attacker or defender moves during a ranged attack, so we need to handle that."* When an
+exchange resolves, the map's facts are taken again from where the tokens are now: an attacker who moved
+since the attack was built is moving (-2 AV), a defender who moved is moving (+2 TV), the range category
+and the suggested cover come from where they are now; a value a side changed by hand stays theirs, one the
+map filled in follows the map; a target now out of reach, beyond Extreme or out of sight (unless the GM
+allowed the attack) calls the exchange off with the reason, refunded; the result says what changed.
+
+**Built (stage 19): map facts at resolution.**
+
+- **Every path**: an exchange resolves in one place, `TargetingInteractionManager.ResolveInteractionAsync` (both
+  sides locked in, the GM locking in a side, `ExchangePayments.EndOfRoundAsync`'s passive defense or forced
+  resolution). Just before it rolls, the manager asks its `IExchangeResolutionCheck` (`GameMechanics/Messaging`;
+  registered as `Map.MapResolutionCheck`, a singleton; a manager without one resolves as before). The check reads the
+  map's facts once, before the exchange's lock (reading is async), for the attack as it is (`ReadAsync`), and returns a
+  pure rule (`ExchangeResolutionRule`) that the manager applies **under the lock, to the sides exactly as they
+  resolve** (`ExchangeAtResolution`: the sides and the changes, or `CallOff`; the facts are the tokens', so they hold
+  for whichever attack they were read for). Under that lock the manager first checks that **both sides are still
+  locked in**: a side unconfirmed while the facts were read (and so refunded) is never rolled; the resolve its
+  re-confirm starts does it. Only when nothing was read (the attack as it was had no map facts) and the attack was
+  replaced meanwhile is it read once more; replaced again with still nothing read, the exchange is called off ("the
+  exchange kept changing as it resolved; try again."), refunded: it is **never resolved unchecked** (reviews of
+  #333). A call-off is decided and made
+  (`Cancelled`, `CancelReason`, `CalledOffAtResolution`) in that one locked step, so no resolve or cancel lands in
+  between; the event (refunds), publish and queue follow outside the lock. A map that can't be read (an error) resolves
+  it as its sides left it, logged (default; for Rocky: failing the exchange for a broken map would stall combat).
+- **Server-side**: `MapResolutionCheck` reads the scene in a scope of its own, apart from the caller's flow
+  (`MapQueries.GetFactsAtResolutionAsync`, internal: the facts as a GM's are, every token counted, so the result
+  can't depend on who locked in last; reading as the last one to lock in would give a player who defends against an
+  NPC facts from the NPC's side as players see it). What reaches pages is only the outcome: the people in the way are
+  named as the attacker's side may know them, and an NPC the GM hid is never counted (`MapCover.CountsInTheWay`), as
+  in any facts.
+- **"Moved since"** (`MapResolution.MovedSince`): the facts carry where each token was when they were taken
+  (`MapTargetFacts.AttackerPlace`/`TargetPlace`, an internal `MapTokenPlace`: its middle in meters, elevation and
+  `MovedThisRound`; set by `GetFactsAsync` for every pair it knows, never for a target the side doesn't see; internal,
+  so no page or agent is given another token's exact place). A token moved since when its middle or elevation is
+  `MapMovement.MovingThresholdMeters` (0.1 m) or more from where it was, or its `MovedThisRound` grew by that much (a
+  move away and back). So it counts out of combat too (moves aren't metered there) and a GM's correction of a token
+  counts as a move (default; for Rocky: the map can't tell a correction from a move; stage 8 doesn't record a GM's
+  move of a player character in `MovedThisRound`, but its place changes). The map's moving now is "moved this round"
+  (stage 8's rule) or moved since.
+- **Which values the map filled** (`MapResolution.Apply`): each value is compared with **one** default, the newest the
+  side was actually filled in from; equal, it is the map's and follows the map; any other value was changed by hand and
+  stays (a value set back by hand to what an older set of facts would have given stays too: review of #333). The
+  attacker's side: the facts the attack was built with (`TargetingAttackerData.MapFilledFrom`: an internal
+  `MapAsBuilt` set by `WithMap` and kept when a melee attack's facts are read again at lock-in, `WithMeleeFacts`, which
+  replaces `Map`): its `IsMoving` against `AttackerMoving`, its `Range` against `MapRangeCategory` (Extreme for
+  beyond). The defense's side: what `ExchangePayments.LockInDefenseAsync` records as it locks the defense in (always
+  the server's own reading, whatever the caller sent): the attack's facts then (`TargetingDefenderData.MapFactsAtLockIn`,
+  internal; a defense locked in before the attack's melee re-read keeps the built facts) and, against a ranged attack,
+  how the defender's token lies (`MapPosture`, internal, read with `MapQueries.PostureOfAsync`: stage 21 fills the
+  posture from the token, not the facts; the posture the defense was built from, `MapPostureBuiltFrom`, comes first,
+  below); without a record (a defense not locked in through it), the attack's facts
+  now. The defense's `Cover` against the suggested cover, `IsMoving` against `TargetMoving`, `LightTV` against the
+  light's modifier (stage 16's light: it fits the same way, so it is built: melee and ranged), and, against a ranged
+  attack, `IsProne`/`IsCrouching` against the posture (stage 21, below). A value set by hand to exactly the map's
+  default counts as the map's (default; for Rocky: an NPC agent's explicit `moving: false` when the map also said not
+  moving then follows the map). The range category needs the weapon's four range values at resolution:
+  `TargetingAttackerData.RangeValues` (the `Combat.WeaponRanges` type, `WeaponRanges.Of(weapon)` in
+  `AttackOptions.BuildRanged`; `CategoryAt` is its rule, null without ranges).
+- **Changes, ranged only for moving, range and cover** (as built: the -2 AV and +2 TV are ranged modifiers, and cover
+  counts against ranged attacks): "Ligo moved: -2 AV", "Bram moved: +2 TV", "now at Long range (TV 10)", "cover now
+  half (Goblin in the way)" / "cover now three-quarters" / "no cover now", "Guard 1 is now prone: +2 TV" / "...is now
+  crouching: +2 TV" / "...is now standing: no +2 TV for prone or crouching"; the light (melee and ranged): "light now +1
+  TV (dim light on the target)", "no light modifier now". The changed sides (`TargetingAttackerData.AtResolution`, with
+  the new facts, `MapChangesToAttack`/`MapChangesToDefense`; `TargetingDefenderData.AtResolution`, everything paid and
+  attached at lock-in kept) become the exchange's `AttackerData`/`DefenderData`, so the hit and the attacker's
+  aftermath read them. `TargetingResolver` adds the changes to the breakdowns ("...= AV 8; on the map at resolution:
+  Ligo moved: -2 AV", "Ranged TV: Long range (10) + 2 (moving) = TV 12; on the map at resolution: now at Long range
+  (TV 10), Bram moved: +2 TV") and `TargetingResolutionData.MapChanges` lists them; the results panel shows them ("On
+  the map as it resolved: ...").
+- **Called off** (`MapResolution.Apply`'s `CallOff`): `MapTargeting.Refusal` with the facts now (a melee attack out of
+  its weapon's reach; no line of sight; a medical action's patient out of Range 1: default; for Rocky, the decision
+  names melee and ranged, and a patient who walked away can't be treated either), beyond the ranged weapon's Extreme
+  range ("Brigand is out of range: beyond the Bow's Extreme range."), or **out of sight**: the
+  attacker's side saw or sensed the target when the attack was built and neither sees nor senses it now ("Ligo can't
+  see Brigand any more."). The side is as building allows a target (`MapTargetFacts.TargetSighting`): the attacker's
+  own eye (stage 16), or for a player character with Shared vision the party's too, the best of them (`SceneEye.Sees`
+  less `Sensed` is seen, `Sensed` only sensed; review round 3), so a target only Alia saw is called off once nobody on
+  the side sees it. Only sensed (within 1.5 m in the dark) isn't out of sight: the light's modifier follows instead (+2
+  melee, +4 ranged). An attack whose target was already unseen when built (the GM's NPC attacking at +4) isn't called
+  off for sight, only for a wall (default; for Rocky). Each reason ends "(The map was read again as the exchange resolved.)". The reason reaches both sides'
+  players (the modals, the table's log), and a player mustn't learn where a token they don't see is (an attacker in
+  fog, a GM-hidden NPC), so **no reason gives a distance or range value** ("Ligo is out of range: beyond the Bow's
+  Extreme range.", "...is out of reach: the Sword reaches Range 1 (1 m).", "...can't be seen from here: the map shows
+  no line of sight.", "...can't see ... any more."). The numbers go to the GM only (`ExchangeAtResolution.GmDetail`,
+  kept on the exchange as the internal `TargetingInteraction.CallOffDetailForGm`; `ExchangePayments` logs a GM-only
+  line, "Brigand's attack on Ligo, called off on the map: Ligo is 50.8 m away (Range 8); the Bow's Extreme range is
+  7."). An attack the GM allowed anyway
+  (`MapOverride`) is never called off; beyond Extreme it is shot at Extreme. The manager cancels it
+  (`TargetingInteraction.CancelReason`, `CalledOffAtResolution`) instead of rolling: `ExchangePayments` refunds both
+  sides as for any called-off exchange (its books first, then the log lines, each publish in its own try/catch: a log
+  subscriber that throws can't skip a refund), the lock-in returns Ended with "This exchange was called off: <reason>",
+  the table's log gets "Ligo's attack on Brigand was called off: <reason>" (once; the end of the round adds no second
+  line), the targeting modal says why ("... Anything paid for it will be refunded.": a passive defense paid nothing).
+  Nothing claims a refund before the settling has made it (a refund that fails is retried).
+- **As it is**: firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's
+  facts (no map up, a token missing, a target the side didn't see), or a map that can't tell now (no scene, a token
+  gone), resolves as it is. So does a read that fails (throws): the manager logs it and resolves as it is; a failed
+  read is never taken for "no map facts", so it isn't read again or called off as "kept changing".
+- **Posture** (stage 21): against a ranged attack, a map-filled `IsProne`/`IsCrouching` follows the defender's token
+  as it lies at resolution (`MapTargetFacts.TargetPosture` now), as stage 21 fills it in: prone, crouching (+2 TV each)
+  or standing. "Map-filled" is judged against the posture the default came from when the defense was **built**
+  (`TargetingDefenderData.MapPostureBuiltFrom`, from `MapTargeting.DefenderPosture`: set by the defense panel when it
+  opens, the agent's `defend` and the end of the round's passive defense; review round 3), else the token as the
+  defense was locked in (`MapPosture`), else the attack's facts: filled in prone, then stood up before locking in, the
+  +2 goes. Melee, as stage 21: posture isn't a melee modifier.
+- **NPC agents**: their exchanges resolve the same way. `attack`'s and `defend`'s results say what changed ("On the
+  map as it resolved: ...", `AgentExchangeResult.MapChanges`), or why it was called off as it resolved ("...was called
+  off as it resolved: <reason> Anything paid for it will be refunded."; a defense says "the defense's cost will be
+  refunded" only when it cost something, not a passive defense or a free parry, and, when its own lock-in resolved the
+  exchange, only when that lock-in charged it: `LockInResult.RefundOwed`, owed back, not yet given); the `attack`,
+  `defend` and `get_pending_attacks` descriptions and SKILL.md say the facts are taken again.
+- Tests: `MapResolutionTests` (deterministic dice, on a scene: the defender moved (+2 TV) or not, the attacker moved
+  (-2 AV), a move away and back, a melee shuffle within reach changing nothing, the range category following the map,
+  a range set by hand kept, someone stepping into the line of fire (½ cover, named), cover and moving changed by hand
+  kept, an attacker's unticked moving kept; out of reach called off and both sides refunded with the log line, or kept
+  when the GM allowed it; beyond Extreme called off, or shot at Extreme when allowed; behind a wall called off; firing
+  blind unchanged; the end of the round resolving with the map now, and calling one off once; a call-off reason without
+  a distance for a shown and a GM-hidden attacker, with the GM-only line giving it; a log subscriber that throws not
+  skipping the refunds; a target only the party (Shared vision) sensed called off once nobody on the side senses it; the
+  defender's posture followed (prone, crouching, stood up since; changed between building and locking in) or kept when
+  set by hand (prone unticked while prone included), and not for melee; a
+  melee defense locked in before the attack's re-read whose light still follows the map; `MapResolution.Apply`'s light
+  changes, a melee light filled in from the facts now followed, one set by hand (to the build's default, or to any
+  value) kept, out of sight, the moving flags, a medical patient out of reach with the GM's numbers, no map then or
+  now) and `ExchangeResolutionCheckTests` (the manager with a fake check: concurrent resolves and a cancel give one
+  outcome everyone sees, a call-off made in the step that decides it, a defense or an attack unconfirmed while read
+  never rolled until confirmed again, an attack replaced while read checked as it is, a read that fails resolving as
+  is, also with the attack replaced meanwhile, without a second read).
 
 ### Prone and crouching (stage 21)
 
@@ -1766,7 +1900,7 @@ Modifiers"):
   GM's moves are); a prone token's 1 m isn't lowered by difficult terrain; a passed-out or dead character keeps its
   posture (nothing drops it prone; the GM sets it); the change is logged in combat only; C / Z as the keys (a held key
   changes it once); the defense reads the posture when it is built, not again at lock-in (the defender's own choice
-  stands); the Play page's Sprint tile is refused for a
+  stands; stage 19 then follows a map-filled posture to how the token lies at resolution); the Play page's Sprint tile is refused for a
   prone character rather than paid and wasted; a prone token dropped on a square grid stays where it is dropped instead of
   settling in its square's middle (`threa-map.js`), since 1 m is less than a usual 1.5 m square and it could otherwise
   never crawl.
@@ -1820,8 +1954,9 @@ is how environmental spells get a place once magic is wired up.
   with the passive defense at the end of the round (`ExchangePayments.EndOfRoundAsync`). Full
   (no line of sight, an attack the GM allowed anyway) becomes ThreeQuarters, the most the rules
   count.
-- The facts are taken when the attack is started (as the targeting panel's other defaults are);
-  tokens moving during the exchange don't change them.
+- The facts are taken when the attack is started (as the targeting panel's other defaults are), and
+  again when the exchange resolves (stage 19, "Map facts at resolution" below: since then, tokens moving
+  during the exchange count).
 - Picking targets: a click (no drag) on a token calls `TokenClicked(id)` in `MapView` (an additive
   callback in `threa-map.js`). On the Play page's Map tab a click on a character the player may
   attack (the Actions tab's targets: not themselves, not hidden NPCs) shows a card with the facts
@@ -2696,7 +2831,8 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   and the suggested cover come from where the tokens are now. A value a side changed by hand stays
   theirs; one the map filled in follows the map. A target now out of reach, beyond Extreme range or
   out of sight (unless the GM allowed it) calls the exchange off and refunds it, with the reason. The
-  resolution's breakdown says what changed ("Bram moved: +2 TV"). Stage 19.
+  resolution's breakdown says what changed ("Bram moved: +2 TV"). Built in stage 19 ("Movement", "Map facts at
+  resolution (stage 19)").
 - **Prone and crouching (gap 5).** A token's posture: Standing, Crouching or Prone (who may move it
   may set it; the NPC agent too). Going down is free; crouching back up is free; standing up from
   prone is an action (paid through `CombatService`, 1 AP + 1 FAT or 2 AP, ends concentration). A prone
@@ -2872,7 +3008,7 @@ One PR each; each leaves the app working.
     reach reading the weapon's, the medical action's reach ("Decisions on #293").
 18. **Cover from people** (built): characters in the line of fire give ½ cover, named as the attacker's side may know
     them, the GM's line on a miss.
-19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
+19. **Map facts at resolution** (built): facts taken again when the exchange resolves; moving during a
     ranged attack changes AV and TV; out of reach or sight calls it off.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
 21. **Prone and crouching** (built; "Prone and crouching (stage 21)"): token posture, standing up as an action, crawling,

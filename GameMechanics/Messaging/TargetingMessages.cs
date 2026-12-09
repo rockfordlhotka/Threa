@@ -359,6 +359,14 @@ public class TargetingAttackerData
     /// </summary>
     public global::GameMechanics.Map.MapTargetFacts? Map { get; init; }
 
+    // Stage 19: the facts the attack's map defaults were filled in from (WithMap), kept when a melee attack's facts are
+    // read again at lock-in (WithMeleeFacts) and when it resolves (AtResolution), so a value the map filled in is still
+    // told from one set by hand. Null: Map is those facts. Internal: the server's own record
+    internal global::GameMechanics.Map.MapTargetFacts? MapAsBuilt { get; init; }
+
+    /// <summary>The facts the attack's map defaults were filled in from (stage 19; <see cref="Map"/> unless read again since).</summary>
+    internal global::GameMechanics.Map.MapTargetFacts? MapFilledFrom => MapAsBuilt ?? Map;
+
     /// <summary>The ranged weapon's range category at the map's distance (OutOfRange beyond its
     /// Extreme range); null for other attacks or without a map. <see cref="Range"/> starts from it
     /// and the attacker can change it.</summary>
@@ -378,6 +386,35 @@ public class TargetingAttackerData
     public string? MapTargetName { get; init; }
 
     /// <summary>
+    /// A ranged attack's weapon's four range values (set with the weapon, <see cref="AttackOptions.BuildRanged"/>), so
+    /// the range category can be worked out again from the distance when the exchange resolves (stage 19); null for
+    /// other attacks.
+    /// </summary>
+    public WeaponRanges? RangeValues { get; init; }
+
+    /// <summary>
+    /// Stage 19: what the map changed on the attacker's side when the exchange resolved ("Alia moved: -2 AV"), for the
+    /// attack's breakdown; empty when nothing did (set only by <see cref="AtResolution"/>).
+    /// </summary>
+    public IReadOnlyList<string> MapChangesToAttack { get; init; } = [];
+
+    /// <summary>
+    /// Stage 19: what the map changed on the defender's TV when the exchange resolved ("Bram moved: +2 TV", "now at Long
+    /// range (TV 10)", "cover now half (Goblin in the way)"), for the defense's breakdown; empty when nothing did.
+    /// </summary>
+    public IReadOnlyList<string> MapChangesToDefense { get; init; } = [];
+
+    /// <summary>
+    /// The attack as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): with the map's facts
+    /// taken again (<paramref name="facts"/>, the range category from them, the refusal, which only a GM's allowance lets
+    /// through), the range and moving it resolves with, and what changed.
+    /// </summary>
+    public TargetingAttackerData AtResolution(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal,
+        RangeCategory? range, bool isMoving, IReadOnlyList<string> attackChanges, IReadOnlyList<string> defenseChanges) =>
+        WithCore(CurrentChoices(range, isMoving), null, facts, mapRange, refusal, MapOverride, BlindSpot, MapTargetName,
+            attackChanges, defenseChanges);
+
+    /// <summary>
     /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
     /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
     /// only the GM can let that attack go ahead). With <paramref name="fillMoving"/>, a ranged
@@ -391,14 +428,14 @@ public class TargetingAttackerData
         bool fillRange = true, bool fillMoving = true, string? targetName = null)
     {
         if (ActionType == TargetingActionType.Medical)
-            return WithCore(CurrentChoices(), null, facts, null, refusal, false, BlindSpot, targetName);
+            return WithCore(CurrentChoices(), null, facts, null, refusal, false, BlindSpot, targetName, rebuilt: true);
         bool ranged = ActionType == TargetingActionType.RangedAttack;
         var range = fillRange && ranged && mapRange is { } category
             ? category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category
             : (RangeCategory?)null;
         var moving = IsMoving || fillMoving && ranged && facts is { Known: true, AttackerMoving: true };
         var choices = CurrentChoices(range, moving);
-        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot, targetName);
+        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot, targetName, rebuilt: true);
     }
 
     /// <summary>Whether the battle map ticked "moving" on this attack (<see cref="WithMap"/>): a
@@ -454,7 +491,8 @@ public class TargetingAttackerData
 
     private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
         global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride,
-        global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName)
+        global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName,
+        IReadOnlyList<string>? attackChanges = null, IReadOnlyList<string>? defenseChanges = null, bool rebuilt = false)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -505,12 +543,16 @@ public class TargetingAttackerData
             SupportsBurst = SupportsBurst,
             SupportsSuppression = SupportsSuppression,
             Map = map,
+            MapAsBuilt = rebuilt ? null : MapFilledFrom,
             MapRangeCategory = mapRange,
             MapRefusal = mapRefusal,
             MapOverride = mapOverride,
             MapTargetName = mapTargetName,
             BlindSpot = blindSpot,
-            MapEffects = MapEffects
+            MapEffects = MapEffects,
+            RangeValues = RangeValues,
+            MapChangesToAttack = attackChanges ?? [],
+            MapChangesToDefense = defenseChanges ?? []
         };
     }
 
@@ -689,6 +731,65 @@ public class TargetingDefenderData
     /// class applies as rolled; each class of difference is a factor of 10.
     /// </summary>
     public int DamageClass { get; init; } = 1;
+
+    /// <summary>
+    /// Stage 19: the posture of the defender's token that <see cref="IsProne"/>/<see cref="IsCrouching"/> were filled in
+    /// from when this defense was built (stage 21, <see cref="global::GameMechanics.Map.MapTargeting.DefenderPosture"/>:
+    /// the token as it lay then, e.g. when the defense panel opened), or null when the map filled nothing in (melee, no
+    /// map) or the builder didn't say. At resolution prone/crouching that still match it are the map's and follow the
+    /// token as it lies then; any other was set by hand. The builders set it (<see cref="DefenseChoices.MapPostureBuiltFrom"/>).
+    /// </summary>
+    public Threa.Dal.Dto.TokenPosture? MapPostureBuiltFrom { get; init; }
+
+    // Stage 19: what the defense's map defaults were filled in from, recorded when it is locked in
+    // (ExchangePayments.LockInDefenseAsync, against an attack with the map's facts): the attack's facts then and how the
+    // defender's token lay (stage 21's posture is read from the token, not the facts). At resolution a value equal to the
+    // default from these is the map's and follows it; any other was set by hand. Null: not recorded (the attack's facts
+    // now stand in). Internal: the server's own record, set only at lock-in
+    internal global::GameMechanics.Map.MapTargetFacts? MapFactsAtLockIn { get; init; }
+    internal Threa.Dal.Dto.TokenPosture? MapPosture { get; init; }
+
+    /// <summary>A copy with what its map defaults were filled in from (stage 19), everything else kept.</summary>
+    internal TargetingDefenderData AtLockIn(global::GameMechanics.Map.MapTargetFacts? facts, Threa.Dal.Dto.TokenPosture? posture) =>
+        Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, facts, posture);
+
+    /// <summary>
+    /// The defense as it resolves (stage 19, <see cref="global::GameMechanics.Map.MapResolution"/>): a copy with the
+    /// cover, moving, prone/crouching and light the map gives now (each changed only where the map had filled it in);
+    /// everything else, what was paid and the equipment attached at lock-in included, is kept.
+    /// </summary>
+    public TargetingDefenderData AtResolution(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching) =>
+        Copy(cover, isMoving, lightTV, isProne, isCrouching, MapFactsAtLockIn, MapPosture);
+
+    private TargetingDefenderData Copy(CoverType cover, bool isMoving, int lightTV, bool isProne, bool isCrouching,
+        global::GameMechanics.Map.MapTargetFacts? mapFacts, Threa.Dal.Dto.TokenPosture? mapPosture) => new()
+    {
+        IsDefenseless = IsDefenseless,
+        MultipleActionPenalty = MultipleActionPenalty,
+        DefenseType = DefenseType,
+        IsMoving = isMoving,
+        Cover = cover,
+        LightTV = lightTV,
+        IsProne = isProne,
+        IsCrouching = isCrouching,
+        MapFactsAtLockIn = mapFacts,
+        MapPosture = mapPosture,
+        MapPostureBuiltFrom = MapPostureBuiltFrom,
+        Size = Size,
+        DefenseCostType = DefenseCostType,
+        APBoost = APBoost,
+        FATBoost = FATBoost,
+        DodgeAS = DodgeAS,
+        ParryAS = ParryAS,
+        ShieldAS = ShieldAS,
+        ArmorAS = ArmorAS,
+        Armor = Armor,
+        Shield = Shield,
+        IsInParryMode = IsInParryMode,
+        ParryModeSkillName = ParryModeSkillName,
+        PaidFromHeldAP = PaidFromHeldAP,
+        DamageClass = DamageClass
+    };
 }
 
 /// <summary>
@@ -861,6 +962,13 @@ public class TargetingResolutionData
     /// Breakdown of defense calculation.
     /// </summary>
     public string DefenseBreakdown { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Stage 19 (design/BATTLE_MAP.md "Map facts at resolution"): what the battle map changed when the exchange resolved,
+    /// one line each ("Bram moved: +2 TV", "now at Long range (TV 10)", "cover now half (Goblin in the way)"); empty when
+    /// nothing did. Also in <see cref="AttackBreakdown"/> and <see cref="DefenseBreakdown"/>.
+    /// </summary>
+    public List<string> MapChanges { get; init; } = [];
 
     // === Physicality damage-bonus check (melee hits only) ===
 

@@ -44,6 +44,12 @@
             <div class="alert alert-warning text-center">
                 <i class="bi bi-exclamation-triangle fs-1"></i>
                 <p class="mb-0 mt-2">This attack has been cancelled.</p>
+                @if (Interaction.CalledOffAtResolution && Interaction.CancelReason is { } why)
+                {
+                    @* Stage 19: the map, read again as it came to resolve, called it off (whatever either side paid is refunded;
+                       a passive defense paid nothing, so this says it neutrally) *@
+                    <p class="mb-0 mt-2 small called-off-reason">@why Anything paid for it will be refunded.</p>
+                }
             </div>
             <button class="btn btn-secondary w-100 mt-3" @onclick="Close">
                 <i class="bi bi-x-lg"></i> Close
@@ -96,6 +102,7 @@
                                             MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
                                             MapSuggestsProne="@MapProne(Interaction.AttackerData)"
                                             MapSuggestsCrouching="@MapCrouching(Interaction.AttackerData)"
+                                            MapPosture="@MapPostureFor(Interaction.AttackerData)"
                                             MapSuggestedLight="@MapLight(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
@@ -219,6 +226,10 @@
 
     private bool MapCrouching(TargetingAttackerData attack) =>
         (IsAttacker || unseenLoaded) && GameMechanics.Map.MapTargeting.DefenderCrouching(attack, IsAttacker ? null : defenderPostureNow);
+
+    // Stage 19: the posture those two came from, kept on the defense it builds (MapPostureBuiltFrom); the defender's side only
+    private Threa.Dal.Dto.TokenPosture? MapPostureFor(TargetingAttackerData attack) =>
+        IsAttacker || !unseenLoaded ? null : GameMechanics.Map.MapTargeting.DefenderPosture(attack, defenderPostureNow);
 
     // The battle map's light modifier for an attack made while a map was up, or fired blind (else none)
     private static GameMechanics.Map.LightModifier? MapLight(TargetingAttackerData attack) =>

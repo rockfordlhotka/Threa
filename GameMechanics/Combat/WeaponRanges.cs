@@ -36,6 +36,28 @@ namespace GameMechanics.Combat
     }
 
     /// <summary>
+    /// Whether the ranges are set: a weapon without a Short or Extreme range has unknown ranges (never out of range).
+    /// </summary>
+    public bool HasRanges => Short > 0 && Extreme > 0;
+
+    /// <summary>
+    /// The range category at <paramref name="distanceRangeValue"/> (OutOfRange beyond Extreme), or null when the ranges
+    /// aren't set (<see cref="HasRanges"/>). A targeted ranged attack carries its weapon's ranges
+    /// (<see cref="Messaging.TargetingAttackerData.RangeValues"/>) for this, when the exchange resolves (stage 19).
+    /// </summary>
+    public RangeCategory? CategoryAt(int distanceRangeValue) =>
+      HasRanges ? GetCategory(distanceRangeValue) : null;
+
+    /// <summary>A ranged weapon's ranges (<see cref="RangedWeaponInfo"/>'s four range values).</summary>
+    public static WeaponRanges Of(RangedWeaponInfo weapon) => new()
+    {
+      Short = weapon.ShortRange,
+      Medium = weapon.MediumRange,
+      Long = weapon.LongRange,
+      Extreme = weapon.ExtremeRange
+    };
+
+    /// <summary>
     /// Creates standard shortbow ranges (3/5/7/9).
     /// </summary>
     public static WeaponRanges Shortbow => new()

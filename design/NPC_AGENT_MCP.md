@@ -306,6 +306,13 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   (stage 21: lying flat, they aren't in the way). The NPC's attacks carry the
   same facts (the GM's summary names who is in the way, as the NPC sees them: "someone" for one it doesn't), and
   `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s default) and `CoverNote`.
+  Stage 19 (design/BATTLE_MAP.md "Built (stage 19)"): an NPC's exchanges resolve as everyone's: the map's facts are taken
+  again as one resolves, so a ranged attack's side that moved meanwhile counts as moving (-2 AV / +2 TV) and the range,
+  cover, prone/crouching and light the map filled in follow where the tokens are (and how the defender's lies) then (a
+  value the agent named stays its own; one equal to the map's counts as the map's); a target out of reach, beyond Extreme
+  or out of sight calls it off, refunded. `attack`'s and `defend`'s results say what changed (`Exchange.MapChanges`, and
+  "On the map as it resolved: ..." in the message) or why it was called off ("...was called off as it resolved:
+  <reason>"; a refund is mentioned only when the NPC's defense cost something); the tool descriptions say so.
   Stage 21 (design/BATTLE_MAP.md
   "Prone and crouching (stage 21)"): the NPC's own `Posture` and each character's (Standing, Crouching, Prone), and in combat
   `Movement.Prone` (it crawls: a 1 m limit and no next sprint); `defend`'s `prone` and `crouching` default to its token's posture

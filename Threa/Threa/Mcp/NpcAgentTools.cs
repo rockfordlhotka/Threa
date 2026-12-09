@@ -69,7 +69,11 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
     [Description("Lists attacks (and medical actions) on your table's NPCs that haven't resolved yet, " +
                  "oldest first, with who is attacking, which NPC, the weapon and how far the exchange " +
                  "has got, and the SuggestedCover the battle map gives the NPC against a ranged attack (defend's " +
-                 "default; CoverNote names who stands in the line of fire when that is the reason: ½ cover). Answer one with defend.")]
+                 "default; CoverNote names who stands in the line of fire when that is the reason: ½ cover). Answer one with defend. " +
+                 "These are the map's facts as the attack was set up: they are taken again when it resolves, so if either token " +
+                 "moves first, what the map filled in (moving, range, cover, light) follows where they are then (a value you " +
+                 "named yourself stays yours), and a target out of reach, beyond Extreme range or out of sight calls it off " +
+                 "(refunded); the result's MapChanges says what changed.")]
     public async Task<PendingAttacks> GetPendingAttacksAsync() => new(await view.GetPendingAttacksAsync(TableId));
 
     /// <summary>Structured output must be an object, so the list is wrapped.</summary>
