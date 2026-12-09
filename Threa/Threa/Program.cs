@@ -80,7 +80,7 @@ builder.Services
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
-            "move and turn aren't proposals: they're done at once and the GM sees them. " +
+            "move, turn and set_posture (stand, crouch, go prone) aren't proposals: they're done at once and the GM sees them. " +
             "get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +
             "document (Threa/Threa/Mcp/SKILL.md in the Threa repo).";
     })

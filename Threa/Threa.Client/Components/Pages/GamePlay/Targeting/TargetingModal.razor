@@ -94,6 +94,8 @@
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"
                                             MapCoverNote="@GameMechanics.Map.MapTargeting.DefenderCoverNote(Interaction.AttackerData)"
                                             MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
+                                            MapSuggestsProne="@MapProne(Interaction.AttackerData)"
+                                            MapSuggestsCrouching="@MapCrouching(Interaction.AttackerData)"
                                             MapSuggestedLight="@MapLight(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"
@@ -194,15 +196,29 @@
         try
         {
             attackerUnseen = await MapQueries.AttackerUnseenAsync(Interaction.TableId, Interaction.DefenderId, Interaction.AttackerId);
+            // Stage 21: how the defender's token stands now (dropped prone since the attack was made: +2 TV)
+            defenderPostureNow = await MapQueries.PostureOfAsync(Interaction.TableId, Interaction.DefenderId);
         }
         catch (Exception ex)
         {
             // The map couldn't be read: defend as without a map
             Logger.LogWarning(ex, "Reading the battle map for the defense in exchange {InteractionId} failed", Interaction.InteractionId);
             attackerUnseen = false;
+            defenderPostureNow = null;
         }
         unseenLoaded = true;
     }
+
+    // Stage 21: the defender's token's posture as read when their side opened (null: the attack's map facts)
+    private Threa.Dal.Dto.TokenPosture? defenderPostureNow;
+
+    // The defense starts prone / crouching as the defender's token stands now; the defender's side waits for the read
+    // (the panel only ever ticks a suggestion), the attacker's read-only copy goes by the attack's facts
+    private bool MapProne(TargetingAttackerData attack) =>
+        (IsAttacker || unseenLoaded) && GameMechanics.Map.MapTargeting.DefenderProne(attack, IsAttacker ? null : defenderPostureNow);
+
+    private bool MapCrouching(TargetingAttackerData attack) =>
+        (IsAttacker || unseenLoaded) && GameMechanics.Map.MapTargeting.DefenderCrouching(attack, IsAttacker ? null : defenderPostureNow);
 
     // The battle map's light modifier for an attack made while a map was up, or fired blind (else none)
     private static GameMechanics.Map.LightModifier? MapLight(TargetingAttackerData attack) =>

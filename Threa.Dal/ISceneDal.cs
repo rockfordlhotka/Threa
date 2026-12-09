@@ -111,6 +111,12 @@ public interface ISceneDal
     Task SetTokenSizeAsync(Guid id, double sizeMeters);
 
     /// <summary>
+    /// Sets a token's <see cref="SceneTokenDto.Posture"/> only (stage 21: standing, crouching, prone). Throws
+    /// <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task SetTokenPostureAsync(Guid id, TokenPosture posture);
+
+    /// <summary>
     /// Sets a token's <see cref="SceneTokenDto.NoticeTV"/> only (stage 22: the TV a search must reach to find it
     /// while it's hidden; null: none). Throws <see cref="NotFoundException"/> for no such token.
     /// </summary>

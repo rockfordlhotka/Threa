@@ -122,6 +122,10 @@ public sealed record MapTargetFacts
     /// on the defense (<see cref="MapTargeting.DefenderMoving"/>).</summary>
     public bool TargetMoving { get; init; }
 
+    /// <summary>How the target's token stands (stage 21): crouching or prone fills in the defense's +2 TV against a ranged
+    /// attack (<see cref="MapTargeting.DefenderCrouching"/>, <see cref="MapTargeting.DefenderProne"/>).</summary>
+    public TokenPosture TargetPosture { get; init; }
+
     /// <summary>"12.5 m (Range 4), in sight, half cover", for screens and agents; empty when unknown.</summary>
     public string Describe()
     {
@@ -267,6 +271,7 @@ public sealed class MapQueries
                 {
                     AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
                     TargetMoving = MapMovement.IsMoving(target.MovedThisRound),
+                    TargetPosture = target.Posture,
                     TargetLight = rules?.LightOn(target) ?? MapSeenLight.Bright,
                     AttackerLightLevel = rules?.LightAt(attacker),
                     TargetLightLevel = rules?.LightAt(target)
@@ -444,11 +449,29 @@ public sealed class MapQueries
                 SuggestedCover = cover.SuggestedCover,
                 WallCover = cover.WallCover,
                 InTheWay = people,
-                TargetMoving = MapMovement.IsMoving(target.Token.MovedThisRound)
+                TargetMoving = MapMovement.IsMoving(target.Token.MovedThisRound),
+                TargetPosture = target.Token.Posture
             }
         };
     }
 
+    /// <summary>
+    /// How <paramref name="characterId"/>'s token stands on the table's active scene (stage 21), or null without a map or a
+    /// token (or one players aren't shown, for a caller who doesn't see every token and doesn't own it: a player always
+    /// reads their own character's). A defense starts at it (<see cref="MapTargeting.DefenderProne"/>).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<TokenPosture?> PostureOfAsync(Guid tableId, int characterId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        var scene = await LoadActiveSceneAsync(tableId);
+        if (scene?.TokenOf(characterId) is not { } token)
+            return null;
+        if (!SceneView.PlayersSee(token, scene.Scene.Document) && !AccessChecks.IsOwnToken(_applicationContext.User, token) && !await SeesAllAsync(tableId))
+            return null;
+        return token.Posture;
+    }
     /// <summary>A spot on the map (squares) as text: "(12.5, 4)"; "a spot" for none.</summary>
     public static string SpotText(MapPoint? spot) => spot is { } s
         ? string.Create(CultureInfo.InvariantCulture, $"({Math.Round(s.X, 1)}, {Math.Round(s.Y, 1)})")

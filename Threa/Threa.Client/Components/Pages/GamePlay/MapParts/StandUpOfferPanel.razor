@@ -1,0 +1,67 @@
+@* Standing up from prone in combat (design/BATTLE_MAP.md "Prone and crouching (stage 21)"): an action. This offers it
+   at a cost (paid and stood up in one go by TokenPostureSetter), or says why the character can't. *@
+@using GameMechanics.Combat
+@using Threa.Dal.Dto
+
+<div class="card border-warning mb-2" data-testid="map-stand-up-offer">
+    <div class="card-body py-2 px-3 small">
+        <div class="mb-2">
+            Standing up from prone@(Posture == TokenPosture.Crouching ? " into a crouch" : "") is an action in combat
+            (1 AP + 1 FAT, or 2 AP; it ends concentration and parry mode).
+        </div>
+        @if (string.IsNullOrEmpty(Refusal))
+        {
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <div class="form-check form-check-inline m-0">
+                    <input class="form-check-input" type="radio" name="map-stand-cost" id="map-stand-cost-fat"
+                           checked="@(costType == ActionCostType.OneAPOneFat)" @onchange="() => costType = ActionCostType.OneAPOneFat" />
+                    <label class="form-check-label" for="map-stand-cost-fat">1 AP + 1 FAT</label>
+                </div>
+                <div class="form-check form-check-inline m-0">
+                    <input class="form-check-input" type="radio" name="map-stand-cost" id="map-stand-cost-ap"
+                           checked="@(costType == ActionCostType.TwoAP)" @onchange="() => costType = ActionCostType.TwoAP" />
+                    <label class="form-check-label" for="map-stand-cost-ap">2 AP</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-success" disabled="@Busy" @onclick="Confirm" data-testid="map-stand-up-confirm">
+                    <i class="bi bi-person-standing"></i> Stand up
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="OnCancel" data-testid="map-stand-up-cancel">Stay down</button>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted mb-1" data-testid="map-stand-up-refusal">@Refusal</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnCancel" data-testid="map-stand-up-cancel">OK</button>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>What it gets up into: standing or a crouch.</summary>
+    [Parameter]
+    public TokenPosture Posture { get; set; } = TokenPosture.Standing;
+
+    /// <summary>Why the character can't stand up now, or empty.</summary>
+    [Parameter]
+    public string? Refusal { get; set; }
+
+    /// <summary>The cost to offer first.</summary>
+    [Parameter]
+    public ActionCostType DefaultCostType { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Stand up, paying this way.</summary>
+    [Parameter]
+    public EventCallback<ActionCostType> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private ActionCostType costType;
+
+    protected override void OnInitialized() => costType = DefaultCostType;
+
+    private Task Confirm() => OnConfirm.InvokeAsync(costType);
+}

@@ -72,11 +72,28 @@
                 var (moved, limit) = RoundMovement(token);
                 <span class="badge bg-secondary" data-testid="map-round-movement"
                       title="Moved this round, of what the round allows (4 m free; a sprint 9 m, a full-round sprint 25 m)">
-                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round
+                    <i class="bi bi-person-walking"></i> @(view.Tokens!.Count(t => t.IsMine) > 1 ? token.Name + ": " : "")Moved @MapMovement.M(moved) / @limit m this round@(token.Posture == Threa.Dal.Dto.TokenPosture.Prone ? " (crawling)" : "")
                 </span>
             }
         }
-        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it." : "")</span>
+        @if (view?.HasScene == true && AllowDrag)
+        {
+            @* Stage 21: how the viewer's own tokens stand (the GM: C / Z on a selected token, or the panel's buttons) *@
+            @foreach (var token in view.Tokens?.Where(t => t.IsMine && t.CanMove && t.Kind == Threa.Dal.Dto.SceneTokenKind.Character) ?? [])
+            {
+                <div class="btn-group btn-group-sm" role="group" aria-label="@token.Name's posture" data-testid="map-posture">
+                    @foreach (var (posture, label, title) in Postures)
+                    {
+                        var current = token.Posture == posture;
+                        <button type="button" class="btn @(current ? "btn-warning" : "btn-outline-secondary")" title="@title" aria-pressed="@(current ? "true" : "false")"
+                                @onclick="() => SetPostureAsync(token.Id, posture)" data-testid="map-posture-@posture.ToString().ToLowerInvariant()">
+                            @(view.Tokens!.Count(t => t.IsMine) > 1 && posture == Threa.Dal.Dto.TokenPosture.Standing ? token.Name + ": " : "")@label
+                        </button>
+                    }
+                </div>
+            }
+        }
+        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it; C crouches, Z drops prone (again: stand up)." : "")</span>
     </div>
 
     @if (view is { IsGameMaster: true, HasScene: true } gmView)
@@ -181,6 +198,12 @@
             }
             <span class="item-meta">Drag on the map to paint.</span>
         </div>
+    }
+
+    @if (standUpOffer is { } standUp)
+    {
+        <StandUpOfferPanel @key="standUp" Posture="standUp.Posture" Refusal="@standUp.Result.ActionRefusal"
+                           DefaultCostType="standUp.Result.CostType" Busy="standUpBusy" OnConfirm="StandUpAsync" OnCancel="() => standUpOffer = null" />
     }
 
     @if (sprintOffer is { } offer)
@@ -704,6 +727,9 @@
         roundMovement = [];
         // A sprint offer was made against the tokens and round as they were
         sprintOffer = null;
+        // A stand-up offer holds while the token is still prone (stage 21)
+        if (standUpOffer is { } standing && view?.Tokens?.FirstOrDefault(t => t.Id == standing.TokenId)?.Posture != Threa.Dal.Dto.TokenPosture.Prone)
+            standUpOffer = null;
         tokenPositions = view?.Tokens?.ToDictionary(t => t.Id, t => (t.X, t.Y)) ?? [];
         // A placed template belongs to its scene; on the same scene it lists who is in it now
         if (template != null && view?.SceneId != templateSceneId)
@@ -793,6 +819,8 @@
                 y = t.Y,
                 sizeMeters = t.SizeMeters,
                 rotation = t.Rotation,
+                // Stage 21: how it stands (a badge on the canvas)
+                posture = t.Posture.ToString(),
                 isNpc = t.IsNpc,
                 hiddenFromPlayers = t.HiddenFromPlayers,
                 // Stage 15: invisible (the GM's view), only sensed in the dark (a player's)

@@ -483,6 +483,42 @@ class ThreaMap {
         this.applyFacing(token);
     }
 
+    /** How a shown token stands as drawn (stage 21; for browser tests): 'Standing', 'Crouching' or 'Prone'; null if not shown. */
+    postureOf(id) {
+        const token = this.tokens.get(id);
+        if (!token) return null;
+        return token.drawnPosture || 'Standing';
+    }
+
+    // ----- Posture (stage 21) -----
+    // A character token that crouches or lies prone gets a badge on its lower edge ("CROUCH", "PRONE"), and a prone
+    // one is drawn a little flattened, so it reads as lying down at a glance; standing shows nothing.
+
+    drawPosture(token) {
+        const data = token.data;
+        const posture = data.kind === 'Object' ? 'Standing' : (data.posture || 'Standing');
+        const r = token.radius;
+        if (token.drawnPosture === posture && token.postureRadius === r) return;
+        token.drawnPosture = posture;
+        token.postureRadius = r;
+        token.posture.removeChildren().forEach(c => c.destroy());
+        // Prone: the disc, art and ring squashed top to bottom (the facing notch and handle stay round)
+        const flat = posture === 'Prone' ? 0.72 : 1;
+        for (const part of [token.disc, token.art, token.ring, token.text]) part.scale.y = flat;
+        if (posture === 'Standing') return;
+        const label = new Text({
+            text: posture === 'Prone' ? 'PRONE' : 'CROUCH',
+            style: { fontFamily: 'sans-serif', fontSize: Math.max(8, r * 0.34), fill: 0xffffff, fontWeight: 'bold' }
+        });
+        label.anchor.set(0.5);
+        const w = label.width + Math.max(6, r * 0.2), h = label.height + Math.max(2, r * 0.08);
+        const pill = new Graphics().roundRect(-w / 2, -h / 2, w, h, h / 2)
+            .fill({ color: posture === 'Prone' ? 0x8b1a1a : 0x6b4f00, alpha: 0.92 })
+            .stroke({ width: Math.max(1, r * 0.04), color: 0x000000, alpha: 0.8 });
+        token.posture.addChild(pill, label);
+        token.posture.position.set(0, r * flat * 0.78);
+    }
+
     /** The way a shown token faces now, as drawn (for browser tests); null if not shown. */
     facingOf(id) {
         const token = this.tokens.get(id);
@@ -631,6 +667,16 @@ class ThreaMap {
             return true;
         }
         const key = (e.key || '').toLowerCase();
+        // Stage 21: C crouches (again: stands), Z drops prone (again: stands up), a character token only
+        if ((key === 'c' || key === 'z') && !e.shiftKey && token.data.kind !== 'Object') {
+            e.preventDefault();
+            // A held key repeats: one press is one change (else holding it flips the posture back and forth)
+            if (e.repeat) return true;
+            const now = token.data.posture || 'Standing';
+            const want = key === 'c' ? (now === 'Crouching' ? 'Standing' : 'Crouching') : (now === 'Prone' ? 'Standing' : 'Prone');
+            this.dotnet?.invokeMethodAsync('SetPosture', token.data.id, want).catch(() => { });
+            return true;
+        }
         if (key !== 'q' && key !== 'e') return false;
         e.preventDefault();
         const step = e.shiftKey ? 15 : 45;
@@ -790,9 +836,11 @@ class ThreaMap {
         const notch = new Graphics();
         const handle = new Graphics();
         facing.addChild(notch, handle);
-        view.addChild(disc, text, art, ring, label, facing);
+        // Stage 21: the posture badge (crouching, prone), over the ring
+        const posture = new Container();
+        view.addChild(disc, text, art, ring, posture, label, facing);
         this.layers.tokens.addChild(view);
-        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0, facing, notch, handle };
+        const token = { data: null, view, disc, art, ring, text, label, artUrl: null, radius: 0, facing, notch, handle, posture, drawnPosture: null };
         view.threaToken = token;
         return token;
     }
@@ -822,6 +870,8 @@ class ThreaMap {
         }
         // Stage 13: the notch and handle follow the token's shape, selection and facing
         this.drawFacing(token, shape);
+        // Stage 21: how it stands
+        this.drawPosture(token);
         if (token.artUrl !== (data.imageUrl || null) || shape) this.updateArt(token, data.imageUrl || null);
         // Only this viewer's drag holds the position (a turn doesn't: a move during it still shows)
         if (!(this.gesture && this.gesture.kind === 'token' && this.gesture.token === token)) {
@@ -1178,8 +1228,9 @@ class ThreaMap {
             if (this.scene) {
                 x = Math.min(Math.max(x, 0), this.scene.widthSquares);
                 y = Math.min(Math.max(y, 0), this.scene.heightSquares);
-                // On a square grid a dropped token settles in the middle of its square
-                if (this.scene.gridKind === 'Square') {
+                // On a square grid a dropped token settles in the middle of its square; a prone one
+                // doesn't (stage 21: crawling is 1 m a round, less than a usual 1.5 m square)
+                if (this.scene.gridKind === 'Square' && token.data.posture !== 'Prone') {
                     x = Math.min(Math.floor(x), this.scene.widthSquares - 1) + 0.5;
                     y = Math.min(Math.floor(y), this.scene.heightSquares - 1) + 0.5;
                 }

@@ -619,6 +619,8 @@ public class TokenMover : CommandBase<TokenMover>
             var moved = token.MovedThisRound;
             var roundSprint = token.RoundSprint;
             var roundDifficult = token.RoundDifficultTerrain;
+            // Stage 21: a prone token crawls (1 m a round, no sprint)
+            var prone = token.Posture == TokenPosture.Prone;
             // A character who can't act (dead, passed out, no FAT, VIT 1) doesn't move under its own
             // power in combat; the GM can still move the token
             if (metered && token.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
@@ -637,7 +639,9 @@ public class TokenMover : CommandBase<TokenMover>
                     if (roundSprint == TokenRoundSprint.FullRound && token.CharacterId is { } sprinterId
                         && FullRoundActions.Current(await characterPortal.FetchAsync(sprinterId)) is not { Payload.Kind: FullRoundActionKind.Sprint })
                         throw new InvalidOperationException($"{name}'s full-round sprint was spoiled: no more movement this round.");
-                    var check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
+                    var check = MapMovement.Check(name, moved, meters, roundSprint, difficult, prone);
+                    if (!check.Allowed && sprint != null && prone)
+                        throw new InvalidOperationException(MapMovement.ProneSprintRefusal(name));
                     if (!check.Allowed && sprint is { } kind && token.CharacterId is { } characterId)
                     {
                         // Pay for the sprint on the character as stored, then move; a refusal, or
@@ -645,7 +649,7 @@ public class TokenMover : CommandBase<TokenMover>
                         if (MapMovement.From(kind) <= roundSprint)
                             throw new InvalidOperationException($"{name} has already taken {MapMovement.Allows(roundSprint)} this round. {check.Refusal}");
                         var character = await characterPortal.FetchAsync(characterId);
-                        var outcome = combat.Sprint(character, kind, ActionCost.For(costType));
+                        var outcome = combat.Sprint(character, kind, ActionCost.For(costType), prone);
                         _ = await character.SaveAsync();
                         roundSprint = MapMovement.From(kind);
                         check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
@@ -672,10 +676,10 @@ public class TokenMover : CommandBase<TokenMover>
                         X = token.X;
                         Y = token.Y;
                         MovedThisRound = moved;
-                        LimitMeters = MapMovement.LimitMeters(roundSprint, token.RoundDifficultTerrain);
+                        LimitMeters = MapMovement.LimitMeters(roundSprint, token.RoundDifficultTerrain, prone);
                         return (int?)null;
                     }
-                    LimitMeters = MapMovement.LimitMeters(roundSprint, difficult);
+                    LimitMeters = MapMovement.LimitMeters(roundSprint, difficult, prone);
                     // Leaving an opponent's reach is the GM's to judge (an opportunity attack?)
                     foreach (var opponent in await LeftReachAsync(token, scene, (cx, cy), sceneDal, itemDal))
                         log.Add(($"{name} leaves {opponent}'s reach (may allow an opportunity attack, GM's call).", name));
@@ -811,7 +815,8 @@ public class TokenMover : CommandBase<TokenMover>
 /// <see cref="CombatService.Sprint"/>) on its token on the table's active scene, so the round's
 /// movement limit rises with it (design/BATTLE_MAP.md "Built (stage 8)"; sprints don't add up: a
 /// higher sprint already taken stays). Nothing happens out of combat, without an active scene or
-/// without a token there. Whoever may change the character may record it.
+/// without a token there, or for a prone token (stage 21: it crawls, and a sprint it couldn't take
+/// doesn't count once it stands). Whoever may change the character may record it.
 /// </summary>
 [Serializable]
 public class TokenSprintRecorder : CommandBase<TokenSprintRecorder>
@@ -851,7 +856,7 @@ public class TokenSprintRecorder : CommandBase<TokenSprintRecorder>
                 return null;
             var token = (await sceneDal.GetTokensAsync(activeId))
                 .FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
-            if (token == null)
+            if (token == null || token.Posture == TokenPosture.Prone)
                 return null;
             await sceneDal.RaiseRoundSprintAsync(token.Id, MapMovement.From(sprint));
             return (int?)activeId;

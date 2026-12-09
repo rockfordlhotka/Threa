@@ -65,13 +65,16 @@ public static class MapCover
     /// <summary>
     /// Whether a token can be in the line of fire (stage 18; Rocky 2026-12-08: "a standing character"): a character
     /// token whose character is still there, standing. Object tokens never are (their cover is the object walls'), nor
-    /// a character down: dead or passed out (default; for Rocky: they lie on the floor). The one place that says who
-    /// stands: stage 21's Prone posture (a prone token doesn't block) belongs here. A token on a layer out of play
-    /// would be left out too, but only object tokens are on layers (character tokens are always on the Tokens
-    /// layer). Whether the attacker's side sees it doesn't matter: it is in the way whether seen or not.
+    /// a character down: dead or passed out (default; for Rocky: they lie on the floor), nor one lying prone (stage 21,
+    /// Rocky 2026-12-08: a prone token gives no cover from people; a crouching one still does). The one place that says
+    /// who stands, so the facts and the GM's line on a miss (<see cref="MapQueries.EveryoneInTheWayAsync"/>) both leave
+    /// a prone person out. A token on a layer out of play would be left out too, but only object tokens are on layers
+    /// (character tokens are always on the Tokens layer). Whether the attacker's side sees it doesn't matter: it is in
+    /// the way whether seen or not.
     /// </summary>
     public static bool StandsInTheWay(SceneTokenDto token) =>
         token.Kind == SceneTokenKind.Character && token.CharacterId != null
+        && token.Posture != TokenPosture.Prone
         && token.Character is { IsDead: false, IsPassedOut: false };
 
     /// <summary>

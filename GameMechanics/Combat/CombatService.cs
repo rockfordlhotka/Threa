@@ -933,12 +933,15 @@ public class CombatService
     /// <summary>
     /// Why the character can't sprint now, or null (MOVEMENT.md "Sprint Action", "Full-Round
     /// Sprint"): it must be able to act and pay <paramref name="cost"/>; a full-round sprint also
-    /// needs the whole round, so not after acting or spending AP this round.
+    /// needs the whole round, so not after acting or spending AP this round. A character
+    /// <paramref name="prone"/> on the battle map (stage 21) crawls and can't sprint: it stands up first.
     /// </summary>
-    public static string? SprintRefusal(CharacterEdit character, SprintKind kind, ActionCost cost)
+    public static string? SprintRefusal(CharacterEdit character, SprintKind kind, ActionCost cost, bool prone = false)
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't sprint.";
+        if (prone)
+            return Map.MapMovement.ProneSprintRefusal(character.Name);
         if (kind == SprintKind.FullRound && FullRoundActions.Refusal(character, "a full-round sprint") is { } fullRound)
             return fullRound;
         if (!character.ActionPoints.CanPay(cost))
@@ -970,11 +973,11 @@ public class CombatService
     /// again this round, and an active defense spoils it (no more movement this round). Its
     /// movement still happens during the round. No roll: the distance is what the character may
     /// move (the map, when there is one, measures it). Throws <see cref="InvalidOperationException"/>
-    /// when <see cref="SprintRefusal"/> refuses it.
+    /// when <see cref="SprintRefusal"/> refuses it (a character <paramref name="prone"/> on the battle map included).
     /// </summary>
-    public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost)
+    public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost, bool prone = false)
     {
-        if (SprintRefusal(character, kind, cost) is { } refusal)
+        if (SprintRefusal(character, kind, cost, prone) is { } refusal)
             throw new InvalidOperationException(refusal);
         string? broke;
         if (kind == SprintKind.FullRound)
@@ -987,6 +990,36 @@ public class CombatService
             Charge(character, cost);
         }
         return new SprintOutcome(kind, Sprinting.Meters(kind), broke);
+    }
+
+    /// <summary>
+    /// Why the character can't stand up from prone now, or null (battle map stage 21, MOVEMENT.md "Prone and
+    /// Crouching"; Rocky 2026-12-08): it must be able to act and pay <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP);
+    /// the AP a full-round action holds can't pay it (<see cref="CannotPay"/>).
+    /// </summary>
+    public static string? StandUpRefusal(CharacterEdit character, ActionCost cost)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {character.Name} can't stand up.";
+        if (!character.ActionPoints.CanPay(cost))
+            return CannotPay(character, cost);
+        return null;
+    }
+
+    /// <summary>
+    /// Stands up from prone, in combat (battle map stage 21; Rocky 2026-12-08): an action paid with
+    /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode, as a sprint does. No
+    /// roll. Dropping prone or crouching, and rising from a crouch, are free and never come here. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="StandUpRefusal"/> refuses it.
+    /// </summary>
+    /// <returns>What it did to the concentration it ended, or null.</returns>
+    public string? StandUp(CharacterEdit character, ActionCost cost)
+    {
+        if (StandUpRefusal(character, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        var broke = EndConcentrationForAction(character, "Stood up");
+        Charge(character, cost);
+        return broke;
     }
 
     /// <summary>

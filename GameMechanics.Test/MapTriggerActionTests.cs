@@ -345,6 +345,40 @@ public class MapTriggerActionTests : TestBase
     }
 
     [TestMethod]
+    public async Task Stairs_NewToken_KeepsThePosture()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Stairs(w));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        await SceneDal.SetTokenPostureAsync(w.AliceToken, TokenPosture.Prone);
+
+        await ApplyAsync(w);
+
+        var there = (await SceneDal.GetTokensAsync(w.CellarId)).Single(t => t.CharacterId == w.AlicePc);
+        Assert.AreEqual(TokenPosture.Prone, there.Posture, "a prone character arrives prone (no free stand-up)");
+    }
+
+    [TestMethod]
+    public async Task Stairs_CharacterAlreadyThere_TakesTheArrivingPosture()
+    {
+        var w = await SetupAsync();
+        SignInAsGm();
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.Scene, w.CellarId);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.AlicePc, 8.5, 1.5);
+        var cellarToken = (await SceneDal.GetTokensAsync(w.CellarId)).Single(t => t.CharacterId == w.AlicePc).Id;
+        await SceneDal.SetTokenPostureAsync(cellarToken, TokenPosture.Crouching);
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.Scene, w.SceneId);
+        await BandAsync(w, Stairs(w));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        await SceneDal.SetTokenPostureAsync(w.AliceToken, TokenPosture.Prone);
+
+        await ApplyAsync(w);
+
+        var there = (await SceneDal.GetTokenAsync(cellarToken))!;
+        Assert.AreEqual(TokenPosture.Prone, there.Posture, "the token there takes the posture she arrives with, not its stale one");
+    }
+
+    [TestMethod]
     public async Task Stairs_TokenGoneFromTheScene_TheGmIsTold()
     {
         var w = await SetupAsync();

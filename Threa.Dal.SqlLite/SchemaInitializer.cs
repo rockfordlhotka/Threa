@@ -47,6 +47,7 @@ internal static class SchemaInitializer
         new(22, "Battle maps: stored copies of portraits from other sites, and a scene's switch that shows players the whole map", AddPortraitsAndPlayersSeeAll),
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
         new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
+        new(25, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -457,6 +458,14 @@ internal static class SchemaInitializer
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundSprint INTEGER NOT NULL DEFAULT 0");
         if (!ColumnExists(connection, transaction, "SceneTokens", "RoundDifficultTerrain"))
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundDifficultTerrain INTEGER NOT NULL DEFAULT 0");
+    }
+
+    // design/BATTLE_MAP.md "Prone and crouching": how a character token's character stands (0 standing, 1 crouching,
+    // 2 prone); every token stands until someone changes it
+    private static void AddTokenPosture(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "Posture"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN Posture INTEGER NOT NULL DEFAULT 0");
     }
 
     // design/BATTLE_MAP.md "Built (stage 6)": an object token is on a layer (it comes into and goes
