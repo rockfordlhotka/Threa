@@ -309,26 +309,37 @@ the weapon's Extreme range and a melee target out of reach are **refused** for p
 agents; the GM can allow the attack anyway from the GM table (Rocky 2026-12-06). Reach weapons
 (Range 2, "extended melee") aren't modelled yet: every melee attack reaches Range 1.
 
+**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): reach
+is distance only, edge to edge (squares that touch are no longer always in reach); a melee weapon has
+a **Reach** setting, Range 1 or 2 (polearms and spears 2); another character in the line of fire
+gives the target ½ cover, and a miss past someone in the way is the GM's call; a medical action needs
+the patient within the healer's reach; and the map's facts are taken again when the exchange
+resolves, so moving during it changes the range, the cover and the moving modifiers.
+
 ### Weapon Range Categories
 
 Each ranged weapon has a **Short Range** value, a **range value** (not meters: meters = value²).
 Range categories are derived from this (an item template stores all four range values; unset ones
 are filled in as below, and a weapon with no Short Range has unknown ranges):
 
-| Category | Range Values | AV Modifier |
-|----------|--------------|-------------|
-| **Short** | 1 to [Short Range] | +0 |
-| **Medium** | Short Range + 1 | -1 |
-| **Long** | Short Range + 2 | -2 |
-| **Extreme** | Short Range + 3 | -4 |
+| Category | Range Values | Base TV |
+|----------|--------------|---------|
+| **Short** | 1 to [Short Range] | 6 |
+| **Medium** | Short Range + 1 | 8 |
+| **Long** | Short Range + 2 | 10 |
+| **Extreme** | Short Range + 3 | 12 |
+
+The range category sets the shot's **base TV** (`RangeModifiers.GetBaseTV`); it doesn't change the
+attacker's AV (Rocky 2026-12-08, issue #293 question 8: the live rule, kept; this table once listed AV
+modifiers +0/-1/-2/-4 instead, which nothing used).
 
 **Example - Straight Bow (Short Range 4)**:
-| Category | Range Values | Distance (meters) | AV Mod |
-|----------|--------------|-------------------|--------|
-| Short | 1-4 | 1-16m | +0 |
-| Medium | 5 | 25m | -1 |
-| Long | 6 | 36m | -2 |
-| Extreme | 7 | 49m | -4 |
+| Category | Range Values | Distance (meters) | Base TV |
+|----------|--------------|-------------------|---------|
+| Short | 1-4 | 1-16m | 6 |
+| Medium | 5 | 25m | 8 |
+| Long | 6 | 36m | 10 |
+| Extreme | 7 | 49m | 12 |
 
 **Example Weapon Short Ranges**:
 | Weapon | Short Range | Extreme Range | Max Distance |
@@ -350,9 +361,13 @@ are filled in as below, and a weapon with no Short Range has unknown ranges):
 2. Determine range category based on distance to target (with a battle map up, filled in from the
    measured range value and the weapon's Short/Medium/Long/Extreme range values; the attacker can
    change it)
-3. Apply range AV modifier to weapon skill
-4. Attacker rolls: **(Weapon Skill AS + Range Modifier) + 4dF+** = AV
-5. Defender determines TV (passive defense or active dodge)
+3. The range category gives the base TV (Short 6, Medium 8, Long 10, Extreme 12), plus the target
+   modifiers below
+4. Attacker rolls: **Weapon Skill AS + 4dF+** = AV (plus the weapon's AV modifier, aim, boosts and
+   the attacker modifiers below)
+5. Against a dodgeable weapon (thrown weapons and slow projectiles; the ranged settings' Dodgeable),
+   the defender can spend an action to actively dodge: the TV is the higher of the base TV and the
+   dodge roll (Dodge AS + 4dF+)
 6. RV = AV - TV; the shot hits if RV ≥ 0
 7. A hit deals **SV = RV / 2** (rounded down), plus the weapon's base SV modifier and the ammo's damage modifier, then proceeds to damage resolution
 
@@ -376,7 +391,8 @@ player then finishes it with Done.
 An area-of-effect weapon (a grenade or rocket launcher) fires one round at the area whatever fire
 mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifier`).
 
-**Base TV**: Ranged attacks use **passive defense TV** (Dodge AS - 1) unless the defender spends an action to actively dodge.
+**Base TV**: a ranged attack's TV starts at its range category's base TV (above), not the
+defender's passive defense; an active dodge against a dodgeable weapon can only raise it.
 
 ### Target Value Modifiers
 
@@ -400,7 +416,7 @@ mode is chosen, at the TV with no fire-mode modifier (`RangedFire.AttackTVModifi
 | Ranged, target unseen: firing blind at a spot | +4 |
 | Melee, striking blind at a spot | +2 |
 
-Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long range (-2 AV) = effective -2 AV and +2 TV
+Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long range (base TV 10) = TV 12
 
 Cover counts against ranged attacks only. With a battle map up, the map suggests the target's cover
 from how much of it the attacker can see (`MapCover.Suggest`: under three quarters exposed ½, under a

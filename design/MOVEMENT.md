@@ -178,11 +178,12 @@ Moving from Range 1 (melee) to Range 2+ from an opponent:
 actions: they end concentration and parry mode and count for the multiple-action penalty. There
 is no roll: the distance (`Sprinting.Meters`, 9 m or 25 m) is what the character may move this
 round; the battle map, when a table has one, measures moves against it. Nothing stops a second
-sprint action in the same round (whether sprints add up is an open question for Rocky).
+sprint action in the same round, but it adds nothing: sprints don't add up (Rocky 2026-12-08,
+issue #293 questions 10 and 24), the highest sprint taken sets the round's limit.
 
 **On the battle map (built, BATTLE_MAP.md "Built (stage 8)"):** in combat each token records the
 meters moved this round and the sprint taken; a round allows 4 m, 9 m with a sprint, 25 m with a
-full-round sprint, the highest taken (sprints don't add up, pending Rocky). A player's move past
+full-round sprint, the highest taken (sprints don't add up; Rocky 2026-12-08). A player's move past
 it is refused and the map offers the sprint that would allow it, paid through
 `CombatService.Sprint` and moved in one go (`TokenMover`); the Sprint tile raises the map's limit
 too (`TokenSprintRecorder`). A move whose path crosses difficult terrain has a limit one range
