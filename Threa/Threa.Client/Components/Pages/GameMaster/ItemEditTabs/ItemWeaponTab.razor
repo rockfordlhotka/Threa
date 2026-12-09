@@ -57,6 +57,11 @@
         </td>
     </tr>
 
+    @if (HasMeleeUse)
+    {
+        <MeleeReachRow Item="Item" />
+    }
+
     <tr>
         <td colspan="2"><strong>Weapon Damage by Type</strong></td>
     </tr>
@@ -156,4 +161,8 @@
     public EventCallback OnRangedDamageChanged { get; set; }
 
     private ItemTemplateEdit Item => Vm.Model!;
+
+    // A melee weapon, or a ranged one with a melee skill (a spear thrown or thrust); not an unarmed attack (it reaches 1)
+    private bool HasMeleeUse => Item.WeaponType != WeaponType.Unarmed
+        && (!IsRangedWeaponType || !string.IsNullOrWhiteSpace(Item.RelatedSkill));
 }

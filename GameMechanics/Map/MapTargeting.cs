@@ -26,31 +26,59 @@ public static class MapTargeting
             : null;
 
     /// <summary>
-    /// Why the map refuses an attack, or null when it doesn't (or doesn't know). A medical action is
-    /// never refused by the map (how close a medic must be isn't in the rules).
+    /// Why the map refuses an attack or a medical action, or null when it doesn't (or doesn't know). A melee
+    /// attack reaches its weapon's <paramref name="reach"/> (stage 17, <see cref="MeleeReach"/>: distance only, edge to
+    /// edge); a medical action on someone else needs the patient within Range 1 (<see cref="MedicalRefusal"/>).
     /// </summary>
     /// <param name="mapRange">The ranged weapon's category at the distance (<see cref="RangeCategory(MapTargetFacts, RangedWeaponInfo)"/>).</param>
     /// <param name="weapon">The ranged weapon, for its Extreme range in the message.</param>
+    /// <param name="reach">The melee weapon's reach, a range value (1 unarmed; <see cref="MeleeWeaponInfo.Reach"/>).</param>
+    /// <param name="weaponName">The melee weapon's name, for the message.</param>
     public static string? Refusal(TargetingActionType actionType, MapTargetFacts facts, string targetName,
-        RangeCategory? mapRange = null, RangedWeaponInfo? weapon = null)
+        RangeCategory? mapRange = null, RangedWeaponInfo? weapon = null, int reach = GameRules.MeleeReach,
+        string? weaponName = null)
     {
-        if (!facts.Known || actionType == TargetingActionType.Medical)
+        if (!facts.Known)
             return null;
+        if (actionType == TargetingActionType.Medical)
+            return MedicalRefusal(facts, targetName);
         // Stage 5: the attacker's side doesn't see it now (the facts say nothing else); stage 16: it can fire
         // blind at a spot instead (where it last saw it, a point on the map), which is a shot at that spot
         if (!facts.CanSee)
             return $"You can't see {targetName}: fire blind at a spot instead (where you last saw it, or a point on the map).";
-        var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
+        var meters = Meters(facts);
         if (!facts.HasLineOfSight)
             return $"{targetName} can't be seen from here: the map shows no line of sight.";
         if (actionType == TargetingActionType.RangedAttack && mapRange == Combat.RangeCategory.OutOfRange)
             return $"{targetName} is out of range: {meters} m away (Range {facts.RangeValue}), beyond " +
                    $"{(weapon != null ? $"the {weapon.Name}'s Extreme range ({weapon.ExtremeRange})" : "the weapon's Extreme range")}.";
-        if (actionType == TargetingActionType.MeleeAttack && !facts.InMeleeReach)
-            return $"{targetName} is out of reach: {meters} m away; a melee attack reaches " +
-                   $"{facts.MeleeReachMeters.ToString("0.##", CultureInfo.InvariantCulture)} m (Range 1, or the next square).";
+        if (actionType == TargetingActionType.MeleeAttack && !facts.InReach(reach))
+            return $"{targetName} is out of reach: {meters} m away; " +
+                   $"{(string.IsNullOrWhiteSpace(weaponName) ? "a melee attack" : $"the {weaponName}")} reaches {MeleeReach.Describe(reach)}.";
         return null;
     }
+
+    /// <summary>
+    /// Why the map refuses a medical action on <paramref name="patientName"/> (stage 17, Rocky 2026-12-08: the patient
+    /// within the healer's Range 1 reach, edge to edge with the tolerance; the GM can allow it anyway), or null when it
+    /// doesn't or doesn't know (no map, a token missing). Treating yourself is never refused: the facts for the healer
+    /// itself are unknown. A patient the healer's side doesn't see, or behind a wall, can't be reached either.
+    /// </summary>
+    public static string? MedicalRefusal(MapTargetFacts facts, string patientName)
+    {
+        if (!facts.Known)
+            return null;
+        var reach = MeleeReach.Describe(GameRules.MeleeReach);
+        if (!facts.CanSee)
+            return $"You can't see {patientName}: a medical action needs the patient within reach ({reach}).";
+        if (!facts.HasLineOfSight)
+            return $"{patientName} can't be reached from here: the map shows no line of sight.";
+        if (!facts.InReach(GameRules.MeleeReach))
+            return $"{patientName} is out of reach: {Meters(facts)} m away; a medical action needs the patient within {reach}.";
+        return null;
+    }
+
+    private static string Meters(MapTargetFacts facts) => facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The cover the map suggests for the defender against <paramref name="attack"/>: the map's

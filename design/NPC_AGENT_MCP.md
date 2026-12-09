@@ -213,6 +213,10 @@ like a character"):
   (Rocky 2026-12-03).
 - A proposal of kind `Medical`, re-planned on approval. The result's `Check` carries the roll,
   the SV, `Healing` and the treatment rounds; it's logged at the table.
+- With a battle map up (design/BATTLE_MAP.md "Built (stage 17)", Rocky 2026-12-08), another patient must be
+  within the NPC's Range 1 reach (1 m edge to edge, with the tolerance; in a line of sight): else the call
+  fails with the reason before the GM sees it ("(The GM can allow it from the GM table.)"), and again on
+  approval. Treating itself never is refused.
 
 ### 4e. Equipment (done)
 
@@ -288,7 +292,9 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   `Lights` lists the lights the NPC sees burning (seen farther than what they light: to the visibility, or
   at any distance in clear air). Far sight (design/BATTLE_MAP.md "Far sight": binoculars or a spyglass raised,
   a far-sight spell, from its effects) sees farther through the visibility in its cone, the way the NPC faces,
-  so `turn` aims it; noticing at range (`MapNoticing`) is reported with stage 16. Stage 20 (design/BATTLE_MAP.md
+  so `turn` aims it; noticing at range (`MapNoticing`) is reported with stage 16. Stage 17 (design/BATTLE_MAP.md
+  "Built (stage 17)"): `MeleeReach` is the NPC's longest melee weapon's reach (Range 1, or 2 with a polearm or spear;
+  `MeleeReachMeters` with the 0.25 m tolerance), and `InMeleeReach` is within it, by distance only. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
   takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
@@ -296,7 +302,7 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   still sees for itself, and its attacks go by that.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
-  reach if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
+  reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
   The server finds the way round walls (never through closed doors), and in combat meters it as a
   player's move: past 4 m the NPC takes and pays a sprint action (`sprint`: `"sprint"` by default,
   `"none"`, or `"fullround"`); past what it may move it stops short. The move is made at once through
@@ -308,7 +314,8 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   1 FAT)"; an NPC's moves on a scene merge into one notice), never the table's log. It isn't a task
   tool any more (it doesn't wait).
 - **`attack`** refuses a target the NPC doesn't see, before the GM sees anything, as it refuses no line
-  of sight, out of range and out of reach (stage 7).
+  of sight, out of range and out of reach (stage 7; since stage 17 the weapon's reach: without a weapon named, it
+  strikes with one that reaches).
 - **Region triggers** (design/BATTLE_MAP.md "Built (stage 24)"): agents still never see regions or
   triggers. A trigger's damage on an NPC goes into its pending pools and wounds as any hit's does, so
   `get_npc` shows it; stairs that take an NPC's token to a scene that isn't up at the table leave it off

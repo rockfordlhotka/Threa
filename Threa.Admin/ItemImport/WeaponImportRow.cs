@@ -37,6 +37,12 @@ public sealed partial class WeaponImportRow
     [CsvColumn(Optional = true)] public EquipmentSlot EquipmentSlot { get; set; }
     [CsvColumn(Optional = true)] public int MinSkillLevel { get; set; }
 
+    /// <summary>
+    /// The melee reach, a range value (1 or 2; design/BATTLE_MAP.md "Built (stage 17)"). Optional: with no
+    /// column or an empty cell an existing template keeps its reach and a new one gets 1.
+    /// </summary>
+    [CsvColumn(Optional = true)] public int? Reach { get; set; }
+
     public ItemTemplate ToItemTemplate()
     {
         var template = new ItemTemplate();
@@ -66,6 +72,8 @@ public sealed partial class WeaponImportRow
         template.SVModifier = SVModifier;
         template.AVModifier = AVModifier;
         template.MinSkillLevel = MinSkillLevel;
+        if (Reach is { } reach)
+            template.Reach = reach;
         ImportValidation.SetEquipmentSlot(template,
             EquipmentSlot == EquipmentSlot.None ? EquipmentSlot.MainHand : EquipmentSlot);
 

@@ -40,7 +40,6 @@ public sealed record MapTargetFacts
         CanSee = false,
         HasLineOfSight = false,
         Exposure = 0,
-        InMeleeReach = false,
         AttackerMoving = attackerMoving,
         TargetLight = MapSeenLight.Unseen
     };
@@ -76,12 +75,12 @@ public sealed record MapTargetFacts
     /// <summary>The cover the map suggests for the target (<see cref="MapCover.Suggest"/>; Full is no line of sight).</summary>
     public CoverType SuggestedCover { get; init; }
 
-    /// <summary>Whether the target is within melee reach (<see cref="MapQueries.InMeleeReach"/>).</summary>
-    public bool InMeleeReach { get; init; } = true;
-
-    /// <summary>How far melee reaches between these tokens on this grid, edge to edge
-    /// (<see cref="MapQueries.MeleeReach"/>).</summary>
-    public double MeleeReachMeters { get; init; }
+    /// <summary>
+    /// Whether the target is within <paramref name="reach"/> (a range value: a melee weapon's, 1 unarmed and for a
+    /// medical action; stage 17, <see cref="MeleeReach.InReach"/>): by distance only, edge to edge. False when the map
+    /// doesn't know or the attacker's side doesn't see it.
+    /// </summary>
+    public bool InReach(int reach = GameRules.MeleeReach) => Known && CanSee && MeleeReach.InReach(Meters, reach);
 
     /// <summary>The attacker's token has moved this round (in combat; stage 8): "moving" is filled in
     /// on the attack (<see cref="TargetingAttackerData.WithMap"/>).</summary>
@@ -159,22 +158,6 @@ public sealed record MapBlindSpot
 /// </remarks>
 public sealed class MapQueries
 {
-    /// <summary>Melee reach: Range 1, 1 m between the tokens' edges (COMBAT_SYSTEM.md; weapons with
-    /// reach are a rules gap, design/BATTLE_MAP.md "Rules gaps" 4).</summary>
-    public const double MeleeReachMeters = GameRules.MeleeReachMeters;
-
-    /// <summary>
-    /// Slack on <see cref="MeleeReachMeters"/>: on a 1.5 m grid two 1 m tokens in diagonal squares
-    /// are 1.12 m apart edge to edge (a question for Rocky: design/BATTLE_MAP.md "Built (stage 7)").
-    /// </summary>
-    public const double MeleeReachToleranceMeters = 0.25;
-
-    /// <summary>
-    /// Slack on the gap between tokens in diagonal squares (<see cref="MeleeReach"/>), so tokens in
-    /// squares that touch are in reach on any grid even when they aren't exactly in the middle.
-    /// </summary>
-    public const double AdjacentSquareSlackMeters = 0.05;
-
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
     private readonly ApplicationContext _applicationContext;
@@ -187,30 +170,6 @@ public sealed class MapQueries
         _applicationContext = applicationContext;
         _visibility = visibility;
     }
-
-    /// <summary>
-    /// How far a melee attack reaches between two tokens, edge to edge: Range 1 (1 m, with
-    /// <see cref="MeleeReachToleranceMeters"/>), or on a square grid of
-    /// <paramref name="metersPerSquare"/> (0: no grid) at least as far as two tokens of these sizes
-    /// in diagonal squares are apart, so tokens in squares that touch are always in reach (on 3 m
-    /// squares, 3.24 m between 1 m tokens).
-    /// </summary>
-    public static double MeleeReach(double metersPerSquare, double attackerSizeMeters = MapFootprint.HumanSize,
-        double targetSizeMeters = MapFootprint.HumanSize)
-    {
-        var reach = MeleeReachMeters + MeleeReachToleranceMeters;
-        if (metersPerSquare > 0)
-        {
-            var diagonalGap = metersPerSquare * Math.Sqrt(2) - Math.Max(0, attackerSizeMeters) / 2 - Math.Max(0, targetSizeMeters) / 2;
-            reach = Math.Max(reach, diagonalGap + AdjacentSquareSlackMeters);
-        }
-        return reach;
-    }
-
-    /// <summary>Whether a target this many meters away (edge to edge) is within <paramref name="reach"/>
-    /// (<see cref="MeleeReach"/>; without a grid, Range 1 and the tolerance).</summary>
-    public static bool InMeleeReach(double meters, double? reach = null) =>
-        meters <= (reach ?? MeleeReach(0)) + MapGeometry.Epsilon;
 
     /// <summary>The facts for <paramref name="attackerId"/> attacking <paramref name="targetId"/>
     /// at the table, or <see cref="MapTargetFacts.Unknown"/>.</summary>
@@ -263,7 +222,7 @@ public sealed class MapQueries
                 }
                 var to = scene.Footprint(target);
                 // A token moved this round only in combat (round end and combat's end clear it)
-                result[id] = Facts(from, to, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, to.SizeMeters)) with
+                result[id] = Facts(from, to, scene.Walls) with
                 {
                     AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
                     TargetMoving = MapMovement.IsMoving(target.MovedThisRound),
@@ -401,7 +360,7 @@ public sealed class MapQueries
         var from = scene.Footprint(attacker);
         var point = new MapPoint(spot.X * scene.MetersPerSquare, spot.Y * scene.MetersPerSquare);
         var at = new MapFootprint(point, BlindSpotSizeMeters, attacker.Elevation);
-        var facts = Facts(from, at, scene.Walls, MeleeReach(scene.GridMetersPerSquare, from.SizeMeters, at.SizeMeters)) with
+        var facts = Facts(from, at, scene.Walls) with
         {
             AttackerMoving = MapMovement.IsMoving(attacker.MovedThisRound),
             TargetLight = MapSeenLight.Unseen,
@@ -463,14 +422,12 @@ public sealed class MapQueries
         }
     }
 
-    /// <summary>The facts between two footprints, in meters, against <paramref name="walls"/>, with
-    /// melee reaching <paramref name="meleeReach"/> meters (default: Range 1 and the tolerance, no grid).</summary>
-    public static MapTargetFacts Facts(MapFootprint attacker, MapFootprint target, IReadOnlyList<MapWall> walls,
-        double? meleeReach = null)
+    /// <summary>The facts between two footprints, in meters, against <paramref name="walls"/> (whether a weapon
+    /// reaches is <see cref="MapTargetFacts.InReach"/>: distance only, stage 17).</summary>
+    public static MapTargetFacts Facts(MapFootprint attacker, MapFootprint target, IReadOnlyList<MapWall> walls)
     {
         var meters = MapGeometry.Distance(attacker, target);
         var exposure = MapGeometry.Exposure(attacker, target, walls);
-        var reach = meleeReach ?? MeleeReach(0);
         return new MapTargetFacts
         {
             Known = true,
@@ -478,9 +435,7 @@ public sealed class MapQueries
             RangeValue = MapRange.RangeValue(meters),
             HasLineOfSight = exposure.Fraction > 0,
             Exposure = exposure.Fraction,
-            SuggestedCover = MapCover.Suggest(exposure, attacker, target),
-            MeleeReachMeters = reach,
-            InMeleeReach = InMeleeReach(meters, reach)
+            SuggestedCover = MapCover.Suggest(exposure, attacker, target)
         };
     }
 
@@ -496,8 +451,5 @@ public sealed class MapQueries
             Tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
 
         public MapFootprint Footprint(SceneTokenDto token) => MapQueries.Footprint(token, MetersPerSquare);
-
-        // Squares only on a square grid: without one, "the next square" means nothing
-        public double GridMetersPerSquare => Scene.Document.Grid.Kind == MapGridKind.Square ? MetersPerSquare : 0;
     }
 }

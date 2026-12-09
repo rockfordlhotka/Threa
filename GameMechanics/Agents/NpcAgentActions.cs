@@ -414,6 +414,9 @@ public class NpcAgentActions
             // Stage 16, firing blind at a spot: whoever's token holds it is attacked (+4 TV ranged, +2 melee);
             // nobody there: the attack misses. A wall in the way, off the map, beyond Extreme, out of reach: refused
             var blind = await _map.PlanBlindAttackAsync(tableId, npcId, spot);
+            // Stage 17: no weapon named, so the melee weapon that reaches the spot (the first one in reach)
+            if (string.IsNullOrWhiteSpace(weapon))
+                attack = options.BuildMelee(options.MeleeWeaponFor(blind.Facts), choices);
             attack = options.AimBlind(attack, blind, spot, fillRange: choices.Range == null,
                 fillMoving: choices.MovingFromMap && !choices.IsMoving);
             if (attack.IsRefusedByMap)
@@ -428,6 +431,9 @@ public class NpcAgentActions
             // named one), and no line of sight, beyond Extreme or out of reach is refused (Rocky
             // 2026-12-06: only the GM can allow those, from the GM table)
             facts = await _map.GetFactsAsync(tableId, npcId, targetId);
+            // Stage 17: no weapon named, so the melee weapon that reaches the target (the first one in reach)
+            if (string.IsNullOrWhiteSpace(weapon))
+                attack = options.BuildMelee(options.MeleeWeaponFor(facts), choices);
             attack = options.WithMap(attack, facts, target!.CharacterName, fillRange: choices.Range == null,
                 fillMoving: choices.MovingFromMap && !choices.IsMoving);
             if (attack.IsRefusedByMap)
@@ -980,6 +986,11 @@ public class NpcAgentActions
         var chosen = ChooseMedicalSkill(npc, skill);
         if (CombatService.TreatmentRefusal(npc, chosen, cost) is { } refusal)
             throw new AgentActionException(refusal);
+        // Stage 17 (Rocky 2026-12-08): with a battle map up, the patient must be within the healer's Range 1 reach
+        // (treating itself never is refused); only the GM can allow it, from the GM table
+        if (targetId != npcId
+            && Map.MapTargeting.MedicalRefusal(await _map.GetFactsAsync(tableId, npcId, targetId), target.CharacterName) is { } far)
+            throw new AgentActionException($"{far} (The GM can allow it from the GM table.)");
         return new TreatmentPlan(npc, chosen, target.CharacterName);
     }
 
@@ -1592,7 +1603,7 @@ public class NpcAgentActions
     {
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
-        var surroundings = await _npcMap.GetSurroundingsAsync(tableId, npcId, npc.Name);
+        var surroundings = await _npcMap.GetSurroundingsAsync(tableId, npcId, npc.Name, await LongestReachAsync(npcId));
         if (surroundings.Movement is { NextSprint: { } next } movement && Enum.TryParse<SprintKind>(next, out var kind))
             surroundings = surroundings with
             {
@@ -1886,11 +1897,16 @@ public class NpcAgentActions
             throw new AgentActionException($"Character {targetId} isn't at this table.");
         var cost = costType ?? ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value);
         var plan = await _npcMap.PlanMoveAsync(tableId, npcId, npc.Name, request,
-            kind => CombatService.SprintRefusal(npc, kind, ActionCost.For(cost)));
+            kind => CombatService.SprintRefusal(npc, kind, ActionCost.For(cost)), await LongestReachAsync(npcId));
         if (plan.Refusal is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, plan, cost);
     }
+
+    // Stage 17: how far the NPC's melee reaches, the longest of its equipped melee weapons (1 unarmed): get_surroundings'
+    // "in melee reach" and move's "into reach"
+    private async Task<int> LongestReachAsync(int npcId) =>
+        MeleeReach.Longest(await _itemDal.GetEquippedItemsWithTemplatesAsync(npcId));
 
     #endregion
 

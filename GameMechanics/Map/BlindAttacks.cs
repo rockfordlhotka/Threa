@@ -56,7 +56,8 @@ public sealed class BlindAttacks
         var blind = await _map.PlanBlindAttackAsync(tableId, attackerId, spot, reveal: true);
         if (blind.Refusal != null && !attack.MapOverride)
             return new BlindAttackOutcome(blind.Refusal, null, 0, null);
-        var aimed = attack.WithMap(blind.Facts, attack.MapRangeCategory, attack.MapRefusal, fillRange: false, fillMoving: false).AimedBlindAt(spot);
+        var aimed = attack.WithMap(blind.Facts, attack.MapRangeCategory, attack.MapRefusal, fillRange: false, fillMoving: false,
+            targetName: attack.MapTargetName).AimedBlindAt(spot);
         if (attack.MapOverride)
             aimed = aimed.AllowedByGm();
         if (aimed.IsRefusedByMap)
