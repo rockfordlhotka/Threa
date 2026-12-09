@@ -41,6 +41,7 @@ internal static class SchemaInitializer
         new(18, "Battle maps: effect templates for far sight (binoculars, a spyglass, a scope, a far-sight spell)", AddFarSightTemplates),
         new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
         new(20, "Token size: species are Medium; character tokens take their species' size (none was sized by hand)", AddSpeciesSize),
+        new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -688,6 +689,17 @@ internal static class SchemaInitializer
     {
         Execute(connection, transaction, "UPDATE Species SET Json = json_set(Json, '$.Size', 'Normal') WHERE json_extract(Json, '$.Size') IS NULL");
         Execute(connection, transaction, "UPDATE SceneTokens SET SizeMeters = 0 WHERE Kind = 0");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 25)": an effect template names the map effect played at the
+    // character's token when it's put on them (EffectTemplateDto.MapEffect, MapEffectColor). Null for
+    // every existing template: none plays until the GM picks one
+    private static void AddTemplateMapEffect(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "EffectTemplates", "MapEffect"))
+            Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN MapEffect TEXT");
+        if (!ColumnExists(connection, transaction, "EffectTemplates", "MapEffectColor"))
+            Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN MapEffectColor TEXT");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

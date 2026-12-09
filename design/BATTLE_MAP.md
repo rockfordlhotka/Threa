@@ -2003,9 +2003,71 @@ Blazor hears only finished gestures.
   impact on a point a shot is still flying to waits for it to arrive. With `prefers-reduced-motion`
   every effect is a still marker for about a second (a shot or beam: a line to the target).
   `shownEffects()` lists what is playing (for browser tests).
-- Not done: effect templates naming a map effect (`EffectSetter` doesn't know which template an
-  effect came from: cheap only once it does), lasting effects (regions and lights, later stages),
-  spell effects (magic isn't wired up), one tracer per round of a burst (one shot plays).
+- Not done: effect templates naming a map effect (stage 25 did it: "Built (stage 25)" below), lasting
+  effects (regions and lights, later stages), spell effects (magic isn't wired up), one tracer per
+  round of a burst (one shot plays).
+
+**Built (stage 25): default effects by weapon kind, effect templates naming a map effect** ("Decisions
+on #293", questions 46 and 47).
+
+- **What kind of ranged weapon** (one place: `RangedWeaponKinds.Of`, `GameMechanics/Combat/RangedWeaponKinds.cs`;
+  a `RangedWeaponKind` Unknown / Bow / Crossbow / Firearm / Energy / Thrown, read only for the map, never by
+  the rules). From what the item template already has, the first that says wins: (1) thrown: the ranged
+  settings' Is Thrown, or weapon type Thrown; (2) energy: the loaded round's Is Energy Ammo, reload type
+  Battery, a main damage type of Energy (the ranged settings' per-type modifiers, the round's, the
+  template's weapon damage or damage type; the type with the highest modifier, above 0), or an ammo type
+  naming one ("energy", "laser", "plasma", "blast"); (3) the weapon type: Bow, Crossbow; Pistol, Rifle,
+  Shotgun, SMG a firearm; (4) the skill (the ranged skill, else the related skill): "crossbow"; "bow" or
+  "archery"; "throw" or "sling"; "gun", "pistol", "rifle", "smg", "firearm"; (5) the ammo type: "bolt" a
+  crossbow, "arrow" a bow; else unknown. Energy goes before the weapon type because a blaster is a Pistol.
+  Default; for Rocky: the ammo-type words for energy (the live Hand blaster is a Pistol on the handgun skill
+  whose only energy sign is its ammo type "blast"), and a sling's stone as a thrown object.
+- **The default shot** is `MapEffectChoice.DefaultShot(kind)`: `arrow`, `bolt`, `tracer` (firearm),
+  `beam` (energy), `thrown`, and the plain `shot` for unknown. It is only the fallback of
+  `MapEffectChoice.Ranged`: the round's setting, then the weapon's, then the kind's default, so any
+  explicit setting wins (and `none` still plays nothing). `AttackOptions` passes the weapon's template
+  (`MapEffectChoice.ForWeapon(template, ranged, round)`), and `MapEffectPublisher`'s lookup for an attack
+  built without its effects reads the template too. The NPC agent's attacks are built by `AttackOptions`,
+  so they get the same. The item editor's shot effect says what an unset one plays for that weapon
+  ("default for its kind: arrow").
+- **Impacts, misses and heals stay as they were** (no kind needed its own: an arrow or bolt hitting is
+  the burst, a thrown grenade still explodes by its area setting). Default; for Rocky.
+- **Canvas** (`threa-map.js` `EFFECTS`): `arrow` (a shaft, head and fletching on a slight arc, pointing
+  along it), `bolt` (shorter and faster, flat), `tracer` (a fast thin streak with a muzzle flash and a wisp
+  of smoke), `thrown` (spinning end over end on a higher arc, its shadow on the ground line), all
+  travelling (`MapEffectNames.Travels`: from an unseen shooter they aren't sent, as a shot isn't), and
+  `aura` (a shimmering ring and rising sparkles on a token, or over a radius), offered for effect
+  templates (a buff or spell put on someone). Reduced motion: the travelling ones are a still line, aura a
+  still ring.
+- **Effect templates name a map effect**: `EffectTemplateDto.MapEffect`/`MapEffectColor` (columns added by
+  a migration, null for every existing template: default; for Rocky, no standard template was given one),
+  on `EffectTemplate` and `EffectForm`. The Effect Templates page's form (`EffectFormFields`) has a Map
+  effect select (`MapEffectNames.AtAPoint`: the known names that play at a point, not the travelling ones)
+  and a color. `EffectTemplateCreator`/`Updater` check it (`EffectTemplateRules.CheckMapEffect`: blank or
+  `none` is none; a travelling name or a non-name is refused, `BadMapEffect`; a bad color, `BadMapEffectColor`).
+- **Played when a template is put on someone** on the table's active scene, at the character's token
+  (`MapEffectPublisher.OnCharacterAsync`: a point anchored at the token, so `MapEffectVisibility` sends it
+  only to viewers sent that token: nothing about a hidden or unseen token reaches a player). Covered:
+  - the GM's effect form (`EffectFormModal`) adding a new effect: the form carries the picked template's
+    map effect (shown, and changeable, in the form for a new effect), and `EffectSetter`'s overload with a
+    map effect plays it; changing an existing effect plays nothing;
+  - region triggers' effects (`SceneTriggers` → `EffectSetter.ApplyTemplateAsync`, automatic or confirmed,
+    and `TriggerFirer`);
+  - the GM table's batch Add Effect from a template (`BatchEffectAddModal` → `BatchActionRequest.MapEffect`,
+    `BatchActionService.AddEffectAsync`: each character that got it and has a token).
+  Not covered: an item effect or next effect copied from a template (a copy, not "applied": no template
+  is known then).
+  `EffectSetter` works the message out inside its unit of work and publishes it after the commit
+  (`MapEffectPublisher.PlayOnCharacterAfterCommitAsync`, `IUnitOfWork.AfterCommit`: never on a rollback or a
+  refusal); the batch publishes after its unit. Any failure is logged and never fails the change.
+- **The area template's Play effect** (`MapView`): next to the button, a select of Explosion (as before)
+  and every effect template that names a map effect ("Fireball (explosion)"); `MapEffectPlayer` plays the
+  picked one's name and color at the area's middle with its radius.
+- Tests: `MapEffectStage25Tests` (the kinds table, the defaults, settings winning, `AttackOptions`
+  carrying an arrow, the lookup's bolt, travelling names from a hidden shooter, the template rules, the
+  form both ways, `EffectSetter` playing once saved / nothing without a scene, token, valid name or on
+  an edit / nothing on a refusal / never failing, a hidden NPC's only for who was sent its token, the
+  batch); `MapRegionTests.Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied`.
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's
   `MapUpdateMessage`s, asks the server for **its viewer's** view, and pushes the difference to the
@@ -2260,10 +2322,11 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   region's or layer's name). Stage 24 (built).
 - **Default effects (question 46).** A ranged weapon or round with no effect settings gets a default
   by weapon type (arrow for bows, bolt for crossbows, tracer for firearms, beam for energy weapons, a
-  thrown object for thrown weapons) instead of the one plain shot. Stage 25.
+  thrown object for thrown weapons) instead of the one plain shot. Stage 25 (built: "Effects",
+  "Built (stage 25)").
 - **Effect templates name a map effect (question 47).** An effect template can name a map effect and
   colour, played at the token when the template is applied to a character on the active scene, and
-  by an area template's "Play effect". Stage 25.
+  by an area template's "Play effect". Stage 25 (built).
 
 ## Stages
 
@@ -2313,7 +2376,7 @@ One PR each; each leaves the app working.
 23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".
 24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.
-25. **Effects**: default effects by weapon type, effect templates naming a map effect.
+25. **Effects** (built; "Built (stage 25)"): default effects by weapon type, effect templates naming a map effect.
 26. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
     per-player image cropping, a dropped lit torch as an object token, batteries as ammunition, remote
     viewing (clairvoyance, scrying sensors, drone cameras: seeing from somewhere else; Rocky 2026-12-07: not

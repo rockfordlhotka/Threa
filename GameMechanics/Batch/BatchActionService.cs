@@ -22,6 +22,7 @@ public class BatchActionService
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapUpdateService? _mapUpdates;
+    private readonly Map.MapEffectPublisher? _mapEffects;
 
     public BatchActionService(
         IDataPortal<CharacterEdit> characterPortal,
@@ -29,10 +30,12 @@ public class BatchActionService
         ITableDal tableDal,
         IChildDataPortal<EffectRecord> effectPortal,
         IUnitOfWork unitOfWork,
-        IMapUpdateService? mapUpdates = null)
+        IMapUpdateService? mapUpdates = null,
+        Map.MapEffectPublisher? mapEffects = null)
     {
         _unitOfWork = unitOfWork;
         _mapUpdates = mapUpdates;
+        _mapEffects = mapEffects;
         _characterPortal = characterPortal;
         _timeEventPublisher = timeEventPublisher;
         _tableDal = tableDal;
@@ -251,6 +254,9 @@ public class BatchActionService
                     EventType = TimeEventType.EndOfRound,
                     SourceId = "BatchActionService"
                 });
+            // Stage 25: the template's map effect at each token that got it (committed; never failing the batch)
+            if (_mapEffects != null)
+                await _mapEffects.PlayTemplateEffectAsync(request.TableId, result.SuccessIds, request.MapEffect, request.MapEffectColor);
         }
 
         return result;

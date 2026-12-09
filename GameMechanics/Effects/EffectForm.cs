@@ -72,6 +72,16 @@ public sealed class EffectForm
     public string? Color { get; set; }
     public string? Tags { get; set; }
 
+    /// <summary>
+    /// The battle map effect played at the character's token when the effect is put on them (stage 25:
+    /// a template's, <see cref="Map.MapEffectNames.AtAPoint"/>; filled in from a template applied, and
+    /// played when the effect form adds the effect), or null for none.
+    /// </summary>
+    public string? MapEffect { get; set; }
+
+    /// <summary>The map effect's color, CSS hex (null: the effect's own).</summary>
+    public string? MapEffectColor { get; set; }
+
     /// <summary>The effect types the GM picks from (wounds, stances and concentration are made by the game).</summary>
     public static IReadOnlyList<EffectType> PickableTypes { get; } =
     [
@@ -157,6 +167,8 @@ public sealed class EffectForm
         Tags = template.Tags;
         BaseState = template.StateJson;
         NextEffect = template.NextEffect;
+        MapEffect = template.MapEffect;
+        MapEffectColor = template.MapEffectColor;
         var value = template.DefaultDurationValue ?? 0;
         (DurationUnit, DurationValue) = template.DurationType switch
         {
@@ -200,6 +212,8 @@ public sealed class EffectForm
             DurationType = type,
             StateJson = BehaviorState(),
             NextEffect = NextEffectToStore,
+            MapEffect = MapEffect,
+            MapEffectColor = MapEffect == null ? null : MapEffectColor,
             Tags = Tags ?? string.Empty,
             IsActive = true,
             CreatedAt = DateTime.UtcNow

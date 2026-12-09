@@ -300,7 +300,10 @@
             DurationRounds = durationSeconds.HasValue ? (int?)(durationSeconds.Value / 3) : null,
             BehaviorStateJson = MergedState(),
             // A permanent effect never runs its course: nothing follows it
-            NextEffectJson = durationSeconds.HasValue ? NextEffect.ToJson(nextEffect) : null
+            NextEffectJson = durationSeconds.HasValue ? NextEffect.ToJson(nextEffect) : null,
+            // The picked template's map effect (stage 25), played at each token once they have it
+            MapEffect = templateMapEffect,
+            MapEffectColor = templateMapEffectColor
         };
 
         DialogService.Close(config);
@@ -331,6 +334,9 @@
     // behavior's state) are kept, unless the GM changed the type (EffectForm's rule)
     private string? templateState;
     private EffectType? templateType;
+    // ...and its battle map effect (stage 25; null: none)
+    private string? templateMapEffect;
+    private string? templateMapEffectColor;
 
     private string MergedState() =>
         EffectState.ApplyFormSettings(selectedEffectType == templateType ? templateState : null, BuildEffectState());
@@ -405,6 +411,8 @@
         selectedEffectType = template.EffectType;
         templateType = template.EffectType;
         templateState = template.StateJson;
+        templateMapEffect = template.MapEffect;
+        templateMapEffectColor = template.MapEffectColor;
         description = template.Description ?? "";
 
         // Map DurationType enum to string

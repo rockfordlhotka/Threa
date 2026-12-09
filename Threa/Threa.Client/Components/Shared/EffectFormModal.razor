@@ -44,7 +44,7 @@
             <hr class="my-3" />
         }
 
-        <EffectFormFields @ref="fields" Form="form" Disabled="isProcessing" FormChanged="StateHasChanged" />
+        <EffectFormFields @ref="fields" Form="form" Disabled="isProcessing" FormChanged="StateHasChanged" WithMapEffect="@(ExistingEffect == null)" />
 
         @* Feedback Messages *@
         @if (!string.IsNullOrEmpty(feedbackMessage))
@@ -132,9 +132,12 @@
             bool changeDuration = ExistingEffect == null || durationSeconds != loadedDurationSeconds;
             // A permanent effect never runs its course: nothing follows it
             string? nextEffectJson = NextEffect.ToJson(form.NextEffectToStore);
+            // A new effect plays its map effect (stage 25: a template's, or the GM's pick) at the token
+            string? mapEffect = ExistingEffect == null ? form.MapEffect : null;
+            string? mapEffectColor = mapEffect == null ? null : form.MapEffectColor;
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
                 () => effectSetterPortal.ExecuteAsync(TableId, CharacterId, effectId, effectType, name, text,
-                    state, durationSeconds, changeDuration, nextEffectJson));
+                    state, durationSeconds, changeDuration, nextEffectJson, mapEffect, mapEffectColor));
             if (error != null)
             {
                 errorMessage = $"Error saving effect: {Threa.Services.UserErrors.Describe(error)}";

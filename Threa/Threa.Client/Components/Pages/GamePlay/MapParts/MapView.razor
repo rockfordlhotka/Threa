@@ -24,6 +24,7 @@
 @inject IMapUpdateService MapUpdates
 @inject IMapEffectService MapEffects
 @inject IDataPortal<MapEffectPlayer> effectPlayerPortal
+@inject IDataPortal<GameMechanics.EffectTemplateList> effectTemplateListPortal
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
 
@@ -225,11 +226,20 @@
             }
             @if (view?.IsGameMaster == true)
             {
-                @* Stage 11: the GM sets the area off; every map at the table shows the blast *@
+                @* Stage 11: the GM sets the area off; every map at the table shows the blast. Stage 25: or an
+                   effect template's map effect (the templates that name one) *@
                 <button type="button" class="btn btn-sm btn-outline-danger py-0 order-last" @onclick="PlayTemplateEffectAsync"
-                        title="Show an explosion over the area on every map at the table" data-testid="map-template-play">
+                        title="Show the effect over the area on every map at the table" data-testid="map-template-play">
                     <i class="bi bi-stars"></i> Play effect
                 </button>
+                <select class="form-select form-select-sm py-0 order-last" style="width: auto" title="Which effect plays"
+                        @bind="playEffectTemplateId" data-testid="map-template-play-effect">
+                    <option value="0">Explosion</option>
+                    @foreach (var t in effectTemplatesWithMapEffect)
+                    {
+                        <option value="@t.Id">@t.Name (@t.MapEffect)</option>
+                    }
+                </select>
             }
             <span>
                 <i class="bi bi-bullseye"></i>
@@ -664,6 +674,9 @@
             ListTemplateTokens();
         FollowSelectedWall();
         FollowSelectedLight();
+        // The GM's Play effect offers the effect templates that name a map effect (stage 25)
+        if (view?.IsGameMaster == true)
+            await LoadEffectTemplatesAsync();
         await OnViewChanged.InvokeAsync(view);
     }
 
@@ -1523,15 +1536,42 @@
         });
     }
 
-    // The GM sets the placed area template off: an explosion over it on every map at the table
+    // Stage 25: the effect templates that name a map effect, for the GM's Play effect (loaded once, with
+    // the GM's first view); 0: the explosion
+    private IReadOnlyList<GameMechanics.EffectTemplate> effectTemplatesWithMapEffect = [];
+    private bool effectTemplatesLoaded;
+    private int playEffectTemplateId;
+
+    private async Task LoadEffectTemplatesAsync()
+    {
+        if (effectTemplatesLoaded)
+            return;
+        effectTemplatesLoaded = true;
+        try
+        {
+            var list = await GameMechanics.EffectTemplateList.GetAllAsync(effectTemplateListPortal);
+            effectTemplatesWithMapEffect = list.Where(t => !string.IsNullOrEmpty(t.MapEffect)).OrderBy(t => t.Name).ToList();
+        }
+        catch (Exception ex)
+        {
+            effectTemplatesLoaded = false;
+            Logger.LogDebug(ex, "Loading the effect templates failed at table {TableId}", TableId);
+        }
+    }
+
+    // The GM sets the placed area template off: an explosion over it (or the picked effect template's
+    // map effect, in its color) on every map at the table
     private async Task PlayTemplateEffectAsync()
     {
         if (template == null || view?.HasScene != true)
             return;
         var (x, y, radius) = MapEffectPlayer.BlastOf(template, view.MetersPerSquare);
+        var picked = effectTemplatesWithMapEffect.FirstOrDefault(t => t.Id == playEffectTemplateId);
+        var effect = picked?.MapEffect ?? MapEffectNames.Explosion;
+        var color = picked?.MapEffectColor ?? ""; // "": the effect's own color
         try
         {
-            await effectPlayerPortal.ExecuteAsync(TableId, MapEffectNames.Explosion, x, y, radius, ""); // "": the effect's own color
+            await effectPlayerPortal.ExecuteAsync(TableId, effect, x, y, radius, color);
         }
         catch (Exception ex)
         {

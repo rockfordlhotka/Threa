@@ -21,7 +21,8 @@
 // a drag) and pins (NoteMoved / NoteClicked), and a click on empty map calls PlaceAt (the page
 // decides what goes there: a note, a picture, an object token).
 // Effects (stage 11): playEffect draws a named, transient animation (shot, impact, explosion...)
-// the server sent this viewer; nothing persists after it ends.
+// the server sent this viewer; nothing persists after it ends. Stage 25 added the weapon kinds'
+// defaults (arrow, bolt, tracer, thrown) and aura (an effect template put on someone).
 
 import { Application, Container, Graphics, Sprite, Text, Texture } from './pixi-8.23.0.min.mjs';
 
@@ -2687,6 +2688,33 @@ function sparks(g, fx, x, y, r, t, s, count) {
     g.stroke({ width: Math.max(2 * s, BASE * 0.04), color: fx.color, alpha: 1 - t, cap: 'round' });
 }
 
+// Where something flying from fx.from to fx.to is at k (0 to 1), lifted into an arc of height
+// lift × the distance (drawn sideways on the map: up the screen), and the way it points
+function flight(fx, k, lift) {
+    const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const h = lift * length;
+    const x = fx.from.x + dx * k, y = fx.from.y + dy * k - 4 * h * k * (1 - k);
+    // The slope of the arc: the straight line's, bent by the arc's rise or fall
+    const angle = Math.atan2(dy - 4 * h * (1 - 2 * k), dx);
+    return { x, y, angle };
+}
+
+// An arrow or bolt at (x, y) pointing along angle: a shaft of length, a head, maybe fletching
+function projectile(g, x, y, angle, length, s, color, { head = 0.15, width = 0.035, fletch = false } = {}) {
+    const c = Math.cos(angle), n = Math.sin(angle);
+    const tx = x - c * length, ty = y - n * length;
+    g.moveTo(tx, ty).lineTo(x, y).stroke({ width: Math.max(2 * s, BASE * width), color, alpha: 0.95, cap: 'round' });
+    const hl = BASE * head, hw = hl * 0.55;
+    g.poly([x + c * hl, y + n * hl, x - n * hw, y + c * hw, x + n * hw, y - c * hw]).fill({ color: 0xeceff1 });
+    if (fletch) {
+        const f = BASE * 0.12;
+        for (const side of [-1, 1])
+            g.moveTo(tx + c * f, ty + n * f).lineTo(tx - c * f * 0.3 - n * f * side, ty - n * f * 0.3 + c * f * side);
+        g.stroke({ width: Math.max(2 * s, BASE * 0.03), color: 0xef5350, alpha: 0.9, cap: 'round' });
+    }
+}
+
 // The effects: duration (ms), default color, whether it travels to its end (an impact there
 // waits for it), how far through a reduced-motion marker is drawn (still), and a frame
 const EFFECTS = {
@@ -2723,6 +2751,80 @@ const EFFECTS = {
                 .stroke({ width: Math.max(8 * s, BASE * 0.2) * pulse, color: fx.color, alpha: 0.35 * alpha, cap: 'round' });
             g.moveTo(fx.from.x, fx.from.y).lineTo(x, y)
                 .stroke({ width: Math.max(3 * s, BASE * 0.06), color: 0xffffff, alpha: 0.9 * alpha, cap: 'round' });
+        }
+    },
+    // Stage 25: the defaults by weapon kind (an arrow, a bolt, a firearm's tracer, a thrown object)
+    arrow: {
+        ms: 480, color: 0xd7ccc8, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // A slight arc (an arrow's flight), the arrow pointing along it
+            const p = flight(fx, Math.min(1, t * 1.1), 0.08);
+            projectile(g, p.x, p.y, p.angle, BASE * 0.55, s, fx.color, { head: 0.16, fletch: true });
+        }
+    },
+    bolt: {
+        ms: 300, color: 0xb0bec5, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // Flat and fast: short, heavy, a square-ish head
+            const p = flight(fx, Math.min(1, t * 1.1), 0.02);
+            projectile(g, p.x, p.y, p.angle, BASE * 0.35, s, fx.color, { head: 0.12, width: 0.05 });
+        }
+    },
+    tracer: {
+        ms: 220, color: 0xffb300, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            const dx = fx.to.x - fx.from.x, dy = fx.to.y - fx.from.y;
+            const length = Math.hypot(dx, dy) || 1;
+            const head = Math.min(1, t * 1.25);
+            const tail = Math.max(0, head - Math.min(1, BASE * 2 / length));
+            // A thin, bright streak
+            g.moveTo(fx.from.x + dx * tail, fx.from.y + dy * tail).lineTo(fx.from.x + dx * head, fx.from.y + dy * head)
+                .stroke({ width: Math.max(2 * s, BASE * 0.035), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(fx.from.x + dx * head, fx.from.y + dy * head, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 0.95 });
+            // The muzzle flash, then a wisp of smoke at the muzzle
+            if (t < 0.35) EFFECTS['muzzle-flash'].draw(g, fx, t / 0.35, s);
+            const back = Math.atan2(dy, dx);
+            g.circle(fx.from.x + Math.cos(back) * BASE * 0.25, fx.from.y + Math.sin(back) * BASE * 0.25 - BASE * 0.2 * t,
+                BASE * (0.08 + 0.12 * t)).fill({ color: 0x9e9e9e, alpha: 0.4 * (1 - t) });
+        }
+    },
+    thrown: {
+        ms: 600, color: 0xcfd8dc, travels: true,
+        draw(g, fx, t, s) {
+            if (!fx.from || !fx.to) return;
+            // A higher arc, spinning end over end
+            const p = flight(fx, Math.min(1, t * 1.05), 0.22);
+            const spin = t * Math.PI * 6;
+            const r = BASE * 0.2;
+            g.moveTo(p.x - Math.cos(spin) * r, p.y - Math.sin(spin) * r).lineTo(p.x + Math.cos(spin) * r, p.y + Math.sin(spin) * r)
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.95, cap: 'round' });
+            g.circle(p.x, p.y, Math.max(2 * s, BASE * 0.04)).fill({ color: 0xffffff, alpha: 0.9 });
+            // Its shadow on the straight line below it
+            const gx = fx.from.x + (fx.to.x - fx.from.x) * Math.min(1, t * 1.05), gy = fx.from.y + (fx.to.y - fx.from.y) * Math.min(1, t * 1.05);
+            g.ellipse(gx, gy, BASE * 0.12, BASE * 0.06).fill({ color: 0x000000, alpha: 0.25 });
+        }
+    },
+    // Stage 25: an effect put on someone (a buff, a spell): a shimmering ring and rising sparkles
+    aura: {
+        ms: 1300, color: 0xb388ff, still: 0.35,
+        draw(g, fx, t, s) {
+            const p = fx.from || fx.at;
+            const R = fx.radius || BASE * 0.65;
+            const alpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+            const pulse = 1 + 0.08 * Math.sin(t * 30);
+            g.circle(p.x, p.y, R * pulse).fill({ color: fx.color, alpha: 0.18 * alpha })
+                .stroke({ width: Math.max(3 * s, BASE * 0.06), color: fx.color, alpha: 0.9 * alpha });
+            g.circle(p.x, p.y, R * 0.7 * pulse).stroke({ width: Math.max(1 * s, BASE * 0.02), color: 0xffffff, alpha: 0.6 * alpha });
+            for (let i = 0; i < 8; i++) {
+                const phase = (t * 1.2 + fx.seed[i]) % 1;
+                const a = fx.seed[i + 8] * Math.PI * 2;
+                const x = p.x + Math.cos(a) * R * 0.8 * fx.seed[i + 16];
+                const y = p.y + Math.sin(a) * R * 0.8 * fx.seed[i + 16] - phase * BASE * 0.8;
+                g.circle(x, y, Math.max(1.5 * s, BASE * 0.03)).fill({ color: 0xffffff, alpha: alpha * (1 - phase) });
+            }
         }
     },
     'muzzle-flash': {
