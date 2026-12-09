@@ -57,10 +57,13 @@
     }
     @if (template != null && ItemActivationService.IsUsable(template))
     {
-        @* Using an item is an action: its On Use effects apply, a consumable is used up *@
+        @* Using an item is an action: its On Use effects apply, a consumable is used up; it may take a full round or longer *@
+        var useRounds = ItemActivationService.UseRounds(template);
         <button class="btn btn-outline-primary ms-2" @onclick="OnUse"
-                title="An action (@EquipmentService.Describe(ActionCost.For(CostType)))">
-            <i class="bi bi-capsule"></i> Use
+                title="@(useRounds > 0
+                    ? $"Takes {GameMechanics.Combat.ActionDuration.Describe(useRounds)}: it takes effect {GameMechanics.Combat.ActionDuration.WhenItTakesEffect(useRounds)} ({EquipmentService.Describe(ActionCost.For(CostType))})"
+                    : $"An action ({EquipmentService.Describe(ActionCost.For(CostType))})")">
+            <i class="bi bi-capsule"></i> Use@(useRounds > 0 ? $" ({GameMechanics.Combat.ActionDuration.Describe(useRounds)})" : "")
         </button>
     }
     @if (Selected != null && !(InCombat && Selected.IsEquipped))

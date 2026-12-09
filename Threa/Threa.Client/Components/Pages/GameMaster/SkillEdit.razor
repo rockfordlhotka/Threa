@@ -242,6 +242,21 @@ else
                         </tr>
                     }
 
+                    <!-- How long using it takes (design/ACTIONS.md "How Long an Action Takes") -->
+                    <tr><td colspan="2"><hr /></td></tr>
+                    <tr>
+                        <td><label for="skillTakes">Using it takes</label></td>
+                        <td>
+                            <Threa.Client.Components.Shared.ActionTakesPicker Id="skillTakes"
+                                @bind-Takes="vm.Model.Takes" @bind-Rounds="vm.Model.TakesRounds" />
+                            <span class="text-danger">@(vm.GetPropertyInfo(() => vm.Model.Takes).ErrorText)</span>
+                            @if (vm.Model.Takes != Threa.Dal.Dto.ActionTakes.OneAction)
+                            {
+                                <div class="small text-muted">Rolled when it completes. A spell that takes a full round, a ritual. It has no pre-use concentration: its rounds are that.</div>
+                            }
+                        </td>
+                    </tr>
+
                     <!-- Concentration Requirements -->
                     <tr><td colspan="2"><hr /></td></tr>
                     <tr><td colspan="2"><div class="info-box"><strong>Concentration Requirements</strong></div></td></tr>

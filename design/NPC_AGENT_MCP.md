@@ -238,6 +238,12 @@ like a character"):
   lighting a torch, lantern or flashlight in hand is such a toggle; its light lights the map around the
   NPC (a cone where it faces), so players, and other NPCs' sight, see by it, and it burns its fuel while lit.
   A light item is equippable whatever its type (`get_inventory`'s slots).
+  How long it takes (issue #309 stage 2, ACTIONS.md "How Long an Action Takes"): a use or a switch-on may
+  take a full round or longer (`get_inventory`'s `UseTakesRounds`, each toggle's `OnTakesRounds`), and a
+  skill may (`get_npc` skills' `TakesRounds`). Then `use_item`, `toggle_effect` and `use_skill` start a
+  full-round action (the NPC's only action that round), and it happens at the end of its last round: a
+  skill is rolled then (`get_npc`'s `LastConcentrationCheck`). An active defense or a failed Focus check
+  spoils it. Switching off is always at once.
 - Kinds `Toggle` and `UseItem`, checked again on approval with fresh state.
 ### 5. Waiting for the NPCs' turn (done)
 

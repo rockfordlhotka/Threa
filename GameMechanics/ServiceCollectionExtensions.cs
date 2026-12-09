@@ -63,6 +63,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EquipmentService>();
         services.AddScoped<ItemActivationService>();
         services.AddScoped<Combat.WeaponReloadService>();
+        // What a full-round action does when it completes (the time system and solo play)
+        services.AddScoped<Combat.FullRoundActionCompleter>();
 
         // Register time advancement service for server-side time processing
         services.AddScoped<TimeAdvancementService>();

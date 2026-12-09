@@ -292,6 +292,25 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         set => SetProperty(PostUseInterruptionPenaltyRoundsProperty, value);
     }
 
+    public static readonly PropertyInfo<ActionTakes> TakesProperty = RegisterProperty<ActionTakes>(nameof(Takes));
+    /// <summary>
+    /// How long using the skill takes (design/ACTIONS.md "How Long an Action Takes"): one action, a full
+    /// round or <see cref="TakesRounds"/> rounds. A full-round or longer skill is rolled when it completes.
+    /// </summary>
+    public ActionTakes Takes
+    {
+        get => GetProperty(TakesProperty);
+        set => SetProperty(TakesProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> TakesRoundsProperty = RegisterProperty<int>(nameof(TakesRounds));
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many rounds (2 or more).</summary>
+    public int TakesRounds
+    {
+        get => GetProperty(TakesRoundsProperty);
+        set => SetProperty(TakesRoundsProperty, value);
+    }
+
     public static readonly PropertyInfo<int> SvBonusProperty = RegisterProperty<int>(nameof(SvBonus));
     /// <summary>
     /// Bonus added to the Success Value after a successful check.
@@ -320,6 +339,47 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         // Secondary and tertiary attributes are optional but must be valid if provided
         BusinessRules.AddRule(new AttributeValidationRule(SecondaryAttributeProperty, required: false));
         BusinessRules.AddRule(new AttributeValidationRule(TertiaryAttributeProperty, required: false));
+
+        // How long it takes (design/ACTIONS.md "How Long an Action Takes"): N rounds is 2 or more, and a
+        // skill that takes a full round or longer doesn't also need pre-use concentration (its rounds are that)
+        BusinessRules.AddRule(new TakesRule(TakesProperty, TakesRoundsProperty, RequiresPreUseConcentrationProperty, PreUseConcentrationRoundsProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(TakesRoundsProperty, TakesProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(RequiresPreUseConcentrationProperty, TakesProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PreUseConcentrationRoundsProperty, TakesProperty));
+    }
+
+    /// <summary>
+    /// A skill's <see cref="Takes"/> setting: <see cref="ActionTakes.Rounds"/> needs 2 or more rounds, and a
+    /// full-round or longer skill can't also have pre-use concentration rounds.
+    /// </summary>
+    private sealed class TakesRule : Csla.Rules.BusinessRule
+    {
+        private readonly Csla.Core.IPropertyInfo _rounds;
+        private readonly Csla.Core.IPropertyInfo _requiresPreUse;
+        private readonly Csla.Core.IPropertyInfo _preUse;
+
+        public TakesRule(Csla.Core.IPropertyInfo takes, Csla.Core.IPropertyInfo rounds, Csla.Core.IPropertyInfo requiresPreUse,
+            Csla.Core.IPropertyInfo preUse) : base(takes)
+        {
+            _rounds = rounds;
+            _requiresPreUse = requiresPreUse;
+            _preUse = preUse;
+            InputProperties.Add(takes);
+            InputProperties.Add(rounds);
+            InputProperties.Add(requiresPreUse);
+            InputProperties.Add(preUse);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            var takes = (ActionTakes)context.InputPropertyValues[PrimaryProperty]!;
+            var rounds = (int)context.InputPropertyValues[_rounds]!;
+            var preUse = (bool)context.InputPropertyValues[_requiresPreUse]! && (int)context.InputPropertyValues[_preUse]! > 0;
+            if (Combat.ActionDuration.Refusal(takes, rounds) is { } refusal)
+                context.AddErrorResult(refusal);
+            else if (takes != ActionTakes.OneAction && preUse)
+                context.AddErrorResult("A skill that takes a full round or longer has no pre-use concentration: its rounds are the concentration.");
+        }
     }
 
     [Create]
@@ -362,6 +422,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             RequiresPostUseConcentration = false;
             PostUseConcentrationRounds = 0;
             PostUseInterruptionPenaltyRounds = 0;
+            Takes = ActionTakes.OneAction;
+            TakesRounds = 0;
             SvBonus = 0;
         }
         BusinessRules.CheckRules();
@@ -414,6 +476,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             RequiresPostUseConcentration = data.RequiresPostUseConcentration;
             PostUseConcentrationRounds = data.PostUseConcentrationRounds;
             PostUseInterruptionPenaltyRounds = data.PostUseInterruptionPenaltyRounds;
+            Takes = data.Takes;
+            TakesRounds = data.TakesRounds;
             SvBonus = data.SvBonus;
         }
         BusinessRules.CheckRules();
@@ -460,6 +524,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         dto.RequiresPostUseConcentration = RequiresPostUseConcentration;
         dto.PostUseConcentrationRounds = PostUseConcentrationRounds;
         dto.PostUseInterruptionPenaltyRounds = PostUseInterruptionPenaltyRounds;
+        dto.Takes = Takes;
+        dto.TakesRounds = Takes == ActionTakes.Rounds ? TakesRounds : 0;
         dto.SvBonus = SvBonus;
 
         await dal.SaveSkillAsync(dto);

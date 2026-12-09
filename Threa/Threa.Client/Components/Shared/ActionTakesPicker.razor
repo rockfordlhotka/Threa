@@ -1,0 +1,67 @@
+@using Threa.Dal.Dto
+@using GameMechanics.Combat
+
+@* How long an action takes (design/ACTIONS.md "How Long an Action Takes"): one action, a full round or N rounds.
+   Used by the skill editor, the item editors and the Action screen. *@
+<div class="d-flex align-items-center gap-2 flex-wrap">
+    <select class="form-select form-select-sm" style="width: auto" id="@Id" title="@Hint"
+            value="@Takes" @onchange="OnTakesChanged" disabled="@Disabled">
+        <option value="@ActionTakes.OneAction">One action</option>
+        <option value="@ActionTakes.FullRound">A full round</option>
+        <option value="@ActionTakes.Rounds">Several rounds</option>
+    </select>
+    @if (Takes == ActionTakes.Rounds)
+    {
+        <input type="number" class="form-control form-control-sm" style="width: 80px" min="@ActionDuration.MinRounds"
+               value="@Rounds" @onchange="OnRoundsChanged" disabled="@Disabled" aria-label="Rounds" />
+        <span class="small text-muted">rounds</span>
+    }
+</div>
+@if (ShowHint && Takes != ActionTakes.OneAction)
+{
+    <div class="small text-muted mt-1">@Hint</div>
+}
+
+@code {
+    [Parameter] public ActionTakes Takes { get; set; }
+    [Parameter] public EventCallback<ActionTakes> TakesChanged { get; set; }
+
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many (2 or more).</summary>
+    [Parameter] public int Rounds { get; set; }
+    [Parameter] public EventCallback<int> RoundsChanged { get; set; }
+
+    [Parameter] public string? Id { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Show what the setting means under it (not for one action).</summary>
+    [Parameter] public bool ShowHint { get; set; } = true;
+
+    private string Hint => Takes switch
+    {
+        ActionTakes.FullRound => "The character's only action this round: it takes effect at the end of the round. An active defense or a failed Focus check spoils it.",
+        ActionTakes.Rounds => "A full round, then concentration until the end of its last round, when it takes effect. Any AP-paid action spoils it.",
+        _ => "An ordinary action: it happens at once."
+    };
+
+    private async Task OnTakesChanged(ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<ActionTakes>(e.Value?.ToString(), out var takes))
+            return;
+        Takes = takes;
+        await TakesChanged.InvokeAsync(takes);
+        // N rounds starts at the fewest it can be
+        if (takes == ActionTakes.Rounds && Rounds < ActionDuration.MinRounds)
+        {
+            Rounds = ActionDuration.MinRounds;
+            await RoundsChanged.InvokeAsync(Rounds);
+        }
+    }
+
+    private async Task OnRoundsChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var rounds))
+            return;
+        Rounds = rounds;
+        await RoundsChanged.InvokeAsync(rounds);
+    }
+}

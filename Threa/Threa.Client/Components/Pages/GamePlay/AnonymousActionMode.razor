@@ -19,6 +19,18 @@
         <!-- Setup Phase -->
         <div class="row">
             <div class="col-md-6">
+                <!-- How long it takes (design/ACTIONS.md "How Long an Action Takes") -->
+                <div class="card mb-3">
+                    <div class="card-header">
+                        <strong>What it is and how long it takes</strong>
+                    </div>
+                    <div class="card-body">
+                        <input type="text" class="form-control mb-2" @bind="actionName" @bind:event="oninput"
+                               placeholder="@(TakesRounds > 0 ? "Name the action (Light the torch)" : "Name the action (optional)")" aria-label="Action name" />
+                        <ActionTakesPicker Id="actionTakes" @bind-Takes="takes" @bind-Rounds="takesRounds" />
+                    </div>
+                </div>
+
                 <!-- 1. Attribute Selection -->
                 <div class="card mb-3">
                     <div class="card-header">
@@ -26,7 +38,7 @@
                     </div>
                     <div class="card-body">
                         <select class="form-select" @bind="selectedAttribute">
-                            <option value="">-- Select Attribute --</option>
+                            <option value="">@(TakesRounds > 0 ? "-- No roll: it just takes effect --" : "-- Select Attribute --")</option>
                             @foreach (var attr in AttributeNames)
                             {
                                 <option value="@attr">@AttributeDisplayNames[attr]</option>
@@ -86,7 +98,15 @@
                         <strong><i class="bi bi-info-circle"></i> Action Summary</strong>
                     </div>
                     <div class="card-body">
-                        @if (!string.IsNullOrEmpty(selectedAttribute) && targetValue > 0)
+                        @if (TakesRounds > 0 && string.IsNullOrEmpty(selectedAttribute))
+                        {
+                            <p class="mb-0">
+                                <strong>@(string.IsNullOrWhiteSpace(actionName) ? "The action" : actionName.Trim())</strong>
+                                takes @GameMechanics.Combat.ActionDuration.Describe(TakesRounds) and takes effect
+                                @GameMechanics.Combat.ActionDuration.WhenItTakesEffect(TakesRounds), with no roll (@GetCostDisplay()).
+                            </p>
+                        }
+                        else if (!string.IsNullOrEmpty(selectedAttribute) && targetValue > 0)
                         {
                             <table class="table table-sm mb-0">
                                 <tbody>
@@ -102,6 +122,16 @@
                                         <td>Target Value:</td>
                                         <td class="fw-bold">@targetValue</td>
                                     </tr>
+                                    @if (TakesRounds > 0)
+                                    {
+                                        <tr>
+                                            <td>Takes:</td>
+                                            <td class="fw-bold text-warning">
+                                                <i class="bi bi-hourglass-split"></i> @GameMechanics.Combat.ActionDuration.Describe(TakesRounds):
+                                                rolled @GameMechanics.Combat.ActionDuration.WhenItTakesEffect(TakesRounds)
+                                            </td>
+                                        </tr>
+                                    }
                                     <tr>
                                         <td colspan="2"><hr class="my-1" /></td>
                                     </tr>
@@ -125,11 +155,26 @@
                         }
                     </div>
                     <div class="card-footer">
-                        <button class="btn btn-primary btn-lg w-100"
-                                @onclick="ExecuteAction"
-                                disabled="@(!CanRoll())">
-                            <i class="bi bi-dice-5"></i> Roll Check
-                        </button>
+                        @if (TakesRounds > 0)
+                        {
+                            <button class="btn btn-warning btn-lg w-100"
+                                    @onclick="ExecuteAction"
+                                    disabled="@(!CanRoll())">
+                                <i class="bi bi-hourglass-split"></i> Begin (@GameMechanics.Combat.ActionDuration.Describe(TakesRounds))
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-primary btn-lg w-100"
+                                    @onclick="ExecuteAction"
+                                    disabled="@(!CanRoll())">
+                                <i class="bi bi-dice-5"></i> Roll Check
+                            </button>
+                        }
+                        @if (Refusal is { } refusal)
+                        {
+                            <div class="small text-danger mt-2">@refusal</div>
+                        }
                     </div>
                 </div>
 
@@ -284,6 +329,9 @@
     };
 
     // Setup state
+    private string actionName = "";
+    private ActionTakes takes = ActionTakes.OneAction;
+    private int takesRounds;
     private string selectedAttribute = "";
     private int targetValue;
     private ActionCostType costType = ActionCostType.OneAPOneFat;
@@ -347,13 +395,48 @@
         };
     }
 
+    // The rounds it takes: 0 (one action), 1 (a full round), N
+    private int TakesRounds => GameMechanics.Combat.ActionDuration.Rounds(takes, takesRounds);
+
+    // What it costs: with no roll, no boost is paid
+    private ActionCost Cost => string.IsNullOrEmpty(selectedAttribute)
+        ? ActionCost.For(costType)
+        : ActionCost.For(costType, boostAPCost, boostFATCost);
+
+    // Why it can't be taken now (a full-round action after acting this round...), or null; nothing while it's incomplete
+    private string? Refusal
+    {
+        get
+        {
+            if (Character == null)
+                return null;
+            if (TakesRounds > 0)
+            {
+                if (string.IsNullOrEmpty(selectedAttribute) && string.IsNullOrWhiteSpace(actionName))
+                    return null;
+                return GameMechanics.Combat.CombatService.LongActionRefusal(Character, ActionName, TakesRounds, Cost);
+            }
+            if (string.IsNullOrEmpty(selectedAttribute) || targetValue <= 0)
+                return null;
+            return Character.CannotActReason is { } cannotAct ? $"{cannotAct}: {Character.Name} can't act."
+                : Character.ActionPoints.CanPay(Cost) ? null : GameMechanics.Combat.CombatService.CannotPay(Character, Cost);
+        }
+    }
+
+    // The action as the log names it: the name given, else the attribute
+    private string ActionName => !string.IsNullOrWhiteSpace(actionName) ? actionName.Trim()
+        : AttributeDisplayNames.GetValueOrDefault(selectedAttribute, selectedAttribute);
+
     private bool CanRoll()
     {
         if (Character == null || Character.IsPassedOut) return false;
+        if (takes == ActionTakes.Rounds && takesRounds < GameMechanics.Combat.ActionDuration.MinRounds) return false;
+        if (TakesRounds > 0 && string.IsNullOrEmpty(selectedAttribute))
+            return !string.IsNullOrWhiteSpace(actionName) && Refusal == null;
         if (string.IsNullOrEmpty(selectedAttribute)) return false;
         if (targetValue <= 0) return false;
 
-        return Character.ActionPoints.CanPay(costType, boostAPCost, boostFATCost);
+        return Refusal == null;
     }
 
     private async Task ExecuteAction()
@@ -378,6 +461,28 @@
             }
         }
 
+        // A full-round (or longer) action (design/ACTIONS.md "How Long an Action Takes"): it starts now, holding the
+        // round, and takes effect at the end of its last round (an attribute check is rolled then)
+        if (TakesRounds > 0)
+        {
+            string started;
+            if (string.IsNullOrEmpty(selectedAttribute))
+            {
+                CombatService.TakeLongAction(Character, ActionName, TakesRounds, Cost);
+                started = $"{Character.Name}: begins {ActionName}, taking {GameMechanics.Combat.ActionDuration.Describe(TakesRounds)} " +
+                          $"(takes effect {GameMechanics.Combat.ActionDuration.WhenItTakesEffect(TakesRounds)})";
+            }
+            else
+            {
+                var outcome = CombatService.CheckAttribute(Character, selectedAttribute, targetValue, Cost, boostValue,
+                    TakesRounds, string.IsNullOrWhiteSpace(actionName) ? null : actionName);
+                started = outcome.Describe(Character.Name);
+            }
+            Character = await Threa.Services.CharacterSaving.SaveAsync(Owner, Character);
+            await OnActionComplete.InvokeAsync(started);
+            return;
+        }
+
         // The action's AS (ActionAbilityScore), read before the action is counted: attribute
         // (with the low-pool penalties) - 5 + effects (wounds included) + boost, -1 if the
         // character already acted this round
@@ -385,8 +490,7 @@
         resultLowPoolPenalty = attributeValue - SkillEdit.GetAttributeBase(Character, selectedAttribute);
         // The same rules as an NPC agent's attribute check (CombatService.CheckAttribute): an action
         // that ends concentration
-        var roll = CombatService.CheckAttribute(Character, selectedAttribute, targetValue,
-            ActionCost.For(costType, boostAPCost, boostFATCost), boostValue).Roll!.Value;
+        var roll = CombatService.CheckAttribute(Character, selectedAttribute, targetValue, Cost, boostValue).Roll!.Value;
         int multiActionPenalty = -roll.MultipleActionPenalty;
         int effectiveValue = roll.AbilityScore;
 
@@ -418,6 +522,8 @@
     {
         // Build result message per CONTEXT.md format
         var attrDisplay = AttributeDisplayNames.GetValueOrDefault(selectedAttribute, selectedAttribute);
+        if (!string.IsNullOrWhiteSpace(actionName))
+            attrDisplay = $"{actionName.Trim()} ({attrDisplay})";
         var message = $"{Character?.Name}: {attrDisplay} " +
                       $"{resultEffectiveValue} + 4dF+ ({(resultDiceRoll >= 0 ? "+" : "")}{resultDiceRoll}) = " +
                       $"{resultTotalRoll} vs TV {targetValue} -> SV {(resultSV >= 0 ? "+" : "")}{resultSV}";

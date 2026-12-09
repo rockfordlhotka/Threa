@@ -175,7 +175,20 @@
                                         <td>Target Value:</td>
                                         <td class="fw-bold">@targetValue</td>
                                     </tr>
-                                    @if (selectedSkill.PreUseConcentrationRounds > 0)
+                                    @if (selectedSkill.TakesRounds > 0)
+                                    {
+                                        <tr>
+                                            <td colspan="2"><hr class="my-1" /></td>
+                                        </tr>
+                                        <tr>
+                                            <td>Takes:</td>
+                                            <td class="fw-bold text-warning">
+                                                <i class="bi bi-hourglass-split"></i> @GameMechanics.Combat.ActionDuration.Describe(selectedSkill.TakesRounds):
+                                                rolled @GameMechanics.Combat.ActionDuration.WhenItTakesEffect(selectedSkill.TakesRounds)
+                                            </td>
+                                        </tr>
+                                    }
+                                    else if (selectedSkill.PreUseConcentrationRounds > 0)
                                     {
                                         <tr>
                                             <td colspan="2"><hr class="my-1" /></td>
@@ -189,7 +202,7 @@
                                     }
                                     @if (selectedSkill.PostUseConcentrationRounds > 0)
                                     {
-                                        @if (selectedSkill.PreUseConcentrationRounds == 0)
+                                        @if (selectedSkill.PreUseConcentrationRounds == 0 && selectedSkill.TakesRounds == 0)
                                         {
                                             <tr><td colspan="2"><hr class="my-1" /></td></tr>
                                         }
@@ -223,7 +236,15 @@
                         }
                     </div>
                     <div class="card-footer">
-                        @if (selectedSkill?.PreUseConcentrationRounds > 0)
+                        @if (selectedSkill?.TakesRounds > 0)
+                        {
+                            <button class="btn btn-warning btn-lg w-100"
+                                    @onclick="ExecuteSkillCheck"
+                                    disabled="@(!CanRoll())">
+                                <i class="bi bi-hourglass-split"></i> Begin (@GameMechanics.Combat.ActionDuration.Describe(selectedSkill.TakesRounds))
+                            </button>
+                        }
+                        else if (selectedSkill?.PreUseConcentrationRounds > 0)
                         {
                             <button class="btn btn-warning btn-lg w-100"
                                     @onclick="ExecuteSkillCheck"
@@ -238,6 +259,10 @@
                                     disabled="@(!CanRoll())">
                                 <i class="bi bi-dice-5"></i> Roll Check
                             </button>
+                        }
+                        @if (Refusal is { } refusal && targetValue > 0)
+                        {
+                            <div class="small text-danger mt-2">@refusal</div>
                         }
                     </div>
                 </div>
@@ -588,6 +613,10 @@
         };
     }
 
+    // Why the check can't be made now (can't act or pay, a full-round skill after acting this round...), or null
+    private string? Refusal => Character == null || selectedSkill == null ? null
+        : GameMechanics.Combat.CombatService.SkillCheckRefusal(Character, selectedSkill, ActionCost.For(costType, boostAPCost, boostFATCost));
+
     private bool CanRoll()
     {
         if (Character == null || selectedSkill == null) return false;
@@ -633,8 +662,9 @@
             if (!CanRoll()) return;
         }
 
-        // The same rules as an NPC agent's use_skill (CombatService.UseSkill): pre-use
-        // concentration starts instead of a roll; a success with post-use concentration starts it
+        // The same rules as an NPC agent's use_skill (CombatService.UseSkill): a full-round (or longer) skill
+        // starts a full-round action, rolled when it completes; pre-use concentration starts instead of a roll;
+        // a success with post-use concentration starts it
         var outcome = CombatService.UseSkill(Character, selectedSkill, targetValue,
             ActionCost.For(costType, boostAPCost, boostFATCost), boostValue, LightForRoll());
 

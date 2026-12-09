@@ -318,6 +318,25 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(BurnMinutesProperty, value);
     }
 
+    public static readonly PropertyInfo<ActionTakes> UseTakesProperty = RegisterProperty<ActionTakes>(nameof(UseTakes), "Using it takes");
+    /// <summary>
+    /// How long using the item takes (design/ACTIONS.md "How Long an Action Takes"): one action, a full round or
+    /// <see cref="UseTakesRounds"/> rounds; its On Use effects apply (a consumable is used up) when that completes.
+    /// </summary>
+    public ActionTakes UseTakes
+    {
+        get => GetProperty(UseTakesProperty);
+        set => SetProperty(UseTakesProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> UseTakesRoundsProperty = RegisterProperty<int>(nameof(UseTakesRounds), "Rounds");
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many rounds (2 or more).</summary>
+    public int UseTakesRounds
+    {
+        get => GetProperty(UseTakesRoundsProperty);
+        set => SetProperty(UseTakesRoundsProperty, value);
+    }
+
     // The burn time as stored when loaded (seconds): kept as it was unless the GM changed the minutes
     public static readonly PropertyInfo<int?> LoadedBurnSecondsProperty = RegisterProperty<int?>("LoadedBurnSeconds");
 
@@ -393,6 +412,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         BusinessRules.AddRule(new MinValue<decimal>(WeightProperty, 0) { MessageText = "Weight must be non-negative." });
         BusinessRules.AddRule(new MinValue<decimal>(VolumeProperty, 0) { MessageText = "Volume must be non-negative." });
         BusinessRules.AddRule(new MinValue<int>(ContainerRetrievalAPProperty, 0) { MessageText = "Retrieval AP must be non-negative." });
+        BusinessRules.AddRule(new Combat.ActionTakesRule(UseTakesProperty, UseTakesRoundsProperty));
+        BusinessRules.AddRule(new Dependency(UseTakesRoundsProperty, UseTakesProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(BurnMinutesProperty, context =>
         {
             if (context.Target is not ItemTemplateEdit template)
@@ -523,6 +544,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerRetrievalAP = data.ContainerRetrievalAP;
             LoadProperty(LoadedBurnSecondsProperty, data.BurnSeconds is > 0 ? data.BurnSeconds : null);
             BurnMinutes = MinutesOf(data.BurnSeconds);
+            UseTakes = data.UseTakes;
+            UseTakesRounds = data.UseTakesRounds;
 
             // Load effects child collection
             if (effectsPortal != null)
@@ -580,6 +603,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerWeightReduction = ContainerWeightReduction,
             ContainerRetrievalAP = ContainerRetrievalAP,
             BurnSeconds = BurnSecondsToStore,
+            UseTakes = UseTakes,
+            UseTakesRounds = UseTakes == ActionTakes.Rounds ? UseTakesRounds : 0,
             Effects = Effects?.ToDtoList() ?? []
         };
 
@@ -641,6 +666,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerWeightReduction = ContainerWeightReduction;
         dto.ContainerRetrievalAP = ContainerRetrievalAP;
         dto.BurnSeconds = BurnSecondsToStore;
+        dto.UseTakes = UseTakes;
+        dto.UseTakesRounds = UseTakes == ActionTakes.Rounds ? UseTakesRounds : 0;
         dto.Effects = Effects?.ToDtoList() ?? [];
 
         await dal.SaveTemplateAsync(dto);

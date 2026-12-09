@@ -126,6 +126,25 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
         set => SetProperty(ToggleApCostProperty, value);
     }
 
+    public static readonly PropertyInfo<ActionTakes> ToggleTakesProperty = RegisterProperty<ActionTakes>(nameof(ToggleTakes));
+    /// <summary>
+    /// How long turning the effect on takes (design/ACTIONS.md "How Long an Action Takes"): one action (at once),
+    /// a full round (lighting a torch) or <see cref="ToggleTakesRounds"/> rounds. Turning it off is always at once.
+    /// </summary>
+    public ActionTakes ToggleTakes
+    {
+        get => GetProperty(ToggleTakesProperty);
+        set => SetProperty(ToggleTakesProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> ToggleTakesRoundsProperty = RegisterProperty<int>(nameof(ToggleTakesRounds));
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many rounds (2 or more).</summary>
+    public int ToggleTakesRounds
+    {
+        get => GetProperty(ToggleTakesRoundsProperty);
+        set => SetProperty(ToggleTakesRoundsProperty, value);
+    }
+
     public static readonly PropertyInfo<ArmorInteractionRule> ArmorRuleProperty = RegisterProperty<ArmorInteractionRule>(nameof(ArmorRule));
     public ArmorInteractionRule ArmorRule
     {
@@ -176,6 +195,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
 
         BusinessRules.AddRule(new Required(NameProperty) { MessageText = "Effect name is required." });
         BusinessRules.AddRule(new TriggerRequiredRule(TriggerProperty));
+        BusinessRules.AddRule(new Combat.ActionTakesRule(ToggleTakesProperty, ToggleTakesRoundsProperty));
+        BusinessRules.AddRule(new Dependency(ToggleTakesRoundsProperty, ToggleTakesProperty));
     }
 
     private string BuildEffectSummary()
@@ -183,7 +204,9 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
         var parts = new System.Collections.Generic.List<string>();
 
         if (IsToggleable)
-            parts.Add(ToggleApCost > 0 ? $"Toggleable ({ToggleApCost} AP)" : "Toggleable (Free)");
+            parts.Add((ToggleApCost > 0 ? $"Toggleable ({ToggleApCost} AP)" : "Toggleable (Free)") +
+                (Combat.ActionDuration.Rounds(ToggleTakes, ToggleTakesRounds) is > 0 and var rounds
+                    ? $", on after {Combat.ActionDuration.Describe(rounds)}" : ""));
 
         if (IsCursed)
             parts.Add("Cursed");
@@ -261,6 +284,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             Priority = 0;
             IsToggleable = false;
             ToggleApCost = 0;
+            ToggleTakes = ActionTakes.OneAction;
+            ToggleTakesRounds = 0;
             ArmorRule = ArmorInteractionRule.PenetrationOnly;
             EffectDamageClass = 0;
         }
@@ -288,6 +313,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             Priority = dto.Priority;
             IsToggleable = dto.IsToggleable;
             ToggleApCost = dto.ToggleApCost;
+            ToggleTakes = dto.ToggleTakes;
+            ToggleTakesRounds = dto.ToggleTakesRounds;
             ArmorRule = dto.ArmorRule;
             EffectDamageClass = dto.EffectDamageClass;
             NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
@@ -318,6 +345,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             Priority = Priority,
             IsToggleable = IsToggleable,
             ToggleApCost = ToggleApCost,
+            ToggleTakes = ToggleTakes,
+            ToggleTakesRounds = ToggleTakes == ActionTakes.Rounds ? ToggleTakesRounds : 0,
             ArmorRule = ArmorRule,
             EffectDamageClass = EffectDamageClass,
             NextEffect = NextEffect

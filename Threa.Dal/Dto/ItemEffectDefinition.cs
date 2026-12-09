@@ -90,6 +90,16 @@ public class ItemEffectDefinition
     public int ToggleApCost { get; set; }
 
     /// <summary>
+    /// How long turning this effect on takes (design/ACTIONS.md "How Long an Action Takes"): one action
+    /// (the default: at once), a full round (lighting a torch) or <see cref="ToggleTakesRounds"/> rounds;
+    /// it comes on when that completes. Turning it off is always at once.
+    /// </summary>
+    public ActionTakes ToggleTakes { get; set; } = ActionTakes.OneAction;
+
+    /// <summary>For <see cref="ActionTakes.Rounds"/>: how many (2 or more).</summary>
+    public int ToggleTakesRounds { get; set; }
+
+    /// <summary>
     /// How this target effect interacts with the defender's armor at the hit location.
     /// Only relevant when Trigger is OnAttackWith or OnCritical and the effect targets the defender.
     /// </summary>

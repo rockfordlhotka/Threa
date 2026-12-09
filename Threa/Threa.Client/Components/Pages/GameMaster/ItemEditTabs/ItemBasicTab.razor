@@ -63,6 +63,20 @@
         </td>
     </tr>
 
+    @* How long using it takes (design/ACTIONS.md "How Long an Action Takes"); switching an effect on is the effect's own setting *@
+    <tr>
+        <td>@(Vm.GetPropertyInfo(() => Item.UseTakes).FriendlyName)</td>
+        <td>
+            <Threa.Client.Components.Shared.ActionTakesPicker Id="useTakes" ShowHint="false"
+                @bind-Takes="Item.UseTakes" @bind-Rounds="Item.UseTakesRounds" />
+            <span class="text-danger">@(Vm.GetPropertyInfo(() => Item.UseTakes).ErrorText)</span>
+            <small class="text-muted">
+                Using the item (Use in the inventory): its On Use effects apply, and a consumable is used up, when it completes.
+                Switching an effect on takes its own time (Effects tab).
+            </small>
+        </td>
+    </tr>
+
     <tr>
         <td>Rarity</td>
         <td>

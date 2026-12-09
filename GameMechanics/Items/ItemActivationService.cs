@@ -32,7 +32,9 @@ public sealed record ActivationRequest(ActivationKind Kind, Guid ItemId, string?
 /// <param name="Message">The activity-log line.</param>
 /// <param name="WasAction">It was an action (using an item): paid, counted, ended concentration.</param>
 /// <param name="ConcentrationNote">The concentration the action ended, or null.</param>
-public sealed record ActivationOutcome(string Message, bool WasAction, string? ConcentrationNote);
+/// <param name="TakesRounds">It takes a full round (1) or N rounds (design/ACTIONS.md "How Long an Action Takes"):
+/// it started a full-round action, and the use or toggle happens when that completes; 0 when it happened now.</param>
+public sealed record ActivationOutcome(string Message, bool WasAction, string? ConcentrationNote, int TakesRounds = 0);
 
 /// <summary>
 /// Activating items, for the Play page and an NPC agent (ITEM_EFFECTS_SYSTEM.md "Activating Items",
@@ -48,6 +50,12 @@ public sealed record ActivationOutcome(string Message, bool WasAction, string? C
 /// <see cref="ItemEffectDefinition.DurationRounds"/>; a consumable (consumable, food, drink) is used
 /// up, one from its stack. An item with no On Use effects is still used; the GM applies what it
 /// does.</para>
+/// <para>How long it takes (design/ACTIONS.md "How Long an Action Takes"; issue #309 stage 2): a use takes what the
+/// item template says (<see cref="ItemTemplate.UseTakes"/>), turning an effect on what the effect says
+/// (<see cref="ItemEffectDefinition.ToggleTakes"/>: lighting a torch, a full round); turning one off is always at
+/// once. A full-round or longer one starts a full-round action (<see cref="CombatService.TakeLongAction(CharacterEdit, FullRoundActionPayload, ActionCost, bool)"/>:
+/// refused once the character has acted or spent AP this round; paid now, the round's other AP held), and the use or
+/// toggle happens when it completes (<see cref="CompleteAsync"/>, from <see cref="FullRoundActionCompleter"/>).</para>
 /// <para><see cref="ChangeAsync"/> is one unit of work on the stored character (load, check, pay,
 /// change the effects and the item, save). Refusals throw <see cref="InvalidOperationException"/>
 /// with a message for the user; <see cref="RefusalAsync"/> checks without changing anything.</para>
@@ -89,6 +97,12 @@ public class ItemActivationService
 
     /// <summary>An item that can be used: one that's used up, or one with On Use effects.</summary>
     public static bool IsUsable(ItemTemplate template) => IsUsedUp(template) || OnUseEffects(template).Count > 0;
+
+    /// <summary>The rounds using the item takes (<see cref="ActionDuration.Rounds"/>: 0 one action, 1 a full round, N).</summary>
+    public static int UseRounds(ItemTemplate template) => ActionDuration.Rounds(template.UseTakes, template.UseTakesRounds);
+
+    /// <summary>The rounds turning the effect on takes (<see cref="ActionDuration.Rounds"/>); turning it off is always at once.</summary>
+    public static int ToggleOnRounds(ItemEffectDefinition effect) => ActionDuration.Rounds(effect.ToggleTakes, effect.ToggleTakesRounds);
 
     /// <summary>Whether the toggleable effect is on (its effect is on the character).</summary>
     public static bool IsOn(CharacterEdit character, Guid itemId, ItemEffectDefinition effect) =>
@@ -172,12 +186,34 @@ public class ItemActivationService
         if (IsOn(character, item.Id, effect) == on)
             throw new InvalidOperationException($"{effect.Name} is already {(on ? "on" : "off")}.");
         // A light item's fuel (stage 14): lit, its light lasts as long as the fuel; empty, it won't light
-        var burns = on && ItemFuel.Burns(template) && EffectLights.Of(effect.BehaviorState) != null;
-        var fuel = burns ? ItemFuel.Stored(item, template) : 0;
-        if (burns && fuel <= 0)
-            throw new InvalidOperationException(ItemFuel.UsedUpWhenBurnedOut(template)
-                ? $"{name} has burned out."
-                : $"{name} is empty: the GM sets its burn time when it's refilled.");
+        if (on)
+            CheckFuel(item, template, effect, name);
+
+        // Turning it on takes a full round or longer (lighting a torch): a full-round action, on when it completes
+        int rounds = on ? ToggleOnRounds(effect) : 0;
+        if (rounds > 0)
+        {
+            var payload = new FullRoundActionPayload
+            {
+                Kind = FullRoundActionKind.ItemToggle,
+                Name = $"Turn on {effect.Name}",
+                Rounds = rounds,
+                ItemId = item.Id,
+                EffectName = effect.Name
+            };
+            var toggleCost = new ActionCost(effect.ToggleApCost, 0);
+            if (CombatService.LongActionRefusal(character, payload.Name, rounds, toggleCost) is { } refusal)
+                throw new InvalidOperationException(refusal);
+            return () =>
+            {
+                string? broke = _combat.TakeLongAction(character, payload, toggleCost, isAction: false);
+                string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
+                return Task.FromResult(new ActivationOutcome(
+                    $"{character.Name} begins turning {effect.Name} on ({name}), taking {ActionDuration.Describe(rounds)}: " +
+                    $"on {ActionDuration.WhenItTakesEffect(rounds)}{paid}", true, broke, rounds));
+            };
+        }
+
         if (effect.ToggleApCost > 0)
         {
             if (character.CannotActReason is { } cannotAct)
@@ -189,25 +225,49 @@ public class ItemActivationService
 
         return async () =>
         {
-            // ItemEffectService pays the toggle's AP (not an action) and adds or removes the effect
-            var result = on
-                ? await _itemEffects.ToggleImplantEffectOnAsync(character, item.Id, effect)
-                : _itemEffects.ToggleImplantEffectOff(character, item.Id, effect);
-            if (!result.Success)
-                throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned {(on ? "on" : "off")}.");
             string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
-            string burning = "";
-            if (burns && result.AppliedEffects.FirstOrDefault() is { CreatedAtEpochSeconds: { } lit } applied)
+            if (on)
             {
-                // It goes out when the fuel runs out: the time system ends it then (the character's
-                // save writes back what's left if it goes out sooner, ItemFuel)
-                applied.ExpiresAtEpochSeconds = lit + fuel;
-                // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
-                applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
-                burning = $", {ItemFuel.Describe(fuel)} of burn time";
+                // ItemEffectService pays the toggle's AP (not an action) and adds the effect
+                string burning = await TurnOnAsync(character, item, template, effect, name, paid: false);
+                return new ActivationOutcome($"{character.Name} turns {effect.Name} on ({name}{burning}){paid}", false, null);
             }
-            return new ActivationOutcome($"{character.Name} turns {effect.Name} {(on ? "on" : "off")} ({name}{burning}){paid}", false, null);
+            var result = _itemEffects.ToggleImplantEffectOff(character, item.Id, effect);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned off.");
+            return new ActivationOutcome($"{character.Name} turns {effect.Name} off ({name}){paid}", false, null);
         };
+    }
+
+    // A light item's fuel (stage 14): empty, it won't light
+    private static void CheckFuel(CharacterItem item, ItemTemplate template, ItemEffectDefinition effect, string name)
+    {
+        if (Burns(template, effect) && ItemFuel.Stored(item, template) <= 0)
+            throw new InvalidOperationException(ItemFuel.UsedUpWhenBurnedOut(template)
+                ? $"{name} has burned out."
+                : $"{name} is empty: the GM sets its burn time when it's refilled.");
+    }
+
+    private static bool Burns(ItemTemplate template, ItemEffectDefinition effect) =>
+        ItemFuel.Burns(template) && EffectLights.Of(effect.BehaviorState) != null;
+
+    // Turns the effect on (ItemEffectService adds it, paying its toggle AP unless already paid); a fuel light lasts as
+    // long as the fuel. Returns what the log adds about the burn time ("", or ", 1 hour of burn time").
+    private async Task<string> TurnOnAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
+        ItemEffectDefinition effect, string name, bool paid)
+    {
+        var result = await _itemEffects.ToggleImplantEffectOnAsync(character, item.Id, effect, paid);
+        if (!result.Success)
+            throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned on.");
+        if (!Burns(template, effect) || result.AppliedEffects.FirstOrDefault() is not { CreatedAtEpochSeconds: { } lit } applied)
+            return "";
+        // It goes out when the fuel runs out: the time system ends it then (the character's
+        // save writes back what's left if it goes out sooner, ItemFuel)
+        var fuel = ItemFuel.Stored(item, template);
+        applied.ExpiresAtEpochSeconds = lit + fuel;
+        // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
+        applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
+        return $", {ItemFuel.Describe(fuel)} of burn time";
     }
 
     private Func<Task<ActivationOutcome>> PlanUse(CharacterEdit character, CharacterItem item, ItemTemplate template,
@@ -220,6 +280,23 @@ public class ItemActivationService
             throw new InvalidOperationException($"Unequip {name} before using it up.");
         if (character.CannotActReason is { } cannotAct)
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't use {name}.");
+
+        // Using it takes a full round or longer: a full-round action, the use happens when it completes
+        int rounds = UseRounds(template);
+        if (rounds > 0)
+        {
+            var payload = new FullRoundActionPayload { Kind = FullRoundActionKind.ItemUse, Name = $"Use {name}", Rounds = rounds, ItemId = item.Id };
+            if (CombatService.LongActionRefusal(character, payload.Name, rounds, cost) is { } refusal)
+                throw new InvalidOperationException(refusal);
+            return () =>
+            {
+                string? broke = _combat.TakeLongAction(character, payload, cost);
+                return Task.FromResult(new ActivationOutcome(
+                    $"{character.Name} begins using {name}, taking {ActionDuration.Describe(rounds)}: it takes effect " +
+                    $"{ActionDuration.WhenItTakesEffect(rounds)} ({EquipmentService.Describe(cost)})", true, broke, rounds));
+            };
+        }
+
         if (!character.ActionPoints.CanPay(cost))
             throw new InvalidOperationException(Combat.FullRoundActions.HeldRefusal(character)
                 ?? $"{character.Name} doesn't have the AP and FAT to use {name} ({EquipmentService.Describe(cost)}).");
@@ -228,27 +305,84 @@ public class ItemActivationService
         {
             string? broke = CombatService.EndConcentrationForAction(character, $"Used {name}");
             _combat.PayAction(character, cost);
-
-            // A used-up item's effects outlive it, so they don't point at it
-            var applied = new List<string>();
-            foreach (var definition in OnUseEffects(template))
-            {
-                var effect = await _effectPortal.CreateChildAsync(definition, usedUp ? (Guid?)null : item.Id,
-                    character.CurrentGameTimeSeconds);
-                if (character.Effects.AddEffect(effect))
-                    applied.Add(definition.DurationRounds is { } rounds ? $"{definition.Name} ({rounds} rounds)" : definition.Name);
-            }
-
-            if (usedUp)
-            {
-                item.StackSize -= 1;
-                var result = await _items.UpdateItemAsync(character.Id, item);
-                if (!result.Success)
-                    throw new InvalidOperationException(result.ErrorMessage ?? $"{name} couldn't be used up.");
-            }
-
-            string what = applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
+            string what = await ApplyUseAsync(character, item, template, name, usedUp);
             return new ActivationOutcome($"{character.Name} uses {name}{what} ({EquipmentService.Describe(cost)})", true, broke);
         };
+    }
+
+    // Applies the item's On Use effects and uses up a consumable; returns what the log adds (": Healing (3 rounds)")
+    private async Task<string> ApplyUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template, string name, bool usedUp)
+    {
+        // A used-up item's effects outlive it, so they don't point at it
+        var applied = new List<string>();
+        foreach (var definition in OnUseEffects(template))
+        {
+            var effect = await _effectPortal.CreateChildAsync(definition, usedUp ? (Guid?)null : item.Id,
+                character.CurrentGameTimeSeconds);
+            if (character.Effects.AddEffect(effect))
+                applied.Add(definition.DurationRounds is { } rounds ? $"{definition.Name} ({rounds} rounds)" : definition.Name);
+        }
+
+        if (usedUp)
+        {
+            item.StackSize -= 1;
+            var result = await _items.UpdateItemAsync(character.Id, item);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage ?? $"{name} couldn't be used up.");
+        }
+
+        return applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
+    }
+
+    /// <summary>
+    /// Carries out an item use or toggle that took a full round or longer, when its full-round action completes
+    /// (<see cref="FullRoundActionCompleter"/>, from the time system and solo play): on the character in memory (the
+    /// caller saves it), nothing more paid. The item is checked again as it is now: still the character's, still
+    /// equipped for a toggle (and not on already, and with fuel), not equipped for a use that uses it up. Returns
+    /// the log line: what happened, or why it didn't ("not carried out").
+    /// </summary>
+    public async Task<string> CompleteAsync(CharacterEdit character, FullRoundActionPayload payload)
+    {
+        string what = payload.Kind == FullRoundActionKind.ItemToggle ? $"turning {payload.EffectName} on" : payload.Name;
+        try
+        {
+            if (payload.ItemId is not { } itemId)
+                throw new InvalidOperationException("no item was recorded");
+            CharacterItem item;
+            try
+            {
+                item = await _itemDal.GetItemAsync(itemId);
+            }
+            catch (NotFoundException)
+            {
+                throw new InvalidOperationException("the item no longer exists");
+            }
+            if (item.OwnerCharacterId != character.Id)
+                throw new InvalidOperationException($"the item is no longer {character.Name}'s");
+            var template = item.Template ?? throw new InvalidOperationException("the item's template no longer exists");
+            string name = item.CustomName ?? template.Name;
+
+            if (payload.Kind == FullRoundActionKind.ItemToggle)
+            {
+                if (!item.IsEquipped)
+                    throw new InvalidOperationException($"{name} isn't equipped");
+                var effect = ToggleableEffects(template).FirstOrDefault(e => e.Name.Equals(payload.EffectName, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException($"{name} no longer has the effect {payload.EffectName}");
+                if (IsOn(character, item.Id, effect))
+                    throw new InvalidOperationException($"{effect.Name} is already on");
+                CheckFuel(item, template, effect, name);
+                string burning = await TurnOnAsync(character, item, template, effect, name, paid: true);
+                return $"{character.Name} turns {effect.Name} on ({name}{burning}).";
+            }
+
+            bool usedUp = IsUsedUp(template);
+            if (usedUp && item.IsEquipped)
+                throw new InvalidOperationException($"{name} is equipped");
+            return $"{character.Name} uses {name}{await ApplyUseAsync(character, item, template, name, usedUp)}.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"{character.Name}'s {what} is done, but not carried out: {ex.Message}.";
+        }
     }
 }
