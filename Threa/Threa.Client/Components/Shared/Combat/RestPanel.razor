@@ -29,7 +29,8 @@
             <p class="small text-muted">You can't act again this round.</p>
         }
         <p class="small text-muted">
-            Resting takes the whole round: an active defense spoils it (no FAT recovered). A passive defense doesn't.
+            Resting takes the whole round: an active defense spoils it (no FAT recovered), and so does failing
+            the Focus check a passive defense makes against an attack.
         </p>
         @if (Character != null && GameMechanics.Effects.Behaviors.ConcentrationBehavior.IsConcentrating(Character))
         {

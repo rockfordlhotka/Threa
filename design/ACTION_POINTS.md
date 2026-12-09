@@ -166,7 +166,8 @@ issue #309 stage 1):
 - Character cannot take other actions that round (it ends any concentration and parry mode)
 - At the end of the round, when the rest completes, adds equivalent FAT healing to the pending
   healing pool (before the pools apply, so it starts landing that round)
-- An active defense (allowed, paid from the locked AP) or dropping it spoils it: no FAT healing, the
+- An active defense (allowed, paid from the locked AP), a failed Focus check against an attack while
+  defending passively, or dropping it spoils it: no FAT healing, the
   AP rested stays spent, the rest of the locked AP comes back
 - Not allowed once the character has acted or spent AP this round (including an active defense or buying time)
 

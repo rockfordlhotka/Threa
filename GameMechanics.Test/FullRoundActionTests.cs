@@ -291,16 +291,35 @@ public class FullRoundActionTests : TestBase
     }
 
     [TestMethod]
-    public void CheckConcentrationUnderAttack_PassiveDefenseWhileResting_NoCheckAndTheRestGoesOn()
+    public void CheckConcentrationUnderAttack_PassiveDefenseFocusFails_SpoilsTheRest()
+    {
+        // Rocky 2026-12-08: a failed Focus roll fails a full-round action, as any concentration
+        var (combat, c) = Setup();
+        c.Fatigue.Value = TiredFat;
+        combat.Rest(c, 2);
+        _dice.Queue4dFPlusResults(-10);
+
+        var note = combat.CheckConcentrationUnderAttack(c, activeDefense: false, attackerAV: 20, damageDealt: 0);
+
+        StringAssert.Contains(note, "concentration broke: Focus");
+        Assert.IsNull(FullRoundActions.Current(c), "the rest is spoiled");
+        Assert.AreEqual(4, c.ActionPoints.Available, "the held AP comes back");
+        Assert.AreEqual(0, c.ActionPoints.Locked);
+        c.EndOfRound(EffectPortal, _dice);
+        Assert.AreEqual(TiredFat, c.Fatigue.Value, "a spoiled rest recovers nothing");
+    }
+
+    [TestMethod]
+    public void CheckConcentrationUnderAttack_PassiveDefenseFocusHolds_TheRestGoesOn()
     {
         var (combat, c) = Setup();
         c.Fatigue.Value = TiredFat;
         combat.Rest(c, 2);
-        _dice.Queue4dFPlusResults(-10); // a Focus check, if one were made, would fail
+        _dice.Queue4dFPlusResults(20);
 
-        var note = combat.CheckConcentrationUnderAttack(c, activeDefense: false, attackerAV: 20, damageDealt: 0);
+        var note = combat.CheckConcentrationUnderAttack(c, activeDefense: false, attackerAV: 5, damageDealt: 0);
 
-        StringAssert.Contains(note, "a passive defense doesn't spoil it");
+        StringAssert.Contains(note, "keeps concentrating");
         Assert.AreEqual(FullRoundActionKind.Rest, FullRoundActions.Current(c)?.Payload.Kind);
         Assert.AreEqual(4, c.ActionPoints.Locked);
     }
