@@ -80,21 +80,29 @@ public sealed record MapTargetFacts
 
     /// <summary>
     /// The people in the line of fire (stage 18, <see cref="MapCover.PeopleInTheWay"/>), nearest the attacker first;
-    /// each named only when the attacker's side may know who it is. Empty: nobody (or the map doesn't know).
+    /// each named only when the attacker's side may know who it is; those marked <see cref="MapPersonInTheWay.GmOnly"/>
+    /// give no cover and are only for the GM's line on a miss. Empty: nobody (or the map doesn't know).
     /// </summary>
     public IReadOnlyList<MapPersonInTheWay> InTheWay { get; init; } = [];
 
-    /// <summary>These facts with <paramref name="people"/> in the line of fire (stage 18): ½ cover at least, unless
-    /// the walls give more (they don't add).</summary>
+    /// <summary>The walls' cover alone, before the people in the way (stage 18; <see cref="SuggestedCover"/> without
+    /// <see cref="WithPeople"/>).</summary>
+    public CoverType WallCover { get; init; }
+
+    /// <summary>These facts with <paramref name="people"/> in the line of fire (stage 18): ½ cover at least when anyone
+    /// who counts is in the way, unless the walls give more (they don't add).</summary>
     public MapTargetFacts WithPeople(IReadOnlyList<MapPersonInTheWay> people) => this with
     {
         InTheWay = people,
-        SuggestedCover = MapCover.WithPeople(SuggestedCover, people.Count > 0)
+        WallCover = SuggestedCover,
+        SuggestedCover = MapCover.WithPeople(SuggestedCover, people.Any(p => !p.GmOnly))
     };
 
-    /// <summary>"(Bram in the way)" when the suggested cover is the people's ½ cover (stage 18); empty otherwise.</summary>
-    public string CoverNote => Known && CanSee && SuggestedCover == MapCover.PersonCover && InTheWay.Count > 0
-        ? $"({MapCover.InTheWayText(InTheWay)})"
+    /// <summary>"(Bram in the way)" when the suggested ½ cover is the people's: the walls alone give less (stage 18);
+    /// empty otherwise.</summary>
+    public string CoverNote => Known && CanSee && SuggestedCover == MapCover.PersonCover && WallCover < MapCover.PersonCover
+                               && MapCover.InTheWayText(InTheWay) is { Length: > 0 } text
+        ? $"({text})"
         : string.Empty;
 
     /// <summary>
@@ -238,12 +246,14 @@ public sealed class MapQueries
                     continue;
                 }
                 var to = scene.Footprint(target);
-                // Stage 18: people in the line of fire, seen or not (they are in the way either way)
-                var people = MapCover.PeopleInTheWay(scene.Tokens, attacker, target, scene.MetersPerSquare, _ => false);
-                if (people.Count > 0)
+                // Stage 18: people in the line of fire, seen or not (they are in the way either way); for a caller who
+                // doesn't see everything, tokens players aren't shown only for the GM's line on a miss
+                var people = MapCover.PeopleInTheWay(scene.Tokens, attacker, target, scene.MetersPerSquare, scene.Walls, _ => false,
+                    GmOnlyInTheWay(scene, seesAll));
+                if (people.Any(p => !p.GmOnly))
                 {
-                    named ??= await NamedInTheWayAsync(scene, attacker, seen);
-                    people = MapCover.PeopleInTheWay(scene.Tokens, attacker, target, scene.MetersPerSquare, named);
+                    named ??= await NamedInTheWayAsync(scene, attacker, seen, rules);
+                    people = Named(scene, people, named);
                 }
                 // A token moved this round only in combat (round end and combat's end clear it)
                 result[id] = Facts(from, to, scene.Walls).WithPeople(people) with
@@ -404,12 +414,10 @@ public sealed class MapQueries
         // Stage 18: the people in the line of fire toward whoever is there (or the spot: the GM's notice of a shot that
         // hits nothing names them), named only as the attacker's side may know them
         var toward = target.Token != null ? target.Footprint : at;
-        var people = MapCover.PeopleInTheWay(scene.Tokens, attacker, toward, target.Token?.CharacterId, scene.MetersPerSquare, _ => false);
-        if (people.Count > 0)
-        {
-            var named = await NamedInTheWayAsync(scene, attacker, null);
-            people = MapCover.PeopleInTheWay(scene.Tokens, attacker, toward, target.Token?.CharacterId, scene.MetersPerSquare, named);
-        }
+        var people = MapCover.PeopleInTheWay(scene.Tokens, attacker, toward, target.Token?.CharacterId, scene.MetersPerSquare,
+            scene.Walls, _ => false, GmOnlyInTheWay(scene, await SeesAllAsync(tableId)));
+        if (people.Any(p => !p.GmOnly))
+            people = Named(scene, people, await NamedInTheWayAsync(scene, attacker, null, null));
         if (target.Token == null)
             return new MapBlindSpot { Known = wall == null, Facts = facts with { InTheWay = people }, Refusal = wall };
         // The defender's cover against the shot is its own (physical, people in the way too), suggested to its side
@@ -423,6 +431,7 @@ public sealed class MapQueries
             Facts = facts with
             {
                 SuggestedCover = cover.SuggestedCover,
+                WallCover = cover.WallCover,
                 InTheWay = people,
                 TargetMoving = MapMovement.IsMoving(target.Token.MovedThisRound)
             }
@@ -447,16 +456,34 @@ public sealed class MapQueries
     }
 
     // Stage 18: whom the attacker's side may be told is in the line of fire (never a hidden NPC's name to a player): a
-    // token players are shown that a player character attacker's side sees now (SideSeesAsync; `seen` when already
-    // worked out). An NPC attacker's side is the GM's and its agent's: any token players are shown (the NPC's own sight
-    // is worked out only when its agent looks, as looking records what it saw)
-    private async Task<Func<SceneTokenDto, bool>> NamedInTheWayAsync(ActiveMapScene scene, SceneTokenDto attacker, HashSet<Guid>? seen)
+    // token players are shown that the attacker's side sees now. A player character's side: its own sight, or the
+    // party's with Shared vision (SideSeesAsync; `seen` when already worked out). An NPC's: its own eye (the rules sight,
+    // `rules` when already worked out; it records nothing), as get_surroundings names what the NPC sees
+    private async Task<Func<SceneTokenDto, bool>> NamedInTheWayAsync(ActiveMapScene scene, SceneTokenDto attacker,
+        HashSet<Guid>? seen, SceneRulesSight? rules)
     {
         var doc = scene.Scene.Document;
-        if (seen == null && !SceneVisibility.IsNpcToken(attacker) && attacker.CharacterId is { } id)
-            seen = await SideSeesAsync(scene, id);
-        return t => SceneView.PlayersSee(t, doc) && (seen == null || seen.Contains(t.Id));
+        if (attacker.CharacterId is not { } id)
+            return _ => false;
+        if (SceneVisibility.IsNpcToken(attacker))
+        {
+            rules ??= await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table), id);
+            return t => SceneView.PlayersSee(t, doc) && rules != null && rules.SightingOf(t) == MapSighting.Seen;
+        }
+        seen ??= await SideSeesAsync(scene, id);
+        return t => SceneView.PlayersSee(t, doc) && seen.Contains(t.Id);
     }
+
+    // Stage 18: for a caller who doesn't see everything, the people in the way players aren't shown (an NPC the GM hid)
+    // are kept only for the GM's line on a miss: no cover, never mentioned (a "someone in the way" would give an ambush
+    // away). Null (none) for the GM and the NPC agent
+    private static Func<SceneTokenDto, bool>? GmOnlyInTheWay(ActiveMapScene scene, bool seesAll) =>
+        seesAll ? null : t => !SceneView.PlayersSee(t, scene.Scene.Document);
+
+    // The people in the way, each named as `named` says (GM-only ones aren't named: no text mentions them)
+    private static IReadOnlyList<MapPersonInTheWay> Named(ActiveMapScene scene, IReadOnlyList<MapPersonInTheWay> people,
+        Func<SceneTokenDto, bool> named) =>
+        people.Select(p => p.GmOnly ? p : p with { Named = scene.TokenOf(p.CharacterId) is { } t && named(t) }).ToList();
 
     // The table's GM (or an administrator) and its NPC agent see every token
     private async Task<bool> SeesAllAsync(Guid tableId) =>

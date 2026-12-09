@@ -135,14 +135,23 @@ public class MapPeopleCoverTests : TestBase
     }
 
     [TestMethod]
-    public void InTheWayText_NamedAndUnnamed_SomeoneOnce()
+    public void InTheWayText_NamedUnnamedAndGmOnly_EachPersonOnce()
     {
         Assert.AreEqual("", MapCover.InTheWayText([]));
         Assert.AreEqual("Bram in the way", MapCover.InTheWayText([new(1, "Bram", true)]));
-        Assert.AreEqual("someone in the way", MapCover.InTheWayText([new(1, "Lurker", false), new(2, "Shade", false)]));
+        Assert.AreEqual("someone in the way", MapCover.InTheWayText([new(1, "Lurker", false)]));
+        Assert.AreEqual("2 people in the way", MapCover.InTheWayText([new(1, "Lurker", false), new(2, "Shade", false)]));
         Assert.AreEqual("Bram, Cara and someone in the way",
             MapCover.InTheWayText([new(1, "Bram", true), new(2, "Lurker", false), new(3, "Cara", true)]));
+        Assert.AreEqual("Goblin and Goblin in the way", MapCover.InTheWayText([new(1, "Goblin", true), new(2, "Goblin", true)]),
+            "Two characters of one name are two people");
+        Assert.AreEqual("", MapCover.InTheWayText([new(1, "Lurker", false, GmOnly: true)]), "A GM-only person is never mentioned");
     }
+
+    [TestMethod]
+    public void InLineOfFireText_TwoOfOneName_BothAndWere() =>
+        Assert.AreEqual("Goblin and Goblin were in the line of fire",
+            MapCover.InLineOfFireText([new(1, "Goblin", true), new(2, "Goblin", false, GmOnly: true)]));
 
     // ----- The facts -----
 
@@ -161,8 +170,11 @@ public class MapPeopleCoverTests : TestBase
         Assert.AreEqual("12.5 m (Range 4), half cover (Innkeeper in the way)", facts.Describe());
     }
 
+    // Review: for a player, an NPC the GM hid gives no cover and isn't mentioned ("someone in the way" would give the
+    // ambush away); the GM's own facts count it (unnamed: Alia's side doesn't know it), and the GM's line on a miss
+    // names it either way
     [TestMethod]
-    public async Task GetFactsAsync_HiddenNpcInTheWay_CoverButNeverItsNameToAPlayer()
+    public async Task GetFactsAsync_GmHiddenNpcInTheWay_NothingForAPlayerCoverForTheGm()
     {
         var w = await SetupAsync();
         await SceneAsync(w.TableId, [], (w.Alia, 1.5, 1.5), (w.Lurker, 5.5, 1.5), (w.Goblin, 10.5, 1.5));
@@ -172,13 +184,52 @@ public class MapPeopleCoverTests : TestBase
         SignIn(Gm, GameMechanics.Player.Roles.GameMaster);
         var asGm = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
 
+        Assert.AreEqual(CoverType.None, asPlayer.SuggestedCover, "No cover from a token players aren't shown");
+        Assert.AreEqual("", asPlayer.CoverNote);
+        Assert.AreEqual("12.5 m (Range 4), in sight", asPlayer.Describe());
+        Assert.IsTrue(asPlayer.InTheWay.Single().GmOnly, "...kept only for the GM's line on a miss");
+        Assert.AreEqual(CoverType.Half, asGm.SuggestedCover, "The GM's facts: physically in the way");
+        Assert.IsFalse(asGm.InTheWay.Single().Named, "Alia's side may not know who it is");
+        Assert.AreEqual("(someone in the way)", asGm.CoverNote);
         foreach (var facts in new[] { asPlayer, asGm })
-        {
-            Assert.AreEqual(CoverType.Half, facts.SuggestedCover, "Physically in the way, seen or not");
-            Assert.IsFalse(facts.InTheWay.Single().Named, "Alia's side may not know who it is, whoever builds the attack");
-            Assert.AreEqual("(someone in the way)", facts.CoverNote);
-            Assert.IsFalse(facts.Describe().Contains("Lurker"), facts.Describe());
-        }
+            Assert.AreEqual("Alia's shot missed; Lurker was in the line of fire: your call.",
+                MapCover.MissLine(Resolved(Shot(TargetingActionType.RangedAttack, facts), false, false)));
+    }
+
+    // Review: a character players are shown but Alia doesn't see (invisible) still counts, as "someone": a real clue
+    [TestMethod]
+    public async Task GetFactsAsync_InvisiblePersonInTheWay_SomeoneForThePlayer()
+    {
+        var w = await SetupAsync();
+        // (Not Bram: with Shared vision the party knows where its own members are)
+        await SceneAsync(w.TableId, [], (w.Alia, 1.5, 1.5), (w.Innkeeper, 5.5, 1.5), (w.Goblin, 10.5, 1.5));
+        await Services!.GetRequiredService<IDataPortal<GameMechanics.GamePlay.EffectSetter>>().ExecuteAsync(w.TableId, w.Innkeeper, (Guid?)null,
+            EffectType.SpellEffect, "Invisibility", "", new GameMechanics.Effects.EffectState { Vision = new EffectVisionDto { Invisible = true } }.Serialize(), (long?)3600, true);
+        SignIn(Alice, GameMechanics.Player.Roles.Player);
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
+
+        Assert.AreEqual(CoverType.Half, facts.SuggestedCover);
+        Assert.AreEqual("(someone in the way)", facts.CoverNote, facts.Describe());
+        Assert.IsFalse(facts.Describe().Contains("Innkeeper"), facts.Describe());
+    }
+
+    // Review: the line of fire ends at the first wall it runs into; nobody past it (in the next room) is in the way. A
+    // doorway (y 5.6 to 7) between the rooms; the wall below it covers the line to a Goblin at y 5.5 (three-quarters)
+    [TestMethod]
+    [DataRow(5.5, 10.5, false, DisplayName = "Line into the wall: Bram behind it, in the next room, isn't in the way")]
+    [DataRow(6.0, 10.5, true, DisplayName = "Line through the doorway: Bram on it in the next room is")]
+    [DataRow(5.5, 5.5, true, DisplayName = "Line into the wall: Bram before it is")]
+    public async Task GetFactsAsync_WallBetweenRooms_OnlyPeopleBeforeTheWallCount(double y, double bramX, bool inTheWay)
+    {
+        var w = await SetupAsync();
+        MapWallDto Wall(double y0, double y1) => new() { Id = Guid.NewGuid(), A = new() { X = 8, Y = y0 }, B = new() { X = 8, Y = y1 } };
+        await SceneAsync(w.TableId, [Wall(0, 5.6), Wall(7, 20)], (w.Alia, 2.5, y), (w.Bram, bramX, y), (w.Goblin, 12.5, y));
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
+
+        Assert.IsTrue(facts.HasLineOfSight, "The Goblin is seen, through the doorway");
+        Assert.AreEqual(inTheWay, facts.InTheWay.Any(p => p.Name == "Bram"), string.Join(", ", facts.InTheWay));
     }
 
     [TestMethod]
@@ -191,6 +242,59 @@ public class MapPeopleCoverTests : TestBase
         var facts = await Queries.GetFactsAsync(w.TableId, w.Goblin, w.Alia);
 
         Assert.AreEqual("(Bram in the way)", facts.CoverNote);
+    }
+
+    // Review: an NPC attacker names only whom its own eye sees, as get_surroundings does (an invisible PC is "someone")
+    [TestMethod]
+    public async Task GetFactsAsync_NpcShootsPastAnInvisiblePc_Someone()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Bram, 5.5, 1.5), (w.Alia, 10.5, 1.5));
+        await Services!.GetRequiredService<IDataPortal<GameMechanics.GamePlay.EffectSetter>>().ExecuteAsync(w.TableId, w.Bram, (Guid?)null,
+            EffectType.SpellEffect, "Invisibility", "", new GameMechanics.Effects.EffectState { Vision = new EffectVisionDto { Invisible = true } }.Serialize(), (long?)3600, true);
+        SignInAsAgent(w.TableId);
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+
+        Assert.AreEqual("(someone in the way)", facts.CoverNote);
+    }
+
+    // Review: a low wall alone already gives the target ½ cover: the people aren't its reason, so they aren't named
+    [TestMethod]
+    public async Task GetFactsAsync_LowWallGivesHalfAlready_PeopleNotCredited()
+    {
+        var w = await SetupAsync();
+        var crate = new MapWallDto
+        {
+            Id = Guid.NewGuid(), A = new() { X = 10, Y = 0 }, B = new() { X = 10, Y = 3 },
+            IsObject = true, Sight = MapWallRestriction.None, Cover = MapWallCover.Half
+        };
+        await SceneAsync(w.TableId, [crate], (w.Alia, 1.5, 1.5), (w.Bram, 5.5, 1.5), (w.Goblin, 10.5, 1.5));
+
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
+
+        Assert.AreEqual(CoverType.Half, facts.SuggestedCover);
+        Assert.AreEqual(CoverType.Half, facts.WallCover);
+        Assert.AreEqual("Bram", facts.InTheWay.Single().Name, "He is still in the line of fire (the GM's line on a miss)");
+        Assert.AreEqual("", facts.CoverNote);
+        Assert.AreEqual("12.5 m (Range 4), half cover", facts.Describe());
+    }
+
+    // Review: a character with no name is called by its token's name, as the map shows it
+    [TestMethod]
+    public void PeopleInTheWay_CharacterWithoutAName_TheTokensName()
+    {
+        SceneTokenDto Token(int id, double x, string tokenName, string characterName) => new()
+        {
+            Id = Guid.NewGuid(), Kind = SceneTokenKind.Character, CharacterId = id, Name = tokenName, X = x, Y = 1,
+            Character = new SceneTokenCharacterDto { Name = characterName }
+        };
+        var attacker = Token(1, 1, "A", "Alia");
+        var target = Token(3, 9, "G", "Goblin");
+
+        var people = MapCover.PeopleInTheWay([attacker, Token(2, 5, "Shadow", ""), target], attacker, target, 1.5, [], _ => true);
+
+        Assert.AreEqual("Shadow", people.Single().Name);
     }
 
     [TestMethod]

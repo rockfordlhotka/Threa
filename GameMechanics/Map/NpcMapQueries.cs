@@ -354,7 +354,7 @@ public sealed class NpcMapQueries
             var facts = MapQueries.Facts(self, to, ctx.Walls);
             // Stage 18: people in its line of fire to a character give that character ½ cover (named if the NPC sees them)
             if (t.Kind == SceneTokenKind.Character)
-                facts = facts.WithPeople(MapCover.PeopleInTheWay(ctx.Tokens, me, t, mps, p => sight.Eye.Sees.Contains(p.Id)));
+                facts = facts.WithPeople(MapCover.PeopleInTheWay(ctx.Tokens, me, t, mps, ctx.Walls, p => sight.Eye.Sees.Contains(p.Id)));
             var bearing = Bearing(self.Center, to.Center);
             seen.Add(new NpcSeenToken(
                 t.Kind == SceneTokenKind.Character ? t.CharacterId : null,
