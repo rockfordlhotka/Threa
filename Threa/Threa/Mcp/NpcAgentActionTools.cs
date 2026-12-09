@@ -275,7 +275,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "1 AP or more (up to the AP it has), each recovering 1 FAT at the end of the round, and the round's " +
                  "other AP is held. Only before the NPC has acted or spent AP this round, and only with FAT to recover " +
                  "(a passed-out or dead NPC can't). It's a full-round action: it ends concentration and parry mode, " +
-                 "and an active defense this round spoils it (no FAT recovered)." + WaitsForGm)]
+                 "and an active defense this round spoils it (no FAT recovered), as does failing a passive defense's " +
+                 "Focus check against an attack." + WaitsForGm)]
     public async Task<AgentActionResult> RestAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,

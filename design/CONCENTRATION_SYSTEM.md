@@ -249,7 +249,7 @@ The concentration effect stores the pending action in its BehaviorState:
 **Full-round actions** (design/ACTIONS.md "How Long an Action Takes", issue #309) are casting-time
 concentration of type `FullRoundAction`, 1 round (or N) long. Unlike the others, starting one holds
 the rest of the round's AP, and ending it early in its first round (any removal: an action, a drop,
-an active defense, the GM, incapacitation) gives the held AP back (`ActionPoints.ReleaseHeld`) while
+an active defense, a failed Focus check, the GM, incapacitation) gives the held AP back (`ActionPoints.ReleaseHeld`) while
 what it cost stays spent. An active defense may be paid from the held AP (and spoils it).
 
 ### Examples

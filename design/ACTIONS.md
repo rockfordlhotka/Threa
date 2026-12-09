@@ -364,6 +364,9 @@ Rocky 2026-12-07. Every action **takes** one of:
   carries out the action when it completes.
 - **Still allowed** (they cost no AP): free positioning (up to 4 m), passive defense, toggles that
   cost 0 AP, dropping the action.
+- **A failed Focus check spoils it** (Rocky 2026-12-08): attacked while defending passively, the
+  character makes the usual concentration check (Focus vs the attacker's AV, CONCENTRATION_SYSTEM.md
+  "Concentration Checks"), and a failure spoils the action as it breaks any concentration.
 - **Active defense spoils it**: a dodge, parry or shield block is still allowed, paid from the held
   AP, and the action fails (no refund), as an active defense breaks concentration. Any other AP-paid
   action is refused while the held AP is held (the player can drop the action first, which spoils it).
@@ -382,7 +385,7 @@ resting are full-round actions under this rule instead of rules of their own.
 **Two exceptions** (defaults, see the questions in the PR):
 
 - **Full-round sprint**: the movement *is* the action, so the token moves during the round as it is
-  moved; spoiling it (an active defense) ends its movement for the round.
+  moved; spoiling it (an active defense, a failed Focus check) ends its movement for the round.
 - **Rest**: its FAT healing comes at the end of the round anyway; spoiling it drops the healing.
 
 **Built (stage 1, issue #309).** The rule is `GameMechanics/Combat/FullRoundActions.cs`:
@@ -398,11 +401,10 @@ resting are full-round actions under this rule instead of rules of their own.
   apply: a rest's FAT goes into the pending pool there, so it starts landing that round. The time
   system logs a generic action as "X's name takes effect" (GM-only for a hidden NPC); a sprint or rest
   says nothing more. Solo play logs it the same way.
-- A passive defense doesn't spoil it: in its held round there's no Focus check against the attacker's
-  AV (`CombatService.CheckConcentrationUnderAttack`); later rounds of an N-round action are ordinary
-  concentration and make the check.
-- Any removal of the concentration spoils it (a drop, the GM's removal, an active defense,
-  incapacitation): the held AP comes back (`ActionPoints.ReleaseHeld`), the cost stays spent, the
+- A passive defense makes the usual Focus check against the attacker's AV
+  (`CombatService.CheckConcentrationUnderAttack`); a failure spoils it (Rocky 2026-12-08).
+- Any removal of the concentration spoils it (a drop, the GM's removal, an active defense, a failed
+  Focus check, incapacitation): the held AP comes back (`ActionPoints.ReleaseHeld`), the cost stays spent, the
   action doesn't happen.
 - While the AP is held, other AP-paid actions are refused with "X is taking a full-round action
   (Rest): drop it first, which spoils it" (`FullRoundActions.HeldRefusal`, wherever "no AP" was said).

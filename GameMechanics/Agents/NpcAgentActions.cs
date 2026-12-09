@@ -1030,7 +1030,7 @@ public class NpcAgentActions
 
         if (broke != null)
             _activityLog.Publish(tableId, broke, TableTimeService.GmSource, ActivityCategory.Health);
-        string done = $"{npc.Name} rests with {ap} AP: {ap} FAT recovered at the end of the round, unless an active defense spoils it.";
+        string done = $"{npc.Name} rests with {ap} AP: {ap} FAT recovered at the end of the round, unless an active defense or a failed Focus check spoils it.";
         _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Health);
         return AgentActionResult.From(AgentActionOutcome.Done, broke != null ? $"{broke} {done}" : done, proposal.Id);
     }

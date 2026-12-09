@@ -21,7 +21,7 @@
                 {
                     <small class="text-muted d-block">
                         <i class="bi bi-hourglass-split"></i>
-                        @GameMechanics.Combat.FullRoundActions.Describe(fullRound)@(fullRound.IsFirstRound ? ": you can't act again this round; an active defense spoils it" : "")
+                        @GameMechanics.Combat.FullRoundActions.Describe(fullRound)@(fullRound.IsFirstRound ? ": you can't act again this round; an active defense or a failed Focus check spoils it" : "")
                     </small>
                 }
                 else if (IsCastingTime)

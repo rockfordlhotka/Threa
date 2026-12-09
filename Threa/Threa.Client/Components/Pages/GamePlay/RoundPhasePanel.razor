@@ -49,7 +49,7 @@
         @* Who is taking the whole round (or longer): a full-round action holds their AP (design/ACTIONS.md) *@
         @foreach (var c in Shown.Where(c => !string.IsNullOrEmpty(c.FullRoundAction)).OrderBy(c => c.CharacterName))
         {
-            <div class="small mb-1" title="Can't act again until it's done; an active defense spoils it.">
+            <div class="small mb-1" title="Can't act again until it's done; an active defense or a failed Focus check spoils it.">
                 <i class="bi bi-hourglass-split me-1"></i>
                 <span class="@(c.CharacterId == CharacterId ? "fw-bold" : "")">@c.CharacterName</span>:
                 @c.FullRoundAction, @c.FullRoundUntil

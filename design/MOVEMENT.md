@@ -67,8 +67,8 @@ Move up to **Range 5 (25 meters)**:
   as an action (1 AP + 1 FAT, or 2 AP); the round's other AP is held until the round ends (as a rest
   holds it), so nothing else can be paid. Free positioning and 0-AP toggles still work
 - Unlike other full-round actions, the movement happens during the round as the token is moved (the
-  movement is the action); an **active defense** (allowed, paid from the held AP) spoils it: no more
-  movement this round
+  movement is the action); an **active defense** (allowed, paid from the held AP), or a failed Focus
+  check against an attack while defending passively, spoils it: no more movement this round
 - Built (issue #309 stage 1): `CombatService.Sprint` with `SprintKind.FullRound` starts a full-round
   action of kind Sprint (`FullRoundActions`); `TokenMover` refuses a metered move of a token whose
   round sprint is a full-round one once that action isn't running ("X's full-round sprint was spoiled:
