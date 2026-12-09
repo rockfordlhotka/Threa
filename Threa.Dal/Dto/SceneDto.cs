@@ -41,6 +41,13 @@ public class SceneDto
     /// column, like the vision mode.
     /// </summary>
     public double? VisibilityMeters { get; set; }
+
+    /// <summary>
+    /// The GM shows players the whole map (design/BATTLE_MAP.md "Built (stage 23)"): no fog for players,
+    /// every token players may see is shown, whoever sees it. It changes what they are shown, not the rules
+    /// (attacks, refusals, light and NPCs' sight still use each character's own sight). Off by default; its own column.
+    /// </summary>
+    public bool PlayersSeeAll { get; set; }
 }
 
 /// <summary>A scene in a table's list of scenes: the row without its document.</summary>
@@ -185,6 +192,13 @@ public class SceneTokenCharacterDto
     public bool VisibleToPlayers { get; set; } = true;
     public string ImageUrl { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The stored copy of <see cref="ImageUrl"/> when it is on another site (stage 23: Threa downloads it once
+    /// so the map can draw it), a map image id; null when there is none for the current URL (not yet
+    /// downloaded, or the download failed).
+    /// </summary>
+    public int? PortraitImageId { get; set; }
+
     /// <summary>The NPC's side (a player character's is unused).</summary>
     public NpcDisposition Disposition { get; set; } = NpcDisposition.Hostile;
 
@@ -224,4 +238,41 @@ public class MapImageUsesDto
 {
     public System.Collections.Generic.List<int> MapOwnerIds { get; set; } = [];
     public System.Collections.Generic.List<Guid> SceneTableIds { get; set; } = [];
+
+    /// <summary>The characters whose stored portrait it is (stage 23; <c>CharacterPortraits</c>).</summary>
+    public System.Collections.Generic.List<int> PortraitCharacterIds { get; set; } = [];
+}
+
+/// <summary>
+/// A character's portrait from another site, downloaded and stored as a map image (design/BATTLE_MAP.md
+/// "Built (stage 23)"): one row of <c>CharacterPortraits</c> per character, for the URL it was taken from.
+/// </summary>
+public class CharacterPortraitDto
+{
+    public int CharacterId { get; set; }
+
+    /// <summary>The portrait URL the copy was taken from (the character's <c>ImageUrl</c> then).</summary>
+    public string SourceUrl { get; set; } = string.Empty;
+
+    /// <summary>The stored image; null when the last download failed.</summary>
+    public int? ImageId { get; set; }
+
+    /// <summary>When it was last downloaded or tried (UTC).</summary>
+    public DateTime AttemptedAt { get; set; }
+}
+
+/// <summary>A scene's settings for what players are shown (no document): <c>ISceneDal.GetViewSettingsAsync</c>.</summary>
+public class SceneViewSettingsDto
+{
+    public SceneVisionMode VisionMode { get; set; }
+
+    public bool PlayersSeeAll { get; set; }
+}
+
+/// <summary>How many portrait copies (<see cref="MapImageDto.PortraitCopy"/>) a player has stored, and their bytes.</summary>
+public class PortraitCopyUsageDto
+{
+    public int Count { get; set; }
+
+    public long Bytes { get; set; }
 }

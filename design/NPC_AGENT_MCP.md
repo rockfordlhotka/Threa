@@ -297,7 +297,9 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   `MeleeReachMeters` with the 0.25 m tolerance), and `InMeleeReach` is within it, by distance only. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
-  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in).
+  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
+  whole map" switch (design/BATTLE_MAP.md "Built (stage 23)") changes only what players are shown: an NPC
+  still sees for itself, and its attacks go by that.
   Stage 18 (design/BATTLE_MAP.md "Built (stage 18)"): a character the NPC sees has `InTheWay` when someone stands in the
   NPC's line of fire to it ("Bram in the way"; "someone" for a person the NPC doesn't see): ½ cover, in its `Cover` unless
   walls give more. The NPC's attacks carry the same facts (the GM's summary names who is in the way), and

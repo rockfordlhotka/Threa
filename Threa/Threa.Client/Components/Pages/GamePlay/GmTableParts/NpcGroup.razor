@@ -21,7 +21,10 @@
     <div class="row row-cols-1 row-cols-lg-2 g-2">
         @foreach (var npc in Npcs)
         {
-            <div class="col" @key="@($"npc-{npc.CharacterId}-{ListVersion}")">
+            @* Stage 23: drag onto the battle map to place its token there *@
+            <div class="col" @key="@($"npc-{npc.CharacterId}-{ListVersion}")" draggable="true"
+                 data-threa-character="@npc.CharacterId" data-threa-character-name="@npc.CharacterName"
+                 title="Drag onto the battle map to place @npc.CharacterName there">
                 <NpcStatusCard Character="@npc"
                               IsSelected="@(FocusedCharacterId == npc.CharacterId)"
                               IsMultiSelected="@SelectedIds.Contains(npc.CharacterId)"
