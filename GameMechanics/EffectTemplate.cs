@@ -144,6 +144,25 @@ public class EffectTemplate : ReadOnlyBase<EffectTemplate>
         private set => LoadProperty(NextEffectJsonProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> MapEffectProperty = RegisterProperty<string?>(nameof(MapEffect));
+    /// <summary>
+    /// The battle map effect played at the character's token when the template is put on someone on
+    /// the active scene (stage 25; <see cref="Map.MapEffectNames.AtAPoint"/>), or null for none.
+    /// </summary>
+    public string? MapEffect
+    {
+        get => GetProperty(MapEffectProperty);
+        private set => LoadProperty(MapEffectProperty, value);
+    }
+
+    public static readonly PropertyInfo<string?> MapEffectColorProperty = RegisterProperty<string?>(nameof(MapEffectColor));
+    /// <summary>The map effect's color, CSS hex (null: the effect's own).</summary>
+    public string? MapEffectColor
+    {
+        get => GetProperty(MapEffectColorProperty);
+        private set => LoadProperty(MapEffectColorProperty, value);
+    }
+
     #endregion
 
     #region Computed Properties
@@ -256,6 +275,8 @@ public class EffectTemplate : ReadOnlyBase<EffectTemplate>
         Tags = dto.Tags;
         IsSystem = dto.IsSystem;
         NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
+        MapEffect = dto.MapEffect;
+        MapEffectColor = dto.MapEffectColor;
     }
 
     #endregion

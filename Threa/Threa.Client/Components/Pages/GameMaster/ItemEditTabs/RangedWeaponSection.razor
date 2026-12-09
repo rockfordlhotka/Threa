@@ -222,7 +222,7 @@
                 <small class="text-muted ms-2">Arrows/thrown can be dodged, bullets typically cannot</small>
             </td>
         </tr>
-        <MapEffectFields Settings="RangedProps" OnChanged="RangedChanged" />
+        <MapEffectFields Settings="RangedProps" OnChanged="RangedChanged" ShotDefault="@(ShotDefault ?? "default: shot")" />
         <tr>
             <td colspan="2"><hr class="my-2" /><strong>Inherent AOE (for grenades, rockets, etc.)</strong></td>
         </tr>
@@ -269,6 +269,10 @@
 
     [Parameter]
     public SkillNameList? AvailableSkills { get; set; }
+
+    /// <summary>What an unset shot effect means for this weapon (stage 25: the default for its kind), or null for "default: shot".</summary>
+    [Parameter]
+    public string? ShotDefault { get; set; }
 
     /// <summary>Whether the weapon can be a thrown one (a weapon can; an implant can't).</summary>
     [Parameter]

@@ -46,6 +46,7 @@ internal static class SchemaInitializer
         new(21, "Reach: polearm and spear weapon templates reach Range 2", SetPolearmReach),
         new(22, "Battle maps: stored copies of portraits from other sites, and a scene's switch that shows players the whole map", AddPortraitsAndPlayersSeeAll),
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
+        new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -772,6 +773,17 @@ internal static class SchemaInitializer
                 PRIMARY KEY (SceneId, CharacterId, Kind, ThingId)
             );
             CREATE INDEX IF NOT EXISTS IX_SceneFinds_CharacterId ON SceneFinds(CharacterId);");
+    }
+
+    // design/BATTLE_MAP.md "Built (stage 25)": an effect template names the map effect played at the
+    // character's token when it's put on them (EffectTemplateDto.MapEffect, MapEffectColor). Null for
+    // every existing template: none plays until the GM picks one
+    private static void AddTemplateMapEffect(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "EffectTemplates", "MapEffect"))
+            Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN MapEffect TEXT");
+        if (!ColumnExists(connection, transaction, "EffectTemplates", "MapEffectColor"))
+            Execute(connection, transaction, "ALTER TABLE EffectTemplates ADD COLUMN MapEffectColor TEXT");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

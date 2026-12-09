@@ -448,7 +448,7 @@ public sealed class AttackOptions
             {
                 ItemId = item.Id,
                 // What a shot plays on the battle map, from the round loaded now (stage 11)
-                MapEffects = Map.MapEffectChoice.ForWeapon(rangedProps, loadedProps),
+                MapEffects = Map.MapEffectChoice.ForWeapon(template, rangedProps, loadedProps),
                 TemplateId = template.Id,
                 Name = template.Name,
                 SkillName = skillName,

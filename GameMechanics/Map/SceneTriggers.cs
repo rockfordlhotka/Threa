@@ -280,6 +280,7 @@ public sealed class SceneTriggers
     private readonly ITimeEventPublisher? _publisher;
     private readonly ILogger<SceneTriggers>? _logger;
     private readonly Combat.CombatService? _combat;
+    private readonly MapEffectPublisher? _mapEffects;
 
     /// <summary>Who a trigger's message to the table is logged as.</summary>
     public const string LogSource = "Map";
@@ -287,9 +288,11 @@ public sealed class SceneTriggers
     public SceneTriggers(ITableDal tableDal, ISceneDal sceneDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal, TriggerPromptQueue prompts,
         SceneVisibility? visibility = null, IMapUpdateService? updates = null, IActivityLogService? activityLog = null,
-        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null, Combat.CombatService? combat = null)
+        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null, Combat.CombatService? combat = null,
+        MapEffectPublisher? mapEffects = null)
     {
         _combat = combat;
+        _mapEffects = mapEffects;
         _tableDal = tableDal;
         _sceneDal = sceneDal;
         _templateDal = templateDal;
@@ -628,7 +631,8 @@ public sealed class SceneTriggers
                 {
                     if (template == null)
                         throw new InvalidOperationException("The effect template has been deleted.");
-                    await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork);
+                    // Its map effect (stage 25) plays at the token once the effect is saved
+                    await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork, _mapEffects);
                     await PublishCharacterAsync(tableId, characterId, template.Name);
                     // On the character's sheet anyway; named to the table only if the party sees them
                     return new TriggerOutcome($"put {template.Name} on {NameOf(token)}",
