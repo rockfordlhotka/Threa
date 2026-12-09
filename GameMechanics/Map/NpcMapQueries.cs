@@ -51,6 +51,12 @@ public sealed record NpcSurroundings
     /// <summary>The compass point it faces: N, NE, E, SE, S, SW, W or NW.</summary>
     public string? FacingCompass { get; init; }
 
+    /// <summary>
+    /// How it stands (stage 21): Standing, Crouching or Prone (<c>set_posture</c>). Crouching or prone: +2 TV against
+    /// ranged attacks on it; prone: it crawls, 1 m a round and no sprint, until it stands up (an action in combat).
+    /// </summary>
+    public string? Posture { get; init; }
+
     /// <summary>The GM has locked token movement: the NPC can't <c>move</c> or <c>turn</c>.</summary>
     public bool TokensLocked { get; init; }
 
@@ -110,7 +116,9 @@ public sealed record NpcSurroundings
 /// takes for its distance (-1 per doubling past 25 m, halved when it moved this round, the NPC's far sight in its
 /// cone; 0 when unseen), added to the light's. Stage 20: <c>SizeMeters</c>, its footprint across (its species' size unless the GM sized the token:
 /// distances are edge to edge); <c>Size</c>, a character's species' size (Tiny, Small, Medium, Large, Huge: against a ranged attack Tiny +2,
-/// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object).
+/// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object). Stage 21: <c>Posture</c>, how a character
+/// stands (Standing, Crouching or Prone: crouching or prone is +2 TV against a ranged attack on it, filled in on its
+/// defense; a prone one crawls; null for an object).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -133,7 +141,8 @@ public sealed record NpcSeenToken(
     string Light = "Bright",
     int NoticingModifier = 0,
     double SizeMeters = GameRules.MediumFootprintMeters,
-    string? Size = null);
+    string? Size = null,
+    string? Posture = null);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -161,6 +170,7 @@ public sealed record NpcVisibleDoor(string Id, string Kind, string State, double
 /// An NPC's movement this round (design/BATTLE_MAP.md "Built (stage 8)"): moved, the round's limit
 /// (the sprint taken, difficult terrain crossed), what's left; <c>NextSprint</c> (Sprint or FullRound)
 /// and the limit it would give (<c>SprintLimitMeters</c>), with why it can't be taken now (<c>SprintRefusal</c>).
+/// Stage 21: <c>Prone</c>, it crawls: the limit is 1 m and no sprint is offered until it stands up (an action).
 /// </summary>
 public sealed record NpcMovementLeft(
     double MovedMeters,
@@ -170,7 +180,8 @@ public sealed record NpcMovementLeft(
     bool DifficultTerrain,
     string? NextSprint,
     int? SprintLimitMeters,
-    string? SprintRefusal = null);
+    string? SprintRefusal = null,
+    bool Prone = false);
 
 /// <summary>Which sprint an NPC's <c>move</c> may take when the move needs one.</summary>
 public enum NpcSprintPolicy
@@ -211,6 +222,19 @@ public sealed record NpcTurnPlan
     public double From { get; init; }
     public double Facing { get; init; }
     public string? Toward { get; init; }
+}
+
+/// <summary>
+/// An NPC's token for <c>set_posture</c> (<see cref="NpcMapQueries.PlanPostureAsync"/>): <see cref="Refusal"/> when it
+/// can't change posture; else its token, how it stands now, and whether the table is in combat (standing up from
+/// prone is then an action).
+/// </summary>
+public sealed record NpcPosturePlan
+{
+    public string? Refusal { get; init; }
+    public Guid TokenId { get; init; }
+    public TokenPosture Posture { get; init; }
+    public bool InCombat { get; init; }
 }
 
 /// <summary>
@@ -364,7 +388,8 @@ public sealed class NpcMapQueries
                 (rules?.LightOn(t) ?? MapSeenLight.Bright).ToString(),
                 rules != null && !LightRules.IsUnseen(rules.LightOn(t)) ? rules.NoticingModifier(t) : 0,
                 Math.Round(to.SizeMeters, 2),
-                t.Kind == SceneTokenKind.Character ? Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(t)) : null));
+                t.Kind == SceneTokenKind.Character ? Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(t)) : null,
+                t.Kind == SceneTokenKind.Character ? MapMovement.Describe(t.Posture) : null));
         }
 
         var markers = new List<NpcLastSeenMarker>();
@@ -404,8 +429,10 @@ public sealed class NpcMapQueries
         NpcMovementLeft? movement = null;
         if (ctx.Table.IsInCombat)
         {
-            var limit = MapMovement.LimitMeters(me.RoundSprint, me.RoundDifficultTerrain);
-            var next = me.RoundSprint switch
+            // Stage 21: prone, it crawls (1 m) and no sprint is offered
+            var prone = me.Posture == TokenPosture.Prone;
+            var limit = MapMovement.LimitMeters(me.RoundSprint, me.RoundDifficultTerrain, prone);
+            var next = prone ? null : me.RoundSprint switch
             {
                 TokenRoundSprint.None => TokenRoundSprint.Sprint,
                 TokenRoundSprint.Sprint => TokenRoundSprint.FullRound,
@@ -413,7 +440,7 @@ public sealed class NpcMapQueries
             };
             movement = new NpcMovementLeft(Round(me.MovedThisRound), limit, Round(Math.Max(0, limit - me.MovedThisRound)),
                 me.RoundSprint.ToString(), me.RoundDifficultTerrain, next?.ToString(),
-                next is { } n ? MapMovement.LimitMeters(n, me.RoundDifficultTerrain) : null);
+                next is { } n ? MapMovement.LimitMeters(n, me.RoundDifficultTerrain) : null, Prone: prone);
         }
 
         return new NpcSurroundings
@@ -430,6 +457,7 @@ public sealed class NpcMapQueries
             Size = Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(me)),
             Facing = MapFacing.Whole(me.Rotation),
             FacingCompass = Compass(MapFacing.Whole(me.Rotation)),
+            Posture = MapMovement.Describe(me.Posture),
             TokensLocked = ctx.Scene.TokensLocked,
             MeleeReach = MeleeReach.Clamp(reach),
             MeleeReachMeters = MeleeReach.Meters(reach),
@@ -512,6 +540,27 @@ public sealed class NpcMapQueries
         if (facing is not { } degrees || !double.IsFinite(degrees))
             return new NpcTurnPlan { Refusal = "Say which way to face: degrees (clockwise from north), a compass point, or toward a character." };
         return new NpcTurnPlan { TokenId = me.Id, From = from, Facing = MapFacing.Normalize(degrees) };
+    }
+
+    /// <summary>
+    /// NPC <paramref name="npcId"/>'s token for an agent's <c>set_posture</c> (stage 21) and how it stands now; a refusal
+    /// without a map or a token, while the GM has locked tokens, and in combat for an NPC that can't act (as
+    /// <see cref="TokenPostureSetter"/> refuses them).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<NpcPosturePlan> PlanPostureAsync(Guid tableId, int npcId, string npcName)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx == null)
+            return new NpcPosturePlan { Refusal = "There is no battle map up at this table." };
+        if (ctx.TokenOf(npcId) is not { } me)
+            return new NpcPosturePlan { Refusal = $"{npcName} has no token on the map: the GM places it." };
+        if (ctx.Scene.TokensLocked)
+            return new NpcPosturePlan { Refusal = SceneMessages.TokensLocked };
+        if (ctx.Table.IsInCombat && me.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
+            return new NpcPosturePlan { Refusal = $"{cannotAct}: {npcName} can't change posture this round." };
+        return new NpcPosturePlan { TokenId = me.Id, Posture = me.Posture, InCombat = ctx.Table.IsInCombat };
     }
 
     /// <summary>
@@ -654,12 +703,18 @@ public sealed class NpcMapQueries
         var (wanted, difficultWay) = MapMovement.Measure(ctx.Scene.Document, squares);
         var want = Math.Min(wanted, request.MaxMeters ?? wanted);
 
+        // Stage 21: a prone NPC crawls (1 m a round) and takes no sprint
+        var prone = me.Posture == TokenPosture.Prone;
         // How far the round lets it go (in combat), with the sprint it takes for it
         (SprintKind? Sprint, double Budget, string? Note, TokenRoundSprint Allowance) Allow(bool difficult)
         {
-            double Left(TokenRoundSprint s) => MapMovement.LimitMeters(s, difficult) - me.MovedThisRound;
+            double Left(TokenRoundSprint s) => MapMovement.LimitMeters(s, difficult, prone) - me.MovedThisRound;
             if (!inCombat || want <= Left(me.RoundSprint) + MapMovement.ToleranceMeters)
                 return (null, want, null, me.RoundSprint);
+            if (prone)
+                return (null, Math.Min(want, Left(me.RoundSprint)),
+                    $"it is prone: crawling allows {GameRules.CrawlMetersPerRound} m a round and no sprint; set_posture Standing first (an action)",
+                    me.RoundSprint);
             var candidates = (request.Sprint switch
             {
                 NpcSprintPolicy.None => [],
@@ -700,7 +755,8 @@ public sealed class NpcMapQueries
             return new NpcMovePlan
             {
                 Refusal = $"{npcName} has no movement left this round ({M(me.MovedThisRound)} of " +
-                          $"{MapMovement.LimitMeters(allowed.Allowance, difficultRound)} m, {MapMovement.Allows(allowed.Allowance)})" +
+                          $"{MapMovement.LimitMeters(allowed.Allowance, difficultRound, prone)} m, " +
+                          $"{(prone ? "crawling" : MapMovement.Allows(allowed.Allowance))})" +
                           (allowed.Note != null ? $"; {allowed.Note}" : "") + "."
             };
 
@@ -735,7 +791,7 @@ public sealed class NpcMapQueries
         // Cut short, it may not need the sprint after all (the move is checked as TokenMover checks it)
         var sprint = allowed.Sprint;
         if (sprint != null && MapMovement.Check(npcName, me.MovedThisRound, meters, me.RoundSprint,
-                me.RoundDifficultTerrain || difficultPart).Allowed)
+                me.RoundDifficultTerrain || difficultPart, prone).Allowed)
             sprint = null;
 
         var end = way[^1];

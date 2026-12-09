@@ -42,9 +42,26 @@ public static class MapMovement
     };
 
     /// <summary>How far a round with <paramref name="sprint"/> allows (meters = range²); one range
-    /// category less through <paramref name="difficult"/> terrain.</summary>
-    public static int LimitMeters(TokenRoundSprint sprint, bool difficult = false) =>
-        Movement.RangeToMeters(RangeOf(sprint) - (difficult ? 1 : 0));
+    /// category less through <paramref name="difficult"/> terrain. A <paramref name="prone"/> token crawls
+    /// (stage 21): <see cref="GameRules.CrawlMetersPerRound"/> whatever the sprint or terrain.</summary>
+    public static int LimitMeters(TokenRoundSprint sprint, bool difficult = false, bool prone = false) =>
+        prone ? GameRules.CrawlMetersPerRound : Movement.RangeToMeters(RangeOf(sprint) - (difficult ? 1 : 0));
+
+    /// <summary>"Standing", "Crouching", "Prone".</summary>
+    public static string Describe(TokenPosture posture) => posture switch
+    {
+        TokenPosture.Crouching => "Crouching",
+        TokenPosture.Prone => "Prone",
+        _ => "Standing"
+    };
+
+    /// <summary>
+    /// Why a prone token (its character called <paramref name="name"/>) can't sprint (stage 21: a prone character
+    /// crawls; it stands up first), for the map's refusals.
+    /// </summary>
+    public static string ProneSprintRefusal(string name) =>
+        $"{(string.IsNullOrWhiteSpace(name) ? "This character" : name)} is prone and can't sprint: crawling allows " +
+        $"{GameRules.CrawlMetersPerRound} m a round. Standing up (an action: 1 AP + 1 FAT, or 2 AP) comes first.";
 
     /// <summary>The token's record of a sprint the character took.</summary>
     public static TokenRoundSprint From(SprintKind kind) =>
@@ -63,21 +80,29 @@ public static class MapMovement
     /// <paramref name="movedSoFar"/> meters with <paramref name="sprint"/> taken; with
     /// <paramref name="difficult"/>, the move's path crosses difficult terrain. When it doesn't fit,
     /// says why and which sprint would make it fit (none when not even a full-round sprint would, or
-    /// the character has already taken it).
+    /// the character has already taken it). A <paramref name="prone"/> token's limit is the crawl's, and no sprint is offered.
     /// </summary>
-    public static MapMoveAllowance Check(string name, double movedSoFar, double meters, TokenRoundSprint sprint, bool difficult)
+    public static MapMoveAllowance Check(string name, double movedSoFar, double meters, TokenRoundSprint sprint, bool difficult,
+        bool prone = false)
     {
         var total = Math.Max(0, movedSoFar) + Math.Max(0, meters);
-        var limit = LimitMeters(sprint, difficult);
+        var limit = LimitMeters(sprint, difficult, prone);
         if (total <= limit + ToleranceMeters)
             return new MapMoveAllowance(true, total, limit, TokenRoundSprint.None, null);
+
+        var who = string.IsNullOrWhiteSpace(name) ? "This character" : name;
+        // Stage 21: a prone token crawls, and no sprint helps; standing up does (what it moved still counts)
+        if (prone)
+            return new MapMoveAllowance(false, total, limit, TokenRoundSprint.None,
+                $"{who} is prone: crawling allows {limit} m a round" +
+                (movedSoFar > ToleranceMeters ? $" ({M(movedSoFar)} m moved this round, and this move is {M(meters)} m)." : $", and this move is {MUp(meters)} m.") +
+                " No sprint while prone: stand up first (an action: 1 AP + 1 FAT, or 2 AP); what it has moved this round still counts.");
 
         var needed = new[] { TokenRoundSprint.Sprint, TokenRoundSprint.FullRound }
             .Where(s => s > sprint && total <= LimitMeters(s, difficult) + ToleranceMeters)
             .DefaultIfEmpty(TokenRoundSprint.None)
             .First();
 
-        var who = string.IsNullOrWhiteSpace(name) ? "This character" : name;
         var text = movedSoFar > ToleranceMeters
             ? $"{who} has moved {M(movedSoFar)} m this round and this move is {M(meters)} m: {MUp(total)} m is more than "
             : $"This move is {MUp(meters)} m, more than ";

@@ -76,6 +76,27 @@ Move up to **Range 5 (25 meters)**:
 - Maximum distance a human can cover in one round
 - Used for fleeing, charging across open ground, or pursuit
 
+### Prone and Crouching
+
+A character stands, crouches or lies prone (Rocky 2026-12-08; battle map stage 21, BATTLE_MAP.md
+"Prone and crouching (stage 21)"):
+
+- **Going down is free**: dropping to a crouch or prone takes no action, in combat or out. Rising
+  from a crouch to standing is free too.
+- **Standing up from prone** (to standing or to a crouch) is an **action** in combat: 1 AP + 1 FAT,
+  or 2 AP, ending concentration and parry mode like any action, and refused while a full-round
+  action holds the round's AP. Out of combat it is free.
+- **A prone character crawls**: its round's movement limit is **1 m** while it is prone, whatever
+  sprint it has taken, and it can't sprint (stand up first). What it moved this round still counts
+  once it stands: a character that crawled 1 m and stood up has 3 m of free positioning left.
+- **Crouching doesn't change movement.**
+- Against a **ranged** attack, a crouching or prone target is +2 TV each (COMBAT_SYSTEM.md "Target
+  Value Modifiers"); the battle map fills it in from the token, and the defender (or the GM) can
+  change it on the exchange.
+- Built: `TokenPostureSetter` (who may move the token may set it; the GM's changes are never
+  charged), `CombatService.StandUp`/`StandUpRefusal`, `MapMovement.LimitMeters(..., prone)` and
+  `GameRules.CrawlMetersPerRound`.
+
 ### Combat Movement Summary (Human)
 
 | Movement Type | Range | Distance | Cost |
@@ -83,6 +104,7 @@ Move up to **Range 5 (25 meters)**:
 | Free positioning | 0-2 | 0-4m | None |
 | Sprint action | 3 | 9m | 1 AP + 1 FAT |
 | Full-round sprint | 5 | 25m | Full round |
+| Crawling (prone) | 1 | 1m | None (standing up: 1 AP + 1 FAT) |
 
 ---
 

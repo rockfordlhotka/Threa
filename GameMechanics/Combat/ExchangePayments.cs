@@ -683,6 +683,9 @@ public sealed class ExchangePayments : IDisposable
                         Cover = Map.MapTargeting.DefenderCover(live.AttackerData),
                         // ...and moving, when the defender's token moved this round (stage 8)
                         IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData),
+                        // ...and prone or crouching, as its token stands (stage 21)
+                        IsProne = Map.MapTargeting.DefenderProne(live.AttackerData),
+                        IsCrouching = Map.MapTargeting.DefenderCrouching(live.AttackerData),
                         // ...and the light's modifier (stage 16: dim, unseen, firing blind)
                         LightTV = Map.MapTargeting.DefenderLightTV(live.AttackerData)
                     });

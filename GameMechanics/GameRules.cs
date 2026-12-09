@@ -67,6 +67,10 @@ public static class GameRules
     /// `MapQueries.InReach`).</summary>
     public const double MeleeReachToleranceMeters = 0.25;
 
+    /// <summary>How far a prone character crawls in a combat round, in meters: its whole round's limit while it is prone
+    /// (Rocky 2026-12-08, MOVEMENT.md "Prone and Crouching"; no sprint while prone).</summary>
+    public const int CrawlMetersPerRound = 1;
+
     /// <summary>A battle map square's size when a map doesn't set one: the usual 5 ft square
     /// (design/BATTLE_MAP.md "Coordinates and scale").</summary>
     public const double DefaultMetersPerSquare = 1.5;

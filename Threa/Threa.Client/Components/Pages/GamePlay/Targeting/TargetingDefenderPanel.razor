@@ -118,6 +118,12 @@
                             <label class="form-check-label" for="defenderProne">
                                 Prone (+2 TV)
                             </label>
+                            @if (MapSuggestsProne)
+                            {
+                                <small class="@(isProne ? "text-info" : "text-warning") d-block" data-testid="defense-map-prone">
+                                    <i class="bi bi-map"></i> Prone on the map@(isProne ? "" : "; not counted")
+                                </small>
+                            }
                         </div>
 
                         <div class="form-check">
@@ -127,6 +133,12 @@
                             <label class="form-check-label" for="defenderCrouching">
                                 Crouching (+2 TV)
                             </label>
+                            @if (MapSuggestsCrouching)
+                            {
+                                <small class="@(isCrouching ? "text-info" : "text-warning") d-block" data-testid="defense-map-crouching">
+                                    <i class="bi bi-map"></i> Crouching on the map@(isCrouching ? "" : "; not counted")
+                                </small>
+                            }
                         </div>
 
                         <div class="mt-2">
@@ -292,6 +304,20 @@
     public bool MapSuggestsMoving { get; set; }
 
     /// <summary>
+    /// The battle map says the defender's token is prone (stage 21, <see cref="GameMechanics.Map.MapTargeting.DefenderProne"/>):
+    /// "prone" starts ticked, which the defender (or the GM) can change.
+    /// </summary>
+    [Parameter]
+    public bool MapSuggestsProne { get; set; }
+
+    /// <summary>
+    /// The battle map says the defender's token is crouching (stage 21, <see cref="GameMechanics.Map.MapTargeting.DefenderCrouching"/>):
+    /// "crouching" starts ticked, which the defender (or the GM) can change.
+    /// </summary>
+    [Parameter]
+    public bool MapSuggestsCrouching { get; set; }
+
+    /// <summary>
     /// The light's TV modifier the battle map suggests against this attack (stage 16,
     /// <see cref="GameMechanics.Map.MapTargeting.SuggestedLight"/>: dim +1 ranged, unseen +2 melee, firing blind +4), or
     /// null without a map: the starting light modifier, which the defender (or the GM) can change. Stacks with cover.
@@ -342,6 +368,11 @@
                 cover = suggested;
             if (MapSuggestsMoving)
                 isMoving = true;
+            // ...prone or crouching, as their token stands (stage 21)
+            if (MapSuggestsProne)
+                isProne = true;
+            if (MapSuggestsCrouching)
+                isCrouching = true;
             if (MapSuggestedLight is { } suggestedLight)
                 lightTV = suggestedLight.Value;
             // ...and the species' size (stage 20), with a map or without

@@ -42,6 +42,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string UseItem = "use_item";
     public const string Move = "move";
     public const string Turn = "turn";
+    public const string SetPosture = "set_posture";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -127,7 +128,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "BlockWithShield: ShieldBlock); otherwise you may be asked, or it's Passive (free). Against an attacker the " +
                  "NPC can't see (in the dark, invisible, out of its sight: the map from its side) only Passive is allowed. " +
                  "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
-                 "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack the target size modifier (size) starts at " +
+                 "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack prone and crouching (+2 TV each) start at " +
+                 "how its token stands on the map (set_posture), and the target size modifier (size) starts at " +
                  "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it).")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
@@ -138,8 +140,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional AP spent for +1 TV each (active defenses).")] int apBoost = 0,
         [Description("Optional FAT spent for +1 TV each (active defenses).")] int fatBoost = 0,
         [Description("Optional, against ranged attacks: the NPC is moving. Default: whether its token has moved this round on the battle map.")] bool? moving = null,
-        [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
-        [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
+        [Description("Optional, against ranged attacks: the NPC is prone (+2 TV). Default: whether its token is prone on the battle map (set_posture).")] bool? prone = null,
+        [Description("Optional, against ranged attacks: the NPC is crouching (+2 TV). Default: whether its token is crouching on the battle map.")] bool? crouching = null,
         [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
         [Description("Optional: the light's TV modifier, 0 to 4. Default: what the battle map suggests (dim +1 ranged, unseen +2 melee, firing blind +4).")] int? light = null,
         [Description("Optional, against ranged attacks: the NPC's size by name, " + SpeciesSizes.NameList + " (not a number). Default: its species' size.")] string? size = null,
@@ -154,6 +156,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
+            // Stage 21: prone and crouching from the token's posture unless the agent says
+            var (mapProne, mapCrouching) = prone == null || crouching == null
+                ? await actions.GetSuggestedPostureAsync(tableId, interactionId)
+                : (false, false);
+            var isProne = prone ?? mapProne;
+            var isCrouching = crouching ?? mapCrouching;
             // Stage 20: null keeps the NPC's species' size
             TargetSize? targetSize = ParseSize(size);
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
@@ -161,7 +169,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = isMoving, IsProne = prone, IsCrouching = crouching, Cover = coverType, Size = targetSize, LightTV = lightTV
+                IsMoving = isMoving, IsProne = isProne, IsCrouching = isCrouching, Cover = coverType, Size = targetSize, LightTV = lightTV
             });
             if (defenseType is null)
             {
@@ -182,8 +190,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 APBoost = ap,
                 FATBoost = fat,
                 IsMoving = isMoving,
-                IsProne = prone,
-                IsCrouching = crouching,
+                IsProne = isProne,
+                IsCrouching = isCrouching,
                 Cover = coverType,
                 Size = targetSize,
                 LightTV = lightTV
@@ -540,7 +548,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "reading in the dark). Size (stage 20): each token's SizeMeters, its footprint across (a character's species' size, " +
                  SpeciesSizes.FootprintList + ", unless the GM sized the token: distances and reach are edge " +
                  "to edge), and a character's Size, its species' size (against a ranged attack " + SpeciesSizes.TvList + ", " +
-                 "filled in on the target's defense); the NPC's own SizeMeters and Size too. Without a " +
+                 "filled in on the target's defense); the NPC's own SizeMeters and Size too. Posture (stage 21): its own and each " +
+                 "character's, Standing, Crouching or Prone (crouching or prone: +2 TV against a ranged attack on it, filled in on " +
+                 "its defense; prone: it crawls 1 m a round, no sprint; its Movement says Prone and offers no sprint). Without a " +
                  "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
                  "what the NPC remembers seeing.")]
     public async Task<NpcSurroundings> GetSurroundingsAsync(
@@ -570,7 +580,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "FAT, or 2 AP: up to 9 m this round) unless it can't pay or you say sprint \"none\"; \"fullround\" also allows " +
                  "a full-round sprint (25 m, no other action this round). Past what it may move, it stops short. Something on " +
                  "the map can stop it on the way (the result says where it stopped). The result says where it ended, how far it " +
-                 "moved and what it paid. Refused (a tool error) while the GM has locked tokens, with no movement left this " +
+                 "moved and what it paid. A prone NPC crawls: 1 m a round and no sprint, until it stands up (set_posture). " +
+                 "Refused (a tool error) while the GM has locked tokens, with no movement left this " +
                  "round, or in combat when the NPC can't act.")]
     public async Task<AgentActionResult> MoveAsync(
         RequestContext<CallToolRequestParams> request,
@@ -640,6 +651,36 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 throw new McpException("Say which way to face: facing (degrees or a compass point) or toward (a character id).");
             double? degrees = toward == null ? MapFacing.Parse(facing) ?? throw new McpException(FacingFormat) : null;
             return actions.TurnAsync(tableId, npcId, degrees, toward);
+        });
+    }
+
+    [McpServerTool(Name = SetPosture, Title = "Stand, crouch or go prone on the battle map", ReadOnly = false, Destructive = false,
+        Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Sets how one of your NPCs stands on the battle map: Standing, Crouching or Prone. It isn't a proposal: it " +
+                 "happens at once and the GM sees it on the map (in combat the table's log says it). Dropping to a crouch or " +
+                 "prone is free, and so is rising from a crouch; standing up from Prone (to Standing or Crouching) is an " +
+                 "action in combat (1 AP + 1 FAT, or 2 AP; it ends the NPC's concentration and parry mode; refused when it " +
+                 "can't pay), free out of combat. Crouching or prone gives +2 TV against ranged attacks on it (filled in on its " +
+                 "defense). Prone, it crawls: 1 m a round and no sprint (move stops there) until it stands up; what it moved " +
+                 "while prone still counts once it is up. Not while the GM has locked tokens, nor in combat for an NPC that " +
+                 "can't act. get_surroundings gives its Posture and that of each character it sees.")]
+    public async Task<AgentActionResult> SetPostureAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Standing, Crouching or Prone.")] string posture,
+        [Description(PayWithDescription + " For standing up from Prone in combat; default: AP+FAT when the NPC has the FAT, else 2AP.")] string? payWith = null)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            var chosen = posture?.Trim().ToLowerInvariant() switch
+            {
+                "standing" or "stand" or "up" => Threa.Dal.Dto.TokenPosture.Standing,
+                "crouching" or "crouch" or "kneeling" or "kneel" => Threa.Dal.Dto.TokenPosture.Crouching,
+                "prone" or "lying" or "down" => Threa.Dal.Dto.TokenPosture.Prone,
+                _ => throw new McpException("posture must be Standing, Crouching or Prone.")
+            };
+            return actions.SetPostureAsync(tableId, npcId, chosen, string.IsNullOrWhiteSpace(payWith) ? null : ParseCost(payWith));
         });
     }
 

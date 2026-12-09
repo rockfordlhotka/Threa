@@ -19,7 +19,8 @@ public class SceneDal : ISceneDal
         json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
         t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @",
         " + CharacterVision + @", json_extract(c.Json, '$.IsCold'),
-        (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species'))
+        (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species')),
+        t.Posture
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
@@ -413,9 +414,9 @@ public class SceneDal : ISceneDal
             token.Id = Guid.NewGuid();
         using var command = connection.CreateCommand(@"
             INSERT INTO SceneTokens (Id, SceneId, Kind, CharacterId, Name, ImageId, X, Y, Elevation, Rotation, SizeMeters, Hidden, MovedThisRound, RoundSprint,
-                LayerId, ItemTemplateId, Light)
+                LayerId, ItemTemplateId, Light, Posture)
             VALUES (@Id, @SceneId, @Kind, @CharacterId, @Name, @ImageId, @X, @Y, @Elevation, @Rotation, @SizeMeters, @Hidden, @MovedThisRound, @RoundSprint,
-                @LayerId, @ItemTemplateId, @Light)");
+                @LayerId, @ItemTemplateId, @Light, @Posture)");
         AddObjectParameters(command, token);
         command.Parameters.AddWithValue("@Id", token.Id.ToString());
         command.Parameters.AddWithValue("@SceneId", token.SceneId);
@@ -431,6 +432,7 @@ public class SceneDal : ISceneDal
         command.Parameters.AddWithValue("@Hidden", token.Hidden ? 1 : 0);
         command.Parameters.AddWithValue("@MovedThisRound", token.MovedThisRound);
         command.Parameters.AddWithValue("@RoundSprint", (int)token.RoundSprint);
+        command.Parameters.AddWithValue("@Posture", (int)token.Posture);
         await command.ExecuteNonQueryAsync();
         if (token.ImageId != null)
             await IndexTokenImagesAsync(connection, token.SceneId);
@@ -536,6 +538,27 @@ public class SceneDal : ISceneDal
         catch (Exception ex)
         {
             throw new OperationFailedException("Error turning the token", ex);
+        }
+    }
+
+    public async Task SetTokenPostureAsync(Guid id, TokenPosture posture)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET Posture = @Posture WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Posture", (int)posture);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error changing the token's posture", ex);
         }
     }
 
@@ -701,7 +724,9 @@ public class SceneDal : ISceneDal
         RoundDifficultTerrain = reader.GetInt64(20) != 0,
         LayerId = reader.IsDBNull(26) ? null : Guid.Parse(reader.GetString(26)),
         ItemTemplateId = reader.IsDBNull(27) ? null : reader.GetInt32(27),
-        Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28))
+        Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28)),
+        // Stage 21: how a character token stands
+        Posture = (TokenPosture)reader.GetInt32(33)
     };
 
     // The character's effects' lights (CharacterLights) or sight settings (CharacterVision); one that

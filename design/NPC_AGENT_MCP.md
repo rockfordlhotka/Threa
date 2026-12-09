@@ -10,7 +10,7 @@ which the agent does at once and the GM watches.
 | Topic | Decision |
 |-------|----------|
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
-| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI. **Except `move` and `turn`** on the battle map: done at once (Rocky 2026-12-07: "an agent should be able to move an npc it controls"); the GM sees them on the map, gets a notice of each move, and moves or turns the token back by hand |
+| Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI. **Except `move`, `turn` and `set_posture`** on the battle map: done at once (Rocky 2026-12-07: "an agent should be able to move an npc it controls"); the GM sees them on the map, gets a notice of each move, and moves or turns the token back by hand |
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
 | Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
@@ -103,7 +103,7 @@ each later phase, end the round.
 ### 4. GM approval queue, `attack` and `defend` (done)
 
 Every NPC action is a proposal the GM approves or rejects. Nothing happens until the GM approves.
-(Stage 6's `move` and `turn` on the battle map are the exceptions: done at once.)
+(Stage 6's `move` and `turn` on the battle map are the exceptions: done at once; so is `set_posture`, battle map stage 21.)
 
 - `NpcProposalQueue` (singleton, in memory) holds each table's pending proposals. The GM table
   page shows them in an **NPC Agent Proposals** card (only while something is waiting), each
@@ -297,7 +297,16 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   `MeleeReachMeters` with the 0.25 m tolerance), and `InMeleeReach` is within it, by distance only. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
-  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in).
+  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). Stage 21 (design/BATTLE_MAP.md
+  "Prone and crouching (stage 21)"): the NPC's own `Posture` and each character's (Standing, Crouching, Prone), and in combat
+  `Movement.Prone` (it crawls: a 1 m limit and no next sprint); `defend`'s `prone` and `crouching` default to its token's posture
+  (against a ranged attack, +2 TV each), as a player's defense panel starts them.
+- **`set_posture`** (stage 21; **not a proposal**, as `turn` isn't): `Standing`, `Crouching` or `Prone`, at once through
+  `TokenPostureSetter` as the agent (`NpcAgentActions.SetPostureAsync`, `NpcMapQueries.PlanPostureAsync`). Going down and
+  rising from a crouch are free; standing up from prone in combat is an action the NPC pays (`payWith`, default 1 AP + 1 FAT
+  when it has the FAT; `CombatService.StandUp`: ends concentration and parry mode; refused as a player's is). Refused while
+  the GM has locked tokens or, in combat, when the NPC can't act. A prone NPC's `move` crawls (1 m a round, no sprint: the
+  plan stops there and says why).
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.

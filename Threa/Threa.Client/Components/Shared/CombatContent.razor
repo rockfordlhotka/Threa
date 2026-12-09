@@ -795,6 +795,24 @@
     private async Task ConfirmSprint((GameMechanics.Combat.SprintKind Kind, GameMechanics.Combat.ActionCost Cost) choice)
     {
         if (Character == null) return;
+        // Stage 21: a character prone on the battle map crawls; it stands up first (nothing is paid)
+        if (Table != null)
+        {
+            try
+            {
+                if (await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone)
+                {
+                    LogActivity(GameMechanics.Map.MapMovement.ProneSprintRefusal(Character.Name), ActivityCategory.Combat);
+                    combatMode = CombatMode.Default;
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                // The map can't say: sprint as without one
+                Logger.LogWarning(ex, "Reading the posture of character {CharacterId} failed", Character.Id);
+            }
+        }
         GameMechanics.Combat.SprintOutcome outcome;
         try
         {

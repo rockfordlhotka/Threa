@@ -686,9 +686,17 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(RoundDifficultTerrainProperty, value);
     }
 
+    public static readonly PropertyInfo<TokenPosture> PostureProperty = RegisterProperty<TokenPosture>(nameof(Posture));
+    /// <summary>How a character token stands (stage 21): standing, crouching or prone (every viewer sees it; Standing for an object).</summary>
+    public TokenPosture Posture
+    {
+        get => GetProperty(PostureProperty);
+        private set => LoadProperty(PostureProperty, value);
+    }
+
     /// <summary>How far it may move this round, in meters (<see cref="MapMovement.LimitMeters"/>;
-    /// less once it has crossed difficult terrain, or when a move does).</summary>
-    public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint, RoundDifficultTerrain);
+    /// less once it has crossed difficult terrain, or when a move does; 1 m crawling while prone, stage 21).</summary>
+    public int RoundLimitMeters => MapMovement.LimitMeters(RoundSprint, RoundDifficultTerrain, Posture == TokenPosture.Prone);
 
     public static readonly PropertyInfo<Guid?> LayerIdProperty = RegisterProperty<Guid?>(nameof(LayerId));
     /// <summary>An object token's layer (stage 6; the GM's view only).</summary>
@@ -789,6 +797,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         SizeSetByGm = MapTokenSize.SetByGm(token);
         SpeciesSize = MapTokenSize.SpeciesSize(token);
         Rotation = token.Rotation;
+        Posture = token.Kind == SceneTokenKind.Character ? token.Posture : TokenPosture.Standing;
         IsNpc = token.Character?.IsNpc ?? false;
         HiddenFromPlayers = !SceneView.PlayersSee(token);
         IsMine = isMine;

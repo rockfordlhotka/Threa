@@ -93,6 +93,8 @@
                                             Options="@(IsAttacker ? DefenseOptions.None : (DefenderOptions ?? DefenseOptions.None).AgainstUnseenAttacker(attackerUnseen))"
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"
                                             MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
+                                            MapSuggestsProne="@GameMechanics.Map.MapTargeting.DefenderProne(Interaction.AttackerData)"
+                                            MapSuggestsCrouching="@GameMechanics.Map.MapTargeting.DefenderCrouching(Interaction.AttackerData)"
                                             MapSuggestedLight="@MapLight(Interaction.AttackerData)"
 
                                             IsConfirmed="@Interaction.DefenderConfirmed"

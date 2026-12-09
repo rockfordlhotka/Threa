@@ -619,6 +619,8 @@ public class TokenMover : CommandBase<TokenMover>
             var moved = token.MovedThisRound;
             var roundSprint = token.RoundSprint;
             var roundDifficult = token.RoundDifficultTerrain;
+            // Stage 21: a prone token crawls (1 m a round, no sprint)
+            var prone = token.Posture == TokenPosture.Prone;
             // A character who can't act (dead, passed out, no FAT, VIT 1) doesn't move under its own
             // power in combat; the GM can still move the token
             if (metered && token.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
@@ -637,7 +639,9 @@ public class TokenMover : CommandBase<TokenMover>
                     if (roundSprint == TokenRoundSprint.FullRound && token.CharacterId is { } sprinterId
                         && FullRoundActions.Current(await characterPortal.FetchAsync(sprinterId)) is not { Payload.Kind: FullRoundActionKind.Sprint })
                         throw new InvalidOperationException($"{name}'s full-round sprint was spoiled: no more movement this round.");
-                    var check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
+                    var check = MapMovement.Check(name, moved, meters, roundSprint, difficult, prone);
+                    if (!check.Allowed && sprint != null && prone)
+                        throw new InvalidOperationException(MapMovement.ProneSprintRefusal(name));
                     if (!check.Allowed && sprint is { } kind && token.CharacterId is { } characterId)
                     {
                         // Pay for the sprint on the character as stored, then move; a refusal, or
@@ -672,10 +676,10 @@ public class TokenMover : CommandBase<TokenMover>
                         X = token.X;
                         Y = token.Y;
                         MovedThisRound = moved;
-                        LimitMeters = MapMovement.LimitMeters(roundSprint, token.RoundDifficultTerrain);
+                        LimitMeters = MapMovement.LimitMeters(roundSprint, token.RoundDifficultTerrain, prone);
                         return (int?)null;
                     }
-                    LimitMeters = MapMovement.LimitMeters(roundSprint, difficult);
+                    LimitMeters = MapMovement.LimitMeters(roundSprint, difficult, prone);
                     // Leaving an opponent's reach is the GM's to judge (an opportunity attack?)
                     foreach (var opponent in await LeftReachAsync(token, scene, (cx, cy), sceneDal, itemDal))
                         log.Add(($"{name} leaves {opponent}'s reach (may allow an opportunity attack, GM's call).", name));

@@ -44,6 +44,7 @@ internal static class SchemaInitializer
         new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
         new(20, "Token size: species are Medium; character tokens take their species' size (none was sized by hand)", AddSpeciesSize),
         new(21, "Reach: polearm and spear weapon templates reach Range 2", SetPolearmReach),
+        new(26, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -454,6 +455,14 @@ internal static class SchemaInitializer
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundSprint INTEGER NOT NULL DEFAULT 0");
         if (!ColumnExists(connection, transaction, "SceneTokens", "RoundDifficultTerrain"))
             Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN RoundDifficultTerrain INTEGER NOT NULL DEFAULT 0");
+    }
+
+    // design/BATTLE_MAP.md "Prone and crouching": how a character token's character stands (0 standing, 1 crouching,
+    // 2 prone); every token stands until someone changes it
+    private static void AddTokenPosture(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!ColumnExists(connection, transaction, "SceneTokens", "Posture"))
+            Execute(connection, transaction, "ALTER TABLE SceneTokens ADD COLUMN Posture INTEGER NOT NULL DEFAULT 0");
     }
 
     // design/BATTLE_MAP.md "Built (stage 6)": an object token is on a layer (it comes into and goes

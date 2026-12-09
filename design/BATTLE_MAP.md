@@ -28,7 +28,7 @@ GM hides and reveals parts of the map; each player sees only what their characte
 | Area | Today | With a map |
 |------|-------|-----------|
 | Range | The attacker picks a `RangeCategory` (`AttackChoices.Range`, medium by default) | Filled in from the distance and the weapon's Short Range |
-| Cover, posture | The defender declares `Cover`, `IsMoving`, `IsProne`, `IsCrouching` (`DefenseChoices`) | Cover and moving are filled in; prone and crouching stay declared (or become token states) |
+| Cover, posture | The defender declares `Cover`, `IsMoving`, `IsProne`, `IsCrouching` (`DefenseChoices`) | Cover and moving are filled in; prone and crouching are token states that fill them in (stage 21) |
 | Attacker moving | `AttackChoices.IsMoving` (-2 AV), declared | Filled in from movement this round |
 | Movement | MOVEMENT.md rules; `Movement`, `SprintResolver` are test-only, nothing on the live path charges for a sprint | Measured per round; sprint paid through `CombatService` |
 | NPC hidden | `Character.VisibleToPlayers`, `NpcVisibilitySetter` | The same flag hides the token |
@@ -300,6 +300,7 @@ Token
                           // lights come from its effects and items (stage 14), not stored here
   MovedThisRound          // meters, for the movement rules (stage 8)
   RoundSprint             // the sprint taken this round: none, sprint, full round (stage 8)
+  Posture                 // a character token: Standing, Crouching or Prone (stage 21)
 ```
 
 - A character has at most one token per scene. Joining a table doesn't place one; the GM places
@@ -1597,6 +1598,88 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   (3.6 m); two diagonal squares are 4.24 m and need a sprint. Limits have 1 cm of slack
   (`MapMovement.ToleranceMeters`).
 
+### Prone and crouching (stage 21)
+
+Rocky 2026-12-08 ("Decisions on #293", gap 5; MOVEMENT.md "Prone and Crouching", COMBAT_SYSTEM.md "Target Value
+Modifiers"):
+
+- A character token has a **posture**: Standing (the default), Crouching or Prone, stored on the token. Who may move a
+  token may set it (a player their own character's, the GM any, the table's NPC agent its NPCs'); refused while tokens
+  are locked, as moves are.
+- Going down (standing to a crouch, standing or a crouch to prone) is free, and so is rising from a crouch. **Standing
+  up from prone** (to standing or a crouch) is an **action** in combat, paid through `CombatService` like other actions
+  (1 AP + 1 FAT or 2 AP; it ends concentration and parry mode; refused in the usual words, and while a full-round action
+  holds the round's AP); out of combat it is free.
+- A prone token's round limit is **1 m** (crawling): no sprint offer while prone, and a sprint asked for is refused with
+  a clear message. If it stands up mid-round, what it already moved counts against the normal limits. Crouching doesn't
+  change movement.
+- Prone or crouching fills in the defense's `IsProne`/`IsCrouching` (+2 TV each, ranged) wherever the defender's data is
+  built, as a default still changeable on the exchange (like the moving flag).
+- A prone token gives no cover from people (stage 18, "Decisions on #293": that stage reads the token's `Posture`).
+- The canvas shows it; the Play page and the GM set it (buttons, and keys on the selected token in the style of the turn
+  handle's Q / E); the NPC agent has `set_posture` and sees others' postures in `get_surroundings`.
+
+**Built (stage 21): prone and crouching.**
+
+- **Storage**: `SceneTokens.Posture` (an integer, `TokenPosture` in `Threa.Dal/Dto/SceneDto.cs`: 0 Standing, 1 Crouching,
+  2 Prone; the migration adds the column, every existing token standing), read with every token (`SceneDal`'s
+  `TokenColumns`, `SceneTokenDto.Posture`) and set only by `ISceneDal.SetTokenPostureAsync` (one `UPDATE`). Rounds, time
+  skips and combat's end don't clear it (a character lying down stays down); a new token stands.
+- **`TokenPostureSetter`** (`GameMechanics/Map/TokenPostureSetter.cs`; `Execute(tableId, tokenId, posture)` and
+  `Execute(tableId, tokenId, posture, costType)`): the same rights as moving (`TokenMoveRule`,
+  `AccessChecks.CanMoveTokenAsync`); character tokens only (`NotACharacter`); for a player or the agent refused while
+  tokens are locked, off the active scene (a player) and, in combat, for a character who can't act (as `TokenTurner`).
+  The posture it has already changes and publishes nothing. Standing up from prone in combat (a player's or the agent's):
+  without a cost nothing changes and `ActionNeeded` says so, with `CostType` (`ActionCost.DefaultType`) and
+  `ActionRefusal` (`CombatService.StandUpRefusal`) to offer it; with a cost, in one unit of work it loads the stored
+  character, pays through **`CombatService.StandUp`** (an action: `Charge`, so it ends parry mode, after
+  `EndConcentrationForAction`; refused with `CannotPay`, which gives `FullRoundActions.HeldRefusal` while a full-round
+  action holds the AP), saves it and sets the posture (`Paid`). A free change given a cost isn't charged. Publishes
+  `TokensChanged` (every view fetches again: the badge and a prone token's limit), then in combat logs the change for the
+  table ("Alia drops prone.", "Alia crouches.", "Alia stands up (an action: 1 AP + 1 FAT)."; not an NPC hidden from
+  players), and after a paid stand-up a `CharacterUpdateMessage`.
+- **Crawling**: `MapMovement.LimitMeters(sprint, difficult, prone)` is `GameRules.CrawlMetersPerRound` (1 m) for a prone
+  token, whatever its sprint or terrain; `MapMovement.Check(..., prone)` refuses past it with no `SprintNeeded`
+  ("Alia is prone: crawling allows 1 m a round ... No sprint while prone: stand up first ..."). `TokenMover` reads the
+  token's posture: a metered move of a prone token is checked against the crawl, and a move with a sprint is refused
+  (`MapMovement.ProneSprintRefusal`) before anything is paid. The limit follows the posture now, so after standing up the
+  round's `MovedThisRound` (crawled meters included) counts against 4 m (or a sprint's). The Play page's Sprint tile (no
+  map) asks `MapQueries.PostureOfAsync` first and refuses a prone character's sprint the same way (nothing paid).
+  `SceneTokenInfo.Posture` and `RoundLimitMeters` (1 m prone) feed the Map tab's "Moved x / 1 m this round (crawling)".
+- **The defense**: `MapTargetFacts.TargetPosture` (from the target's token in `MapQueries.GetFactsAsync`, and a blind
+  shot's revealed target) and `MapTargeting.DefenderProne`/`DefenderCrouching` (ranged attacks only, with a map) fill in
+  the defense as `DefenderMoving` does: the defense panel's "Prone"/"Crouching" start ticked with "Prone on the map"
+  (`TargetingDefenderPanel.MapSuggestsProne`/`MapSuggestsCrouching`, from `TargetingModal`), the passive defense
+  `ExchangePayments` settles at a round's end, and the NPC agent's `defend` (`prone`/`crouching` now optional, default
+  `NpcAgentActions.GetSuggestedPostureAsync`). Like moving, the posture is the one in the attack's map facts (when it was
+  built); stage 19 ("Map facts at resolution") takes the facts again at resolution.
+- **Canvas** (`threa-map.js`): tokens carry `posture`; a crouching token gets a "CROUCH" badge on its lower edge, a prone
+  one a red "PRONE" badge and its disc drawn flattened (`drawPosture`; `postureOf(id)` for browser tests). With a token
+  selected (the turn handle's selection), **C** crouches (again: stands) and **Z** drops prone (again: stands up); the
+  canvas calls `SetPosture` (`MapView.Posture.cs`). The Map tab's toolbar has Stand / Crouch / Prone buttons for the
+  viewer's own tokens (`map-posture-*`); standing up from prone in combat shows the stand-up offer
+  (`StandUpOfferPanel`: the cost, "Stand up" or "Stay down", or why it can't), paid through the Play page's owner
+  (`CharacterSaving.RunCommandAsync`). The GM table's map panel has a posture button on each character badge
+  (`gm-map-token-posture`: STAND, CROUCH, PRONE, a click moves it on), free.
+- **NPC agents**: `set_posture(npcId, posture, payWith?)` (not a proposal, as `turn`; `NpcAgentActions.SetPostureAsync`,
+  `NpcMapQueries.PlanPostureAsync`): standing up from prone in combat is paid at `payWith` (default 1 AP + 1 FAT when it
+  has the FAT). `get_surroundings` gives the NPC's `Posture`, each character's `Posture`, and in combat `Movement.Prone`
+  (1 m limit, no `NextSprint`); a prone NPC's `move` stops after 1 m and says why ("it is prone: crawling allows 1 m a round
+  and no sprint; set_posture Standing first"). NPC_AGENT_MCP.md and SKILL.md say so.
+- **Cover from people** (stage 18, being built in parallel and not on main when this was built): this stage only exposes
+  the posture on the token (`SceneTokenDto.Posture`, every token read) for that stage to leave prone tokens out.
+- Tests: `MapPostureTests` (the crawl limit and check, storage and view, rights, lock, object tokens, can't act, free
+  changes, the stand-up offer and payment, can't pay, a held full-round action, `StandUp` ending parry mode and
+  concentration, crawling moves, the sprint refusal, standing up mid-round, the defense's defaults, the facts, the agent's
+  `set_posture`, surroundings and crawling move).
+- Decisions (defaults; for Rocky): the GM's posture changes are never charged (a GM standing an NPC up is free, as the
+  GM's moves are); a prone token's 1 m isn't lowered by difficult terrain; a passed-out or dead character keeps its
+  posture (nothing drops it prone; the GM sets it); the change is logged in combat only; C / Z as the keys; the posture is
+  read from the attack's map facts (like moving), not live at the defense; the Play page's Sprint tile is refused for a
+  prone character rather than paid and wasted; a prone token dropped on a square grid stays where it is dropped instead of
+  settling in its square's middle (`threa-map.js`), since 1 m is less than a usual 1.5 m square and it could otherwise
+  never crawl.
+
 ### Area effects and locations
 
 A circle / cone / line template the GM or attacker places gives `TokensIn(shape)`: the targets for
@@ -2228,6 +2311,7 @@ read-modify-write in one unit of work):
 | `MapEdit`, `MapList`, `MapImporter` (Universal VTT, Foundry, image) | BO / command | The owning GM |
 | `SceneEdit`, `SceneActivator` | BO / command | The table's GM |
 | `TokenPlacer`, `TokenRemover`, `TokenSizer` (built, stage 20) | commands | The table's GM |
+| `TokenPostureSetter` (built, stage 21) | command | Who may move the token (rules apply; standing up from prone in combat is an action), or the GM (free) |
 | `TokenMover` (built), `TokenSprintRecorder` (built) | commands | The token's player or, for an NPC's token, the table's NPC agent (rules apply), or the GM (free); the recorder whoever may change the character |
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
@@ -2260,7 +2344,7 @@ issue #293); until a decision is built the map reports the fact and applies noth
    ("Built (stage 17)").
 5. **Prone and crouching.** *Decided (Rocky 2026-12-08)*: token states; dropping prone or crouching
    is free, standing up from prone is an action, a prone token crawls 1 m a round; the state fills in
-   the defense's +2 TV. Stage 21.
+   the defense's +2 TV. Built in stage 21 ("Prone and crouching (stage 21)").
 6. **Noticing hidden things.** *Decided (Rocky 2026-12-08)*: secret doors, traps and hidden tokens get
    a notice TV; searching is an action, a check against it. Stage 22.
 7. **Facing.** *Decided (Rocky 2026-12-07)*: no effect on attacks or defense (no flanking or rear
@@ -2307,7 +2391,7 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   prone is an action (paid through `CombatService`, 1 AP + 1 FAT or 2 AP, ends concentration). A prone
   token's round limit is 1 m (crawling; no sprint). Prone or crouching fills in the defense's
   `IsProne`/`IsCrouching` (+2 TV, ranged), still changeable on the exchange. The canvas shows it.
-  Stage 21.
+  Stage 21 (built: "Prone and crouching (stage 21)").
 - **Noticing (gap 6).** A secret door, a trap region and a token the GM hides can have a **notice
   TV** (none: only the GM reveals it). **Search** is an action: one noticing check (the standard
   Awareness skill, as its tile checks it, with the light and range modifiers stage 16 applies to noticing)
@@ -2392,7 +2476,8 @@ One PR each; each leaves the app working.
 19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
     ranged attack changes AV and TV; out of reach or sight calls it off.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
-21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
+21. **Prone and crouching** (built; "Prone and crouching (stage 21)"): token posture, standing up as an action, crawling,
+    the defense filled in, the canvas badge and keys, the agent's `set_posture`.
 22. **Noticing**: notice TVs, the Search action, reveals per player.
 23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".

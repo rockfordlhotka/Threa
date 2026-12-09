@@ -100,6 +100,21 @@ public static class MapTargeting
         attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetMoving: true };
 
     /// <summary>
+    /// Whether the defender against <paramref name="attack"/> is prone, as the map says (its token's posture, stage 21;
+    /// +2 TV against a ranged attack only, as the rules have it): the defense's starting "prone", which the defender (or
+    /// the GM) can change, as "moving" is. False for melee, medical or without a map.
+    /// </summary>
+    public static bool DefenderProne(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetPosture: Threa.Dal.Dto.TokenPosture.Prone };
+
+    /// <summary>
+    /// Whether the defender against <paramref name="attack"/> is crouching, as the map says (stage 21; +2 TV against a
+    /// ranged attack only): the defense's starting "crouching". False for melee, medical or without a map.
+    /// </summary>
+    public static bool DefenderCrouching(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true, TargetPosture: Threa.Dal.Dto.TokenPosture.Crouching };
+
+    /// <summary>
     /// The light modifier the map suggests against <paramref name="attack"/> (stage 16, <see cref="LightRules.Attack"/>):
     /// from the light on the target as the attacker saw it when the attack was built (dim ranged +1 TV, unseen melee
     /// +2 TV) and firing blind at a spot (ranged +4 TV, melee +2); none without a map, in bright light or for a

@@ -98,6 +98,12 @@ public interface ISceneDal
     /// </summary>
     Task SetTokenSizeAsync(Guid id, double sizeMeters);
 
+    /// <summary>
+    /// Sets a token's <see cref="SceneTokenDto.Posture"/> only (stage 21: standing, crouching, prone). Throws
+    /// <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task SetTokenPostureAsync(Guid id, TokenPosture posture);
+
     /// <summary>Deletes a token. A missing token does nothing.</summary>
     Task RemoveTokenAsync(Guid id);
 

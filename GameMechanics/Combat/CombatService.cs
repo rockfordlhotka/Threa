@@ -952,6 +952,36 @@ public class CombatService
     }
 
     /// <summary>
+    /// Why the character can't stand up from prone now, or null (battle map stage 21, MOVEMENT.md "Prone and
+    /// Crouching"; Rocky 2026-12-08): it must be able to act and pay <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP);
+    /// the AP a full-round action holds can't pay it (<see cref="CannotPay"/>).
+    /// </summary>
+    public static string? StandUpRefusal(CharacterEdit character, ActionCost cost)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {character.Name} can't stand up.";
+        if (!character.ActionPoints.CanPay(cost))
+            return CannotPay(character, cost);
+        return null;
+    }
+
+    /// <summary>
+    /// Stands up from prone, in combat (battle map stage 21; Rocky 2026-12-08): an action paid with
+    /// <paramref name="cost"/> (1 AP + 1 FAT, or 2 AP) that ends concentration and parry mode, as a sprint does. No
+    /// roll. Dropping prone or crouching, and rising from a crouch, are free and never come here. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="StandUpRefusal"/> refuses it.
+    /// </summary>
+    /// <returns>What it did to the concentration it ended, or null.</returns>
+    public string? StandUp(CharacterEdit character, ActionCost cost)
+    {
+        if (StandUpRefusal(character, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        var broke = EndConcentrationForAction(character, "Stood up");
+        Charge(character, cost);
+        return broke;
+    }
+
+    /// <summary>
     /// Starts a full-round action (<see cref="FullRoundActions"/>; the caller has checked its refusal):
     /// it's an action, so it ends any other concentration and parry mode; its concentration is added,
     /// then <paramref name="pay"/> pays its cost, then the rest of the round's AP is held. Returns what
