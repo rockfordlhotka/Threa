@@ -269,6 +269,7 @@ public sealed class DefenseOptions
             IsMoving = choices.IsMoving,
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
+            MapPostureBuiltFrom = choices.MapPostureBuiltFrom,
             Cover = choices.Cover,
             // Stage 20: the species' size unless the defender (or the GM) changed it
             Size = choices.Size is { } size && Enum.IsDefined(size) ? size : Size,
@@ -340,4 +341,12 @@ public sealed class DefenseChoices
     /// (<see cref="Map.MapTargeting.DefenderLightTV"/>); it stacks with cover.
     /// </summary>
     public int LightTV { get; init; }
+
+    /// <summary>
+    /// Stage 19: the posture of the defender's token that <see cref="IsProne"/>/<see cref="IsCrouching"/> started from
+    /// (<see cref="Map.MapTargeting.DefenderPosture"/> when the defense was built), or null when the map filled nothing
+    /// in. Kept on the defense (<see cref="Messaging.TargetingDefenderData.MapPostureBuiltFrom"/>) so that, at
+    /// resolution, prone/crouching still matching it follow the token and any other stays as set by hand.
+    /// </summary>
+    public TokenPosture? MapPostureBuiltFrom { get; init; }
 }

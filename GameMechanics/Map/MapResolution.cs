@@ -22,9 +22,10 @@ internal sealed record MapTokenPlace(double X, double Y, double Elevation, doubl
 /// When a targeted exchange resolves, the facts are taken again from where the tokens are now
 /// (<see cref="MapResolutionCheck"/>) and <see cref="Apply"/> says how the sides resolve:
 /// <list type="bullet">
-/// <item>called off, with the reason (refunded, never rolled), when the target is now out of the melee weapon's reach,
-/// beyond the ranged weapon's Extreme range, behind a wall (no line of sight) or out of the attacker's sight (it saw or
-/// sensed it when the attack was built and does neither now; a medical action's patient out of Range 1 too), unless the
+/// <item>called off, with the reason (never rolled; what the sides paid is refunded), when the target is now out of the
+/// melee weapon's reach, beyond the ranged weapon's Extreme range, behind a wall (no line of sight) or out of the attacker's
+/// side's sight (it saw or sensed it when the attack was built and does neither now: the attacker's own eye, or with
+/// Shared vision the party's, as building allows; a medical action's patient out of Range 1 too), unless the
 /// GM allowed the attack anyway (<see cref="TargetingAttackerData.MapOverride"/>); players read the reason, so it never
 /// gives a distance (<see cref="ExchangeAtResolution.GmDetail"/> has the numbers, for the GM);</item>
 /// <item>else, against a ranged attack: an attacker who moved since is moving (-2 AV), a defender who moved since is
@@ -32,8 +33,9 @@ internal sealed record MapTokenPlace(double X, double Y, double Elevation, doubl
 /// where the tokens are and how the defender's lies now; against melee and ranged, the light's modifier from the light
 /// on the target now. Each only where the value still equals the one default it was filled in from (the attacker's
 /// from the facts the attack was built with, <see cref="TargetingAttackerData.MapFilledFrom"/>; the defense's from what
-/// its lock-in recorded, <see cref="TargetingDefenderData.MapFactsAtLockIn"/> and <see cref="TargetingDefenderData.MapPosture"/>,
-/// else the attack's facts now): a value a side changed by hand stays theirs.</item>
+/// its lock-in recorded, <see cref="TargetingDefenderData.MapFactsAtLockIn"/>, else the attack's facts now; its posture
+/// from the token as the defense was built, <see cref="TargetingDefenderData.MapPostureBuiltFrom"/>, else as it was locked
+/// in, <see cref="TargetingDefenderData.MapPosture"/>, else the facts): a value a side changed by hand stays theirs.</item>
 /// </list>
 /// Firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's facts, or a
 /// map that can't tell now (no scene, a token gone), resolves as it is.
@@ -121,8 +123,10 @@ public static class MapResolution
                 defenseChanges.Add($"{defenderName} moved: +2 TV");
             }
             // Prone or crouching (stage 21): as the defender's token lies now, where the defense's posture is the one the
-            // map filled in (its token as the defense was locked in; else the facts it was built from)
-            if (PostureIs(defense, defense.MapPosture ?? defenseFrom.TargetPosture) && !PostureIs(defense, now.TargetPosture))
+            // map filled in: from the token as it lay when the defense was built (the panel opening, the agent's defend),
+            // else as it lay when the defense was locked in, else the attack's facts
+            var postureFrom = defense.MapPostureBuiltFrom ?? defense.MapPosture ?? defenseFrom.TargetPosture;
+            if (PostureIs(defense, postureFrom) && !PostureIs(defense, now.TargetPosture))
             {
                 isProne = now.TargetPosture == TokenPosture.Prone;
                 isCrouching = now.TargetPosture == TokenPosture.Crouching;
@@ -175,7 +179,8 @@ public static class MapResolution
         if (type == TargetingActionType.Medical && !now.InReach(GameRules.MeleeReach))
             return ($"{targetName} is out of reach: a medical action needs the patient within {MeleeReach.Describe(GameRules.MeleeReach)}.",
                 $"{targetName} is {Meters(now)} m away, edge to edge.");
-        // Out of sight: seen or sensed when the attack was built (by the attacker's own eye), neither now
+        // Out of sight: seen or sensed when the attack was built, neither now, by the attacker's side (its own eye, or with
+        // Shared vision the party's: MapTargetFacts.TargetSighting, as building allows a target)
         if (then.TargetSighting != MapSighting.Unseen && now.TargetSighting == MapSighting.Unseen)
             return ($"{attackerName} can't see {targetName} any more.",
                 $"{targetName} is {Meters(now)} m away (Range {now.RangeValue}), in line of sight but neither seen nor sensed.");
@@ -230,17 +235,15 @@ public static class MapResolution
 /// Stage 19: the map's facts taken again as each targeted exchange resolves (<see cref="IExchangeResolutionCheck"/>,
 /// asked by <see cref="TargetingInteractionManager"/>): reads the table's active scene server-side
 /// (<see cref="MapQueries.GetFactsAtResolutionAsync"/>, in a scope of its own, apart from the caller's flow) and applies
-/// <see cref="MapResolution"/>. A map that can't be read resolves the exchange as it is.
+/// <see cref="MapResolution"/>. A map that can't be read throws, and the manager resolves the exchange as it is (logged).
 /// </summary>
 public sealed class MapResolutionCheck : IExchangeResolutionCheck
 {
     private readonly IServiceScopeFactory _scopes;
-    private readonly ILogger<MapResolutionCheck> _logger;
 
-    public MapResolutionCheck(IServiceScopeFactory scopes, ILogger<MapResolutionCheck> logger)
+    public MapResolutionCheck(IServiceScopeFactory scopes)
     {
         _scopes = scopes;
-        _logger = logger;
     }
 
     /// <inheritdoc />
@@ -249,23 +252,17 @@ public sealed class MapResolutionCheck : IExchangeResolutionCheck
         // Only what the map filled in or refused can change: an attack built without its facts, or fired blind, is as it is
         if (attack.FiredBlind || attack.Map is not { Known: true })
             return null;
-        try
+        // A read that fails throws: the manager logs it and resolves the exchange as it is (a failed read isn't "no map
+        // facts", which an attack replaced meanwhile is read again for)
+        var now = await Detached(async () =>
         {
-            var now = await Detached(async () =>
-            {
-                await using var scope = _scopes.CreateAsyncScope();
-                return scope.ServiceProvider.GetService<MapQueries>() is { } map
-                    ? await map.GetFactsAtResolutionAsync(interaction.TableId, interaction.AttackerId, interaction.DefenderId)
-                    : MapTargetFacts.Unknown;
-            });
-            string attackerName = interaction.AttackerName, defenderName = interaction.DefenderName;
-            return (a, d) => MapResolution.Apply(a, d, now, attackerName, defenderName);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Reading the map again for exchange {InteractionId} failed; it resolves as it is", interaction.InteractionId);
-            return null;
-        }
+            await using var scope = _scopes.CreateAsyncScope();
+            return scope.ServiceProvider.GetService<MapQueries>() is { } map
+                ? await map.GetFactsAtResolutionAsync(interaction.TableId, interaction.AttackerId, interaction.DefenderId)
+                : MapTargetFacts.Unknown;
+        });
+        string attackerName = interaction.AttackerName, defenderName = interaction.DefenderName;
+        return (a, d) => MapResolution.Apply(a, d, now, attackerName, defenderName);
     }
 
     // Away from the caller's async flow (its HTTP request, its unit of work), as ExchangePayments runs its steps

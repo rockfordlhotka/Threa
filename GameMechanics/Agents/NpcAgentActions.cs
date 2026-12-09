@@ -357,10 +357,11 @@ public class NpcAgentActions
 
         if (done?.State != TargetingState.Resolved || done.Resolution is null)
         {
-            // Stage 19: called off as it came to resolve (the map read again: out of reach, range or sight); refunded
+            // Stage 19: called off as it came to resolve (the map read again: out of reach, range or sight); the exchange's
+            // settling gives the cost back, apart from this (it may not have yet)
             if (CalledOffAtResolution(interaction.InteractionId) is { } off)
                 return AgentActionResult.From(AgentActionOutcome.Cancelled,
-                    $"The attack on {plan.Target.CharacterName} was called off as it resolved: {off.CancelReason} Its cost was refunded.", proposal.Id);
+                    $"The attack on {plan.Target.CharacterName} was called off as it resolved: {off.CancelReason} Anything paid for it will be refunded.", proposal.Id);
             // Called off by the target or the GM (the exchange gives the cost back, and the parry
             // mode it ended), or nobody answered in time: call it off. If it resolved meanwhile,
             // go on with the result
@@ -521,9 +522,11 @@ public class NpcAgentActions
     /// <summary>
     /// Whether the battle map says the NPC is prone or crouching against an attack on it (its token's posture, against
     /// a ranged attack: <see cref="Map.MapTargeting.DefenderProne"/>, <see cref="Map.MapTargeting.DefenderCrouching"/>;
-    /// stage 21): the defaults when the agent doesn't say, as on a player's defense panel.
+    /// stage 21): the defaults when the agent doesn't say, as on a player's defense panel, and the posture they come from
+    /// (<see cref="Map.MapTargeting.DefenderPosture"/>; null when the map suggests none), which the defense keeps
+    /// (stage 19, <see cref="DefenseChoices.MapPostureBuiltFrom"/>).
     /// </summary>
-    public async Task<(bool Prone, bool Crouching)> GetSuggestedPostureAsync(Guid tableId, Guid interactionId)
+    public async Task<(bool Prone, bool Crouching, Threa.Dal.Dto.TokenPosture? From)> GetSuggestedPostureAsync(Guid tableId, Guid interactionId)
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
         // As the NPC's token stands now (it may have dropped prone since the attack was made); a map that can't be read
@@ -538,7 +541,8 @@ public class NpcAgentActions
             _logger?.LogWarning(ex, "Reading the posture of NPC {NpcId} at table {TableId} failed; using the attack's map facts", interaction.DefenderId, tableId);
             now = null;
         }
-        return (Map.MapTargeting.DefenderProne(interaction.AttackerData, now), Map.MapTargeting.DefenderCrouching(interaction.AttackerData, now));
+        return (Map.MapTargeting.DefenderProne(interaction.AttackerData, now), Map.MapTargeting.DefenderCrouching(interaction.AttackerData, now),
+            Map.MapTargeting.DefenderPosture(interaction.AttackerData, now));
     }
 
     /// <summary>
@@ -582,6 +586,7 @@ public class NpcAgentActions
             IsMoving = choices.IsMoving,
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
+            MapPostureBuiltFrom = choices.MapPostureBuiltFrom,
             Cover = choices.Cover,
             Size = choices.Size,
             LightTV = choices.LightTV
@@ -631,9 +636,10 @@ public class NpcAgentActions
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 CalledOffAtResolution(interactionId) is { } off
                     // Stage 19: the map, read again as the exchange resolved, called it off. This lock-in may have charged
-                    // the defense first (it confirmed, and so resolved, the exchange): then that charge was given back
+                    // the defense first (it confirmed, and so resolved, the exchange): then that charge is owed back, and the
+                    // exchange's settling gives it back (not necessarily yet)
                     ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened" +
-                      (lockIn.Refunded && CombatService.GetDefenseCost(defense) != null ? "; the defense's cost was refunded." : ".")
+                      (lockIn.RefundOwed && CombatService.GetDefenseCost(defense) != null ? "; the defense's cost will be refunded." : ".")
                     : $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
         if (!lockIn.Confirmed)
             return AgentActionResult.From(AgentActionOutcome.Failed,
@@ -648,7 +654,8 @@ public class NpcAgentActions
             var refund = CombatService.GetDefenseCost(defense) != null ? "; the defense's cost was refunded." : ".";
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 CalledOffAtResolution(interactionId) is { } off
-                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened{refund}"
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened" +
+                      (refund == "." ? "." : "; the defense's cost will be refunded.")
                     : $"{plan.Interaction.AttackerName} called off the attack; nothing happened{(refund == "." ? "." : ", and the defense's cost was refunded.")}", proposal.Id);
         }
         if (done.State != TargetingState.Resolved || done.Resolution is null)

@@ -165,9 +165,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
             // Stage 21: prone and crouching from the token's posture now (not when the attack was made) unless the agent says
-            var (mapProne, mapCrouching) = prone == null || crouching == null
+            // (stage 19: the posture they came from is kept on the defense, so a default the agent left follows the token
+            // at resolution)
+            var (mapProne, mapCrouching, postureFrom) = prone == null || crouching == null
                 ? await actions.GetSuggestedPostureAsync(tableId, interactionId)
-                : (false, false);
+                : (false, false, null);
             var isProne = prone ?? mapProne;
             var isCrouching = crouching ?? mapCrouching;
             // Stage 20: null keeps the NPC's species' size
@@ -177,7 +179,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
             {
                 CostType = costType, APBoost = ap, FATBoost = fat,
-                IsMoving = isMoving, IsProne = isProne, IsCrouching = isCrouching, Cover = coverType, Size = targetSize, LightTV = lightTV
+                IsMoving = isMoving, IsProne = isProne, IsCrouching = isCrouching, MapPostureBuiltFrom = postureFrom,
+                Cover = coverType, Size = targetSize, LightTV = lightTV
             });
             if (defenseType is null)
             {
@@ -200,6 +203,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 IsMoving = isMoving,
                 IsProne = isProne,
                 IsCrouching = isCrouching,
+                MapPostureBuiltFrom = postureFrom,
                 Cover = coverType,
                 Size = targetSize,
                 LightTV = lightTV

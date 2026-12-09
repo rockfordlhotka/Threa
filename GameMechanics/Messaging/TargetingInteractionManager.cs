@@ -400,13 +400,15 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         // (reading is async), for the attack as it is; the rule is applied under the lock, to the sides exactly as they
         // resolve (the facts are the tokens', whichever attack they were read for). Only when nothing was read for an
         // attack replaced meanwhile (it had no map facts then) is it read again; replaced again with still nothing read,
-        // the exchange is called off (refunded): it never resolves unchecked
+        // the exchange is called off: it never resolves unchecked. A read that failed (threw) resolves as it is, logged
         TargetingResolutionData resolution = null!;
         string? callOff = null;
         for (int read = 0; ; read++)
         {
             ExchangeResolutionRule? rule = null;
             TargetingAttackerData? readFor = null;
+            // A read that threw isn't "no map facts": it resolves as it is (logged), never read again or called off
+            bool readFailed = false;
             if (_resolutionCheck != null)
             {
                 lock (LockFor(interactionId))
@@ -422,6 +424,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                     catch (Exception ex)
                     {
                         // The map can't be read: the exchange resolves as its sides left it
+                        readFailed = true;
                         _logger.LogWarning(ex, "Reading interaction {InteractionId}'s check at resolution failed; it resolves as it is", interactionId);
                     }
                 }
@@ -450,7 +453,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                     return null;
                 }
 
-                if (rule == null && _resolutionCheck != null && !ReferenceEquals(readFor, interaction.AttackerData))
+                if (rule == null && !readFailed && _resolutionCheck != null && !ReferenceEquals(readFor, interaction.AttackerData))
                 {
                     // Nothing was read for the attack as it was (it had no map facts), and it was replaced meanwhile:
                     // read for the attack as it is now, once; replaced again, call it off rather than roll unchecked

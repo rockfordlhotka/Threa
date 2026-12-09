@@ -131,11 +131,13 @@ now, and `Map.MapResolution.Apply` either
   `CalledOffAtResolution`) instead of rolling, in the same locked step that decided it (no resolve or cancel
   can land in between), so it is refunded as any called-off exchange (both sides, once, on the stored
   characters); the lock-in that would have resolved it returns **Ended** with "This exchange was called
-  off: <reason>", the table's log gets one line ("Ligo's attack on Brigand was called off and refunded:
-  ..."; the end of the round doesn't log it twice), the modal says why ("Anything paid for it was
-  refunded."). A reason never gives a distance or range value (players read it, and mustn't learn where a
-  token they don't see is); the numbers go to a GM-only log line. A lock-in whose confirmation resolved
-  the exchange and saw it called off returns Ended with `Refunded` when it had charged the side; or
+  off: <reason>", the table's log gets one line ("Ligo's attack on Brigand was called off: ..."; the end of
+  the round doesn't log it twice; logged after the books are done, in its own try/catch, so a log subscriber
+  that throws can't skip a refund), the modal says why ("Anything paid for it will be refunded."). A reason
+  never gives a distance or range value (players read it, and mustn't learn where a token they don't see
+  is); the numbers go to a GM-only log line. A lock-in whose confirmation resolved the exchange and saw it
+  called off returns Ended with `RefundOwed` when it had charged the side (owed back: the settling gives it,
+  at once or retried; nothing says "refunded" before it has); or
 - **changes what the map filled in** (moving, range, cover, prone/crouching, light; a value a side changed by
   hand stays): the exchange resolves with the changed sides, which become its `AttackerData`/`DefenderData`
   (what the hit and the attacker's aftermath read), and the result lists the changes
@@ -144,13 +146,15 @@ now, and `Map.MapResolution.Apply` either
 Nothing is charged or refunded differently: the costs were paid at lock-in and stay as they were (the
 defense's lock-in only records what its map defaults were filled in from, the attack's facts then and how
 the defender's token lies, `TargetingDefenderData.MapFactsAtLockIn`/`MapPosture`, so a map-filled value can
-be told from one set by hand). The map's facts are read once, before the exchange's lock (reading is
+be told from one set by hand; the posture the defense was built from, `MapPostureBuiltFrom`, set by its
+builder, comes before the lock-in's). The map's facts are read once, before the exchange's lock (reading is
 async), and the check is a pure rule the manager applies under the lock to the sides exactly as they
 resolve. Under that lock it first checks that both sides are still locked in: a side unconfirmed (and
 refunded) while the facts were read is never rolled, and its re-confirm resolves the exchange then. Only
 when nothing was read for an attack replaced meanwhile (it had no map facts) is it read once more; replaced
 again, the exchange is called off ("the exchange kept changing as it resolved; try again."), refunded: it
-is never resolved unchecked. A map that can't be read resolves the exchange as its sides left it (logged). This is the one way a defender's own movement can end an attack the attacker has locked in
+is never resolved unchecked. A map that can't be read (the read throws) resolves the exchange as its sides
+left it (logged): a failed read isn't "no map facts", so it is never read again or called off for it. This is the one way a defender's own movement can end an attack the attacker has locked in
 (stepping out of reach or out of sight before it resolves: Rocky's rule).
 
 ## End of round

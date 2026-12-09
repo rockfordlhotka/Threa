@@ -732,6 +732,15 @@ public class TargetingDefenderData
     /// </summary>
     public int DamageClass { get; init; } = 1;
 
+    /// <summary>
+    /// Stage 19: the posture of the defender's token that <see cref="IsProne"/>/<see cref="IsCrouching"/> were filled in
+    /// from when this defense was built (stage 21, <see cref="global::GameMechanics.Map.MapTargeting.DefenderPosture"/>:
+    /// the token as it lay then, e.g. when the defense panel opened), or null when the map filled nothing in (melee, no
+    /// map) or the builder didn't say. At resolution prone/crouching that still match it are the map's and follow the
+    /// token as it lies then; any other was set by hand. The builders set it (<see cref="DefenseChoices.MapPostureBuiltFrom"/>).
+    /// </summary>
+    public Threa.Dal.Dto.TokenPosture? MapPostureBuiltFrom { get; init; }
+
     // Stage 19: what the defense's map defaults were filled in from, recorded when it is locked in
     // (ExchangePayments.LockInDefenseAsync, against an attack with the map's facts): the attack's facts then and how the
     // defender's token lay (stage 21's posture is read from the token, not the facts). At resolution a value equal to the
@@ -765,6 +774,7 @@ public class TargetingDefenderData
         IsCrouching = isCrouching,
         MapFactsAtLockIn = mapFacts,
         MapPosture = mapPosture,
+        MapPostureBuiltFrom = MapPostureBuiltFrom,
         Size = Size,
         DefenseCostType = DefenseCostType,
         APBoost = APBoost,

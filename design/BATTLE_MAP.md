@@ -1734,7 +1734,8 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
   the server's own reading, whatever the caller sent): the attack's facts then (`TargetingDefenderData.MapFactsAtLockIn`,
   internal; a defense locked in before the attack's melee re-read keeps the built facts) and, against a ranged attack,
   how the defender's token lies (`MapPosture`, internal, read with `MapQueries.PostureOfAsync`: stage 21 fills the
-  posture from the token, not the facts); without a record (a defense not locked in through it), the attack's facts
+  posture from the token, not the facts; the posture the defense was built from, `MapPostureBuiltFrom`, comes first,
+  below); without a record (a defense not locked in through it), the attack's facts
   now. The defense's `Cover` against the suggested cover, `IsMoving` against `TargetMoving`, `LightTV` against the
   light's modifier (stage 16's light: it fits the same way, so it is built: melee and ranged), and, against a ranged
   attack, `IsProne`/`IsCrouching` against the posture (stage 21, below). A value set by hand to exactly the map's
@@ -1757,11 +1758,13 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
   its weapon's reach; no line of sight; a medical action's patient out of Range 1: default; for Rocky, the decision
   names melee and ranged, and a patient who walked away can't be treated either), beyond the ranged weapon's Extreme
   range ("Brigand is out of range: beyond the Bow's Extreme range."), or **out of sight**: the
-  attacker saw or sensed the target (stage 16's own eye, `MapTargetFacts.TargetSighting`) when the attack was built and
-  neither sees nor senses it now ("Ligo can't see Brigand any more."). Only sensed (within 1.5 m in the dark) isn't out
-  of sight: the light's modifier follows instead (+2 melee, +4 ranged). An attack whose target was already unseen when
-  built (the GM's NPC attacking at +4, the party's Shared vision) isn't called off for sight, only for a wall (default;
-  for Rocky). Each reason ends "(The map was read again as the exchange resolved.)". The reason reaches both sides'
+  attacker's side saw or sensed the target when the attack was built and neither sees nor senses it now ("Ligo can't
+  see Brigand any more."). The side is as building allows a target (`MapTargetFacts.TargetSighting`): the attacker's
+  own eye (stage 16), or for a player character with Shared vision the party's too, the best of them (`SceneEye.Sees`
+  less `Sensed` is seen, `Sensed` only sensed; review round 3), so a target only Alia saw is called off once nobody on
+  the side sees it. Only sensed (within 1.5 m in the dark) isn't out of sight: the light's modifier follows instead (+2
+  melee, +4 ranged). An attack whose target was already unseen when built (the GM's NPC attacking at +4) isn't called
+  off for sight, only for a wall (default; for Rocky). Each reason ends "(The map was read again as the exchange resolved.)". The reason reaches both sides'
   players (the modals, the table's log), and a player mustn't learn where a token they don't see is (an attacker in
   fog, a GM-hidden NPC), so **no reason gives a distance or range value** ("Ligo is out of range: beyond the Bow's
   Extreme range.", "...is out of reach: the Sword reaches Range 1 (1 m).", "...can't be seen from here: the map shows
@@ -1771,36 +1774,45 @@ allowed the attack) calls the exchange off with the reason, refunded; the result
   7."). An attack the GM allowed anyway
   (`MapOverride`) is never called off; beyond Extreme it is shot at Extreme. The manager cancels it
   (`TargetingInteraction.CancelReason`, `CalledOffAtResolution`) instead of rolling: `ExchangePayments` refunds both
-  sides as for any called-off exchange, the lock-in returns Ended with "This exchange was called off: <reason>", the
-  table's log gets "Ligo's attack on Brigand was called off and refunded: <reason>" (once; the end of the round adds no
-  second line), the targeting modal says why ("... Anything paid for it was refunded.": a passive defense paid nothing).
+  sides as for any called-off exchange (its books first, then the log lines, each publish in its own try/catch: a log
+  subscriber that throws can't skip a refund), the lock-in returns Ended with "This exchange was called off: <reason>",
+  the table's log gets "Ligo's attack on Brigand was called off: <reason>" (once; the end of the round adds no second
+  line), the targeting modal says why ("... Anything paid for it will be refunded.": a passive defense paid nothing).
+  Nothing claims a refund before the settling has made it (a refund that fails is retried).
 - **As it is**: firing blind at a spot keeps its own rules (nothing is taken again); an attack built without the map's
   facts (no map up, a token missing, a target the side didn't see), or a map that can't tell now (no scene, a token
-  gone), resolves as it is.
+  gone), resolves as it is. So does a read that fails (throws): the manager logs it and resolves as it is; a failed
+  read is never taken for "no map facts", so it isn't read again or called off as "kept changing".
 - **Posture** (stage 21): against a ranged attack, a map-filled `IsProne`/`IsCrouching` follows the defender's token
   as it lies at resolution (`MapTargetFacts.TargetPosture` now), as stage 21 fills it in: prone, crouching (+2 TV each)
-  or standing. Melee, as stage 21: posture isn't a melee modifier.
+  or standing. "Map-filled" is judged against the posture the default came from when the defense was **built**
+  (`TargetingDefenderData.MapPostureBuiltFrom`, from `MapTargeting.DefenderPosture`: set by the defense panel when it
+  opens, the agent's `defend` and the end of the round's passive defense; review round 3), else the token as the
+  defense was locked in (`MapPosture`), else the attack's facts: filled in prone, then stood up before locking in, the
+  +2 goes. Melee, as stage 21: posture isn't a melee modifier.
 - **NPC agents**: their exchanges resolve the same way. `attack`'s and `defend`'s results say what changed ("On the
   map as it resolved: ...", `AgentExchangeResult.MapChanges`), or why it was called off as it resolved ("...was called
-  off as it resolved: <reason> Its cost was refunded."; a defense says the refund only when it cost something, not a
-  passive defense or a free parry, and, when its own lock-in resolved the exchange, only when that lock-in charged it:
-  `LockInResult.Refunded`); the `attack`, `defend` and `get_pending_attacks` descriptions and SKILL.md say the facts
-  are taken again.
+  off as it resolved: <reason> Anything paid for it will be refunded."; a defense says "the defense's cost will be
+  refunded" only when it cost something, not a passive defense or a free parry, and, when its own lock-in resolved the
+  exchange, only when that lock-in charged it: `LockInResult.RefundOwed`, owed back, not yet given); the `attack`,
+  `defend` and `get_pending_attacks` descriptions and SKILL.md say the facts are taken again.
 - Tests: `MapResolutionTests` (deterministic dice, on a scene: the defender moved (+2 TV) or not, the attacker moved
   (-2 AV), a move away and back, a melee shuffle within reach changing nothing, the range category following the map,
   a range set by hand kept, someone stepping into the line of fire (½ cover, named), cover and moving changed by hand
   kept, an attacker's unticked moving kept; out of reach called off and both sides refunded with the log line, or kept
   when the GM allowed it; beyond Extreme called off, or shot at Extreme when allowed; behind a wall called off; firing
   blind unchanged; the end of the round resolving with the map now, and calling one off once; a call-off reason without
-  a distance for a shown and a GM-hidden attacker, with the GM-only line giving it; the defender's posture followed
-  (prone, crouching, stood up since) or kept when set by hand (prone unticked while prone included), and not for melee; a
+  a distance for a shown and a GM-hidden attacker, with the GM-only line giving it; a log subscriber that throws not
+  skipping the refunds; a target only the party (Shared vision) sensed called off once nobody on the side senses it; the
+  defender's posture followed (prone, crouching, stood up since; changed between building and locking in) or kept when
+  set by hand (prone unticked while prone included), and not for melee; a
   melee defense locked in before the attack's re-read whose light still follows the map; `MapResolution.Apply`'s light
   changes, a melee light filled in from the facts now followed, one set by hand (to the build's default, or to any
   value) kept, out of sight, the moving flags, a medical patient out of reach with the GM's numbers, no map then or
   now) and `ExchangeResolutionCheckTests` (the manager with a fake check: concurrent resolves and a cancel give one
   outcome everyone sees, a call-off made in the step that decides it, a defense or an attack unconfirmed while read
   never rolled until confirmed again, an attack replaced while read checked as it is, a read that fails resolving as
-  is).
+  is, also with the attack replaced meanwhile, without a second read).
 
 ### Prone and crouching (stage 21)
 

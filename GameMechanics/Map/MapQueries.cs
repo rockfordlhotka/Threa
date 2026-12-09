@@ -123,10 +123,11 @@ public sealed record MapTargetFacts
     public bool TargetMoving { get; init; }
 
     /// <summary>
-    /// Whether the attacker saw the target, only sensed it (within 1.5 m in the dark) or neither, by its own eye
-    /// (stage 16's rules sight, <see cref="SceneRulesSight.SightingOf"/>; Seen when the map can't tell). Stage 19: a
-    /// target the attacker saw or sensed when the facts were taken and neither sees nor senses at resolution is out of
-    /// sight (<see cref="MapResolution"/>).
+    /// Whether the attacker's side saw the target, only sensed it (within 1.5 m in the dark) or neither: the attacker's
+    /// own eye (stage 16's rules sight, <see cref="SceneRulesSight.SightingOf"/>), or for a player character with Shared
+    /// vision the party's too, as building allows a target the party sees (the best of them; Seen when the map can't
+    /// tell). Stage 19: a target the side saw or sensed when the facts were taken and neither sees nor senses at
+    /// resolution is out of sight (<see cref="MapResolution"/>).
     /// </summary>
     public MapSighting TargetSighting { get; init; } = MapSighting.Seen;
 
@@ -275,6 +276,9 @@ public sealed class MapQueries
         var rules = await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, gameTime, attackerId);
         // Stage 18: who may be named in the line of fire (worked out once, when someone is in the way)
         Func<SceneTokenDto, bool>? named = null;
+        // Stage 19: the party's sight with Shared vision (worked out once, when the attacker's own eye doesn't see a target)
+        Func<Guid, MapSighting>? partySighting = null;
+        bool partyRead = false;
         foreach (var id in ids)
         {
             if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.ShownTo(target, scene.Scene.Document, found)))
@@ -299,6 +303,19 @@ public sealed class MapQueries
                     named ??= await NamedInTheWayAsync(scene, attacker, seen, rules, found);
                     people = Named(scene, people, named);
                 }
+                // Stage 19: whether the attacker's side saw or sensed it, as building allows a target: the attacker's own
+                // eye, or with Shared vision the party's (SideSeesAsync's rule), whichever sees it best
+                var sighting = rules?.SightingOf(target) ?? MapSighting.Seen;
+                if (sighting != MapSighting.Seen)
+                {
+                    if (!partyRead)
+                    {
+                        partySighting = await PartySightingAsync(scene, attacker);
+                        partyRead = true;
+                    }
+                    if (partySighting?.Invoke(target.Id) is { } party && party > sighting)
+                        sighting = party;
+                }
                 // A token moved this round only in combat (round end and combat's end clear it)
                 result[id] = Facts(from, to, scene.Walls).WithPeople(people) with
                 {
@@ -308,8 +325,8 @@ public sealed class MapQueries
                     TargetLight = rules?.LightOn(target) ?? MapSeenLight.Bright,
                     AttackerLightLevel = rules?.LightAt(attacker),
                     TargetLightLevel = rules?.LightAt(target),
-                    // Stage 19: where both stood and whether the attacker saw or sensed it, to compare at resolution
-                    TargetSighting = rules?.SightingOf(target) ?? MapSighting.Seen,
+                    // Stage 19: where both stood and whether the attacker's side saw or sensed it, to compare at resolution
+                    TargetSighting = sighting,
                     AttackerPlace = Place(attacker, scene.MetersPerSquare),
                     TargetPlace = Place(target, scene.MetersPerSquare)
                 };
@@ -557,6 +574,20 @@ public sealed class MapQueries
         var through = scene.Scene.VisionMode == SceneVisionMode.Shared ? vision.Party : [characterId];
         return through.Where(vision.Eyes.ContainsKey)
             .SelectMany(c => vision.Eyes[c].Sees.Append(vision.Eyes[c].TokenId)).ToHashSet();
+    }
+
+    // Stage 19: how a player character's party sees each token with Shared vision (SideSeesAsync's eyes): Seen by any of
+    // them, else only Sensed (stage 16: `SceneEye.Sensed`, shown but unseen for the rules), else Unseen. Null for an NPC
+    // (its own eye) or without Shared vision (the character's own eye, the rules sight, already says)
+    private async Task<Func<Guid, MapSighting>?> PartySightingAsync(ActiveMapScene scene, SceneTokenDto attacker)
+    {
+        if (!SceneVisibility.IsPartyToken(attacker) || scene.Scene.VisionMode != SceneVisionMode.Shared)
+            return null;
+        var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table));
+        var eyes = vision.Party.Where(vision.Eyes.ContainsKey).Select(c => vision.Eyes[c]).ToList();
+        return id => eyes.Any(e => e.Sees.Contains(id) && !e.Sensed.Contains(id)) ? MapSighting.Seen
+            : eyes.Any(e => e.Sensed.Contains(id)) ? MapSighting.Sensed
+            : MapSighting.Unseen;
     }
 
     // Stage 18: whom the attacker's side may be told is in the line of fire (never a hidden NPC's name to a player): a

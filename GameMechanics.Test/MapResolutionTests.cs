@@ -378,23 +378,29 @@ public class MapResolutionTests : TestBase
         await Scenes.SetTokenPostureAsync(token.Id, posture);
     }
 
-    /// <summary>The defense locked in first (with the token lying <paramref name="atDefense"/>), then the token lies
-    /// <paramref name="atResolution"/>, then the attack is locked in: the exchange resolves.</summary>
+    /// <summary>The defense built with the token lying <paramref name="atDefense"/> and locked in first (with it lying
+    /// <paramref name="atLockIn"/>, when given), then the token lies <paramref name="atResolution"/>, then the attack is
+    /// locked in: the exchange resolves.</summary>
     private async Task<TargetingInteraction> DefendThenResolveAsync(int ligo, int brigand, TargetingAttackerData attack,
-        TokenPosture atDefense, TokenPosture atResolution, Func<TargetingDefenderData, TargetingDefenderData>? byHand = null)
+        TokenPosture atDefense, TokenPosture atResolution, Func<TargetingDefenderData, TargetingDefenderData>? byHand = null,
+        TokenPosture? atLockIn = null)
     {
         var id = await StartAsync(ligo, brigand, attack);
         await SetPostureAsync(brigand, atDefense);
         var defense = Passive(attack);
-        // As the defense panel starts it: prone/crouching from the token as it lies when the defense is built
+        // As the defense panel starts it: prone/crouching from the token as it lies when the defense is built, and the
+        // posture they came from (stage 19: MapPostureBuiltFrom)
         defense = new TargetingDefenderData
         {
             DefenseType = defense.DefenseType, DodgeAS = defense.DodgeAS, Cover = defense.Cover, IsMoving = defense.IsMoving,
             LightTV = defense.LightTV,
-            IsProne = MapTargeting.DefenderProne(attack, atDefense), IsCrouching = MapTargeting.DefenderCrouching(attack, atDefense)
+            IsProne = MapTargeting.DefenderProne(attack, atDefense), IsCrouching = MapTargeting.DefenderCrouching(attack, atDefense),
+            MapPostureBuiltFrom = MapTargeting.DefenderPosture(attack, atDefense)
         };
         if (byHand != null)
             defense = byHand(defense);
+        if (atLockIn is { } lying)
+            await SetPostureAsync(brigand, lying);
         var lockIn = await Payments.LockInDefenseAsync(Caller, id, defense);
         Assert.IsTrue(lockIn.Confirmed, lockIn.Message);
         await SetPostureAsync(brigand, atResolution);
@@ -462,6 +468,29 @@ public class MapResolutionTests : TestBase
         Assert.AreEqual(6, interaction.Resolution.DefenderTV);
     }
 
+    // Review round 3 of #333: the defense's posture is the map's when it matches the token as it lay when the defense was
+    // BUILT (the panel opening), not when it was locked in: filled in prone, the Brigand stands before locking in and
+    // stays up, so the +2 goes (and the other way round)
+    [TestMethod]
+    [DataRow(TokenPosture.Prone, TokenPosture.Standing, false, "Brigand is now standing: no +2 TV for prone or crouching",
+        DisplayName = "Filled in prone, stood up before lock-in: no +2")]
+    [DataRow(TokenPosture.Standing, TokenPosture.Prone, true, "Brigand is now prone: +2 TV",
+        DisplayName = "Filled in standing, dropped prone before lock-in: +2")]
+    public async Task Resolve_PostureChangedBetweenBuildAndLockIn_FollowsTheTokenFromWhatItWasBuiltFrom(TokenPosture atBuild,
+        TokenPosture atLockInAndAfter, bool prone, string change)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync();
+        var attack = Bow(await Queries.GetFactsAsync(TableId, ligo, brigand));
+
+        var interaction = await DefendThenResolveAsync(ligo, brigand, attack, atBuild, atLockInAndAfter, atLockIn: atLockInAndAfter);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(prone, interaction.DefenderData!.IsProne);
+        Assert.AreEqual(6 + (prone ? 2 : 0), interaction.Resolution!.DefenderTV);
+        CollectionAssert.AreEqual(new[] { change }, interaction.Resolution.MapChanges);
+    }
+
     private async Task SetAmbientLightAsync(double ambient)
     {
         var scene = await Scenes.GetSceneAsync(_sceneId);
@@ -513,7 +542,7 @@ public class MapResolutionTests : TestBase
     #region Called off
 
     [TestMethod]
-    [DataRow(false, DisplayName = "Out of reach: called off and refunded")]
+    [DataRow(false, DisplayName = "Out of reach: called off, both sides refunded")]
     [DataRow(true, DisplayName = "The GM allowed it: it resolves")]
     public async Task Resolve_MeleeTargetSteppedOutOfReach_CalledOffAndRefundedUnlessTheGmAllowedIt(bool allowedByGm)
     {
@@ -544,14 +573,78 @@ public class MapResolutionTests : TestBase
         Assert.AreEqual("Brigand is out of reach: the Sword reaches Range 1 (1 m). (The map was read again as the exchange resolved.)",
             interaction.CancelReason);
         Assert.AreEqual(LockInStatus.Ended, lockIn.Status);
-        Assert.IsTrue(lockIn.Refunded, "The dodge this lock-in paid for was given back");
+        Assert.IsTrue(lockIn.RefundOwed, "The dodge this lock-in paid for is owed back (the settling gives it)");
         StringAssert.Contains(lockIn.Message, "out of reach");
         await Payments.SettleAsync(id);
         Assert.AreEqual((6, 10), await PoolsAsync(ligo), "The attack is refunded");
         Assert.AreEqual((6, 10), await PoolsAsync(brigand), "...and the dodge");
         lock (log)
-            Assert.IsTrue(log.Any(l => l.StartsWith("Ligo's attack on Brigand was called off and refunded: Brigand is out of reach")),
+            Assert.IsTrue(log.Any(l => l.StartsWith("Ligo's attack on Brigand was called off: Brigand is out of reach")),
                 string.Join(" | ", log));
+    }
+
+    // Review round 3 of #333: the call-off's log lines come after the books, so a log subscriber that throws (a page's
+    // handler) can't skip the refunds
+    [TestMethod]
+    public async Task Resolve_CalledOffWithALogSubscriberThatThrows_BothSidesStillRefunded()
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandX: 2.5);
+        var attack = Sword(await Queries.GetFactsAsync(TableId, ligo, brigand));
+        var id = await StartAsync(ligo, brigand, attack);
+        Assert.IsTrue((await Payments.LockInAttackAsync(Caller, id)).Confirmed);
+        await MoveAsync(brigand, 6.5, 1.5);
+        using var failing = Services!.GetRequiredService<IActivityLogService>().Subscribe(TableId, m =>
+        {
+            if (m.Message.Contains("called off"))
+                throw new InvalidOperationException("A page's log handler failed");
+        });
+
+        var lockIn = await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData
+        {
+            DefenseType = DefenseType.Dodge, DodgeAS = 9, DefenseCostType = ActionCostType.OneAPOneFat
+        });
+
+        Assert.AreEqual(LockInStatus.Ended, lockIn.Status, lockIn.Message);
+        Assert.IsTrue(Targeting.GetInteraction(id)!.CalledOffAtResolution);
+        Assert.IsTrue(lockIn.RefundOwed);
+        await Payments.SettleAsync(id);
+        Assert.AreEqual((6, 10), await PoolsAsync(ligo), "The attack is refunded");
+        Assert.AreEqual((6, 10), await PoolsAsync(brigand), "...and the dodge");
+    }
+
+    // Review round 3 of #333: out of sight is the attacker's side's sight, as building allows a target (with Shared vision,
+    // the party's). In the dark Ligo can't see the Brigand, but Alia, beside him, senses him: the shot is built. Alia walks
+    // off: nobody on Ligo's side sees or senses him any more, so it is called off; while she stays, it resolves
+    [TestMethod]
+    [DataRow(true, DisplayName = "Alia walks off: called off, out of sight")]
+    [DataRow(false, DisplayName = "Alia stays beside him: resolves")]
+    public async Task Resolve_TargetOnlyThePartySaw_CalledOffWhenThePartyLosesIt(bool aliaLeaves)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandX: 10.5);
+        var alia = await CharacterAsync("Alia", isNpc: false);
+        await Services!.GetRequiredService<ITableDal>().AddCharacterToTableAsync(
+            new TableCharacter { TableId = TableId, CharacterId = alia, PlayerId = PlayerId, JoinedAt = DateTime.UtcNow });
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = _sceneId, CharacterId = alia, Name = "Alia", X = 9.5, Y = 1.5 });
+        await SetAmbientLightAsync(0);
+        var facts = await Queries.GetFactsAsync(TableId, ligo, brigand);
+        Assert.AreNotEqual(MapSighting.Unseen, facts.TargetSighting, "The party senses him (Alia beside him)");
+        var attack = Bow(facts);
+        Assert.IsFalse(attack.IsRefusedByMap, attack.MapRefusal);
+        var id = await StartAsync(ligo, brigand, attack);
+        if (aliaLeaves)
+            await MoveAsync(alia, 9.5, 15.5);
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        if (aliaLeaves)
+        {
+            Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+            Assert.AreEqual("Ligo can't see Brigand any more. (The map was read again as the exchange resolved.)", interaction.CancelReason);
+        }
+        else
+            Assert.AreEqual(TargetingState.Resolved, interaction.State, interaction.CancelReason);
     }
 
     [TestMethod]
@@ -607,7 +700,7 @@ public class MapResolutionTests : TestBase
         lock (log)
         {
             var players = log.Where(l => !l.StartsWith("[GM] ")).ToList();
-            Assert.IsTrue(players.Any(l => l.Contains("was called off and refunded: Ligo is out of range")), string.Join(" | ", log));
+            Assert.IsTrue(players.Any(l => l.Contains("was called off: Ligo is out of range")), string.Join(" | ", log));
             Assert.IsFalse(players.Any(l => l.Contains(" m ") || l.Contains("Range 8")), string.Join(" | ", players));
             CollectionAssert.Contains(log, "[GM] Brigand's attack on Ligo, called off on the map: Ligo is 50.8 m away (Range 8); the Bow's Extreme range is 7.");
         }
@@ -692,7 +785,7 @@ public class MapResolutionTests : TestBase
         Assert.AreEqual((6, 10), await PoolsAsync(ligo), "Refunded before the round moves on");
         Assert.AreEqual(0, lines.Count, "Logged once, with the reason");
         lock (log)
-            Assert.AreEqual(1, log.Count(l => l.Contains("was called off and refunded: Brigand is out of range")), string.Join(" | ", log));
+            Assert.AreEqual(1, log.Count(l => l.Contains("was called off: Brigand is out of range")), string.Join(" | ", log));
     }
 
     #endregion

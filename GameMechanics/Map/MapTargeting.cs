@@ -128,8 +128,13 @@ public static class MapTargeting
     public static bool DefenderCrouching(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now = null) =>
         DefenderPosture(attack, now) == Threa.Dal.Dto.TokenPosture.Crouching;
 
-    // The defender's posture for a ranged attack: as its token stands now, else as the attack's facts have it
-    private static Threa.Dal.Dto.TokenPosture? DefenderPosture(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now) =>
+    /// <summary>
+    /// The defender's posture that <see cref="DefenderProne"/>/<see cref="DefenderCrouching"/> fill in from, against a
+    /// ranged attack: <paramref name="now"/> (its token as it lies when the defense is built), else as the attack's facts
+    /// have it; null for melee, medical or without a map. Stage 19: kept on the defense
+    /// (<see cref="Messaging.TargetingDefenderData.MapPostureBuiltFrom"/>) as what its default came from.
+    /// </summary>
+    public static Threa.Dal.Dto.TokenPosture? DefenderPosture(TargetingAttackerData attack, Threa.Dal.Dto.TokenPosture? now) =>
         attack.ActionType != TargetingActionType.RangedAttack ? null
         : now ?? (attack.Map is { Known: true } facts ? facts.TargetPosture : null);
 

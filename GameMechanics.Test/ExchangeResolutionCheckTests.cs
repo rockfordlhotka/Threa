@@ -248,4 +248,48 @@ public class ExchangeResolutionCheckTests
         Assert.AreEqual(TargetingState.Resolved, interaction.State);
         Assert.AreEqual(0, interaction.Resolution!.MapChanges.Count);
     }
+
+    // A read that fails isn't "no map facts": with the attack replaced meanwhile (its own lock-in still reading), it still
+    // resolves as it is (logged), never read again and never called off as "kept changing"
+    [TestMethod]
+    public async Task Resolve_ReadFailsWhileAttackReplaced_ResolvesAsItIsWithoutReadingAgain()
+    {
+        var check = new FakeCheck();
+        var manager = Manager(check);
+        var interaction = await ExchangeAsync(manager);
+        var replacement = Sword();
+        var secondReading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? relock = null;
+        var outcomes = new List<TargetingChange>();
+        manager.InteractionChanged += (_, e) => { lock (outcomes) if (e.Change is TargetingChange.Resolved or TargetingChange.Cancelled) outcomes.Add(e.Change); };
+        check.Read = async (n, i, _) =>
+        {
+            if (n == 1)
+            {
+                // The attack is replaced and locked in again; its own resolve is reading when this read fails
+                relock = Task.Run(() => manager.UpdateAttackerDataAsync(i.InteractionId, replacement, isConfirmed: true));
+                await secondReading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                throw new InvalidOperationException("no map");
+            }
+            if (n == 2)
+            {
+                secondReading.TrySetResult();
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            return null;
+        };
+
+        await ConfirmDefenseAsync(manager, interaction);
+
+        Assert.AreEqual(TargetingState.Resolved, interaction.State, "Resolved as it is, not called off");
+        Assert.IsFalse(interaction.CalledOffAtResolution);
+        Assert.AreSame(replacement, interaction.AttackerData, "With the attack as it is");
+        Assert.AreEqual(2, check.Reads, "The failed read isn't followed by another");
+
+        gate.SetResult();
+        await relock!;
+        lock (outcomes)
+            CollectionAssert.AreEqual(new[] { TargetingChange.Resolved }, outcomes, "One outcome");
+    }
 }
