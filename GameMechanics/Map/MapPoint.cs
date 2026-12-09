@@ -52,8 +52,8 @@ public readonly record struct MapPoint(double X, double Y)
 /// </summary>
 public readonly record struct MapFootprint(MapPoint Center, double SizeMeters = MapFootprint.HumanSize, double Elevation = 0)
 {
-    /// <summary>The footprint of a human-sized token: 1 m across.</summary>
-    public const double HumanSize = 1.0;
+    /// <summary>The footprint of a human-sized (Medium) token: 1 m across (<see cref="GameRules.MediumFootprintMeters"/>).</summary>
+    public const double HumanSize = GameRules.MediumFootprintMeters;
 
     public double Radius => Math.Max(0, SizeMeters) / 2;
 }

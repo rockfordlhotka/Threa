@@ -146,7 +146,10 @@
                             }
                         </div>
 
-                        @* Stage 20: the target's size starts at the species' size; the defender (or the GM) can change it *@
+                        @* Stage 20: the target's size starts at the species' size; the defender (or the GM) can change it.
+                           The attacker's read-only copy doesn't know it until the defender's side sends its data *@
+                        @if (SizeKnown)
+                        {
                         <div class="mt-2">
                             <label class="form-label" for="defenderSize">Size</label>
                             <select class="form-select form-select-sm" id="defenderSize" data-testid="defense-size"
@@ -164,6 +167,7 @@
                                 </small>
                             }
                         </div>
+                        }
                     </div>
                 }
 
@@ -411,6 +415,10 @@
         await OnDataChanged();
     }
 
+    // Stage 20: the defender's side knows its species' size (Options); the attacker's read-only copy has no
+    // DefenseOptions (None), so it shows the size, and counts it in the total, only once the defender's data arrives
+    private bool SizeKnown => !IsReadOnly || InitialData != null;
+
     private int GetTotalTVModifier()
     {
         int modifier = defenseTVBoost;
@@ -423,8 +431,8 @@
             CoverType.ThreeQuarters => 2,
             _ => 0
         };
-        // Stage 20: the target's size counts against a ranged attack (Tiny +2 ... Huge -2)
-        if (IsRangedAttack)
+        // Stage 20: the target's size counts against a ranged attack (Tiny +2 ... Huge -2), once known
+        if (IsRangedAttack && SizeKnown)
             modifier += RangeModifiers.GetSizeModifier(size);
         // Stage 16: the light stacks with cover
         return modifier + lightTV;

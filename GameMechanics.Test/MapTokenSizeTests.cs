@@ -435,6 +435,76 @@ public class MapTokenSizeTests : TestBase
         Assert.AreEqual(MapUpdateKind.TokensChanged, updates[0].Kind);
     }
 
+    [TestMethod]
+    public async Task SpeciesEdit_Deleted_ItsTokensMediumAndTheirMapsRedraw()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Archer, 1.5, 1.5), (w.Ogre, 5.5, 1.5));
+        var updates = new System.Collections.Generic.List<MapUpdateMessage>();
+        using var _ = Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add);
+
+        await Portal<SpeciesEdit>().DeleteAsync("Ogre");
+
+        Assert.AreEqual(1.0, MapTokenSize.Meters(await TokenOfAsync(sceneId, w.Ogre)), "An unknown species is Medium");
+        Assert.AreEqual(1, updates.Count);
+        Assert.AreEqual(sceneId, updates[0].SceneId);
+        Assert.AreEqual(MapUpdateKind.TokensChanged, updates[0].Kind);
+    }
+
+    [TestMethod]
+    public async Task SpeciesEdit_NewOverAStoredId_ComparesWithTheStoredSize()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Ogre, 5.5, 1.5));
+        var updates = new System.Collections.Generic.List<MapUpdateMessage>();
+        using var _ = Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add);
+
+        // A new species saved under the ogres' id replaces the stored one: still Large, nothing redraws
+        await SpeciesAsync("Ogre", TargetSize.Large);
+        Assert.AreEqual(0, updates.Count, "The same size as stored");
+
+        await SpeciesAsync("Ogre", TargetSize.Small);
+        Assert.AreEqual(1, updates.Count);
+        Assert.AreEqual(sceneId, updates[0].SceneId);
+        Assert.AreEqual(0.75, MapTokenSize.Meters(await TokenOfAsync(sceneId, w.Ogre)));
+    }
+
+    // ----- The character's species size -----
+
+    [TestMethod]
+    public async Task CharacterEdit_CreatedWithoutItsSpecies_SavedWithTheStoredSpeciesSize()
+    {
+        InitServices();
+        var human = await Portal<SpeciesEdit>().FetchAsync("Human");
+        human.Size = TargetSize.Large;
+        human = await human.SaveAsync();
+
+        var c = Portal<CharacterEdit>().Create(Gm);
+        c.Name = "Big";
+        Assert.AreEqual("Human", c.Species);
+        c = await c.SaveAsync();
+
+        Assert.AreEqual(TargetSize.Large, c.SpeciesSize, "Human's stored size, read on the save");
+        Assert.AreEqual(TargetSize.Large, (await Portal<CharacterEdit>().FetchAsync(c.Id)).SpeciesSize);
+    }
+
+    [TestMethod]
+    public async Task CharacterEdit_SpeciesSetDirectly_SizeFollowsOnTheSave()
+    {
+        var w = await SetupAsync();
+        var archer = await Portal<CharacterEdit>().FetchAsync(w.Archer);
+        Assert.AreEqual(TargetSize.Normal, archer.SpeciesSize);
+
+        archer.Species = "Pixie";
+        archer = await archer.SaveAsync();
+
+        Assert.AreEqual(TargetSize.Tiny, archer.SpeciesSize);
+
+        archer.Species = "NoSuchSpecies";
+        archer = await archer.SaveAsync();
+        Assert.AreEqual(TargetSize.Normal, archer.SpeciesSize, "A species not stored is Medium");
+    }
+
     // ----- TokenSizer (the GM's own size) -----
 
     [TestMethod]
@@ -469,11 +539,27 @@ public class MapTokenSizeTests : TestBase
     [DataRow(0.01, 0.2)]
     [DataRow(0.0, 0.2)]
     [DataRow(-5.0, 0.2)]
-    [DataRow(double.NaN, 0.0)]
     [DataRow(1.23456, 1.235)]
     public void Stored_GivenSize_KeptWithinBounds(double given, double stored)
     {
         Assert.AreEqual(stored, TokenSizer.Stored(given), 1e-9);
+        Assert.AreEqual(0.0, TokenSizer.Stored(null), "Null: back to the species' size");
+    }
+
+    [TestMethod]
+    [DataRow(double.NaN)]
+    [DataRow(double.PositiveInfinity)]
+    [DataRow(double.NegativeInfinity)]
+    public async Task TokenSizer_NotAFiniteSize_RefusedAndTheSizeKept(double given)
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Ogre, 5.5, 1.5));
+        var tokenId = (await TokenOfAsync(sceneId, w.Ogre)).Id;
+        await Portal<TokenSizer>().ExecuteAsync(w.TableId, tokenId, (double?)3.0);
+
+        Assert.AreEqual(TokenSizer.NotASize,
+            await RefusedAsync(() => Portal<TokenSizer>().ExecuteAsync(w.TableId, tokenId, (double?)given)));
+        Assert.AreEqual(3.0, (await TokenOfAsync(sceneId, w.Ogre)).SizeMeters, "Not put back to the species' size");
     }
 
     [TestMethod]

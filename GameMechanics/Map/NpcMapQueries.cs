@@ -121,7 +121,7 @@ public sealed record NpcSeenToken(
     bool OnlySensed = false,
     string Light = "Bright",
     int NoticingModifier = 0,
-    double SizeMeters = 1.0,
+    double SizeMeters = GameRules.MediumFootprintMeters,
     string? Size = null);
 
 /// <summary>

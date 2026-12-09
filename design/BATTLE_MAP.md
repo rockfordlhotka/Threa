@@ -333,7 +333,9 @@ Token
   save (`SpeciesEdit`, in one unit of work) publishes `TokensChanged`, after the commit, for each scene with a token of
   a character of that species (`ISceneDal.GetScenesWithSpeciesAsync`), so open maps redraw at once; the view fetched
   again recomputes what is seen (the footprint is part of `SceneVisibility`'s key), so no `VisionChanged` is needed. A
-  save that leaves the size as it was publishes nothing. Not refreshed: a Play page's (or the GM's character modal's)
+  save that leaves the size as it was stored publishes nothing (a new species' insert is an upsert, so it is compared
+  with what was stored under its id, Medium for nothing). Deleting a species publishes the same when it wasn't Medium:
+  its characters' tokens fall back to Medium (an unknown species). Not refreshed: a Play page's (or the GM's character modal's)
   loaded `CharacterEdit.SpeciesSize`, which fills in that character's defense, stays the old size until the character
   is loaded again.
 - **"Unset" vs. a GM-set 1 m**: a stored `SizeMeters` of **0 is "not set"** (the token follows its species); any size
@@ -343,18 +345,21 @@ Token
 - **The GM's size**: `TokenSizer` (`GameMechanics/Map/TokenSizer.cs`; the table's GM; a character token on any of the
   table's scenes; objects are refused, they are sized in the object panel with `ObjectTokenEditor`) sets a size,
   kept to 0.2-20 m (`ObjectTokenSpec.MinSizeMeters`/`MaxSizeMeters`, rounded to the millimetre), or null for the
-  species' size again; one `UPDATE` (`ISceneDal.SetTokenSizeAsync`), then `TokensChanged`. On the GM table's map
+  species' size again (a size that isn't a finite number is refused, `TokenSizer.NotASize`); one `UPDATE` (`ISceneDal.SetTokenSizeAsync`), then `TokensChanged`. On the GM table's map
   panel each character token's badge has a size button (`gm-map-token-size-pick`) that opens a row: the size now
   ("its species' size (Large)" or "sized by you"), a meters box and "Set size", and "Back to species size" when the GM
   sized it. `SceneTokenInfo.SizeSetByGm` and `SpeciesSize` carry what the row shows.
 - **The target's size**: `CharacterEdit.SpeciesSize` (loaded from the species when the character is fetched or
-  created, and changed by `UpdateSpeciesModifiers` when the species is; not stored with the character) gives
+  created with its species object, and changed by `UpdateSpeciesModifiers` when the species is; on a save, read from
+  the stored species whenever `Species` isn't the species it was read for: a character created without its species
+  object, Human by default, or a species set directly; not stored with the character) gives
   `DefenseOptions.Size`, and `DefenseOptions.Build` fills in `TargetingDefenderData.Size` from it unless
   `DefenseChoices.Size` says otherwise. Every defense is built there (the Play page's and the GM's defense panel, the
   NPC agent's `defend`, the passive defense `ExchangePayments` locks in at the end of a round), so the size is filled
   in with a map or without. The defense panel (`TargetingDefenderPanel`) shows a **Size** select with the ranged
   conditions (`defense-size`), starting at the species' size and saying so ("Species size: Large"); the defender or
-  the GM can change it. It counts against ranged attacks only, as built before (`TargetingResolver.ResolveRangedAttack`).
+  the GM can change it. The attacker's read-only copy has no defense options, so it shows the size (and counts it in
+  its total) only once the defender's side has sent its data. It counts against ranged attacks only, as built before (`TargetingResolver.ResolveRangedAttack`).
   A GM-sized token doesn't change it (default; for Rocky: the size modifier follows the species, not a token sized
   by hand). The local (no exchange) ranged attack's size select keeps its manual choice; its labels said Tiny -4 ...
   Huge +4 and now give the rule's values (Tiny +2, Small +1, Large -1, Huge -2).

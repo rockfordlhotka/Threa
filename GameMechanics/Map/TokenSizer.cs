@@ -21,6 +21,9 @@ public class TokenSizer : CommandBase<TokenSizer>
 {
     public const string NotACharacter = "Objects are sized in the Layers tool's object panel.";
 
+    /// <summary>A size that isn't a number of meters (infinity, NaN): refused, not read as "back to the species' size".</summary>
+    public const string NotASize = "The size must be a number of meters.";
+
     [ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
     {
@@ -35,11 +38,17 @@ public class TokenSizer : CommandBase<TokenSizer>
         private set => LoadProperty(SizeMetersProperty, value);
     }
 
-    /// <summary>The size the GM gives it, kept within bounds; null: its species' size.</summary>
-    public static double Stored(double? sizeMeters) =>
-        sizeMeters is { } meters && double.IsFinite(meters)
-            ? Math.Round(Math.Clamp(meters, ObjectTokenSpec.MinSizeMeters, ObjectTokenSpec.MaxSizeMeters), 3)
-            : 0;
+    /// <summary>
+    /// The size the GM gives it, kept within bounds; null: its species' size (0, "not set"). A size that isn't a
+    /// finite number is refused (<see cref="NotASize"/>).
+    /// </summary>
+    public static double Stored(double? sizeMeters) => sizeMeters switch
+    {
+        null => 0,
+        { } meters when double.IsFinite(meters) =>
+            Math.Round(Math.Clamp(meters, ObjectTokenSpec.MinSizeMeters, ObjectTokenSpec.MaxSizeMeters), 3),
+        _ => throw new InvalidOperationException(NotASize)
+    };
 
     [Execute]
     private async Task ExecuteAsync(Guid tableId, Guid tokenId, double? sizeMeters,
