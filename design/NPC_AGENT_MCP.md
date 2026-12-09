@@ -299,7 +299,14 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
   takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
   whole map" switch (design/BATTLE_MAP.md "Built (stage 23)") changes only what players are shown: an NPC
-  still sees for itself, and its attacks go by that. Stage 21 (design/BATTLE_MAP.md
+  still sees for itself, and its attacks go by that.
+  Stage 18 (design/BATTLE_MAP.md "Built (stage 18)"): a character the NPC sees has `InTheWay` when someone stands in the
+  NPC's line of fire to it ("Bram in the way"; "someone" for a person the NPC doesn't see or only senses in the dark):
+  ½ cover, in its `Cover` unless walls give more; an NPC the GM hid from players never counts, nor does anyone prone
+  (stage 21: lying flat, they aren't in the way). The NPC's attacks carry the
+  same facts (the GM's summary names who is in the way, as the NPC sees them: "someone" for one it doesn't), and
+  `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s default) and `CoverNote`.
+  Stage 21 (design/BATTLE_MAP.md
   "Prone and crouching (stage 21)"): the NPC's own `Posture` and each character's (Standing, Crouching, Prone), and in combat
   `Movement.Prone` (it crawls: a 1 m limit and no next sprint); `defend`'s `prone` and `crouching` default to its token's posture
   as it stands when it defends (against a ranged attack, +2 TV each; set_posture Prone first and the defense gets it), as a

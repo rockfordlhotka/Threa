@@ -91,6 +91,16 @@ public static class MapTargeting
             : CoverType.None;
 
     /// <summary>
+    /// Why the map suggests the defender's cover against <paramref name="attack"/>, when it is the ½ cover of people in
+    /// the line of fire (stage 18): "(Bram in the way)", naming only whom the attacker's side may know
+    /// (<see cref="MapTargetFacts.CoverNote"/>); empty otherwise (walls, melee, no map).
+    /// </summary>
+    public static string DefenderCoverNote(TargetingAttackerData attack) =>
+        attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { Known: true } facts
+            ? facts.CoverNote
+            : string.Empty;
+
+    /// <summary>
     /// Whether the defender against <paramref name="attack"/> is moving, as the map says (its token
     /// has moved this round, stage 8; +2 TV, against a ranged attack only, as the rules have it): the
     /// defense's starting "moving", which the defender (or the GM) can change. False for melee,

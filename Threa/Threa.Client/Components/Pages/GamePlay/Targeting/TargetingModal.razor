@@ -92,6 +92,7 @@
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
                                             Options="@(IsAttacker ? DefenseOptions.None : (DefenderOptions ?? DefenseOptions.None).AgainstUnseenAttacker(attackerUnseen))"
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"
+                                            MapCoverNote="@GameMechanics.Map.MapTargeting.DefenderCoverNote(Interaction.AttackerData)"
                                             MapSuggestsMoving="@GameMechanics.Map.MapTargeting.DefenderMoving(Interaction.AttackerData)"
                                             MapSuggestsProne="@MapProne(Interaction.AttackerData)"
                                             MapSuggestsCrouching="@MapCrouching(Interaction.AttackerData)"

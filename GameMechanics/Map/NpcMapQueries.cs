@@ -116,9 +116,11 @@ public sealed record NpcSurroundings
 /// takes for its distance (-1 per doubling past 25 m, halved when it moved this round, the NPC's far sight in its
 /// cone; 0 when unseen), added to the light's. Stage 20: <c>SizeMeters</c>, its footprint across (its species' size unless the GM sized the token:
 /// distances are edge to edge); <c>Size</c>, a character's species' size (Tiny, Small, Medium, Large, Huge: against a ranged attack Tiny +2,
-/// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object). Stage 21: <c>Posture</c>, how a character
-/// stands (Standing, Crouching or Prone: crouching or prone is +2 TV against a ranged attack on it, filled in on its
-/// defense; a prone one crawls; null for an object).
+/// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object). Stage 18: <c>InTheWay</c>, who stands
+/// in the NPC's line of fire to a character ("Bram in the way"; "someone" for a person the NPC doesn't see or only
+/// senses): ½ cover for it, in <c>Cover</c> unless the walls give more; never an NPC the GM hid or anyone prone (stage
+/// 21); null for nobody. Stage 21: <c>Posture</c>, how a character stands (Standing, Crouching or Prone: crouching or
+/// prone is +2 TV against a ranged attack on it, filled in on its defense; a prone one crawls; null for an object).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -142,6 +144,7 @@ public sealed record NpcSeenToken(
     int NoticingModifier = 0,
     double SizeMeters = GameRules.MediumFootprintMeters,
     string? Size = null,
+    string? InTheWay = null,
     string? Posture = null);
 
 /// <summary>
@@ -373,6 +376,13 @@ public sealed class NpcMapQueries
                 continue;
             var to = ctx.Footprint(t);
             var facts = MapQueries.Facts(self, to, ctx.Walls);
+            // Stage 18: people in its line of fire to a character give that character ½ cover, by the attack facts' rules
+            // (MapQueries.GetFactsAsync): never an NPC the GM hid (MapCover.CountsInTheWay), named only when the NPC
+            // sees them (only sensed in the dark is "someone", as its attack's facts say)
+            if (t.Kind == SceneTokenKind.Character)
+                facts = facts.WithPeople(MapCover.PeopleInTheWay(ctx.Tokens, me, t, mps, ctx.Walls,
+                    p => sight.Eye.Sees.Contains(p.Id) && !sight.Eye.Sensed.Contains(p.Id) && SceneView.PlayersSee(p, ctx.Scene.Document),
+                    p => MapCover.CountsInTheWay(p, ctx.Scene.Document)));
             var bearing = Bearing(self.Center, to.Center);
             seen.Add(new NpcSeenToken(
                 t.Kind == SceneTokenKind.Character ? t.CharacterId : null,
@@ -389,6 +399,7 @@ public sealed class NpcMapQueries
                 rules != null && !LightRules.IsUnseen(rules.LightOn(t)) ? rules.NoticingModifier(t) : 0,
                 Math.Round(to.SizeMeters, 2),
                 t.Kind == SceneTokenKind.Character ? Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(t)) : null,
+                facts.InTheWay.Count > 0 ? MapCover.InTheWayText(facts.InTheWay) : null,
                 t.Kind == SceneTokenKind.Character ? MapMovement.Describe(t.Posture) : null));
         }
 

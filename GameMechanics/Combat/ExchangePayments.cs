@@ -867,6 +867,12 @@ public sealed class ExchangePayments : IDisposable
             await Detached(async () =>
             {
                 await using var scope = _scopes.CreateAsyncScope();
+                // Stage 18: who stood in the line of fire to the spot, read from the scene now (the GM's notice names
+                // everyone, an NPC the GM hid too: the attack's own facts never carry one)
+                IReadOnlyList<Map.MapPersonInTheWay> inTheWay = attack.ActionType == TargetingActionType.RangedAttack && attack.BlindSpot is { } spot
+                               && scope.ServiceProvider.GetService<Map.MapQueries>() is { } map
+                    ? await map.EveryoneInTheWayAsync(tableId, attackerId, spot)
+                    : [];
                 scope.ServiceProvider.GetService<Map.TriggerPromptQueue>()?.Submit(new Map.TriggerPrompt
                 {
                     TableId = tableId,
@@ -877,6 +883,7 @@ public sealed class ExchangePayments : IDisposable
                     RegionName = string.Empty,
                     When = Threa.Dal.Dto.MapTriggerWhen.Manual,
                     Summary = $"{attackerName} {how}{with} at {spotText}: nothing is there, so the attack misses. " +
+                              (inTheWay.Count > 0 ? $"{Map.MapCover.InLineOfFireText(inTheWay)}. " : "") +
                               "Your call what else it could hit.",
                     Actions = [],
                     IsNotice = true
@@ -1031,7 +1038,10 @@ public sealed class ExchangePayments : IDisposable
         // The battle map's effects, at resolution: once (the manager resolves an exchange once),
         // whenever its hit is applied (a retried save doesn't play them late)
         if (e.Change == TargetingChange.Resolved)
+        {
             _ = PublishMapEffectsAsync(e.Interaction);
+            _ = LogMissPastPeopleAsync(e.Interaction);
+        }
         // Refunds, and a resolved exchange's result (Rocky 2026-12-06: a hit lands whatever the
         // defender's page does), run apart from whoever made the change
         if (owes)
@@ -1311,6 +1321,40 @@ public sealed class ExchangePayments : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Publishing the update of character {CharacterId} failed", characterId);
+        }
+    }
+
+    // Stage 18 (Rocky 2026-12-08): a ranged attack that missed with someone in the line of fire gets the GM a GM-only
+    // line naming them ("Alia's shot missed; Bram was in the line of fire: your call."); nothing is rolled or applied.
+    // Who was in the way is read from the scene here, server-side (MapQueries.EveryoneInTheWayAsync: an NPC the GM hid
+    // too, which no page's facts ever carry). Once, at resolution (the manager resolves an exchange once), apart from
+    // the caller and the exchange's gate (started, not awaited); a failure only logs, never the exchange's
+    private async Task LogMissPastPeopleAsync(TargetingInteraction interaction)
+    {
+        if (!Map.MapCover.IsMissedShot(interaction))
+            return;
+        try
+        {
+            await Detached(async () =>
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                if (scope.ServiceProvider.GetService<Map.MapQueries>() is not { } map)
+                    return;
+                var people = await map.EveryoneInTheWayAsync(interaction.TableId, interaction.AttackerId, interaction.DefenderId);
+                if (Map.MapCover.MissLine(interaction, people) is { } line)
+                    _activityLog.Publish(new ActivityLogMessage
+                    {
+                        TableId = interaction.TableId,
+                        Message = line,
+                        Source = interaction.AttackerName,
+                        Category = ActivityCategory.Combat,
+                        GmOnly = true
+                    });
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Telling the GM who was in the line of fire of exchange {InteractionId} failed", interaction.InteractionId);
         }
     }
 

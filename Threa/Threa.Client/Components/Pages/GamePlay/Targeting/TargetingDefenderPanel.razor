@@ -153,7 +153,7 @@
                             @if (MapSuggestedCover is { } suggested)
                             {
                                 <small class="@(cover == suggested ? "text-info" : "text-warning") d-block" data-testid="defense-map-cover">
-                                    <i class="bi bi-map"></i> The map suggests @Describe(suggested)@(cover == suggested ? "" : $"; changed to {Describe(cover)}")
+                                    <i class="bi bi-map"></i> The map suggests @Describe(suggested)@(string.IsNullOrEmpty(MapCoverNote) ? "" : $" {MapCoverNote}")@(cover == suggested ? "" : $"; changed to {Describe(cover)}")
                                 </small>
                             }
                         </div>
@@ -295,6 +295,13 @@
     /// </summary>
     [Parameter]
     public CoverType? MapSuggestedCover { get; set; }
+
+    /// <summary>
+    /// Why the map suggests that cover when it is people in the line of fire (stage 18,
+    /// <see cref="GameMechanics.Map.MapTargeting.DefenderCoverNote"/>): "(Bram in the way)"; empty otherwise.
+    /// </summary>
+    [Parameter]
+    public string? MapCoverNote { get; set; }
 
     /// <summary>
     /// The battle map says the defender's token has moved this round (<see cref="GameMechanics.Map.MapTargeting.DefenderMoving"/>):
