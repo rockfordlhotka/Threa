@@ -445,13 +445,12 @@ public class SceneView : ReadOnlyBase<SceneView>
             visible.Add(t.Id);
         // Stage 22: what they found by searching (their own characters', or the party's with Shared vision): hidden
         // tokens shown when seen, secret doors as ordinary doors, trap regions' outlines
-        var foundTokens = vision.Finds.Known(through, shared, SceneFindKind.Token);
-        foundTokens.IntersectWith(tokens.Where(t => MapSearch.HiddenInPlay(t, scene.Document)).Select(t => t.Id));
+        var foundTokens = vision.Finds.FoundTokens(through, shared, tokens, scene.Document);
         var foundRegions = vision.Finds.Known(through, shared, SceneFindKind.Region);
         FoundRegions = MapLayers.RegionsInPlay(scene.Document).Where(r => foundRegions.Contains(r.Id))
             .Select(r => new SceneFoundRegion(r.Id, r.Shape, r.Points.Select(p => new MapPointDto { X = p.X, Y = p.Y }).ToList(), r.Radius))
             .ToList();
-        var shown = tokens.Where(t => (SceneView.PlayersSee(t, scene.Document) || foundTokens.Contains(t.Id)) && visible.Contains(t.Id)).ToList();
+        var shown = tokens.Where(t => ShownTo(t, scene.Document, foundTokens) && visible.Contains(t.Id)).ToList();
         // Stage 15: shown only because an eye senses it near in the dark (no eye sees it)
         var eyes = through.Where(vision.Eyes.ContainsKey).Select(id => vision.Eyes[id]).ToList();
         var onlySensed = shown.Where(t => eyes.Any(e => e.Sensed.Contains(t.Id))
@@ -514,7 +513,24 @@ public class SceneView : ReadOnlyBase<SceneView>
     /// may see (stage 6: an object token's image).
     /// </summary>
     public static bool PlayersSeeImage(MapDocumentDto doc, IEnumerable<SceneTokenDto> tokens, int imageId) =>
-        PlayersSeeImage(doc, imageId) || tokens.Any(t => t.ImageId == imageId && PlayersSee(t, doc));
+        PlayersSeeImage(doc, tokens, imageId, new HashSet<Guid>());
+
+    /// <summary>
+    /// <see cref="PlayersSeeImage(MapDocumentDto, IEnumerable{SceneTokenDto}, int)"/> for a viewer whose side found the
+    /// hidden tokens <paramref name="found"/> by searching (stage 22, <see cref="SceneFinds.FoundTokens"/>): their art
+    /// too, as they are shown the tokens (<see cref="ShownTo"/>).
+    /// </summary>
+    public static bool PlayersSeeImage(MapDocumentDto doc, IEnumerable<SceneTokenDto> tokens, int imageId, IReadOnlySet<Guid> found) =>
+        PlayersSeeImage(doc, imageId) || tokens.Any(t => t.ImageId == imageId && ShownTo(t, doc, found));
+
+    /// <summary>
+    /// Whether a viewer who doesn't see everything, whose side found the hidden tokens <paramref name="found"/>
+    /// (stage 22, <see cref="SceneFinds.FoundTokens"/>), is shown <paramref name="token"/>: one players see
+    /// (<see cref="PlayersSee(SceneTokenDto, MapDocumentDto)"/>) or one they found. The one rule for the view, image
+    /// access and the map's facts (<see cref="MapQueries"/>).
+    /// </summary>
+    public static bool ShownTo(SceneTokenDto token, MapDocumentDto doc, IReadOnlySet<Guid> found) =>
+        PlayersSee(token, doc) || found.Contains(token.Id) && MapSearch.HiddenInPlay(token, doc);
 
     /// <summary>
     /// Whether a viewer who doesn't see everything may see a token, by the token alone: not an NPC

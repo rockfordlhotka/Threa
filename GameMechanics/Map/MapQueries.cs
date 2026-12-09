@@ -154,7 +154,8 @@ public sealed record MapBlindSpot
 /// character there, its NPC agent); anyone else is refused. A caller who doesn't see every token (a
 /// player) gets <see cref="MapTargetFacts.Unknown"/> for a pair where either token is one players
 /// aren't shown (<see cref="SceneView.PlayersSee"/>: a hidden NPC), so no position leaks through a
-/// distance.
+/// distance; a hidden token the attacker's side found by searching (stage 22) is shown to it, as the view shows
+/// it (<see cref="SceneView.ShownTo"/>), with full facts.
 /// </remarks>
 public sealed class MapQueries
 {
@@ -199,18 +200,22 @@ public sealed class MapQueries
         // Stage 5: a caller who doesn't see everything learns about a target only while the attacker's
         // character (or, with Shared vision, the party) sees it now: SceneView's vision, shared
         HashSet<Guid>? seen = null;
+        // Stage 22: hidden tokens the attacker's side found by searching are shown to it, as SceneView shows them
+        IReadOnlySet<Guid> found = NoneFound;
         if (!seesAll)
         {
             var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, gameTime);
-            var through = scene.Scene.VisionMode == SceneVisionMode.Shared ? vision.Party : [attackerId];
+            var shared = scene.Scene.VisionMode == SceneVisionMode.Shared;
+            var through = shared ? vision.Party : [attackerId];
             seen = through.Where(vision.Eyes.ContainsKey)
                 .SelectMany(c => vision.Eyes[c].Sees.Append(vision.Eyes[c].TokenId)).ToHashSet();
+            found = vision.Finds.FoundTokens(through, shared, scene.Tokens, scene.Scene.Document);
         }
         // Stage 16: the light on each target as the attacker itself sees it (its own eye and senses)
         var rules = await _visibility.GetRulesSightAsync(scene.Scene, scene.Tokens, gameTime, attackerId);
         foreach (var id in ids)
         {
-            if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.PlayersSee(target, scene.Scene.Document)))
+            if (id != attackerId && scene.TokenOf(id) is { } target && (seesAll || SceneView.ShownTo(target, scene.Scene.Document, found)))
             {
                 if (seen != null && !seen.Contains(target.Id))
                 {
@@ -281,7 +286,8 @@ public sealed class MapQueries
         if (targetId is not { } id || id == characterId)
             return light;
         light = light with { TargetName = targetName };
-        if (scene.TokenOf(id) is not { } target || !seesAll && !SceneView.PlayersSee(target, scene.Scene.Document))
+        if (scene.TokenOf(id) is not { } target
+            || !seesAll && !SceneView.ShownTo(target, scene.Scene.Document, await FoundByAsync(scene, characterId)))
             return light with { Target = MapSeenLight.Unseen };
         var on = rules.LightOn(target);
         if (LightRules.IsUnseen(on))
@@ -310,7 +316,8 @@ public sealed class MapQueries
         if (scene?.TokenOf(attackerId) is not { } attacker || scene.TokenOf(targetId) is not { } target)
             return null;
         // As GetFactsAsync: a caller who doesn't see everything learns nothing of a token players aren't shown
-        if (!seesAll && (!SceneView.PlayersSee(attacker, scene.Scene.Document) || !SceneView.PlayersSee(target, scene.Scene.Document)))
+        if (!seesAll && (!SceneView.PlayersSee(attacker, scene.Scene.Document)
+            || !SceneView.ShownTo(target, scene.Scene.Document, await FoundByAsync(scene, attackerId))))
             return null;
         var gameTime = CharacterChronicle.TableTime(scene.Table);
         IEnumerable<SceneLastSeenDto> records;
@@ -396,6 +403,36 @@ public sealed class MapQueries
 
     /// <summary>The size of a spot fired at blind (meters): a point, as far as the geometry is concerned.</summary>
     public const double BlindSpotSizeMeters = 0.1;
+
+    /// <summary>
+    /// The characters whose hidden tokens <paramref name="characterId"/>'s side found by searching on the table's active
+    /// scene (stage 22; its own finds, the party's with Shared vision; <see cref="SceneFinds.FoundTokens"/>): shown to it,
+    /// so its player may target them as any other character (the GM and the agent see every token anyway). Empty
+    /// without a map, a token or a find.
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<IReadOnlySet<int>> FoundCharacterIdsAsync(Guid tableId, int characterId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        if (await LoadActiveSceneAsync(tableId) is not { } scene)
+            return new HashSet<int>();
+        var found = await FoundByAsync(scene, characterId);
+        return scene.Tokens.Where(t => found.Contains(t.Id) && t.CharacterId != null).Select(t => t.CharacterId!.Value).ToHashSet();
+    }
+
+    private static readonly IReadOnlySet<Guid> NoneFound = new HashSet<Guid>();
+
+    // Stage 22: the hidden tokens a player character's side found by searching (its own finds, the party's with Shared
+    // vision; SceneFinds.FoundTokens): shown to it as SceneView shows them. Only asked of a token players aren't shown
+    private async Task<IReadOnlySet<Guid>> FoundByAsync(ActiveMapScene scene, int characterId)
+    {
+        if (scene.TokenOf(characterId) is not { } token || !SceneVisibility.IsPartyToken(token))
+            return NoneFound;
+        var vision = await _visibility.GetAsync(scene.Scene, scene.Tokens, CharacterChronicle.TableTime(scene.Table));
+        var shared = scene.Scene.VisionMode == SceneVisionMode.Shared;
+        return vision.Finds.FoundTokens(shared ? vision.Party : [characterId], shared, scene.Tokens, scene.Scene.Document);
+    }
 
     // The table's GM (or an administrator) and its NPC agent see every token
     private async Task<bool> SeesAllAsync(Guid tableId) =>

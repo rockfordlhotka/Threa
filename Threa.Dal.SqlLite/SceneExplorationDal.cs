@@ -159,4 +159,46 @@ public class SceneExplorationDal : ISceneExplorationDal
             throw new OperationFailedException("Error recording the scene's finds", ex);
         }
     }
+
+    public async Task DeleteFindsAsync(int sceneId, IEnumerable<int> characterIds)
+    {
+        var ids = characterIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return;
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(
+                $"DELETE FROM SceneFinds WHERE SceneId = @SceneId AND CharacterId IN ({string.Join(", ", ids.Select((_, i) => "@C" + i))})");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            for (var i = 0; i < ids.Count; i++)
+                command.Parameters.AddWithValue("@C" + i, ids[i]);
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error deleting the scene's finds", ex);
+        }
+    }
+
+    public async Task DeleteFindsOfAsync(SceneFindKind kind, IEnumerable<Guid> thingIds)
+    {
+        var ids = thingIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return;
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(
+                $"DELETE FROM SceneFinds WHERE Kind = @Kind AND ThingId IN ({string.Join(", ", ids.Select((_, i) => "@T" + i))})");
+            command.Parameters.AddWithValue("@Kind", (int)kind);
+            for (var i = 0; i < ids.Count; i++)
+                command.Parameters.AddWithValue("@T" + i, ids[i].ToString("D"));
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error deleting finds", ex);
+        }
+    }
 }

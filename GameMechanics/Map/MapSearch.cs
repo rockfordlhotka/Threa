@@ -47,6 +47,42 @@ public sealed class SceneFinds
         return All.Where(f => f.Kind == kind && (ids == null || ids.Contains(f.CharacterId))).Select(f => f.ThingId).ToHashSet();
     }
 
+    /// <summary>
+    /// The hidden tokens on a scene a viewer's side found (stage 22): <paramref name="characterIds"/>' finds (with
+    /// Shared vision, the party's) of tokens that are hidden things in play now (<see cref="MapSearch.HiddenInPlay"/>;
+    /// one the GM has since revealed is simply shown to everyone). Players are shown these as any other token: the one
+    /// rule for <see cref="SceneView"/>, image access (<see cref="Security.AccessChecks.CanReadMapImageAsync"/>) and
+    /// <see cref="MapQueries"/> (<see cref="SceneView.ShownTo"/>).
+    /// </summary>
+    public HashSet<Guid> FoundTokens(IEnumerable<int> characterIds, bool shared, IEnumerable<SceneTokenDto> tokens, MapDocumentDto doc)
+    {
+        var found = Known(characterIds, shared, SceneFindKind.Token);
+        if (found.Count > 0)
+            found.IntersectWith(tokens.Where(t => MapSearch.HiddenInPlay(t, doc)).Select(t => t.Id));
+        return found;
+    }
+
+    /// <summary>
+    /// Forgets every character's finds of a thing the GM has hidden again (stage 22): an NPC hidden from players again
+    /// (each of its tokens), an object token hidden again, a door made secret again. Nothing found stays found once the
+    /// GM hides it anew; a search must find it again.
+    /// </summary>
+    public static Task ForgetAsync(ISceneExplorationDal explorationDal, SceneFindKind kind, IEnumerable<Guid> thingIds) =>
+        explorationDal.DeleteFindsOfAsync(kind, thingIds);
+
+    /// <summary>
+    /// <see cref="ForgetAsync"/> for NPC <paramref name="characterId"/> hidden from players again: the finds of each
+    /// of its tokens on table <paramref name="tableId"/>'s scenes (<see cref="GamePlay.NpcVisibilitySetter"/>, the GM
+    /// table's batch hide).
+    /// </summary>
+    public static async Task ForgetCharacterAsync(ISceneDal sceneDal, ISceneExplorationDal explorationDal, Guid tableId, int characterId)
+    {
+        var tokens = new List<Guid>();
+        foreach (var scene in await sceneDal.GetScenesByTableAsync(tableId))
+            tokens.AddRange((await sceneDal.GetTokensAsync(scene.Id)).Where(t => t.CharacterId == characterId).Select(t => t.Id));
+        await ForgetAsync(explorationDal, SceneFindKind.Token, tokens);
+    }
+
     /// <summary>Whether anything was found on the scene.</summary>
     public bool Any => All.Count > 0;
 
@@ -106,6 +142,9 @@ public sealed class MapSearch
     /// <summary>How far apart the points of a trap region looked at are, in meters.</summary>
     private const double RegionSampleMeters = 0.25;
 
+    /// <summary>How far apart the points along a secret door looked at are, in meters (and its point nearest the searcher).</summary>
+    private const double DoorSampleMeters = 0.25;
+
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
     private readonly ISceneExplorationDal _explorationDal;
@@ -136,6 +175,24 @@ public sealed class MapSearch
         _updates = updates;
         _publisher = publisher;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Whether table <paramref name="tableId"/> has a battle map up (a search has something to look at; the Search
+    /// tile shows only then). False for a caller who isn't one of the table's members, or a table that's gone.
+    /// </summary>
+    public async Task<bool> MapUpAsync(Guid tableId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            return false;
+        try
+        {
+            return (await _tableDal.GetTableAsync(tableId)).ActiveSceneId != null;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A notice TV as the GM may set it: null stays null (only the GM reveals it), else kept within bounds.</summary>
@@ -188,8 +245,16 @@ public sealed class MapSearch
             var normal = new MapPoint(-along.Y, along.X);
             normal = normal.Length < 1e-9 ? new MapPoint(0, 0) : normal * (1 / normal.Length);
             MapPoint? spot = null;
-            for (var t = 0.05; t < 1; t += 0.1)
+            // Every DoorSampleMeters along it and its point nearest the searcher, kept off its very ends (where it
+            // meets the next wall), each nudged 5 cm toward the searcher's side
+            var length = along.Length;
+            var lengthSquared = length * length;
+            var nearest = lengthSquared < 1e-12 ? 0.5 : Math.Clamp(MapPoint.Dot(center - g.A, along) / lengthSquared, 0, 1);
+            var steps = Math.Max(1, (int)Math.Ceiling(length / DoorSampleMeters));
+            var edge = length < 1e-9 ? 0.5 : Math.Min(0.5, 0.02 / length);
+            foreach (var raw in Enumerable.Range(0, steps + 1).Select(i => (double)i / steps).Append(nearest))
             {
+                var t = Math.Clamp(raw, edge, 1 - edge);
                 var on = g.A + along * t;
                 var off = on + normal * (MapPoint.Dot(normal, center - on) >= 0 ? 0.05 : -0.05);
                 if (off.DistanceTo(center) <= reach && InSight(off) && (spot == null || off.DistanceTo(center) < spot.Value.DistanceTo(center)))

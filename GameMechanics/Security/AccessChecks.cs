@@ -241,9 +241,19 @@ public static class AccessChecks
                 var scene = await sceneDal.GetSceneAsync(sceneId);
                 if (Map.SceneView.PlayersSeeImage(scene.Document, image.Id))
                     return true;
-                // An object token's own art (stage 6), while players may see the token
-                if (Map.SceneView.PlayersSeeImage(scene.Document, await sceneDal.GetTokensAsync(sceneId), image.Id))
+                // An object token's own art (stage 6), while players may see the token, or a hidden one the
+                // player's characters (the party with Shared vision) found by searching (stage 22)
+                var tokens = await sceneDal.GetTokensAsync(sceneId);
+                if (Map.SceneView.PlayersSeeImage(scene.Document, tokens, image.Id))
                     return true;
+                if (tokens.Any(t => t.ImageId == image.Id))
+                {
+                    var mine = (await tableDal.GetTableCharactersAsync(tableId)).Where(tc => tc.PlayerId == me).Select(tc => tc.CharacterId).ToList();
+                    var found = Map.SceneFinds.Of(await Dal<ISceneExplorationDal>(applicationContext).GetFindsAsync(sceneId))
+                        .FoundTokens(mine, scene.VisionMode == Threa.Dal.Dto.SceneVisionMode.Shared, tokens, scene.Document);
+                    if (Map.SceneView.PlayersSeeImage(scene.Document, tokens, image.Id, found))
+                        return true;
+                }
             }
             catch (NotFoundException)
             {

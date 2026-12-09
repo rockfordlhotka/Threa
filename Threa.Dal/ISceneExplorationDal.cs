@@ -34,4 +34,10 @@ public interface ISceneExplorationDal
 
     /// <summary>Records finds; one already recorded (the same scene, character, kind and thing) is left as it is.</summary>
     Task AddFindsAsync(IEnumerable<SceneFindDto> finds);
+
+    /// <summary>Deletes what these characters found on a scene (none recorded does nothing).</summary>
+    Task DeleteFindsAsync(int sceneId, IEnumerable<int> characterIds);
+
+    /// <summary>Deletes every character's finds of these things of <paramref name="kind"/>, on any scene (none recorded does nothing).</summary>
+    Task DeleteFindsOfAsync(SceneFindKind kind, IEnumerable<System.Guid> thingIds);
 }

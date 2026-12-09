@@ -141,12 +141,15 @@ public partial class MapView
         switch (message.Kind)
         {
             case MapUpdateKind.RegionsChanged:
-                // Only the GM's view has regions to fetch again
+                // The GM's view fetches its regions again; a player's view with trap outlines it found (stage 22)
+                // fetches the view again, which carries them as they are now
                 if (CanEditRegions)
                 {
                     await PushRegionsAsync(fetch: true);
                     StateHasChanged();
                 }
+                else if (view?.FoundRegions is { Count: > 0 } && message.SceneId == view.SceneId)
+                    await ReloadAsync();
                 return true;
             case MapUpdateKind.TriggerMessage:
                 if (message.SceneId != view?.SceneId || string.IsNullOrEmpty(message.Text))

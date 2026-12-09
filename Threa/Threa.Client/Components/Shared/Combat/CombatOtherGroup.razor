@@ -35,12 +35,12 @@
             </button>
             @if (ShowSearch)
             {
-                @* Stage 22: look for hidden things within 4 m on the battle map (an Awareness check) *@
+                @* Stage 22: look for hidden things within GameRules.SearchMeters on the battle map (an Awareness check) *@
                 <button class="btn combat-tile combat-tile-other @(!CanAct ? "combat-tile-dimmed" : "")"
                         @onclick="OnSearch"
                         disabled="@(!CanAct)"
                         data-testid="combat-search"
-                        title="@(CanAct ? "Search for hidden things within 4 m (an Awareness check; 1 AP + 1 FAT or 2 AP)" : "Search requires 1 AP + 1 FAT")">
+                        title="@(CanAct ? $"Search for hidden things within {GameMechanics.GameRules.SearchMeters} m (an Awareness check; 1 AP + 1 FAT or 2 AP)" : "Search requires 1 AP + 1 FAT")">
                     <i class="bi bi-search"></i>
                     <span>Search</span>
                 </button>

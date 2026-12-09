@@ -809,8 +809,10 @@ only the GM reveals it.
   thing's own light and range modifiers for noticing (above: -2 AS dim, -4 AS dark, range past 25 m); AV >= the
   notice TV finds it.
 - What a character finds is shown to its player (to the whole party with shared vision): a secret door becomes an
-  ordinary door for them (seen and used), a trap's outline is shown, a hidden token is shown. The GM sees every
-  comparison and can still reveal anything to everyone.
+  ordinary door for them (seen and used), a trap's outline is shown, a hidden token is shown (and can be targeted as
+  any character they see). The GM sees every comparison and can still reveal anything to everyone. Once the GM hides
+  something again (an NPC or object hidden again, a door made secret again), what anyone found of it is forgotten:
+  it must be searched for again. The GM's fog reset forgets what the reset characters found.
 - NPCs don't search: they are the GM's, who knows what is hidden. A passive check on approach is the GM's call.
 
 ### Light Sources

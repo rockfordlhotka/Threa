@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Batch;
 using GameMechanics.Combat;
 using GameMechanics.GamePlay;
 using GameMechanics.Map;
@@ -556,6 +558,194 @@ public class MapNoticingTests : TestBase
 
         SignInAsGm();
         Assert.AreEqual(MapDoorState.Open, (await SceneDal.GetSceneAsync(w.SceneId)).Document.Walls.Single(x => x.Id == door).DoorState);
+    }
+
+    [TestMethod]
+    public async Task SearchAsync_LongSecretDoorBetweenSamplePoints_FoundAtItsNearestPoint()
+    {
+        // 4.4 m off a 30 m door (3.9 m from her 1 m token's edge), half way between two points 3 m apart (4.65 m away): only its nearest point is within reach
+        var w = await SetupAsync();
+        var alia = (await SceneDal.GetTokensAsync(w.SceneId)).Single(t => t.CharacterId == w.AlicePc);
+        await SceneDal.MoveTokenAsync(alia.Id, 2, 5.5);
+        var id = Guid.Empty;
+        await ChangeDocumentAsync(w, d =>
+        {
+            var door = MapWallChanges.AddLine(d, [0, 8.43, 20, 8.43], WallKind.SecretDoor).Single();
+            door.NoticeTV = 1;
+            id = door.Id;
+        });
+
+        var outcome = await AliceSearchesAsync(w);
+
+        Assert.AreEqual(id, outcome.Checks.Single().Thing.Id);
+        Assert.IsTrue(outcome.Checks.Single().Thing.Meters <= GameRules.SearchMeters);
+    }
+
+    // ----- A find is shown everywhere the token is (stage 22 review) -----
+
+    [TestMethod]
+    public async Task CanReadMapImage_FoundHiddenObjectsArt_TheFindersPlayerOnly()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.BobPc, 15.5, 5.5);
+        var image = (await Services!.GetRequiredService<MapImageService>().UploadAsync(new MemoryStream(MapImageHeaderTests.Png(100, 100)))).Image!.Id;
+        var chest = (await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, new ObjectTokenSpec { Name = "Chest", X = 4.5, Y = 5.5, ImageId = image, Hidden = true })).TokenId;
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, chest, (int?)1);
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, await ReadImageAsync(Alice, image), "hidden: not before it's found");
+
+        Assert.AreEqual("Alia searches and finds Chest.", (await AliceSearchesAsync(w)).Message);
+
+        var shown = (await ViewAsync(w, Alice)).Tokens!.Single(t => t.Id == chest);
+        Assert.AreEqual(MapImageService.UrlFor(image), shown.ImageUrl);
+        Assert.AreEqual(MapImageReadStatus.Ok, await ReadImageAsync(Alice, image), "the art of what she found");
+        Assert.AreEqual(MapImageReadStatus.NotAllowed, await ReadImageAsync(Bob, image), "per-character vision: not Borin's find");
+    }
+
+    private async Task<MapImageReadStatus> ReadImageAsync(int player, int imageId)
+    {
+        SignInAsPlayer(player);
+        try
+        {
+            await using var read = await Services!.GetRequiredService<MapImageService>().ReadAsync(imageId);
+            return read.Status;
+        }
+        finally
+        {
+            SignInAsGm();
+        }
+    }
+
+    [TestMethod]
+    public async Task GetFactsAsync_FoundHiddenNpc_FullFactsForTheFindersSideOnly()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.BobPc, 2.5, 7.5);
+        var guard = await PlaceAsync(w, w.Guard, 4.5, 5.5);
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, guard, (int?)1);
+        var queries = Services!.GetRequiredService<MapQueries>();
+        SignInAsPlayer(Alice);
+        Assert.IsFalse((await queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard)).Known, "hidden: nothing known before");
+        SignInAsGm();
+
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+
+        SignInAsPlayer(Alice);
+        var facts = await queries.GetFactsAsync(w.TableId, w.AlicePc, w.Guard);
+        Assert.IsTrue(facts.Known, "found: a target like any other");
+        Assert.IsFalse(facts.TargetUnseen);
+        Assert.IsTrue(facts.Meters > 0);
+        Assert.AreEqual(MapSeenLight.Bright, (await queries.GetCheckLightAsync(w.TableId, w.AlicePc, w.Guard, "Guard")).Target);
+        CollectionAssert.AreEqual(new[] { w.Guard }, (await queries.FoundCharacterIdsAsync(w.TableId, w.AlicePc)).ToArray());
+        SignInAsPlayer(Bob);
+        Assert.IsFalse((await queries.GetFactsAsync(w.TableId, w.BobPc, w.Guard)).Known, "per-character vision: not Borin's find");
+        Assert.AreEqual(MapSeenLight.Unseen, (await queries.GetCheckLightAsync(w.TableId, w.BobPc, w.Guard, "Guard")).Target);
+        Assert.AreEqual(0, (await queries.FoundCharacterIdsAsync(w.TableId, w.BobPc)).Count);
+        SignInAsGm();
+    }
+
+    [TestMethod]
+    public async Task MapUpAsync_MapUpOrNot_WhetherTheSearchTileShows()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+        Assert.IsTrue(await Search.MapUpAsync(w.TableId));
+        SignInAsGm();
+        await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.None, 0);
+        SignInAsPlayer(Alice);
+        Assert.IsFalse(await Search.MapUpAsync(w.TableId));
+        SignInAsPlayer(999);
+        Assert.IsFalse(await Search.MapUpAsync(w.TableId), "not at the table");
+        SignInAsGm();
+    }
+
+    // ----- Hidden again: finds are forgotten (stage 22 review) -----
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NpcHiddenAgain_ByTheGm_FindsForgotten(bool batch)
+    {
+        var w = await SetupAsync();
+        var guard = await PlaceAsync(w, w.Guard, 4.5, 5.5);
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, guard, (int?)1);
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+        await Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Guard, true);
+        Assert.AreEqual(1, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count, "revealed: nothing forgotten yet");
+
+        if (batch)
+            await Services!.GetRequiredService<BatchActionService>().ToggleVisibilityAsync(
+                new BatchActionRequest { TableId = w.TableId, CharacterIds = [w.Guard], VisibilityTarget = false });
+        else
+            await Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Guard, false);
+
+        Assert.AreEqual(0, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count);
+        Assert.IsFalse((await ViewAsync(w, Alice)).Tokens!.Any(t => t.Name == "Guard"), "hidden again: a search must find it again");
+        Assert.AreEqual(1, (await AliceSearchesAsync(w)).Checks.Count, "and can");
+    }
+
+    [TestMethod]
+    public async Task ObjectHiddenAgain_ByTheGm_FindsForgotten()
+    {
+        var w = await SetupAsync();
+        var chest = (await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, new ObjectTokenSpec { Name = "Chest", X = 4.5, Y = 5.5, Hidden = true })).TokenId;
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, chest, (int?)1);
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+        var spec = ObjectTokenSpec.From((await ViewAsync(w)).Tokens!.Single(t => t.Id == chest));
+        spec.Name = "Old chest";
+        await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, spec);
+        Assert.AreEqual(1, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count, "edited while hidden: still found");
+
+        spec.Hidden = false;
+        await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, spec);
+        spec.Hidden = true;
+        await Portal<ObjectTokenEditor>().ExecuteAsync(w.TableId, spec);
+
+        Assert.AreEqual(0, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count);
+        Assert.IsFalse((await ViewAsync(w, Alice)).Tokens!.Any(t => t.Id == chest));
+    }
+
+    [TestMethod]
+    public async Task DoorMadeSecretAgain_ByTheGm_FindsForgotten()
+    {
+        var w = await SetupAsync();
+        var door = await SecretDoorAsync(w, 3.8, 1);
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+        async Task SetKindAsync(MapDoorKind kind)
+        {
+            var wall = (await SceneDal.GetSceneAsync(w.SceneId)).Document.Walls.Single(x => x.Id == door);
+            var settings = MapWallSettings.From(wall, wall.DoorState);
+            settings.Door = kind;
+            settings.NoticeTV = 1;
+            await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, settings);
+        }
+        await SetKindAsync(MapDoorKind.Secret);
+        Assert.AreEqual(1, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count, "edited while secret: still found");
+
+        await SetKindAsync(MapDoorKind.Door);
+        await SetKindAsync(MapDoorKind.Secret);
+
+        Assert.AreEqual(0, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count);
+        Assert.IsFalse((await ViewAsync(w, Alice)).Walls!.Any(x => x.Id == door));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task FogEditor_Reset_ForgetsTheirFinds(bool party)
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.BobPc, 2.5, 7.5);
+        await SecretDoorAsync(w, 3.8, 1);
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+        await ExplorationDal.AddFindsAsync([new SceneFindDto { SceneId = w.SceneId, CharacterId = w.BobPc, Kind = SceneFindKind.Region, ThingId = Guid.NewGuid(), GameTime = Start }]);
+
+        await Portal<FogEditor>().ExecuteAsync(w.TableId, party ? FogEditor.Party : w.AlicePc);
+
+        var left = await ExplorationDal.GetFindsAsync(w.SceneId);
+        if (party)
+            Assert.AreEqual(0, left.Count);
+        else
+            Assert.AreEqual(w.BobPc, left.Single().CharacterId, "only hers");
     }
 
     // ----- What is stored -----

@@ -510,6 +510,8 @@ public sealed class SceneVisibility
                 if (kind == FogEditKind.Reset)
                 {
                     await _explorationDal.DeleteExplorationAsync(scene.Id, characterIds);
+                    // Stage 22: what they found by searching goes with what they have seen
+                    await _explorationDal.DeleteFindsAsync(scene.Id, characterIds);
                     return;
                 }
                 var shape = FogMask.For(scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares);

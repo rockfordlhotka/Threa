@@ -356,6 +356,7 @@ private async Task LoadTableCharactersAsync()
     if (table == null) return;
     var charList = await characterListPortal.FetchAsync(table.Id);
     tableCharacters = charList.ToList();
+    await LoadFoundTargetsAsync();
 }
 
     private void SelectTab(string tabName)

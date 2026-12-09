@@ -419,8 +419,23 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
     /// <summary>Changes a wall's settings (<see cref="MapWallChanges.Update"/>): a secret door revealed, a door's state only if the editor changed it...</summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int sceneId, MapWallSettings settings,
-        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject(AllowNull = true)] IMapUpdateService? updates) =>
-        ChangeAsync(tableId, sceneId, doc => { MapWallChanges.Update(doc, settings.ToWall(), settings.StateEditStartedFrom); return 1; }, sceneDal, unitOfWork, updates);
+        [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ISceneExplorationDal explorationDal,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        // Stage 22: a door made secret again is hidden anew: what players' characters found of it is forgotten
+        var secretAgain = false;
+        return ChangeAsync(tableId, sceneId, doc =>
+        {
+            var before = doc.Walls.FirstOrDefault(w => w.Id == settings.Id)?.Door;
+            var wall = MapWallChanges.Update(doc, settings.ToWall(), settings.StateEditStartedFrom);
+            secretAgain = before is { } was && was != MapDoorKind.Secret && wall.Door == MapDoorKind.Secret;
+            return 1;
+        }, sceneDal, unitOfWork, updates, async () =>
+        {
+            if (secretAgain)
+                await SceneFinds.ForgetAsync(explorationDal, SceneFindKind.Door, [settings.Id]);
+        });
+    }
 
     /// <summary>Deletes a wall (one already gone does nothing).</summary>
     [Execute]
@@ -429,7 +444,7 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
         ChangeAsync(tableId, sceneId, doc => MapWallChanges.Delete(doc, wallId) ? 1 : 0, sceneDal, unitOfWork, updates);
 
     private async Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, int> change,
-        ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates)
+        ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates, Func<Task>? afterSave = null)
     {
         Changed = await unitOfWork.RunAsync(async () =>
         {
@@ -446,7 +461,11 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
             var changed = change(scene.Document);
             if (changed > 0)
+            {
                 await sceneDal.SaveSceneDocumentAsync(scene);
+                if (afterSave != null)
+                    await afterSave();
+            }
             return changed;
         });
         if (Changed > 0)

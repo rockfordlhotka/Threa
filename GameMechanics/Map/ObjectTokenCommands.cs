@@ -180,7 +180,8 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, ObjectTokenSpec spec,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IItemTemplateDal templateDal, [Inject] IMapImageDal imageDal,
-        [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext, [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext, [Inject] ISceneExplorationDal explorationDal,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         ArgumentNullException.ThrowIfNull(spec);
         int? imageId = spec.ImageId > 0 ? spec.ImageId : null;
@@ -274,6 +275,9 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
             var name = (spec.Name ?? string.Empty).Trim();
             token.Name = name.Length > 0 ? (name.Length > 100 ? name[..100] : name) : templateName ?? "Object";
             token.SizeMeters = double.IsFinite(spec.SizeMeters) ? Math.Clamp(spec.SizeMeters, ObjectTokenSpec.MinSizeMeters, ObjectTokenSpec.MaxSizeMeters) : 1.0;
+            // Stage 22: hidden again, what players' characters found of it by searching is forgotten
+            if (!isNew && !token.Hidden && spec.Hidden)
+                await SceneFinds.ForgetAsync(explorationDal, SceneFindKind.Token, [token.Id]);
             token.Hidden = spec.Hidden;
             token.Light = spec.ToLight();
             // Where its light's cone points (stage 12; stage 13's TokenTurner turns it on the map too)

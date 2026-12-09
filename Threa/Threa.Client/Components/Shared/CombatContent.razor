@@ -80,7 +80,7 @@
                                   OnApplyHealing="() => combatMode = CombatMode.ApplyHealing"
                                   OnRest="StartRest"
                                   OnSprint="() => combatMode = CombatMode.Sprint"
-                                  ShowSearch="Table != null"
+                                  ShowSearch="@(Table != null && searchMapUp && Character?.IsNpc != true)"
                                   OnSearch="() => combatMode = CombatMode.Search"
                                   OnActivate="() => combatMode = CombatMode.ActivateImplant"
                                   OnReload="StartReload"
@@ -373,7 +373,31 @@
     private GameMechanics.Map.MapPoint? refusedBlindSpot;
     private bool blindBusy;
 
-    protected override Task OnParametersSetAsync() => EnsureEquipmentCurrentAsync();
+    protected override async Task OnParametersSetAsync()
+    {
+        await EnsureEquipmentCurrentAsync();
+        await CheckSearchMapAsync();
+    }
+
+    // Stage 22: the Search tile shows only with a battle map up at the table (checked again when the table is loaded again)
+    private bool searchMapUp;
+    private object? searchMapCheckedFor;
+
+    private async Task CheckSearchMapAsync()
+    {
+        if (Table == null || ReferenceEquals(Table, searchMapCheckedFor))
+            return;
+        searchMapCheckedFor = Table;
+        try
+        {
+            searchMapUp = await MapSearch.MapUpAsync(Table.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Checking for a battle map failed at table {TableId}", Table.Id);
+            searchMapUp = false;
+        }
+    }
 
     // Back on the tiles after the character changed while a screen was open (or after a save here)
     protected override Task OnAfterRenderAsync(bool firstRender) => EnsureEquipmentCurrentAsync();
