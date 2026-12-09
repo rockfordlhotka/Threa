@@ -98,4 +98,23 @@ public static class GameRules
 
     /// <summary>Stealth while carrying a lit light (or glowing), whatever the light around: -2 AS.</summary>
     public const int StealthCarryingLightAS = -2;
+
+    // Token size: a species' size gives its characters' tokens their footprint across, in meters
+    // (GAME_RULES_SPECIFICATION.md "Species Size"; Rocky 2026-12-08; the battle map's `SpeciesSizes.FootprintMeters`,
+    // design/BATTLE_MAP.md "Built (stage 20)")
+
+    /// <summary>A Tiny species' token: 0.5 m across.</summary>
+    public const double TinyFootprintMeters = 0.5;
+
+    /// <summary>A Small species' token: 0.75 m across.</summary>
+    public const double SmallFootprintMeters = 0.75;
+
+    /// <summary>A Medium species' token (and an object's, unless sized): 1 m across.</summary>
+    public const double MediumFootprintMeters = 1.0;
+
+    /// <summary>A Large species' token: 2 m across.</summary>
+    public const double LargeFootprintMeters = 2.0;
+
+    /// <summary>A Huge species' token: 3 m across.</summary>
+    public const double HugeFootprintMeters = 3.0;
 }

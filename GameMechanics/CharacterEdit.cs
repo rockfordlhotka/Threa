@@ -633,6 +633,43 @@ namespace GameMechanics
     public IReadOnlyList<Guid> TableIds =>
       GetProperty(TableIdsProperty).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse).ToList();
 
+    public static readonly PropertyInfo<Combat.TargetSize> SpeciesSizeProperty =
+      RegisterProperty<Combat.TargetSize>(nameof(SpeciesSize), "Species size", Combat.TargetSize.Normal);
+    /// <summary>
+    /// The size of the character's species (design/BATTLE_MAP.md "Built (stage 20)", <see cref="Reference.SpeciesSizes"/>):
+    /// the target size TV modifier against a ranged attack on it, which <see cref="Combat.DefenseOptions"/> fills in.
+    /// Read from the species when the character is fetched or created with its species (and when its species changes,
+    /// <see cref="UpdateSpeciesModifiers"/>), and on a save whenever <see cref="Species"/> isn't the species it was read
+    /// for (a character created without its species object, or a species set directly); not stored with the character.
+    /// Medium for a species without one.
+    /// </summary>
+    public Combat.TargetSize SpeciesSize
+    {
+      get => GetProperty(SpeciesSizeProperty);
+      private set => LoadProperty(SpeciesSizeProperty, value);
+    }
+
+    /// <summary>The species <see cref="SpeciesSize"/> was read for (null: not read yet).</summary>
+    private static readonly PropertyInfo<string?> SpeciesSizeOfProperty =
+      RegisterProperty<string?>("SpeciesSizeOf", "Species size of", null);
+
+    private void LoadSpeciesSize(Combat.TargetSize size, string? speciesId)
+    {
+      SpeciesSize = size;
+      LoadProperty(SpeciesSizeOfProperty, speciesId);
+    }
+
+    /// <summary>
+    /// On a save: if <see cref="Species"/> isn't the species <see cref="SpeciesSize"/> was read for, reads the stored
+    /// species' size (Medium for a species not stored).
+    /// </summary>
+    private async Task SyncSpeciesSizeAsync(ISpeciesDal speciesDal)
+    {
+      if (string.Equals(ReadProperty(SpeciesSizeOfProperty), Species, StringComparison.Ordinal))
+        return;
+      LoadSpeciesSize(await StoredSpeciesSizeAsync(speciesDal, Species), Species);
+    }
+
     public static readonly PropertyInfo<bool> IsNpcProperty = RegisterProperty<bool>(nameof(IsNpc));
     [Display(Name = "Is NPC")]
     public bool IsNpc
@@ -1129,6 +1166,21 @@ namespace GameMechanics
         : new List<(string, int)>();
     }
 
+    /// <summary>The stored size of species <paramref name="speciesId"/>: Medium for a species not stored (or none).</summary>
+    private static async Task<Combat.TargetSize> StoredSpeciesSizeAsync(ISpeciesDal speciesDal, string? speciesId)
+    {
+      if (string.IsNullOrWhiteSpace(speciesId))
+        return Combat.TargetSize.Normal;
+      try
+      {
+        return Reference.SpeciesSizes.Parse((await speciesDal.GetSpeciesAsync(speciesId)).Size);
+      }
+      catch (NotFoundException)
+      {
+        return Combat.TargetSize.Normal;
+      }
+    }
+
     /// <summary>
     /// Updates attribute modifiers when species changes.
     /// Maintains base values and recalculates final values with new species modifiers.
@@ -1136,6 +1188,7 @@ namespace GameMechanics
     /// <param name="newSpeciesInfo">The new species information with modifiers.</param>
     public void UpdateSpeciesModifiers(Reference.SpeciesInfo? newSpeciesInfo)
     {
+      LoadSpeciesSize(newSpeciesInfo?.Size ?? Combat.TargetSize.Normal, newSpeciesInfo?.Id ?? Species);
       if (AttributeList == null) return;
       
       foreach (var attribute in AttributeList)
@@ -1448,6 +1501,8 @@ namespace GameMechanics
         DamageClass = 1;
         PlayerId = playerId;
         Species = species?.Id ?? "Human";
+        // Without the species object its size is read on the first save (SyncSpeciesSizeAsync)
+        LoadSpeciesSize(species?.Size ?? Combat.TargetSize.Normal, species?.Id);
         Setting = GameSettings.Default;
 
         // Apply species modifiers to attributes during creation
@@ -1490,6 +1545,7 @@ namespace GameMechanics
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
         nameof(TableIds),
+        nameof(SpeciesSize),
         nameof(SkillDefinitions),
         nameof(Version),
         nameof(TotalBaseValue),
@@ -1551,6 +1607,7 @@ namespace GameMechanics
         var speciesList = await speciesPortal.FetchAsync();
         var speciesInfo = speciesList.FirstOrDefault(s => s.Id == existing.Species);
         AttributeList = attributePortal.FetchChild(existing.AttributeList, speciesInfo);
+        LoadSpeciesSize(speciesInfo?.Size ?? Combat.TargetSize.Normal, existing.Species);
 
         Skills = skillPortal.FetchChild(existing.Skills);
 
@@ -1617,8 +1674,10 @@ namespace GameMechanics
       [Inject] IChildDataPortal<Vitality> vitPortal,
       [Inject] IChildDataPortal<ActionPoints> actionPointsPortal,
       [Inject] IChildDataPortal<EffectList> effectPortal,
-      [Inject] IChildDataPortal<WalletEditList> walletPortal)
+      [Inject] IChildDataPortal<WalletEditList> walletPortal,
+      [Inject] ISpeciesDal speciesDal)
     {
+      await SyncSpeciesSizeAsync(speciesDal);
       var toSave = dal.GetBlank();
       using (BypassPropertyChecks)
       {
@@ -1649,8 +1708,10 @@ namespace GameMechanics
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
       [Inject(AllowNull = true)] ItemManagementService? items,
       [Inject] IUnitOfWork unitOfWork,
-      [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
+      [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates,
+      [Inject] ISpeciesDal speciesDal)
     {
+      await SyncSpeciesSizeAsync(speciesDal);
       // The save, and the light items' fuel it writes back, together
       await unitOfWork.RunAsync(() => UpdateCoreAsync(dal, attributePortal, skillPortal, fatPortal, vitPortal,
         actionPointsPortal, effectPortal, walletPortal, items, unitOfWork, mapUpdates));

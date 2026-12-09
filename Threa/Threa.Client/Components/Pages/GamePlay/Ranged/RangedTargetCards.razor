@@ -83,11 +83,11 @@ else
                 <div class="col-6">
                     <label class="form-label small mb-1">Size:</label>
                     <select class="form-select form-select-sm" @bind="Setup.TargetSize" @bind:after="Changed">
-                        <option value="@TargetSize.Tiny">Tiny (-4 TV)</option>
-                        <option value="@TargetSize.Small">Small (-2 TV)</option>
-                        <option value="@TargetSize.Normal">Normal</option>
-                        <option value="@TargetSize.Large">Large (+2 TV)</option>
-                        <option value="@TargetSize.Huge">Huge (+4 TV)</option>
+                        <option value="@TargetSize.Tiny">Tiny (+2 TV)</option>
+                        <option value="@TargetSize.Small">Small (+1 TV)</option>
+                        <option value="@TargetSize.Normal">Medium</option>
+                        <option value="@TargetSize.Large">Large (-1 TV)</option>
+                        <option value="@TargetSize.Huge">Huge (-2 TV)</option>
                     </select>
                 </div>
             </div>

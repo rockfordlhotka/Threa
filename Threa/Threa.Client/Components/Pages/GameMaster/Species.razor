@@ -41,6 +41,9 @@ else
             <QuickGrid Items="species" Class="table table-hover">
                 <PropertyColumn Title="Name" Property="@(p => p.Name)" Sortable="true" />
                 <PropertyColumn Title="Description" Property="@(p => p.Description)" />
+                <TemplateColumn Title="Size">
+                    <span data-testid="species-size-@context.Id">@GameMechanics.Reference.SpeciesSizes.Name(context.Size)</span>
+                </TemplateColumn>
                 <TemplateColumn Title="Attribute Modifiers">
                     @if (context.AttributeModifiers.Any())
                     {

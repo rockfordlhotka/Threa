@@ -99,7 +99,9 @@ public sealed record AgentEffect(string Name, string Type, string? Description, 
 
 /// <summary>An NPC's full sheet. <c>Stance</c>: Normal, ParryMode, DodgeFocus or BlockWithShield (set_stance).
 /// <c>LastConcentrationCheck</c>: the roll of its last skill used with pre-use concentration, made when that
-/// concentration completed (or why it wasn't rolled), with its game time; null if none yet.</summary>
+/// concentration completed (or why it wasn't rolled), with its game time; null if none yet. <c>Size</c> (stage 20): its
+/// species' size, Tiny, Small, Medium, Large or Huge: the target size TV modifier against a ranged attack on it
+/// (Tiny +2, Small +1, Large -1, Huge -2) and its token's footprint (0.5, 0.75, 1, 2, 3 m) unless the GM sized it.</summary>
 public sealed record AgentNpcDetail(
     AgentNpcSummary Summary,
     int DamageClass,
@@ -109,7 +111,8 @@ public sealed record AgentNpcDetail(
     IReadOnlyList<AgentItem> Equipped,
     IReadOnlyList<AgentEffect> ActiveEffects,
     string Stance,
-    string? LastConcentrationCheck = null);
+    string? LastConcentrationCheck = null,
+    string Size = "Medium");
 
 /// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense.</summary>
 public sealed record AgentPendingAttack(
@@ -231,7 +234,8 @@ public class NpcAgentView
             Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString(),
             npc.LastConcentrationCheck is { Length: > 0 } check
                 ? npc.LastConcentrationCheckAt is { } at ? $"{check} (at {_timeFormat.FormatFull(at)})" : check
-                : null);
+                : null,
+            Reference.SpeciesSizes.Name(npc.SpeciesSize));
     }
 
     /// <summary>

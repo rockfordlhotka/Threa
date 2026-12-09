@@ -67,6 +67,22 @@ else
             
             <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Name)" />
             <TextAreaRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Description)" />
+            @* Stage 20 of the battle map: the species' size *@
+            <tr>
+                <td><label for="species-size">Size</label></td>
+                <td>
+                    <select id="species-size" class="form-select" @bind="vm.Model.Size" data-testid="species-size">
+                        @foreach (var size in SpeciesSizes.All)
+                        {
+                            <option value="@size">@SpeciesSizes.Describe(size)</option>
+                        }
+                    </select>
+                    <small class="text-muted d-block mt-1">
+                        Its characters' tokens' footprint on the battle map (the GM can still size one token), and the
+                        target size modifier against ranged attacks on them.
+                    </small>
+                </td>
+            </tr>
 
                     <tr><td colspan="2"><hr /></td></tr>
                     <tr><td colspan="2"><div class="info-box"><strong>Attribute Modifiers</strong></div></td></tr>

@@ -53,6 +53,14 @@ public sealed class DefenseOptions
     /// <summary>The defender's damage class (1 = human scale).</summary>
     public int DamageClass { get; private init; } = 1;
 
+    /// <summary>
+    /// The defender's size (stage 20, design/BATTLE_MAP.md "Built (stage 20)"): its species' size
+    /// (<see cref="CharacterEdit.SpeciesSize"/>), the target size TV modifier against a ranged attack (Tiny +2,
+    /// Small +1, Large -1, Huge -2). The defense starts at it, with a map or without; <see cref="DefenseChoices.Size"/>
+    /// changes it.
+    /// </summary>
+    public TargetSize Size { get; private init; } = TargetSize.Normal;
+
     /// <summary>AP the defender has for a defense (with what a full-round action holds this round).</summary>
     public int AvailableAP { get; private init; }
 
@@ -152,6 +160,7 @@ public sealed class DefenseOptions
             ShieldName = shield == null ? null : shield.Item.CustomName ?? shield.Template.Name,
             ShieldAS = SkillLookup.Resolve(character, CombatService.ShieldSkillName, skills)?.AbilityScore ?? 0,
             DamageClass = Math.Max(1, character.DamageClass),
+            Size = character.SpeciesSize,
             // An active defense may be paid from the AP a full-round action holds this round (it spoils
             // the action: CombatService.CanPayActiveDefense); free parries come only from parry mode,
             // which a full-round action ended
@@ -261,6 +270,8 @@ public sealed class DefenseOptions
             IsProne = choices.IsProne,
             IsCrouching = choices.IsCrouching,
             Cover = choices.Cover,
+            // Stage 20: the species' size unless the defender (or the GM) changed it
+            Size = choices.Size is { } size && Enum.IsDefined(size) ? size : Size,
             LightTV = choices.LightTV,
             DefenseCostType = choices.CostType,
             APBoost = passive ? 0 : choices.APBoost,
@@ -316,6 +327,12 @@ public sealed class DefenseChoices
 
     /// <summary>Cover (+1 half, +2 three-quarters TV against ranged attacks).</summary>
     public CoverType Cover { get; init; } = CoverType.None;
+
+    /// <summary>
+    /// The defender's size against a ranged attack (stage 20: Tiny +2, Small +1, Large -1, Huge -2 TV); null for the
+    /// species' size (<see cref="DefenseOptions.Size"/>), which callers start from.
+    /// </summary>
+    public TargetSize? Size { get; init; }
 
     /// <summary>
     /// The light's TV modifier against the attack (stage 16: dim ranged +1, unseen melee +2, firing blind +4; 0 to

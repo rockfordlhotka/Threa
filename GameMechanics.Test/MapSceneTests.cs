@@ -265,7 +265,9 @@ public class MapSceneTests : TestBase
         await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.AlicePc, 7.5, 1.5);
 
         var token = (await SceneDal.GetTokensAsync(sceneId)).Single();
-        Assert.AreEqual((w.AlicePc, "Alia", 7.5, 1.5, 1.0), (token.CharacterId!.Value, token.Name, token.X, token.Y, token.SizeMeters));
+        // Stage 20: placed without a size of its own (0), so it takes its species' (a human's 1 m)
+        Assert.AreEqual((w.AlicePc, "Alia", 7.5, 1.5, 0.0), (token.CharacterId!.Value, token.Name, token.X, token.Y, token.SizeMeters));
+        Assert.AreEqual(1.0, MapTokenSize.Meters(token));
         Assert.AreEqual(SceneTokenKind.Character, token.Kind);
     }
 

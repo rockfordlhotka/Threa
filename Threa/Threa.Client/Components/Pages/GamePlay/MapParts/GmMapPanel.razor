@@ -1,7 +1,7 @@
 @* The GM table's battle map (design/BATTLE_MAP.md "Client"): put a map from the GM's library up
    at the table (or an earlier scene, or none), place the party or a character, remove tokens,
    lock token movement; the map itself is MapView (with its wall and door tools, EditWalls). Every
-   change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenLockSetter, SceneDeleter,
+   change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenSizer, TokenLockSetter, SceneDeleter,
    SceneWallEditor, DoorSetter, SceneRegionEditor, TriggerFirer; map triggers waiting for the GM are
    TriggerPromptsPanel's, answered with TriggerResolver); the map views follow the updates. *@
 
@@ -15,6 +15,7 @@
 @inject IDataPortal<SceneDeleter> deleterPortal
 @inject IDataPortal<TokenPlacer> placerPortal
 @inject IDataPortal<TokenRemover> removerPortal
+@inject IDataPortal<TokenSizer> sizerPortal
 @inject IDataPortal<TokenLockSetter> lockPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
 @inject RenderModeProvider RenderModeProvider
@@ -131,11 +132,44 @@
                         {
                             <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? "bg-danger" : "bg-primary") d-inline-flex align-items-center gap-1">
                                 @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")@(t.IsInvisible ? " (invisible)" : "")
+                                @if (t.Kind == Threa.Dal.Dto.SceneTokenKind.Character)
+                                {
+                                    @* Stage 20: the token's size (its species' unless the GM sizes it) *@
+                                    <button type="button" class="btn btn-link p-0 text-white" style="font-size: 0.7rem; line-height: 1;"
+                                            title="Size: @Meters(t.SizeMeters) m@(t.SizeSetByGm ? " (sized by you)" : "")" aria-label="Size @t.Name's token"
+                                            @onclick="() => PickSize(t)" data-testid="gm-map-token-size-pick">
+                                        <i class="bi bi-arrows-angle-expand"></i>
+                                    </button>
+                                }
                                 <button type="button" class="btn-close btn-close-white" style="font-size: 0.55rem;" aria-label="Remove @t.Name from the map"
                                         title="Remove from the map" disabled="@busy" @onclick="() => RemoveTokenAsync(t.Id)"></button>
                             </span>
                         }
                     </div>
+
+                    @if (sizingTokenId is { } sizingId && tokens.FirstOrDefault(t => t.Id == sizingId) is { } sizing)
+                    {
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-testid="gm-map-token-size">
+                            <span data-testid="gm-map-token-size-now">
+                                <strong>@sizing.Name</strong>: @Meters(sizing.SizeMeters) m across,
+                                @(sizing.SizeSetByGm ? "sized by you" : $"its species' size ({GameMechanics.Reference.SpeciesSizes.Name(sizing.SpeciesSize)})")
+                            </span>
+                            <label class="d-flex align-items-center gap-1">
+                                <input type="number" class="form-control form-control-sm" style="width: 5.5em" step="0.05"
+                                       min="@ObjectTokenSpec.MinSizeMeters" max="@ObjectTokenSpec.MaxSizeMeters"
+                                       @bind="sizeInput" data-testid="gm-map-token-size-meters" /> m
+                            </label>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0" disabled="@busy" @onclick="() => SizeTokenAsync(sizing.Id, sizeInput)"
+                                    data-testid="gm-map-token-size-set">Set size</button>
+                            @if (sizing.SizeSetByGm)
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0" disabled="@busy" @onclick="() => SizeTokenAsync(sizing.Id, null)"
+                                        title="Its species' size: @GameMechanics.Reference.SpeciesSizes.Describe(sizing.SpeciesSize)"
+                                        data-testid="gm-map-token-size-species">Back to species size</button>
+                            }
+                            <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="() => sizingTokenId = null"></button>
+                        </div>
+                    }
                 }
             }
 
@@ -341,4 +375,22 @@
 
     private Task RemoveTokenAsync(Guid tokenId) =>
         RunAsync(() => removerPortal.ExecuteAsync(TableId, tokenId), "The token wasn't removed");
+
+    // Stage 20: the character token being sized, and the size typed for it
+    private Guid? sizingTokenId;
+    private double sizeInput = 1;
+
+    private void PickSize(SceneTokenInfo token)
+    {
+        sizingTokenId = sizingTokenId == token.Id ? null : token.Id;
+        sizeInput = token.SizeMeters;
+    }
+
+    private async Task SizeTokenAsync(Guid tokenId, double? sizeMeters)
+    {
+        if (await RunAsync(() => sizerPortal.ExecuteAsync(TableId, tokenId, sizeMeters), "The token wasn't sized"))
+            sizingTokenId = null;
+    }
+
+    private static string Meters(double meters) => meters.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 }

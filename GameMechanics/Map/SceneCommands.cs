@@ -302,7 +302,8 @@ public class TokenPlacer : CommandBase<TokenPlacer>
             Name = name,
             X = at.X,
             Y = at.Y,
-            SizeMeters = 1.0
+            // Stage 20: not set, so it takes its species' size (MapTokenSize) until the GM sizes it (TokenSizer)
+            SizeMeters = 0
         });
         tokens.Add(token);
     }

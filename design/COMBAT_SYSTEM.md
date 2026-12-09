@@ -407,9 +407,11 @@ defender's passive defense; an active dodge against a dodgeable weapon can only 
 | Target behind ¾ cover | +2 |
 | **Attacker Conditions** | |
 | Attacker in motion | -2 AV (penalty to attacker) |
-| **Target Size** | |
+| **Target Size** (the target's species' size; GAME_RULES_SPECIFICATION.md "Species Size") | |
 | Tiny target | +2 |
 | Small target | +1 |
+| Large target | -1 |
+| Huge target | -2 |
 | **Light** (on the target as the attacker sees it; GAME_RULES_SPECIFICATION.md "Light and Darkness") | |
 | Ranged, target in dim light | +1 |
 | Melee, target in the dark or otherwise unseen | +2 |
@@ -422,6 +424,10 @@ Cover counts against ranged attacks only. With a battle map up, the map suggests
 from how much of it the attacker can see (`MapCover.Suggest`: under three quarters exposed ½, under a
 quarter ¾, a low wall right in front of the target its own cover value); the defender (or the GM)
 starts from it and can change it.
+
+The target's size counts against ranged attacks only too, and comes from its species (battle map stage 20,
+design/BATTLE_MAP.md "Built (stage 20)"): the defense starts at the species' size (`DefenseOptions.Size`, from
+`CharacterEdit.SpeciesSize`), with a map or without, and the defender (or the GM) can change it on the exchange.
 
 The light works the same way (battle map stage 16, design/BATTLE_MAP.md "Light in the rules"): the map
 suggests the light's TV modifier from the light on the target as the **attacker** sees it, its own senses

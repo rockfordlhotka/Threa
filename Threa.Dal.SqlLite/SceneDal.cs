@@ -18,7 +18,8 @@ public class SceneDal : ISceneDal
         json_extract(c.Json, '$.DefaultDisposition'), json_extract(c.Json, '$.DiedAtGameTime') IS NOT NULL,
         json_extract(c.Json, '$.IsPassedOut'), json_extract(c.Json, '$.FatValue'), json_extract(c.Json, '$.VitValue'),
         t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @",
-        " + CharacterVision + @", json_extract(c.Json, '$.IsCold')
+        " + CharacterVision + @", json_extract(c.Json, '$.IsCold'),
+        (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species'))
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
@@ -538,6 +539,27 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task SetTokenSizeAsync(Guid id, double sizeMeters)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE SceneTokens SET SizeMeters = @Size WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", id.ToString());
+            command.Parameters.AddWithValue("@Size", sizeMeters);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Token {id}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error sizing the token", ex);
+        }
+    }
+
     public async Task RemoveTokenAsync(Guid id)
     {
         using var connection = _db.Open();
@@ -616,6 +638,30 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task<List<(Guid TableId, int SceneId)>> GetScenesWithSpeciesAsync(string speciesId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                SELECT DISTINCT s.TableId, s.Id
+                FROM SceneTokens t
+                JOIN Characters c ON c.Id = t.CharacterId
+                JOIN Scenes s ON s.Id = t.SceneId
+                WHERE json_extract(c.Json, '$.Species') = @SpeciesId");
+            command.Parameters.AddWithValue("@SpeciesId", speciesId);
+            using var reader = await command.ExecuteReaderAsync();
+            var scenes = new List<(Guid TableId, int SceneId)>();
+            while (reader.Read())
+                scenes.Add((Guid.Parse(reader.GetString(0)), reader.GetInt32(1)));
+            return scenes;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error finding the scenes with the species' tokens", ex);
+        }
+    }
+
     /// <summary>A token from a row of <see cref="TokenColumns"/>.</summary>
     private static SceneTokenDto ReadToken(SqliteDataReader reader) => new()
     {
@@ -647,7 +693,9 @@ public class SceneDal : ISceneDal
             VitValue = reader.IsDBNull(25) ? 0 : reader.GetInt32(25),
             Lights = ReadArray<EffectLightDto>(reader, 29),
             Vision = ReadArray<EffectVisionDto>(reader, 30),
-            IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0
+            IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0,
+            // Stage 20: the species' size as stored (a name; GameMechanics reads it)
+            SpeciesSize = reader.IsDBNull(32) ? null : reader.GetValue(32)?.ToString()
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
         RoundDifficultTerrain = reader.GetInt64(20) != 0,

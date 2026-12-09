@@ -105,6 +105,17 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         set => SetProperty(SocModifierProperty, value);
     }
 
+    public static readonly PropertyInfo<Combat.TargetSize> SizeProperty = RegisterProperty<Combat.TargetSize>(nameof(Size), "Size", Combat.TargetSize.Normal);
+    /// <summary>
+    /// The species' size (design/BATTLE_MAP.md "Built (stage 20)"): its characters' tokens' footprint and the
+    /// target size TV modifier against ranged attacks on them (<see cref="SpeciesSizes"/>). Medium by default.
+    /// </summary>
+    public Combat.TargetSize Size
+    {
+        get => GetProperty(SizeProperty);
+        set => SetProperty(SizeProperty, value);
+    }
+
     /// <summary>
     /// Attribute names this object edits directly. Modifiers stored for any other
     /// attribute are carried through a save unchanged.
@@ -122,6 +133,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Name = string.Empty;
             Description = string.Empty;
             AttributeModifiersJson = string.Empty;
+            Size = Combat.TargetSize.Normal;
             StrModifier = 0;
             DexModifier = 0;
             EndModifier = 0;
@@ -149,6 +161,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Id = data.Id;
             Name = data.Name;
             Description = data.Description;
+            Size = SpeciesSizes.Parse(data.Size);
 
             // Load attribute modifiers
             StrModifier = data.AttributeModifiers.FirstOrDefault(m => m.AttributeName == "STR")?.Modifier ?? 0;
@@ -165,7 +178,13 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
 
     [Insert]
     [Update]
-    private async Task Save([Inject] ISpeciesDal dal)
+    private async Task Save([Inject] ISpeciesDal dal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] Messaging.IMapUpdateService? mapUpdates)
+    {
+        await unitOfWork.RunAsync(() => SaveInUnitAsync(dal, sceneDal, unitOfWork, mapUpdates));
+    }
+
+    private async Task SaveInUnitAsync(ISpeciesDal dal, ISceneDal sceneDal, IUnitOfWork unitOfWork, Messaging.IMapUpdateService? mapUpdates)
     {
         var modifiers = new List<SpeciesAttributeModifier>();
 
@@ -178,25 +197,16 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         if (PhyModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "PHY", Modifier = PhyModifier });
         if (SocModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "SOC", Modifier = SocModifier });
 
+        // What is stored under this id now: a new species' insert is an upsert, so it can replace a stored one too
+        var existing = await StoredAsync(dal, Id);
+
         // Carry over modifiers for attributes this object does not edit, so a save
         // never silently drops them.
-        if (!IsNew)
+        if (!IsNew && existing != null)
         {
-            Species? existing = null;
-            try
-            {
-                existing = await dal.GetSpeciesAsync(Id);
-            }
-            catch (NotFoundException)
-            {
-                // Nothing stored under this id; nothing to carry over
-            }
-            if (existing != null)
-            {
-                modifiers.AddRange(existing.AttributeModifiers
-                    .Where(m => !EditedAttributes.Contains(m.AttributeName, StringComparer.OrdinalIgnoreCase))
-                    .Select(m => new SpeciesAttributeModifier { AttributeName = m.AttributeName, Modifier = m.Modifier }));
-            }
+            modifiers.AddRange(existing.AttributeModifiers
+                .Where(m => !EditedAttributes.Contains(m.AttributeName, StringComparer.OrdinalIgnoreCase))
+                .Select(m => new SpeciesAttributeModifier { AttributeName = m.AttributeName, Modifier = m.Modifier }));
         }
 
         var dto = new Species
@@ -204,20 +214,67 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             Id = Id,
             Name = Name,
             Description = Description,
+            Size = SpeciesSizes.Store(Size),
             AttributeModifiers = modifiers
         };
 
         await dal.SaveSpeciesAsync(dto);
+
+        // A new size changes its characters' tokens' footprints (Medium before, for none stored: what a
+        // character of an unknown species reads)
+        if (SpeciesSizes.Parse(existing?.Size) != Size)
+            await PublishSizeChangedAsync(Id, sceneDal, unitOfWork, mapUpdates);
     }
 
     [Delete]
-    private async Task Delete(string id, [Inject] ISpeciesDal dal)
+    private async Task Delete(string id, [Inject] ISpeciesDal dal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] Messaging.IMapUpdateService? mapUpdates)
     {
         if (id.Equals("Human", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Cannot delete the Human species.");
         }
 
-        await dal.DeleteSpeciesAsync(id);
+        await unitOfWork.RunAsync(async () =>
+        {
+            var existing = await StoredAsync(dal, id);
+            await dal.DeleteSpeciesAsync(id);
+            // Its characters' tokens fall back to Medium (an unknown species)
+            if (existing != null && SpeciesSizes.Parse(existing.Size) != Combat.TargetSize.Normal)
+                await PublishSizeChangedAsync(id, sceneDal, unitOfWork, mapUpdates);
+        });
+    }
+
+    private static async Task<Species?> StoredAsync(ISpeciesDal dal, string id)
+    {
+        try
+        {
+            return await dal.GetSpeciesAsync(id);
+        }
+        catch (NotFoundException)
+        {
+            // Nothing stored under this id
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A species' size changed (or it was deleted, so its characters are Medium now): each map with a token of
+    /// one of its characters redraws, once the unit of work commits (as TokenSizer's: the view fetched again
+    /// recomputes what is seen, the footprint being part of SceneVisibility's key). A Play page's loaded
+    /// character keeps its old SpeciesSize (its defense's filled-in size) until it reloads.
+    /// </summary>
+    private static async Task PublishSizeChangedAsync(string speciesId, ISceneDal sceneDal, IUnitOfWork unitOfWork,
+        Messaging.IMapUpdateService? mapUpdates)
+    {
+        if (mapUpdates == null)
+            return;
+        foreach (var (tableId, sceneId) in await sceneDal.GetScenesWithSpeciesAsync(speciesId))
+            unitOfWork.AfterCommit(() => mapUpdates.Publish(new Messaging.MapUpdateMessage
+            {
+                TableId = tableId,
+                SceneId = sceneId,
+                Kind = Messaging.MapUpdateKind.TokensChanged
+            }));
     }
 }

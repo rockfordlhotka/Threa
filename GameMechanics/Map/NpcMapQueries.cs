@@ -38,6 +38,12 @@ public sealed record NpcSurroundings
     public double X { get; init; }
     public double Y { get; init; }
 
+    /// <summary>Stage 20: its token's footprint across, in meters (its species' size unless the GM sized the token).</summary>
+    public double SizeMeters { get; init; }
+
+    /// <summary>Stage 20: its species' size, Tiny, Small, Medium, Large or Huge.</summary>
+    public string? Size { get; init; }
+
     /// <summary>The way the NPC faces, degrees clockwise from north (stage 13: turning is free; facing only aims carried lights and far sight);
     /// null when it isn't on a map.</summary>
     public int? Facing { get; init; }
@@ -91,7 +97,9 @@ public sealed record NpcSurroundings
 /// light the NPC sees it in for the rules (Bright; Dim: ranged attacks +1 TV, noticing -2 AS; Unseen: only sensed,
 /// melee +2 TV, ranged fires blind +4 TV, noticing -4 AS); <c>NoticingModifier</c>, the AS noticing it by sight
 /// takes for its distance (-1 per doubling past 25 m, halved when it moved this round, the NPC's far sight in its
-/// cone; 0 when unseen), added to the light's.
+/// cone; 0 when unseen), added to the light's. Stage 20: <c>SizeMeters</c>, its footprint across (its species' size unless the GM sized the token:
+/// distances are edge to edge); <c>Size</c>, a character's species' size (Tiny, Small, Medium, Large, Huge: against a ranged attack Tiny +2,
+/// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object).
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -112,7 +120,9 @@ public sealed record NpcSeenToken(
     string? FacingCompass = null,
     bool OnlySensed = false,
     string Light = "Bright",
-    int NoticingModifier = 0);
+    int NoticingModifier = 0,
+    double SizeMeters = GameRules.MediumFootprintMeters,
+    string? Size = null);
 
 /// <summary>
 /// Where an NPC last saw a token it has lost sight of (it may have moved since): the spot in
@@ -342,7 +352,9 @@ public sealed class NpcMapQueries
                 t.Kind == SceneTokenKind.Character ? Compass(MapFacing.Whole(t.Rotation)) : null,
                 sight.Eye.Sensed.Contains(id),
                 (rules?.LightOn(t) ?? MapSeenLight.Bright).ToString(),
-                rules != null && !LightRules.IsUnseen(rules.LightOn(t)) ? rules.NoticingModifier(t) : 0));
+                rules != null && !LightRules.IsUnseen(rules.LightOn(t)) ? rules.NoticingModifier(t) : 0,
+                Math.Round(to.SizeMeters, 2),
+                t.Kind == SceneTokenKind.Character ? Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(t)) : null));
         }
 
         var markers = new List<NpcLastSeenMarker>();
@@ -404,6 +416,8 @@ public sealed class NpcMapQueries
             MetersPerSquare = mps,
             X = Round(me.X),
             Y = Round(me.Y),
+            SizeMeters = Math.Round(self.SizeMeters, 2),
+            Size = Reference.SpeciesSizes.Name(MapTokenSize.SpeciesSize(me)),
             Facing = MapFacing.Whole(me.Rotation),
             FacingCompass = Compass(MapFacing.Whole(me.Rotation)),
             TokensLocked = ctx.Scene.TokensLocked,
