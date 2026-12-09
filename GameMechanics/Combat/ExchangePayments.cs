@@ -857,6 +857,9 @@ public sealed class ExchangePayments : IDisposable
                     RegionName = string.Empty,
                     When = Threa.Dal.Dto.MapTriggerWhen.Manual,
                     Summary = $"{attackerName} {how}{with} at {spotText}: nothing is there, so the attack misses. " +
+                              // Stage 18: who stood in the line of fire to the spot (the GM's notice names everyone)
+                              (attack.ActionType == TargetingActionType.RangedAttack && attack.Map is { InTheWay.Count: > 0 } facts
+                                  ? $"{Map.MapCover.InLineOfFireText(facts.InTheWay)}. " : "") +
                               "Your call what else it could hit.",
                     Actions = [],
                     IsNotice = true
@@ -1011,7 +1014,10 @@ public sealed class ExchangePayments : IDisposable
         // The battle map's effects, at resolution: once (the manager resolves an exchange once),
         // whenever its hit is applied (a retried save doesn't play them late)
         if (e.Change == TargetingChange.Resolved)
+        {
             _ = PublishMapEffectsAsync(e.Interaction);
+            LogMissPastPeople(e.Interaction);
+        }
         // Refunds, and a resolved exchange's result (Rocky 2026-12-06: a hit lands whatever the
         // defender's page does), run apart from whoever made the change
         if (owes)
@@ -1291,6 +1297,29 @@ public sealed class ExchangePayments : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Publishing the update of character {CharacterId} failed", characterId);
+        }
+    }
+
+    // Stage 18 (Rocky 2026-12-08): a ranged attack that missed with someone in the line of fire gets the GM a GM-only
+    // line naming them ("Alia's shot missed; Bram was in the line of fire: your call."); nothing is rolled or applied.
+    // Once, at resolution (the manager resolves an exchange once); a failure only logs, never the exchange's
+    private void LogMissPastPeople(TargetingInteraction interaction)
+    {
+        try
+        {
+            if (Map.MapCover.MissLine(interaction) is { } line)
+                _activityLog.Publish(new ActivityLogMessage
+                {
+                    TableId = interaction.TableId,
+                    Message = line,
+                    Source = interaction.AttackerName,
+                    Category = ActivityCategory.Combat,
+                    GmOnly = true
+                });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Telling the GM who was in the line of fire of exchange {InteractionId} failed", interaction.InteractionId);
         }
     }
 

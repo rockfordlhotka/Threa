@@ -1213,6 +1213,45 @@ public class ExchangePaymentsTests : TestBase
         return lines;
     }
 
+    // Stage 18 (Rocky 2026-12-08): a ranged attack that misses with someone in the line of fire gets the GM a GM-only
+    // line naming them; nothing is rolled or applied. Attack 4dF+ = -10: a miss
+    [TestMethod]
+    [DataRow(true, DisplayName = "Bram in the way")]
+    [DataRow(false, DisplayName = "Nobody in the way")]
+    public async Task Resolution_RangedMissPastSomeone_GmOnlyLineNamingThem(bool someone)
+    {
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(-10, -10, -10));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var facts = new GameMechanics.Map.MapTargetFacts { Known = true, Meters = 12, RangeValue = 4 }
+            .WithPeople(someone ? [new GameMechanics.Map.MapPersonInTheWay(99, "Bram", false)] : []);
+        var shot = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Bow", WeaponDamageClass = 1,
+            ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, Map = facts
+        };
+        var log = new System.Collections.Generic.List<ActivityLogMessage>();
+        Services!.GetRequiredService<IActivityLogService>().Subscribe(TableId, m => { lock (log) log.Add(m); });
+        var id = await StartAsync(ligo, brigand, shot);
+        await Payments.LockInAttackAsync(Caller, id);
+
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+
+        Assert.IsFalse(Targeting.GetInteraction(id)!.Resolution!.IsHit);
+        ActivityLogMessage[] lines;
+        lock (log)
+            lines = log.Where(m => m.Message.Contains("line of fire")).ToArray();
+        if (!someone)
+        {
+            Assert.AreEqual(0, lines.Length);
+            return;
+        }
+        Assert.AreEqual("Ligo's shot missed; Bram was in the line of fire: your call.", lines.Single().Message,
+            "Named for the GM even when the attacker's side may not know him");
+        Assert.IsTrue(lines.Single().GmOnly);
+        Assert.AreEqual(ActivityCategory.Combat, lines.Single().Category);
+    }
+
     [TestMethod]
     public async Task AdvanceRoundsAsync_OpenExchange_SettledBeforeTheTableMovesOn()
     {
