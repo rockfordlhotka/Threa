@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
@@ -20,8 +21,12 @@ public class SceneDal : ISceneDal
         t.LayerId, t.ItemTemplateId, t.Light, " + CharacterLights + @",
         " + CharacterVision + @", json_extract(c.Json, '$.IsCold'),
         (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species')),
+        (SELECT p.ImageId FROM CharacterPortraits p JOIN MapImages i ON i.Id = p.ImageId
+            WHERE p.CharacterId = c.Id AND p.SourceUrl = json_extract(c.Json, '$.ImageUrl')),
         t.Posture
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
+    // (Column 33, stage 23: the stored copy of the character's portrait from another site, for its
+    // current URL, while that image is still stored; null: none. Column 34, stage 21: the token's posture)
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
     // Light key of each effect's behavior state, stored as the effect's CustomProperties text), as a
@@ -89,7 +94,8 @@ public class SceneDal : ISceneDal
         try
         {
             using var command = connection.CreateCommand(@"
-                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode, VisibilityMeters
+                SELECT Id, TableId, SourceMapId, Name, Version, CreatedAt, UpdatedAt, TokensLocked, Json, VisionMode, VisibilityMeters,
+                       PlayersSeeAll
                 FROM Scenes WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", id);
             using var reader = await command.ExecuteReaderAsync();
@@ -107,7 +113,8 @@ public class SceneDal : ISceneDal
                 TokensLocked = reader.GetInt64(7) != 0,
                 Document = JsonSerializer.Deserialize<MapDocumentDto>(reader.GetString(8)) ?? new MapDocumentDto(),
                 VisionMode = (SceneVisionMode)reader.GetInt32(9),
-                VisibilityMeters = reader.IsDBNull(10) ? null : reader.GetDouble(10)
+                VisibilityMeters = reader.IsDBNull(10) ? null : reader.GetDouble(10),
+                PlayersSeeAll = reader.GetInt64(11) != 0
             };
         }
         catch (NotFoundException)
@@ -307,6 +314,28 @@ public class SceneDal : ISceneDal
             throw new OperationFailedException("Error setting the scene's visibility", ex);
         }
     }
+    public async Task SetPlayersSeeAllAsync(int sceneId, bool on)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // One field, in place, as the vision mode (stage 23)
+            using var command = connection.CreateCommand("UPDATE Scenes SET PlayersSeeAll = @On WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            command.Parameters.AddWithValue("@On", on ? 1 : 0);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"Scene {sceneId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting whether players see the whole scene", ex);
+        }
+    }
+
     public async Task SetVisionModeAsync(int sceneId, SceneVisionMode mode)
     {
         using var connection = _db.Open();
@@ -368,6 +397,53 @@ public class SceneDal : ISceneDal
         catch (Exception ex)
         {
             throw new OperationFailedException("Error getting the scene's tokens", ex);
+        }
+    }
+
+    public async Task<List<SceneTokenDto>> GetCharacterTokensAsync(int sceneId, IReadOnlyCollection<int> characterIds)
+    {
+        var ids = characterIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(
+                $"SELECT {TokenColumns} WHERE t.SceneId = @SceneId AND t.CharacterId IN ({string.Join(", ", ids.Select((_, i) => "@C" + i))})");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            for (var i = 0; i < ids.Count; i++)
+                command.Parameters.AddWithValue("@C" + i, ids[i]);
+            using var reader = await command.ExecuteReaderAsync();
+            var tokens = new List<SceneTokenDto>();
+            while (reader.Read())
+                tokens.Add(ReadToken(reader));
+            return tokens;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the scene's tokens", ex);
+        }
+    }
+
+    public async Task<SceneViewSettingsDto?> GetViewSettingsAsync(int sceneId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("SELECT VisionMode, PlayersSeeAll FROM Scenes WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", sceneId);
+            using var reader = await command.ExecuteReaderAsync();
+            if (!reader.Read())
+                return null;
+            return new SceneViewSettingsDto
+            {
+                VisionMode = (SceneVisionMode)reader.GetInt32(0),
+                PlayersSeeAll = reader.GetInt64(1) != 0
+            };
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException($"Error getting scene {sceneId}", ex);
         }
     }
 
@@ -718,7 +794,8 @@ public class SceneDal : ISceneDal
             Vision = ReadArray<EffectVisionDto>(reader, 30),
             IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0,
             // Stage 20: the species' size as stored (a name; GameMechanics reads it)
-            SpeciesSize = reader.IsDBNull(32) ? null : reader.GetValue(32)?.ToString()
+            SpeciesSize = reader.IsDBNull(32) ? null : reader.GetValue(32)?.ToString(),
+            PortraitImageId = reader.IsDBNull(33) ? null : reader.GetInt32(33)
         },
         RoundSprint = (TokenRoundSprint)reader.GetInt32(19),
         RoundDifficultTerrain = reader.GetInt64(20) != 0,
@@ -726,7 +803,7 @@ public class SceneDal : ISceneDal
         ItemTemplateId = reader.IsDBNull(27) ? null : reader.GetInt32(27),
         Light = reader.IsDBNull(28) ? null : JsonSerializer.Deserialize<SceneTokenLightDto>(reader.GetString(28)),
         // Stage 21: how a character token stands
-        Posture = (TokenPosture)reader.GetInt32(33)
+        Posture = (TokenPosture)reader.GetInt32(34)
     };
 
     // The character's effects' lights (CharacterLights) or sight settings (CharacterVision); one that

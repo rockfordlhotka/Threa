@@ -180,6 +180,31 @@ public static class SceneFogs
     }
 
     /// <summary>
+    /// The glows of a player's view while the GM shows players the whole map (stage 23; review of #328):
+    /// the document's own lights in play that players may be shown (not on a GM layer), the lights of the
+    /// tokens <paramref name="sent"/> to this viewer, and, as without the switch, any light whose area meets
+    /// what their eyes see now (a hidden carrier's glow where they would see it anyway, Rocky 2026-12-07).
+    /// Never the glow of a token they aren't sent (a hidden NPC, an invisible one, a GM-layer object)
+    /// elsewhere on the map: that would show where it is.
+    /// </summary>
+    public static IReadOnlyList<SceneLightGlow> WholeMapGlows(SceneVision vision, MapDocumentDto doc,
+        IReadOnlyCollection<int> characterIds, IEnumerable<SceneTokenDto> sent)
+    {
+        if (doc.BakedLighting)
+            return [];
+        var mps = vision.MetersPerSquare;
+        var shown = MapLayers.LightsInPlay(doc).Where(l => MapLayers.LightShownToPlayers(doc, l.LayerId))
+            .Select(l => MapLightField.ToGeometry(l, mps).Id)
+            .Concat(sent.SelectMany(t => MapLightField.TokenLights(doc, t)).Select(l => l.Id))
+            .Concat(RelevantLights(vision, Eyes(vision, characterIds).ToList(), false).Select(l => l.Light.Id))
+            .ToHashSet();
+        return vision.Light.Lights.Where(l => shown.Contains(l.Light.Id))
+            .Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
+                l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
+                l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
+    }
+
+    /// <summary>
     /// The lights whose source the eyes see though not what they light (Allard's law, Rocky 2026-12-07: a
     /// lamp is seen through fog farther than what it lights; in clear air at any distance on a line of
     /// sight): each light whose source an eye sees (SceneEye.SeesLightSource: its sight, or through darkness

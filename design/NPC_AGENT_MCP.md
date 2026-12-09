@@ -297,7 +297,9 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   `MeleeReachMeters` with the 0.25 m tolerance), and `InMeleeReach` is within it, by distance only. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
-  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). Stage 21 (design/BATTLE_MAP.md
+  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
+  whole map" switch (design/BATTLE_MAP.md "Built (stage 23)") changes only what players are shown: an NPC
+  still sees for itself, and its attacks go by that. Stage 21 (design/BATTLE_MAP.md
   "Prone and crouching (stage 21)"): the NPC's own `Posture` and each character's (Standing, Crouching, Prone), and in combat
   `Movement.Prone` (it crawls: a 1 m limit and no next sprint); `defend`'s `prone` and `crouching` default to its token's posture
   (against a ranged attack, +2 TV each), as a player's defense panel starts them.

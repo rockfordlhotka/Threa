@@ -1,5 +1,6 @@
 @* The GM table's battle map (design/BATTLE_MAP.md "Client"): put a map from the GM's library up
-   at the table (or an earlier scene, or none), place the party or a character, remove tokens,
+   at the table (or an earlier scene, or none), place the party or a character (from the list, or
+   dragged from the table's roster onto the map: stage 23), remove tokens,
    lock token movement; the map itself is MapView (with its wall and door tools, EditWalls). Every
    change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenSizer, TokenLockSetter, SceneDeleter,
    SceneWallEditor, DoorSetter, SceneRegionEditor, TriggerFirer; map triggers waiting for the GM are
@@ -180,7 +181,14 @@
                 }
             }
 
-            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" EditRegions="true" />
+            @if (view?.HasScene == true)
+            {
+                <div class="form-text mt-0 mb-1" data-testid="gm-map-drag-hint">
+                    <i class="bi bi-hand-index"></i> Or drag a character from the table's lists onto the map to place it there (one already on the map moves there).
+                </div>
+            }
+            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" EditRegions="true"
+                     OnCharacterDropped="PlaceDroppedAsync" />
 
             @if (scenes.Count > 0)
             {
@@ -372,6 +380,22 @@
         var id = placeCharacterId;
         if (await RunAsync(() => placerPortal.ExecuteAsync(TableId, id, x, y), "The character wasn't placed"))
             placeCharacterId = 0;
+    }
+
+    /// <summary>
+    /// Stage 23 (Rocky 2026-12-08): a character dragged from the roster onto the map: its token goes in the
+    /// square it was dropped on (the nearest free one, as placing does; one already on the scene moves there).
+    /// </summary>
+    private async Task PlaceDroppedAsync(MapView.CharacterDrop drop)
+    {
+        if (view == null)
+            return;
+        var x = Math.Clamp(Math.Floor(drop.X), 0, Math.Max(0, view.WidthSquares - 1)) + 0.5;
+        var y = Math.Clamp(Math.Floor(drop.Y), 0, Math.Max(0, view.HeightSquares - 1)) + 0.5;
+        var name = Characters?.FirstOrDefault(c => c.CharacterId == drop.CharacterId)?.CharacterName;
+        await RunAsync(() => placerPortal.ExecuteAsync(TableId, drop.CharacterId, x, y),
+            name == null ? "The character wasn't placed" : $"{name} wasn't placed");
+        StateHasChanged();
     }
 
     private async Task PlacePartyAsync()

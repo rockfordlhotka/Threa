@@ -18,6 +18,7 @@
 @inject IDataPortal<DoorSetter> doorPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
 @inject IDataPortal<SceneVisibilitySetter> visibilityPortal
+@inject IDataPortal<PlayersSeeAllSetter> seeAllPortal
 @inject IDataPortal<FogEditor> fogPortal
 @inject IDataPortal<SceneLayerEditor> layerEditorPortal
 @inject IDataPortal<LayerRevealer> revealerPortal
@@ -52,6 +53,14 @@
             {
                 <span class="badge bg-secondary" data-testid="map-visibility-badge" title="How far one sees through the air: brightly lit things that far, dimly lit ones about 0.6 of it">
                     <i class="bi bi-cloud-fog2"></i> Visibility @visibility.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) m
+                </span>
+            }
+            @if (view.PlayersSeeAll)
+            {
+                @* Stage 23: the GM shows players the whole map (what they're shown, not what their characters see) *@
+                <span class="badge bg-info text-dark" data-testid="map-whole-map-badge"
+                      title="The GM shows the players the whole map. Attacks and other rules still go by what each character sees.">
+                    <i class="bi bi-eye-fill"></i> Whole map shown
                 </span>
             }
         }
@@ -105,6 +114,14 @@
                         <i class="bi bi-person"></i> Per character
                     </button>
                 </div>
+                @* Stage 23 (Rocky 2026-12-08): show players the whole map, no fog; the rules still go by sight *@
+                <label class="d-flex align-items-center gap-1 form-check-label"
+                       title="Players see the whole map: no fog, every token you haven't hidden. Attacks, light and NPCs still go by what each character sees.">
+                    @* Keyed so it is drawn again from the server's value after every change, refused or not *@
+                    <input type="checkbox" class="form-check-input mt-0" checked="@PlayersSeeAllNow" @key="seeAllRender"
+                           @onchange="SetPlayersSeeAllAsync" data-testid="map-players-see-all" />
+                    Whole map
+                </label>
                 @* Rocky 2026-12-07: how far one sees through the scene's air (no fixed sight cap) *@
                 <label class="d-flex align-items-center gap-1"
                        title="How far one sees through fog, rain, snow or smoke: brightly lit things that far, dimly lit ones about 0.6 of it, lights themselves the whole way">
@@ -424,6 +441,25 @@
     [Parameter]
     public EventCallback<MapPoint> OnFireBlind { get; set; }
 
+    /// <summary>
+    /// Stage 23: a character was dragged from the GM table's roster (an element with
+    /// <c>data-threa-character</c>) and dropped on the map, at (x, y) in squares. The GM table places its
+    /// token there; without a handler the map takes no drops.
+    /// </summary>
+    [Parameter]
+    public EventCallback<CharacterDrop> OnCharacterDropped { get; set; }
+
+    /// <summary>A character dropped on the map (stage 23): which, and where, in squares.</summary>
+    public sealed record CharacterDrop(int CharacterId, double X, double Y);
+
+    [JSInvokable]
+    public async Task CharacterDropped(int characterId, double x, double y)
+    {
+        if (!OnCharacterDropped.HasDelegate || !HasScene || !double.IsFinite(x) || !double.IsFinite(y))
+            return;
+        await OnCharacterDropped.InvokeAsync(new CharacterDrop(characterId, x, y));
+    }
+
     private async Task FireBlindAtTemplateAsync()
     {
         if (template != null && OnFireBlind.HasDelegate)
@@ -586,7 +622,9 @@
                 allowDrag = AllowDrag,
                 // Only a host that takes token clicks (the Play page) gets them; elsewhere a click
                 // on a token over a door is the door's
-                tokenClicks = OnTokenClicked.HasDelegate
+                tokenClicks = OnTokenClicked.HasDelegate,
+                // Stage 23: the GM table takes characters dragged from its roster
+                characterDrops = OnCharacterDropped.HasDelegate
             });
             if (disposed)
             {
@@ -984,6 +1022,23 @@
     private Task SetVisionModeAsync(Threa.Dal.Dto.SceneVisionMode mode) =>
         view?.VisionMode == mode ? Task.CompletedTask
             : RunWallCommandAsync(() => visionPortal.ExecuteAsync(TableId, mode), "The vision wasn't changed");
+
+    // Stage 23: the GM's "players see the whole map" switch: the scene's value, the one source for the
+    // checkbox and the change
+    private bool PlayersSeeAllNow => view?.PlayersSeeAll == true;
+    private int seeAllRender;
+
+    private async Task SetPlayersSeeAllAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (PlayersSeeAllNow != on
+            && await RunWallCommandAsync(() => seeAllPortal.ExecuteAsync(TableId, on), "The players' view wasn't changed"))
+            await ReloadAsync();
+        // Blazor doesn't redraw a checkbox whose bound value didn't change: a refused change (or none) would
+        // leave it as clicked. A new key draws it again from the scene's value
+        seeAllRender++;
+        StateHasChanged();
+    }
 
     private async Task SetViewAsAsync(ChangeEventArgs e)
     {

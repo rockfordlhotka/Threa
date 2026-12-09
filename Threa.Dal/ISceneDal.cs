@@ -57,6 +57,9 @@ public interface ISceneDal
     /// <summary>Sets a scene's visibility in meters, null for clear (one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
     Task SetVisibilityAsync(int sceneId, double? meters);
 
+    /// <summary>Sets whether players are shown the whole scene (stage 23; one field, in place). Throws <see cref="NotFoundException"/> for no such scene.</summary>
+    Task SetPlayersSeeAllAsync(int sceneId, bool on);
+
     /// <summary>
     /// Deletes a scene with its tokens and image uses; a table it was active at has no active scene
     /// afterwards. A missing scene does nothing.
@@ -68,6 +71,15 @@ public interface ISceneDal
 
     /// <summary>A token with its character, or null when there is none with that id.</summary>
     Task<SceneTokenDto?> GetTokenAsync(Guid id);
+
+    /// <summary>
+    /// The tokens of these characters on a scene, with their characters (stage 23: a portrait check reads only
+    /// these, not the whole scene).
+    /// </summary>
+    Task<List<SceneTokenDto>> GetCharacterTokensAsync(int sceneId, IReadOnlyCollection<int> characterIds);
+
+    /// <summary>A scene's vision mode and whole-map switch without its document, or null when there is none.</summary>
+    Task<SceneViewSettingsDto?> GetViewSettingsAsync(int sceneId);
 
     /// <summary>
     /// Inserts a token (a new <see cref="SceneTokenDto.Id"/> is given if it's empty). A second

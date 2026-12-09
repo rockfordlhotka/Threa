@@ -114,7 +114,26 @@ public class MapImageService
         var user = _applicationContext.User;
         if (!ThreaPrincipal.IsStaff(user) || ThreaPrincipal.PlayerId(user) is not { } me)
             return MapImageUploadResult.Refused(NotAllowedMessage);
+        var result = await StoreAsync(content, me, portraitCopy: false, cancellationToken);
+        // The same bytes stored before as a portrait copy (stage 23) are an upload now: kept while unused
+        if (result.Image is { PortraitCopy: true } copy)
+        {
+            await _dal.KeepAsUploadAsync(copy.Id);
+            copy.PortraitCopy = false;
+        }
+        return result;
+    }
 
+    /// <summary>
+    /// Checks and stores an image as <paramref name="uploaderId"/>'s, with the same streaming, sniffing and
+    /// caps as an upload (no check of who calls: <see cref="UploadAsync"/> checks the GM; stage 23's
+    /// <see cref="PortraitStore"/> stores a downloaded portrait as its character's player's, marked as a portrait copy,
+    /// <paramref name="portraitCopy"/>, when it is new).
+    /// </summary>
+    internal async Task<MapImageUploadResult> StoreAsync(Stream content, int uploaderId, bool portraitCopy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var me = uploaderId;
         var path = Path.Combine(Path.GetTempPath(), "threa-map-" + Path.GetRandomFileName());
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
             bufferSize: 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -154,7 +173,8 @@ public class MapImageService
             Width = header.Width,
             Height = header.Height,
             Length = length,
-            UploadedByPlayerId = me
+            UploadedByPlayerId = me,
+            PortraitCopy = portraitCopy
         }, file, cancellationToken);
         // (If another upload of the same image landed in between, this is that one's row)
         return MapImageUploadResult.Stored(stored, alreadyStored: false);

@@ -124,6 +124,28 @@ function distanceToSegment(px, py, ax, ay, bx, by) {
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+// Stage 23: a character dragged from the GM table's roster (an element with data-threa-character) carries
+// its id in the drag under this type; a map created with characterDrops takes it
+const CHARACTER_DRAG_TYPE = 'application/x-threa-character';
+let characterDragSource = false;
+
+/** Makes elements with data-threa-character (and draggable) carry their character's id when dragged. */
+function installCharacterDragSource() {
+    if (characterDragSource) return;
+    characterDragSource = true;
+    document.addEventListener('dragstart', e => {
+        const el = e.target && e.target.closest ? e.target.closest('[data-threa-character]') : null;
+        if (!el || !e.dataTransfer) return;
+        e.dataTransfer.setData(CHARACTER_DRAG_TYPE, el.getAttribute('data-threa-character'));
+        e.dataTransfer.setData('text/plain', el.getAttribute('data-threa-character-name') || '');
+        e.dataTransfer.effectAllowed = 'copyMove';
+    });
+}
+
+function carriesCharacter(e) {
+    return !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes(CHARACTER_DRAG_TYPE);
+}
+
 /** Loads an image as a texture; null when it can't be loaded (or, cross-origin, used by WebGL). */
 function loadTexture(url) {
     return new Promise(resolve => {
@@ -152,7 +174,8 @@ function loadTexture(url) {
 /**
  * Creates the map in `host` (an empty element that sets its size). `dotnet` is a
  * DotNetObjectReference with MoveToken(id, x, y) and Ping(x, y); TokenClicked(id) and
- * TemplatePlaced(x, y, towardX, towardY) (stage 7). Options: { allowDrag }.
+ * TemplatePlaced(x, y, towardX, towardY) (stage 7); CharacterDropped(characterId, x, y) (stage 23).
+ * Options: { allowDrag, tokenClicks, characterDrops }.
  */
 export async function create(host, dotnet, options) {
     const map = new ThreaMap(host, dotnet, options || {});
@@ -168,6 +191,8 @@ class ThreaMap {
         // The host takes token clicks (TokenClicked: the Play page's attack card); without it a
         // click on a token isn't the token's, so a door under it still opens
         this.tokenClicks = !!options.tokenClicks;
+        // Stage 23: characters dragged from the GM table's roster are dropped here (CharacterDropped)
+        this.characterDrops = !!options.characterDrops;
         this.tool = 'select';
         this.scene = null;
         this.sceneKey = null;
@@ -251,6 +276,28 @@ class ThreaMap {
         this.app.canvas.addEventListener('contextmenu', this.onContextMenu);
         this.onKeyDown = e => this.keyDown(e);
         window.addEventListener('keydown', this.onKeyDown);
+        if (this.characterDrops) {
+            installCharacterDragSource();
+            this.onDragOver = e => {
+                if (!this.scene || !carriesCharacter(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                this.host.style.outline = '3px dashed #0d6efd';
+            };
+            this.onDragLeave = () => this.host.style.outline = '';
+            this.onDrop = e => {
+                this.host.style.outline = '';
+                if (!this.scene || !carriesCharacter(e)) return;
+                e.preventDefault();
+                const id = parseInt(e.dataTransfer.getData(CHARACTER_DRAG_TYPE), 10);
+                if (!Number.isFinite(id)) return;
+                const at = this.dropPoint(e.clientX, e.clientY);
+                this.dotnet?.invokeMethodAsync('CharacterDropped', id, at.x, at.y).catch(() => { });
+            };
+            this.host.addEventListener('dragover', this.onDragOver);
+            this.host.addEventListener('dragleave', this.onDragLeave);
+            this.host.addEventListener('drop', this.onDrop);
+        }
         // The host's size follows the page's layout, not only the window's
         this.resizeObserver = new ResizeObserver(() => {
             if (!this.app || this.destroyed) return;
@@ -395,6 +442,13 @@ class ThreaMap {
     getViewCenter() {
         if (!this.app) return { x: 0, y: 0 };
         const p = this.world.toLocal({ x: this.app.screen.width / 2, y: this.app.screen.height / 2 });
+        return { x: p.x / BASE, y: p.y / BASE };
+    }
+
+    /** The map point (squares) under a point of the window (CSS pixels: a drop's clientX, clientY). */
+    dropPoint(clientX, clientY) {
+        const rect = this.app.canvas.getBoundingClientRect();
+        const p = this.world.toLocal({ x: clientX - rect.left, y: clientY - rect.top });
         return { x: p.x / BASE, y: p.y / BASE };
     }
 
@@ -681,6 +735,11 @@ class ThreaMap {
         this.destroyed = true;
         this.resizeObserver?.disconnect();
         window.removeEventListener('keydown', this.onKeyDown);
+        if (this.onDrop && this.host) {
+            this.host.removeEventListener('dragover', this.onDragOver);
+            this.host.removeEventListener('dragleave', this.onDragLeave);
+            this.host.removeEventListener('drop', this.onDrop);
+        }
         if (this.wallRedraw) clearTimeout(this.wallRedraw);
         if (this.host) delete this.host.threaMap;
         if (this.app) {

@@ -102,6 +102,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Map.TriggerPromptQueue>();
         // ...and the map effects of what happens at the table (stage 11: a resolved exchange's shot)
         services.AddScoped<Map.MapEffectPublisher>();
+        // ...and stored portraits (stage 23): a character's portrait from another site, downloaded safely
+        // once and stored as a map image, in the background
+        services.AddSingleton(_ => new Map.PortraitFetcher());
+        services.AddScoped<Map.PortraitStore>();
+        services.AddSingleton<Map.PortraitDownloadQueue>();
+        services.AddSingleton<Map.IPortraitDownloads>(sp => sp.GetRequiredService<Map.PortraitDownloadQueue>());
 
         // Register batch action service for multi-character operations (damage/healing, visibility, dismiss)
         services.AddScoped<BatchActionService>();
