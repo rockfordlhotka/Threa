@@ -192,7 +192,7 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
         // Melee Weapons
         AnsiConsole.MarkupLine("[bold]weapons.csv/tsv (Melee Weapons)[/]");
         AnsiConsole.MarkupLine("  [grey]Required:[/] Name (unique), DamageClass (1-6), DamageType");
-        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight (>=0), Volume, Value (>=0), Rarity, WeaponType, Skill, SVModifier, AVModifier, EquipmentSlot (default MainHand; any slot, including implant slots), MinSkillLevel");
+        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight (>=0), Volume, Value (>=0), Rarity, WeaponType, Skill, SVModifier, AVModifier, EquipmentSlot (default MainHand; any slot, including implant slots), MinSkillLevel, Reach (1-2; empty keeps an existing template's, a new one gets 1)");
         AnsiConsole.MarkupLine("  [grey]DamageType values:[/] Bashing, Cutting, Piercing, Projectile, Energy");
         AnsiConsole.MarkupLine("  [grey]WeaponType values:[/] None, Sword, Axe, Mace, Spear, Dagger, Staff, Unarmed, Bow, Crossbow, Thrown, Pistol, Rifle, Shotgun, SMG, Wand");
         AnsiConsole.WriteLine();
@@ -201,7 +201,7 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
         AnsiConsole.MarkupLine("[bold]ranged-weapons.csv/tsv (Ranged Weapons)[/]");
         AnsiConsole.MarkupLine("  [grey]Required:[/] Name (unique), Skill (ranged skill), DamageClass (1-6), ShortRange (>0), MediumRange (>Short), LongRange (>Medium), ExtremeRange (>Long)");
         AnsiConsole.MarkupLine("  [grey]Required (non-thrown):[/] Capacity (>0), AmmoType");
-        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight, Volume, Value, Rarity, WeaponType, MeleeSkill, DamageType, SVModifier, AVModifier, IsThrown, ChamberCapacity, ReloadType, AcceptsLooseAmmo, FireModes, BurstSize, SuppressiveRounds, IsDodgeable");
+        AnsiConsole.MarkupLine("  [grey]Optional:[/] Description, ShortDescription, Weight, Volume, Value, Rarity, WeaponType, MeleeSkill, DamageType, SVModifier, AVModifier, IsThrown, ChamberCapacity, ReloadType, AcceptsLooseAmmo, FireModes, BurstSize, SuppressiveRounds, IsDodgeable, Reach (melee reach with MeleeSkill, 1-2; empty keeps an existing template's, a new one gets 1)");
         AnsiConsole.MarkupLine("  [grey]Inherent AOE:[/] IsInherentAOE (for grenades/rockets), DefaultBlastRadius (meters), DefaultBlastFalloff (Linear/Steep/Flat)");
         AnsiConsole.MarkupLine("  [grey]Skill columns:[/] Skill = ranged use (Archery, Pistols, Throwing), MeleeSkill = melee use (Brawling, Light Blades)");
         AnsiConsole.MarkupLine("  [grey]WeaponType values:[/] None, Sword, Axe, Mace, Spear, Dagger, Staff, Unarmed, Bow, Crossbow, Thrown, Pistol, Rifle, Shotgun, SMG, Wand");
@@ -294,6 +294,7 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
         csv.WriteField("AVModifier");
         csv.WriteField("EquipmentSlot");
         csv.WriteField("MinSkillLevel");
+        csv.WriteField("Reach");
         csv.EndRecord();
 
         foreach (var item in items)
@@ -313,6 +314,7 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
             csv.WriteField(item.AVModifier);
             csv.WriteField(item.EquipmentSlot.ToString());
             csv.WriteField(item.MinSkillLevel);
+            csv.WriteField(GameMechanics.Combat.MeleeReach.Clamp(item.Reach));
             csv.EndRecord();
         }
     }
@@ -353,6 +355,7 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
         csv.WriteField("IsInherentAOE");
         csv.WriteField("DefaultBlastRadius");
         csv.WriteField("DefaultBlastFalloff");
+        csv.WriteField("Reach");
         csv.EndRecord();
 
         foreach (var (item, props) in items)
@@ -395,6 +398,8 @@ public class ExportItemsCommand : AsyncCommand<ExportItemSettings>
             csv.WriteField(props.IsInherentAOE);
             csv.WriteField(props.DefaultBlastRadius);
             csv.WriteField(props.DefaultBlastFalloff ?? "");
+            // The melee reach, used with MeleeSkill (a spear's is 2)
+            csv.WriteField(GameMechanics.Combat.MeleeReach.Clamp(item.Reach));
             csv.EndRecord();
         }
     }

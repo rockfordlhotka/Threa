@@ -131,7 +131,7 @@ public class MapCombatTests : TestBase
         Assert.AreEqual(5, facts[w.Other].RangeValue, "17 m is past Range 4's 16 m: round up");
         Assert.IsTrue(facts[w.Target].HasLineOfSight);
         Assert.AreEqual(CoverType.None, facts[w.Target].SuggestedCover);
-        Assert.IsFalse(facts[w.Target].InMeleeReach);
+        Assert.IsFalse(facts[w.Target].InReach());
         Assert.AreEqual("15.5 m (Range 4), in sight", facts[w.Target].Describe());
     }
 
@@ -179,7 +179,7 @@ public class MapCombatTests : TestBase
     }
 
     [TestMethod]
-    public async Task GetFactsAsync_AdjacentSquares_InMeleeReachIncludingDiagonals()
+    public async Task GetFactsAsync_OneAndAHalfMeterSquares_ReachIsDistanceOnly()
     {
         var w = await SetupAsync();
         await SceneAsync(w.TableId, [], (w.Archer, 1.5, 1.5), (w.Target, 2.5, 2.5), (w.Other, 3.5, 1.5));
@@ -187,41 +187,59 @@ public class MapCombatTests : TestBase
         var facts = await Queries.GetFactsAsync(w.TableId, w.Archer, [w.Target, w.Other]);
 
         Assert.AreEqual(1.5 * Math.Sqrt(2) - 1, facts[w.Target].Meters, 1e-9, "Diagonal neighbours: 1.12 m edge to edge");
-        Assert.IsTrue(facts[w.Target].InMeleeReach);
+        Assert.IsTrue(facts[w.Target].InReach(1), "1.12 m is within Range 1's 1 m and the 0.25 m tolerance");
         Assert.AreEqual(2.0, facts[w.Other].Meters, 1e-9);
-        Assert.IsFalse(facts[w.Other].InMeleeReach, "Two squares away is out of reach");
+        Assert.IsFalse(facts[w.Other].InReach(1), "Two squares away is out of Range 1");
+        Assert.IsTrue(facts[w.Other].InReach(2), "...and within Range 2 (4 m)");
     }
 
+    // Stage 17 (Rocky 2026-12-08): reach is distance only, edge to edge, with the 0.25 m tolerance
     [TestMethod]
-    [DataRow(0.0, true)]
-    [DataRow(1.0, true)]
-    [DataRow(1.12, true)]
-    [DataRow(1.25, true)]
-    [DataRow(1.3, false)]
-    [DataRow(2.0, false)]
-    public void InMeleeReach_Meters_RangeOneWithTolerance(double meters, bool inReach) =>
-        Assert.AreEqual(inReach, MapQueries.InMeleeReach(meters));
+    [DataRow(0.0, 1, true)]
+    [DataRow(1.0, 1, true)]
+    [DataRow(1.12, 1, true)]
+    [DataRow(1.25, 1, true)]
+    [DataRow(1.3, 1, false)]
+    [DataRow(2.0, 1, false)]
+    [DataRow(2.0, 2, true)]
+    [DataRow(4.0, 2, true)]
+    [DataRow(4.25, 2, true)]
+    [DataRow(4.3, 2, false)]
+    [DataRow(4.25, 5, true)]   // past the longest reach there is: Range 2
+    [DataRow(4.3, 5, false)]
+    [DataRow(1.25, 0, true)]   // below Range 1: Range 1
+    [DataRow(1.3, 0, false)]
+    public void InReach_MetersAndReach_RangeValueWithTolerance(double meters, int reach, bool inReach) =>
+        Assert.AreEqual(inReach, MeleeReach.InReach(meters, reach));
 
     [TestMethod]
-    [DataRow(0.0, 1.25)]                       // no grid: Range 1 and the tolerance
-    [DataRow(1.5, 1.25)]                       // diagonal neighbours 1.12 m apart: the tolerance covers them
-    [DataRow(3.0, 3 * 1.4142135623730951 - 1 + 0.05)] // diagonal neighbours 3.24 m apart
-    public void MeleeReach_GridSquares_AdjacentSquaresAlwaysInReach(double metersPerSquare, double expected) =>
-        Assert.AreEqual(expected, MapQueries.MeleeReach(metersPerSquare), 1e-9);
+    [DataRow(1, 1.25)]
+    [DataRow(2, 4.25)]
+    public void Meters_Reach_RangeValuesMetersPlusTolerance(int reach, double expected) =>
+        Assert.AreEqual(expected, MeleeReach.Meters(reach), 1e-9);
 
     [TestMethod]
-    public async Task GetFactsAsync_ThreeMeterSquares_NeighboursInReachTwoSquaresNot()
+    public async Task GetFactsAsync_ThreeMeterSquares_NeighboursNoLongerAlwaysInReach()
     {
         var w = await SetupAsync();
-        await SceneOnGridAsync(w.TableId, [], 3, (w.Archer, 1.5, 1.5), (w.Target, 2.5, 2.5), (w.Other, 3.5, 1.5));
-
+        // A neighbour beside (2 m edge to edge), one diagonal (3.24 m), one two squares away (5 m)
+        await SceneOnGridAsync(w.TableId, [], 3, (w.Archer, 1.5, 1.5), (w.Target, 2.5, 2.5), (w.Other, 2.5, 1.5));
 
         var facts = await Queries.GetFactsAsync(w.TableId, w.Archer, [w.Target, w.Other]);
 
+        Assert.AreEqual(2.0, facts[w.Other].Meters, 1e-9);
+        Assert.IsFalse(facts[w.Other].InReach(1), "Squares that touch aren't in reach for that alone: 2 m is past Range 1");
+        Assert.IsTrue(facts[w.Other].InReach(2));
         Assert.AreEqual(3 * Math.Sqrt(2) - 1, facts[w.Target].Meters, 1e-9);
-        Assert.IsTrue(facts[w.Target].InMeleeReach, "A diagonal neighbour on 3 m squares");
-        Assert.AreEqual(5.0, facts[w.Other].Meters, 1e-9);
-        Assert.IsFalse(facts[w.Other].InMeleeReach, "Two squares away");
+        Assert.IsFalse(facts[w.Target].InReach(1), "A diagonal neighbour on 3 m squares");
+        Assert.IsTrue(facts[w.Target].InReach(2), "...is within a spear's Range 2");
+    }
+
+    [TestMethod]
+    public void InReach_UnknownOrUnseen_False()
+    {
+        Assert.IsFalse(MapTargetFacts.Unknown.InReach(2));
+        Assert.IsFalse(MapTargetFacts.Unseen(attackerMoving: false).InReach(2));
     }
 
     // ----- Who may ask -----
@@ -295,9 +313,7 @@ public class MapCombatTests : TestBase
         Meters = meters,
         RangeValue = MapRange.RangeValue(meters),
         HasLineOfSight = sight,
-        SuggestedCover = sight ? cover : CoverType.Full,
-        InMeleeReach = MapQueries.InMeleeReach(meters, MapQueries.MeleeReach(Mps)),
-        MeleeReachMeters = MapQueries.MeleeReach(Mps)
+        SuggestedCover = sight ? cover : CoverType.Full
     };
 
     /// <summary>Attack options with a straight bow (range values 4/5/6/7, COMBAT_SYSTEM.md) and a sword.</summary>
@@ -439,13 +455,232 @@ public class MapCombatTests : TestBase
         Assert.AreEqual(RangeCategory.Long, edited.Range);
     }
 
-    [TestMethod]
-    public void WithMap_MedicalAction_NeverRefused()
+    // ----- Stage 17: reach -----
+
+    /// <summary>Attack options with a short sword (Reach 1) in the main hand and a spear (Reach 2) in the other.</summary>
+    private AttackOptions SwordAndSpear()
     {
-        var options = BowAndSword();
+        InitServices();
+        var character = Services!.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        var sword = new ItemTemplate
+        {
+            Id = 9111, Name = "Short sword", ItemType = ItemType.Weapon, WeaponType = WeaponType.Sword,
+            EquipmentSlot = EquipmentSlot.MainHand, RelatedSkill = "Swords", DamageClass = 1, DamageType = "Cutting"
+        };
+        var spear = new ItemTemplate
+        {
+            Id = 9112, Name = "Spear", ItemType = ItemType.Weapon, WeaponType = WeaponType.Polearm, Reach = 2,
+            EquipmentSlot = EquipmentSlot.OffHand, RelatedSkill = "Polearms", DamageClass = 1, DamageType = "Piercing"
+        };
+        var items = new List<CharacterItem>
+        {
+            new() { Id = Guid.NewGuid(), ItemTemplateId = sword.Id, Template = sword, IsEquipped = true, EquippedSlot = EquipmentSlot.MainHand },
+            new() { Id = Guid.NewGuid(), ItemTemplateId = spear.Id, Template = spear, IsEquipped = true, EquippedSlot = EquipmentSlot.OffHand }
+        };
+        return AttackOptions.ForCharacter(character, items, [sword, spear]);
+    }
+
+    [TestMethod]
+    public void ForCharacter_MeleeWeapons_CarryTheirTemplatesReach()
+    {
+        var options = SwordAndSpear();
+
+        Assert.AreEqual(1, options.FindMeleeWeapon("Short sword")!.Reach);
+        Assert.AreEqual(2, options.FindMeleeWeapon("Spear")!.Reach);
+        Assert.AreEqual(2, options.LongestMeleeReach);
+        Assert.AreEqual(2, options.BuildMelee(options.FindMeleeWeapon("Spear")).Reach, "The attack carries its weapon's reach");
+        Assert.AreEqual(1, options.BuildMedical().Reach, "A medical action reaches Range 1");
+    }
+
+    [TestMethod]
+    [DataRow("Short sword", 1.25, false)]
+    [DataRow("Short sword", 1.3, true)]
+    [DataRow("Spear", 1.3, false)]
+    [DataRow("Spear", 4.25, false)]
+    [DataRow("Spear", 4.3, true)]
+    public void WithMap_MeleeWeapon_RefusedBeyondItsReach(string weapon, double meters, bool refused)
+    {
+        var options = SwordAndSpear();
+
+        var attack = options.WithMap(options.BuildMelee(options.FindMeleeWeapon(weapon)), Facts(meters), "Target");
+
+        Assert.AreEqual(refused, attack.IsRefusedByMap);
+        if (refused)
+            StringAssert.Contains(attack.MapRefusal, $"the {weapon} reaches Range {(weapon == "Spear" ? 2 : 1)}");
+    }
+
+    [TestMethod]
+    public void With_PanelSwitchesToAWeaponThatDoesNotReach_RefusedAgainAndBackAgain()
+    {
+        var options = SwordAndSpear();
+        var spear = options.FindMeleeWeapon("Spear")!;
+        var sword = options.FindMeleeWeapon("Short sword")!;
+        var attack = options.WithMap(options.BuildMelee(spear), Facts(3), "Brute");
+        Assert.IsFalse(attack.IsRefusedByMap);
+
+        // TargetingAttackerPanel rebuilds the attack with the weapon chosen there
+        var withSword = attack.With(new AttackChoices(), sword);
+        var backToSpear = withSword.With(new AttackChoices(), spear);
+
+        Assert.IsTrue(withSword.IsRefusedByMap);
+        Assert.AreEqual("Brute is out of reach: 3 m away; the Short sword reaches Range 1 (1 m).", withSword.MapRefusal);
+        Assert.AreEqual(1, withSword.Reach);
+        Assert.IsFalse(backToSpear.IsRefusedByMap);
+        Assert.AreEqual(2, backToSpear.Reach);
+    }
+
+    [TestMethod]
+    public void With_GmAllowedAttackSwitchedToAShorterWeapon_StaysAllowed()
+    {
+        var options = SwordAndSpear();
+        var allowed = options.WithMap(options.BuildMelee(options.FindMeleeWeapon("Short sword")), Facts(3), "Brute").AllowedByGm();
+
+        var edited = allowed.With(new AttackChoices(), options.FindMeleeWeapon("Short sword"));
+
+        Assert.IsFalse(edited.IsRefusedByMap);
+        Assert.IsTrue(edited.MapOverride);
+    }
+
+    [TestMethod]
+    public void With_NoLineOfSight_SwitchingWeaponsKeepsThatRefusal()
+    {
+        var options = SwordAndSpear();
+        var attack = options.WithMap(options.BuildMelee(options.FindMeleeWeapon("Short sword")), Facts(0.5, sight: false), "Brute");
+
+        var edited = attack.With(new AttackChoices(), options.FindMeleeWeapon("Spear"));
+
+        StringAssert.Contains(edited.MapRefusal, "no line of sight");
+    }
+
+    [TestMethod]
+    [DataRow(1.0, "Short sword")]
+    [DataRow(3.0, "Spear")]
+    [DataRow(6.0, "Short sword")]   // nothing reaches: the default, which the map then refuses
+    public void MeleeWeaponFor_Facts_TheDefaultWhenItReachesElseOneThatDoes(double meters, string expected)
+    {
+        var options = SwordAndSpear();
+
+        Assert.AreEqual(expected, options.MeleeWeaponFor(Facts(meters)).Name);
+    }
+
+    [TestMethod]
+    public void MeleeWeaponFor_NoMap_TheChosenOne()
+    {
+        var options = SwordAndSpear();
+        var spear = options.FindMeleeWeapon("Spear")!;
+
+        Assert.AreSame(options.DefaultMeleeWeapon, options.MeleeWeaponFor(null));
+        Assert.AreSame(spear, options.MeleeWeaponFor(MapTargetFacts.Unknown, spear));
+        Assert.AreSame(spear, options.MeleeWeaponFor(Facts(1), spear), "The chosen weapon when it reaches");
+    }
+
+    [TestMethod]
+    [DataRow(true, WeaponType.Unarmed, 2, 1)]   // unarmed reaches 1 whatever is stored
+    [DataRow(false, WeaponType.Unarmed, 2, 1)]
+    [DataRow(true, WeaponType.None, 2, 1)]      // a virtual attack (Punch, Kick)
+    [DataRow(false, WeaponType.Polearm, 2, 2)]
+    [DataRow(false, WeaponType.Sword, 1, 1)]
+    [DataRow(false, WeaponType.Polearm, 7, 2)]  // no farther than Range 2
+    [DataRow(false, WeaponType.Sword, 0, 1)]
+    public void Of_Template_ItsReachUnarmedOne(bool isVirtual, WeaponType type, int stored, int expected) =>
+        Assert.AreEqual(expected, MeleeReach.Of(new ItemTemplate { IsVirtual = isVirtual, WeaponType = type, Reach = stored }));
+
+    [TestMethod]
+    public void Longest_EquippedItems_TheLongestMeleeReachUnarmedOne()
+    {
+        var sword = new ItemTemplate { Name = "Sword", ItemType = ItemType.Weapon, WeaponType = WeaponType.Sword, RelatedSkill = "Swords" };
+        var pike = new ItemTemplate { Name = "Pike", ItemType = ItemType.Weapon, WeaponType = WeaponType.Polearm, Reach = 2, RelatedSkill = "Polearms" };
+        CharacterItem Held(ItemTemplate t, EquipmentSlot slot) => new() { Id = Guid.NewGuid(), Template = t, IsEquipped = true, EquippedSlot = slot };
+
+        Assert.AreEqual(1, MeleeReach.Longest(Array.Empty<CharacterItem>()), "Unarmed");
+        Assert.AreEqual(1, MeleeReach.Longest([Held(sword, EquipmentSlot.MainHand)]));
+        Assert.AreEqual(2, MeleeReach.Longest([Held(sword, EquipmentSlot.MainHand), Held(pike, EquipmentSlot.OffHand)]));
+        Assert.AreEqual(1, MeleeReach.Longest([Held(pike, EquipmentSlot.Back)]), "A pike slung on the back isn't in hand");
+    }
+
+    // ----- Stage 17: medical reach (Rocky 2026-12-08) -----
+
+    [TestMethod]
+    [DataRow(0.0, false)]
+    [DataRow(1.25, false)]
+    [DataRow(1.3, true)]
+    [DataRow(40.0, true)]
+    public void WithMap_MedicalAction_RefusedBeyondRangeOne(double meters, bool refused)
+    {
+        var options = SwordAndSpear();
+
+        var medical = options.WithMap(options.BuildMedical(), Facts(meters), "Alia");
+
+        Assert.AreEqual(refused, medical.IsRefusedByMap);
+        Assert.AreEqual(meters, medical.Map!.Meters, "The facts are carried");
+        if (refused)
+            Assert.AreEqual($"Alia is out of reach: {meters.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} m away; " +
+                            "a medical action needs the patient within Range 1 (1 m).", medical.MapRefusal);
+    }
+
+    [TestMethod]
+    public void WithMap_MedicalAction_NoLineOfSightOrUnseen_Refused()
+    {
+        var options = SwordAndSpear();
+
+        var walled = options.WithMap(options.BuildMedical(), Facts(0.5, sight: false), "Alia");
+        var unseen = options.WithMap(options.BuildMedical(), MapTargetFacts.Unseen(false), "Alia");
+
+        StringAssert.Contains(walled.MapRefusal, "no line of sight");
+        StringAssert.StartsWith(unseen.MapRefusal, "You can't see Alia");
+    }
+
+    [TestMethod]
+    public void WithMap_MedicalActionWithoutAMap_Unchanged()
+    {
+        var options = SwordAndSpear();
         var medical = options.BuildMedical();
 
-        Assert.AreSame(medical, options.WithMap(medical, Facts(40, sight: false), "Target"));
+        Assert.AreSame(medical, options.WithMap(medical, MapTargetFacts.Unknown, "Alia"));
+        Assert.IsNull(MapTargeting.MedicalRefusal(MapTargetFacts.Unknown, "Alia"));
+    }
+
+    [TestMethod]
+    public void AllowedByGm_MedicalActionOutOfReach_GoesAhead()
+    {
+        var options = SwordAndSpear();
+        var refused = options.WithMap(options.BuildMedical(), Facts(6), "Alia");
+
+        var allowed = refused.AllowedByGm();
+
+        Assert.IsTrue(refused.IsRefusedByMap);
+        Assert.IsFalse(allowed.IsRefusedByMap);
+        Assert.AreEqual(TargetingActionType.Medical, allowed.ActionType);
+        Assert.AreEqual(CoverType.None, MapTargeting.DefenderCover(allowed), "No cover against a medical action");
+        Assert.AreEqual(0, MapTargeting.DefenderLightTV(allowed));
+    }
+
+    [TestMethod]
+    [DataRow(1.0)]
+    [DataRow(6.0)]
+    public void WithMapAndAllowedByGm_MedicalAction_KeepSvBonusAndTreatmentRounds(double meters)
+    {
+        var options = SwordAndSpear();
+        var built = options.BuildMedical();
+        var medical = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.Medical,
+            SkillId = "first-aid",
+            SkillName = "First Aid",
+            SkillAS = 12,
+            MedicalSvBonus = 2,
+            TreatmentRounds = 5,
+            AttackerCharacterId = built.AttackerCharacterId
+        };
+
+        var mapped = options.WithMap(medical, Facts(meters), "Alia");
+        var allowed = mapped.AllowedByGm();
+
+        foreach (var data in new[] { mapped, allowed })
+        {
+            Assert.AreEqual(2, data.MedicalSvBonus);
+            Assert.AreEqual(5, data.TreatmentRounds);
+        }
     }
 
     /// <summary>Attack options with one bow whose ranged settings are <paramref name="customProperties"/>.</summary>

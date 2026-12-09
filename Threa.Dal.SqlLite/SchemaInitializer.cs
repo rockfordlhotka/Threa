@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Threa.Dal.Dto;
 
@@ -41,6 +43,7 @@ internal static class SchemaInitializer
         new(18, "Battle maps: effect templates for far sight (binoculars, a spyglass, a scope, a far-sight spell)", AddFarSightTemplates),
         new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
         new(20, "Token size: species are Medium; character tokens take their species' size (none was sized by hand)", AddSpeciesSize),
+        new(21, "Reach: polearm and spear weapon templates reach Range 2", SetPolearmReach),
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
     ];
 
@@ -689,6 +692,45 @@ internal static class SchemaInitializer
     {
         Execute(connection, transaction, "UPDATE Species SET Json = json_set(Json, '$.Size', 'Normal') WHERE json_extract(Json, '$.Size') IS NULL");
         Execute(connection, transaction, "UPDATE SceneTokens SET SizeMeters = 0 WHERE Kind = 0");
+    }
+
+    // Reach (design/BATTLE_MAP.md "Built (stage 17)"; Rocky 2026-12-08: "polearms/spears 2"): a weapon template of the
+    // Polearm weapon type, or whose name has a polearm or spear word (Spear, Pike, Halberd...), reaches Range 2 (4 m).
+    // Not a staff (it uses the polearms skill, but a quarterstaff isn't a reach weapon) or a javelin (a throwing
+    // weapon); the GM sets any other in the item editor. Only templates without a reach: one already set is kept.
+    // Characters' items read their template, so nothing else changes
+    private static readonly string[] ReachWeaponWords =
+    [
+        "spear", "pike", "halberd", "glaive", "poleaxe", "polearm", "partisan", "bardiche", "naginata", "voulge",
+        "guisarme", "ranseur", "lance"
+    ];
+
+    private static void SetPolearmReach(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var reachWeapons = new List<long>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = @"SELECT Id, COALESCE(json_extract(Json, '$.Name'), ''), COALESCE(json_extract(Json, '$.WeaponType'), 0)
+                FROM ItemTemplates
+                WHERE json_extract(Json, '$.ItemType') = @Weapon AND json_extract(Json, '$.Reach') IS NULL";
+            read.Parameters.AddWithValue("@Weapon", (int)ItemType.Weapon);
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                var words = Regex.Split(reader.GetString(1).ToLowerInvariant(), "[^a-z]+");
+                if (reader.GetInt64(2) == (long)WeaponType.Polearm || words.Any(w => Array.IndexOf(ReachWeaponWords, w) >= 0))
+                    reachWeapons.Add(reader.GetInt64(0));
+            }
+        }
+        foreach (var id in reachWeapons)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE ItemTemplates SET Json = json_set(Json, '$.Reach', 2) WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Id", id);
+            update.ExecuteNonQuery();
+        }
     }
 
     // Noticing (design/BATTLE_MAP.md "Built (stage 22)"): the TV a search must reach to find a token while it's

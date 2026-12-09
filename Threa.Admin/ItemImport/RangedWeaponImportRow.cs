@@ -33,6 +33,13 @@ public partial class RangedWeaponImportRow
     /// </summary>
     [CsvColumn(Optional = true)] public string? MeleeSkill { get; set; }
 
+    /// <summary>
+    /// The melee reach when used in melee (with <see cref="MeleeSkill"/>), a range value (1 or 2; a spear's is 2;
+    /// design/BATTLE_MAP.md "Built (stage 17)"). Optional: with no column or an empty cell an existing template keeps
+    /// its reach and a new one gets 1.
+    /// </summary>
+    [CsvColumn(Optional = true)] public int? Reach { get; set; }
+
     [CsvColumn(Optional = true)] public WeaponType WeaponType { get; set; } = WeaponType.None;
     [CsvColumn(Optional = true)] public int DamageClass { get; set; }
     [CsvColumn(Optional = true)] public string DamageType { get; set; } = "Projectile";

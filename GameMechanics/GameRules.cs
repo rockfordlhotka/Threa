@@ -54,9 +54,18 @@ public static class GameRules
     /// <summary>The XP difficulty (1-14) used for a skill whose definition wasn't loaded.</summary>
     public const int DefaultSkillDifficulty = 5;
 
-    /// <summary>How far a melee attack reaches: Range 1, 1 m between the two sides' edges (COMBAT_SYSTEM.md
-    /// "Range and Distance"; the battle map's `MapQueries.MeleeReach`).</summary>
-    public const double MeleeReachMeters = 1.0;
+    /// <summary>How far a melee attack reaches unless its weapon reaches farther, as a range value: Range 1, 1 m between
+    /// the two sides' edges (COMBAT_SYSTEM.md "Range and Distance"); an unarmed attack and a medical action always reach
+    /// this far (stage 17, `Combat.MeleeReach`).</summary>
+    public const int MeleeReach = 1;
+
+    /// <summary>The longest reach a melee weapon can have: Range 2, 4 m ("extended melee": polearms and spears; Rocky
+    /// 2026-12-08, design/BATTLE_MAP.md "Decisions on #293").</summary>
+    public const int MaxMeleeReach = 2;
+
+    /// <summary>Slack on a reach's meters (edge to edge): a target 1.25 m away is within Range 1 (the battle map's
+    /// `MapQueries.InReach`).</summary>
+    public const double MeleeReachToleranceMeters = 0.25;
 
     /// <summary>A battle map square's size when a map doesn't set one: the usual 5 ft square
     /// (design/BATTLE_MAP.md "Coordinates and scale").</summary>

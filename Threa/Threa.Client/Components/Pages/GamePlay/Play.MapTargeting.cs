@@ -50,8 +50,9 @@ public partial class Play
             var catalog = await MapCatalogPortal.FetchAsync();
             var options = AttackOptions.ForCharacter(character, inventory.Equipped.ToList(), catalog.Templates);
             var actionType = options.RangedWeapons.Count > 0 ? TargetingActionType.RangedAttack : TargetingActionType.MeleeAttack;
-            var build = actionType == TargetingActionType.RangedAttack ? options.Build(actionType) : options.BuildMelee();
             var blind = await MapTargetQueries.PlanBlindAttackAsync(table.Id, character.Id, spot);
+            // Stage 17: a strike with the melee weapon that reaches the spot
+            var build = actionType == TargetingActionType.RangedAttack ? options.Build(actionType) : options.BuildMelee(options.MeleeWeaponFor(blind.Facts));
             var attack = options.AimBlind(build, blind, spot);
             if (attack.IsRefusedByMap)
             {
@@ -113,9 +114,11 @@ public partial class Play
         var options = AttackOptions.ForCharacter(character, inventory.Equipped.ToList(), catalog.Templates);
         var facts = await MapTargetQueries.GetFactsAsync(table.Id, character.Id, targetId);
 
+        // Stage 17: the melee weapon that reaches the target (the default one if it does)
+        var melee = options.MeleeWeaponFor(facts);
         var attacks = new List<MapAttackOption>
         {
-            new($"Melee ({options.DefaultMeleeWeapon.Name})", options.WithMap(options.BuildMelee(), facts, targetName))
+            new($"Melee ({melee.Name})", options.WithMap(options.BuildMelee(melee), facts, targetName))
         };
         if (options.RangedWeapons.Count > 0)
         {

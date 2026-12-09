@@ -122,12 +122,22 @@
     [Parameter]
     public IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>? MapFacts { get; set; }
 
+    /// <summary>
+    /// How far a melee attack reaches, a range value (stage 17: the longest of the attacker's melee weapons, since the
+    /// weapon that reaches is picked for the target; 1 unarmed). A medical action always reaches 1.
+    /// </summary>
+    [Parameter]
+    public int MeleeReach { get; set; } = GameMechanics.GameRules.MeleeReach;
+
+    private int ReachFor(TargetingActionType type) =>
+        type == TargetingActionType.MeleeAttack ? MeleeReach : GameMechanics.GameRules.MeleeReach;
+
     private RenderFragment MapLine(TargetInfo target) => __builder =>
     {
         if (MapFacts != null && MapFacts.TryGetValue(target.CharacterId, out var facts) && facts.Known)
         {
             <small class="d-block @(facts.HasLineOfSight ? "text-muted" : "text-danger")" data-testid="target-map-facts">
-                <i class="bi bi-map"></i> @facts.Describe()@(ActionType == TargetingActionType.MeleeAttack && facts.CanSee && !facts.InMeleeReach ? ", out of reach" : "")
+                <i class="bi bi-map"></i> @facts.Describe()@((ActionType is TargetingActionType.MeleeAttack or TargetingActionType.Medical) && facts.CanSee && !facts.InReach(ReachFor(ActionType)) ? ", out of reach" : "")
             </small>
         }
     };

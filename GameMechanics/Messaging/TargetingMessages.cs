@@ -259,6 +259,13 @@ public class TargetingAttackerData
     public Guid? WeaponInHandItemId => WeaponItemId != Guid.Empty ? WeaponItemId : MeleeWeaponItemId;
 
     /// <summary>
+    /// How far the action reaches, as a range value (stage 17, <see cref="Combat.MeleeReach"/>): a melee attack its
+    /// weapon's reach (1 or 2; set with the weapon, <see cref="With"/>), a medical action and anything else 1. The
+    /// battle map refuses a melee or medical target beyond it (<see cref="global::GameMechanics.Map.MapTargeting.Refusal"/>).
+    /// </summary>
+    public int Reach { get; init; } = GameRules.MeleeReach;
+
+    /// <summary>
     /// Available melee weapons for the attacker to choose from (melee attacks only).
     /// Populated by CombatContent so the targeting panel can present a weapon selector
     /// identical to the anonymous-attack AttackMode panel.
@@ -331,8 +338,17 @@ public class TargetingAttackerData
     /// A ranged attack with no range or fire mode chosen gets medium range and
     /// <see cref="DefaultFireMode"/>, as the targeting panel shows them.
     /// </summary>
-    public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null) =>
-        WithCore(choices, meleeWeapon, Map, MapRangeCategory, MapRefusal, MapOverride, BlindSpot);
+    public TargetingAttackerData With(AttackChoices choices, MeleeWeaponInfo? meleeWeapon = null)
+    {
+        var refusal = MapRefusal;
+        // Stage 17: a melee attack switched to another weapon is checked against that weapon's reach (the map's other
+        // refusals, sight and line of sight, don't depend on the weapon)
+        if (ActionType == TargetingActionType.MeleeAttack && meleeWeapon != null
+            && Map is { Known: true, CanSee: true, HasLineOfSight: true } facts)
+            refusal = global::GameMechanics.Map.MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts,
+                MapTargetName ?? "The target", reach: meleeWeapon.Reach, weaponName: meleeWeapon.Name);
+        return WithCore(choices, meleeWeapon, Map, MapRangeCategory, refusal, MapOverride, BlindSpot, MapTargetName);
+    }
 
     // === The battle map (design/BATTLE_MAP.md "Range and reach"; Map.MapTargeting) ===
 
@@ -357,6 +373,10 @@ public class TargetingAttackerData
     /// <summary>The map refuses the attack and the GM hasn't allowed it: it isn't started.</summary>
     public bool IsRefusedByMap => MapRefusal != null && !MapOverride;
 
+    /// <summary>The target's name as the map's refusals name it (set with the facts, <see cref="WithMap"/>), so a
+    /// weapon switched on the panel is checked again with the same words; null without a map.</summary>
+    public string? MapTargetName { get; init; }
+
     /// <summary>
     /// A copy with the map's facts for the target. With <paramref name="fillRange"/>, a ranged
     /// attack's <see cref="Range"/> becomes the map's category (Extreme when the map says it's beyond:
@@ -364,20 +384,21 @@ public class TargetingAttackerData
     /// attack by an attacker whose token has moved this round
     /// (<see cref="global::GameMechanics.Map.MapTargetFacts.AttackerMoving"/>, stage 8) is moving (-2 AV), a default the
     /// attacker (or the GM) can untick; a melee attack isn't (closing in and striking is ordinary
-    /// melee). A medical action is kept as it is.
+    /// melee). A medical action gets only the facts and the refusal (stage 17: a patient out of the healer's reach);
+    /// <paramref name="targetName"/> is the target as the refusals name it.
     /// </summary>
     public TargetingAttackerData WithMap(global::GameMechanics.Map.MapTargetFacts facts, RangeCategory? mapRange, string? refusal,
-        bool fillRange = true, bool fillMoving = true)
+        bool fillRange = true, bool fillMoving = true, string? targetName = null)
     {
         if (ActionType == TargetingActionType.Medical)
-            return this;
+            return WithCore(CurrentChoices(), null, facts, null, refusal, false, BlindSpot, targetName);
         bool ranged = ActionType == TargetingActionType.RangedAttack;
         var range = fillRange && ranged && mapRange is { } category
             ? category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category
             : (RangeCategory?)null;
         var moving = IsMoving || fillMoving && ranged && facts is { Known: true, AttackerMoving: true };
         var choices = CurrentChoices(range, moving);
-        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot);
+        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot, targetName);
     }
 
     /// <summary>Whether the battle map ticked "moving" on this attack (<see cref="WithMap"/>): a
@@ -385,9 +406,23 @@ public class TargetingAttackerData
     public bool IsMovingFromMap => IsMoving && ActionType == TargetingActionType.RangedAttack
         && Map is { Known: true, AttackerMoving: true };
 
+    /// <summary>
+    /// A melee attack with the map's facts read again (stage 17: the tokens as they are now, at lock-in and when the
+    /// weapon is switched on the panel): the refusal is worked out again for its weapon's reach; a GM's "allow anyway"
+    /// stays. Anything else (a ranged or medical action, a blind attack at a spot) is returned as it is.
+    /// </summary>
+    public TargetingAttackerData WithMeleeFacts(global::GameMechanics.Map.MapTargetFacts facts)
+    {
+        if (ActionType != TargetingActionType.MeleeAttack || FiredBlind)
+            return this;
+        var refusal = global::GameMechanics.Map.MapTargeting.Refusal(TargetingActionType.MeleeAttack, facts,
+            MapTargetName ?? "The target", reach: Reach, weaponName: WeaponName);
+        return WithCore(CurrentChoices(), null, facts, MapRangeCategory, refusal, MapOverride, BlindSpot, MapTargetName);
+    }
+
     /// <summary>A copy the GM allowed although the map refuses it.</summary>
     public TargetingAttackerData AllowedByGm() =>
-        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true, BlindSpot);
+        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, true, BlindSpot, MapTargetName);
 
     /// <summary>
     /// Firing blind (stage 16, design/BATTLE_MAP.md "Light in the rules"): the spot on the active scene (squares) the
@@ -402,7 +437,7 @@ public class TargetingAttackerData
 
     /// <summary>A copy aimed blind at <paramref name="spot"/> (squares); build it with the map's facts to the spot first.</summary>
     public TargetingAttackerData AimedBlindAt(global::GameMechanics.Map.MapPoint spot) =>
-        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, MapOverride, spot);
+        WithCore(CurrentChoices(), null, Map, MapRangeCategory, MapRefusal, MapOverride, spot, MapTargetName);
 
     private AttackChoices CurrentChoices(RangeCategory? range = null, bool? isMoving = null) => new()
     {
@@ -419,7 +454,7 @@ public class TargetingAttackerData
 
     private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
         global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride,
-        global::GameMechanics.Map.MapPoint? blindSpot)
+        global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -431,6 +466,8 @@ public class TargetingAttackerData
             SkillId = w != null ? w.SkillId : SkillId,
             SkillName = w != null ? w.SkillName : SkillName,
             SkillAS = w != null ? w.SkillAS : SkillAS,
+            MedicalSvBonus = MedicalSvBonus,
+            TreatmentRounds = TreatmentRounds,
             WeaponAVModifier = w != null ? w.WeaponAVModifier : WeaponAVModifier,
             WeaponSVModifier = w != null ? w.WeaponSVModifier : WeaponSVModifier,
             WeaponDamageClass = w != null ? w.WeaponDamageClass : WeaponDamageClass,
@@ -462,6 +499,7 @@ public class TargetingAttackerData
             AvailableWeapons = AvailableWeapons,
             CarriedOnHitGrants = CarriedOnHitGrants,
             MeleeWeaponItemId = melee ? (w != null ? w.ItemId : MeleeWeaponItemId) : null,
+            Reach = melee && w != null ? Combat.MeleeReach.Clamp(w.Reach) : Reach,
             WeaponItemId = WeaponItemId,
             SupportsSingle = SupportsSingle,
             SupportsBurst = SupportsBurst,
@@ -470,6 +508,7 @@ public class TargetingAttackerData
             MapRangeCategory = mapRange,
             MapRefusal = mapRefusal,
             MapOverride = mapOverride,
+            MapTargetName = mapTargetName,
             BlindSpot = blindSpot,
             MapEffects = MapEffects
         };

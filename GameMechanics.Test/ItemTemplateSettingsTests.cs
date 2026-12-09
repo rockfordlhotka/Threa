@@ -4,6 +4,7 @@ using GameMechanics.Combat.Effects;
 using GameMechanics.Items;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Linq;
 using System.Threading.Tasks;
 using Threa.Dal.Dto;
 
@@ -334,5 +335,53 @@ public class ItemTemplateSettingsTests : TestBase
         Assert.AreEqual(15, ranged.Capacity);
         Assert.AreEqual(2, ranged.BaseSVModifier);
         Assert.AreEqual(1, loaded.GetWeaponDamage().Bashing);
+    }
+
+    // ----- Stage 17: a melee weapon's reach -----
+
+    [TestMethod]
+    public async Task Reach_NewTemplate_RangeOne()
+    {
+        var template = await NewTemplateAsync();
+
+        Assert.AreEqual(1, template.Reach);
+    }
+
+    [TestMethod]
+    [DataRow(0, false)]
+    [DataRow(1, true)]
+    [DataRow(2, true)]
+    [DataRow(3, false)]
+    public async Task Reach_Value_OnlyRangeOneOrTwo(int reach, bool valid)
+    {
+        var template = await NewTemplateAsync();
+
+        template.Reach = reach;
+
+        Assert.AreEqual(valid, !template.BrokenRulesCollection.Any(r => r.Property == nameof(ItemTemplateEdit.Reach)));
+    }
+
+    [TestMethod]
+    public async Task Reach_SaveAndFetch_PersistsAndCombatReadsIt()
+    {
+        var provider = InitServices();
+        var dp = provider.GetRequiredService<IDataPortal<ItemTemplateEdit>>();
+        var template = await dp.CreateAsync();
+        template.Name = "Pike";
+        template.ItemType = ItemType.Weapon;
+        template.WeaponType = WeaponType.Polearm;
+        template.EquipmentSlot = EquipmentSlot.MainHand;
+        template.Reach = 2;
+
+        template = await template.SaveAsync();
+        var loaded = await dp.FetchAsync(template.Id);
+        var stored = await provider.GetRequiredService<Threa.Dal.IItemTemplateDal>().GetTemplateAsync(template.Id);
+
+        Assert.AreEqual(2, loaded.Reach);
+        Assert.AreEqual(2, stored!.Reach);
+        Assert.AreEqual(2, MeleeReach.Of(stored));
+        loaded.Reach = 1;
+        loaded = await loaded.SaveAsync();
+        Assert.AreEqual(1, (await dp.FetchAsync(loaded.Id)).Reach, "an update writes it too");
     }
 }

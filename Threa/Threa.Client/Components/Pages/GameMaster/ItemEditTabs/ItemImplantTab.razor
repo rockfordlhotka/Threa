@@ -81,6 +81,10 @@
         </tr>
         <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.SVModifier)" />
         <NumericSelectorRow Property="Vm.GetPropertyInfo<int>(() => Item.AVModifier)" />
+        @if (Item.WeaponType != WeaponType.Unarmed && (!IsRangedWeaponType || !string.IsNullOrWhiteSpace(Item.RelatedSkill)))
+        {
+            <MeleeReachRow Item="Item" />
+        }
     }
 </tbody>
 </table>

@@ -1,0 +1,25 @@
+@* A melee weapon's reach (design/BATTLE_MAP.md "Built (stage 17)"; Rocky 2026-12-08): how far a melee attack with it
+   reaches on the battle map, edge to edge, as a range value. Shown in the item editor's Weapon and Implant tabs *@
+@using GameMechanics
+@using GameMechanics.Combat
+@using GameMechanics.Items
+
+<tr>
+    <td>Melee Reach</td>
+    <td>
+        <select @bind="Item.Reach" class="form-control" data-testid="item-reach">
+            @for (int reach = GameRules.MeleeReach; reach <= GameRules.MaxMeleeReach; reach++)
+            {
+                <option value="@reach">@MeleeReach.Describe(reach)</option>
+            }
+        </select>
+        <small class="text-muted">How far a melee attack with it reaches on the battle map, between the tokens' edges
+            (most melee weapons reach @MeleeReach.Describe(GameRules.MeleeReach); polearms and spears farther)</small>
+    </td>
+</tr>
+
+@code {
+    /// <summary>The template being edited.</summary>
+    [Parameter, EditorRequired]
+    public ItemTemplateEdit Item { get; set; } = default!;
+}

@@ -176,6 +176,7 @@
     {
         <MedicalMode Character="Character"
                      Table="Table"
+                     IsGameMaster="AllowMapOverride"
                      OnCancel="ReturnToDefault"
                      OnMedicalComplete="OnMedicalComplete"
                      OnCharacterChanged="OnCharacterChanged" />
@@ -247,6 +248,7 @@
                                       AvailableTargets="@AvailableTargets"
                                       ExcludeCharacterId="@(Character?.Id ?? 0)"
                                       MapFacts="targetMapFacts"
+                                      MeleeReach="@(attackOptions?.LongestMeleeReach ?? GameMechanics.GameRules.MeleeReach)"
                                       OnTargetSelected="OnTargetSelected"
                                       OnCancel="ReturnToDefault" />
             </div>
@@ -657,14 +659,17 @@
         {
             var facts = await MapFactsAsync(() => MapQueries.GetFactsAsync(Table.Id, Character.Id, target.CharacterId),
                 GameMechanics.Map.MapTargetFacts.Unknown);
+            // Stage 17: a melee attack with the weapon chosen if it reaches the target, else one that does (a spear)
+            if (pendingTargetingActionType == TargetingActionType.MeleeAttack)
+                attackerData = attackOptions.BuildMelee(attackOptions.MeleeWeaponFor(facts, selectedMeleeWeapon));
             attackerData = attackOptions.WithMap(attackerData, facts, target.CharacterName);
             if (attackerData.IsRefusedByMap)
             {
                 mapRefusal = attackerData.MapRefusal;
                 refusedAttack = attackerData;
                 refusedTarget = target;
-                // Stage 16: not seen now: offer firing blind at where it was last seen
-                if (!facts.CanSee)
+                // Stage 16: not seen now: offer firing blind at where it was last seen (an attack: not a medical action)
+                if (!facts.CanSee && pendingTargetingActionType != TargetingActionType.Medical)
                     blindSpot = await MapFactsAsync(() => MapQueries.LastSeenSpotAsync(Table.Id, Character.Id, target.CharacterId), null);
                 return;
             }
@@ -692,7 +697,11 @@
                 if (attackOptions == null) return;
                 // What the map says of the spot; who is there is found by BlindAttacks, never told to the screen first
                 var blind = await MapQueries.PlanBlindAttackAsync(Table.Id, Character.Id, spot);
-                attack = attackOptions.AimBlind(BuildAttackerData(pendingTargetingActionType), blind, spot);
+                // Stage 17: a melee strike with the weapon that reaches the spot
+                var build = pendingTargetingActionType == TargetingActionType.MeleeAttack
+                    ? attackOptions.BuildMelee(attackOptions.MeleeWeaponFor(blind.Facts, selectedMeleeWeapon))
+                    : BuildAttackerData(pendingTargetingActionType);
+                attack = attackOptions.AimBlind(build, blind, spot);
                 if (attack.IsRefusedByMap)
                 {
                     mapRefusal = attack.MapRefusal;
