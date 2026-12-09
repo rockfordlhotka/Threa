@@ -704,6 +704,35 @@ public class MapNoticingTests : TestBase
     }
 
     [TestMethod]
+    public async Task GetFactsAsync_FoundHiddenNpcInTheWay_CountsAndNamedForTheFindersSideWhoeverAsks()
+    {
+        // Stage 18 with stage 22: a hidden NPC is never in the way in anyone's facts, unless the attacker's side found it
+        var w = await SetupAsync();
+        await PlaceAsync(w, w.BobPc, 7.5, 5.5);
+        var guard = await PlaceAsync(w, w.Guard, 4.5, 5.5);
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, guard, (int?)1);
+        var queries = Services!.GetRequiredService<MapQueries>();
+        SignInAsPlayer(Alice);
+        Assert.AreEqual(0, (await queries.GetFactsAsync(w.TableId, w.AlicePc, w.BobPc)).InTheWay.Count, "hidden: not in the way");
+        SignInAsGm();
+        Assert.AreEqual(0, (await queries.GetFactsAsync(w.TableId, w.AlicePc, w.BobPc)).InTheWay.Count, "nor for the GM");
+
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+
+        SignInAsPlayer(Alice);
+        var hers = (await queries.GetFactsAsync(w.TableId, w.AlicePc, w.BobPc)).InTheWay.Single();
+        Assert.AreEqual(w.Guard, hers.CharacterId);
+        Assert.IsTrue(hers.Named, "found and seen: named");
+        SignInAsGm();
+        Assert.AreEqual(w.Guard, (await queries.GetFactsAsync(w.TableId, w.AlicePc, w.BobPc)).InTheWay.Single().CharacterId,
+            "the GM building Alia's attack gets the same facts");
+        SignInAsPlayer(Bob);
+        Assert.AreEqual(0, (await queries.GetFactsAsync(w.TableId, w.BobPc, w.AlicePc)).InTheWay.Count,
+            "per-character vision: not Borin's find");
+        SignInAsGm();
+    }
+
+    [TestMethod]
     public async Task MapUpAsync_MapUpOrNot_WhetherTheSearchTileShows()
     {
         var w = await SetupAsync();

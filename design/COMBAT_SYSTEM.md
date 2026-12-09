@@ -316,10 +316,21 @@ against that weapon's reach. A **medical action** on someone else needs the pati
 healer's Range 1 reach (and in sight), whichever way it is made; the GM can allow it anyway, as for
 attacks. Treating yourself is never refused, and without a battle map nothing is.
 
-**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): another
-character in the line of fire gives the target ½ cover, and a miss past someone in the way is the
-GM's call; and the map's facts are taken again when the exchange resolves, so moving during it
-changes the range, the cover and the moving modifiers.
+**Cover from people** (Rocky 2026-12-08, issue #293; built in BATTLE_MAP.md stage 18): another
+standing character in the line of fire (any side; not the attacker or the target; not one lying down)
+gives the target **½ cover** against a **ranged** attack. It doesn't add to the walls' cover: the target
+has the higher of the two (a low wall's ½ and a person's ½ are still ½; a corner's ¾ stays ¾). Someone
+the attacker can't see (in the dark, invisible) still gives it: they are physically in the way (the map
+says "someone in the way"). The one exception is the map's suggestion: an NPC the GM has hidden from
+players is never counted or mentioned in it, whoever builds the attack (a player, the GM, an NPC agent;
+NPC against NPC too), so an ambush isn't given away (the GM can still set the cover on the defender's
+side); only the GM's line on a miss names it. Someone past the wall the line of fire runs into (in the next room)
+isn't in the way. On a **miss** with someone in the line of fire (the single shot, or every round of a burst),
+the GM decides whether the shot hit them: nothing is rolled or applied.
+
+**Decided, not built yet** (Rocky 2026-12-08, issue #293; BATTLE_MAP.md "Decisions on #293"): the map's
+facts are taken again when the exchange resolves, so moving during it changes the range, the cover and
+the moving modifiers.
 
 ### Weapon Range Categories
 
@@ -427,8 +438,9 @@ Modifiers stack. Example: Small target (+1 TV) behind ½ cover (+1 TV) at long r
 
 Cover counts against ranged attacks only. With a battle map up, the map suggests the target's cover
 from how much of it the attacker can see (`MapCover.Suggest`: under three quarters exposed ½, under a
-quarter ¾, a low wall right in front of the target its own cover value); the defender (or the GM)
-starts from it and can change it.
+quarter ¾, a low wall right in front of the target its own cover value) and who stands in the line of
+fire (½, "half cover (Bram in the way)"; `MapCover.WithPeople`, the higher of the two); the defender (or
+the GM) starts from it and can change it.
 
 The target's size counts against ranged attacks only too, and comes from its species (battle map stage 20,
 design/BATTLE_MAP.md "Built (stage 20)"): the defense starts at the species' size (`DefenseOptions.Size`, from

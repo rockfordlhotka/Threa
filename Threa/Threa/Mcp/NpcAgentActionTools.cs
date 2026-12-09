@@ -140,7 +140,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional, against ranged attacks: the NPC is moving. Default: whether its token has moved this round on the battle map.")] bool? moving = null,
         [Description("Optional, against ranged attacks: the NPC is prone.")] bool prone = false,
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
-        [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
+        [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack " +
+                     "(walls, and ½ cover for anyone standing in the line of fire; get_pending_attacks gives it), else None.")] string? cover = null,
         [Description("Optional: the light's TV modifier, 0 to 4. Default: what the battle map suggests (dim +1 ranged, unseen +2 melee, firing blind +4).")] int? light = null,
         [Description("Optional, against ranged attacks: the NPC's size by name, " + SpeciesSizes.NameList + " (not a number). Default: its species' size.")] string? size = null,
         CancellationToken cancellationToken = default)
@@ -519,7 +520,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("What one of your NPCs sees on the table's battle map, from its own eyes (walls, closed doors and darkness " +
                  "hide things; the GM showing the players the whole map doesn't change what an NPC sees): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
-                 "the Cover it has against the NPC's ranged attack, InMeleeReach (within MeleeReach, its longest melee weapon's reach: " +
+                 "the Cover it has against the NPC's ranged attack (InTheWay: who stands in the line of fire to it, \"Bram in the way\", " +
+                 "\"someone\" for a person the NPC doesn't see or only senses: ½ cover unless walls give more), InMeleeReach (within MeleeReach, its longest melee weapon's reach: " +
                  "Range 1 = 1 m, 2 = 4 m for a polearm or spear, MeleeReachMeters with the tolerance), Moving this round, Down, " +
                  "OnlySensed: it isn't " +
                  "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +

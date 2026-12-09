@@ -1506,6 +1506,83 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   next to the object and the attacker isn't (the usual low-wall rule).
 - The result fills in the defender's `Cover` for the exchange, ranged attacks only as the rules
   have it. The thresholds are tuning values, set in one place.
+- People in the line of fire give the target ½ cover, the higher of it and the walls' (stage 18, below).
+
+**Built (stage 18): cover from people.** Rocky 2026-12-08 ("Decisions on #293", gap 2; COMBAT_SYSTEM.md "Cover from
+people").
+
+- **Who stands in the way** (`MapCover.StandsInTheWay`, the one place that says it): a character token whose character
+  is still there, any side, not the attacker or the target. Not an object token (an object's cover is its object walls,
+  stage 7). Not a character who is **down**, dead or passed out (default; for Rocky: they lie on the floor, as a prone
+  one will). Stage 21's Prone posture plugs in there and nowhere else ("a prone token doesn't block"). "Not a token on
+  a layer out of play" is already true: only object tokens are on layers; character tokens are always on the Tokens
+  layer.
+- **The line of fire** (`MapCover.InLineOfFire`): the straight segment from the attacker's token's middle to the
+  target's crosses the person's footprint circle (`MapTokenSize.Meters`, stage 20: a Huge ogre blocks a wider band than
+  a halfling): the segment passes within `MapCover.PersonInTheWayRadiusShare` × its radius of its middle, strictly (a
+  line that only touches the edge doesn't cross it). The share is the rule's one tuning value, 1 (the whole footprint).
+  Why the middle-to-middle line and not a share of `Exposure`'s rays: the decision is a yes or no ("in the way or
+  not", always ½ cover), and the aimed line is the shot's path as the table pictures it; a share of rays would make
+  half a person in front of a big target count as nobody, or need a second threshold. Elevation doesn't count (flat,
+  as `Exposure` is; default; for Rocky: a flier high above the line still blocks it). A person behind the target or
+  the attacker isn't on the segment. **The line ends at the first wall that stops sight** (`MapCover.LineOfFireEnd`:
+  `Exposure`'s walls, a Normal wall or the second Limited one; an open door, a low object wall or a wall that lets sight
+  through doesn't end it): a person past it, in the next room behind the wall the line runs into, isn't in the way,
+  while one on a line through a doorway is.
+- **The cover** (`MapCover.WithPeople`): ½ when anyone is in the way, the higher of it and the walls' (they don't add);
+  Full (no line of sight) stays Full. `MapTargetFacts.InTheWay` lists them (`MapPersonInTheWay`: character, name (its
+  character's, else the token's, as the map shows it), `Named`), nearest the attacker first;
+  `MapTargetFacts.WithPeople` sets them, the cover and `WallCover` (the walls' alone). `MapQueries.GetFactsAsync` adds them to
+  every pair's facts, so every attack builder has them (the Actions tab, the Map tab's card, the GM's character modal,
+  NPC agents); firing blind (`PlanBlindAttackAsync`, revealing callers only) counts them toward whoever is at the spot,
+  or toward the spot when nothing is there (no cover then; the GM's notice names who is there, read server-side).
+- **Unseen people still give cover** (physically they are in the way): a character the attacker's side doesn't see (in
+  the dark, invisible, out of its sight) counts the same, as "someone": a real clue in the fiction (something is there).
+  It is only **named** when the attacker's side may know it (`MapQueries.NamedInTheWayAsync`): a token players are shown
+  (`SceneView.PlayersSee`) that the attacker's side sees now: a player character's own sight, or the party's with
+  Shared vision (the party knows where its own members are), whoever builds the attack (the GM building a player's
+  attack gets the same text); an NPC's own eye (the rules sight, `SceneVisibility.GetRulesSightAsync`, which records
+  nothing; as `get_surroundings` names what the NPC sees: an invisible PC is "someone"). Several unnamed are "2 people".
+  Each person is listed once, by character: two Goblins are "Goblin and Goblin".
+- **An NPC the GM hid** (a token players aren't shown) is the exception, one rule whoever asks
+  (`MapCover.CountsInTheWay`, review of #330): it never adds to the suggested cover or the note, and isn't in
+  `MapTargetFacts.InTheWay` at all, in any facts: a player's, the GM's building any attack, the NPC agent's, and
+  `get_surroundings`. A "someone in the way" would give the ambush away, and facts the GM or an agent builds for an
+  attack on a player character reach that player's panels, so the result can't depend on who built it. An attack
+  between two NPCs doesn't count it either (the facts don't know who will read them; for Rocky: the GM gives the cover
+  on the defender's side when it matters, as for any hidden NPC). Only the GM's line on a miss names it, read from the
+  scene server-side at resolution (below).
+- **The suggestion names who**: `MapTargetFacts.Describe()` says "12.5 m (Range 4), half cover (Bram in the way)" ("Bram
+  and someone in the way") when the ½ cover is the people's (`CoverNote`: the walls alone give less, `WallCover`); with
+  the walls' ¾ it says "three-quarters cover" and names nobody, and a low wall that alone gives ½ says "half cover"
+  without crediting anyone. Shown wherever the facts are (the target list, the Map tab's card, the attacker's panel "On
+  the map: ..."), and on the defender's panel: "The map suggests half cover (Bram in the way)"
+  (`MapTargeting.DefenderCoverNote`, `TargetingDefenderPanel.MapCoverNote`). The defender's side reads the attacker's
+  side's names (a defender's player can learn the name of someone players are shown who is outside their own fog:
+  default; for Rocky).
+- **A miss past someone** (`MapCover.MissLine`): when a ranged exchange resolves as a miss (the single shot, or every
+  round of a burst), `ExchangePayments` (at resolution, once, beside the map effects, apart from the exchange) reads
+  who is in the line of fire from the attacker's token to the defender's on the scene as it stands then
+  (`MapQueries.EveryoneInTheWayAsync`, internal: the server's own reading, no caller asked, never given to a page) and,
+  with anyone, publishes a GM-only activity line (`ActivityLogMessage.GmOnly`: the GM table and its character modal show
+  it, the Play page doesn't) naming everyone, whatever the attacker's side knows (a GM-hidden NPC too, and whatever the
+  cover was): "Alia's shot missed; Bram was in the line of fire: your call." ("Alia's burst missed; Bram and Cara
+  were ..."). Nothing is rolled or applied. Firing blind at a spot where nothing is: the GM's notice adds "Bram was in
+  the line of fire.", read the same way toward the spot (`TargetingAttackerData.BlindSpot`).
+- **NPC agents**: their attacks get the same facts (the summary for the GM: "on the map 12.5 m (Range 4), half cover
+  (Bram in the way)", named as the NPC sees them); `get_surroundings` gives each character it sees `InTheWay` by the
+  same rules ("Bram in the way"; "someone" for a person the NPC doesn't see or only senses in the dark; never an NPC
+  the GM hid) beside its `Cover`; `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s
+  default) and `CoverNote`.
+- Tests: `MapPeopleCoverTests` (the line of fire's geometry, a big person, the higher not added, who stands, the text,
+  a PC shooting past an NPC, a GM-hidden NPC in the way giving nothing whoever builds the attack (a player, the GM for
+  either side, the agent, NPC against NPC) and a player's facts holding nothing of it, an invisible person
+  ("someone"), an NPC attacker naming by its own eye, a low wall's ½ not credited to people, a nameless character, the
+  wall between rooms (behind the wall, through the doorway, before it), nobody on the line, the dead and passed out,
+  the walls' ¾ winning, several nearest first, two of one name, firing blind, the blind miss's notice naming a hidden
+  NPC, the defender's cover and note, the GM's line and when there's none, `get_surroundings` with someone seen, only
+  sensed, and hidden), `ExchangePaymentsTests` (the GM-only line at resolution read from the scene, naming a hidden
+  NPC; none with nobody in the way).
 
 ### Movement
 
@@ -2395,7 +2472,7 @@ issue #293); until a decision is built the map reports the fact and applies noth
    "Lighting" below, built in stages 12-16 (stage 16 applies the modifiers: "Built (stage 16)").
 2. **Cover from people.** *Decided (Rocky 2026-12-08)*: another character in the line of fire gives
    the target ½ cover (+1 TV); a miss past someone in the way is the GM's call, nothing rolled.
-   "Decisions on #293", stage 18.
+   "Decisions on #293"; built in stage 18 ("Built (stage 18)").
 3. **Token size.** *Decided (Rocky 2026-12-08)*: the footprint follows the species' size (Tiny 0.5 m,
    Small 0.75 m, Medium 1 m, Large 2 m, Huge 3 m), and so does the target's size modifier; the GM can
    still size one token. Stage 20.
@@ -2423,7 +2500,7 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
   target ½ cover against a ranged attack, the higher of it and the walls' cover (they don't add). The
   suggestion names who: "½ cover (Bram in the way)". On a miss with someone in the way the GM gets a
   GM-only line naming them ("Alia's shot missed; Bram was in the line of fire: your call"), and
-  nothing is rolled or applied. NPC agents get the same facts. Stage 18.
+  nothing is rolled or applied. NPC agents get the same facts. Built in stage 18 ("Cover", "Built (stage 18)").
 - **Token size (gap 3).** A species has a size (`TargetSize`, Medium by default, set in the species
   editor). A token's footprint is its species' (0.5 / 0.75 / 1 / 2 / 3 m) unless the GM has sized
   that token, and the defender's `Size` is filled in from it (with a map or without). Stage 20 (built:
@@ -2517,7 +2594,9 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
     and in the map's facts (`MapQueries.GetFactsAsync`, `GetCheckLightAsync`, `LastSeenSpotAsync`): the finder's side
     may target it with full facts like any other character (the Play page's targets add
     `MapQueries.FoundCharacterIdsAsync`, which only the character's own player, the GM or the agent may ask; an attack
-    on it isn't called off as on a hidden NPC). With the whole map shown (stage 23, `PlayersSeeAllSetter`) a found
+    on it isn't called off as on a hidden NPC), and in the line of fire (stage 18): a found hidden NPC counts in the way and
+    is named as any shown token, in the facts of an attack by the finder's side whoever builds it (`MapCover.CountsInTheWay`
+    with the attacker's side's finds; merge of #330). With the whole map shown (stage 23, `PlayersSeeAllSetter`) a found
     hidden token, secret door and region are shown just the same (`SceneView.WholeMapShows` takes the finds), and a
     found hidden NPC's stored portrait is the finder's side's to fetch (`AccessChecks.CanReadMapImageAsync`).
   - **The log**: the table's log gets the player line ("Alia searches and finds a secret door and a trap.", "... finds
@@ -2616,7 +2695,8 @@ One PR each; each leaves the app working.
     stealth while carrying a light, noticing at range (`MapNoticing`); NPC agents too.
 17. **Reach** (built): the melee weapon's Reach setting and its migration, reach by distance only, every
     reach reading the weapon's, the medical action's reach ("Decisions on #293").
-18. **Cover from people**: characters in the line of fire give ½ cover, the GM's line on a miss.
+18. **Cover from people** (built): characters in the line of fire give ½ cover, named as the attacker's side may know
+    them, the GM's line on a miss.
 19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
     ranged attack changes AV and TV; out of reach or sight calls it off.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
