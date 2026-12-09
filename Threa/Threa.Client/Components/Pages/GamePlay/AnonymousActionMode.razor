@@ -65,6 +65,8 @@
                     </div>
                 </div>
 
+                @if (!NoRoll)
+                {
                 <!-- 3. Target Value -->
                 <div class="card mb-3">
                     <div class="card-header">
@@ -89,6 +91,7 @@
                                        OnBoostCostChanged="OnBoostCostChanged" />
                     </div>
                 </div>
+                }
             </div>
 
             <div class="col-md-6">
@@ -397,6 +400,9 @@
 
     // The rounds it takes: 0 (one action), 1 (a full round), N
     private int TakesRounds => GameMechanics.Combat.ActionDuration.Rounds(takes, takesRounds);
+
+    // A full-round (or longer) action with no attribute: nothing is rolled, so no TV or boost
+    private bool NoRoll => TakesRounds > 0 && string.IsNullOrEmpty(selectedAttribute);
 
     // What it costs: with no roll, no boost is paid
     private ActionCost Cost => string.IsNullOrEmpty(selectedAttribute)
