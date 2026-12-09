@@ -156,7 +156,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var coverType = ParseEnum<CoverType>(cover, nameof(cover)) ?? await actions.GetSuggestedCoverAsync(tableId, interactionId);
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
-            // Stage 21: prone and crouching from the token's posture unless the agent says
+            // Stage 21: prone and crouching from the token's posture now (not when the attack was made) unless the agent says
             var (mapProne, mapCrouching) = prone == null || crouching == null
                 ? await actions.GetSuggestedPostureAsync(tableId, interactionId)
                 : (false, false);

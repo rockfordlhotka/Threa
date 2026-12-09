@@ -521,7 +521,9 @@ public class NpcAgentActions
     public async Task<(bool Prone, bool Crouching)> GetSuggestedPostureAsync(Guid tableId, Guid interactionId)
     {
         var (_, interaction, _) = await PlanDefenseContextAsync(tableId, interactionId);
-        return (Map.MapTargeting.DefenderProne(interaction.AttackerData), Map.MapTargeting.DefenderCrouching(interaction.AttackerData));
+        // As the NPC's token stands now (it may have dropped prone since the attack was made)
+        var now = await _map.PostureOfAsync(tableId, interaction.DefenderId);
+        return (Map.MapTargeting.DefenderProne(interaction.AttackerData, now), Map.MapTargeting.DefenderCrouching(interaction.AttackerData, now));
     }
 
     /// <summary>

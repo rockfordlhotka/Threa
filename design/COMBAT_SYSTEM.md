@@ -432,8 +432,8 @@ starts from it and can change it.
 
 Prone and crouching count against ranged attacks only, +2 TV each (battle map stage 21, design/BATTLE_MAP.md
 "Prone and crouching (stage 21)"; Rocky 2026-12-08): with a map up the defense starts at how the target's token stands
-(`MapTargeting.DefenderProne`/`DefenderCrouching`, from the attack's map facts, as "moving" is), and the defender (or the
-GM) can change it on the exchange. Dropping prone or crouching is free; standing up from prone is an action in combat
+(`MapTargeting.DefenderProne`/`DefenderCrouching`, read as the defender's token stands when the defense is built, so a
+defender who drops prone after seeing the attack gets it), and the defender (or the GM) can change it on the exchange. Dropping prone or crouching is free; standing up from prone is an action in combat
 (MOVEMENT.md "Prone and Crouching").
 
 The target's size counts against ranged attacks only too, and comes from its species (battle map stage 20,

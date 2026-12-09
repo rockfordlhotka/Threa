@@ -962,6 +962,46 @@ public class ExchangePaymentsTests : TestBase
         StringAssert.Contains(lines.Single(), "passive defense");
     }
 
+    // Stage 21 (review): the passive defense a round's end builds starts at the defender's token's posture as it stands
+    // then, not as the attack's map facts had it
+    [TestMethod]
+    [DataRow(TokenPosture.Standing, TokenPosture.Prone, true, DisplayName = "Dropped prone after the shot was aimed: prone")]
+    [DataRow(TokenPosture.Prone, TokenPosture.Standing, false, DisplayName = "Stood up since: not prone")]
+    public async Task EndOfRoundAsync_RangedPassiveDefense_PostureAsTheTokenStandsNow(TokenPosture built, TokenPosture now, bool prone)
+    {
+        // Attack 4dF+ = -4 at AS 1: a miss, nothing more rolled
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(-4, -4, -4));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await TableAsync(ligo, brigand);
+        var scenes = Services!.GetRequiredService<ISceneDal>();
+        var scene = await scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = TableId,
+            Name = "Yard",
+            Document = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 1.5 } }
+        });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = ligo, Name = "Ligo", X = 1.5, Y = 1.5 });
+        var brigandToken = await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = brigand, Name = "Brigand", X = 6.5, Y = 1.5, Posture = built });
+        await Services!.GetRequiredService<ITableDal>().SetActiveSceneAsync(TableId, scene.Id);
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.RangedAttack, SkillAS = 1, WeaponName = "Pistol",
+            ActionCostType = ActionCostType.OneAPOneFat, FireMode = FireMode.Single, CurrentLoadedAmmo = 5
+        }.WithMap(await Services!.GetRequiredService<GameMechanics.Map.MapQueries>().GetFactsAsync(TableId, ligo, brigand), null, null);
+        Assert.AreEqual(built == TokenPosture.Prone, GameMechanics.Map.MapTargeting.DefenderProne(attack), "as built");
+        await scenes.SetTokenPostureAsync(brigandToken.Id, now);
+        var id = await StartAsync(ligo, brigand, attack);
+        var lockIn = await Payments.LockInAttackAsync(Caller, id);
+        Assert.AreEqual(LockInStatus.Confirmed, lockIn.Status, lockIn.Message);
+
+        await Payments.EndOfRoundAsync(Caller, TableId);
+
+        var defense = Targeting.GetInteraction(id)!.DefenderData!;
+        Assert.AreEqual(DefenseType.Passive, defense.DefenseType);
+        Assert.AreEqual(prone, defense.IsProne);
+    }
+
     [TestMethod]
     public async Task EndOfRoundAsync_AttackerNotLockedIn_CalledOffAndTheDefenseRefunded()
     {

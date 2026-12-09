@@ -649,7 +649,7 @@ public class TokenMover : CommandBase<TokenMover>
                         if (MapMovement.From(kind) <= roundSprint)
                             throw new InvalidOperationException($"{name} has already taken {MapMovement.Allows(roundSprint)} this round. {check.Refusal}");
                         var character = await characterPortal.FetchAsync(characterId);
-                        var outcome = combat.Sprint(character, kind, ActionCost.For(costType));
+                        var outcome = combat.Sprint(character, kind, ActionCost.For(costType), prone);
                         _ = await character.SaveAsync();
                         roundSprint = MapMovement.From(kind);
                         check = MapMovement.Check(name, moved, meters, roundSprint, difficult);
@@ -815,7 +815,8 @@ public class TokenMover : CommandBase<TokenMover>
 /// <see cref="CombatService.Sprint"/>) on its token on the table's active scene, so the round's
 /// movement limit rises with it (design/BATTLE_MAP.md "Built (stage 8)"; sprints don't add up: a
 /// higher sprint already taken stays). Nothing happens out of combat, without an active scene or
-/// without a token there. Whoever may change the character may record it.
+/// without a token there, or for a prone token (stage 21: it crawls, and a sprint it couldn't take
+/// doesn't count once it stands). Whoever may change the character may record it.
 /// </summary>
 [Serializable]
 public class TokenSprintRecorder : CommandBase<TokenSprintRecorder>
@@ -855,7 +856,7 @@ public class TokenSprintRecorder : CommandBase<TokenSprintRecorder>
                 return null;
             var token = (await sceneDal.GetTokensAsync(activeId))
                 .FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId);
-            if (token == null)
+            if (token == null || token.Posture == TokenPosture.Prone)
                 return null;
             await sceneDal.RaiseRoundSprintAsync(token.Id, MapMovement.From(sprint));
             return (int?)activeId;

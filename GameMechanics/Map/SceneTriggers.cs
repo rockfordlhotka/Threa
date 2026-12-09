@@ -772,6 +772,8 @@ public sealed class SceneTriggers
                     if (there.FirstOrDefault(t => t.CharacterId == token.CharacterId) is { } existing)
                     {
                         await _sceneDal.MoveTokenAsync(existing.Id, x, y);
+                        // Stage 21: it arrives as it went (a prone character doesn't stand up for free)
+                        await _sceneDal.SetTokenPostureAsync(existing.Id, token.Posture);
                         landed = existing.Id;
                     }
                     else
@@ -788,7 +790,8 @@ public sealed class SceneTriggers
                             Rotation = token.Rotation,
                             SizeMeters = token.SizeMeters,
                             Hidden = token.Hidden,
-                            Light = token.Light?.Copy()
+                            Light = token.Light?.Copy(),
+                            Posture = token.Posture
                         })).Id;
                     // The round's movement goes with the character: taking the stairs doesn't reset it
                     await _sceneDal.SetRoundMovementAsync(landed, token.MovedThisRound, token.RoundSprint, token.RoundDifficultTerrain);

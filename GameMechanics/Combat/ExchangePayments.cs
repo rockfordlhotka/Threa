@@ -647,6 +647,21 @@ public sealed class ExchangePayments : IDisposable
         }
     }
 
+    // How the defender's token stands now (stage 21), for a passive defense built at the end of the round; null (the attack's
+    // map facts then) when it can't be read: the posture is a default, never a reason to fail the round
+    private async Task<Threa.Dal.Dto.TokenPosture?> DefenderPostureNowAsync(IServiceProvider sp, Guid tableId, int defenderId)
+    {
+        try
+        {
+            return await sp.GetRequiredService<Map.MapQueries>().PostureOfAsync(tableId, defenderId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Reading the posture of character {CharacterId} at table {TableId} failed; using the attack's map facts", defenderId, tableId);
+            return null;
+        }
+    }
+
     // One exchange at the end of the round, on its live state, holding its gate
     private async Task<string?> EndExchangeLockedAsync(Books books, IPrincipal gm, Guid id, bool defenderAtTable, string occasion)
     {
@@ -676,6 +691,8 @@ public sealed class ExchangePayments : IDisposable
                     var defender = await sp.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(live.DefenderId);
                     var options = await DefenseOptions.ForCharacterAsync(defender,
                         sp.GetRequiredService<Threa.Dal.ICharacterItemDal>(), sp.GetRequiredService<Threa.Dal.ISkillDal>());
+                    // As the defender's token stands now (stage 21), not as it stood when the attack was made
+                    var postureNow = await DefenderPostureNowAsync(sp, live.TableId, live.DefenderId);
                     // With the cover the map suggests against a ranged attack (design/BATTLE_MAP.md "Cover")
                     return options.Build(new DefenseChoices
                     {
@@ -684,8 +701,8 @@ public sealed class ExchangePayments : IDisposable
                         // ...and moving, when the defender's token moved this round (stage 8)
                         IsMoving = Map.MapTargeting.DefenderMoving(live.AttackerData),
                         // ...and prone or crouching, as its token stands (stage 21)
-                        IsProne = Map.MapTargeting.DefenderProne(live.AttackerData),
-                        IsCrouching = Map.MapTargeting.DefenderCrouching(live.AttackerData),
+                        IsProne = Map.MapTargeting.DefenderProne(live.AttackerData, postureNow),
+                        IsCrouching = Map.MapTargeting.DefenderCrouching(live.AttackerData, postureNow),
                         // ...and the light's modifier (stage 16: dim, unseen, firing blind)
                         LightTV = Map.MapTargeting.DefenderLightTV(live.AttackerData)
                     });

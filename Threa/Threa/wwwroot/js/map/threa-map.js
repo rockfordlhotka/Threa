@@ -668,6 +668,8 @@ class ThreaMap {
         // Stage 21: C crouches (again: stands), Z drops prone (again: stands up), a character token only
         if ((key === 'c' || key === 'z') && !e.shiftKey && token.data.kind !== 'Object') {
             e.preventDefault();
+            // A held key repeats: one press is one change (else holding it flips the posture back and forth)
+            if (e.repeat) return true;
             const now = token.data.posture || 'Standing';
             const want = key === 'c' ? (now === 'Crouching' ? 'Standing' : 'Crouching') : (now === 'Prone' ? 'Standing' : 'Prone');
             this.dotnet?.invokeMethodAsync('SetPosture', token.data.id, want).catch(() => { });

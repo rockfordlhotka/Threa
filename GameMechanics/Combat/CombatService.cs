@@ -895,12 +895,15 @@ public class CombatService
     /// <summary>
     /// Why the character can't sprint now, or null (MOVEMENT.md "Sprint Action", "Full-Round
     /// Sprint"): it must be able to act and pay <paramref name="cost"/>; a full-round sprint also
-    /// needs the whole round, so not after acting or spending AP this round.
+    /// needs the whole round, so not after acting or spending AP this round. A character
+    /// <paramref name="prone"/> on the battle map (stage 21) crawls and can't sprint: it stands up first.
     /// </summary>
-    public static string? SprintRefusal(CharacterEdit character, SprintKind kind, ActionCost cost)
+    public static string? SprintRefusal(CharacterEdit character, SprintKind kind, ActionCost cost, bool prone = false)
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't sprint.";
+        if (prone)
+            return Map.MapMovement.ProneSprintRefusal(character.Name);
         if (kind == SprintKind.FullRound && FullRoundActions.Refusal(character, "a full-round sprint") is { } fullRound)
             return fullRound;
         if (!character.ActionPoints.CanPay(cost))
@@ -932,11 +935,11 @@ public class CombatService
     /// again this round, and an active defense spoils it (no more movement this round). Its
     /// movement still happens during the round. No roll: the distance is what the character may
     /// move (the map, when there is one, measures it). Throws <see cref="InvalidOperationException"/>
-    /// when <see cref="SprintRefusal"/> refuses it.
+    /// when <see cref="SprintRefusal"/> refuses it (a character <paramref name="prone"/> on the battle map included).
     /// </summary>
-    public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost)
+    public SprintOutcome Sprint(CharacterEdit character, SprintKind kind, ActionCost cost, bool prone = false)
     {
-        if (SprintRefusal(character, kind, cost) is { } refusal)
+        if (SprintRefusal(character, kind, cost, prone) is { } refusal)
             throw new InvalidOperationException(refusal);
         string? broke;
         if (kind == SprintKind.FullRound)

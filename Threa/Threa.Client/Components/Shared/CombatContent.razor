@@ -795,28 +795,27 @@
     private async Task ConfirmSprint((GameMechanics.Combat.SprintKind Kind, GameMechanics.Combat.ActionCost Cost) choice)
     {
         if (Character == null) return;
-        // Stage 21: a character prone on the battle map crawls; it stands up first (nothing is paid)
+        // Stage 21: a character prone on the battle map crawls and can't sprint (CombatService refuses it; its own token is
+        // read whether or not players are shown it). A map that can't be read refuses the sprint rather than guess.
+        var prone = false;
         if (Table != null)
         {
             try
             {
-                if (await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone)
-                {
-                    LogActivity(GameMechanics.Map.MapMovement.ProneSprintRefusal(Character.Name), ActivityCategory.Combat);
-                    combatMode = CombatMode.Default;
-                    return;
-                }
+                prone = await MapQueries.PostureOfAsync(Table.Id, Character.Id) == Threa.Dal.Dto.TokenPosture.Prone;
             }
             catch (Exception ex)
             {
-                // The map can't say: sprint as without one
                 Logger.LogWarning(ex, "Reading the posture of character {CharacterId} failed", Character.Id);
+                LogActivity($"{Character.Name} didn't sprint: the battle map couldn't be read ({Threa.Services.UserErrors.Describe(ex)}). Try again.", ActivityCategory.Combat);
+                combatMode = CombatMode.Default;
+                return;
             }
         }
         GameMechanics.Combat.SprintOutcome outcome;
         try
         {
-            outcome = CombatService.Sprint(Character, choice.Kind, choice.Cost);
+            outcome = CombatService.Sprint(Character, choice.Kind, choice.Cost, prone);
         }
         catch (InvalidOperationException ex)
         {

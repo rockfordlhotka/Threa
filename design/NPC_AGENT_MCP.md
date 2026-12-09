@@ -302,7 +302,8 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   still sees for itself, and its attacks go by that. Stage 21 (design/BATTLE_MAP.md
   "Prone and crouching (stage 21)"): the NPC's own `Posture` and each character's (Standing, Crouching, Prone), and in combat
   `Movement.Prone` (it crawls: a 1 m limit and no next sprint); `defend`'s `prone` and `crouching` default to its token's posture
-  (against a ranged attack, +2 TV each), as a player's defense panel starts them.
+  as it stands when it defends (against a ranged attack, +2 TV each; set_posture Prone first and the defense gets it), as a
+  player's defense panel starts them.
 - **`set_posture`** (stage 21; **not a proposal**, as `turn` isn't): `Standing`, `Crouching` or `Prone`, at once through
   `TokenPostureSetter` as the agent (`NpcAgentActions.SetPostureAsync`, `NpcMapQueries.PlanPostureAsync`). Going down and
   rising from a crouch are free; standing up from prone in combat is an action the NPC pays (`payWith`, default 1 AP + 1 FAT

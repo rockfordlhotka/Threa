@@ -523,6 +523,23 @@ public class MapPostureTests : TestBase
         Assert.IsFalse(MapTargeting.DefenderCrouching(noMap));
     }
 
+    // Review: the defense starts at the defender's token as it stands when the defense is built, not as the attack's facts
+    // had it (an NPC that drops prone after seeing the attack gets the +2); with nothing read now, the facts
+    [TestMethod]
+    [DataRow(TargetingActionType.RangedAttack, TokenPosture.Standing, TokenPosture.Prone, true, false)]
+    [DataRow(TargetingActionType.RangedAttack, TokenPosture.Prone, TokenPosture.Standing, false, false)]
+    [DataRow(TargetingActionType.RangedAttack, TokenPosture.Prone, TokenPosture.Crouching, false, true)]
+    [DataRow(TargetingActionType.RangedAttack, TokenPosture.Prone, null, true, false)]
+    [DataRow(TargetingActionType.MeleeAttack, TokenPosture.Standing, TokenPosture.Prone, false, false)]
+    public void DefenderPosture_AsTheTokenStandsNow_OverTheAttacksFacts(TargetingActionType actionType, TokenPosture built,
+        TokenPosture? now, bool prone, bool crouching)
+    {
+        var attack = new TargetingAttackerData { ActionType = actionType }
+            .WithMap(new MapTargetFacts { Known = true, Meters = 3, RangeValue = 2, TargetPosture = built }, null, null);
+        Assert.AreEqual(prone, MapTargeting.DefenderProne(attack, now));
+        Assert.AreEqual(crouching, MapTargeting.DefenderCrouching(attack, now));
+    }
+
     [TestMethod]
     public async Task GetFacts_TargetPosture_FromItsToken()
     {
@@ -606,6 +623,54 @@ public class MapPostureTests : TestBase
         Assert.IsTrue(token.MovedThisRound > 0);
         Assert.AreEqual(TokenRoundSprint.None, token.RoundSprint, "No sprint while prone");
         Assert.AreEqual(6, (await FetchAsync(w.Goblin)).ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task AgentDefend_DroppedProneAfterTheAttack_DefenseStartsProne()
+    {
+        var w = await SetupAsync(combat: true);
+        // Alia aims at the goblin while it stands
+        SignInAsPlayer(Alice);
+        var attack = new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack, WeaponName = "Bow" }
+            .WithMap(await Services!.GetRequiredService<MapQueries>().GetFactsAsync(w.TableId, w.AlicePc, w.Goblin), null, null);
+        Assert.IsFalse(MapTargeting.DefenderProne(attack), "standing when the attack was built");
+        var (interaction, _) = await Services!.GetRequiredService<ITargetingInteractionManager>()
+            .StartInteractionAsync(w.TableId, w.AlicePc, "Alia", w.Goblin, "Goblin", attack);
+        // ...then it drops prone before defending
+        SignInAsAgent(w.TableId);
+        await Actions.SetPostureAsync(w.TableId, w.Goblin, TokenPosture.Prone, null);
+
+        var (prone, crouching) = await Actions.GetSuggestedPostureAsync(w.TableId, interaction.InteractionId);
+
+        Assert.IsTrue(prone, "+2 TV: it is prone now");
+        Assert.IsFalse(crouching);
+    }
+
+    // ----- Sprinting while prone (review: refused by CombatService, not only the page) -----
+
+    [TestMethod]
+    public async Task SprintRefusal_Prone_Refused()
+    {
+        var w = await SetupAsync(combat: true);
+        var alia = await FetchAsync(w.AlicePc);
+        var cost = ActionCost.For(ActionCostType.OneAPOneFat);
+        Assert.AreEqual(MapMovement.ProneSprintRefusal("Alia"), CombatService.SprintRefusal(alia, SprintKind.Sprint, cost, prone: true));
+        Assert.IsNull(CombatService.SprintRefusal(alia, SprintKind.Sprint, cost));
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Services!.GetRequiredService<CombatService>().Sprint(alia, SprintKind.FullRound, cost, prone: true));
+        Assert.AreEqual(MapMovement.ProneSprintRefusal("Alia"), ex.Message);
+        Assert.AreEqual(6, alia.ActionPoints.Available, "nothing paid");
+    }
+
+    [TestMethod]
+    public async Task TokenSprintRecorder_ProneToken_RecordsNothing()
+    {
+        var w = await SetupAsync(combat: true);
+        await SceneDal.SetTokenPostureAsync(w.AliceToken, TokenPosture.Prone);
+        SignInAsPlayer(Alice);
+        Assert.IsFalse((await Portal<TokenSprintRecorder>().ExecuteAsync(w.AlicePc, w.TableId, SprintKind.Sprint)).Recorded);
+        Assert.AreEqual(TokenRoundSprint.None, (await SceneDal.GetTokenAsync(w.AliceToken))!.RoundSprint,
+            "a sprint it couldn't take doesn't raise the limit once it stands");
     }
 
     [TestMethod]

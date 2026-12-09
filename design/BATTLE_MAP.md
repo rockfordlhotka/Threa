@@ -1648,15 +1648,21 @@ Modifiers"):
   token's posture: a metered move of a prone token is checked against the crawl, and a move with a sprint is refused
   (`MapMovement.ProneSprintRefusal`) before anything is paid. The limit follows the posture now, so after standing up the
   round's `MovedThisRound` (crawled meters included) counts against 4 m (or a sprint's). The Play page's Sprint tile (no
-  map) asks `MapQueries.PostureOfAsync` first and refuses a prone character's sprint the same way (nothing paid).
+  map) reads its own token's posture (`MapQueries.PostureOfAsync`, which always gives a player their own character's) and
+  `CombatService.Sprint`/`SprintRefusal(..., prone)` refuse a prone character's sprint (nothing paid); a map that can't be
+  read refuses the sprint rather than allow it, and `TokenSprintRecorder` records no sprint on a prone token.
   `SceneTokenInfo.Posture` and `RoundLimitMeters` (1 m prone) feed the Map tab's "Moved x / 1 m this round (crawling)".
 - **The defense**: `MapTargetFacts.TargetPosture` (from the target's token in `MapQueries.GetFactsAsync`, and a blind
   shot's revealed target) and `MapTargeting.DefenderProne`/`DefenderCrouching` (ranged attacks only, with a map) fill in
   the defense as `DefenderMoving` does: the defense panel's "Prone"/"Crouching" start ticked with "Prone on the map"
   (`TargetingDefenderPanel.MapSuggestsProne`/`MapSuggestsCrouching`, from `TargetingModal`), the passive defense
   `ExchangePayments` settles at a round's end, and the NPC agent's `defend` (`prone`/`crouching` now optional, default
-  `NpcAgentActions.GetSuggestedPostureAsync`). Like moving, the posture is the one in the attack's map facts (when it was
-  built); stage 19 ("Map facts at resolution") takes the facts again at resolution.
+  `NpcAgentActions.GetSuggestedPostureAsync`). Unlike moving, the defense reads the defender's token as it stands when the
+  defense is built (review of #332: a defender who drops prone after seeing the attack gets the +2): `DefenderProne(attack,
+  now)` with `now` from `MapQueries.PostureOfAsync` (the panel when the defender's side opens, the agent's `defend`, the
+  passive defense at a round's end), the attack's facts only when it can't be read. Still a default the defender changes.
+- **Stairs** (stage 24): a token taken to another scene keeps its posture (a new token is made with it, a token already
+  there takes it): a prone character arrives prone, with no free stand-up.
 - **Canvas** (`threa-map.js`): tokens carry `posture`; a crouching token gets a "CROUCH" badge on its lower edge, a prone
   one a red "PRONE" badge and its disc drawn flattened (`drawPosture`; `postureOf(id)` for browser tests). With a token
   selected (the turn handle's selection), **C** crouches (again: stands) and **Z** drops prone (again: stands up); the
@@ -1678,8 +1684,9 @@ Modifiers"):
   `set_posture`, surroundings and crawling move).
 - Decisions (defaults; for Rocky): the GM's posture changes are never charged (a GM standing an NPC up is free, as the
   GM's moves are); a prone token's 1 m isn't lowered by difficult terrain; a passed-out or dead character keeps its
-  posture (nothing drops it prone; the GM sets it); the change is logged in combat only; C / Z as the keys; the posture is
-  read from the attack's map facts (like moving), not live at the defense; the Play page's Sprint tile is refused for a
+  posture (nothing drops it prone; the GM sets it); the change is logged in combat only; C / Z as the keys (a held key
+  changes it once); the defense reads the posture when it is built, not again at lock-in (the defender's own choice
+  stands); the Play page's Sprint tile is refused for a
   prone character rather than paid and wasted; a prone token dropped on a square grid stays where it is dropped instead of
   settling in its square's middle (`threa-map.js`), since 1 m is less than a usual 1.5 m square and it could otherwise
   never crawl.

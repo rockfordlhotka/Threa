@@ -35,6 +35,8 @@ public partial class MapView
     {
         standUpOffer = null;
         notice = null;
+        // A refusal from an earlier try isn't this one's
+        actionError = null;
         try
         {
             var set = await PosturePortal.ExecuteAsync(TableId, tokenId, posture);
@@ -54,6 +56,7 @@ public partial class MapView
     {
         if (standUpOffer is not { } offer)
             return;
+        actionError = null;
         standUpBusy = true;
         var error = await CharacterSaving.RunCommandAsync(Owner, () =>
             PosturePortal.ExecuteAsync(TableId, offer.TokenId, offer.Posture, costType));
