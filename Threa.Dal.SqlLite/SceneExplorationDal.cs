@@ -206,7 +206,7 @@ public class SceneExplorationDal : ISceneExplorationDal
         }
     }
 
-    public async Task DeleteFindsOfAsync(SceneFindKind kind, IEnumerable<Guid> thingIds)
+    public async Task DeleteFindsOfAsync(int sceneId, SceneFindKind kind, IEnumerable<Guid> thingIds)
     {
         var ids = thingIds.Distinct().ToList();
         if (ids.Count == 0)
@@ -215,7 +215,8 @@ public class SceneExplorationDal : ISceneExplorationDal
         try
         {
             using var command = connection.CreateCommand(
-                $"DELETE FROM SceneFinds WHERE Kind = @Kind AND ThingId IN ({string.Join(", ", ids.Select((_, i) => "@T" + i))})");
+                $"DELETE FROM SceneFinds WHERE SceneId = @SceneId AND Kind = @Kind AND ThingId IN ({string.Join(", ", ids.Select((_, i) => "@T" + i))})");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
             command.Parameters.AddWithValue("@Kind", (int)kind);
             for (var i = 0; i < ids.Count; i++)
                 command.Parameters.AddWithValue("@T" + i, ids[i].ToString("D"));

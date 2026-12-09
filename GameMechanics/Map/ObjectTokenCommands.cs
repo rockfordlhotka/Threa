@@ -181,6 +181,7 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
     private async Task ExecuteAsync(Guid tableId, ObjectTokenSpec spec,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IItemTemplateDal templateDal, [Inject] IMapImageDal imageDal,
         [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext, [Inject] ISceneExplorationDal explorationDal,
+        [Inject(AllowNull = true)] SceneVisionCache? visionCache,
         [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         ArgumentNullException.ThrowIfNull(spec);
@@ -277,7 +278,7 @@ public class ObjectTokenEditor : CommandBase<ObjectTokenEditor>
             token.SizeMeters = double.IsFinite(spec.SizeMeters) ? Math.Clamp(spec.SizeMeters, ObjectTokenSpec.MinSizeMeters, ObjectTokenSpec.MaxSizeMeters) : 1.0;
             // Stage 22: hidden again, what players' characters found of it by searching is forgotten
             if (!isNew && !token.Hidden && spec.Hidden)
-                await SceneFinds.ForgetAsync(explorationDal, SceneFindKind.Token, [token.Id]);
+                await SceneFinds.ForgetAsync(explorationDal, unitOfWork, visionCache, scene.Id, SceneFindKind.Token, [token.Id]);
             token.Hidden = spec.Hidden;
             token.Light = spec.ToLight();
             // Where its light's cone points (stage 12; stage 13's TokenTurner turns it on the map too)

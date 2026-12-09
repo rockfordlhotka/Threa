@@ -410,11 +410,14 @@ public sealed class MapQueries
     /// so its player may target them as any other character (the GM and the agent see every token anyway). Empty
     /// without a map, a token or a find.
     /// </summary>
-    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members, or (not its GM or
+    /// agent) may not read the character: another player can't learn what someone else's character found.</exception>
     public async Task<IReadOnlySet<int>> FoundCharacterIdsAsync(Guid tableId, int characterId)
     {
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        if (!await SeesAllAsync(tableId) && !await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: false))
+            throw new Csla.Security.SecurityException("You can't read what that character found.");
         if (await LoadActiveSceneAsync(tableId) is not { } scene)
             return new HashSet<int>();
         var found = await FoundByAsync(scene, characterId);

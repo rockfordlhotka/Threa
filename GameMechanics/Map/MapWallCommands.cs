@@ -151,12 +151,16 @@ public static class MapWallChanges
 
     /// <summary>
     /// Reveals a secret door to the players: it becomes an ordinary door and keeps everything else
-    /// (Move, Sight, Light, one-way side, state). Anything that isn't a secret door is left as it is.
+    /// (Move, Sight, Light, one-way side, state), except its notice TV (stage 22: kept only while it's secret,
+    /// as <see cref="Update"/> does). Anything that isn't a secret door is left as it is.
     /// </summary>
     public static void Reveal(MapWallDto wall)
     {
         if (wall.Door == MapDoorKind.Secret)
+        {
             wall.Door = MapDoorKind.Door;
+            wall.NoticeTV = null;
+        }
     }
 
     /// <summary>
@@ -420,9 +424,10 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
     [Execute]
     private Task ExecuteAsync(Guid tableId, int sceneId, MapWallSettings settings,
         [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ISceneExplorationDal explorationDal,
-        [Inject(AllowNull = true)] IMapUpdateService? updates)
+        [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] SceneVisionCache? visionCache)
     {
-        // Stage 22: a door made secret again is hidden anew: what players' characters found of it is forgotten
+        // Stage 22: a door made secret again is hidden anew: what players' characters found of it on this scene is
+        // forgotten (only this scene's: scenes made from one library map share wall ids)
         var secretAgain = false;
         return ChangeAsync(tableId, sceneId, doc =>
         {
@@ -433,7 +438,7 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
         }, sceneDal, unitOfWork, updates, async () =>
         {
             if (secretAgain)
-                await SceneFinds.ForgetAsync(explorationDal, SceneFindKind.Door, [settings.Id]);
+                await SceneFinds.ForgetAsync(explorationDal, unitOfWork, visionCache, sceneId, SceneFindKind.Door, [settings.Id]);
         });
     }
 

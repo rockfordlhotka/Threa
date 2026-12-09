@@ -63,35 +63,59 @@ public sealed class SceneFinds
     }
 
     /// <summary>
-    /// Forgets every character's finds of a thing the GM has hidden again (stage 22): an NPC hidden from players again
-    /// (each of its tokens), an object token hidden again, a door made secret again. Nothing found stays found once the
-    /// GM hides it anew; a search must find it again.
+    /// Forgets every character's finds on scene <paramref name="sceneId"/> of a thing the GM has hidden again there
+    /// (stage 22): an NPC hidden from players again (each of its tokens), an object token hidden again, a door made
+    /// secret again. Nothing found stays found once the GM hides it anew; a search must find it again. Only that
+    /// scene's: scenes made from one library map share wall and region ids, and a door made secret on one leaves the
+    /// others' finds alone. The scene's cached finds are read again once the unit of work commits (<see cref="Changed"/>).
     /// </summary>
-    public static Task ForgetAsync(ISceneExplorationDal explorationDal, SceneFindKind kind, IEnumerable<Guid> thingIds) =>
-        explorationDal.DeleteFindsOfAsync(kind, thingIds);
+    public static async Task ForgetAsync(ISceneExplorationDal explorationDal, IUnitOfWork unitOfWork, SceneVisionCache? visionCache,
+        int sceneId, SceneFindKind kind, IEnumerable<Guid> thingIds)
+    {
+        await explorationDal.DeleteFindsOfAsync(sceneId, kind, thingIds);
+        Changed(unitOfWork, visionCache, sceneId);
+    }
 
     /// <summary>
     /// <see cref="ForgetAsync"/> for NPC <paramref name="characterId"/> hidden from players again: the finds of each
     /// of its tokens on table <paramref name="tableId"/>'s scenes (<see cref="GamePlay.NpcVisibilitySetter"/>, the GM
     /// table's batch hide).
     /// </summary>
-    public static async Task ForgetCharacterAsync(ISceneDal sceneDal, ISceneExplorationDal explorationDal, Guid tableId, int characterId)
+    public static async Task ForgetCharacterAsync(ISceneDal sceneDal, ISceneExplorationDal explorationDal, IUnitOfWork unitOfWork,
+        SceneVisionCache? visionCache, Guid tableId, int characterId)
     {
-        var tokens = new List<Guid>();
         foreach (var scene in await sceneDal.GetScenesByTableAsync(tableId))
-            tokens.AddRange((await sceneDal.GetTokensAsync(scene.Id)).Where(t => t.CharacterId == characterId).Select(t => t.Id));
-        await ForgetAsync(explorationDal, SceneFindKind.Token, tokens);
+        {
+            var tokens = (await sceneDal.GetTokensAsync(scene.Id)).Where(t => t.CharacterId == characterId).Select(t => t.Id).ToList();
+            if (tokens.Count > 0)
+                await ForgetAsync(explorationDal, unitOfWork, visionCache, scene.Id, SceneFindKind.Token, tokens);
+        }
+    }
+
+    /// <summary>
+    /// Finds on scene <paramref name="sceneId"/> were added or forgotten: the scene's cached finds
+    /// (<see cref="SceneVisionCache.FindsChanged"/>) are read again once <paramref name="unitOfWork"/>'s unit commits
+    /// (at once outside one).
+    /// </summary>
+    public static void Changed(IUnitOfWork unitOfWork, SceneVisionCache? visionCache, int sceneId)
+    {
+        if (visionCache != null)
+            unitOfWork.AfterCommit(() => visionCache.FindsChanged(sceneId));
     }
 
     /// <summary>Whether anything was found on the scene.</summary>
     public bool Any => All.Count > 0;
 
-    // Part of the scene's vision state: what is found (and, when a hidden token was, whose sight it follows)
-    internal string KeyFor(SceneVisionMode mode) => All.Count == 0
-        ? string.Empty
-        : string.Concat(All.OrderBy(f => f.CharacterId).ThenBy(f => f.Kind).ThenBy(f => f.ThingId)
-              .Select(f => string.Create(CultureInfo.InvariantCulture, $"|F{f.CharacterId},{(int)f.Kind},{f.ThingId:N}")))
-          + (All.Any(f => f.Kind == SceneFindKind.Token) ? $"|M{(int)mode}" : string.Empty);
+    // Part of the scene's vision state: the found tokens (a party eye sees the hidden tokens it knows of) and whose
+    // sight they follow. Found doors and regions aren't: they change only what a player's view adds, not what is seen
+    internal string KeyFor(SceneVisionMode mode)
+    {
+        var tokens = All.Where(f => f.Kind == SceneFindKind.Token).OrderBy(f => f.CharacterId).ThenBy(f => f.ThingId).ToList();
+        return tokens.Count == 0
+            ? string.Empty
+            : string.Concat(tokens.Select(f => string.Create(CultureInfo.InvariantCulture, $"|F{f.CharacterId},{f.ThingId:N}")))
+              + $"|M{(int)mode}";
+    }
 }
 
 /// <summary>A hidden thing a search can find, as worked out from where the searcher stands.</summary>
@@ -347,7 +371,16 @@ public sealed class MapSearch
     {
         if (!await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
             throw new Csla.Security.SecurityException("You can't search for that character.");
-        var table = await _tableDal.GetTableAsync(tableId);
+        GameTable table;
+        try
+        {
+            table = await _tableDal.GetTableAsync(tableId);
+        }
+        catch (NotFoundException)
+        {
+            // The table is gone: the character isn't at it
+            return SearchOutcome.Refused(NotAtTable);
+        }
         if (!(await _tableDal.GetTableCharactersAsync(tableId)).Any(tc => tc.CharacterId == characterId))
             return SearchOutcome.Refused(NotAtTable);
         if (table.ActiveSceneId is not { } sceneId)
@@ -401,6 +434,8 @@ public sealed class MapSearch
                 ThingId = c.Thing.Id,
                 GameTime = now
             }));
+            if (checks.Any(c => c.Found))
+                _visibility.FindsChanged(scene.Id);
             return new SearchOutcome(null, PlayerLine(character.Name, checks), GmLine(character.Name, search, checks), search.Roll, checks,
                 search.ConcentrationNote);
         });

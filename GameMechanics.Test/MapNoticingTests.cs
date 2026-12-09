@@ -217,6 +217,19 @@ public class MapNoticingTests : TestBase
     }
 
     [TestMethod]
+    public void Reveal_SecretDoor_AnOrdinaryDoorWithoutItsTV()
+    {
+        var doc = new MapDocumentDto();
+        var secret = MapWallChanges.AddLine(doc, [1, 1, 1, 2], WallKind.SecretDoor).Single();
+        secret.NoticeTV = 9;
+
+        MapWallChanges.Reveal(secret);
+
+        Assert.AreEqual(MapDoorKind.Door, secret.Door);
+        Assert.IsNull(secret.NoticeTV, "kept only while secret, as Update does");
+    }
+
+    [TestMethod]
     public void AsFound_SecretDoor_AnOrdinaryDoorWithoutItsTV()
     {
         var doc = new MapDocumentDto();
@@ -528,6 +541,18 @@ public class MapNoticingTests : TestBase
     }
 
     [TestMethod]
+    public async Task SearchAsync_TableGone_RefusedNotThrown()
+    {
+        var w = await SetupAsync();
+        SignInAsPlayer(Alice);
+
+        var outcome = await Search.SearchAsync(Guid.NewGuid(), w.AlicePc, ActionCost.For(ActionCostType.OneAPOneFat));
+
+        Assert.AreEqual(MapSearch.NotAtTable, outcome.Refusal);
+        SignInAsGm();
+    }
+
+    [TestMethod]
     public async Task SearchAsync_AnotherPlayersCharacter_Denied()
     {
         var w = await SetupAsync();
@@ -644,6 +669,41 @@ public class MapNoticingTests : TestBase
     }
 
     [TestMethod]
+    public async Task FoundCharacterIdsAsync_AnotherPlayersCharacter_DeniedButTheGmMay()
+    {
+        var w = await SetupAsync();
+        var guard = await PlaceAsync(w, w.Guard, 4.5, 5.5);
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, guard, (int?)1);
+        Assert.IsTrue((await AliceSearchesAsync(w)).Found.Any());
+        var queries = Services!.GetRequiredService<MapQueries>();
+
+        SignInAsPlayer(Bob);
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(() => queries.FoundCharacterIdsAsync(w.TableId, w.AlicePc),
+            "Bob is at the table but can't learn what Alia found");
+        SignInAsGm();
+        CollectionAssert.AreEqual(new[] { w.Guard }, (await queries.FoundCharacterIdsAsync(w.TableId, w.AlicePc)).ToArray());
+    }
+
+    [TestMethod]
+    public async Task SceneView_WholeMapShown_FoundHiddenNpcAndSecretDoorStillShown()
+    {
+        var w = await SetupAsync();
+        var guard = await PlaceAsync(w, w.Guard, 2.5, 3.5);
+        await Portal<TokenNoticeSetter>().ExecuteAsync(w.TableId, guard, (int?)1);
+        var door = await SecretDoorAsync(w, 3.8, 1);
+        Assert.AreEqual(2, (await AliceSearchesAsync(w)).Found.Count());
+
+        await Portal<PlayersSeeAllSetter>().ExecuteAsync(w.TableId, true);
+
+        var hers = await ViewAsync(w, Alice);
+        Assert.IsTrue(hers.Tokens!.Single(t => t.Id == guard).Found, "found: shown with the whole map as without it");
+        Assert.AreEqual(WallKind.Door, hers.Walls!.Single(x => x.Id == door).Kind);
+        var his = await ViewAsync(w, Bob);
+        Assert.IsFalse(his.Tokens!.Any(t => t.Id == guard), "per-character vision: not Borin's find");
+        Assert.IsFalse(his.Walls!.Any(x => x.Id == door));
+    }
+
+    [TestMethod]
     public async Task MapUpAsync_MapUpOrNot_WhetherTheSearchTileShows()
     {
         var w = await SetupAsync();
@@ -726,6 +786,70 @@ public class MapNoticingTests : TestBase
 
         Assert.AreEqual(0, (await ExplorationDal.GetFindsAsync(w.SceneId)).Count);
         Assert.IsFalse((await ViewAsync(w, Alice)).Walls!.Any(x => x.Id == door));
+    }
+
+    [TestMethod]
+    public async Task DoorMadeSecretAgain_TwoScenesFromOneMap_OnlyThatScenesFindsForgotten()
+    {
+        var w = await SetupAsync();
+        var mapId = (await SceneDal.GetSceneAsync(w.SceneId)).SourceMapId!.Value;
+        await Portal<MapWallEditor>().ExecuteAsync(mapId, new double[] { 3.8, 5, 3.8, 6 }, WallKind.SecretDoor);
+        var first = (await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.FromMap, mapId)).SceneId!.Value;
+        var second = (await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.FromMap, mapId)).SceneId!.Value;
+        var door = (await SceneDal.GetSceneAsync(first)).Document.Walls.Single(x => x.Door == MapDoorKind.Secret).Id;
+        Assert.AreEqual(door, (await SceneDal.GetSceneAsync(second)).Document.Walls.Single(x => x.Door == MapDoorKind.Secret).Id,
+            "scenes from one map share wall ids");
+        foreach (var sceneId in new[] { first, second })
+            await ExplorationDal.AddFindsAsync([new SceneFindDto { SceneId = sceneId, CharacterId = w.AlicePc, Kind = SceneFindKind.Door, ThingId = door, GameTime = Start }]);
+        async Task SetKindAsync(MapDoorKind kind)
+        {
+            var wall = (await SceneDal.GetSceneAsync(first)).Document.Walls.Single(x => x.Id == door);
+            var settings = MapWallSettings.From(wall, wall.DoorState);
+            settings.Door = kind;
+            settings.NoticeTV = 1;
+            await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, first, settings);
+        }
+
+        await SetKindAsync(MapDoorKind.Door);
+        await SetKindAsync(MapDoorKind.Secret);
+
+        Assert.AreEqual(0, (await ExplorationDal.GetFindsAsync(first)).Count, "secret again on this scene: forgotten");
+        Assert.AreEqual(door, (await ExplorationDal.GetFindsAsync(second)).Single().ThingId, "the other scene's find is left alone");
+    }
+
+    // ----- The finds are kept with the scene's cached vision (stage 22 review) -----
+
+    [TestMethod]
+    public async Task GetAsync_DoorFound_SameStateWithTheNewFinds()
+    {
+        var w = await SetupAsync();
+        var door = await SecretDoorAsync(w, 3.8, 1);
+        var visibility = Services!.GetRequiredService<SceneVisibility>();
+        var before = await visibility.GetAsync(await SceneDal.GetSceneAsync(w.SceneId), await SceneDal.GetTokensAsync(w.SceneId), Start);
+
+        Assert.IsTrue((await AliceSearchesAsync(w, cost: ActionCost.For(ActionCostType.TwoAP))).Found.Any());
+
+        var after = await visibility.GetAsync(await SceneDal.GetSceneAsync(w.SceneId), await SceneDal.GetTokensAsync(w.SceneId), Start);
+        Assert.AreSame(before, after, "a found door changes what a view adds, not what is seen: nothing computed again");
+        Assert.IsTrue(after.Finds.Known([w.AlicePc], false, SceneFindKind.Door).Contains(door), "with the finds as they are now");
+        Assert.AreEqual(WallKind.Door, (await ViewAsync(w, Alice)).Walls!.Single(x => x.Id == door).Kind);
+    }
+
+    [TestMethod]
+    public async Task GetAsync_FindsCached_ReadAgainOnceChanged()
+    {
+        var w = await SetupAsync();
+        var visibility = Services!.GetRequiredService<SceneVisibility>();
+        var cache = Services!.GetRequiredService<SceneVisionCache>();
+        async Task<SceneVision> GetAsync() =>
+            await visibility.GetAsync(await SceneDal.GetSceneAsync(w.SceneId), await SceneDal.GetTokensAsync(w.SceneId), Start);
+        Assert.IsFalse((await GetAsync()).Finds.Any);
+        var region = Guid.NewGuid();
+        await ExplorationDal.AddFindsAsync([new SceneFindDto { SceneId = w.SceneId, CharacterId = w.AlicePc, Kind = SceneFindKind.Region, ThingId = region, GameTime = Start }]);
+
+        Assert.IsFalse((await GetAsync()).Finds.Any, "kept with the scene: not read on each view");
+        cache.FindsChanged(w.SceneId);
+        Assert.IsTrue((await GetAsync()).Finds.Known([w.AlicePc], false, SceneFindKind.Region).Contains(region), "read again once changed");
     }
 
     [TestMethod]

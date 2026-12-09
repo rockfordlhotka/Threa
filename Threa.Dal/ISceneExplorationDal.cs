@@ -45,6 +45,9 @@ public interface ISceneExplorationDal
     /// <summary>Deletes what these characters found on a scene (none recorded does nothing).</summary>
     Task DeleteFindsAsync(int sceneId, IEnumerable<int> characterIds);
 
-    /// <summary>Deletes every character's finds of these things of <paramref name="kind"/>, on any scene (none recorded does nothing).</summary>
-    Task DeleteFindsOfAsync(SceneFindKind kind, IEnumerable<System.Guid> thingIds);
+    /// <summary>
+    /// Deletes every character's finds of these things of <paramref name="kind"/> on scene <paramref name="sceneId"/>
+    /// (only that scene's: scenes made from one library map share wall and region ids; none recorded does nothing).
+    /// </summary>
+    Task DeleteFindsOfAsync(int sceneId, SceneFindKind kind, IEnumerable<System.Guid> thingIds);
 }

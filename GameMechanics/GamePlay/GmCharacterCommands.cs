@@ -439,6 +439,7 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
     private async Task ExecuteAsync(Guid tableId, int characterId, bool visible,
         [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
         [Inject] ISceneDal sceneDal, [Inject] ISceneExplorationDal explorationDal,
+        [Inject(AllowNull = true)] GameMechanics.Map.SceneVisionCache? visionCache,
         [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates)
     {
         await unitOfWork.RunAsync(async () =>
@@ -454,7 +455,7 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
             // Stage 22: hidden again, what players' characters found of it by searching is forgotten (each of its tokens
             // on the table's scenes)
             if (hidesAgain)
-                await GameMechanics.Map.SceneFinds.ForgetCharacterAsync(sceneDal, explorationDal, tableId, characterId);
+                await GameMechanics.Map.SceneFinds.ForgetCharacterAsync(sceneDal, explorationDal, unitOfWork, visionCache, tableId, characterId);
         });
         // The same flag hides its token on the players' maps (design/BATTLE_MAP.md "Tokens")
         GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, tableId);

@@ -2497,9 +2497,15 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
     per-character vision, the finder's player; Shared vision, every player (finds are the party's). **Hidden again,
     forgotten** (review round 1): when the GM hides a revealed NPC again (`NpcVisibilitySetter`, the GM table's batch
     hide), hides an object token again (`ObjectTokenEditor`) or makes a door secret again (`SceneWallEditor`), every
-    character's finds of it are deleted (`SceneFinds.ForgetAsync`/`ForgetCharacterAsync`,
-    `ISceneExplorationDal.DeleteFindsOfAsync`): a search must find it anew. `SceneVisibility` puts the finds into the scene's vision state key (`SceneFinds.KeyFor`) and lets the
-    finders' eyes see a found hidden token; `SceneView` for a player sends a found secret door as an ordinary door
+    character's finds of it on that scene are deleted (`SceneFinds.ForgetAsync`/`ForgetCharacterAsync`,
+    `ISceneExplorationDal.DeleteFindsOfAsync`, by scene: scenes made from one library map share wall and region ids, so
+    a door made secret again on one leaves the other scenes' finds alone; review round 2): a search must find it anew.
+    The GM's "Reveal to players" (`MapWallChanges.Reveal`) clears a door's notice TV as an edit to an ordinary door does.
+    `SceneVisibility` keeps a scene's finds with its cached vision (`SceneVisionCache`, read again once a find is added
+    or forgotten, `SceneVisionCache.FindsChanged` after the commit, or the party on the scene changes; review round 2),
+    puts only the found tokens into the scene's vision state key (`SceneFinds.KeyFor`; a found door or region changes
+    what a player's view adds, not what is seen, so nothing is computed again for it) and lets the finders' eyes see a
+    found hidden token; `SceneView` for a player sends a found secret door as an ordinary door
     (`MapWallList`, `MapWallChanges.AsFound`; the stored wall stays secret, the GM still sees it so), a found token
     (`SceneTokenInfo.Found`, not marked hidden; a found hidden token leaves no last-seen marker when it goes out of
     sight) and a found region's outline (`SceneView.FoundRegions`: id, shape, points, radius; never its name, notes or
@@ -2510,7 +2516,10 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
     `SceneView.ShownTo`): in the view, its art (`AccessChecks.CanReadMapImageAsync`: a found hidden object's picture),
     and in the map's facts (`MapQueries.GetFactsAsync`, `GetCheckLightAsync`, `LastSeenSpotAsync`): the finder's side
     may target it with full facts like any other character (the Play page's targets add
-    `MapQueries.FoundCharacterIdsAsync`; an attack on it isn't called off as on a hidden NPC).
+    `MapQueries.FoundCharacterIdsAsync`, which only the character's own player, the GM or the agent may ask; an attack
+    on it isn't called off as on a hidden NPC). With the whole map shown (stage 23, `PlayersSeeAllSetter`) a found
+    hidden token, secret door and region are shown just the same (`SceneView.WholeMapShows` takes the finds), and a
+    found hidden NPC's stored portrait is the finder's side's to fetch (`AccessChecks.CanReadMapImageAsync`).
   - **The log**: the table's log gets the player line ("Alia searches and finds a secret door and a trap.", "... finds
     Guard.", "... finds nothing."; to every player at the table, also with per-character vision, *default; for Rocky*)
     and the GM a GM-only line with the roll and each comparison ("Alia searches: Awareness AS 9 + 4dF+ (+1) = 10; Secret
@@ -2529,7 +2538,12 @@ Each says which stage builds it ("Stages"). What isn't listed here stays as buil
     every refusal, `DoorSetter` on a found secret door, the stored finds and their cascades; review round 1: a long
     door found at its nearest point, a found hidden object's art readable by the finder only, full map facts and check
     light for the finder's side only, the tile's map check, finds forgotten when the GM hides an NPC (one and batch) or
-    an object again or makes a door secret again, and by the fog reset of a character or the party).
+    an object again or makes a door secret again, and by the fog reset of a character or the party; review round 2: a
+    door made secret again on one of two scenes from one map, `Reveal` clearing the TV, a search at a table that's
+    gone, `FoundCharacterIdsAsync` refused to another player, the cached finds (a found door keeps the computed state,
+    read again once changed), finds with the whole map shown; `MapPortraitTests`: a found hidden NPC's portrait).
+    The Actions tab's Search tile reads whether a map is up for each table and again when the GM puts a scene up or
+    takes it down (the table's map updates).
 - **Range (question 8).** The live rule stands: the range category gives the base TV (Short 6,
   Medium 8, Long 10, Extreme 12); COMBAT_SYSTEM.md is fixed to say so. Done with this decision.
 - **Sprints (questions 9, 10, 24).** The full-round sprint costs 1 AP + 1 FAT (or 2 AP) and holds the

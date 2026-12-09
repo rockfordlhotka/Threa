@@ -20,6 +20,8 @@
 @inject GameMechanics.Map.MapQueries MapQueries
 @inject GameMechanics.Map.BlindAttacks BlindAttacks
 @inject GameMechanics.Map.MapSearch MapSearch
+@inject GameMechanics.Messaging.IMapUpdateService MapUpdates
+@implements IDisposable
 @inject Microsoft.Extensions.Logging.ILogger<CombatContent> Logger
 
 @* The parts are in Combat/: tiles and panels (CombatActionsGroup, CombatDefenseGroup, CombatSkillsGroup,
@@ -379,24 +381,55 @@
         await CheckSearchMapAsync();
     }
 
-    // Stage 22: the Search tile shows only with a battle map up at the table (checked again when the table is loaded again)
+    // Stage 22: the Search tile shows only with a battle map up at the table: checked for each table, and again when
+    // the GM puts a scene up or takes it down (the table's map updates; the table object itself doesn't carry it)
     private bool searchMapUp;
-    private object? searchMapCheckedFor;
+    private Guid? searchMapCheckedFor;
+    private IDisposable? searchMapSubscription;
+    private bool disposed;
 
     private async Task CheckSearchMapAsync()
     {
-        if (Table == null || ReferenceEquals(Table, searchMapCheckedFor))
+        if (Table == null || Table.Id == searchMapCheckedFor)
             return;
-        searchMapCheckedFor = Table;
+        searchMapCheckedFor = Table.Id;
+        searchMapSubscription?.Dispose();
+        searchMapSubscription = RendererInfo.IsInteractive ? MapUpdates.Subscribe(Table.Id, OnSceneChange) : null;
+        await ReadSearchMapAsync(Table.Id);
+    }
+
+    private async Task ReadSearchMapAsync(Guid tableId)
+    {
         try
         {
-            searchMapUp = await MapSearch.MapUpAsync(Table.Id);
+            searchMapUp = await MapSearch.MapUpAsync(tableId);
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Checking for a battle map failed at table {TableId}", Table.Id);
+            Logger.LogWarning(ex, "Checking for a battle map failed at table {TableId}", tableId);
             searchMapUp = false;
         }
+    }
+
+    // A scene put up or taken down at the table (on the publisher's thread)
+    private void OnSceneChange(GameMechanics.Messaging.MapUpdateMessage message)
+    {
+        if (disposed || message.Kind is not (GameMechanics.Messaging.MapUpdateKind.SceneActivated
+            or GameMechanics.Messaging.MapUpdateKind.SceneDeactivated))
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed || searchMapCheckedFor is not { } tableId)
+                return;
+            await ReadSearchMapAsync(tableId);
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        searchMapSubscription?.Dispose();
     }
 
     // Back on the tiles after the character changed while a screen was open (or after a save here)

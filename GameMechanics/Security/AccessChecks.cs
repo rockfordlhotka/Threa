@@ -310,19 +310,26 @@ public static class AccessChecks
                 // Whose sight the player is shown: their own characters', or with shared sight the party's
                 var through = shared ? atTable.Select(tc => tc.CharacterId).ToHashSet() : mine;
                 var found = await sceneDal.GetCharacterTokensAsync(sceneId, through.Append(characterId).ToList());
-                var tokens = found.Where(t => t.CharacterId == characterId && Map.SceneView.PlayersSee(t)).ToList();
+                var exploration = Dal<ISceneExplorationDal>(applicationContext);
+                // A hidden NPC the player's characters (the party's, with shared sight) found by searching is shown
+                // to them as any other (stage 22, SceneView.ShownTo); the finds are read only for a hidden one
+                var ofCharacter = found.Where(t => t.CharacterId == characterId).ToList();
+                var known = ofCharacter.All(Map.SceneView.PlayersSee) ? new HashSet<Guid>()
+                    : Map.SceneFinds.Of(await exploration.GetFindsAsync(sceneId)).Known(mine, shared, Threa.Dal.Dto.SceneFindKind.Token);
+                var tokens = ofCharacter.Where(t => Map.SceneView.ShownTo(t, known)).ToList();
                 if (tokens.Count == 0)
                     continue;
                 var viewerTokens = found.Where(t => t.CharacterId is { } id && (through.Contains(id) || mine.Contains(id))
                     && Map.SceneVisibility.IsPartyToken(t)).ToList();
-                var exploration = Dal<ISceneExplorationDal>(applicationContext);
                 foreach (var token in tokens)
                 {
                     var markers = (await exploration.GetLastSeenOfTokenAsync(sceneId, token.Id))
                         .Where(m => through.Contains(m.CharacterId)).ToList();
+                    // (A hidden NPC found by searching is never remembered as a marker: the find is enough, as for an
+                    // object's art, CanReadMapImageAsync)
                     if (settings.PlayersSeeAll
-                        ? Map.SceneView.WholeMapShows(token, null, viewerTokens, _ => markers.Any(m => m.Visible))
-                        : shared && Map.SceneVisibility.IsPartyToken(token) || markers.Count > 0)
+                        ? Map.SceneView.WholeMapShows(token, null, viewerTokens, _ => markers.Any(m => m.Visible), known)
+                        : !Map.SceneView.PlayersSee(token) || shared && Map.SceneVisibility.IsPartyToken(token) || markers.Count > 0)
                         return true;
                 }
             }

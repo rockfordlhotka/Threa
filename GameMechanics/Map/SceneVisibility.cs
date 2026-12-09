@@ -61,11 +61,13 @@ public sealed class SceneVision
         ExplorationRows.TryGetValue(characterId, out var row) ? row.LastSeen : [];
 
     /// <summary>
-    /// What the characters found by searching (stage 22) as of this state (a find is part of the state: a new one
-    /// makes a new state). A party eye sees the hidden tokens its character knows of (found by it, or with Shared
-    /// vision by the party); a player's view adds the doors and regions they know of.
+    /// What the characters found by searching (stage 22), as last read (<see cref="SceneVisionCache"/> keeps a scene's
+    /// finds, read again once a find is added or forgotten). A found token is part of the state (a party eye sees the
+    /// hidden tokens its character knows of, found by it or with Shared vision by the party: a new one makes a new
+    /// state); a found door or region isn't (a player's view adds the doors and regions they know of from here, so the
+    /// cached state gets the finds as they are now without being computed again).
     /// </summary>
-    public SceneFinds Finds { get; init; } = SceneFinds.None;
+    public SceneFinds Finds { get; internal set; } = SceneFinds.None;
 }
 
 /// <summary>A player character's sight from its token (meters), and what it sees now.</summary>
@@ -385,11 +387,34 @@ public sealed class SceneVisionCache
         public Dictionary<Guid, List<(double X, double Y, double Range, IReadOnlyList<MapPoint> Polygon)>> FarSight = [];
         // Stage 10: what each NPC an agent asked about saw, at the state it was computed for
         public Dictionary<int, SceneNpcSight> NpcSight = [];
+        // Stage 22: the scene's finds as last read (null: read them again), and the party characters on the scene
+        // then (a character leaving the table or deleted takes its finds with it: read again when they change)
+        // (FindsVersion counts the changes: a read that a change overtook isn't kept; both under FindsGate)
+        public SceneFinds? Finds;
+        public string? FindsParty;
+        public int FindsVersion;
+        public readonly object FindsGate = new();
     }
 
     private readonly ConcurrentDictionary<int, Entry> _entries = new();
 
     internal Entry For(int sceneId) => _entries.GetOrAdd(sceneId, _ => new Entry());
+
+    /// <summary>
+    /// A find on the scene was added or forgotten (stage 22, <see cref="SceneFinds"/>): its finds are read again on the
+    /// next view. Call it once the change is committed (<see cref="IUnitOfWork.AfterCommit"/>, as
+    /// <see cref="SceneFinds.Changed"/> does).
+    /// </summary>
+    public void FindsChanged(int sceneId)
+    {
+        if (!_entries.TryGetValue(sceneId, out var entry))
+            return;
+        lock (entry.FindsGate)
+        {
+            entry.FindsVersion++;
+            entry.Finds = null;
+        }
+    }
 
     /// <summary>Drops a scene's cached vision (it is computed again on the next view).</summary>
     public void Forget(int sceneId) => _entries.TryRemove(sceneId, out _);
@@ -433,14 +458,36 @@ public sealed class SceneVisibility
     public async Task<SceneVision> GetAsync(SceneDto scene, IReadOnlyList<SceneTokenDto> tokens, long gameTime)
     {
         var entry = _cache.For(scene.Id);
-        // Stage 22: what was found by searching is part of the state (a party eye sees the hidden tokens it knows of)
-        var finds = SceneFinds.Of(await _explorationDal.GetFindsAsync(scene.Id));
-        var key = StateKey(scene, tokens) + finds.KeyFor(scene.VisionMode);
         await entry.Lock.WaitAsync();
         try
         {
+            // Stage 22: what was found by searching, kept with the scene's entry until a find is added or forgotten
+            // (SceneVisionCache.FindsChanged) or the party on the scene changes; only found tokens are part of the
+            // state (a party eye sees the hidden tokens it knows of), so a found door or region changes no state
+            var party = string.Join(",", tokens.Where(IsPartyToken).Select(t => t.CharacterId!.Value).Distinct().Order());
+            SceneFinds? finds;
+            int version;
+            lock (entry.FindsGate)
+            {
+                finds = entry.FindsParty == party ? entry.Finds : null;
+                version = entry.FindsVersion;
+            }
+            if (finds == null)
+            {
+                finds = SceneFinds.Of(await _explorationDal.GetFindsAsync(scene.Id));
+                // Not kept if a find changed while it was read (read again next time)
+                lock (entry.FindsGate)
+                {
+                    entry.Finds = entry.FindsVersion == version ? finds : null;
+                    entry.FindsParty = party;
+                }
+            }
+            var key = StateKey(scene, tokens) + finds.KeyFor(scene.VisionMode);
             if (entry.Current is { } current && current.StateKey == key)
+            {
+                current.Finds = finds;
                 return current;
+            }
             var vision = Compute(entry, scene, tokens, key, finds);
             await _unitOfWork.RunAsync(async () =>
             {
@@ -491,6 +538,12 @@ public sealed class SceneVisibility
     }
 
     /// <summary>
+    /// Finds on scene <paramref name="sceneId"/> were added or forgotten (stage 22): its cached finds are read again
+    /// once the current unit of work commits (<see cref="SceneFinds.Changed"/>).
+    /// </summary>
+    public void FindsChanged(int sceneId) => SceneFinds.Changed(_unitOfWork, _cache, sceneId);
+
+    /// <summary>
     /// The GM's fog brush on <paramref name="scene"/>: reveals or hides the cells within
     /// <paramref name="radius"/> squares of the <paramref name="stroke"/> (squares) for each of
     /// <paramref name="characterIds"/>, or resets what they have seen. Don't call it inside a unit of work.
@@ -512,6 +565,7 @@ public sealed class SceneVisibility
                     await _explorationDal.DeleteExplorationAsync(scene.Id, characterIds);
                     // Stage 22: what they found by searching goes with what they have seen
                     await _explorationDal.DeleteFindsAsync(scene.Id, characterIds);
+                    FindsChanged(scene.Id);
                     return;
                 }
                 var shape = FogMask.For(scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares);
