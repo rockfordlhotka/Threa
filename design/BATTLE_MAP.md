@@ -864,7 +864,7 @@ those outside see in: no rule needed, the geometry does it.
   light moving in the dark, as they would); a lit item handed over keeps the fuel it had left, unlit; the
   Play inventory doesn't show burn time (the Activate screen does); turning a light on still takes the
   toggle's AP only (how long it takes, ACTIONS.md, is issue #309); a dropped lit torch isn't an object
-  token (stage 17); batteries as ammunition are stage 17.
+  token (stage 26, Later); batteries as ammunition are stage 26.
 
 ### Darkness, invisibility and senses (stage 15)
 
@@ -1216,7 +1216,7 @@ depends on the light on it, "bright light visible the whole way, dim light part 
 
 **Decided (Rocky 2026-12-07)**: binoculars, a spyglass, a scope and a far-sight spell are **a sense like the
 others**, a setting in an effect's `Vision` key. **Remote viewing** (clairvoyance, a scrying sensor, a drone's
-camera: seeing from somewhere else) is not this: it is stage 17's. **Distance makes things harder to notice in the
+camera: seeing from somewhere else) is not this: it is stage 26's (Later). **Distance makes things harder to notice in the
 rules** ("like in real life, it is hard to see still things at 200 m, though motion makes a thing easier to see"):
 GAME_RULES_SPECIFICATION.md "Noticing at Range".
 
@@ -2020,23 +2020,108 @@ door change or layer reveal (built in stage 5: when a viewer fetches a scene who
 
 ## Rules gaps
 
-The map makes these questions unavoidable. None is answered here; each is Rocky's, and until
-answered the map reports the fact and applies nothing.
+The map made these questions unavoidable. All are decided now (Rocky; the last five 2026-12-08 on
+issue #293); until a decision is built the map reports the fact and applies nothing.
 
 1. **Light and darkness.** *Decided (Rocky 2026-12-07)*: GAME_RULES_SPECIFICATION.md "Light and
    Darkness" (levels, modifiers, unseen attackers and targets, senses, fuel); the map's side is
    "Lighting" below, built in stages 12-16 (stage 16 applies the modifiers: "Built (stage 16)").
-2. **Cover from people.** Does a character between attacker and target give cover? Does firing
-   into melee risk the friend?
-3. **Token size.** Footprint by species; do Large targets (-1 TV in `TargetSize`) take more room?
-4. **Reach.** Do polearms reach Range 2? COMBAT_SYSTEM.md calls Range 2 "extended melee".
-5. **Prone and crouching** as token states the character sets (an action?) rather than
-   per-exchange declarations.
-6. **Noticing hidden things**: secret doors, traps, hidden NPCs within sight. GM reveals by hand
-   until there's a rule.
+2. **Cover from people.** *Decided (Rocky 2026-12-08)*: another character in the line of fire gives
+   the target ½ cover (+1 TV); a miss past someone in the way is the GM's call, nothing rolled.
+   "Decisions on #293", stage 18.
+3. **Token size.** *Decided (Rocky 2026-12-08)*: the footprint follows the species' size (Tiny 0.5 m,
+   Small 0.75 m, Medium 1 m, Large 2 m, Huge 3 m), and so does the target's size modifier; the GM can
+   still size one token. Stage 20.
+4. **Reach.** *Decided (Rocky 2026-12-08)*: a melee weapon's **Reach** setting, Range 1 or 2
+   (polearms and spears 2); reach is measured edge to edge, squares don't matter. Stage 17.
+5. **Prone and crouching.** *Decided (Rocky 2026-12-08)*: token states; dropping prone or crouching
+   is free, standing up from prone is an action, a prone token crawls 1 m a round; the state fills in
+   the defense's +2 TV. Stage 21.
+6. **Noticing hidden things.** *Decided (Rocky 2026-12-08)*: secret doors, traps and hidden tokens get
+   a notice TV; searching is an action, a check against it. Stage 22.
 7. **Facing.** *Decided (Rocky 2026-12-07)*: no effect on attacks or defense (no flanking or rear
    arcs); it only aims carried directional lights. Turned by hand, free (MOVEMENT.md "Free
    Positioning"): "Lighting", Facing.
+
+## Decisions on #293
+
+Rocky's answers of 2026-12-08 to the questions and choices on issue #293 (numbers are the issue's).
+Each says which stage builds it ("Stages"). What isn't listed here stays as built.
+
+**Rules**
+
+- **Cover from people (gap 2).** A standing character (any side; not the attacker or the target,
+  not a prone one, not a token on a hidden layer) whose footprint the line of fire crosses gives the
+  target ½ cover against a ranged attack, the higher of it and the walls' cover (they don't add). The
+  suggestion names who: "½ cover (Bram in the way)". On a miss with someone in the way the GM gets a
+  GM-only line naming them ("Alia's shot missed; Bram was in the line of fire: your call"), and
+  nothing is rolled or applied. NPC agents get the same facts. Stage 18.
+- **Token size (gap 3).** A species has a size (`TargetSize`, Medium by default, set in the species
+  editor). A token's footprint is its species' (0.5 / 0.75 / 1 / 2 / 3 m) unless the GM has sized
+  that token, and the defender's `Size` is filled in from it (with a map or without). Stage 20.
+- **Reach (gap 4, question 18).** A melee weapon template has a **Reach**, a range value: 1 (1 m) or
+  2 (4 m, COMBAT_SYSTEM.md's "extended melee"); unarmed is 1. A migration sets polearm and spear
+  templates to 2 (the PR lists which). Reach is distance only, edge to edge with the 0.25 m tolerance:
+  the "squares that touch are always in reach" rule goes (on a 1.5 m grid a diagonal neighbour,
+  1.12 m away, is out of a Range 1 reach). Every reach reads the weapon's: the melee refusal, the NPC
+  agent's move into reach, "leaves X's reach" (the longest reach of the hostile's equipped weapons).
+  Stage 17.
+- **Medical reach (question 20).** A medical action on someone else is refused unless the patient is
+  within the healer's Range 1 reach; the GM can allow it anyway, as for attacks. Stage 17.
+- **Map facts at resolution (question 21).** The map's facts are taken again when the exchange
+  resolves. Rocky: *"the important thing is that there are AV and TV changes if the attacker or
+  defender moves during a ranged attack."* So at resolution: an attacker who moved since the attack
+  was built is moving (-2 AV), a defender who moved is moving (+2 TV), the range category (base TV)
+  and the suggested cover come from where the tokens are now. A value a side changed by hand stays
+  theirs; one the map filled in follows the map. A target now out of reach, beyond Extreme range or
+  out of sight (unless the GM allowed it) calls the exchange off and refunds it, with the reason. The
+  resolution's breakdown says what changed ("Bram moved: +2 TV"). Stage 19.
+- **Prone and crouching (gap 5).** A token's posture: Standing, Crouching or Prone (who may move it
+  may set it; the NPC agent too). Going down is free; crouching back up is free; standing up from
+  prone is an action (paid through `CombatService`, 1 AP + 1 FAT or 2 AP, ends concentration). A prone
+  token's round limit is 1 m (crawling; no sprint). Prone or crouching fills in the defense's
+  `IsProne`/`IsCrouching` (+2 TV, ranged), still changeable on the exchange. The canvas shows it.
+  Stage 21.
+- **Noticing (gap 6).** A secret door, a trap region and a token the GM hides can have a **notice
+  TV** (none: only the GM reveals it). **Search** is an action: one noticing check (the standard
+  Awareness skill, as its tile checks it, with the light and range modifiers stage 16 applies to noticing)
+  against each hidden thing with a notice TV within 4 m (Range 2) and in the searcher's sight. A
+  success reveals that thing to the searcher's player (and the party in Shared vision): a secret door
+  becomes an ordinary door for them, a trap region shows its outline, a hidden token is shown. The GM
+  sees each result and can still reveal to everyone. A passive check on approach is left to the GM.
+  Stage 22.
+- **Range (question 8).** The live rule stands: the range category gives the base TV (Short 6,
+  Medium 8, Long 10, Extreme 12); COMBAT_SYSTEM.md is fixed to say so. Done with this decision.
+- **Sprints (questions 9, 10, 24).** The full-round sprint costs 1 AP + 1 FAT (or 2 AP) and holds the
+  rest of the round; sprints don't add up, the highest sprint taken sets the round's limit. As built.
+
+**Map and table**
+
+- **Portraits (question 11).** When a character's portrait is set to a URL on another site, Threa
+  downloads it once and stores it as an image (`MapImages`, the same streams and caps), and the map
+  draws the stored copy. The download is the server fetching a URL a user typed, so it must be
+  safe: http/https only, public addresses only (no loopback, private, link-local or metadata
+  addresses, checked after DNS and on every redirect), a size cap, a timeout, and the bytes sniffed
+  as an image. A failed download keeps the URL and shows initials, as now. Stage 23.
+- **Full-window map theme (question 12).** `/table/{id}/map` uses the table's theme. Stage 23.
+- **Drag from the roster (question 13).** The GM drags a character from the table's roster onto the
+  map to place its token there. Stage 23.
+- **Players see the whole map (question 34).** A per-scene switch, off by default: no fog for
+  players, every token the GM hasn't hidden is shown. It changes what players are shown, not the
+  rules: an attack still uses its character's own sight and light. Stage 23.
+- **Trigger actions (question 40).** *Stairs*: move the token to a spot on another scene of the table
+  (always a GM prompt, never automatic, since players see only the active scene; the GM can make that
+  scene active with it). *Damage*: a fixed SV and damage type through the damage path (armor
+  absorbs; triggers still never roll). Stage 24.
+- **Trigger log (question 39).** The wording stays; door and layer changes from triggers are now
+  logged to the table when players can see them ("A door opens.", "The scene changes."; never a
+  region's or layer's name). Stage 24.
+- **Default effects (question 46).** A ranged weapon or round with no effect settings gets a default
+  by weapon type (arrow for bows, bolt for crossbows, tracer for firearms, beam for energy weapons, a
+  thrown object for thrown weapons) instead of the one plain shot. Stage 25.
+- **Effect templates name a map effect (question 47).** An effect template can name a map effect and
+  colour, played at the token when the template is applied to a character on the active scene, and
+  by an area template's "Play effect". Stage 25.
 
 ## Stages
 
@@ -2075,7 +2160,19 @@ One PR each; each leaves the app working.
 16. **Light in the rules** (built): light in the map facts, suggested modifiers, firing blind, passive-only
     defense against unseen attackers, the skills' sight setting and its suggestion in skill checks,
     stealth while carrying a light, noticing at range (`MapNoticing`); NPC agents too.
-17. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
+17. **Reach**: the melee weapon's Reach setting and its migration, reach by distance only, every
+    reach reading the weapon's, the medical action's reach ("Decisions on #293").
+18. **Cover from people**: characters in the line of fire give ½ cover, the GM's line on a miss.
+19. **Map facts at resolution**: facts taken again when the exchange resolves; moving during a
+    ranged attack changes AV and TV; out of reach or sight calls it off.
+20. **Token size**: species size, footprints and the target's size from it.
+21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
+22. **Noticing**: notice TVs, the Search action, reveals per player.
+23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
+    dragging from the roster, the per-scene "players see the whole map".
+24. **Triggers**: stairs to another scene, damage, door and layer changes in the table's log.
+25. **Effects**: default effects by weapon type, effect templates naming a map effect.
+26. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
     per-player image cropping, a dropped lit torch as an object token, batteries as ammunition, remote
     viewing (clairvoyance, scrying sensors, drone cameras: seeing from somewhere else; Rocky 2026-12-07: not
     far sight).
