@@ -250,7 +250,7 @@
                     <i class="bi bi-stars"></i> Play effect
                 </button>
                 <select class="form-select form-select-sm py-0 order-last" style="width: auto" title="Which effect plays"
-                        @bind="playEffectTemplateId" @onfocus="ReloadEffectTemplatesAsync" data-testid="map-template-play-effect">
+                        @bind="playEffectTemplateId" data-testid="map-template-play-effect">
                     <option value="0">Explosion</option>
                     @foreach (var t in effectTemplatesWithMapEffect)
                     {
@@ -714,7 +714,7 @@
         FollowSelectedLight();
         // The GM's Play effect offers the effect templates that name a map effect (stage 25)
         if (view?.IsGameMaster == true)
-            await LoadEffectTemplatesAsync();
+            StartLoadingEffectTemplates();
         await OnViewChanged.InvokeAsync(view);
     }
 
@@ -1591,18 +1591,50 @@
         });
     }
 
-    // Stage 25: the effect templates that name a map effect, for the GM's Play effect (loaded with the GM's
-    // first view, again whenever the picker gets focus, and again before playing, so a template changed,
-    // added or deleted meanwhile plays as it is now); 0: the explosion
+    // Stage 25: the effect templates that name a map effect, for the GM's Play effect; 0: the explosion. The
+    // list is loaded once, in the background (never on the view's update path), with the GM's first view; a
+    // failed load is tried again with a later view, after a wait that doubles each time (up to 5 minutes). Play
+    // reads it again first, so a template changed, added or deleted meanwhile plays as it is now
     private IReadOnlyList<GameMechanics.EffectTemplate> effectTemplatesWithMapEffect = [];
     private bool effectTemplatesLoaded;
+    private bool effectTemplatesLoading;
+    private DateTime effectTemplatesRetryAt = DateTime.MinValue;
+    private TimeSpan effectTemplatesBackoff = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MaxEffectTemplatesBackoff = TimeSpan.FromMinutes(5);
     private int playEffectTemplateId;
 
-    private async Task LoadEffectTemplatesAsync()
+    private void StartLoadingEffectTemplates()
     {
-        if (effectTemplatesLoaded)
+        if (effectTemplatesLoaded || effectTemplatesLoading || DateTime.UtcNow < effectTemplatesRetryAt)
             return;
-        await ReloadEffectTemplatesAsync();
+        effectTemplatesLoading = true;
+        _ = LoadEffectTemplatesInBackgroundAsync();
+    }
+
+    private async Task LoadEffectTemplatesInBackgroundAsync()
+    {
+        try
+        {
+            if (await ReadEffectTemplatesAsync())
+            {
+                if (!disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            else
+            {
+                effectTemplatesRetryAt = DateTime.UtcNow + effectTemplatesBackoff;
+                effectTemplatesBackoff = TimeSpan.FromTicks(Math.Min(effectTemplatesBackoff.Ticks * 2, MaxEffectTemplatesBackoff.Ticks));
+            }
+        }
+        catch (Exception ex)
+        {
+            // A render after the circuit went away: nothing to show
+            Logger.LogDebug(ex, "Showing the effect templates failed at table {TableId}", TableId);
+        }
+        finally
+        {
+            effectTemplatesLoading = false;
+        }
     }
 
     // True when the list was read
@@ -1621,8 +1653,6 @@
             return false;
         }
     }
-
-    private Task ReloadEffectTemplatesAsync() => ReadEffectTemplatesAsync();
 
     // The GM sets the placed area template off: an explosion over it (or the picked effect template's
     // map effect as it is now, in its color) on every map at the table

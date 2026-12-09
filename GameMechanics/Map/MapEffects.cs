@@ -408,19 +408,25 @@ public sealed class MapEffectPublisher
     /// </summary>
     public async Task<MapEffectMessage?> OnCharacterAsync(Guid tableId, int characterId, string? effect, string? color = null)
     {
-        if (MapEffectNames.Normalize(effect) is not { } name || name == MapEffectNames.None || MapEffectNames.Travels(name))
+        if (PointEffect(effect) is not { } name || await ActiveTokensAsync(tableId) is not { } s)
             return null;
-        if (await ActiveTokensAsync(tableId) is not { } s || TokenOf(s.Tokens, characterId) is not { } token)
-            return null;
-        return new MapEffectMessage
+        return AtToken(tableId, s.SceneId, s.Tokens, characterId, name, color);
+    }
+
+    // A name that plays at a point (not "none", not one that travels), normalized; null otherwise
+    private static string? PointEffect(string? effect) =>
+        MapEffectNames.Normalize(effect) is { } name && name != MapEffectNames.None && !MapEffectNames.Travels(name) ? name : null;
+
+    // The message for a point effect at the character's token among the active scene's tokens (null: no token)
+    private static MapEffectMessage? AtToken(Guid tableId, int sceneId, IReadOnlyList<SceneTokenDto> tokens, int characterId, string name, string? color) =>
+        TokenOf(tokens, characterId) is not { } token ? null : new MapEffectMessage
         {
             TableId = tableId,
-            SceneId = s.SceneId,
+            SceneId = sceneId,
             Effect = name,
             From = new MapEffectPoint(token.X, token.Y, token.Id),
             Color = MapEffectNames.NormalizeColor(color)
         };
-    }
 
     /// <summary>
     /// Stage 25: an effect template's map effect (<paramref name="effect"/>, <paramref name="color"/>)
@@ -449,17 +455,31 @@ public sealed class MapEffectPublisher
 
     /// <summary>
     /// As <see cref="PlayOnCharacterAsync"/> for an effect template's map effect put on characters
-    /// outside a unit of work (a batch already committed): never fails, anything going wrong is logged.
+    /// outside a unit of work (a batch already committed): the table's active scene and its tokens are read
+    /// once, and each character's message built from them. Never fails, anything going wrong is logged.
     /// </summary>
     public async Task PlayTemplateEffectAsync(Guid tableId, IEnumerable<int> characterIds, string? effect, string? color)
     {
-        if (_effects == null || string.IsNullOrWhiteSpace(effect))
+        if (_effects == null || PointEffect(effect) is not { } name)
             return;
-        foreach (var characterId in characterIds)
+        (int SceneId, IReadOnlyList<SceneTokenDto> Tokens)? scene;
+        try
+        {
+            scene = await ActiveTokensAsync(tableId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "The map effect {Effect} at table {TableId} wasn't played", effect, tableId);
+            return;
+        }
+        if (scene is not { } s)
+            return;
+        foreach (var characterId in characterIds.Distinct())
         {
             try
             {
-                await PlayOnCharacterAsync(tableId, characterId, effect, color);
+                if (AtToken(tableId, s.SceneId, s.Tokens, characterId, name, color) is { } message)
+                    _effects.Publish(message);
             }
             catch (Exception ex)
             {

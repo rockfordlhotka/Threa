@@ -118,7 +118,7 @@
             </div>
             @if (mapColorInvalid)
             {
-                <small class="text-danger d-block">That isn't a hex color (#rgb or #rrggbb): it isn't saved.</small>
+                <small class="text-danger d-block" data-testid="effect-map-effect-color-invalid">That isn't a hex color (#rgb or #rrggbb): no color is saved, so the effect plays in its own color.</small>
             }
         </div>
     </div>
@@ -273,7 +273,7 @@
 
     private bool ShowMapEffect => WithMapEffect ?? ForTemplate;
 
-    // The color box's text, kept as typed when it isn't a color (the form keeps the last valid one)
+    // The color box's text, kept as typed when it isn't a color (the form then has no color: the effect's own plays)
     private string? mapColorText;
     private bool mapColorInvalid;
 
@@ -306,8 +306,11 @@
         }
         else
         {
+            // Kept in the box with a message, and no color saved (not the last valid one): what is saved is what
+            // the message says
             mapColorText = text;
             mapColorInvalid = true;
+            Form.MapEffectColor = null;
         }
     }
 

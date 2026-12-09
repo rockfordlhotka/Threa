@@ -2102,10 +2102,13 @@ on #293", questions 46 and 47).
   settings' Is Thrown, or weapon type Thrown; (2) energy: the loaded round's Is Energy Ammo, reload type
   Battery, a main damage type of Energy (the ranged settings' per-type modifiers, the round's, the
   template's weapon damage or damage type; the type with the highest modifier, above 0), or an ammo type
-  naming one ("energy", "laser", "plasma", "blast"); (3) the weapon type: Bow, Crossbow; Pistol, Rifle,
-  Shotgun, SMG a firearm; (4) the skill (the ranged skill, else the related skill): "crossbow"; "bow" or
-  "archery"; "throw" or "sling"; "gun", "pistol", "rifle", "smg", "firearm"; (5) the ammo type: "bolt" a
-  crossbow, "arrow" a bow; else unknown. Energy goes before the weapon type because a blaster is a Pistol.
+  with the word "energy", "laser", "plasma" or "blaster", or that is just "blast"; (3) the weapon type: Bow,
+  Crossbow; Pistol, Rifle, Shotgun, SMG a firearm; (4) the skill (the ranged skill, else the related skill):
+  "crossbow"; "bow", "longbow", "shortbow" or "archery"; "throw", "throwing", "thrown", "sling" or
+  "slingshot"; "gun", "handgun", "shotgun", "pistol", "rifle", "smg", "firearm" (and plurals); (5) the ammo
+  type: "bolt" a crossbow, "arrow" a bow; else unknown. Each is a whole word of the name (split on anything
+  but letters): a blowgun or speargun isn't a firearm, a blasting cap or blast grenade isn't energy. Energy
+  goes before the weapon type because a blaster is a Pistol.
   Default; for Rocky: the ammo-type words for energy (the live Hand blaster is a Pistol on the handgun skill
   whose only energy sign is its ammo type "blast"), and a sling's stone as a thrown object.
 - **The default shot** is `MapEffectChoice.DefaultShot(kind)`: `arrow`, `bolt`, `tracer` (firearm),
@@ -2156,15 +2159,18 @@ on #293", questions 46 and 47).
   "Save as template" keeps it while the type is (as the template's state is kept).
 - **The area template's Play effect** (`MapView`): next to the button, a select of Explosion (as before)
   and every effect template that names a map effect ("Fireball (explosion)"); `MapEffectPlayer` plays the
-  picked one's name and color at the area's middle with its radius. The list is read again when the select
-  gets focus and before playing, so a template changed meanwhile plays as it is now; one deleted, or no
-  longer naming a map effect, plays nothing (the GM is told to pick again).
+  picked one's name and color at the area's middle with its radius. The list is loaded once per GM view, in
+  the background (never on the view's update path; a failed load is tried again with a later view after a
+  wait that doubles, up to 5 minutes), and read again just before playing, so a template changed meanwhile
+  plays as it is now; one deleted, or no longer naming a map effect, plays nothing (the GM is told to pick
+  again). The batch's publish reads the scene and its tokens once for all its characters.
 - Tests: `MapEffectStage25Tests` (the kinds table, the defaults, settings winning, `AttackOptions`
   carrying an arrow, the lookup's bolt, travelling names from a hidden shooter, the template rules, the
   form both ways, `EffectSetter` playing once saved / nothing without a scene, token, valid name or on
   an edit / nothing on a refusal / never failing, a hidden NPC's only for who was sent its token, the
   batch, a failed save inside a committing outer unit playing nothing, hit effects that travel refused
-  and skipped, the editor's default for a weapon or implant);
+  and skipped, the editor's default for a weapon or implant, whole-word kinds: blowgun, speargun, blasting
+  cap, blast grenade, the Hand blaster's "blast"; the batch's one message per character with a token);
   `MapRegionTests.Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied`.
 
 - `MapView.razor` (InteractiveServer) hosts the canvas. It subscribes to the table's

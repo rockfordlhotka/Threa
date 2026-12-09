@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Threa.Dal.Dto;
 
 namespace GameMechanics.Combat;
@@ -30,18 +32,38 @@ public enum RangedWeaponKind
 /// <item>thrown: the ranged settings say it's thrown, or its weapon type is Thrown;</item>
 /// <item>energy: the loaded round is energy ammunition, the weapon runs on a battery, its main damage
 /// type (the ranged settings' per-type modifiers, the template's weapon damage or damage type) or the
-/// round's is Energy, or its ammo type names one ("energy", "laser", "plasma", "blast");</item>
+/// round's is Energy, or its ammo type has the word "energy", "laser", "plasma" or "blaster", or is just "blast";</item>
 /// <item>the weapon type: Bow, Crossbow; Pistol, Rifle, Shotgun or SMG a firearm;</item>
-/// <item>the skill (the ranged skill, else the related skill): "crossbow"; "bow" or "archery";
-/// "throw" or "sling"; "gun", "pistol", "rifle", "smg" or "firearm";</item>
+/// <item>the skill (the ranged skill, else the related skill): "crossbow"; "bow", "longbow", "shortbow" or
+/// "archery"; "throw", "throwing", "thrown", "sling" or "slingshot"; "gun", "handgun", "shotgun", "pistol",
+/// "rifle", "smg" or "firearm" (and plurals);</item>
 /// <item>the ammo type (the weapon's, else the round's): "bolt" a crossbow, "arrow" a bow;</item>
 /// <item>otherwise unknown.</item>
 /// </list>
+/// Each is a whole word of the name (split on anything but letters, case ignored): a blowgun or a speargun isn't
+/// a firearm, a blasting cap or a blast grenade isn't energy.
 /// </summary>
 public static class RangedWeaponKinds
 {
-    private static readonly string[] EnergyAmmoWords = ["energy", "laser", "plasma", "blast"];
-    private static readonly string[] FirearmSkillWords = ["gun", "pistol", "rifle", "smg", "firearm"];
+    // Whole words only (a name split on anything but letters), so a blowgun or a speargun isn't a firearm and a
+    // blasting cap or a blast grenade isn't energy (stage 25 review)
+    private static readonly HashSet<string> EnergyAmmoWords = ["energy", "laser", "lasers", "plasma", "blaster", "blasters"];
+    // An ammo type that is just "blast" (the live Hand blaster's, its only energy sign) is energy too; a word
+    // among others ("Blast grenade") isn't
+    private const string BlastAmmoType = "blast";
+    private static readonly HashSet<string> CrossbowSkillWords = ["crossbow", "crossbows"];
+    private static readonly HashSet<string> BowSkillWords = ["bow", "bows", "longbow", "shortbow", "archery"];
+    private static readonly HashSet<string> ThrownSkillWords = ["throw", "throwing", "thrown", "sling", "slings", "slingshot"];
+    private static readonly HashSet<string> FirearmSkillWords =
+        ["gun", "guns", "handgun", "handguns", "shotgun", "shotguns", "pistol", "pistols", "rifle", "rifles", "smg", "firearm", "firearms"];
+    private static readonly HashSet<string> BoltAmmoWords = ["bolt", "bolts"];
+    private static readonly HashSet<string> ArrowAmmoWords = ["arrow", "arrows"];
+
+    // A name's words: lower case, split on anything but letters
+    private static string[] Words(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? [] : Regex.Split(text.ToLowerInvariant(), "[^a-z]+").Where(w => w.Length > 0).ToArray();
+
+    private static bool HasWord(string? text, HashSet<string> words) => Words(text).Any(words.Contains);
 
     /// <summary>
     /// The kind of a ranged weapon with <paramref name="template"/> and its ranged settings
@@ -73,20 +95,20 @@ public static class RangedWeaponKinds
                 return RangedWeaponKind.Firearm;
         }
 
-        var skill = (!string.IsNullOrWhiteSpace(weapon?.RangedSkill) ? weapon!.RangedSkill : relatedSkill)?.ToLowerInvariant() ?? "";
-        if (skill.Contains("crossbow"))
+        var skill = !string.IsNullOrWhiteSpace(weapon?.RangedSkill) ? weapon!.RangedSkill : relatedSkill;
+        if (HasWord(skill, CrossbowSkillWords))
             return RangedWeaponKind.Crossbow;
-        if (skill.Contains("bow") || skill.Contains("archery"))
+        if (HasWord(skill, BowSkillWords))
             return RangedWeaponKind.Bow;
-        if (skill.Contains("throw") || skill.Contains("sling"))
+        if (HasWord(skill, ThrownSkillWords))
             return RangedWeaponKind.Thrown;
-        if (FirearmSkillWords.Any(skill.Contains))
+        if (HasWord(skill, FirearmSkillWords))
             return RangedWeaponKind.Firearm;
 
-        var ammoType = (!string.IsNullOrWhiteSpace(weapon?.AmmoType) ? weapon!.AmmoType : ammo?.AmmoType)?.ToLowerInvariant() ?? "";
-        if (ammoType.Contains("bolt"))
+        var ammoType = !string.IsNullOrWhiteSpace(weapon?.AmmoType) ? weapon!.AmmoType : ammo?.AmmoType;
+        if (HasWord(ammoType, BoltAmmoWords))
             return RangedWeaponKind.Crossbow;
-        if (ammoType.Contains("arrow"))
+        if (HasWord(ammoType, ArrowAmmoWords))
             return RangedWeaponKind.Bow;
         return RangedWeaponKind.Unknown;
     }
@@ -104,8 +126,8 @@ public static class RangedWeaponKinds
             return true;
         foreach (var type in new[] { weapon?.AmmoType, ammo?.AmmoType })
         {
-            var lower = type?.ToLowerInvariant() ?? "";
-            if (EnergyAmmoWords.Any(lower.Contains))
+            var words = Words(type);
+            if (words.Any(EnergyAmmoWords.Contains) || words is [BlastAmmoType])
                 return true;
         }
         return false;

@@ -161,6 +161,16 @@ public class MapEffectStage25Tests : TestBase
     [DataRow(WeaponType.None, "", false, "Heavy bolt", null, RangedWeaponKind.Crossbow)]
     [DataRow(WeaponType.None, "", false, "Arrow", null, RangedWeaponKind.Bow)]
     [DataRow(WeaponType.None, "blowpipe", false, "Dart", null, RangedWeaponKind.Unknown)]
+    // Whole words only (review round 2): "gun" in a longer word, "blast" among other words
+    [DataRow(WeaponType.None, "blowgun", false, "Dart", null, RangedWeaponKind.Unknown)]
+    [DataRow(WeaponType.None, "Speargun", false, "Spear", null, RangedWeaponKind.Unknown)]
+    [DataRow(WeaponType.None, "", false, "Blasting cap", null, RangedWeaponKind.Unknown)]
+    [DataRow(WeaponType.Rifle, "rifle", false, "Blast grenade", null, RangedWeaponKind.Firearm)]
+    [DataRow(WeaponType.None, "shotguns", false, null, null, RangedWeaponKind.Firearm)]
+    [DataRow(WeaponType.None, "Long-bow archery", false, null, null, RangedWeaponKind.Bow)]
+    [DataRow(WeaponType.None, "elbow strike", false, null, null, RangedWeaponKind.Unknown)]
+    [DataRow(WeaponType.Pistol, "handgun", false, "Blaster cell", null, RangedWeaponKind.Energy)]
+    [DataRow(WeaponType.Pistol, "handgun", false, "BLAST", "Bashing", RangedWeaponKind.Energy)]
     [DataRow(WeaponType.Staff, "", false, null, null, RangedWeaponKind.Unknown)]
     public void Of_TemplateFields_TheKind(WeaponType weaponType, string skill, bool thrown, string? ammoType, string? damageType, RangedWeaponKind expected)
     {
@@ -575,6 +585,23 @@ public class MapEffectStage25Tests : TestBase
 
         Assert.IsTrue((await Characters.FetchAsync(w.Target)).Effects.Any(e => e.Name == "Blessing"), "Never fails the change");
         Assert.AreEqual(1, ((FailingEffects)Services!.GetRequiredService<IMapEffectService>()).Attempts, "It tried once the effect was saved");
+    }
+
+    // Review round 2: the batch's publish reads the scene once and builds each character's message from it
+    [TestMethod]
+    public async Task PlayTemplateEffectAsync_SeveralCharacters_OneMessageForEachWithAToken()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Shooter, 1.5, 1.5), (w.Target, 6.5, 3.5));
+        var received = Listen(w.TableId, out var subscription);
+        using var _ = subscription;
+
+        await Publisher.PlayTemplateEffectAsync(w.TableId, [w.Shooter, w.Target, w.Outsider, w.Target], "Aura", "#FFD54F");
+        await Publisher.PlayTemplateEffectAsync(w.TableId, [w.Shooter], "arrow", null);
+
+        CollectionAssert.AreEquivalent(new[] { await TokenIdAsync(sceneId, w.Shooter), await TokenIdAsync(sceneId, w.Target) },
+            received.Select(m => m.From!.TokenId).ToArray(), "One each; none without a token, none for a name that travels");
+        Assert.IsTrue(received.All(m => m.SceneId == sceneId && m.Effect == MapEffectNames.Aura && m.Color == "#ffd54f"));
     }
 
     [TestMethod]
