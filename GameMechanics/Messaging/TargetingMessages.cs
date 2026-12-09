@@ -359,6 +359,14 @@ public class TargetingAttackerData
     /// </summary>
     public global::GameMechanics.Map.MapTargetFacts? Map { get; init; }
 
+    // Stage 19: the facts the attack's map defaults were filled in from (WithMap), kept when a melee attack's facts are
+    // read again at lock-in (WithMeleeFacts) and when it resolves (AtResolution), so a value the map filled in is still
+    // told from one set by hand. Null: Map is those facts. Internal: the server's own record
+    internal global::GameMechanics.Map.MapTargetFacts? MapAsBuilt { get; init; }
+
+    /// <summary>The facts the attack's map defaults were filled in from (stage 19; <see cref="Map"/> unless read again since).</summary>
+    internal global::GameMechanics.Map.MapTargetFacts? MapFilledFrom => MapAsBuilt ?? Map;
+
     /// <summary>The ranged weapon's range category at the map's distance (OutOfRange beyond its
     /// Extreme range); null for other attacks or without a map. <see cref="Range"/> starts from it
     /// and the attacker can change it.</summary>
@@ -420,14 +428,14 @@ public class TargetingAttackerData
         bool fillRange = true, bool fillMoving = true, string? targetName = null)
     {
         if (ActionType == TargetingActionType.Medical)
-            return WithCore(CurrentChoices(), null, facts, null, refusal, false, BlindSpot, targetName);
+            return WithCore(CurrentChoices(), null, facts, null, refusal, false, BlindSpot, targetName, rebuilt: true);
         bool ranged = ActionType == TargetingActionType.RangedAttack;
         var range = fillRange && ranged && mapRange is { } category
             ? category == RangeCategory.OutOfRange ? RangeCategory.Extreme : category
             : (RangeCategory?)null;
         var moving = IsMoving || fillMoving && ranged && facts is { Known: true, AttackerMoving: true };
         var choices = CurrentChoices(range, moving);
-        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot, targetName);
+        return WithCore(choices, null, facts, mapRange, refusal, false, BlindSpot, targetName, rebuilt: true);
     }
 
     /// <summary>Whether the battle map ticked "moving" on this attack (<see cref="WithMap"/>): a
@@ -484,7 +492,7 @@ public class TargetingAttackerData
     private TargetingAttackerData WithCore(AttackChoices choices, MeleeWeaponInfo? meleeWeapon,
         global::GameMechanics.Map.MapTargetFacts? map, RangeCategory? mapRange, string? mapRefusal, bool mapOverride,
         global::GameMechanics.Map.MapPoint? blindSpot, string? mapTargetName,
-        IReadOnlyList<string>? attackChanges = null, IReadOnlyList<string>? defenseChanges = null)
+        IReadOnlyList<string>? attackChanges = null, IReadOnlyList<string>? defenseChanges = null, bool rebuilt = false)
     {
         bool melee = ActionType == TargetingActionType.MeleeAttack;
         bool ranged = ActionType == TargetingActionType.RangedAttack;
@@ -535,6 +543,7 @@ public class TargetingAttackerData
             SupportsBurst = SupportsBurst,
             SupportsSuppression = SupportsSuppression,
             Map = map,
+            MapAsBuilt = rebuilt ? null : MapFilledFrom,
             MapRangeCategory = mapRange,
             MapRefusal = mapRefusal,
             MapOverride = mapOverride,

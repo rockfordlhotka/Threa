@@ -326,11 +326,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
     /// Cancels a targeting interaction. A resolved exchange stays resolved (its result may
     /// already be applied), and cancelling twice does nothing.
     /// </summary>
-    public Task CancelAsync(Guid interactionId, string? reason = null) =>
-        CancelAsync(interactionId, reason, atResolution: false);
-
-    // CancelAsync; `atResolution`: called off as it came to resolve (stage 19, the map's facts taken again)
-    private async Task CancelAsync(Guid interactionId, string? reason, bool atResolution)
+    public async Task CancelAsync(Guid interactionId, string? reason = null)
     {
         if (!_interactions.TryGetValue(interactionId, out var interaction))
         {
@@ -343,14 +339,28 @@ public class TargetingInteractionManager : ITargetingInteractionManager
             {
                 return;
             }
-            interaction.State = TargetingState.Cancelled;
-            interaction.CancelReason = reason;
-            interaction.CalledOffAtResolution = atResolution;
-            interaction.UpdatedAt = DateTime.UtcNow;
+            MarkCancelled(interaction, reason, atResolution: false);
         }
 
         _logger.LogInformation("Cancelled targeting interaction {InteractionId}: {Reason}",
             interactionId, reason ?? "No reason provided");
+        await AfterCancelledAsync(interaction, reason);
+    }
+
+    // Under the exchange's lock. `atResolution`: called off as it came to resolve (stage 19, the map's facts taken again)
+    private static void MarkCancelled(TargetingInteraction interaction, string? reason, bool atResolution)
+    {
+        interaction.State = TargetingState.Cancelled;
+        interaction.CancelReason = reason;
+        interaction.CalledOffAtResolution = atResolution;
+        interaction.UpdatedAt = DateTime.UtcNow;
+    }
+
+    // Once an exchange is cancelled (outside its lock): tell whoever follows it (ExchangePayments refunds), publish,
+    // and move the defender's queue on
+    private async Task AfterCancelledAsync(TargetingInteraction interaction, string? reason)
+    {
+        var interactionId = interaction.InteractionId;
         RaiseChanged(interaction, TargetingChange.Cancelled);
 
         // Clean up queues
@@ -385,62 +395,83 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         }
 
         // Stage 19: what is checked again as it resolves (the battle map's facts taken again: moving, range, cover,
-        // light; out of reach, range or sight calls it off). Read before the exchange's lock (it's async), on the sides
-        // as they are; if a side changes meanwhile it is read again
-        ExchangeAtResolution? check = null;
-        TargetingAttackerData? checkedAttack = null;
-        TargetingDefenderData? checkedDefense = null;
-        for (int attempt = 0; _resolutionCheck != null && attempt < MaxResolutionChecks; attempt++)
+        // light; out of reach, range or sight calls it off). The facts are read before the exchange's lock (reading is
+        // async), for the attack as it is; the rule is applied under the lock, to the sides exactly as they resolve. An
+        // attack replaced while it was read is read once more; replaced again, the exchange is called off (refunded):
+        // it never resolves unchecked
+        TargetingResolutionData resolution = null!;
+        string? callOff = null;
+        for (int read = 0; ; read++)
         {
+            ExchangeResolutionRule? rule = null;
+            TargetingAttackerData? readFor = null;
+            if (_resolutionCheck != null)
+            {
+                lock (LockFor(interactionId))
+                {
+                    readFor = interaction.AttackerData;
+                }
+                if (!IsFinished(interaction))
+                {
+                    try
+                    {
+                        rule = await _resolutionCheck.ReadAsync(interaction, readFor);
+                    }
+                    catch (Exception ex)
+                    {
+                        // The map can't be read: the exchange resolves as its sides left it
+                        _logger.LogWarning(ex, "Reading interaction {InteractionId}'s check at resolution failed; it resolves as it is", interactionId);
+                    }
+                }
+            }
+
             lock (LockFor(interactionId))
             {
-                if (IsFinished(interaction) || interaction.DefenderData == null)
-                    break; // as below
-                if (ReferenceEquals(checkedAttack, interaction.AttackerData) && ReferenceEquals(checkedDefense, interaction.DefenderData))
-                    break; // read on the sides as they are
-                checkedAttack = interaction.AttackerData;
-                checkedDefense = interaction.DefenderData;
-            }
-            try
-            {
-                check = await _resolutionCheck.CheckAsync(interaction, checkedAttack!, checkedDefense!);
-            }
-            catch (Exception ex)
-            {
-                // The map can't be read: the exchange resolves as its sides left it
-                _logger.LogWarning(ex, "Checking interaction {InteractionId} again at resolution failed; it resolves as it is", interactionId);
-                check = null;
-            }
-        }
+                if (interaction.State == TargetingState.Resolved)
+                {
+                    return interaction.Resolution;
+                }
+                if (interaction.State == TargetingState.Cancelled)
+                {
+                    return null;
+                }
+                if (interaction.DefenderData == null)
+                {
+                    _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
+                    return null;
+                }
 
-        TargetingResolutionData resolution;
-        string? callOff = null;
-        lock (LockFor(interactionId))
-        {
-            if (interaction.State == TargetingState.Resolved)
-            {
-                return interaction.Resolution;
-            }
-            if (interaction.State == TargetingState.Cancelled)
-            {
-                return null;
-            }
-            if (interaction.DefenderData == null)
-            {
-                _logger.LogWarning("Cannot resolve interaction {InteractionId}: Defender data is null", interactionId);
-                return null;
-            }
+                if (_resolutionCheck != null && !ReferenceEquals(readFor, interaction.AttackerData))
+                {
+                    // The attack was replaced while its facts were read: read once more, then give up
+                    if (read == 0)
+                        continue;
+                    callOff = "the exchange kept changing as it resolved; try again.";
+                    MarkCancelled(interaction, callOff, atResolution: true);
+                    break;
+                }
 
-            // The check holds only for the sides it read (a side changed after the last read resolves as it is)
-            if (check != null && (!ReferenceEquals(checkedAttack, interaction.AttackerData) || !ReferenceEquals(checkedDefense, interaction.DefenderData)))
-                check = null;
-            if (check?.CallOff is { } reason)
-            {
-                callOff = reason;
-                resolution = null!;
-            }
-            else
-            {
+                // The check, on the sides as they resolve now (pure: nothing can change them in between)
+                ExchangeAtResolution? check = null;
+                if (rule != null)
+                {
+                    try
+                    {
+                        check = rule(interaction.AttackerData, interaction.DefenderData);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Checking interaction {InteractionId} at resolution failed; it resolves as it is", interactionId);
+                    }
+                }
+                if (check?.CallOff is { } reason)
+                {
+                    // Called off in the same step that decided it, so no resolve or cancel lands in between
+                    callOff = reason;
+                    MarkCancelled(interaction, reason, atResolution: true);
+                    break;
+                }
+
                 var attack = check?.Attack ?? interaction.AttackerData;
                 var defense = check?.Defense ?? interaction.DefenderData;
                 resolution = ResolveLocked(attack, defense);
@@ -452,6 +483,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 interaction.Resolution = resolution;
                 interaction.State = TargetingState.Resolved;
                 interaction.UpdatedAt = DateTime.UtcNow;
+                break;
             }
         }
 
@@ -459,7 +491,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             // Called off and refunded (ExchangePayments follows the change), never rolled
             _logger.LogInformation("Interaction {InteractionId} called off at resolution: {Reason}", interactionId, callOff);
-            await CancelAsync(interactionId, callOff, atResolution: true);
+            await AfterCancelledAsync(interaction, callOff);
             return null;
         }
 
@@ -487,9 +519,6 @@ public class TargetingInteractionManager : ITargetingInteractionManager
 
         return resolution;
     }
-
-    /// <summary>How many times the resolution check is read again when a side changes while it is read.</summary>
-    private const int MaxResolutionChecks = 3;
 
     // The roll, under the exchange's lock, so cancels, late updates and other resolves see either the whole result or
     // none of it. If the resolver throws, nothing has changed and the exchange can still be cancelled.

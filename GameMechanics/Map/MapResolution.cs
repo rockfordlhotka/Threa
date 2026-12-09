@@ -50,23 +50,18 @@ public static class MapResolution
         bool attackerMovedSince, bool defenderMovedSince, string attackerName, string defenderName)
     {
         // Firing blind keeps its own rules; an attack the map said nothing about, or a map that says nothing now, as it is
-        if (attack.FiredBlind || attack.Map is not { Known: true, CanSee: true } then || !now.Known)
+        if (attack.FiredBlind || attack.Map is not { Known: true, CanSee: true } current || !now.Known)
             return null;
+        // "Then": the facts the map's defaults were filled in from (a melee attack's facts read again at lock-in replace
+        // Map but not those); a value equal to the default from either is the map's
+        var then = attack.MapFilledFrom is { Known: true, CanSee: true } built ? built : current;
         var type = attack.ActionType;
         bool ranged = type == TargetingActionType.RangedAttack;
         var targetName = attack.MapTargetName ?? defenderName;
         var nowCategory = ranged ? attack.WeaponRanges?.CategoryAt(now.RangeValue) : null;
 
         // Called off: out of reach, beyond Extreme, out of sight (unless the GM allowed it)
-        var refusal = MapTargeting.Refusal(type, now, targetName, nowCategory, null,
-            type == TargetingActionType.MeleeAttack ? attack.Reach : GameRules.MeleeReach,
-            type == TargetingActionType.MeleeAttack ? attack.WeaponName : null);
-        if (refusal != null && ranged && now.HasLineOfSight && nowCategory == RangeCategory.OutOfRange && attack.WeaponRanges is { } ranges)
-            refusal = $"{targetName} is out of range: {Meters(now)} m away (Range {now.RangeValue}), beyond " +
-                      $"{(attack.WeaponName is { Length: > 0 } w ? $"the {w}'s" : "the weapon's")} Extreme range ({ranges.Extreme}).";
-        // Out of sight: seen or sensed when the attack was built (by the attacker's own eye), neither now
-        if (refusal == null && then.TargetSighting != MapSighting.Unseen && now.TargetSighting == MapSighting.Unseen)
-            refusal = $"{attackerName} can't see {targetName} any more.";
+        var refusal = Refusal(attack, now, nowCategory, attackerName, targetName, then);
         if (refusal != null && !attack.MapOverride)
             return new ExchangeAtResolution(attack, defense, [], $"{refusal} (The map was read again as the exchange resolved.)");
         if (type == TargetingActionType.Medical)
@@ -101,9 +96,8 @@ public static class MapResolution
         int lightTV = defense.LightTV;
         if (ranged)
         {
-            var coverThen = MapTargeting.DefenderCover(attack);
             var coverNow = SuggestedCover(now);
-            if (defense.Cover == coverThen && coverNow != coverThen)
+            if (MapFilled(defense.Cover, SuggestedCover(then), SuggestedCover(current)) && coverNow != defense.Cover)
             {
                 cover = coverNow;
                 defenseChanges.Add(CoverText(coverNow, now));
@@ -116,9 +110,9 @@ public static class MapResolution
                 defenseChanges.Add($"{defenderName} moved: +2 TV");
             }
         }
-        var lightThen = MapTargeting.DefenderLightTV(attack);
         var lightNow = LightRules.Attack(type, now.TargetLight);
-        if (defense.LightTV == lightThen && lightNow.Value != lightThen)
+        if (MapFilled(defense.LightTV, LightRules.Attack(type, then.TargetLight).Value, LightRules.Attack(type, current.TargetLight).Value)
+            && lightNow.Value != defense.LightTV)
         {
             lightTV = lightNow.Value;
             defenseChanges.Add(lightNow.Value == 0 ? "no light modifier now" : $"light now {lightNow.Describe("TV")}");
@@ -129,6 +123,43 @@ public static class MapResolution
         var resolvedAttack = attack.AtResolution(now, nowCategory, refusal, range, isMoving, attackChanges, defenseChanges);
         var resolvedDefense = defense.AtResolution(cover, defenderMoving, lightTV);
         return new ExchangeAtResolution(resolvedAttack, resolvedDefense, [.. attackChanges, .. defenseChanges]);
+    }
+
+    // A value the map filled in: equal to its default from the facts it was built from or the facts read since
+    private static bool MapFilled<T>(T value, T fromBuilt, T fromCurrent) =>
+        EqualityComparer<T>.Default.Equals(value, fromBuilt) || EqualityComparer<T>.Default.Equals(value, fromCurrent);
+
+    // Why the map calls the exchange off now, or null. A token players aren't shown (a GM-hidden NPC) is never placed for
+    // the other side's player, who may read the reason: then it gives no distance
+    private static string? Refusal(TargetingAttackerData attack, MapTargetFacts now, RangeCategory? nowCategory,
+        string attackerName, string targetName, MapTargetFacts then)
+    {
+        var type = attack.ActionType;
+        bool melee = type == TargetingActionType.MeleeAttack;
+        bool hidden = now.AttackerHiddenFromPlayers || now.TargetHiddenFromPlayers;
+        var weapon = attack.WeaponName is { Length: > 0 } w ? $"the {w}" : null;
+        string? refusal;
+        if (!now.HasLineOfSight)
+            refusal = MapTargeting.Refusal(type, now, targetName);
+        else if (type == TargetingActionType.RangedAttack && nowCategory == RangeCategory.OutOfRange)
+            refusal = hidden
+                ? $"{targetName} is out of range: beyond {(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range."
+                : $"{targetName} is out of range: {Meters(now)} m away (Range {now.RangeValue}), beyond " +
+                  $"{(weapon != null ? $"{weapon}'s" : "the weapon's")} Extreme range ({attack.WeaponRanges?.Extreme}).";
+        else if (melee && !now.InReach(attack.Reach))
+            refusal = hidden
+                ? $"{targetName} is out of reach: {weapon ?? "a melee attack"} reaches {MeleeReach.Describe(attack.Reach)}."
+                : MapTargeting.Refusal(type, now, targetName, reach: attack.Reach, weaponName: attack.WeaponName);
+        else if (type == TargetingActionType.Medical && !now.InReach(GameRules.MeleeReach))
+            refusal = hidden
+                ? $"{targetName} is out of reach: a medical action needs the patient within {MeleeReach.Describe(GameRules.MeleeReach)}."
+                : MapTargeting.Refusal(type, now, targetName);
+        else
+            refusal = null;
+        // Out of sight: seen or sensed when the attack was built (by the attacker's own eye), neither now
+        if (refusal == null && then.TargetSighting != MapSighting.Unseen && now.TargetSighting == MapSighting.Unseen)
+            refusal = $"{attackerName} can't see {targetName} any more.";
+        return refusal;
     }
 
     /// <summary>
@@ -146,12 +177,13 @@ public static class MapResolution
                || now.MovedThisRound - then.MovedThisRound >= MapMovement.MovingThresholdMeters;
     }
 
-    /// <summary><see cref="Apply"/> with "moved since" read from the places the facts carry.</summary>
+    /// <summary><see cref="Apply"/> with "moved since" read from the places the facts carry (where the tokens stood when
+    /// the map's defaults were filled in).</summary>
     internal static ExchangeAtResolution? Apply(TargetingAttackerData attack, TargetingDefenderData defense, MapTargetFacts now,
         string attackerName, string defenderName) =>
         Apply(attack, defense, now,
-            MovedSince(attack.Map?.AttackerPlace, now.AttackerPlace),
-            MovedSince(attack.Map?.TargetPlace, now.TargetPlace),
+            MovedSince(attack.MapFilledFrom?.AttackerPlace, now.AttackerPlace),
+            MovedSince(attack.MapFilledFrom?.TargetPlace, now.TargetPlace),
             attackerName, defenderName);
 
     // The range an attack is shot at for a map category (beyond Extreme: an attack the GM allowed is shot at Extreme)
@@ -192,7 +224,7 @@ public sealed class MapResolutionCheck : IExchangeResolutionCheck
     }
 
     /// <inheritdoc />
-    public async Task<ExchangeAtResolution?> CheckAsync(TargetingInteraction interaction, TargetingAttackerData attack, TargetingDefenderData defense)
+    public async Task<ExchangeResolutionRule?> ReadAsync(TargetingInteraction interaction, TargetingAttackerData attack)
     {
         // Only what the map filled in or refused can change: an attack built without its facts, or fired blind, is as it is
         if (attack.FiredBlind || attack.Map is not { Known: true })
@@ -206,7 +238,8 @@ public sealed class MapResolutionCheck : IExchangeResolutionCheck
                     ? await map.GetFactsAtResolutionAsync(interaction.TableId, interaction.AttackerId, interaction.DefenderId)
                     : MapTargetFacts.Unknown;
             });
-            return MapResolution.Apply(attack, defense, now, interaction.AttackerName, interaction.DefenderName);
+            string attackerName = interaction.AttackerName, defenderName = interaction.DefenderName;
+            return (a, d) => MapResolution.Apply(a, d, now, attackerName, defenderName);
         }
         catch (Exception ex)
         {

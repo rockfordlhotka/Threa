@@ -604,8 +604,8 @@ public class NpcAgentActions
         if (lockIn.Status == LockInStatus.Ended)
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 CalledOffAtResolution(interactionId) is { } off
-                    // Stage 19: the map, read again as it resolved, called it off (refunded)
-                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened; the defense's cost was refunded."
+                    // Stage 19: the map, read again as it resolved, called it off (the defense wasn't locked in: nothing paid)
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened."
                     : $"{plan.Interaction.AttackerName} called off the attack; nothing happened.", proposal.Id);
         if (!lockIn.Confirmed)
             return AgentActionResult.From(AgentActionOutcome.Failed,
@@ -615,12 +615,13 @@ public class NpcAgentActions
         var done = await WaitForExchangeAsync(interactionId, CancellationToken.None);
         if (done?.State is TargetingState.Cancelled || done is null)
         {
-            // Called off: the exchange gives the cost back
+            // Called off: the exchange gives the cost back (a passive defense or a free parry cost nothing)
             await _exchange.SettleAsync(interactionId);
+            var refund = CombatService.GetDefenseCost(defense) != null ? "; the defense's cost was refunded." : ".";
             return AgentActionResult.From(AgentActionOutcome.Cancelled,
                 CalledOffAtResolution(interactionId) is { } off
-                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened; the defense's cost was refunded."
-                    : $"{plan.Interaction.AttackerName} called off the attack; nothing happened, and the defense's cost was refunded.", proposal.Id);
+                    ? $"{plan.Interaction.AttackerName}'s attack was called off as it resolved: {off.CancelReason} Nothing happened{refund}"
+                    : $"{plan.Interaction.AttackerName} called off the attack; nothing happened{(refund == "." ? "." : ", and the defense's cost was refunded.")}", proposal.Id);
         }
         if (done.State != TargetingState.Resolved || done.Resolution is null)
         {

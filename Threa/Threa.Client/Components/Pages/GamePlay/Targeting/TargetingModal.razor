@@ -46,8 +46,9 @@
                 <p class="mb-0 mt-2">This attack has been cancelled.</p>
                 @if (Interaction.CalledOffAtResolution && Interaction.CancelReason is { } why)
                 {
-                    @* Stage 19: the map, read again as it came to resolve, called it off (refunded) *@
-                    <p class="mb-0 mt-2 small called-off-reason">@why Its cost was refunded.</p>
+                    @* Stage 19: the map, read again as it came to resolve, called it off (whatever either side paid is refunded;
+                       a passive defense paid nothing, so this says it neutrally) *@
+                    <p class="mb-0 mt-2 small called-off-reason">@why Anything paid for it was refunded.</p>
                 }
             </div>
             <button class="btn btn-secondary w-100 mt-3" @onclick="Close">

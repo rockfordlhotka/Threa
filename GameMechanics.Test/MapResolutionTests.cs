@@ -58,8 +58,9 @@ public class MapResolutionTests : TestBase
         Payments.RetryInterval = TimeSpan.FromMilliseconds(50);
     }
 
-    /// <summary>A stored character with 6 AP and 10 FAT (an NPC, or player 7's character).</summary>
-    private async Task<int> CharacterAsync(string name, bool isNpc)
+    /// <summary>A stored character with 6 AP and 10 FAT (an NPC, or player 7's character; an NPC the GM hid with
+    /// <paramref name="hidden"/>).</summary>
+    private async Task<int> CharacterAsync(string name, bool isNpc, bool hidden = false)
     {
         var character = Characters.Create(isNpc ? 42 : PlayerId);
         character.Name = name;
@@ -70,6 +71,8 @@ public class MapResolutionTests : TestBase
         dto.ActionPointMax = 10;
         dto.ActionPointAvailable = 6;
         dto.FatValue = 10;
+        if (hidden)
+            dto.VisibleToPlayers = false;
         await dal.SaveCharacterAsync(dto);
         return character.Id;
     }
@@ -82,10 +85,10 @@ public class MapResolutionTests : TestBase
 
     /// <summary>Ligo (a player character), the Brigand and Bram (NPCs) at an active table in combat, with a scene up.</summary>
     private async Task<(int Ligo, int Brigand, int Bram)> TableAsync(double brigandX = 5.5, double bramX = 3.5, double bramY = 8.5,
-        int widthSquares = 60, params MapWallDto[] walls)
+        int widthSquares = 60, bool brigandHidden = false, params MapWallDto[] walls)
     {
         var ligo = await CharacterAsync("Ligo", isNpc: false);
-        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        var brigand = await CharacterAsync("Brigand", isNpc: true, hidden: brigandHidden);
         var bram = await CharacterAsync("Bram", isNpc: true);
         var tables = Services!.GetRequiredService<ITableDal>();
         await tables.SaveTableAsync(new GameTable
@@ -128,7 +131,7 @@ public class MapResolutionTests : TestBase
     private static readonly WeaponRangeValues BowRanges = new(4, 5, 6, 7);
 
     /// <summary>A shot with a Bow (AS 10), built with the map's facts as AttackOptions.WithMap builds it.</summary>
-    private static TargetingAttackerData Bow(MapTargetFacts facts)
+    private static TargetingAttackerData Bow(MapTargetFacts facts, string targetName = "Brigand")
     {
         var attack = new TargetingAttackerData
         {
@@ -136,8 +139,8 @@ public class MapResolutionTests : TestBase
             ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, WeaponRanges = BowRanges
         };
         var category = BowRanges.CategoryAt(facts.RangeValue);
-        return attack.WithMap(facts, category, MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, "Brigand", category),
-            targetName: "Brigand");
+        return attack.WithMap(facts, category, MapTargeting.Refusal(TargetingActionType.RangedAttack, facts, targetName, category),
+            targetName: targetName);
     }
 
     /// <summary>A sword swing (AS 10), built with the map's facts.</summary>
@@ -438,6 +441,29 @@ public class MapResolutionTests : TestBase
         CollectionAssert.Contains(interaction.Resolution!.MapChanges, "now at Extreme range (TV 12)");
     }
 
+    // A GM-hidden NPC's attack called off: the reason reaches the player of the character it shot at, so it gives no
+    // distance (nor where the hidden NPC is); the GM's view of the exchange has the same words
+    [TestMethod]
+    [DataRow(false, "Ligo is out of range: 50.8 m away (Range 8), beyond the Bow's Extreme range (7).", DisplayName = "Shown: with the distance")]
+    [DataRow(true, "Ligo is out of range: beyond the Bow's Extreme range.", DisplayName = "Hidden by the GM: no distance")]
+    public async Task Resolve_HiddenAttackerCalledOff_ReasonGivesNoDistance(bool hidden, string reason)
+    {
+        Init();
+        var (ligo, brigand, _) = await TableAsync(brigandHidden: hidden);
+        var attack = Bow(await Queries.GetFactsAsync(TableId, brigand, ligo), targetName: "Ligo");
+        Assert.IsFalse(attack.IsRefusedByMap, attack.MapRefusal);
+        var (started, _) = await Targeting.StartInteractionAsync(TableId, brigand, "Brigand", ligo, "Ligo", attack);
+        var id = started.InteractionId;
+        await MoveAsync(ligo, 40, 1.5); // Ligo runs off: 50.75 m from the Brigand, beyond the Bow's Extreme
+
+        var (interaction, _) = await ResolveAsync(id, Passive(attack));
+
+        Assert.AreEqual(TargetingState.Cancelled, interaction.State);
+        StringAssert.StartsWith(interaction.CancelReason, reason);
+        if (hidden)
+            Assert.IsFalse(interaction.CancelReason!.Contains(" m ") || interaction.CancelReason.Contains("Range "), interaction.CancelReason);
+    }
+
     [TestMethod]
     public async Task Resolve_TargetSteppedBehindAWall_CalledOffOutOfSight()
     {
@@ -546,6 +572,41 @@ public class MapResolutionTests : TestBase
         Assert.IsNull(resolved.CallOff);
         Assert.AreEqual(lightTV, resolved.Defense.LightTV);
         CollectionAssert.AreEqual(new[] { change }, resolved.Changes.ToList());
+    }
+
+    // Melee: the facts are read again at lock-in (WithMeleeFacts, for the reach), which replaces the attack's Map. The
+    // defense's light filled in from the facts the attack was built with is still the map's: it follows the light now
+    [TestMethod]
+    [DataRow(true, DisplayName = "Defense built before the attack locked in")]
+    [DataRow(false, DisplayName = "Defense built after (from the facts read at lock-in)")]
+    public void Apply_MeleeLightFilledBeforeLockInReRead_StillFollowsTheMap(bool defenseFirst)
+    {
+        static MapTargetFacts Beside(MapSeenLight light) =>
+            Facts(rangeValue: 1, light: light, sighting: light == MapSeenLight.Unseen ? MapSighting.Sensed : MapSighting.Seen) with { Meters = 0.5 };
+        var built = Sword(Beside(MapSeenLight.Unseen)); // in the dark, only sensed: +2 TV
+        var lockedIn = built.WithMeleeFacts(Beside(MapSeenLight.Dim)); // a lamp lit meanwhile: no melee modifier
+        var defense = Passive(defenseFirst ? built : lockedIn);
+        Assert.AreEqual(defenseFirst ? 2 : 0, defense.LightTV);
+
+        var resolved = MapResolution.Apply(lockedIn, defense, Beside(defenseFirst ? MapSeenLight.Bright : MapSeenLight.Unseen),
+            false, false, "Ligo", "Brigand");
+
+        Assert.IsNotNull(resolved, "The map's light, not one set by hand");
+        Assert.AreEqual(defenseFirst ? 0 : 2, resolved.Defense.LightTV);
+        Assert.AreEqual(1, resolved.Changes.Count);
+    }
+
+    // A light set by hand (neither the built facts' nor the lock-in's default) stays
+    [TestMethod]
+    public void Apply_MeleeLightSetByHand_Stays()
+    {
+        static MapTargetFacts Beside(MapSeenLight light) => Facts(rangeValue: 1, light: light) with { Meters = 0.5 };
+        var attack = Sword(Beside(MapSeenLight.Bright)).WithMeleeFacts(Beside(MapSeenLight.Bright));
+        var defense = Passive(attack);
+        defense = new TargetingDefenderData { DefenseType = defense.DefenseType, DodgeAS = defense.DodgeAS, LightTV = 3 };
+
+        Assert.IsNull(MapResolution.Apply(attack, defense, Beside(MapSeenLight.Dim) with { TargetSighting = MapSighting.Seen },
+            false, false, "Ligo", "Brigand"));
     }
 
     [TestMethod]

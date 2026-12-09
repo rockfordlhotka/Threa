@@ -136,6 +136,11 @@ public sealed record MapTargetFacts
     internal MapTokenPlace? AttackerPlace { get; init; }
     internal MapTokenPlace? TargetPlace { get; init; }
 
+    // Stage 19: a token players aren't shown (a GM-hidden NPC; SceneView.PlayersSee), so a call-off's reason, which the
+    // other side's player may read, gives no distance or position of it. Internal, as the places
+    internal bool AttackerHiddenFromPlayers { get; init; }
+    internal bool TargetHiddenFromPlayers { get; init; }
+
     /// <summary>"12.5 m (Range 4), in sight, half cover", for screens and agents; empty when unknown.</summary>
     public string Describe()
     {
@@ -306,7 +311,9 @@ public sealed class MapQueries
                     // Stage 19: where both stood and whether the attacker saw or sensed it, to compare at resolution
                     TargetSighting = rules?.SightingOf(target) ?? MapSighting.Seen,
                     AttackerPlace = Place(attacker, scene.MetersPerSquare),
-                    TargetPlace = Place(target, scene.MetersPerSquare)
+                    TargetPlace = Place(target, scene.MetersPerSquare),
+                    AttackerHiddenFromPlayers = !SceneView.PlayersSee(attacker, scene.Scene.Document),
+                    TargetHiddenFromPlayers = !SceneView.PlayersSee(target, scene.Scene.Document)
                 };
             }
         }
