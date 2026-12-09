@@ -291,7 +291,7 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   so `turn` aims it; noticing at range (`MapNoticing`) is reported with stage 16. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
-  takes an optional `size` against ranged attacks (default the species', as every defense is filled in).
+  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in).
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.

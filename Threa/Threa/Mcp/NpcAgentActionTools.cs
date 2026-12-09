@@ -4,6 +4,7 @@ using GameMechanics.Agents;
 using GameMechanics.Combat;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
+using GameMechanics.Reference;
 using GameMechanics.Time;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -64,7 +65,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "A target it doesn't see at all can't be named: fire blind at a spot instead (atX/atY in squares: where it " +
                  "last saw it, from get_surroundings' LastSeen, or a noise): whoever is there is attacked at +4 TV ranged, " +
                  "+2 melee (the spot within reach); if nobody is, the attack is still made (paid, rounds used) and misses, " +
-                 "and the GM is told. The target's size (its species': Tiny +2, Small +1, Large -1, Huge -2 TV against a ranged " +
+                 "and the GM is told. The target's size (its species': " + SpeciesSizes.TvList + " against a ranged " +
                  "attack; get_surroundings' Size) is filled in on its defense, with a map or without.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
@@ -126,7 +127,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "NPC can't see (in the dark, invisible, out of its sight: the map from its side) only Passive is allowed. " +
                  "The light's TV modifier (light) starts at the map's suggestion: +1 for a ranged attack on it in dim light, " +
                  "+2 for a melee attacker that can't see it, +4 for a shot fired blind. Against a ranged attack the target size modifier (size) starts at " +
-                 "the NPC's species' size (Tiny +2, Small +1, Large -1, Huge -2 TV; get_surroundings and get_npc give it).")]
+                 "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it).")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
@@ -140,7 +141,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional, against ranged attacks: the NPC is crouching.")] bool crouching = false,
         [Description("Optional cover: None, Half, ThreeQuarters or Full. Default: what the battle map suggests against a ranged attack, else None.")] string? cover = null,
         [Description("Optional: the light's TV modifier, 0 to 4. Default: what the battle map suggests (dim +1 ranged, unseen +2 melee, firing blind +4).")] int? light = null,
-        [Description("Optional, against ranged attacks: the NPC's size, Tiny, Small, Normal (Medium), Large or Huge. Default: its species' size.")] string? size = null,
+        [Description("Optional, against ranged attacks: the NPC's size by name, " + SpeciesSizes.NameList + " (not a number). Default: its species' size.")] string? size = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -153,9 +154,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var isMoving = moving ?? await actions.GetSuggestedMovingAsync(tableId, interactionId);
             var lightTV = light ?? await actions.GetSuggestedLightAsync(tableId, interactionId);
             // Stage 20: null keeps the NPC's species' size
-            TargetSize? targetSize = string.IsNullOrWhiteSpace(size) ? null
-                : size.Trim().Equals("Medium", StringComparison.OrdinalIgnoreCase) ? TargetSize.Normal
-                : ParseEnum<TargetSize>(size, nameof(size));
+            TargetSize? targetSize = ParseSize(size);
             // As on a player's defense panel: the NPC's stance picks the defense when it can be made
             // with these choices
             defenseType ??= await actions.GetPreferredDefenseAsync(tableId, interactionId, new DefenseChoices
@@ -533,9 +532,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "sight's magnification in its cone); LightHere, the light where the NPC stands (its stealth: +1 dim, +2 dark, " +
                  "-2 while it carries a lit light) and SeesInHere, the light it sees in there (close work: -1 dim, -4 dark, no " +
                  "reading in the dark). Size (stage 20): each token's SizeMeters, its footprint across (a character's species' size, " +
-                 "Tiny 0.5 m, Small 0.75, Medium 1, Large 2, Huge 3, unless the GM sized the token: distances and reach are edge " +
-                 "to edge), and a character's Size, its species' size (against a ranged attack Tiny +2, Small +1, Large -1, " +
-                 "Huge -2 TV, filled in on the target's defense); the NPC's own SizeMeters and Size too. Without a " +
+                 SpeciesSizes.FootprintList + ", unless the GM sized the token: distances and reach are edge " +
+                 "to edge), and a character's Size, its species' size (against a ranged attack " + SpeciesSizes.TvList + ", " +
+                 "filled in on the target's defense); the NPC's own SizeMeters and Size too. Without a " +
                  "map, or a token for the NPC, OnMap is false and Message says so: play without positions. Looking updates " +
                  "what the NPC remembers seeing.")]
     public async Task<NpcSurroundings> GetSurroundingsAsync(
@@ -676,12 +675,33 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     private static int NotNegative(int value, string name) =>
         value >= 0 ? value : throw new McpException($"{name} can't be negative.");
 
+    /// <summary>
+    /// An enum value given by name, any case. Names only: <see cref="Enum.TryParse{TEnum}(string, bool, out TEnum)"/>
+    /// would also take a number ("2") or a signed one ("+1") as the value with that ordinal.
+    /// </summary>
     private static T? ParseEnum<T>(string? value, string name) where T : struct, Enum
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
-        if (Enum.TryParse<T>(value.Trim(), ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
-            return parsed;
+        var text = value.Trim();
+        foreach (var candidate in Enum.GetNames<T>())
+        {
+            if (candidate.Equals(text, StringComparison.OrdinalIgnoreCase))
+                return Enum.Parse<T>(candidate);
+        }
         throw new McpException($"{name} must be one of: {string.Join(", ", Enum.GetNames<T>())}.");
+    }
+
+    /// <summary>
+    /// The defense's size (stage 20): null for none given (the NPC's species' size), else a size's name
+    /// (<see cref="SpeciesSizes.TryParseName"/>); a number or anything else is refused.
+    /// </summary>
+    private static TargetSize? ParseSize(string? size)
+    {
+        if (string.IsNullOrWhiteSpace(size))
+            return null;
+        return SpeciesSizes.TryParseName(size, out var parsed)
+            ? parsed
+            : throw new McpException($"size must be a size's name: {SpeciesSizes.NameList}.");
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GameMechanics.Combat;
 
 namespace GameMechanics.Reference;
@@ -18,22 +19,52 @@ public static class SpeciesSizes
         [TargetSize.Tiny, TargetSize.Small, TargetSize.Normal, TargetSize.Large, TargetSize.Huge];
 
     /// <summary>
-    /// A stored size (<see cref="Threa.Dal.Dto.Species.Size"/>): a size's name, any case, "Medium" for Normal.
-    /// Null, empty or a name that isn't a size reads as Normal (species stored before sizes existed).
+    /// The sizes' names for people and agents: "Tiny, Small, Medium (or Normal), Large or Huge" (what
+    /// <see cref="TryParseName"/> takes).
     /// </summary>
-    public static TargetSize Parse(string? stored)
+    public const string NameList = "Tiny, Small, Medium (or Normal), Large or Huge";
+
+    /// <summary>
+    /// The footprints, for descriptions that must be constants (the NPC agent's MCP tools): <see cref="FootprintMeters"/>
+    /// written out (a test holds it to <see cref="FootprintListText"/>).
+    /// </summary>
+    public const string FootprintList = "Tiny 0.5 m, Small 0.75, Medium 1, Large 2, Huge 3";
+
+    /// <summary>
+    /// The target size TV modifiers against a ranged attack, for descriptions that must be constants:
+    /// <see cref="RangeModifiers.GetSizeModifier"/> written out (a test holds it to <see cref="TvListText"/>).
+    /// </summary>
+    public const string TvList = "Tiny +2, Small +1, Large -1, Huge -2 TV";
+
+    /// <summary>
+    /// A size given by name: Tiny, Small, Normal or Medium, Large or Huge, any case, trimmed. Nothing else is a
+    /// size (not a number, not "+1": <see cref="Enum.TryParse{TEnum}(string, bool, out TEnum)"/> would take those).
+    /// </summary>
+    public static bool TryParseName(string? text, out TargetSize size)
     {
-        var text = stored?.Trim();
-        if (string.IsNullOrEmpty(text))
-            return TargetSize.Normal;
-        if (text.Equals("Medium", StringComparison.OrdinalIgnoreCase))
-            return TargetSize.Normal;
-        // Names only: a number isn't a size
-        return !char.IsDigit(text[0]) && text[0] != '-' && Enum.TryParse<TargetSize>(text, ignoreCase: true, out var size)
-            && Enum.IsDefined(size)
-            ? size
-            : TargetSize.Normal;
+        size = TargetSize.Normal;
+        var name = text?.Trim();
+        if (string.IsNullOrEmpty(name))
+            return false;
+        if (name.Equals("Medium", StringComparison.OrdinalIgnoreCase))
+            return true;
+        foreach (var candidate in All)
+        {
+            if (name.Equals(candidate.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                size = candidate;
+                return true;
+            }
+        }
+        return false;
     }
+
+    /// <summary>
+    /// A stored size (<see cref="Threa.Dal.Dto.Species.Size"/>): a size's name (<see cref="TryParseName"/>).
+    /// Null, empty or anything that isn't a size's name reads as Normal (species stored before sizes existed).
+    /// </summary>
+    public static TargetSize Parse(string? stored) =>
+        TryParseName(stored, out var size) ? size : TargetSize.Normal;
 
     /// <summary>How a size is stored (its name).</summary>
     public static string Store(TargetSize size) => (Enum.IsDefined(size) ? size : TargetSize.Normal).ToString();
@@ -49,23 +80,37 @@ public static class SpeciesSizes
     };
 
     /// <summary>
-    /// The footprint across of a token of this size, in meters (Rocky 2026-12-08): Tiny 0.5, Small 0.75,
-    /// Medium 1, Large 2, Huge 3.
+    /// The footprint across of a token of this size, in meters (Rocky 2026-12-08; the
+    /// <see cref="GameRules"/> footprint constants: Tiny 0.5, Small 0.75, Medium 1, Large 2, Huge 3).
     /// </summary>
     public static double FootprintMeters(TargetSize size) => size switch
     {
-        TargetSize.Tiny => 0.5,
-        TargetSize.Small => 0.75,
-        TargetSize.Large => 2.0,
-        TargetSize.Huge => 3.0,
-        _ => 1.0
+        TargetSize.Tiny => GameRules.TinyFootprintMeters,
+        TargetSize.Small => GameRules.SmallFootprintMeters,
+        TargetSize.Large => GameRules.LargeFootprintMeters,
+        TargetSize.Huge => GameRules.HugeFootprintMeters,
+        _ => GameRules.MediumFootprintMeters
     };
 
     /// <summary>A size as a picker shows it: "Large (2 m, -1 TV)".</summary>
     public static string Describe(TargetSize size)
     {
         var tv = RangeModifiers.GetSizeModifier(size);
-        var meters = FootprintMeters(size).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-        return tv == 0 ? $"{Name(size)} ({meters} m)" : $"{Name(size)} ({meters} m, {(tv > 0 ? "+" : "")}{tv} TV)";
+        var meters = Meters(size);
+        return tv == 0 ? $"{Name(size)} ({meters} m)" : $"{Name(size)} ({meters} m, {Signed(tv)} TV)";
     }
+
+    /// <summary><see cref="FootprintList"/> as the rules give it now.</summary>
+    public static string FootprintListText() =>
+        string.Join(", ", All.Select((size, i) => i == 0 ? $"{Name(size)} {Meters(size)} m" : $"{Name(size)} {Meters(size)}"));
+
+    /// <summary><see cref="TvList"/> as the rules give it now (Medium, 0, left out).</summary>
+    public static string TvListText() =>
+        string.Join(", ", All.Where(size => RangeModifiers.GetSizeModifier(size) != 0)
+            .Select(size => $"{Name(size)} {Signed(RangeModifiers.GetSizeModifier(size))}")) + " TV";
+
+    private static string Meters(TargetSize size) =>
+        FootprintMeters(size).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string Signed(int value) => value > 0 ? $"+{value}" : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

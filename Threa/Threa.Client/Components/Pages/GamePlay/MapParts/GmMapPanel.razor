@@ -155,7 +155,7 @@
                                 @(sizing.SizeSetByGm ? "sized by you" : $"its species' size ({GameMechanics.Reference.SpeciesSizes.Name(sizing.SpeciesSize)})")
                             </span>
                             <label class="d-flex align-items-center gap-1">
-                                <input type="number" class="form-control form-control-sm" style="width: 5.5em" step="0.25"
+                                <input type="number" class="form-control form-control-sm" style="width: 5.5em" step="0.05"
                                        min="@ObjectTokenSpec.MinSizeMeters" max="@ObjectTokenSpec.MaxSizeMeters"
                                        @bind="sizeInput" data-testid="gm-map-token-size-meters" /> m
                             </label>

@@ -178,8 +178,16 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
 
     [Insert]
     [Update]
-    private async Task Save([Inject] ISpeciesDal dal)
+    private async Task Save([Inject] ISpeciesDal dal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] Messaging.IMapUpdateService? mapUpdates)
     {
+        await unitOfWork.RunAsync(() => SaveAsync(dal, sceneDal, unitOfWork, mapUpdates));
+    }
+
+    private async Task SaveAsync(ISpeciesDal dal, ISceneDal sceneDal, IUnitOfWork unitOfWork, Messaging.IMapUpdateService? mapUpdates)
+    {
+        // The size stored before this save (Medium for a new species or one with none)
+        Combat.TargetSize sizeBefore = Combat.TargetSize.Normal;
         var modifiers = new List<SpeciesAttributeModifier>();
 
         if (StrModifier != 0) modifiers.Add(new SpeciesAttributeModifier { AttributeName = "STR", Modifier = StrModifier });
@@ -206,6 +214,7 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
             }
             if (existing != null)
             {
+                sizeBefore = SpeciesSizes.Parse(existing.Size);
                 modifiers.AddRange(existing.AttributeModifiers
                     .Where(m => !EditedAttributes.Contains(m.AttributeName, StringComparer.OrdinalIgnoreCase))
                     .Select(m => new SpeciesAttributeModifier { AttributeName = m.AttributeName, Modifier = m.Modifier }));
@@ -222,6 +231,21 @@ public class SpeciesEdit : BusinessBase<SpeciesEdit>
         };
 
         await dal.SaveSpeciesAsync(dto);
+
+        // A new size changes its characters' tokens' footprints: each map with one redraws, once the save
+        // is in (as TokenSizer's: a view fetched again recomputes what is seen, the footprint being part of
+        // SceneVisibility's key). A Play page's loaded character keeps its old SpeciesSize (its defense's
+        // filled-in size) until it reloads.
+        if (mapUpdates != null && sizeBefore != Size)
+        {
+            foreach (var (tableId, sceneId) in await sceneDal.GetScenesWithSpeciesAsync(Id))
+                unitOfWork.AfterCommit(() => mapUpdates.Publish(new Messaging.MapUpdateMessage
+                {
+                    TableId = tableId,
+                    SceneId = sceneId,
+                    Kind = Messaging.MapUpdateKind.TokensChanged
+                }));
+        }
     }
 
     [Delete]

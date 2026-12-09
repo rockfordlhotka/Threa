@@ -638,6 +638,30 @@ public class SceneDal : ISceneDal
         }
     }
 
+    public async Task<List<(Guid TableId, int SceneId)>> GetScenesWithSpeciesAsync(string speciesId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand(@"
+                SELECT DISTINCT s.TableId, s.Id
+                FROM SceneTokens t
+                JOIN Characters c ON c.Id = t.CharacterId
+                JOIN Scenes s ON s.Id = t.SceneId
+                WHERE json_extract(c.Json, '$.Species') = @SpeciesId");
+            command.Parameters.AddWithValue("@SpeciesId", speciesId);
+            using var reader = await command.ExecuteReaderAsync();
+            var scenes = new List<(Guid TableId, int SceneId)>();
+            while (reader.Read())
+                scenes.Add((Guid.Parse(reader.GetString(0)), reader.GetInt32(1)));
+            return scenes;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error finding the scenes with the species' tokens", ex);
+        }
+    }
+
     /// <summary>A token from a row of <see cref="TokenColumns"/>.</summary>
     private static SceneTokenDto ReadToken(SqliteDataReader reader) => new()
     {

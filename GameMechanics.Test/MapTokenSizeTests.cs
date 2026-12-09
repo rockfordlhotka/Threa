@@ -118,9 +118,44 @@ public class MapTokenSizeTests : TestBase
     [DataRow("Gigantic", TargetSize.Normal)]
     [DataRow("3", TargetSize.Normal)]
     [DataRow("-1", TargetSize.Normal)]
+    [DataRow("+1", TargetSize.Normal)]
+    [DataRow(" 0", TargetSize.Normal)]
+    [DataRow("4", TargetSize.Normal)]
+    [DataRow("Tiny, Huge", TargetSize.Normal)]
     public void Parse_StoredSize_ReadsAsTheSizeElseMedium(string? stored, TargetSize expected)
     {
         Assert.AreEqual(expected, SpeciesSizes.Parse(stored));
+    }
+
+    [TestMethod]
+    [DataRow("Tiny", true, TargetSize.Tiny)]
+    [DataRow("SMALL", true, TargetSize.Small)]
+    [DataRow("normal", true, TargetSize.Normal)]
+    [DataRow(" Medium ", true, TargetSize.Normal)]
+    [DataRow("large", true, TargetSize.Large)]
+    [DataRow("Huge", true, TargetSize.Huge)]
+    [DataRow(null, false, TargetSize.Normal)]
+    [DataRow("", false, TargetSize.Normal)]
+    [DataRow("0", false, TargetSize.Normal)]
+    [DataRow("2", false, TargetSize.Normal)]
+    [DataRow("4", false, TargetSize.Normal)]
+    [DataRow("+1", false, TargetSize.Normal)]
+    [DataRow("-1", false, TargetSize.Normal)]
+    [DataRow("1e0", false, TargetSize.Normal)]
+    [DataRow("Tiny, Huge", false, TargetSize.Normal)]
+    [DataRow("Gigantic", false, TargetSize.Normal)]
+    public void TryParseName_Text_OnlyASizesName(string? text, bool isSize, TargetSize expected)
+    {
+        Assert.AreEqual(isSize, SpeciesSizes.TryParseName(text, out var size));
+        Assert.AreEqual(expected, size);
+    }
+
+    [TestMethod]
+    public void FootprintAndTvLists_ForDescriptions_MatchTheRules()
+    {
+        // The MCP tools' descriptions are constants: they must say what the rules give
+        Assert.AreEqual(SpeciesSizes.FootprintList, SpeciesSizes.FootprintListText());
+        Assert.AreEqual(SpeciesSizes.TvList, SpeciesSizes.TvListText());
     }
 
     [TestMethod]
@@ -367,6 +402,37 @@ public class MapTokenSizeTests : TestBase
         species = await species.SaveAsync();
 
         Assert.AreEqual(0.75, MapTokenSize.Meters(await TokenOfAsync(sceneId, w.Ogre)));
+    }
+
+    [TestMethod]
+    public async Task SpeciesEdit_SizeChanged_MapsWithItsTokensRedraw()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, (w.Archer, 1.5, 1.5), (w.Ogre, 5.5, 1.5));
+        var otherTable = await TableDal.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Elsewhere", GameMasterId = Gm, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active
+        });
+        await SceneAsync(otherTable.Id, (w.Pixie, 1.5, 1.5));
+        var updates = new System.Collections.Generic.List<MapUpdateMessage>();
+        var service = Services!.GetRequiredService<IMapUpdateService>();
+        using var here = service.Subscribe(w.TableId, updates.Add);
+        using var there = service.Subscribe(otherTable.Id, updates.Add);
+
+        // Saved without a size change: nothing redraws
+        var species = await Portal<SpeciesEdit>().FetchAsync("Ogre");
+        species.Description = "Big.";
+        species = await species.SaveAsync();
+        Assert.AreEqual(0, updates.Count, "No size change, no update");
+
+        species.Size = TargetSize.Huge;
+        species = await species.SaveAsync();
+
+        Assert.AreEqual(1, updates.Count, "Only the map with an ogre's token");
+        Assert.AreEqual(w.TableId, updates[0].TableId);
+        Assert.AreEqual(sceneId, updates[0].SceneId);
+        Assert.AreEqual(MapUpdateKind.TokensChanged, updates[0].Kind);
     }
 
     // ----- TokenSizer (the GM's own size) -----

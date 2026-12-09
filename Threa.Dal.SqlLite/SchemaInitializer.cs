@@ -624,16 +624,6 @@ internal static class SchemaInitializer
     // Silent movement are stealth, Lockpick, Traps, Cartography, Crafting and Medical skills fine visual work,
     // Reading and Writing reading, Combat skills use sight, the rest not affected). Only skills without one:
     // the GM's choice is kept. Characters' copies of their skills aren't changed: checks read the definition
-    // Token size (design/BATTLE_MAP.md "Built (stage 20)"): every species without a size is Normal (Medium), and
-    // character tokens' size goes back to "not set" (0), so they take their species' size. Until now a character
-    // token was always placed at 1 m and nothing could size it by hand, so no GM's size is lost; object tokens
-    // keep theirs
-    private static void AddSpeciesSize(SqliteConnection connection, SqliteTransaction transaction)
-    {
-        Execute(connection, transaction, "UPDATE Species SET Json = json_set(Json, '$.Size', 'Normal') WHERE json_extract(Json, '$.Size') IS NULL");
-        Execute(connection, transaction, "UPDATE SceneTokens SET SizeMeters = 0 WHERE Kind = 0");
-    }
-
     private static void AddSkillSight(SqliteConnection connection, SqliteTransaction transaction)
     {
         var skills = new List<(string Id, long Category)>();
@@ -688,6 +678,16 @@ internal static class SchemaInitializer
             SkillCategory.Medical => SkillSight.FineVisualWork,
             _ => SkillSight.NotAffected
         };
+    }
+
+    // Token size (design/BATTLE_MAP.md "Built (stage 20)"): every species without a size is Normal (Medium), and
+    // character tokens' size goes back to "not set" (0), so they take their species' size. Until now a character
+    // token was always placed at 1 m and nothing could size it by hand, so no GM's size is lost; object tokens
+    // keep theirs
+    private static void AddSpeciesSize(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, "UPDATE Species SET Json = json_set(Json, '$.Size', 'Normal') WHERE json_extract(Json, '$.Size') IS NULL");
+        Execute(connection, transaction, "UPDATE SceneTokens SET SizeMeters = 0 WHERE Kind = 0");
     }
 
     private static void AddRowVersions(SqliteConnection connection, SqliteTransaction transaction)

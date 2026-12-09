@@ -121,4 +121,10 @@ public interface ISceneDal
     /// <paramref name="tableId"/>, in one statement. Returns how many tokens had any.
     /// </summary>
     Task<int> ClearRoundMovementAsync(Guid tableId);
+
+    /// <summary>
+    /// The scenes (each with its table) that hold a token of a character of species <paramref name="speciesId"/>
+    /// (stage 20: a species' size change reaches those maps). Each scene once.
+    /// </summary>
+    Task<List<(Guid TableId, int SceneId)>> GetScenesWithSpeciesAsync(string speciesId);
 }

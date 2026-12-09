@@ -312,9 +312,11 @@ Token
 **Built (stage 20): token size.**
 
 - **The species' size**: `Species.Size` (`Threa.Dal/Dto/Species.cs`, the name of a `TargetSize` in the species'
-  JSON document; null or unknown reads as Normal) is read by `SpeciesSizes.Parse` (`GameMechanics/Reference/SpeciesSizes.cs`,
-  which also has the footprints, `FootprintMeters`, the names people read, `Name`, "Medium" for Normal, and the picker
-  text, `Describe`). It is the live targeted path's `TargetSize` (`GameMechanics/Combat/RangeModifiers.cs`, the one
+  JSON document; null or anything that isn't a size's name reads as Normal) is read by `SpeciesSizes.Parse`
+  (`GameMechanics/Reference/SpeciesSizes.cs`; names only, any case, "Medium" for Normal, `TryParseName`: never a number
+  or "+1", which `Enum.TryParse` would take; it also has the footprints, `FootprintMeters`, from the `GameRules`
+  footprint constants, the names people read, `Name`, the picker text, `Describe`, and the constant lists the NPC
+  agent's tool descriptions use, `NameList`/`FootprintList`/`TvList`, which a test holds to the rules). It is the live targeted path's `TargetSize` (`GameMechanics/Combat/RangeModifiers.cs`, the one
   `TargetingDefenderData.Size` uses), not the older one in `ActionRequestBuilder.cs`. Staff set it in the species
   editor (`SpeciesEdit.Size`, a select on `/gamemaster/species/{id}`; the species list shows it); `SpeciesInfo.Size`
   carries it. Stage 20's migration stores Normal on every species that has none (all existing ones: Rocky, existing species
@@ -327,8 +329,13 @@ Token
   end not on another token, the NPC agent's facts and pathfinding into reach), `SceneVisibility` (whether a token is
   seen, and its cache key, so a size change is seen again), `SceneFog` (last-seen markers), `MapWallCommands` (a token
   at a door), and `SceneTokenInfo.SizeMeters` (the canvas and area templates, `MapTemplate.TokensIn`). A species' size
-  changed in the editor reaches every token of that species on its next read (nothing is copied onto tokens); the
-  maps redraw it on their next update (default; for Rocky: a species edit publishes nothing to the tables).
+  changed in the editor reaches every token of that species on its next read (nothing is copied onto tokens), and the
+  save (`SpeciesEdit`, in one unit of work) publishes `TokensChanged`, after the commit, for each scene with a token of
+  a character of that species (`ISceneDal.GetScenesWithSpeciesAsync`), so open maps redraw at once; the view fetched
+  again recomputes what is seen (the footprint is part of `SceneVisibility`'s key), so no `VisionChanged` is needed. A
+  save that leaves the size as it was publishes nothing. Not refreshed: a Play page's (or the GM's character modal's)
+  loaded `CharacterEdit.SpeciesSize`, which fills in that character's defense, stays the old size until the character
+  is loaded again.
 - **"Unset" vs. a GM-set 1 m**: a stored `SizeMeters` of **0 is "not set"** (the token follows its species); any size
   the GM gives is at least 0.2 m, so a GM-set 1 m is 1 m whatever the species. `TokenPlacer` places character tokens
   at 0; the migration sets every existing character token to 0 (until now they were all placed at 1 m and nothing
