@@ -132,6 +132,35 @@ public sealed class HitOutcome
 }
 
 /// <summary>
+/// What a fixed amount of damage did (<see cref="CombatService.ApplyFixedDamageAsync"/>: a battle map
+/// trigger's damage, stage 24).
+/// </summary>
+public sealed class FixedDamageOutcome
+{
+    public int FatigueDamage { get; init; }
+    public int VitalityDamage { get; init; }
+    public int Wounds { get; init; }
+    public HitLocation Location { get; init; }
+
+    /// <summary>The armor took all of it.</summary>
+    public bool FullyAbsorbed { get; init; }
+
+    /// <summary>Armor durability changes, one line per item.</summary>
+    public IReadOnlyList<string> DurabilityChanges { get; init; } = [];
+
+    /// <summary>The concentration it broke (it incapacitates), or null.</summary>
+    public string? ConcentrationNote { get; init; }
+
+    /// <summary>The damage resolution's breakdown (absorption, the damage roll).</summary>
+    public string Summary { get; init; } = string.Empty;
+
+    /// <summary>"3 FAT and 1 VIT damage and 1 wound(s) to Torso", "no damage (the armor took it all)" or "no damage".</summary>
+    public string Dealt => FullyAbsorbed ? "no damage (the armor took it all)"
+        : FatigueDamage + VitalityDamage + Wounds == 0 ? "no damage"
+        : $"{FatigueDamage} FAT and {VitalityDamage} VIT damage" + (Wounds > 0 ? $" and {Wounds} wound(s) to {Location}" : "");
+}
+
+/// <summary>
 /// What a resolved attack did to the attacker (Physicality penalty).
 /// </summary>
 public sealed class AttackerOutcome
@@ -1180,6 +1209,46 @@ public class CombatService
                 WoundBehavior.TakeWound(defender, location.ToString(), _effectPortal);
 
         return await ApplyDurabilityLossAsync(absorptionSteps, loadedItems);
+    }
+
+    /// <summary>
+    /// Deals a fixed SV of one damage type at one location to <paramref name="target"/> through the
+    /// damage path a hit takes (design/BATTLE_MAP.md "Built (stage 24)": a battle map trigger's damage):
+    /// the target's equipped armor and Armor skill (<see cref="AttachDefenderEquipmentAsync"/>'s, no
+    /// shield: nothing was blocked) in <see cref="MultiDamageResolver"/>, then <see cref="ApplyDamageAsync(CharacterEdit, int, int, int, HitLocation, IEnumerable{AbsorptionRecord}, IEnumerable{Threa.Dal.Dto.CharacterItem}?)"/>
+    /// (pending pools, wounds, the armor's durability) and an incapacitating hit breaks concentration.
+    /// No check is made for it; the damage path's own rolls (the armor check, the damage dice) are made.
+    /// Changes <paramref name="target"/> in memory (the durability is written to the items); the caller saves it.
+    /// </summary>
+    public async Task<FixedDamageOutcome> ApplyFixedDamageAsync(CharacterEdit target, int sv, DamageType damageType, HitLocation location)
+    {
+        var defense = new TargetingDefenderData { DamageClass = Math.Max(1, target.DamageClass) };
+        await AttachDefenderEquipmentAsync(target, defense);
+        var result = new MultiDamageResolver(_diceRoller).Resolve(new MultiDamageRequest
+        {
+            BaseSV = Math.Max(0, sv),
+            WeaponDamage = WeaponDamageProfile.FromSingle(damageType, 0),
+            DamageClass = 1,
+            TargetDamageClass = defense.DamageClass,
+            HitLocation = location,
+            DefenderArmorAS = defense.ArmorAS,
+            ArmorPieces = defense.Armor
+        });
+        var absorption = result.PerTypeResults.SelectMany(r => r.AbsorptionSteps).ToList();
+        var durability = await ApplyDamageAsync(target, result.TotalFatigueDamage, result.TotalVitalityDamage,
+            result.TotalWounds, location, absorption);
+        return new FixedDamageOutcome
+        {
+            FatigueDamage = result.TotalFatigueDamage,
+            VitalityDamage = result.TotalVitalityDamage,
+            Wounds = result.TotalWounds,
+            Location = location,
+            // Only when some armor really took it (no passes, or no armor at all, isn't absorbed)
+            FullyAbsorbed = result.PerTypeResults.Count > 0 && result.FullyAbsorbed && absorption.Count > 0,
+            DurabilityChanges = durability,
+            ConcentrationNote = BreakConcentrationIfIncapacitated(target),
+            Summary = result.Summary
+        };
     }
 
     /// <summary>

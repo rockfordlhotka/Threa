@@ -9,7 +9,7 @@
 @inject IDataPortal<TriggerResolver> resolverPortal
 @inject ILogger<TriggerPromptsPanel> Logger
 
-@if (pending.Count > 0 || error != null)
+@if (pending.Count > 0 || error != null || applied != null)
 {
     <div class="card m-2 border-warning" data-testid="trigger-prompts">
         <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center py-1">
@@ -24,6 +24,14 @@
                     <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => error = null"></button>
                 </div>
             }
+            @* Stage 24: what applying a prompt did (the damage dealt, where the stairs went) *@
+            @if (applied != null)
+            {
+                <div class="alert alert-info py-1 px-2 mb-2 d-flex justify-content-between align-items-center small" data-testid="trigger-applied">
+                    <span>@applied</span>
+                    <button type="button" class="btn-close btn-sm" aria-label="Dismiss" @onclick="() => applied = null"></button>
+                </div>
+            }
             @foreach (var p in pending)
             {
                 <div class="d-flex justify-content-between align-items-center gap-2 mb-2 p-2 rounded npc-proposal"
@@ -34,6 +42,18 @@
                         @if (!string.IsNullOrWhiteSpace(p.GmNote))
                         {
                             <div class="item-meta"><i class="bi bi-journal-text me-1"></i>@p.GmNote</div>
+                        }
+                        @if (!p.IsNotice && p.ToSceneId != null)
+                        {
+                            <div class="form-check mb-0 mt-1">
+                                <input id="trigger-activate-@p.Id" type="checkbox" class="form-check-input" checked="@activate.Contains(p.Id)"
+                                       @onchange="e => SetActivate(p.Id, e)" data-testid="trigger-activate-scene" />
+                                <label class="form-check-label" for="trigger-activate-@p.Id">Also put @(p.ToSceneName ?? "that scene") up at the table</label>
+                                @if (Queue.WouldDrop(TableId, p.ToSceneId.Value, p.Id) is > 0 and var dropped)
+                                {
+                                    <span class="item-meta ms-1" data-testid="trigger-activate-drops">(drops @dropped other prompt@(dropped == 1 ? "" : "s") or notice@(dropped == 1 ? "" : "s") for this map)</span>
+                                }
+                            </div>
                         }
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0">
@@ -67,7 +87,18 @@
 
     private IReadOnlyList<TriggerPrompt> pending = [];
     private string? error;
+    private string? applied;
     private bool busy;
+    // Stairs prompts whose scene the GM also puts up when applying (stage 24)
+    private readonly HashSet<Guid> activate = [];
+
+    private void SetActivate(Guid promptId, ChangeEventArgs e)
+    {
+        if (e.Value is true)
+            activate.Add(promptId);
+        else
+            activate.Remove(promptId);
+    }
 
     protected override void OnInitialized() => Queue.Changed += OnQueueChanged;
 
@@ -89,12 +120,17 @@
     {
         busy = true;
         error = null;
+        applied = null;
         try
         {
-            var result = await resolverPortal.ExecuteAsync(TableId, prompt.Id, apply);
-            // A part that couldn't be done says so in what was done
-            if (apply && result.Done?.Contains("wasn't") == true)
+            var result = await resolverPortal.ExecuteAsync(TableId, prompt.Id, apply, apply && activate.Contains(prompt.Id));
+            activate.Remove(prompt.Id);
+            // A part that couldn't be done (Failed) shows as an error with what was done; otherwise the
+            // GM reads what was done (the damage dealt, stage 24)
+            if (apply && result.Failed)
                 error = $"{prompt.RegionName}: {result.Done}.";
+            else if (apply && !prompt.IsNotice && !string.IsNullOrEmpty(result.Done))
+                applied = $"{prompt.RegionName}: {result.Done}.";
         }
         catch (Exception ex)
         {

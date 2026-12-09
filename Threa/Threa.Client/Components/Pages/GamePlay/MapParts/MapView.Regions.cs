@@ -42,6 +42,8 @@ public partial class MapView
 
     private List<MapRegionDto> regions = [];
     private List<MapLayerDto> regionLayers = [];
+    // Stage 24: the table's other scenes, where a trigger's stairs may go
+    private List<SceneSummaryDto> otherScenes = [];
     private int? regionSceneId;
     private MapRegionDto? selectedRegion;
     private MapRegionShape regionShape = MapRegionShape.Rectangle;
@@ -85,6 +87,7 @@ public partial class MapView
                     var set = await RegionsPortal.FetchAsync(TableId);
                     regions = set.Regions();
                     regionLayers = set.Layers();
+                    otherScenes = set.OtherScenes();
                     regionSceneId = set.SceneId;
                     regionsLoaded = true;
                 }
@@ -200,7 +203,12 @@ public partial class MapView
     private async Task FireTriggerAsync((Guid RegionId, Guid TriggerId) which)
     {
         TriggerFirer? fired = null;
-        if (await RunRegionCommandAsync(async () => fired = await FirerPortal.ExecuteAsync(TableId, which.RegionId, which.TriggerId), "The trigger wasn't fired"))
+        if (!await RunRegionCommandAsync(async () => fired = await FirerPortal.ExecuteAsync(TableId, which.RegionId, which.TriggerId), "The trigger wasn't fired"))
+            return;
+        // A part that couldn't be done (Failed) shows as an error with what was done
+        if (fired?.Failed == true)
+            actionError = $"Fired: {fired.Done}.";
+        else
             notice = string.IsNullOrEmpty(fired?.Done) ? "Fired: nothing to do (no one it is for is inside)." : $"Fired: {fired!.Done}.";
     }
 

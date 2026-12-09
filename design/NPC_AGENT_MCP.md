@@ -307,3 +307,7 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   tool any more (it doesn't wait).
 - **`attack`** refuses a target the NPC doesn't see, before the GM sees anything, as it refuses no line
   of sight, out of range and out of reach (stage 7).
+- **Region triggers** (design/BATTLE_MAP.md "Built (stage 24)"): agents still never see regions or
+  triggers. A trigger's damage on an NPC goes into its pending pools and wounds as any hit's does, so
+  `get_npc` shows it; stairs that take an NPC's token to a scene that isn't up at the table leave it off
+  the map for the agent (`OnMap` false) until the GM puts that scene up.

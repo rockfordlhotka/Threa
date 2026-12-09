@@ -148,8 +148,16 @@ public class SceneActivator : CommandBase<SceneActivator>
             Kind = SceneId == null ? MapUpdateKind.SceneDeactivated : MapUpdateKind.SceneActivated,
             SceneId = SceneId
         });
-        // Trigger prompts for a map that is no longer up are old news (stage 9)
-        prompts?.KeepOnlyScene(tableId, SceneId);
+        // Trigger prompts for a map that is no longer up are old news (stage 9); stairs to this one stay (stage 24)
+        DroppedPrompts = prompts?.KeepOnlyScene(tableId, SceneId) ?? 0;
+    }
+
+    public static readonly PropertyInfo<int> DroppedPromptsProperty = RegisterProperty<int>(nameof(DroppedPrompts));
+    /// <summary>How many of the GM's map trigger prompts and notices for other scenes were dropped (stage 24 reports it).</summary>
+    public int DroppedPrompts
+    {
+        get => ReadProperty(DroppedPromptsProperty);
+        private set => LoadProperty(DroppedPromptsProperty, value);
     }
 }
 
