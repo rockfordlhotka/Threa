@@ -199,6 +199,8 @@ public static class AccessChecks
     /// table only while the image is on a layer visible to players on the table's <b>active</b>
     /// scene, or is the art of an object token there they may see (stage 6; the server never sends
     /// what the character can't see: GM layers, hidden layers and objects, scenes taken down).
+    /// A character's stored portrait (stage 23) whoever may read the character, and a player at a table whose
+    /// active scene shows players its token (<see cref="CanSeePortraitAsync"/>).
     /// Which tables have a scene placing an image comes from the <c>MapImageUses</c> index
     /// (<see cref="IMapImageDal.GetUsesAsync"/>); only a player's check reads one scene document,
     /// the table's active one.
@@ -210,13 +212,26 @@ public static class AccessChecks
             return true;
         // A table's NPC agent runs its table's NPCs, hidden ones included: every scene of its table
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
-            return (await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id)).SceneTableIds.Contains(agentTable);
+        {
+            var agentUses = await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id);
+            if (agentUses.SceneTableIds.Contains(agentTable))
+                return true;
+            // Stage 23: the stored portrait of a character at its table (it reads every one there)
+            foreach (var characterId in agentUses.PortraitCharacterIds)
+            {
+                if (await CanAccessCharacterAsync(applicationContext, characterId, write: false))
+                    return true;
+            }
+            return false;
+        }
         if (ThreaPrincipal.PlayerId(user) is not { } me)
             return false;
         if (image.UploadedByPlayerId == me)
             return true;
         var uses = await Dal<IMapImageDal>(applicationContext).GetUsesAsync(image.Id);
         if (uses.MapOwnerIds.Contains(me))
+            return true;
+        if (uses.PortraitCharacterIds.Count > 0 && await CanSeePortraitAsync(applicationContext, me, uses.PortraitCharacterIds))
             return true;
         var tableDal = Dal<ITableDal>(applicationContext);
         foreach (var tableId in uses.SceneTableIds)
@@ -263,6 +278,57 @@ public static class AccessChecks
         return false;
     }
 
+    /// <summary>
+    /// Stage 23 (design/BATTLE_MAP.md "Built (stage 23)"): whether player <paramref name="me"/> may see the
+    /// stored portrait of one of <paramref name="characterIds"/>: whoever may read the character (its player,
+    /// game masters and administrators, as for its portrait URL), and a player at a table whose active scene
+    /// has that character's token and who is shown it there (review of #328; for Rocky): with the whole map
+    /// shown, by <see cref="Map.SceneView.WholeMapShows"/> (the one rule <see cref="Map.SceneView"/> sends tokens
+    /// by: an invisible token only to a viewer who sees invisible or sees it now); otherwise a party member's
+    /// token the party shares sight with, or one one of the player's characters (the party's, with shared
+    /// sight) has seen on the scene (a last-seen marker: what they see now or saw). A token in their fog they
+    /// never saw isn't theirs to fetch. Narrow reads only (review of #328): the scene's two settings, the
+    /// tokens of the character and the viewers, and the markers for that one token.
+    /// </summary>
+    private static async Task<bool> CanSeePortraitAsync(ApplicationContext applicationContext, int me, IReadOnlyList<int> characterIds)
+    {
+        var tableDal = Dal<ITableDal>(applicationContext);
+        var sceneDal = Dal<ISceneDal>(applicationContext);
+        foreach (var characterId in characterIds)
+        {
+            if (await CanAccessCharacterAsync(applicationContext, characterId, write: false))
+                return true;
+            foreach (var table in await tableDal.GetTablesForCharacterAsync(characterId))
+            {
+                if (table.ActiveSceneId is not { } sceneId)
+                    continue;
+                var atTable = await tableDal.GetTableCharactersAsync(table.Id);
+                var mine = atTable.Where(tc => tc.PlayerId == me).Select(tc => tc.CharacterId).ToHashSet();
+                if (mine.Count == 0 || await sceneDal.GetViewSettingsAsync(sceneId) is not { } settings)
+                    continue;
+                var shared = settings.VisionMode == Threa.Dal.Dto.SceneVisionMode.Shared;
+                // Whose sight the player is shown: their own characters', or with shared sight the party's
+                var through = shared ? atTable.Select(tc => tc.CharacterId).ToHashSet() : mine;
+                var found = await sceneDal.GetCharacterTokensAsync(sceneId, through.Append(characterId).ToList());
+                var tokens = found.Where(t => t.CharacterId == characterId && Map.SceneView.PlayersSee(t)).ToList();
+                if (tokens.Count == 0)
+                    continue;
+                var viewerTokens = found.Where(t => t.CharacterId is { } id && (through.Contains(id) || mine.Contains(id))
+                    && Map.SceneVisibility.IsPartyToken(t)).ToList();
+                var exploration = Dal<ISceneExplorationDal>(applicationContext);
+                foreach (var token in tokens)
+                {
+                    var markers = (await exploration.GetLastSeenOfTokenAsync(sceneId, token.Id))
+                        .Where(m => through.Contains(m.CharacterId)).ToList();
+                    if (settings.PlayersSeeAll
+                        ? Map.SceneView.WholeMapShows(token, null, viewerTokens, _ => markers.Any(m => m.Visible))
+                        : shared && Map.SceneVisibility.IsPartyToken(token) || markers.Count > 0)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
     private static async Task<Threa.Dal.Dto.Character?> FindCharacterAsync(ApplicationContext applicationContext, int characterId)
     {
         try

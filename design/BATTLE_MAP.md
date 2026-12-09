@@ -303,8 +303,9 @@ Token
 ```
 
 - A character has at most one token per scene. Joining a table doesn't place one; the GM places
-  the party (a "place party here" tool) or drags from the character panels.
-- Token art is the character's `ImageUrl` (portrait in a ring) unless a top-down image is set.
+  the party (a "place party here" tool) or drags from the character panels (built in stage 23).
+- Token art is the character's `ImageUrl` (portrait in a ring) unless a top-down image is set; a
+  portrait from another site is drawn from a stored copy (stage 23: "Built (stage 23)").
 - Vision (how far, in what light) belongs to the character, not the token: see Rules gaps.
 - A character token's footprint is its species' size unless the GM sized that token (Rocky 2026-12-08,
   "Decisions on #293": Tiny 0.5 m, Small 0.75 m, Medium 1 m, Large 2 m, Huge 3 m).
@@ -414,7 +415,8 @@ long cache headers.
   come later.
 - Known costs, fine at today's scale: serving an image keeps a SQLite read open for the whole
   download (WAL checkpoints wait for it). ("A map that places it" scanned every map's JSON until
-  stage 3's `MapImageUses` index.)
+  stage 3's `MapImageUses` index.) Stage 23 stores characters' portraits from other sites as map images
+  too, with who may see them ("Built (stage 23)").
 - Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
   (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
   nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
@@ -591,6 +593,8 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   starts combat (a bar with Per character / Keep shared). The table-facing screen
   (`/table/{id}/map`) starts the GM on the party's view.
 - A player's view is black until their character (or, shared, the party) has a token on the scene.
+  Stage 23: the GM can show players the whole map instead (no fog, every token the GM hasn't hidden; the
+  rules still go by each character's sight): "Built (stage 23)".
 - Known limits: a player hears that some token moved (their view fetches again) even when they see
   no change; a light counts as reaching what they see when its area and an eye's sight polygon
   overlap (a corner inside the other, or crossing edges), and its glow (position, radii, colour) is
@@ -2169,7 +2173,8 @@ Blazor hears only finished gestures.
   in the middle of the view, remove tokens, lock tokens, delete scenes); `/table/{id}/map`, the map
   alone for a second screen (no token dragging; ruler and ping), any table member.
 - A portrait from another site is drawn only if that site allows cross-origin use (CORS);
-  otherwise the token shows initials (WebGL can't draw an image the browser won't share).
+  otherwise the token shows initials (WebGL can't draw an image the browser won't share). Stage 23:
+  Threa stores a copy and the map draws that ("Built (stage 23)").
 
 **Built (stage 4b): walls and doors.**
 
@@ -2220,6 +2225,140 @@ Blazor hears only finished gestures.
   swung on its first end), locked red with a dot, secret violet (the GM only).
 - Every change publishes `MapUpdateKind.WallsChanged`; each map view fetches its view again.
 
+**Built (stage 23): map and table** (Rocky 2026-12-08, "Decisions on #293": questions 11, 12, 13 and 34).
+
+- **Stored portraits.** A character's portrait (`ImageUrl`) that is an absolute http or https URL
+  (`PortraitUrls.IsOutside`: another site's; a path on this site, a `data:` URL or none isn't) is
+  downloaded once by the server and stored as a map image. `PortraitStore` (scoped,
+  `GameMechanics/Map/Portraits.cs`) fetches it with `PortraitFetcher` and stores it with
+  `MapImageService.StoreAsync`, the upload's own path (a temporary file, SHA-256, the 30 MB cap counted
+  while streaming, the type and size sniffed from the bytes: PNG, JPEG or WebP up to 8192 px), as the
+  character's player's image (its uploader). Storage (migration 22; 21 is the reach PR's): `CharacterPortraits` (CharacterId
+  key, SourceUrl, ImageId, null for a failed try, AttemptedAt; indexed by ImageId), read and written
+  through `IMapImageDal.GetPortraitAsync`/`SetPortraitAsync` (written only while the character's
+  `ImageUrl` is still that URL, so a download that finishes after the portrait changed is dropped, and
+  only while its image is still stored: a copy shared with a character deleted meanwhile may be gone, and
+  then the try is recorded as a failure; review of #328); a character's row goes with it. The token's
+  reader joins it for the character's current URL while its image is still stored
+  (`SceneTokenCharacterDto.PortraitImageId`; a missing image is "not stored": the URL is drawn and the
+  portrait asked for again), and `SceneTokenInfo.ImageUrl` is the copy's
+  `/maps/images/{id}` once there is one, else the URL as before (a failed download: initials, as
+  before). The character keeps its URL: other pages show it in an `<img>`, which needs no CORS.
+- **Copies aren't left behind** (review of #328). A downloaded image is marked `MapImages.PortraitCopy`
+  (migration 22; an upload of the same bytes by the same player clears it: it is that GM's map art
+  then). A copy is deleted once no character's current portrait and no map or scene uses it. **The rule
+  is GameMechanics'** (`PortraitCopies.DeleteIfUnusedAsync`; review of #328, CLAUDE.md "Rules stay out of
+  the DAL"): it reads the image and its uses, then asks the DAL for a guarded delete by id
+  (`IMapImageDal.DeleteUnreferencedAsync`: deleted only while no `MapImageUses` or `CharacterPortraits` row
+  refers to it, and with the flag only a copy; the check and the delete are one statement, so a use that
+  starts in between keeps it; the DAL decides nothing). It runs when `PortraitStore` replaces a row (a new
+  URL's copy or failure), when the portrait is no longer another site's (`PortraitStore` deletes the old
+  row, `IMapImageDal.DeletePortraitAsync`, guarded by its URL; `CharacterEdit`'s save asks for that too),
+  when the character is deleted (`CharacterEdit`'s delete; `Threa.Admin`'s own delete leaves the copy),
+  and for the copy just stored when the portrait changed while it downloaded. Two characters of one player
+  with the same picture share one copy, kept while either uses it. **Caps per player** (for Rocky):
+  `PortraitStore.MaxCopiesPerPlayer` 200 copies and `MaxCopyBytesPerPlayer` 200 MB, counting the copies
+  of every character the player owns (a GM's NPCs are the GM's), leaving out the copy a new download
+  would replace. One copy per character by construction, so the caps bound a player with many
+  characters; past them the download isn't made (or the new copy is deleted) and it's recorded as a
+  failure (`PortraitStoreResult.OverLimit`; tried again after 24 hours, the token keeps its initials).
+- **When it's downloaded.** `CharacterEdit`'s save (insert or update) asks once the save is in, when
+  the portrait changed to or from another site's. Characters that had one before stage 23 are asked for
+  **lazily, when a scene with their token is viewed** (`SceneView`): only characters on a map need a
+  copy, a migration can't download, fetching every character's URL at start would reach out to sites
+  for characters never put on a map, and "on the next save" would leave them as initials until someone
+  edits them. The asks go to `IPortraitDownloads` (`PortraitDownloadQueue`, a singleton: one download
+  at a time, each in a scope of its own, started without the first caller's execution context (its user,
+  an ambient unit of work); a queue of 256 that drops what doesn't fit, since the next view asks again
+  (a dropped ask isn't remembered as asked); the same character and URL asked again within 10 minutes
+  ignored, except from a save that changed the portrait (review of #328: one set back to a URL asked for
+  minutes ago is asked for again, so its row and copy follow it)). Once a copy is stored,
+  the character's tables get `TokensChanged` and their maps draw it. A failed try is recorded and that
+  URL tried again only after `PortraitStore.RetryAfter` (24 hours); a new URL is tried at once.
+- **The download is safe** (`PortraitFetcher`, `PublicAddresses`; the server fetches a URL a user
+  typed): http or https only, on ports 80 and 443 only, no user name or password in the URL; the host
+  is resolved by the server and refused unless **every** address is public unicast: never loopback,
+  private (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16 with the cloud metadata
+  address 169.254.169.254, fe80::/10, fec0::/10), carrier-grade NAT 100.64/10 (Tailscale's addresses),
+  multicast, unspecified, broadcast and the reserved, documentation and benchmarking ranges, IPv6
+  outside 2000::/3, Teredo and the IETF's 2001::/23, and an IPv6 address that carries an IPv4 one
+  (IPv4-mapped, IPv4-compatible, NAT64 64:ff9b::/96, 6to4 2002::/16) unless that IPv4 address is public.
+  The check runs before each request (a clear refusal before anything is sent) and again in the socket
+  handler's `ConnectCallback`, which resolves the host once and connects to the very address it checked
+  (no lookup in between, so a name that answers differently the second time, DNS rebinding, still
+  can't reach inside). No proxy (it would be what the check checked), cookies, credentials or
+  decompression; redirects followed by hand, at most 3, each checked the same way; at most 30 MB read,
+  counted while streaming (a declared length over it refused before reading); 15 s for the whole
+  download, 5 s to connect; the bytes sniffed as an image the store accepts. Anything refused or failed
+  is logged (information) and recorded as a failure: **every** failure of a download, not only the
+  fetcher's refusals (a body cut off mid-stream, a resolver's error, the store's own; review of #328), so
+  a failing URL is never asked for again every few minutes.
+- **Who may see a stored portrait.** `IMapImageDal.GetUsesAsync` adds `PortraitCharacterIds` (the
+  characters whose current portrait it is, from `CharacterPortraits`), and
+  `AccessChecks.CanReadMapImageAsync` lets see it whoever may read the character (its player, game
+  masters and administrators, the table's NPC agent for a character at its table: who may read its
+  URL today) and a player at a table whose **active** scene has that character's token where players
+  may see it (`SceneView.PlayersSee`: not an NPC the GM hides) **and that player is shown it there**
+  (review of #328; for Rocky): with the whole map on, by `SceneView.WholeMapShows`, the one rule the map
+  sends tokens by (an invisible token only to a viewer one of whose characters sees invisible or sees it
+  now, or whose own or shared party token it is); otherwise a party member's token with shared sight, or
+  one that one of the player's characters (the party's, with shared sight) has a last-seen marker for on
+  the scene (what they see now or saw: the record vision keeps). A token in their fog they never saw
+  isn't theirs to fetch (image ids are sequential). The check reads only what it needs: the scene's vision
+  mode and switch (`ISceneDal.GetViewSettingsAsync`), the tokens of that character and the viewer's
+  (`GetCharacterTokensAsync`) and the markers for that one token
+  (`ISceneExplorationDal.GetLastSeenOfTokenAsync`); never the scene document, every token or the fog
+  masks. Its uploader (the character's player) always. Nobody else: a portrait the character no longer
+  uses isn't a use, and a scene taken down shows it to nobody new.
+- **The full-window map's theme.** `/table/{id}/map` (`TableMap.razor`) fetches the table (`TableEdit`,
+  as the Play page does) and applies its theme with `threaTheme.apply`, as the GM table and the Play page
+  do, and follows the GM's changes (`TableUpdateMessage` "ThemeChanged").
+- **Drag from the roster.** On the GM table the character cards (player characters, the NPC groups and
+  the hidden NPCs) are draggable (`data-threa-character`). `threa-map.js`, created with
+  `characterDrops`, puts the id in the drag (`application/x-threa-character`) and takes a drop on the
+  canvas (a dashed outline while over it), calling `MapView.CharacterDropped(id, x, y)` in squares;
+  `GmMapPanel` places the token in the square it was dropped on through `TokenPlacer` (the nearest free
+  square, as placing always did). **A character already on the scene moves there** (what
+  `TokenPlacer` already does: one token per character per scene). The "Place a character" list and
+  "Place the party here" stay.
+- **Players see the whole map.** `Scenes.PlayersSeeAll` (migration 22; a column of its own, like the
+  vision mode; off by default, per scene), set by the GM's `PlayersSeeAllSetter` (the table's GM, the
+  active scene, `ISceneDal.SetPlayersSeeAllAsync`), which publishes `VisionChanged` (only when it
+  changes). With it on, a player's `SceneView`, and the GM's "See as" the party (which the table-facing
+  screen starts on) or a character (what that player is shown; review of #328), has no `Fog`, every
+  token players may see whoever sees it (never an NPC the GM hides, a hidden object, an object on a
+  layer out of play; never the GM layer) and every door players may see; players with no token there
+  see the map too. **Glows** (review of #328; for Rocky; `SceneFogs.WholeMapGlows`): the document's own
+  lights in play that aren't on a GM layer, the lights of the tokens the viewer is sent, and, as without
+  the switch, any light whose area meets what their eyes see now. Never a token-borne glow elsewhere on
+  the map from a token they aren't sent (a hidden NPC's torch, an invisible one's, a GM-layer object's):
+  it would show where the token is. Rocky's 2026-12-07 "a hidden carrier's glow shows" was about what
+  players see; it still holds where they see the light, not across the whole map. **Invisibility isn't fog** (review of #328): it is the token's own
+  state (stage 15), so an invisible token is left out unless one of the viewer's eyes sees invisible
+  (or sees it now), or it is their own; magical darkness, which works like fog, doesn't hide what is in
+  it from the whole map. **It changes what players are shown, not the rules**: what each character sees
+  is still computed and recorded (exploration, last-seen), so turning it off brings back the fog as
+  they saw it; attacks, refusals and light (`MapQueries`), noticing and NPCs' sight still go by each
+  character's own sight. `SceneView.PlayersSeeAll`
+  tells every viewer: the map shows a "Whole map shown" badge, and the GM's vision bar has a "Whole map"
+  switch next to Shared / Per character. NPC agents are unchanged (they never had fog).
+- Choices made (defaults; for Rocky): existing characters' portraits are copied lazily when a scene
+  with their token is viewed (above), and a changed portrait on the save; a failed URL is tried again
+  after 24 hours; only ports 80 and 443; a name with any non-public address is refused whole; at most 3
+  redirects; 15 s; the uploads' 30 MB cap; the copy is the character's player's image (a GM may use a
+  copy of their own NPC's portrait on their own maps, as an upload); an absolute URL to Threa's own site
+  is treated as another site's; the per-player caps (200 copies, 200 MB); a player may fetch the portrait
+  of a token only once shown or seen (above). The GM's own view keeps the party's fog as a tint while
+  players see the whole map; "See as" follows the switch. A hidden NPC's carried light still
+  lights (as before), so with the whole map shown its glow is drawn wherever it is. A drop beyond the
+  map's edge places in the nearest edge square.
+- Known limits: one download at a time, and the queue is in memory (a restart forgets it; the next view
+  asks again). **The map images' 8192 px cap refuses very large portraits** (for Rocky): the browser check
+  found Ligo's Pinterest "originals" link is 8228 × 7558 px, so it is refused and the token keeps its
+  initials; Pinterest's own smaller copy of the same picture (the `736x` link) is stored and drawn. Shrinking
+  a large portrait on the server would need an image library Threa doesn't have; raising the cap for
+  portraits would send textures some GPUs can't draw.
+
 ## Server shape
 
 Following the repo's rules (changes through business objects and commands, authorization in them,
@@ -2234,7 +2373,8 @@ read-modify-write in one unit of work):
 | `MapWallEditor`, `SceneWallEditor` (built) | commands | The owning GM; the table's GM |
 | `MapRegionEditor`, `SceneRegionEditor` (built) | commands | The owning GM; the table's GM |
 | `MapLightEditor`, `SceneLightEditor` (built, stage 12) | commands | The owning GM; the table's GM |
-| `DoorSetter`, `LightSetter`, `VisionModeSetter`, `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door or shutters (or a secret door their character found, stage 22) |
+| `DoorSetter`, `LightSetter`, `VisionModeSetter`, `PlayersSeeAllSetter` (stage 23), `FogEditor`, `TriggerResolver`, `TriggerFirer`, `LayerRevealer` (built) | commands | GM; `DoorSetter` also a player whose token is at an unlocked door or shutters (or a secret door their character found, stage 22) |
+| `PortraitStore`, `PortraitFetcher`, `PortraitDownloadQueue` (built, stage 23) | services | The server: a character's portrait from another site, downloaded safely in the background and stored as a map image |
 | `TokenNoticeSetter` (built, stage 22) | command | The table's GM: a hidden token's notice TV |
 | `MapSearch` (built, stage 22) | service | Search: a player character's player, or the table's GM for it (never an NPC) |
 | `SceneView` | read-only, fetched **for a viewer** | Filtered: a player's fetch holds only what they may see |
@@ -2468,7 +2608,7 @@ One PR each; each leaves the app working.
 20. **Token size** (built): species size, footprints and the target's size from it; the GM's `TokenSizer`.
 21. **Prone and crouching**: token posture, standing up as an action, crawling, the defense filled in.
 22. **Noticing** (built; "Built (stage 22)" under "Decisions on #293"): notice TVs, the Search action, reveals per player.
-23. **Map and table**: stored portraits (a safe server-side download), the full-window map's theme,
+23. **Map and table** (built): stored portraits (a safe server-side download), the full-window map's theme,
     dragging from the roster, the per-scene "players see the whole map".
 24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.
 25. **Effects**: default effects by weapon type, effect templates naming a map effect.

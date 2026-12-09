@@ -52,6 +52,31 @@ public class SceneExplorationDal : ISceneExplorationDal
         }
     }
 
+    public async Task<List<(int CharacterId, bool Visible)>> GetLastSeenOfTokenAsync(int sceneId, Guid tokenId)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            // Only the markers for that token, not the rows' masks
+            using var command = connection.CreateCommand(@"
+                SELECT e.CharacterId, json_extract(j.value, '$.Visible')
+                FROM SceneExploration e, json_each(e.LastSeen) j
+                WHERE e.SceneId = @SceneId AND e.IsNpc = 0 AND json_valid(e.LastSeen)
+                    AND json_extract(j.value, '$.TokenId') = @TokenId");
+            command.Parameters.AddWithValue("@SceneId", sceneId);
+            command.Parameters.AddWithValue("@TokenId", tokenId.ToString());
+            using var reader = await command.ExecuteReaderAsync();
+            var markers = new List<(int, bool)>();
+            while (reader.Read())
+                markers.Add((reader.GetInt32(0), !reader.IsDBNull(1) && reader.GetInt64(1) != 0));
+            return markers;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error getting the scene's exploration", ex);
+        }
+    }
+
     public async Task SaveExplorationAsync(SceneExplorationDto exploration)
     {
         using var connection = _db.Open();

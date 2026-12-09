@@ -59,7 +59,10 @@
                             <div class="row row-cols-2 row-cols-lg-3 g-2">
                                 @foreach (var npc in hiddenNpcs)
                                 {
-                                    <div class="col" @key="@($"hidden-{npc.CharacterId}-{ListVersion}")">
+                                    @* Stage 23: drag onto the battle map to place its token there (still hidden from players) *@
+                                    <div class="col" @key="@($"hidden-{npc.CharacterId}-{ListVersion}")" draggable="true"
+                                         data-threa-character="@npc.CharacterId" data-threa-character-name="@npc.CharacterName"
+                                         title="Drag onto the battle map to place @npc.CharacterName there">
                                         <HiddenNpcCard Character="@npc"
                                                       IsMultiSelected="@SelectedIds.Contains(npc.CharacterId)"
                                                       IsSelectable="true"

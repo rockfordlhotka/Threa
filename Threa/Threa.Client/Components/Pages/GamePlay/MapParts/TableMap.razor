@@ -2,20 +2,115 @@
 @* The table's map alone, filling the window (design/BATTLE_MAP.md "Client"): for a second monitor
    or a table-facing screen. No controls but the ruler and ping; tokens aren't dragged here. Shows
    what the signed-in member may see: a player's view on theirs; on the GM's, the party's view
-   (stage 5: what the party sees, with its fog), which the GM can switch to their own. *@
+   (stage 5: what the party sees, with its fog), which the GM can switch to their own. In the table's
+   theme (stage 23, Rocky 2026-12-08), as the other table pages are, following the GM's changes. *@
 
 @layout BareLayout
 @rendermode InteractiveServer
 
 @attribute [Authorize]
 
+@implements IAsyncDisposable
+
+@using GameMechanics.Messaging
+@using Microsoft.Extensions.Logging
+@using Threa.Services
+
+@inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
+@inject ITimeEventSubscriber TimeEventSubscriber
+@inject IJSRuntime JS
+@inject RenderModeProvider RenderModeProvider
+@inject ILogger<TableMap> Logger
+
 <PageTitle>Threa - Map</PageTitle>
 
-<div class="p-2">
+<div class="p-2" data-testid="table-map" data-theme-applied="@appliedTheme">
     <MapView TableId="TableId" AllowDrag="false" GmSeesAsParty="true" Height="calc(100vh - 4.5rem)" />
 </div>
 
 @code {
     [Parameter]
     public Guid TableId { get; set; }
+
+    // The table's theme, and the one applied to the page (null until it is)
+    private string? theme;
+    private string? appliedTheme;
+    private bool subscribed;
+    private bool disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
+            return;
+        try
+        {
+            theme = (await tablePortal.FetchAsync(TableId)).Theme ?? "fantasy";
+        }
+        catch (Exception ex)
+        {
+            // The map says what's wrong (it fetches the table's scene itself); the page keeps the theme it has
+            Logger.LogWarning(ex, "Loading table {TableId}'s theme for its map failed", TableId);
+        }
+        try
+        {
+            await TimeEventSubscriber.ConnectAsync();
+            await TimeEventSubscriber.SubscribeAsync();
+            TimeEventSubscriber.TableUpdateReceived += OnTableUpdateReceived;
+            subscribed = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Following table {TableId}'s theme changes failed", TableId);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (theme != null && theme != appliedTheme)
+            await ApplyThemeAsync(theme);
+    }
+
+    private async Task ApplyThemeAsync(string newTheme)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("threaTheme.apply", newTheme);
+            appliedTheme = newTheme;
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit went away
+        }
+    }
+
+    // The GM switched the table's theme (GmTable publishes "ThemeChanged")
+    private void OnTableUpdateReceived(object? sender, TableUpdateMessage e)
+    {
+        if (disposed || e.TableId != TableId || e.UpdateType != "ThemeChanged" || string.IsNullOrEmpty(e.Theme))
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+            theme = e.Theme;
+            await ApplyThemeAsync(e.Theme);
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (!subscribed)
+            return;
+        TimeEventSubscriber.TableUpdateReceived -= OnTableUpdateReceived;
+        try
+        {
+            await TimeEventSubscriber.UnsubscribeAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Unsubscribing the table map from time events failed");
+        }
+    }
 }

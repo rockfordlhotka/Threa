@@ -99,6 +99,13 @@ public static class MapLayers
     public static bool ObjectShownToPlayers(MapDocumentDto doc, Guid? layerId) =>
         Find(doc, layerId) is not { } layer || layer.Kind != MapLayerKind.Gm && InPlay(layer);
 
+    /// <summary>
+    /// Whether players may be shown a document light on layer <paramref name="layerId"/> as a glow wherever it
+    /// is (stage 23's whole map): in play, and not on a GM layer.
+    /// </summary>
+    public static bool LightShownToPlayers(MapDocumentDto doc, Guid layerId) =>
+        Find(doc, layerId) is not { } layer || layer.Kind != MapLayerKind.Gm && InPlay(layer);
+
     /// <summary>Whether players may see and use a door on layer <paramref name="layerId"/>: in play, and not on a GM layer.</summary>
     public static bool DoorShownToPlayers(MapDocumentDto doc, Guid layerId) =>
         Find(doc, layerId) is not { } layer || layer.Kind != MapLayerKind.Gm && InPlay(layer);

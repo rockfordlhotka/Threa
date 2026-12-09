@@ -39,7 +39,10 @@
             <div class="row row-cols-1 row-cols-lg-2 g-2">
                 @foreach (var character in Characters)
                 {
-                    <div class="col" @key="@($"{character.CharacterId}-{ListVersion}")">
+                    @* Stage 23: drag onto the battle map to place its token there *@
+                    <div class="col" @key="@($"{character.CharacterId}-{ListVersion}")" draggable="true"
+                         data-threa-character="@character.CharacterId" data-threa-character-name="@character.CharacterName"
+                         title="Drag onto the battle map to place @character.CharacterName there">
                         <CharacterStatusCard Character="@character"
                                             IsSelected="@(FocusedCharacterId == character.CharacterId)"
                                             IsMultiSelected="@SelectedIds.Contains(character.CharacterId)"

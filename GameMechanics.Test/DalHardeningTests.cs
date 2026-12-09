@@ -133,7 +133,7 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(SkillSight.UsesSight, awareness!.Sight, "the DAL reads it");
     }
 
-    // The reach migration (21; battle map stage 17; Rocky 2026-12-08; rolled back from 21, later migrations run again): polearm and spear
+    // The reach migration (battle map stage 17, migration 21; Rocky 2026-12-08): polearm and spear
     // weapon templates reach Range 2; a staff, a javelin, other weapons and a reach already set are left alone
     [TestMethod]
     public async Task EnsureSchema_BeforeTheReachMigration_PolearmsAndSpearsReachTwo()
