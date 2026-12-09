@@ -187,7 +187,8 @@ full-round sprint, the highest taken (sprints don't add up; Rocky 2026-12-08). A
 it is refused and the map offers the sprint that would allow it, paid through
 `CombatService.Sprint` and moved in one go (`TokenMover`); the Sprint tile raises the map's limit
 too (`TokenSprintRecorder`). A move whose path crosses difficult terrain has a limit one range
-category lower (4 m → 1 m, 9 m → 4 m, 25 m → 16 m). Leaving an opponent's melee reach is logged
+category lower (4 m → 1 m, 9 m → 4 m, 25 m → 16 m). Leaving an opponent's melee reach (the longest
+reach of its equipped melee weapons, Range 1 or 2, by distance: BATTLE_MAP.md "Built (stage 17)") is logged
 for the GM ("may allow an opportunity attack, GM's call"); a character who has moved this round
 gets "moving" filled in on attack and defense. Round end, time skips and combat's start and end
 clear the round's movement.

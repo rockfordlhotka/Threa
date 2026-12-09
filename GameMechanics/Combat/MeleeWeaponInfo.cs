@@ -64,6 +64,12 @@ public class MeleeWeaponInfo
     public bool IsVirtual { get; set; }
 
     /// <summary>
+    /// How far an attack with it reaches, as a range value (stage 17, <see cref="MeleeReach.Of"/>): 1 (1 m) or 2
+    /// (4 m: polearms and spears); unarmed attacks 1.
+    /// </summary>
+    public int Reach { get; set; } = GameRules.MeleeReach;
+
+    /// <summary>
     /// Short description for tooltip display.
     /// </summary>
     public string Description { get; set; } = "";

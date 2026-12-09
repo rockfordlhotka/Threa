@@ -483,12 +483,12 @@ public class TokenMover : CommandBase<TokenMover>
     [Execute]
     private Task ExecuteAsync(Guid tableId, Guid tokenId, double x, double y,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
-        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat, [Inject] ICharacterItemDal itemDal,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
         [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, [new MapPoint(x, y)], null, ActionCostType.OneAPOneFat,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, itemDal, updates, activityLog, publisher, logger, triggers);
 
     /// <summary>
     /// A player's move in combat that takes the round past what it allows, with the sprint
@@ -501,12 +501,12 @@ public class TokenMover : CommandBase<TokenMover>
     [Execute]
     private Task ExecuteAsync(Guid tableId, Guid tokenId, double x, double y, SprintKind sprint, ActionCostType costType,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
-        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat, [Inject] ICharacterItemDal itemDal,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
         [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, [new MapPoint(x, y)], sprint, costType,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, itemDal, updates, activityLog, publisher, logger, triggers);
 
     /// <summary>
     /// Moves token <paramref name="tokenId"/> along <paramref name="path"/> (squares: the waypoints after
@@ -517,27 +517,27 @@ public class TokenMover : CommandBase<TokenMover>
     [Execute]
     private Task ExecuteAsync(Guid tableId, Guid tokenId, MapPoint[] path, SprintKind sprint, ActionCostType costType,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
-        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat, [Inject] ICharacterItemDal itemDal,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
         [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, path, sprint, costType,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, itemDal, updates, activityLog, publisher, logger, triggers);
 
     /// <summary>Moves token <paramref name="tokenId"/> along <paramref name="path"/> (squares), without a sprint.</summary>
     [Execute]
     private Task ExecuteAsync(Guid tableId, Guid tokenId, MapPoint[] path,
         [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork, [Inject] ApplicationContext applicationContext,
-        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] CombatService combat, [Inject] ICharacterItemDal itemDal,
         [Inject(AllowNull = true)] IMapUpdateService? updates, [Inject(AllowNull = true)] IActivityLogService? activityLog,
         [Inject(AllowNull = true)] ITimeEventPublisher? publisher, [Inject(AllowNull = true)] ILogger<TokenMover>? logger,
         [Inject(AllowNull = true)] SceneTriggers? triggers) =>
         MoveAsync(tableId, tokenId, path, null, ActionCostType.OneAPOneFat,
-            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, updates, activityLog, publisher, logger, triggers);
+            tableDal, sceneDal, unitOfWork, applicationContext, characterPortal, combat, itemDal, updates, activityLog, publisher, logger, triggers);
 
     private async Task MoveAsync(Guid tableId, Guid tokenId, IReadOnlyList<MapPoint> path, SprintKind? sprint, ActionCostType costType,
         ITableDal tableDal, ISceneDal sceneDal, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
-        IDataPortal<CharacterEdit> characterPortal, CombatService combat,
+        IDataPortal<CharacterEdit> characterPortal, CombatService combat, ICharacterItemDal itemDal,
         IMapUpdateService? updates, IActivityLogService? activityLog, ITimeEventPublisher? publisher, ILogger<TokenMover>? logger,
         SceneTriggers? triggers)
     {
@@ -677,7 +677,7 @@ public class TokenMover : CommandBase<TokenMover>
                     }
                     LimitMeters = MapMovement.LimitMeters(roundSprint, difficult);
                     // Leaving an opponent's reach is the GM's to judge (an opportunity attack?)
-                    foreach (var opponent in await LeftReachAsync(token, scene, (cx, cy), sceneDal))
+                    foreach (var opponent in await LeftReachAsync(token, scene, (cx, cy), sceneDal, itemDal))
                         log.Add(($"{name} leaves {opponent}'s reach (may allow an opportunity attack, GM's call).", name));
                 }
                 moved += meters;
@@ -769,29 +769,37 @@ public class TokenMover : CommandBase<TokenMover>
     /// <summary>
     /// The opponents (<see cref="Opposed"/>: a player character's are hostile NPCs) who can act and
     /// whose melee reach <paramref name="token"/> was within before moving to <paramref name="to"/>
-    /// and isn't after (MOVEMENT.md "Leaving Melee Range"). NPCs hidden from players are left out:
-    /// the log is the table's.
+    /// and isn't after (MOVEMENT.md "Leaving Melee Range"). An opponent's reach is the longest of its
+    /// equipped melee weapons (stage 17, <see cref="MeleeReach.Longest(IEnumerable{CharacterItem})"/>;
+    /// 1 unarmed), by distance only. NPCs hidden from players are left out: the log is the table's.
     /// </summary>
-    private static async Task<List<string>> LeftReachAsync(SceneTokenDto token, SceneDto scene, (double X, double Y) to, ISceneDal sceneDal)
+    private static async Task<List<string>> LeftReachAsync(SceneTokenDto token, SceneDto scene, (double X, double Y) to,
+        ISceneDal sceneDal, ICharacterItemDal itemDal)
     {
         var left = new List<string>();
         if (token.Character is not { } mover)
             return left;
         var mps = MapWallMapping.MetersPerSquare(scene.Document);
-        var gridMeters = scene.Document.Grid.Kind == MapGridKind.Square ? mps : 0;
         var before = MapQueries.Footprint(token, mps);
         var after = before with { Center = new MapPoint(to.X * mps, to.Y * mps) };
         foreach (var other in await sceneDal.GetTokensAsync(scene.Id))
         {
             if (other.Id == token.Id || other.Kind != SceneTokenKind.Character || other.Character is not { } them
+                || other.CharacterId is not { } otherId
                 || !Opposed(mover, them) || !SceneView.PlayersSee(other, scene.Document)
                 // Only an opponent who can act could take the opportunity
                 || MapMovement.CannotActReason(them) != null)
                 continue;
             var at = MapQueries.Footprint(other, mps);
-            var reach = MapQueries.MeleeReach(gridMeters, before.SizeMeters, at.SizeMeters);
-            if (MapQueries.InMeleeReach(MapGeometry.Distance(before, at), reach)
-                && !MapQueries.InMeleeReach(MapGeometry.Distance(after, at), reach))
+            var wasAt = MapGeometry.Distance(before, at);
+            // Beyond the longest reach there is (or still within the shortest): no need to look at its weapons
+            if (!MeleeReach.InReach(wasAt, GameRules.MaxMeleeReach))
+                continue;
+            var isAt = MapGeometry.Distance(after, at);
+            if (MeleeReach.InReach(isAt, GameRules.MeleeReach))
+                continue;
+            var reach = MeleeReach.Longest(await itemDal.GetEquippedItemsWithTemplatesAsync(otherId));
+            if (MeleeReach.InReach(wasAt, reach) && !MeleeReach.InReach(isAt, reach))
                 left.Add(string.IsNullOrWhiteSpace(them.Name) ? other.Name : them.Name);
         }
         return left;

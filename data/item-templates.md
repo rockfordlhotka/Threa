@@ -10,7 +10,7 @@ Ring, Back
 weapons.csv/tsv (Melee Weapons)
   Required: Name (unique), Skill, DamageClass (1-6), DamageType
   Optional: Description, ShortDescription, Weight (>=0), Volume, Value (>=0), Rarity, WeaponType, SVModifier,
-AVModifier, EquipmentSlot, MinSkillLevel
+AVModifier, EquipmentSlot, MinSkillLevel, Reach (1-2; empty keeps an existing template's, a new one gets 1)
   DamageType values: Bashing, Cutting, Piercing, Projectile, Energy
   WeaponType values: None, Sword, Axe, Mace, Spear, Dagger, Staff, Unarmed, Bow, Crossbow, Thrown, Pistol, Rifle,
 Shotgun, SMG, Wand
@@ -19,7 +19,8 @@ ranged-weapons.csv/tsv (Ranged Weapons)
   Required: Name (unique), Skill, DamageClass (1-6), ShortRange (>0), MediumRange (>Short), LongRange (>Medium),
 ExtremeRange (>Long), Capacity (>0), AmmoType
   Optional: Description, ShortDescription, Weight, Volume, Value, Rarity, DamageType, SVModifier, AVModifier,
-RangedWeaponType, ChamberCapacity, ReloadType, AcceptsLooseAmmo, FireModes, BurstSize, SuppressiveRounds, IsDodgeable
+RangedWeaponType, ChamberCapacity, ReloadType, AcceptsLooseAmmo, FireModes, BurstSize, SuppressiveRounds, IsDodgeable, Reach (melee reach with MeleeSkill, 1-2;
+empty keeps an existing template's, a new one gets 1)
   ReloadType values: Magazine, SingleRound, Cylinder, Belt, Battery
   FireModes: Comma-separated list of: Single, Burst, Suppression, AOE
 

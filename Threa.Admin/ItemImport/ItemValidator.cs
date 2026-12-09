@@ -81,6 +81,8 @@ public static class ItemValidator
             if (item.DamageClass < 1 || item.DamageClass > 6)
                 errors.Add(new ItemValidationError(row, "DamageClass", $"DamageClass must be 1-6, got '{item.DamageClass}'"));
 
+            ValidateReach(item.Reach, row, errors);
+
             // DamageType validation
             if (!string.IsNullOrWhiteSpace(item.DamageType) && !ValidDamageTypes.Contains(item.DamageType, StringComparer.OrdinalIgnoreCase))
                 errors.Add(new ItemValidationError(row, "DamageType",
@@ -147,6 +149,15 @@ public static class ItemValidator
             errors.Add(new ItemValidationError(row, column, $"Absorption must be 0-20, got '{value}'"));
     }
 
+    /// <summary>A melee reach is a range value from 1 to <see cref="GameMechanics.GameRules.MaxMeleeReach"/>
+    /// (design/BATTLE_MAP.md "Built (stage 17)"); none (no column, an empty cell) is fine.</summary>
+    private static void ValidateReach(int? reach, int row, List<ItemValidationError> errors)
+    {
+        if (reach is { } r && (r < GameMechanics.GameRules.MeleeReach || r > GameMechanics.GameRules.MaxMeleeReach))
+            errors.Add(new ItemValidationError(row, "Reach",
+                $"Reach must be {GameMechanics.GameRules.MeleeReach}-{GameMechanics.GameRules.MaxMeleeReach}, got '{r}'"));
+    }
+
     public static List<ItemValidationError> ValidateRangedWeapons(List<RangedWeaponImportRow> items)
     {
         var errors = new List<ItemValidationError>();
@@ -172,6 +183,8 @@ public static class ItemValidator
             // DamageClass validation
             if (item.DamageClass < 1 || item.DamageClass > 6)
                 errors.Add(new ItemValidationError(row, "DamageClass", $"DamageClass must be 1-6, got '{item.DamageClass}'"));
+
+            ValidateReach(item.Reach, row, errors);
 
             // DamageType validation
             if (!string.IsNullOrWhiteSpace(item.DamageType) && !ValidDamageTypes.Contains(item.DamageType, StringComparer.OrdinalIgnoreCase))

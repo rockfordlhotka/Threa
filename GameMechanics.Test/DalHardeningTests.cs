@@ -133,6 +133,47 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(SkillSight.UsesSight, awareness!.Sight, "the DAL reads it");
     }
 
+    // The reach migration (battle map stage 17, the last migration when written; Rocky 2026-12-08): polearm and spear
+    // weapon templates reach Range 2; a staff, a javelin, other weapons and a reach already set are left alone
+    [TestMethod]
+    public async Task EnsureSchema_BeforeTheReachMigration_PolearmsAndSpearsReachTwo()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync($@"
+            DELETE FROM SchemaVersion WHERE Version >= {SqliteDatabase.SchemaVersion};
+            INSERT INTO ItemTemplates (Id, Json) VALUES
+                (701, '{{""Name"":""Pike"",""ItemType"":1,""WeaponType"":8,""RelatedSkill"":""polearms""}}'),
+                (702, '{{""Name"":""Halberd"",""ItemType"":1,""WeaponType"":8,""RelatedSkill"":""polearms""}}'),
+                (703, '{{""Name"":""Spear"",""ItemType"":1,""WeaponType"":10,""RelatedSkill"":""staff""}}'),
+                (704, '{{""Name"":""Bec de corbin"",""ItemType"":1,""WeaponType"":4}}'),
+                (705, '{{""Name"":""Staff"",""ItemType"":1,""WeaponType"":8,""RelatedSkill"":""polearms""}}'),
+                (706, '{{""Name"":""Javelin"",""ItemType"":1,""WeaponType"":10,""RelatedSkill"":""staff""}}'),
+                (707, '{{""Name"":""Spiked club"",""ItemType"":1,""WeaponType"":3}}'),
+                (708, '{{""Name"":""Long sword"",""ItemType"":1,""WeaponType"":1}}'),
+                (709, '{{""Name"":""Spear rack"",""ItemType"":0}}'),
+                (710, '{{""Name"":""Boar spear"",""ItemType"":1,""WeaponType"":4,""Reach"":1}}');");
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
+        async Task<long> ReachOf(int id) => await CountAsync($"SELECT COALESCE(json_extract(Json, '$.Reach'), 0) FROM ItemTemplates WHERE Id = {id}");
+        foreach (var id in new[] { 701, 702, 703, 704 })
+            Assert.AreEqual(2, await ReachOf(id), $"template {id}");
+        foreach (var id in new[] { 705, 706, 707, 708, 709 })
+            Assert.AreEqual(0, await ReachOf(id), $"template {id} isn't changed (a stored template without a reach reads as 1)");
+        Assert.AreEqual(1, await ReachOf(710), "a reach already set (the GM's) is kept");
+        var pike = await Services!.GetRequiredService<IItemTemplateDal>().GetTemplateAsync(701);
+        Assert.AreEqual(2, pike!.Reach, "the DAL reads it");
+        var sword = await Services!.GetRequiredService<IItemTemplateDal>().GetTemplateAsync(708);
+        Assert.AreEqual(1, sword!.Reach, "no reach stored: Range 1");
+    }
+
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
     // treatment times, on the definitions and on the characters' copies
     [TestMethod]
