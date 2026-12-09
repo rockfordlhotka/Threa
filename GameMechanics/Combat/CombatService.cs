@@ -111,6 +111,14 @@ public sealed record SkillCheckOutcome(
 public sealed record PreUseSkillCompletion(string Message, SkillCheckOutcome? Outcome);
 
 /// <summary>
+/// A search's one noticing roll (<see cref="CombatService.Search"/>; design/BATTLE_MAP.md "Built (stage 22)").
+/// </summary>
+/// <param name="SkillName">The skill rolled (Awareness).</param>
+/// <param name="Roll">Its AS (skill AS + boost + multiple-action penalty) and 4dF+.</param>
+/// <param name="ConcentrationNote">The concentration taking this action ended, or null.</param>
+public sealed record SearchRoll(string SkillName, ActionRoll Roll, string? ConcentrationNote);
+
+/// <summary>
 /// What applying a hit did to the defender.
 /// </summary>
 public sealed class HitOutcome
@@ -878,6 +886,36 @@ public class CombatService
                 healerCharacterId: healer.Id, healerName: healer.Name, skillName: skillName,
                 successValue: sv, concentrationRounds: Math.Max(1, rounds)));
         healer.Effects.AddEffect(effect);
+    }
+
+    /// <summary>
+    /// Why the character can't search now (design/BATTLE_MAP.md "Built (stage 22)"), or null: it can't act, or can't
+    /// pay <paramref name="cost"/> (a full-round action holding the round says so).
+    /// </summary>
+    public static string? SearchRefusal(CharacterEdit character, ActionCost cost)
+    {
+        if (character.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {character.Name} can't search.";
+        if (!character.ActionPoints.CanPay(cost))
+            return CannotPay(character, cost);
+        return null;
+    }
+
+    /// <summary>
+    /// Search (design/BATTLE_MAP.md "Built (stage 22)"; Rocky 2026-12-08): an action paid with <paramref name="cost"/>
+    /// (1 AP + 1 FAT or 2 AP, in or out of combat as a skill check is), ending concentration and parry mode, and ONE
+    /// roll of <paramref name="awareness"/> (the standard skill as its tile checks it: AS + boost + the multiple-action
+    /// penalty + 4dF+), which the map compares with each hidden thing (<see cref="Map.MapSearch"/>). The skill's own
+    /// concentration and duration settings don't apply: a search is rolled now. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="SearchRefusal"/> refuses it.
+    /// </summary>
+    public SearchRoll Search(CharacterEdit character, SkillCheckContext awareness, ActionCost cost, int boost = 0)
+    {
+        if (SearchRefusal(character, cost) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        string? broke = EndConcentrationForAction(character, "Took action");
+        var roll = RollAction(character, awareness.AbilityScore, cost, boost);
+        return new SearchRoll(awareness.Name, roll, broke);
     }
 
     /// <summary>

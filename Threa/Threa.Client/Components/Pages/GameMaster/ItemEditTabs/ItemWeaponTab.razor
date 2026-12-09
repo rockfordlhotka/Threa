@@ -116,7 +116,7 @@
 @if (IsRangedWeaponType)
 {
     <RangedWeaponSection RangedProps="RangedProps" RangedWeaponDamage="RangedWeaponDamage"
-                         AvailableSkills="AvailableSkills"
+                         AvailableSkills="AvailableSkills" ShotDefault="@ShotDefault"
                          OnRangedChanged="OnRangedChanged" OnThrownChanged="OnThrownChanged"
                          OnRangedDamageChanged="OnRangedDamageChanged" />
 }
@@ -161,6 +161,11 @@
     public EventCallback OnRangedDamageChanged { get; set; }
 
     private ItemTemplateEdit Item => Vm.Model!;
+
+    // What an unset shot plays for this weapon, from its kind as it stands in the editor (stage 25; the
+    // loaded round can still change it: an energy round, a round's own setting)
+    private string ShotDefault =>
+        $"default for its kind: {Item.DefaultShotEffect(RangedProps)}";
 
     // A melee weapon, or a ranged one with a melee skill (a spear thrown or thrust); not an unarmed attack (it reaches 1)
     private bool HasMeleeUse => Item.WeaponType != WeaponType.Unarmed

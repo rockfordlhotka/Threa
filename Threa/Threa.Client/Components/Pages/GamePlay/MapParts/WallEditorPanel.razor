@@ -89,6 +89,17 @@
                     <option value="@MapWallDirection.Right">One-way: from the right</option>
                 </select>
             </div>
+            @if (kind == WallKind.SecretDoor)
+            {
+                @* Stage 22: a player character's Search finds it with an Awareness AV of at least this; blank: only you reveal it *@
+                <div>
+                    <label class="form-label mb-0" for="wall-notice-tv">Notice TV</label>
+                    <input id="wall-notice-tv" type="number" class="form-control form-control-sm" style="width: 6em"
+                           min="@GameMechanics.GameRules.MinNoticeTV" max="@GameMechanics.GameRules.MaxNoticeTV" placeholder="none"
+                           title="A search (Awareness) with an AV of at least this finds it; blank: only you reveal it"
+                           @bind="wall.NoticeTV" data-testid="wall-notice-tv" />
+                </div>
+            }
             @if (wall.IsObject)
             {
                 <div>
@@ -111,7 +122,7 @@
             }
             @if (kind == WallKind.SecretDoor && ForScene)
             {
-                <span class="item-meta">Players don't see a secret door: make it a Door to reveal it.</span>
+                <span class="item-meta">Players don't see a secret door: make it a Door to reveal it, or give it a notice TV so a search can find it.</span>
             }
         </div>
     }

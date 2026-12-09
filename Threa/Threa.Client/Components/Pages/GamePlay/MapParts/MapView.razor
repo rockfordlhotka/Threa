@@ -25,6 +25,7 @@
 @inject IMapUpdateService MapUpdates
 @inject IMapEffectService MapEffects
 @inject IDataPortal<MapEffectPlayer> effectPlayerPortal
+@inject IDataPortal<GameMechanics.EffectTemplateList> effectTemplateListPortal
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<MapView> Logger
 
@@ -265,11 +266,20 @@
             }
             @if (view?.IsGameMaster == true)
             {
-                @* Stage 11: the GM sets the area off; every map at the table shows the blast *@
+                @* Stage 11: the GM sets the area off; every map at the table shows the blast. Stage 25: or an
+                   effect template's map effect (the templates that name one) *@
                 <button type="button" class="btn btn-sm btn-outline-danger py-0 order-last" @onclick="PlayTemplateEffectAsync"
-                        title="Show an explosion over the area on every map at the table" data-testid="map-template-play">
+                        title="Show the effect over the area on every map at the table" data-testid="map-template-play">
                     <i class="bi bi-stars"></i> Play effect
                 </button>
+                <select class="form-select form-select-sm py-0 order-last" style="width: auto" title="Which effect plays"
+                        @bind="playEffectTemplateId" data-testid="map-template-play-effect">
+                    <option value="0">Explosion</option>
+                    @foreach (var t in effectTemplatesWithMapEffect)
+                    {
+                        <option value="@t.Id">@t.Name (@t.MapEffect)</option>
+                    }
+                </select>
             }
             <span>
                 <i class="bi bi-bullseye"></i>
@@ -728,6 +738,9 @@
             ListTemplateTokens();
         FollowSelectedWall();
         FollowSelectedLight();
+        // The GM's Play effect offers the effect templates that name a map effect (stage 25)
+        if (view?.IsGameMaster == true)
+            StartLoadingEffectTemplates();
         await OnViewChanged.InvokeAsync(view);
     }
 
@@ -1606,15 +1619,98 @@
         });
     }
 
-    // The GM sets the placed area template off: an explosion over it on every map at the table
+    // Stage 25: the effect templates that name a map effect, for the GM's Play effect; 0: the explosion. The
+    // list is loaded once, in the background (never on the view's update path), with the GM's first view; a
+    // failed load is tried again with a later view, after a wait that doubles each time (up to 5 minutes). Play
+    // reads it again first, so a template changed, added or deleted meanwhile plays as it is now
+    private IReadOnlyList<GameMechanics.EffectTemplate> effectTemplatesWithMapEffect = [];
+    private bool effectTemplatesLoaded;
+    private bool effectTemplatesLoading;
+    private DateTime effectTemplatesRetryAt = DateTime.MinValue;
+    private TimeSpan effectTemplatesBackoff = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MaxEffectTemplatesBackoff = TimeSpan.FromMinutes(5);
+    private int playEffectTemplateId;
+
+    private void StartLoadingEffectTemplates()
+    {
+        if (effectTemplatesLoaded || effectTemplatesLoading || DateTime.UtcNow < effectTemplatesRetryAt)
+            return;
+        effectTemplatesLoading = true;
+        _ = LoadEffectTemplatesInBackgroundAsync();
+    }
+
+    private async Task LoadEffectTemplatesInBackgroundAsync()
+    {
+        try
+        {
+            if (await ReadEffectTemplatesAsync())
+            {
+                if (!disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            else
+            {
+                effectTemplatesRetryAt = DateTime.UtcNow + effectTemplatesBackoff;
+                effectTemplatesBackoff = TimeSpan.FromTicks(Math.Min(effectTemplatesBackoff.Ticks * 2, MaxEffectTemplatesBackoff.Ticks));
+            }
+        }
+        catch (Exception ex)
+        {
+            // A render after the circuit went away: nothing to show
+            Logger.LogDebug(ex, "Showing the effect templates failed at table {TableId}", TableId);
+        }
+        finally
+        {
+            effectTemplatesLoading = false;
+        }
+    }
+
+    // True when the list was read
+    private async Task<bool> ReadEffectTemplatesAsync()
+    {
+        try
+        {
+            var list = await GameMechanics.EffectTemplateList.GetAllAsync(effectTemplateListPortal);
+            effectTemplatesWithMapEffect = list.Where(t => !string.IsNullOrEmpty(t.MapEffect)).OrderBy(t => t.Name).ToList();
+            effectTemplatesLoaded = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Loading the effect templates failed at table {TableId}", TableId);
+            return false;
+        }
+    }
+
+    // The GM sets the placed area template off: an explosion over it (or the picked effect template's
+    // map effect as it is now, in its color) on every map at the table
     private async Task PlayTemplateEffectAsync()
     {
         if (template == null || view?.HasScene != true)
             return;
         var (x, y, radius) = MapEffectPlayer.BlastOf(template, view.MetersPerSquare);
+        GameMechanics.EffectTemplate? picked = null;
+        if (playEffectTemplateId != 0)
+        {
+            if (!await ReadEffectTemplatesAsync())
+            {
+                actionError = "The effect wasn't played: the effect templates couldn't be read.";
+                return;
+            }
+            picked = effectTemplatesWithMapEffect.FirstOrDefault(t => t.Id == playEffectTemplateId);
+            if (picked == null)
+            {
+                // Deleted, or it no longer names a map effect: never play something else in its place
+                playEffectTemplateId = 0;
+                actionError = "The effect wasn't played: that template was deleted or no longer names a map effect. Pick again.";
+                return;
+            }
+        }
+        var effect = picked?.MapEffect ?? MapEffectNames.Explosion;
+        var color = picked?.MapEffectColor ?? ""; // "": the effect's own color
         try
         {
-            await effectPlayerPortal.ExecuteAsync(TableId, MapEffectNames.Explosion, x, y, radius, ""); // "": the effect's own color
+            await effectPlayerPortal.ExecuteAsync(TableId, effect, x, y, radius, color);
         }
         catch (Exception ex)
         {

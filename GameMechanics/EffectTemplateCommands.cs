@@ -45,11 +45,15 @@ public static class EffectTemplateRules
 {
     public const string TemplateGone = "That effect template has been deleted.";
     public const string UnknownType = "That isn't a known effect or duration type.";
+    public const string BadMapEffect = "That map effect isn't one that plays at a token (a shot, an arrow or a beam needs a shooter and a target).";
+    public const string BadMapEffectColor = "The map effect's color isn't a hex color (#rgb or #rrggbb).";
 
     /// <summary>
     /// Checks <paramref name="template"/> and returns its name trimmed; throws
-    /// <see cref="InvalidOperationException"/> (a message for the user) when the name is missing or
-    /// its effect or duration type isn't a known one.
+    /// <see cref="InvalidOperationException"/> (a message for the user) when the name is missing,
+    /// its effect or duration type isn't a known one, or its map effect (stage 25) isn't a name that
+    /// plays at a point or its color isn't a hex color. The map effect and color are normalized in
+    /// place (lower case; blank or "none" is none; no effect, no color).
     /// </summary>
     public static string Check(EffectTemplateDto template)
     {
@@ -58,13 +62,32 @@ public static class EffectTemplateRules
             throw new InvalidOperationException($"A template needs a name of at least {Effects.EffectForm.MinNameLength} characters.");
         if (!Enum.IsDefined(template.EffectType) || !Enum.IsDefined(template.DurationType))
             throw new InvalidOperationException(UnknownType);
+        (template.MapEffect, template.MapEffectColor) = CheckMapEffect(template.MapEffect, template.MapEffectColor);
         return trimmed;
+    }
+
+    /// <summary>
+    /// A template's map effect and color as stored: null for none (blank or "none"), else a name that
+    /// plays at a point (any such name, as item settings take any name; the canvas draws a marker for
+    /// one it doesn't know) and its color (null: the effect's own); throws for a name that travels or
+    /// isn't a name, and for a color that isn't one.
+    /// </summary>
+    public static (string? Effect, string? Color) CheckMapEffect(string? effect, string? color)
+    {
+        if (string.IsNullOrWhiteSpace(effect) || effect.Trim().Equals(Map.MapEffectNames.None, StringComparison.OrdinalIgnoreCase))
+            return (null, null);
+        var name = Map.MapEffectNames.Normalize(effect);
+        if (name == null || Map.MapEffectNames.Travels(name))
+            throw new InvalidOperationException(BadMapEffect);
+        if (string.IsNullOrWhiteSpace(color))
+            return (name, null);
+        return (name, Map.MapEffectNames.NormalizeColor(color) ?? throw new InvalidOperationException(BadMapEffectColor));
     }
 }
 
 /// <summary>
 /// Changes an effect template in the library (the GM's Effect Templates page): its name, type,
-/// description, icon, color, duration, behavior state, tags and next effect. A system template can
+/// description, icon, color, duration, behavior state, tags, next effect and map effect. A system template can
 /// be changed too (it still can't be deleted, and stays a system one). Game masters and
 /// administrators only. Effects already put on characters from it don't change; triggers and item
 /// effects that name it use it as it is now.
@@ -98,6 +121,8 @@ public class EffectTemplateUpdater : CommandBase<EffectTemplateUpdater>
             stored.StateJson = template.StateJson;
             stored.Tags = template.Tags;
             stored.NextEffect = template.NextEffect;
+            stored.MapEffect = template.MapEffect;
+            stored.MapEffectColor = template.MapEffectColor;
             // IsSystem, IsActive and CreatedAt stay as stored
             await dal.SaveTemplateAsync(stored);
         });

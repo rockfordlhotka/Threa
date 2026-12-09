@@ -202,7 +202,7 @@ public partial class Play
                 {
                     var targetId = currentTargetingInteraction.DefenderId;
                     var target = tableCharacters.FirstOrDefault(c => c.CharacterId == targetId);
-                    bool targetInvalid = target == null || (target.IsNpc && !target.VisibleToPlayers);
+                    bool targetInvalid = target == null || (target.IsNpc && !target.VisibleToPlayers && !foundTargetIds.Contains(target.CharacterId));
 
                     if (targetInvalid && GameMechanics.Combat.ExchangePayments.MayCallOffForMissingTarget(
                             currentTargetingInteraction, defenderStillAtTable: target != null))

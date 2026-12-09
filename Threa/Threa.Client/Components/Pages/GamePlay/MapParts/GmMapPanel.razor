@@ -18,6 +18,7 @@
 @inject IDataPortal<TokenRemover> removerPortal
 @inject IDataPortal<TokenSizer> sizerPortal
 @inject IDataPortal<TokenPostureSetter> posturePortal
+@inject IDataPortal<TokenNoticeSetter> noticePortal
 @inject IDataPortal<TokenLockSetter> lockPortal
 @inject IDataPortal<VisionModeSetter> visionPortal
 @inject RenderModeProvider RenderModeProvider
@@ -133,7 +134,16 @@
                         @foreach (var t in tokens)
                         {
                             <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? "bg-danger" : "bg-primary") d-inline-flex align-items-center gap-1">
-                                @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")@(t.IsInvisible ? " (invisible)" : "")
+                                @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")@(t.IsInvisible ? " (invisible)" : "")@(t.HiddenFromPlayers && t.NoticeTV is { } ntv ? $" TV {ntv}" : "")
+                                @if (t.HiddenFromPlayers)
+                                {
+                                    @* Stage 22: the TV a player character's Search must reach to find it while it's hidden *@
+                                    <button type="button" class="btn btn-link p-0 text-white" style="font-size: 0.7rem; line-height: 1;"
+                                            title="Notice TV: @(t.NoticeTV?.ToString() ?? "none (only you reveal it)")" aria-label="Set the notice TV of @t.Name"
+                                            @onclick="() => PickNotice(t)" data-testid="gm-map-token-notice-pick">
+                                        <i class="bi bi-eye"></i>
+                                    </button>
+                                }
                                 @if (t.Kind == Threa.Dal.Dto.SceneTokenKind.Character)
                                 {
                                     @* Stage 20: the token's size (its species' unless the GM sizes it) *@
@@ -154,6 +164,20 @@
                             </span>
                         }
                     </div>
+
+                    @if (noticeTokenId is { } noticeId && tokens.FirstOrDefault(t => t.Id == noticeId) is { } noticing)
+                    {
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-testid="gm-map-token-notice">
+                            <span><strong>@noticing.Name</strong>: a search (Awareness) with an AV of at least</span>
+                            <input type="number" class="form-control form-control-sm" style="width: 5.5em"
+                                   min="@GameMechanics.GameRules.MinNoticeTV" max="@GameMechanics.GameRules.MaxNoticeTV" placeholder="none"
+                                   @bind="noticeInput" data-testid="gm-map-token-notice-tv" />
+                            <span>finds it (blank: only you reveal it)</span>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0" disabled="@busy" @onclick="() => SetNoticeAsync(noticing.Id, noticeInput)"
+                                    data-testid="gm-map-token-notice-set">Set</button>
+                            <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="() => noticeTokenId = null"></button>
+                        </div>
+                    }
 
                     @if (sizingTokenId is { } sizingId && tokens.FirstOrDefault(t => t.Id == sizingId) is { } sizing)
                     {
@@ -406,6 +430,22 @@
 
     private Task RemoveTokenAsync(Guid tokenId) =>
         RunAsync(() => removerPortal.ExecuteAsync(TableId, tokenId), "The token wasn't removed");
+
+    // Stage 22: the hidden token whose notice TV is being set, and the TV typed for it (none: only the GM reveals it)
+    private Guid? noticeTokenId;
+    private int? noticeInput;
+
+    private void PickNotice(SceneTokenInfo token)
+    {
+        noticeTokenId = noticeTokenId == token.Id ? null : token.Id;
+        noticeInput = token.NoticeTV;
+    }
+
+    private async Task SetNoticeAsync(Guid tokenId, int? noticeTV)
+    {
+        if (await RunAsync(() => noticePortal.ExecuteAsync(TableId, tokenId, noticeTV), "The notice TV wasn't set"))
+            noticeTokenId = null;
+    }
 
     // Stage 20: the character token being sized, and the size typed for it
     private Guid? sizingTokenId;

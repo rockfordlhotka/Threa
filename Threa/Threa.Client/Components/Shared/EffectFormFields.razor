@@ -82,6 +82,48 @@
     <EffectVisionFields @bind-Value="Form.Vision" Disabled="@Disabled" />
 </div>
 
+@* Stage 25: the battle map effect played at the character's token when it's put on them *@
+@if (ShowMapEffect)
+{
+    <div class="row g-3 mb-3" data-testid="effect-map-effect-fields">
+        <div class="col-md-7">
+            <label class="form-label" for="effect-map-effect">Map effect</label>
+            <select id="effect-map-effect" class="form-select" value="@(Form.MapEffect ?? "")" @onchange="MapEffectChanged"
+                    disabled="@Disabled" data-testid="effect-map-effect">
+                <option value="">(none)</option>
+                @foreach (var (name, looks) in GameMechanics.Map.MapEffectNames.AtAPoint)
+                {
+                    <option value="@name">@name: @looks</option>
+                }
+                @if (Form.MapEffect is { } current && !GameMechanics.Map.MapEffectNames.AtAPoint.Any(k => k.Name == current))
+                {
+                    <option value="@current">@current</option>
+                }
+            </select>
+            <small class="text-muted">
+                @(ForTemplate ? "Played at the token when this template is put on a character on the map (and offered by an area's Play effect)"
+                              : "Played at the character's token on the map when the effect is added")
+            </small>
+        </div>
+        <div class="col-md-5">
+            <label class="form-label" for="effect-map-effect-color">Map effect color</label>
+            <div class="d-flex align-items-center gap-2">
+                <input id="effect-map-effect-color" type="text" class="form-control @(mapColorInvalid ? "is-invalid" : "")"
+                       value="@mapColorText" @onchange="MapEffectColorChanged" placeholder="(default)"
+                       disabled="@(Disabled || Form.MapEffect == null)" data-testid="effect-map-effect-color" />
+                @if (GameMechanics.Map.MapEffectNames.NormalizeColor(Form.MapEffectColor) is { } color)
+                {
+                    <span class="d-inline-block rounded border flex-shrink-0" style="width: 1.5em; height: 1.5em; background: @color"></span>
+                }
+            </div>
+            @if (mapColorInvalid)
+            {
+                <small class="text-danger d-block" data-testid="effect-map-effect-color-invalid">That isn't a hex color (#rgb or #rrggbb): no color is saved, so the effect plays in its own color.</small>
+            }
+        </div>
+    </div>
+}
+
 <hr class="my-3" />
 
 @* Modifiers Section (Collapsible) *@
@@ -226,6 +268,52 @@
     /// <summary>Editing a template (its duration is a default; "permanent" reads "until removed").</summary>
     [Parameter] public bool ForTemplate { get; set; }
 
+    /// <summary>Whether the map effect fields show (stage 25: a template, or a new effect on a character; null: for a template).</summary>
+    [Parameter] public bool? WithMapEffect { get; set; }
+
+    private bool ShowMapEffect => WithMapEffect ?? ForTemplate;
+
+    // The color box's text, kept as typed when it isn't a color (the form then has no color: the effect's own plays)
+    private string? mapColorText;
+    private bool mapColorInvalid;
+
+    private void MapEffectChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        Form.MapEffect = string.IsNullOrWhiteSpace(value) ? null : GameMechanics.Map.MapEffectNames.Normalize(value);
+        if (Form.MapEffect == null)
+        {
+            Form.MapEffectColor = null;
+            mapColorText = null;
+            mapColorInvalid = false;
+        }
+    }
+
+    private void MapEffectColorChanged(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            mapColorText = null;
+            mapColorInvalid = false;
+            Form.MapEffectColor = null;
+        }
+        else if (GameMechanics.Map.MapEffectNames.NormalizeColor(text) is { } color)
+        {
+            mapColorText = color;
+            mapColorInvalid = false;
+            Form.MapEffectColor = color;
+        }
+        else
+        {
+            // Kept in the box with a message, and no color saved (not the last valid one): what is saved is what
+            // the message says
+            mapColorText = text;
+            mapColorInvalid = true;
+            Form.MapEffectColor = null;
+        }
+    }
+
     private static readonly string[] AvailableAttributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC"];
 
     private EffectForm? shown;
@@ -242,6 +330,8 @@
         {
             shown = Form;
             showAdvanced = Form.HasAdvanced;
+            mapColorText = Form.MapEffectColor;
+            mapColorInvalid = false;
         }
     }
 
@@ -249,6 +339,8 @@
     public void Refresh()
     {
         showAdvanced |= Form.HasAdvanced;
+        mapColorText = Form.MapEffectColor;
+        mapColorInvalid = false;
         StateHasChanged();
     }
 

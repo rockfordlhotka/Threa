@@ -82,6 +82,15 @@ public partial class ItemTemplateEdit
     }
 
     /// <summary>
+    /// The shot effect this ranged weapon (or weapon implant) plays when neither it nor its round names one, from
+    /// its kind as it stands, with <paramref name="ranged"/> the editor's ranged settings (stage 25,
+    /// <c>RangedWeaponKinds.Of</c>;
+    /// the loaded round can still change it at play: an energy round, a round's own setting).
+    /// </summary>
+    public string DefaultShotEffect(RangedWeaponProperties? ranged) =>
+        Map.MapEffectChoice.DefaultShot(RangedWeaponKinds.Of(WeaponType, RelatedSkill, DamageType, WeaponDamage, ranged, null));
+
+    /// <summary>
     /// Whether a weapon of this type is a ranged one (bows, crossbows, firearms, thrown weapons, wands): a
     /// weapon or weapon implant of a ranged type has ranged settings, any other has none.
     /// </summary>

@@ -7,6 +7,7 @@ using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Messaging;
 using GameMechanics.Security;
+using Microsoft.Extensions.Logging;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -34,6 +35,16 @@ public static class MapEffectNames
     public const string MuzzleFlash = "muzzle-flash";
     /// <summary>A steady ray from the attacker to the target (a laser, a spell).</summary>
     public const string Beam = "beam";
+    /// <summary>An arrow flying from the archer to the target (stage 25: a bow's default).</summary>
+    public const string Arrow = "arrow";
+    /// <summary>A short, fast bolt (stage 25: a crossbow's default).</summary>
+    public const string Bolt = "bolt";
+    /// <summary>A fast bright streak with a muzzle flash and smoke (stage 25: a firearm's default).</summary>
+    public const string Tracer = "tracer";
+    /// <summary>Something spinning through the air in an arc (stage 25: a thrown weapon's default).</summary>
+    public const string Thrown = "thrown";
+    /// <summary>A shimmering ring and rising sparkles on a token (stage 25: a buff or spell put on someone).</summary>
+    public const string Aura = "aura";
     /// <summary>A setting's value meaning "no effect" (not the default).</summary>
     public const string None = "none";
 
@@ -41,18 +52,41 @@ public static class MapEffectNames
     public static IReadOnlyList<(string Name, string Looks)> Known { get; } =
     [
         (Shot, "a tracer from the shooter to the target"),
+        (Arrow, "an arrow from the archer to the target"),
+        (Bolt, "a crossbow bolt from the shooter to the target"),
+        (Tracer, "a fast streak with a muzzle flash (a firearm)"),
         (Beam, "a ray from the shooter to the target"),
+        (Thrown, "a spinning object thrown at the target"),
         (Impact, "a burst on the target"),
         (Explosion, "an expanding blast (its radius)"),
         (MuzzleFlash, "a flash at the shooter"),
         (Heal, "a rising glow"),
+        (Aura, "a shimmering ring and sparkles"),
         (Miss, "a puff beside the target"),
         (None, "nothing")
     ];
 
-    /// <summary>Whether an effect is drawn from its start (a shot, a beam, a muzzle flash): one whose
-    /// start a viewer doesn't see isn't sent to them (<see cref="MapEffectVisibility.ForViewer"/>).</summary>
-    public static bool Travels(string? name) => name is Shot or Beam or MuzzleFlash;
+    /// <summary>
+    /// The names that play at one point (a token, an area's middle): the ones an effect template
+    /// offers (stage 25), every known name but those that travel from a start to an end, and "none".
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Looks)> AtAPoint { get; } =
+        Known.Where(k => !Travels(k.Name) && k.Name != None).ToList();
+
+    /// <summary>
+    /// The names a weapon's or a round's hit effect can be: those that play at a point, and "none". A hit
+    /// plays on the target with no start, so one that travels would show nothing (review of stage 25).
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Looks)> ForImpact { get; } =
+        Known.Where(k => !Travels(k.Name)).ToList();
+
+    /// <summary>The message when a hit effect names one that travels.</summary>
+    public const string ImpactTravels = "A hit effect plays on the target: pick one that plays at a point (not a shot, beam, arrow, bolt, tracer, thrown object or muzzle flash).";
+
+    /// <summary>Whether an effect is drawn from its start (a shot, an arrow, a bolt, a tracer, a beam, a
+    /// thrown object, a muzzle flash): one whose start a viewer doesn't see isn't sent to them
+    /// (<see cref="MapEffectVisibility.ForViewer"/>), and one can't play at a single point.</summary>
+    public static bool Travels(string? name) => name is Shot or Beam or MuzzleFlash or Arrow or Bolt or Tracer or Thrown;
 
     private static readonly Regex NamePattern = new("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled);
     private static readonly Regex ColorPattern = new("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
@@ -91,32 +125,53 @@ public interface IMapEffectSettings
 public static class MapEffectChoice
 {
     /// <summary>
+    /// The shot a ranged weapon of <paramref name="kind"/> plays when neither it nor its round names
+    /// one (stage 25, question 46): an arrow for a bow, a bolt for a crossbow, a tracer for a firearm,
+    /// a beam for an energy weapon, a thrown object for a thrown weapon, the plain shot otherwise.
+    /// </summary>
+    public static string DefaultShot(RangedWeaponKind kind) => kind switch
+    {
+        RangedWeaponKind.Bow => MapEffectNames.Arrow,
+        RangedWeaponKind.Crossbow => MapEffectNames.Bolt,
+        RangedWeaponKind.Firearm => MapEffectNames.Tracer,
+        RangedWeaponKind.Energy => MapEffectNames.Beam,
+        RangedWeaponKind.Thrown => MapEffectNames.Thrown,
+        _ => MapEffectNames.Shot
+    };
+
+    /// <summary>
     /// The shot and impact effects (null: none, the setting says "none") and the color for a shot
     /// with <paramref name="weapon"/> loaded with <paramref name="ammo"/> (either may be null).
-    /// An area round or weapon (<paramref name="area"/>) explodes where it hits instead of the
-    /// plain impact unless a setting names one.
+    /// An unset shot is the default for the weapon's <paramref name="kind"/> (<see cref="DefaultShot"/>);
+    /// a setting always wins over it. An area round or weapon (<paramref name="area"/>) explodes where
+    /// it hits instead of the plain impact unless a setting names one.
     /// </summary>
-    public static (string? Shot, string? Impact, string? Color) Ranged(IMapEffectSettings? weapon, IMapEffectSettings? ammo, bool area = false)
+    public static (string? Shot, string? Impact, string? Color) Ranged(IMapEffectSettings? weapon, IMapEffectSettings? ammo, bool area = false,
+        RangedWeaponKind kind = RangedWeaponKind.Unknown)
     {
-        var shot = Pick(ammo?.ShotEffect, weapon?.ShotEffect, MapEffectNames.Shot);
-        var impact = Pick(ammo?.ImpactEffect, weapon?.ImpactEffect, area ? MapEffectNames.Explosion : MapEffectNames.Impact);
+        var shot = Pick(ammo?.ShotEffect, weapon?.ShotEffect, DefaultShot(kind));
+        // A hit effect that travels (stored before saving refused one) would show nothing: it counts as unset
+        var impact = Pick(PointOnly(ammo?.ImpactEffect), PointOnly(weapon?.ImpactEffect), area ? MapEffectNames.Explosion : MapEffectNames.Impact);
         var color = MapEffectNames.NormalizeColor(ammo?.EffectColor) ?? MapEffectNames.NormalizeColor(weapon?.EffectColor);
         return (shot, impact, color);
     }
 
     /// <summary>
-    /// What a shot from a ranged weapon with <paramref name="weapon"/>'s settings, loaded with a
+    /// What a shot from a ranged weapon with <paramref name="weapon"/>'s settings (its item template
+    /// <paramref name="template"/>, for its kind: <see cref="RangedWeaponKinds.Of"/>), loaded with a
     /// round with <paramref name="ammo"/>'s, plays on the map (<see cref="Ranged"/>), with the blast
     /// radius of an area round or weapon (null: none set). <c>AttackOptions</c> takes it when it
     /// builds the attack, as it takes the round's damage modifier.
     /// </summary>
-    public static MapShotEffects ForWeapon(RangedWeaponProperties? weapon, AmmunitionProperties? ammo)
+    public static MapShotEffects ForWeapon(ItemTemplate? template, RangedWeaponProperties? weapon, AmmunitionProperties? ammo)
     {
         var area = ammo?.IsAOE == true || weapon?.IsInherentAOE == true;
-        var (shot, impact, color) = Ranged(weapon, ammo, area);
+        var (shot, impact, color) = Ranged(weapon, ammo, area, RangedWeaponKinds.Of(template, weapon, ammo));
         var radius = ammo?.BlastRadius > 0 ? ammo.BlastRadius : weapon?.DefaultBlastRadius > 0 ? weapon.DefaultBlastRadius : 0;
         return new MapShotEffects(shot, impact, color, radius > 0 ? radius : null);
     }
+
+    private static string? PointOnly(string? name) => MapEffectNames.Travels(MapEffectNames.Normalize(name)) ? null : name;
 
     private static string? Pick(string? first, string? second, string fallback)
     {
@@ -240,15 +295,17 @@ public sealed class MapEffectPublisher
     private readonly IItemTemplateDal _templates;
     private readonly ICharacterItemDal _items;
     private readonly IMapEffectService? _effects;
+    private readonly ILogger<MapEffectPublisher>? _logger;
 
     public MapEffectPublisher(ITableDal tableDal, ISceneDal sceneDal, IItemTemplateDal templates, ICharacterItemDal items,
-        IMapEffectService? effects = null)
+        IMapEffectService? effects = null, ILogger<MapEffectPublisher>? logger = null)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
         _templates = templates;
         _items = items;
         _effects = effects;
+        _logger = logger;
     }
 
     /// <summary>Publishes the effects of a resolved exchange (<see cref="ForExchangeAsync"/>).</summary>
@@ -337,20 +394,98 @@ public sealed class MapEffectPublisher
     /// </summary>
     public async Task<MapEffectMessage?> PlayOnCharacterAsync(Guid tableId, int characterId, string effect, string? color = null)
     {
-        if (MapEffectNames.Normalize(effect) is not { } name || name == MapEffectNames.None)
+        var message = await OnCharacterAsync(tableId, characterId, effect, color);
+        if (message != null)
+            _effects?.Publish(message);
+        return message;
+    }
+
+    /// <summary>
+    /// What <see cref="PlayOnCharacterAsync"/> would publish (not published): <paramref name="effect"/>
+    /// on the character's token on the table's active scene, or null when the name isn't one that
+    /// plays at a point (<see cref="MapEffectNames.AtAPoint"/>'s rule: not "none", not one that
+    /// travels), nothing is up or the character has no token there.
+    /// </summary>
+    public async Task<MapEffectMessage?> OnCharacterAsync(Guid tableId, int characterId, string? effect, string? color = null)
+    {
+        if (PointEffect(effect) is not { } name || await ActiveTokensAsync(tableId) is not { } s)
             return null;
-        if (await ActiveTokensAsync(tableId) is not { } s || TokenOf(s.Tokens, characterId) is not { } token)
-            return null;
-        var message = new MapEffectMessage
+        return AtToken(tableId, s.SceneId, s.Tokens, characterId, name, color);
+    }
+
+    // A name that plays at a point (not "none", not one that travels), normalized; null otherwise
+    private static string? PointEffect(string? effect) =>
+        MapEffectNames.Normalize(effect) is { } name && name != MapEffectNames.None && !MapEffectNames.Travels(name) ? name : null;
+
+    // The message for a point effect at the character's token among the active scene's tokens (null: no token)
+    private static MapEffectMessage? AtToken(Guid tableId, int sceneId, IReadOnlyList<SceneTokenDto> tokens, int characterId, string name, string? color) =>
+        TokenOf(tokens, characterId) is not { } token ? null : new MapEffectMessage
         {
             TableId = tableId,
-            SceneId = s.SceneId,
+            SceneId = sceneId,
             Effect = name,
             From = new MapEffectPoint(token.X, token.Y, token.Id),
             Color = MapEffectNames.NormalizeColor(color)
         };
-        _effects?.Publish(message);
-        return message;
+
+    /// <summary>
+    /// Stage 25: an effect template's map effect (<paramref name="effect"/>, <paramref name="color"/>)
+    /// put on a character inside <paramref name="unitOfWork"/>: worked out now (the token where it
+    /// stands in the unit) and published once the unit commits (<see cref="IUnitOfWork.AfterCommit"/>;
+    /// never when it rolls back). Never fails the change that applied the template: anything going
+    /// wrong is logged and nothing plays.
+    /// </summary>
+    public async Task PlayOnCharacterAfterCommitAsync(IUnitOfWork unitOfWork, Guid tableId, int characterId, string? effect, string? color)
+    {
+        if (_effects == null || string.IsNullOrWhiteSpace(effect))
+            return;
+        try
+        {
+            if (await OnCharacterAsync(tableId, characterId, effect, color) is { } message)
+            {
+                var effects = _effects;
+                unitOfWork.AfterCommit(() => effects.Publish(message));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "The map effect {Effect} for character {CharacterId} at table {TableId} wasn't played", effect, characterId, tableId);
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="PlayOnCharacterAsync"/> for an effect template's map effect put on characters
+    /// outside a unit of work (a batch already committed): the table's active scene and its tokens are read
+    /// once, and each character's message built from them. Never fails, anything going wrong is logged.
+    /// </summary>
+    public async Task PlayTemplateEffectAsync(Guid tableId, IEnumerable<int> characterIds, string? effect, string? color)
+    {
+        if (_effects == null || PointEffect(effect) is not { } name)
+            return;
+        (int SceneId, IReadOnlyList<SceneTokenDto> Tokens)? scene;
+        try
+        {
+            scene = await ActiveTokensAsync(tableId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "The map effect {Effect} at table {TableId} wasn't played", effect, tableId);
+            return;
+        }
+        if (scene is not { } s)
+            return;
+        foreach (var characterId in characterIds.Distinct())
+        {
+            try
+            {
+                if (AtToken(tableId, s.SceneId, s.Tokens, characterId, name, color) is { } message)
+                    _effects.Publish(message);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "The map effect {Effect} for character {CharacterId} at table {TableId} wasn't played", effect, characterId, tableId);
+            }
+        }
     }
 
     // A name as the canvas gets it, "none" as no effect
@@ -368,23 +503,25 @@ public sealed class MapEffectPublisher
     // weapon's settings and its loaded round's now, as AttackOptions would have taken them
     private async Task<MapShotEffects> LookUpRangedEffectsAsync(TargetingAttackerData attack)
     {
-        var (weapon, ammo) = await RangedSettingsAsync(attack);
-        var effects = MapEffectChoice.ForWeapon(weapon, ammo);
+        var (template, weapon, ammo) = await RangedSettingsAsync(attack);
+        var effects = MapEffectChoice.ForWeapon(template, weapon, ammo);
         // An attack fired as an area one explodes, as the round or weapon would
         return attack.IsAOE && effects.Impact == MapEffectNames.Impact ? effects with { Impact = MapEffectNames.Explosion } : effects;
     }
 
-    // The weapon's ranged settings and its loaded round's (as AttackOptions finds the round: the
-    // ammunition template of the loaded ammo type); either null when unknown
-    private async Task<(RangedWeaponProperties? Weapon, AmmunitionProperties? Ammo)> RangedSettingsAsync(TargetingAttackerData attack)
+    // The weapon's template and ranged settings and its loaded round's (as AttackOptions finds the
+    // round: the ammunition template of the loaded ammo type); each null when unknown
+    private async Task<(ItemTemplate? Template, RangedWeaponProperties? Weapon, AmmunitionProperties? Ammo)> RangedSettingsAsync(TargetingAttackerData attack)
     {
+        ItemTemplate? template = null;
         RangedWeaponProperties? weapon = null;
         AmmunitionProperties? ammo = null;
         if (attack.WeaponTemplateId > 0)
         {
             try
             {
-                weapon = RangedWeaponProperties.FromJson((await _templates.GetTemplateAsync(attack.WeaponTemplateId)).CustomProperties);
+                template = await _templates.GetTemplateAsync(attack.WeaponTemplateId);
+                weapon = RangedWeaponProperties.FromJson(template.CustomProperties);
             }
             catch (NotFoundException)
             {
@@ -409,7 +546,7 @@ public sealed class MapEffectPublisher
                 // The weapon is gone: its template's
             }
         }
-        return (weapon, ammo);
+        return (template, weapon, ammo);
     }
 
     private static SceneTokenDto? TokenOf(IReadOnlyList<SceneTokenDto> tokens, int characterId) =>

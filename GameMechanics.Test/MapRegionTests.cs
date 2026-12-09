@@ -339,8 +339,12 @@ public class MapRegionTests : TestBase
         var view = await Portal<SceneView>().FetchAsync(w.TableId);
 
         Assert.IsTrue(view.HasScene);
-        // Nothing in a SceneView carries regions or triggers
-        Assert.IsFalse(typeof(SceneView).GetProperties().Any(p => p.Name.Contains("Region") || p.Name.Contains("Trigger")));
+        // Nothing in a SceneView carries regions or triggers, but the outlines of trap regions a player's
+        // characters found by searching (stage 22: never a name, notes or triggers), and none were found here
+        Assert.IsFalse(typeof(SceneView).GetProperties().Any(p => (p.Name.Contains("Region") && p.Name != nameof(SceneView.FoundRegions)) || p.Name.Contains("Trigger")));
+        Assert.AreEqual(0, view.FoundRegions!.Count);
+        CollectionAssert.AreEquivalent(new[] { "Id", "Shape", "Points", "Radius", "EqualityContract" },
+            typeof(SceneFoundRegion).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Select(p => p.Name).ToArray());
         await Denied(() => Portal<SceneRegions>().FetchAsync(w.TableId));
     }
 
@@ -592,6 +596,34 @@ public class MapRegionTests : TestBase
         await Portal<TriggerResolver>().ExecuteAsync(w.TableId, notice.Id, true);
         Assert.AreEqual(1, (await CharacterAsync(w.AlicePc)).Effects.Count(e => e.Name == "Prone"), "dismissing a notice applies nothing again");
         Assert.AreEqual(0, Prompts.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Automatic_TemplateNamesAMapEffect_PlaysAtTheTokenOnceApplied()
+    {
+        // Stage 25 (design/BATTLE_MAP.md "Built (stage 25)"): the template's map effect at the character's token
+        var w = await SetupAsync();
+        var templates = Services!.GetRequiredService<IEffectTemplateDal>();
+        var prone = (await templates.GetTemplateAsync(w.ProneId))!;
+        prone.MapEffect = "impact";
+        prone.MapEffectColor = "#ff0000";
+        await templates.SaveTemplateAsync(prone);
+        var trap = Trigger();
+        trap.Automatic = true;
+        trap.EffectTemplateId = w.ProneId;
+        trap.EffectName = "Prone";
+        await BandAsync(w, trap);
+        var received = new List<MapEffectMessage>();
+        using var _ = Services!.GetRequiredService<IMapEffectService>().Subscribe(w.TableId, m => { lock (received) received.Add(m); });
+
+        await MoveAsAliceAsync(w, 6, 2.5);
+
+        Assert.IsTrue((await CharacterAsync(w.AlicePc)).Effects.Any(e => e.Name == "Prone"));
+        var played = received.Single();
+        Assert.AreEqual(("impact", "#ff0000"), (played.Effect, played.Color));
+        Assert.AreEqual(w.AliceToken, played.From!.TokenId, "At Alia's token, seen only by who sees it");
+        var token = (await SceneDal.GetTokensAsync(w.SceneId)).Single(t => t.Id == w.AliceToken);
+        Assert.AreEqual((token.X, token.Y), (played.From.X, played.From.Y), "Where the token stands once moved");
     }
 
     [TestMethod]

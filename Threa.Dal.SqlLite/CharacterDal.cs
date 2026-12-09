@@ -36,6 +36,7 @@ namespace Threa.Dal.Sqlite
                         DELETE FROM SceneTokens WHERE CharacterId = @Id;
                         DELETE FROM SceneExploration WHERE CharacterId = @Id;
                         DELETE FROM CharacterPortraits WHERE CharacterId = @Id;
+                        DELETE FROM SceneFinds WHERE CharacterId = @Id;
                         DELETE FROM JoinRequests WHERE CharacterId = @Id;
                         DELETE FROM ItemEffects WHERE ItemId IN
                             (SELECT Id FROM CharacterItems WHERE OwnerCharacterId = @Id);

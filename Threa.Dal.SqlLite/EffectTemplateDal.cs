@@ -151,6 +151,17 @@ public class EffectTemplateDal : IEffectTemplateDal
             columns.Add("NextEffectJson");
             command.Parameters.AddWithValue("@NextEffectJson", nextEffectJson);
         }
+        // Likewise the map effect (stage 25's columns, after the migrations that seed templates)
+        if (template.MapEffect != null)
+        {
+            columns.Add("MapEffect");
+            command.Parameters.AddWithValue("@MapEffect", template.MapEffect);
+        }
+        if (template.MapEffectColor != null)
+        {
+            columns.Add("MapEffectColor");
+            command.Parameters.AddWithValue("@MapEffectColor", template.MapEffectColor);
+        }
         command.CommandText =
             $"INSERT INTO EffectTemplates ({string.Join(", ", columns)}) VALUES ({string.Join(", ", columns.ConvertAll(c => "@" + c))}) RETURNING Id";
         if (withId)
@@ -314,7 +325,9 @@ public class EffectTemplateDal : IEffectTemplateDal
                             IsSystem = @IsSystem,
                             IsActive = @IsActive,
                             UpdatedAt = @UpdatedAt,
-                            NextEffectJson = @NextEffectJson
+                            NextEffectJson = @NextEffectJson,
+                            MapEffect = @MapEffect,
+                            MapEffectColor = @MapEffectColor
                         WHERE Id = @Id
                     ";
 
@@ -334,6 +347,8 @@ public class EffectTemplateDal : IEffectTemplateDal
                     command.Parameters.AddWithValue("@IsActive", template.IsActive ? 1 : 0);
                     command.Parameters.AddWithValue("@UpdatedAt", template.UpdatedAt?.ToString("o") ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue("@NextEffectJson", NextEffect.ToJson(template.NextEffect) ?? (object)DBNull.Value);
+                    command.Parameters.AddWithValue("@MapEffect", template.MapEffect ?? (object)DBNull.Value);
+                    command.Parameters.AddWithValue("@MapEffectColor", template.MapEffectColor ?? (object)DBNull.Value);
 
                     await command.ExecuteNonQueryAsync();
                 }
@@ -402,7 +417,9 @@ public class EffectTemplateDal : IEffectTemplateDal
             IsActive = reader.GetInt32(reader.GetOrdinal("IsActive")) == 1,
             CreatedAt = DateTime.Parse(reader.GetString(reader.GetOrdinal("CreatedAt"))),
             UpdatedAt = reader.IsDBNull(reader.GetOrdinal("UpdatedAt")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("UpdatedAt"))),
-            NextEffect = reader.IsDBNull(reader.GetOrdinal("NextEffectJson")) ? null : NextEffect.FromJson(reader.GetString(reader.GetOrdinal("NextEffectJson")))
+            NextEffect = reader.IsDBNull(reader.GetOrdinal("NextEffectJson")) ? null : NextEffect.FromJson(reader.GetString(reader.GetOrdinal("NextEffectJson"))),
+            MapEffect = reader.IsDBNull(reader.GetOrdinal("MapEffect")) ? null : reader.GetString(reader.GetOrdinal("MapEffect")),
+            MapEffectColor = reader.IsDBNull(reader.GetOrdinal("MapEffectColor")) ? null : reader.GetString(reader.GetOrdinal("MapEffectColor"))
         };
     }
 }

@@ -8,7 +8,7 @@ namespace GameMechanics.Map;
 /// <summary>
 /// The settings the wall editor changes on one wall (the criterion of <see cref="MapWallEditor"/> and
 /// <see cref="SceneWallEditor"/>): its id, door kind, object outline, Move/Sight/Light, one-way side,
-/// cover and door state, and the door state the edit started from (<see cref="MapWallChanges.Update"/>
+/// cover, door state and (stage 22) a secret door's notice TV, and the door state the edit started from (<see cref="MapWallChanges.Update"/>
 /// changes the stored state only if the GM changed it). Not its ends, layer or import flag.
 /// </summary>
 public sealed class MapWallSettings : IMobileObject
@@ -26,6 +26,9 @@ public sealed class MapWallSettings : IMobileObject
     /// <summary>The door's state when the GM picked the wall to edit.</summary>
     public MapDoorState StateEditStartedFrom { get; set; }
 
+    /// <summary>A secret door's notice TV (stage 22; null: only the GM reveals it).</summary>
+    public int? NoticeTV { get; set; }
+
     /// <summary>The settings of an edited copy of a wall, and the state the edit started from.</summary>
     public static MapWallSettings From(MapWallDto wall, MapDoorState stateEditStartedFrom) => new()
     {
@@ -38,7 +41,8 @@ public sealed class MapWallSettings : IMobileObject
         Direction = wall.Direction,
         Cover = wall.Cover,
         DoorState = wall.DoorState,
-        StateEditStartedFrom = stateEditStartedFrom
+        StateEditStartedFrom = stateEditStartedFrom,
+        NoticeTV = wall.NoticeTV
     };
 
     /// <summary>A wall with these settings (no ends), for <see cref="MapWallChanges.Update"/>.</summary>
@@ -52,7 +56,8 @@ public sealed class MapWallSettings : IMobileObject
         Light = Light,
         Direction = Direction,
         Cover = Cover,
-        DoorState = DoorState
+        DoorState = DoorState,
+        NoticeTV = NoticeTV
     };
 
     public void GetState(SerializationInfo info)
@@ -67,6 +72,8 @@ public sealed class MapWallSettings : IMobileObject
         info.AddValue(nameof(Cover), (int)Cover);
         info.AddValue(nameof(DoorState), (int)DoorState);
         info.AddValue(nameof(StateEditStartedFrom), (int)StateEditStartedFrom);
+        info.AddValue("HasNoticeTV", NoticeTV.HasValue);
+        info.AddValue(nameof(NoticeTV), NoticeTV ?? 0);
     }
 
     public void SetState(SerializationInfo info)
@@ -81,6 +88,7 @@ public sealed class MapWallSettings : IMobileObject
         Cover = (MapWallCover)info.GetValue<int>(nameof(Cover));
         DoorState = (MapDoorState)info.GetValue<int>(nameof(DoorState));
         StateEditStartedFrom = (MapDoorState)info.GetValue<int>(nameof(StateEditStartedFrom));
+        NoticeTV = info.GetValue<bool>("HasNoticeTV") ? info.GetValue<int>(nameof(NoticeTV)) : null;
     }
 
     public void GetChildren(SerializationInfo info, MobileFormatter formatter)
