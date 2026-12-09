@@ -538,6 +538,75 @@ public class ExchangePaymentsTests : TestBase
         Assert.AreEqual((5, 9), await PoolsAsync(brigand));
     }
 
+    // The Brigand rests with 2 AP (a full-round action, #309): 4 AP held, FAT 5 (with FAT to recover)
+    private async Task RestAsync(int id)
+    {
+        var defender = await Characters.FetchAsync(id);
+        defender.Fatigue.Value = 5;
+        Services!.GetRequiredService<CombatService>().Rest(defender, 2);
+        _ = await defender.SaveAsync();
+    }
+
+    [TestMethod]
+    public async Task ActiveDefenseWhileResting_PaidFromTheHeldAp_ResolutionSpoilsTheRest()
+    {
+        // Attack 4dF+ = 0 (AV 12) vs dodge 4dF+ = +10 (TV 19): a miss, so no damage dice
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(0, 10));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await RestAsync(brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+
+        var locked = await Payments.LockInDefenseAsync(Caller, id, Dodge());
+        Assert.IsTrue(locked.Paid, locked.Message);
+        Assert.AreEqual(TargetingState.Resolved, Targeting.GetInteraction(id)!.State);
+        await Payments.SettleAsync(id);
+
+        var stored = await Characters.FetchAsync(brigand);
+        Assert.IsNull(FullRoundActions.Current(stored), "the active defense spoiled the rest");
+        Assert.AreEqual(3, stored.ActionPoints.Available, "6 - 2 rested - 1 dodge; the rest of the hold released");
+        Assert.AreEqual(0, stored.ActionPoints.Locked);
+        Assert.AreEqual(4, stored.Fatigue.Value, "the dodge's FAT");
+        Assert.AreEqual(0, stored.Fatigue.PendingHealing, "a spoiled rest recovers nothing");
+    }
+
+    [TestMethod]
+    public async Task ActiveDefenseWhileResting_CalledOff_RefundGoesBackToTheHold()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await RestAsync(brigand);
+        var id = await StartAsync(ligo, brigand);
+        Assert.IsTrue((await Payments.LockInDefenseAsync(Caller, id, Dodge())).Paid);
+        var paid = await Characters.FetchAsync(brigand);
+        Assert.AreEqual((0, 3), (paid.ActionPoints.Available, paid.ActionPoints.Locked));
+
+        await Payments.CancelAsync(id, "Cancelled by attacker");
+
+        var stored = await Characters.FetchAsync(brigand);
+        Assert.AreEqual(0, stored.ActionPoints.Available);
+        Assert.AreEqual(4, stored.ActionPoints.Locked, "the refund goes back to the hold");
+        Assert.AreEqual(5, stored.Fatigue.Value);
+        Assert.AreEqual(FullRoundActionKind.Rest, FullRoundActions.Current(stored)?.Payload.Kind, "a called-off exchange doesn't spoil it");
+    }
+
+    [TestMethod]
+    public async Task LockInAttackAsync_WhileResting_RefusedSayingWhy()
+    {
+        Init();
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await RestAsync(ligo);
+        var id = await StartAsync(ligo, brigand);
+
+        var result = await Payments.LockInAttackAsync(Caller, id);
+
+        Assert.IsFalse(result.Paid);
+        StringAssert.Contains(result.Message, "Ligo is taking a full-round action (Rest)");
+    }
+
     [TestMethod]
     public async Task SettleAsync_ResolvedWithNoAcceptAndNoPage_HitAppliedOnceToTheStoredDefender()
     {

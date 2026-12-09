@@ -343,6 +343,10 @@
         var choice = Choice;
         if (!choice.CanDefend) return;
 
+        // An active defense spoils a full-round action holding the round, which gives back its AP
+        // to pay with (the dialog above asked)
+        string? spoiled = choice.RequiresCost ? CombatService.SpoilFullRoundActionForDefense(Character) : null;
+
         // An active defense pays and takes the multiple-action penalty (read before the action
         // is counted); parry in parry mode is free and takes none
         var roll = choice.RequiresCost
@@ -353,7 +357,7 @@
         int diceRoll = roll.Roll;
         int tv = roll.Total;
         // An active defense (a dodge or a parry) ends concentration
-        concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
+        concentrationNote = spoiled ?? CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
         defenseResult = new DefenseResultData
         {
@@ -382,11 +386,14 @@
         // attribute, so a TV read after it could differ from what the screen showed)
         int attackTV = choice.ShieldBlockAttackTV;
 
+        // A shield block spoils a full-round action holding the round, which gives back its AP to pay with
+        string? spoiled = CombatService.SpoilFullRoundActionForDefense(Character);
+
         // Pays, then rolls Shield AS + boost + multiple-action penalty vs TV 8 (the same roll as
         // a targeted exchange's block)
         var block = CombatService.ShieldBlock(Character, ShieldSkillAS, choice.Cost, boostValue);
         // A shield block is an active defense: it ends concentration
-        concentrationNote = CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
+        concentrationNote = spoiled ?? CombatService.CheckConcentrationUnderAttack(Character, activeDefense: true, 0, 0);
 
         // The block goes with a hit to damage resolution
         defenseResult = new DefenseResultData

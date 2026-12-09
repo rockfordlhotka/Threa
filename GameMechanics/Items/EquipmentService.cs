@@ -86,7 +86,8 @@ public class EquipmentService
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't {what}.";
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT to {what} ({Describe(cost)}).";
+            return Combat.FullRoundActions.HeldRefusal(character)
+                ?? $"{character.Name} doesn't have the AP and FAT to {what} ({Describe(cost)}).";
         return null;
     }
 

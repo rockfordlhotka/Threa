@@ -69,6 +69,10 @@ Move up to **Range 5 (25 meters)**:
 - Unlike other full-round actions, the movement happens during the round as the token is moved (the
   movement is the action); an **active defense** (allowed, paid from the held AP) spoils it: no more
   movement this round
+- Built (issue #309 stage 1): `CombatService.Sprint` with `SprintKind.FullRound` starts a full-round
+  action of kind Sprint (`FullRoundActions`); `TokenMover` refuses a metered move of a token whose
+  round sprint is a full-round one once that action isn't running ("X's full-round sprint was spoiled:
+  no more movement this round")
 - Maximum distance a human can cover in one round
 - Used for fleeing, charging across open ground, or pursuit
 

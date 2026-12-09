@@ -5,7 +5,7 @@
         <i class="bi bi-cup-hot"></i> <strong>Rest</strong>
     </div>
     <div class="card-body text-center">
-        <p>Rest instead of acting this round: each AP you rest with recovers 1 FAT.</p>
+        <p>Rest instead of acting this round: each AP you rest with recovers 1 FAT at the end of the round.</p>
         <div class="d-flex justify-content-center align-items-center gap-2 mb-2">
             <button class="btn btn-sm btn-outline-secondary" @onclick="() => restPoints = Math.Max(1, restPoints - 1)"
                     disabled="@(restPoints <= 1)" title="Rest with less AP">
@@ -27,6 +27,13 @@
         else
         {
             <p class="small text-muted">You can't act again this round.</p>
+        }
+        <p class="small text-muted">
+            Resting takes the whole round: an active defense spoils it (no FAT recovered). A passive defense doesn't.
+        </p>
+        @if (Character != null && GameMechanics.Effects.Behaviors.ConcentrationBehavior.IsConcentrating(Character))
+        {
+            <div class="alert alert-warning py-1 small">Resting ends your concentration.</div>
         }
         <div class="d-flex justify-content-center gap-2">
             <button class="btn btn-success" @onclick="() => OnConfirm.InvokeAsync(restPoints)" disabled="@(!CombatView.CanRest(Character))">

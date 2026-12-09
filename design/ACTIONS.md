@@ -385,17 +385,44 @@ resting are full-round actions under this rule instead of rules of their own.
   moved; spoiling it (an active defense) ends its movement for the round.
 - **Rest**: its FAT healing comes at the end of the round anyway; spoiling it drops the healing.
 
-**Not built yet.** Today only the full-round sprint and rest behave this way (each its own rule in
-`CombatService`, `ActionPoints.HoldRestOfRound`), and an active defense can't be paid while their AP
-is held. Plan, one PR each:
+**Built (stage 1, issue #309).** The rule is `GameMechanics/Combat/FullRoundActions.cs`:
 
-1. **The rule**: an action's `Takes` in `CombatService` (refusals for a full-round action after
-   acting, buying back or spending AP; the cost paid, the rest held; a casting-time concentration of
-   1 or N rounds carrying the deferred action); an active defense paid from held AP breaking it;
-   the full-round sprint and rest moved onto it; the round timeline shows "until the end of the round".
-2. **The settings**: `Takes`/`TakesRounds` on skill definitions (the skill editor; existing skills
-   One action), on item uses and toggles (the item effect dialog), and on the GM's ad hoc actions;
-   Use Skill, Activate, the inventory's Use and the NPC agent's tools honor it.
+- A full-round action is a casting-time concentration of type `FullRoundAction`, 1 round long (N for
+  N rounds), whose deferred action is a `FullRoundActionPayload` (kind `Sprint`, `Rest` or `Action`,
+  name, rounds, a rest's AP). `CombatService` starts one (`Sprint` with `SprintKind.FullRound`,
+  `Rest`, and `TakeLongAction(character, name, rounds, cost)`, which stage 2 wires to the screens):
+  refused by `FullRoundActions.Refusal` (can't act; acted, bought back or spent AP this round); it ends
+  any other concentration and parry mode, adds the concentration, pays, then holds the rest of the AP
+  (`ActionPoints.HoldRestOfRound`).
+- It completes inside the effects' end of round (`ConcentrationBehavior.OnExpire`), before the pools
+  apply: a rest's FAT goes into the pending pool there, so it starts landing that round. The time
+  system logs a generic action as "X's name takes effect" (GM-only for a hidden NPC); a sprint or rest
+  says nothing more. Solo play logs it the same way.
+- Any removal of the concentration spoils it (a drop, the GM's removal, an active defense,
+  incapacitation): the held AP comes back (`ActionPoints.ReleaseHeld`), the cost stays spent, the
+  action doesn't happen.
+- While the AP is held, other AP-paid actions are refused with "X is taking a full-round action
+  (Rest): drop it first, which spoils it" (`FullRoundActions.HeldRefusal`, wherever "no AP" was said).
+- An active defense may be paid from the held AP (`CombatService.CanPayActiveDefense`; `DefenseOptions`
+  counts it). In a targeted exchange the AP is taken from the hold when the defense locks in
+  (`TargetingDefenderData.PaidFromHeldAP`), and the action is spoiled when the exchange resolves (an
+  active defense breaks concentration then); a called-off defense's refund goes back to the hold. The
+  Play page's local Defend screen spoils it at once, after its usual confirmation
+  (`CombatService.SpoilFullRoundActionForDefense`).
+- The round timeline shows who is taking one and until when (`TableCharacterInfo.FullRoundAction`,
+  `FullRoundUntil`: "until the end of the round", "round 2 of 3, until the end of round 3"); the
+  concentration indicator says the same, with its Drop button.
+- On the battle map, a token whose full-round sprint was spoiled moves no further that round.
+
+Defaults taken in stage 1 (questions on the PR): a rest, like a full-round sprint, ends any other
+concentration (a post-use one with its interruption penalty); End Combat gives the held AP back
+(`ClearRoundState`) while the concentration runs on and completes at the next round or time skip; a
+rest or sprint taken before this was deployed keeps the old way (AP held, no concentration) until the
+round ends.
+
+**Stage 2** (not built): `Takes`/`TakesRounds` on skill definitions (the skill editor; existing skills
+One action), on item uses and toggles (the item effect dialog), and on the GM's ad hoc actions; Use
+Skill, Activate, the inventory's Use and the NPC agent's tools honor it.
 
 ### Outside Combat
 

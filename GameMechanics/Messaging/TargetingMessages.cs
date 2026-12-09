@@ -640,6 +640,12 @@ public class TargetingDefenderData
     public string? ParryModeSkillName { get; set; }
 
     /// <summary>
+    /// The AP of this active defense paid out of the AP a full-round action held (0 when none). Set by
+    /// <see cref="CombatService.PayDefenseCost"/>, so a refund puts it back in the hold while the action still runs.
+    /// </summary>
+    public int PaidFromHeldAP { get; set; }
+
+    /// <summary>
     /// The defender's damage class (1 = human scale). Damage from a weapon of the same
     /// class applies as rolled; each class of difference is a factor of 10.
     /// </summary>

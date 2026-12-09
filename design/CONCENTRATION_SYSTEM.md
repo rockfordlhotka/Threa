@@ -244,6 +244,13 @@ The concentration effect stores the pending action in its BehaviorState:
 | **RitualComplete** | Ritual ID, participants | Apply ritual effects to all participants |
 | **ItemActivate** | Item ID, activation parameters | Trigger item's one-time effect |
 | **SkillPrepare** | Skill ID, action parameters | Execute prepared skill action |
+| **FullRoundAction** | `FullRoundActionPayload`: kind (Sprint, Rest, Action), name, rounds, a rest's AP | A rest's FAT recovery into the pending pool; the time system logs "X's name takes effect" for an Action |
+
+**Full-round actions** (design/ACTIONS.md "How Long an Action Takes", issue #309) are casting-time
+concentration of type `FullRoundAction`, 1 round (or N) long. Unlike the others, starting one holds
+the rest of the round's AP, and ending it early in its first round (any removal: an action, a drop,
+an active defense, the GM, incapacitation) gives the held AP back (`ActionPoints.ReleaseHeld`) while
+what it cost stays spent. An active defense may be paid from the held AP (and spoils it).
 
 ### Examples
 

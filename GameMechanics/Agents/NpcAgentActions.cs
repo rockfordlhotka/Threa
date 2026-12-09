@@ -791,7 +791,7 @@ public class NpcAgentActions
         if (npc.CannotActReason is { } cannotAct)
             throw new AgentActionException($"{cannotAct}: {npc.Name} can't act.");
         if (!npc.ActionPoints.CanPay(cost))
-            throw new AgentActionException($"{npc.Name} can't pay for the check ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
+            throw new AgentActionException(Combat.FullRoundActions.HeldRefusal(npc) ?? $"{npc.Name} can't pay for the check ({Describe(cost)}); it has {npc.ActionPoints.Available} AP and {npc.Fatigue.Value} FAT.");
         return new CheckPlan(npc, $"makes a {name} check (AS {ActionAbilityScore.ForAttribute(npc, name)})");
     }
 
@@ -1026,7 +1026,7 @@ public class NpcAgentActions
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't rest now: {ex.Message}", proposal.Id);
         }
 
-        string done = $"{npc.Name} rests with {ap} AP, recovering some fatigue.";
+        string done = $"{npc.Name} rests with {ap} AP: {ap} FAT recovered at the end of the round, unless an active defense spoils it.";
         _activityLog.Publish(tableId, done, TableTimeService.GmSource, ActivityCategory.Health);
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
     }

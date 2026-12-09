@@ -183,8 +183,8 @@ public class ItemActivationService
             if (character.CannotActReason is { } cannotAct)
                 throw new InvalidOperationException($"{cannotAct}: {character.Name} can't turn {effect.Name} {(on ? "on" : "off")}.");
             if (character.ActionPoints.Available < effect.ToggleApCost)
-                throw new InvalidOperationException(
-                    $"{character.Name} doesn't have the AP to turn {effect.Name} {(on ? "on" : "off")} ({effect.ToggleApCost} AP).");
+                throw new InvalidOperationException(Combat.FullRoundActions.HeldRefusal(character)
+                    ?? $"{character.Name} doesn't have the AP to turn {effect.Name} {(on ? "on" : "off")} ({effect.ToggleApCost} AP).");
         }
 
         return async () =>
@@ -221,8 +221,8 @@ public class ItemActivationService
         if (character.CannotActReason is { } cannotAct)
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't use {name}.");
         if (!character.ActionPoints.CanPay(cost))
-            throw new InvalidOperationException(
-                $"{character.Name} doesn't have the AP and FAT to use {name} ({EquipmentService.Describe(cost)}).");
+            throw new InvalidOperationException(Combat.FullRoundActions.HeldRefusal(character)
+                ?? $"{character.Name} doesn't have the AP and FAT to use {name} ({EquipmentService.Describe(cost)}).");
 
         return async () =>
         {

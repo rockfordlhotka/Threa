@@ -53,7 +53,7 @@ public sealed class DefenseOptions
     /// <summary>The defender's damage class (1 = human scale).</summary>
     public int DamageClass { get; private init; } = 1;
 
-    /// <summary>AP the defender has.</summary>
+    /// <summary>AP the defender has for a defense (with what a full-round action holds this round).</summary>
     public int AvailableAP { get; private init; }
 
     /// <summary>FAT the defender has.</summary>
@@ -152,7 +152,11 @@ public sealed class DefenseOptions
             ShieldName = shield == null ? null : shield.Item.CustomName ?? shield.Template.Name,
             ShieldAS = SkillLookup.Resolve(character, CombatService.ShieldSkillName, skills)?.AbilityScore ?? 0,
             DamageClass = Math.Max(1, character.DamageClass),
-            AvailableAP = character.ActionPoints.Available,
+            // An active defense may be paid from the AP a full-round action holds this round (it spoils
+            // the action: CombatService.CanPayActiveDefense); free parries come only from parry mode,
+            // which a full-round action ended
+            AvailableAP = character.ActionPoints.Available
+                + (FullRoundActions.Current(character) is { IsFirstRound: true } ? character.ActionPoints.Locked : 0),
             AvailableFAT = character.Fatigue.Value,
             MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
             IsPassedOut = character.IsPassedOut,

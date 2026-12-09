@@ -50,6 +50,9 @@ public partial class ConcentrationIndicator : ComponentBase
     }
 
     private bool IsCastingTime => State?.ConcentrationType is "MagazineReload" or "SpellCasting" or "RitualPreparation";
+
+    // A full-round (or N-round) action: shown by how long it lasts (design/ACTIONS.md "How Long an Action Takes")
+    private GameMechanics.Combat.FullRoundActionInfo? FullRound => GameMechanics.Combat.FullRoundActions.From(State);
     private bool IsSustained => State?.ConcentrationType is "SustainedSpell" or "SustainedAbility" or "MentalControl";
 
     private int CurrentProgress => State?.CurrentProgress ?? 0;
@@ -100,6 +103,7 @@ public partial class ConcentrationIndicator : ComponentBase
         State?.SpellName is { Length: > 0 } spell ? spell
         : State?.ConcentrationType is "PreUseSkill" or "PostUseSkill"
             && SkillUsePayload.FromJson(State.DeferredActionPayload)?.SkillName is { Length: > 0 } skill ? skill
+        : FullRound is { } fullRound ? fullRound.Name
         : GetConcentrationName();
 
     private string? PenaltyDescription =>

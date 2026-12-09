@@ -244,7 +244,8 @@ public class WeaponReloadService
         if (PlanReload(weapon, source).Rounds <= 0)
             return $"{weapon.Name} is already full.";
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT"
+            return FullRoundActions.HeldRefusal(character)
+                ?? $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT"
                 + (source.RetrievalAP > 0 ? $", including {source.RetrievalAP} AP to get {source.Name} out of {source.StowedIn})." : ").");
         return null;
     }
@@ -325,7 +326,7 @@ public class WeaponReloadService
         if (rounds is < 1)
             return "Unload at least one round.";
         if (!character.ActionPoints.CanPay(cost))
-            return $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT).";
+            return CombatService.CannotPay(character, cost);
         return null;
     }
 

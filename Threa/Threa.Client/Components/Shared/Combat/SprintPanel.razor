@@ -21,7 +21,8 @@
                    checked="@(kind == SprintKind.FullRound)" @onchange="() => kind = SprintKind.FullRound" />
             <label class="form-check-label" for="sprint-kind-full">
                 <strong>Full-round sprint</strong>: up to @Sprinting.FullRoundMeters m. Only before you act this
-                round; your other AP is held and you can't act again until the next round.
+                round; your other AP is held and you can't act again until the next round. An active defense
+                spoils it: no more movement this round.
             </label>
         </div>
         <div class="d-flex gap-3 mb-2">

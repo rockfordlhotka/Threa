@@ -660,7 +660,7 @@ public class NpcAgentActionTests : TestBase
     }
 
     [TestMethod]
-    public async Task Rest_GmApproves_QueuesFatRecoveryAndHoldsTheRound()
+    public async Task Rest_GmApproves_StartsTheRestAndHoldsTheRound()
     {
         var s = await SetupAsync();
         await TireBrigandAsync(s);
@@ -674,7 +674,9 @@ public class NpcAgentActionTests : TestBase
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var brigand = await FetchAsync(s.Brigand);
-        Assert.AreEqual(2, brigand.Fatigue.PendingHealing, "1 FAT per AP rested, at the end of the round");
+        // 1 FAT per AP rested comes when the rest (a full-round action, saved) completes at the end of the round
+        Assert.AreEqual(0, brigand.Fatigue.PendingHealing);
+        Assert.AreEqual(2, FullRoundActions.Current(brigand)?.Payload.RestPoints);
         Assert.AreEqual(0, brigand.ActionPoints.Available, "The round's other AP is held");
         Assert.AreEqual(4, brigand.ActionPoints.Locked);
         Assert.AreEqual(5, brigand.Fatigue.Value, "Nothing is paid");

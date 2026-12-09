@@ -274,7 +274,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Proposes that one of your NPCs rests instead of acting this round, as a player's Rest: it rests with " +
                  "1 AP or more (up to the AP it has), each recovering 1 FAT at the end of the round, and the round's " +
                  "other AP is held. Only before the NPC has acted or spent AP this round, and only with FAT to recover " +
-                 "(a passed-out or dead NPC can't). Resting ends parry mode." + WaitsForGm)]
+                 "(a passed-out or dead NPC can't). It's a full-round action: it ends concentration and parry mode, " +
+                 "and an active defense this round spoils it (no FAT recovered)." + WaitsForGm)]
     public async Task<AgentActionResult> RestAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,

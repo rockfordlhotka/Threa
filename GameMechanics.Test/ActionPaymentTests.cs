@@ -144,7 +144,8 @@ public class ActionPaymentTests : TestBase
         Assert.AreEqual(0, c.ActionPoints.Available);
         Assert.AreEqual(4, c.ActionPoints.Locked);
         Assert.AreEqual(2, c.ActionPoints.Spent);
-        Assert.AreEqual(2, c.Fatigue.PendingHealing);
+        Assert.AreEqual(0, c.Fatigue.PendingHealing, "The payment only: a rest's recovery comes when its full-round action completes");
+        Assert.AreEqual(0, c.ActionPoints.ActionsTakenThisRound, "Resting is paid as a cost that isn't an action");
         Assert.IsFalse(c.ActionPoints.CanRest, "Resting once uses the round's rest");
         Assert.IsFalse(c.ActionPoints.CanPay(ActionCostType.TwoAP));
     }

@@ -214,7 +214,7 @@ public sealed class ExchangePayments : IDisposable
                 if (await ActingForRefusalAsync(sp, stored, interaction.TableId) is { } notYours)
                     return notYours;
                 if (!combat.CanPayAttackCost(stored, data))
-                    return "Not enough AP or FAT left for this attack.";
+                    return FullRoundActions.HeldRefusal(stored) ?? "Not enough AP or FAT left for this attack.";
                 combat.PayAttackCost(stored, data);
                 _ = await stored.SaveAsync();
                 return (string?)null;
@@ -319,7 +319,8 @@ public sealed class ExchangePayments : IDisposable
                     DefenseCostType = data.DefenseCostType,
                     APBoost = data.APBoost,
                     FATBoost = data.FATBoost,
-                    ParryModeSkillName = data.ParryModeSkillName
+                    ParryModeSkillName = data.ParryModeSkillName,
+                    PaidFromHeldAP = data.PaidFromHeldAP
                 }
             };
             return await ConfirmPaidAsync(books, interaction, ExchangeSide.Defender, payment, caller,
@@ -806,7 +807,7 @@ public sealed class ExchangePayments : IDisposable
             if (stored.CannotActReason is { } cannotAct)
                 return ($"{cannotAct}: {stored.Name} can't attack.", null);
             if (!combat.CanPayAttackCost(stored, attack))
-                return ("Not enough AP or FAT left for this attack.", null);
+                return (FullRoundActions.HeldRefusal(stored) ?? "Not enough AP or FAT left for this attack.", null);
             var broke = CombatService.EndConcentrationForAction(stored, "Took action");
             combat.PayAttackCost(stored, attack);
             _ = await stored.SaveAsync();

@@ -77,7 +77,7 @@ namespace GameMechanics
       if (Parent is CharacterEdit character)
         RecalculateRecovery(character);
 
-      // AP locked by resting comes back in full. Recovery can bring Available up to Max but not
+      // AP held by a full-round action (a rest, a full-round sprint) comes back in full. Recovery can bring Available up to Max but not
       // past it, and never takes away AP a character already has above Max (ACTION_POINTS.md:
       // recovered AP can't exceed Max AP; Max isn't a cap on Available itself).
       var restored = Available + Locked;
@@ -118,9 +118,11 @@ namespace GameMechanics
     public bool CanRest => Spent == 0 && ActionsTakenThisRound == 0 && Available >= 1;
 
     /// <summary>
-    /// Rests with <paramref name="points"/> AP: that much FAT healing is queued, and the rest of
-    /// the character's available AP is locked until the end of the round (it comes back in full
-    /// then). Not allowed once the character has acted or spent AP this round.
+    /// Pays for a rest with <paramref name="points"/> AP (spent, not counted as an action) and holds
+    /// the rest of the character's available AP until the end of the round (it comes back in full
+    /// then). Not allowed once the character has acted or spent AP this round. The FAT it recovers
+    /// isn't queued here: a rest is a full-round action, and its recovery lands when it completes at
+    /// the end of the round (<see cref="Combat.CombatService.Rest"/>, <see cref="Combat.FullRoundActions"/>).
     /// </summary>
     public void Rest(int points)
     {
@@ -130,23 +132,53 @@ namespace GameMechanics
         throw new InvalidOperationException("Insufficient AP");
       if (Spent > 0 || ActionsTakenThisRound > 0)
         throw new InvalidOperationException("Action already taken");
-      var character = Character;
-      character.Fatigue.PendingHealing += points;
       Available -= points;
       Spent += points;
-      Locked += Available;
-      Available = 0;
+      HoldRestOfRound();
     }
 
     /// <summary>
     /// Holds the rest of the character's available AP until the end of the round (it comes back
-    /// in full then, as a rest's does), so nothing else can be paid this round: a full-round
-    /// sprint (MOVEMENT.md "Full-Round Sprint").
+    /// in full then), so nothing else can be paid this round: a full-round action
+    /// (<see cref="Combat.FullRoundActions"/>: a full-round sprint, a rest).
     /// </summary>
     public void HoldRestOfRound()
     {
       Locked += Available;
       Available = 0;
+    }
+
+    /// <summary>
+    /// Gives back the AP a full-round action held, when it's spoiled before the end of the round
+    /// (dropped, broken by an active defense, removed): the character can act with it again. The cost
+    /// already paid stays spent.
+    /// </summary>
+    public void ReleaseHeld()
+    {
+      Available += Locked;
+      Locked = 0;
+    }
+
+    /// <summary>
+    /// Takes <paramref name="points"/> of the held AP back to pay for an active defense, which a
+    /// full-round action allows (and which spoils it: <see cref="Combat.CombatService.PayDefenseCost"/>).
+    /// </summary>
+    public void TakeFromHeld(int points)
+    {
+      points = Math.Clamp(points, 0, Locked);
+      Locked -= points;
+      Available += points;
+    }
+
+    /// <summary>
+    /// Holds <paramref name="points"/> of the available AP again: a refunded active defense that was
+    /// paid from held AP, while the full-round action is still running.
+    /// </summary>
+    public void ReturnToHeld(int points)
+    {
+      points = Math.Clamp(points, 0, Available);
+      Available -= points;
+      Locked += points;
     }
 
     /// <summary>

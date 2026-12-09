@@ -306,7 +306,7 @@ public class CombatServiceTests : TestBase
     private const int TiredFat = 5;
 
     [TestMethod]
-    public void Rest_InParryMode_QueuesFatRecoveryHoldsTheRoundAndEndsParryMode()
+    public void Rest_InParryMode_StartsAFullRoundActionHoldsTheRoundAndEndsParryMode()
     {
         var (service, c) = Setup();
         c.Fatigue.Value = TiredFat;
@@ -315,10 +315,27 @@ public class CombatServiceTests : TestBase
 
         service.Rest(c, 2);
 
-        Assert.AreEqual(2, c.Fatigue.PendingHealing);
+        Assert.AreEqual(0, c.Fatigue.PendingHealing, "The recovery comes at the end of the round, when the rest completes");
+        Assert.AreEqual(FullRoundActionKind.Rest, FullRoundActions.Current(c)?.Payload.Kind);
         Assert.AreEqual(0, c.ActionPoints.Available);
         Assert.AreEqual(4, c.ActionPoints.Locked);
         Assert.IsFalse(GameMechanics.Effects.Behaviors.CombatStanceBehavior.IsInParryMode(c));
+    }
+
+    [TestMethod]
+    public void Rest_EndOfRound_RecoversTheFatThatRound()
+    {
+        var (service, c) = Setup();
+        c.Fatigue.Value = TiredFat;
+        c.Vitality.Value = 4; // no per-round FAT recovery at VIT 4 (a minute's mark isn't crossed)
+
+        service.Rest(c, 2);
+        c.EndOfRound(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>(), _dice);
+
+        // Rested 2 AP: 2 FAT into the pending pool this round, which applies half a round, starting now
+        Assert.AreEqual(TiredFat + 2, c.Fatigue.Value + c.Fatigue.PendingHealing);
+        Assert.IsTrue(c.Fatigue.Value > TiredFat, "some of it applied the same round");
+        Assert.IsNull(c.GetConcentrationEffect());
     }
 
     [TestMethod]

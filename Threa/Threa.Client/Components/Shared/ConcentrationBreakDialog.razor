@@ -11,7 +11,17 @@
 
         <div class="concentration-details card p-3 mb-3">
             <h5 class="mb-2">@GetConcentrationName()</h5>
-            @if (IsCastingTime)
+            @if (!string.IsNullOrEmpty(FullRoundDescription))
+            {
+                <p class="text-muted mb-0">
+                    <i class="bi bi-hourglass-split"></i>
+                    @FullRoundDescription
+                </p>
+                <p class="text-warning mb-0">
+                    <small>Breaking it spoils it: it doesn't happen, and what it cost isn't refunded.</small>
+                </p>
+            }
+            else if (IsCastingTime)
             {
                 <p class="text-muted mb-0">
                     <i class="bi bi-clock"></i>
@@ -119,6 +129,12 @@
     [Parameter]
     public string? PenaltyDescription { get; set; }
 
+    /// <summary>
+    /// A full-round action's name and how long it lasts ("Rest: until the end of the round"), or empty
+    /// </summary>
+    [Parameter]
+    public string? FullRoundDescription { get; set; }
+
     private bool IsCastingTime => ConcentrationType == "MagazineReload"
         || ConcentrationType == "SpellCasting"
         || ConcentrationType == "RitualPreparation"
@@ -184,7 +200,9 @@
             { nameof(FatDrainPerRound), state.FatDrainPerRound },
             { nameof(VitDrainPerRound), state.VitDrainPerRound },
             { nameof(PenaltyDescription), ConcentrationBehavior.InterruptionPenalty(state) is { } penalty
-                ? ConcentrationBehavior.DescribePenalty(penalty) : "" }
+                ? ConcentrationBehavior.DescribePenalty(penalty) : "" },
+            { nameof(FullRoundDescription), GameMechanics.Combat.FullRoundActions.From(state) is { } fullRound
+                ? GameMechanics.Combat.FullRoundActions.Describe(fullRound) : "" }
         };
 
         var result = await dialogService.OpenAsync<ConcentrationBreakDialog>(
