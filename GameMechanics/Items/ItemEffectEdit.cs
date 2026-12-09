@@ -195,8 +195,15 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
 
         BusinessRules.AddRule(new Required(NameProperty) { MessageText = "Effect name is required." });
         BusinessRules.AddRule(new TriggerRequiredRule(TriggerProperty));
-        BusinessRules.AddRule(new Combat.ActionTakesRule(ToggleTakesProperty, ToggleTakesRoundsProperty));
+        // How long switching on takes matters (and is shown) only for a switchable effect
+        BusinessRules.AddRule(new Lambda(ToggleTakesProperty, context =>
+        {
+            if (context.Target is ItemEffectEdit effect && effect.ReadProperty(IsToggleableProperty)
+                && Combat.ActionDuration.Refusal(effect.ReadProperty(ToggleTakesProperty), effect.ReadProperty(ToggleTakesRoundsProperty)) is { } refusal)
+                context.AddErrorResult(refusal);
+        }));
         BusinessRules.AddRule(new Dependency(ToggleTakesRoundsProperty, ToggleTakesProperty));
+        BusinessRules.AddRule(new Dependency(IsToggleableProperty, ToggleTakesProperty));
     }
 
     private string BuildEffectSummary()

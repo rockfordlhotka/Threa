@@ -36,6 +36,10 @@ public static class GameRules
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
 
+    /// <summary>The fewest rounds an action that takes several rounds takes (design/ACTIONS.md "How Long an Action
+    /// Takes": one round is a full round, its own setting).</summary>
+    public const int MinMultiRoundActionRounds = 2;
+
     /// <summary>
     /// The lowest base value a player can give an attribute during creation (10 + 4dF rolls 6-14).
     /// </summary>

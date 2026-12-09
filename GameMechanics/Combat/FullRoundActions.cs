@@ -13,7 +13,7 @@ namespace GameMechanics.Combat;
 public static class ActionDuration
 {
     /// <summary>The fewest rounds a <see cref="ActionTakes.Rounds"/> setting takes.</summary>
-    public const int MinRounds = 2;
+    public const int MinRounds = GameRules.MinMultiRoundActionRounds;
 
     /// <summary>The rounds a full-round action with this setting runs: 0 (one action), 1 (a full round) or N (2 or more).</summary>
     public static int Rounds(ActionTakes takes, int takesRounds) => takes switch
@@ -204,6 +204,9 @@ public static class FullRoundActions
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't act.";
+        // One already holds this round (a free one spends nothing): drop it first, which spoils it
+        if (Current(character) is { IsFirstRound: true } running)
+            return $"{character.Name} is already taking a full-round action ({running.Name}) this round: drop it first, which spoils it.";
         if (character.ActionPoints.ActionsTakenThisRound > 0 || character.ActionPoints.Spent > 0)
             return $"{character.Name} has already acted or spent AP this round: {what} takes the whole round.";
         return null;

@@ -310,9 +310,18 @@ public class ItemActivationService
         };
     }
 
-    // Applies the item's On Use effects and uses up a consumable; returns what the log adds (": Healing (3 rounds)")
+    // Uses up a consumable, then applies the item's On Use effects (none if it couldn't be used up); returns what the
+    // log adds (": Healing (3 rounds)")
     private async Task<string> ApplyUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template, string name, bool usedUp)
     {
+        if (usedUp)
+        {
+            item.StackSize -= 1;
+            var result = await _items.UpdateItemAsync(character.Id, item);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage ?? $"{name} couldn't be used up.");
+        }
+
         // A used-up item's effects outlive it, so they don't point at it
         var applied = new List<string>();
         foreach (var definition in OnUseEffects(template))
@@ -321,14 +330,6 @@ public class ItemActivationService
                 character.CurrentGameTimeSeconds);
             if (character.Effects.AddEffect(effect))
                 applied.Add(definition.DurationRounds is { } rounds ? $"{definition.Name} ({rounds} rounds)" : definition.Name);
-        }
-
-        if (usedUp)
-        {
-            item.StackSize -= 1;
-            var result = await _items.UpdateItemAsync(character.Id, item);
-            if (!result.Success)
-                throw new InvalidOperationException(result.ErrorMessage ?? $"{name} couldn't be used up.");
         }
 
         return applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
@@ -346,6 +347,9 @@ public class ItemActivationService
         string what = payload.Kind == FullRoundActionKind.ItemToggle ? $"turning {payload.EffectName} on" : payload.Name;
         try
         {
+            // As a check isn't rolled for a character who can't act now (CompleteFullRoundCheck)
+            if (character.CannotActReason is { } cannotAct)
+                throw new InvalidOperationException(cannotAct);
             if (payload.ItemId is not { } itemId)
                 throw new InvalidOperationException("no item was recorded");
             CharacterItem item;

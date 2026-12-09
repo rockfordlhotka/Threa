@@ -248,7 +248,12 @@ else
                         <td><label for="skillTakes">Using it takes</label></td>
                         <td>
                             <Threa.Client.Components.Shared.ActionTakesPicker Id="skillTakes"
-                                @bind-Takes="vm.Model.Takes" @bind-Rounds="vm.Model.TakesRounds" />
+                                @bind-Takes="vm.Model.Takes" @bind-Rounds="vm.Model.TakesRounds"
+                                Disabled="@(!vm.Model.CanTakeLonger && vm.Model.Takes == Threa.Dal.Dto.ActionTakes.OneAction)" />
+                            @if (!vm.Model.CanTakeLonger)
+                            {
+                                <div class="small text-muted">Combat and medical skills take one action (attacks and treatment don't wait for the end of the round).</div>
+                            }
                             <span class="text-danger">@(vm.GetPropertyInfo(() => vm.Model.Takes).ErrorText)</span>
                             @if (vm.Model.Takes != Threa.Dal.Dto.ActionTakes.OneAction)
                             {

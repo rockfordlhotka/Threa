@@ -432,7 +432,8 @@ runs (0 one action, 1 a full round, N; N rounds is 2 or more, `ActionTakesRule`)
 
 - **Skill definitions**: `Skill.Takes`/`TakesRounds`, set in the GM's skill editor ("Using it takes"). A
   skill that takes a full round or longer has no pre-use concentration (`SkillDefinitionEdit` refuses both:
-  its rounds are that concentration). A check reads it from the definition (`SkillCheckContext.TakesRounds`,
+  its rounds are that concentration), nor a combat or medical skill (attacks and treatment don't honor it, so
+  those take one action). A check reads it from the definition (`SkillCheckContext.TakesRounds`,
   `TakesRoundsOf`: a learned, chip-granted or untrained skill alike). `CombatService.UseSkill` then starts a
   full-round action of kind `Check` (refusals from `SkillCheckRefusal`, `FullRoundActions.Refusal`) carrying
   the roll as set up (`FullRoundActionPayload.Check`, a `SkillUsePayload`: TV, boost, multiple-action

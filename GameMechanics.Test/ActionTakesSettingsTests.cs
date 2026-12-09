@@ -107,6 +107,42 @@ public class ActionTakesSettingsTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(SkillCategory.Combat, "test-sword", "Sword")]
+    [DataRow(SkillCategory.Medical, "test-first-aid", "First aid")]
+    public async Task SkillDefinitionEdit_CombatOrMedicalTakingAFullRound_Refused(SkillCategory category, string id, string name)
+    {
+        InitServices(seedData: false);
+        var skill = await Services!.GetRequiredService<IDataPortal<SkillDefinitionEdit>>().CreateAsync();
+        skill.Id = id;
+        skill.Name = name;
+        skill.Category = category;
+
+        skill.Takes = ActionTakes.FullRound;
+
+        Assert.IsFalse(skill.CanTakeLonger);
+        StringAssert.Contains(skill.BrokenRulesCollection.FirstOrDefault(r => r.Property == nameof(SkillDefinitionEdit.Takes))?.Description,
+            "Combat and medical skills take one action");
+    }
+
+    [TestMethod]
+    public async Task ItemEffectEdit_NotSwitchable_HowLongItTakesIsNotChecked()
+    {
+        InitServices(seedData: false);
+        var effect = Services!.GetRequiredService<IChildDataPortal<ItemEffectEdit>>().CreateChild();
+        effect.IsToggleable = true;
+        effect.ToggleTakes = ActionTakes.Rounds;
+        effect.ToggleTakesRounds = 1;
+        var whileSwitchable = effect.BrokenRulesCollection.Any(r => r.Property == nameof(ItemEffectEdit.ToggleTakes));
+
+        effect.IsToggleable = false;
+
+        Assert.IsTrue(whileSwitchable);
+        Assert.IsFalse(effect.BrokenRulesCollection.Any(r => r.Property == nameof(ItemEffectEdit.ToggleTakes)),
+            "a hidden setting doesn't block the save");
+        await Task.CompletedTask;
+    }
+
+    [TestMethod]
     public void ItemEffectDefinition_StoredBefore_TakesOneAction()
     {
         // Templates stored before stage 2 have no setting in their JSON: one action, as before
@@ -393,6 +429,44 @@ public class ActionTakesSettingsTests : TestBase
         var refusal = await k.Service.RefusalAsync(c, new ActivationRequest(ActivationKind.Activate, ring.Id));
 
         StringAssert.Contains(refusal, "Turn on Glow (a full-round action) takes the whole round");
+    }
+
+    [TestMethod]
+    public async Task Toggle_SecondFreeFullRoundSwitchOn_RefusedWhileTheFirstHolds()
+    {
+        var k = await ItemKitAsync();
+        var first = await RingAsync(k, ActionTakes.FullRound);
+        var second = await GiveAsync(k, new ItemTemplate
+        {
+            Name = "Torch", ItemType = ItemType.Miscellaneous, EquipmentSlot = EquipmentSlot.FingerRight1,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Flame", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                IsToggleable = true, IsActive = true, ToggleTakes = ActionTakes.FullRound
+            }]
+        }, equippedIn: EquipmentSlot.FingerRight1);
+        await k.Service.ChangeAsync(k.CharacterId, new ActivationRequest(ActivationKind.Activate, first.Id));
+
+        var refusal = await k.Service.RefusalAsync(await Characters.FetchAsync(k.CharacterId),
+            new ActivationRequest(ActivationKind.Activate, second.Id));
+
+        StringAssert.Contains(refusal, "Vex is already taking a full-round action (Turn on Glow) this round");
+    }
+
+    [TestMethod]
+    public async Task Complete_CharacterCannotAct_NotCarriedOut()
+    {
+        var k = await ItemKitAsync();
+        var salve = await SalveAsync(k, ActionTakes.FullRound);
+        await k.Service.ChangeAsync(k.CharacterId, new ActivationRequest(ActivationKind.Use, salve.Id));
+        var c = await Characters.FetchAsync(k.CharacterId);
+        c.IsPassedOut = true;
+
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(c, FullRoundActions.Current(c)!.Payload);
+
+        StringAssert.StartsWith(done, "Vex's Use Healing salve is done, but not carried out:");
+        Assert.IsFalse(c.Effects.Any(e => e.Name == "Soothed"));
+        Assert.AreEqual(3, (await k.Items.GetItemAsync(salve.Id)).StackSize);
     }
 
     [TestMethod]

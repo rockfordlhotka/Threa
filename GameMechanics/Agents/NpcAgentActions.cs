@@ -65,6 +65,8 @@ public sealed record AgentActionResult(
 /// concentration first, so nothing was rolled yet (<c>ConcentrationRounds</c> rounds); otherwise
 /// <c>ConcentrationRounds</c> is any post-use concentration a success started. A medical
 /// treatment's <c>Healing</c> is the FAT/VIT it heals, after <c>ConcentrationRounds</c> rounds.
+/// <c>TakesRounds</c>: the skill takes a full round (1) or N rounds, so a full-round action started and nothing was
+/// rolled yet (get_npc's LastConcentrationCheck has the roll when it completes); 0 otherwise.
 /// </summary>
 public sealed record AgentCheckResult(
     string Name,
@@ -76,7 +78,8 @@ public sealed record AgentCheckResult(
     bool Succeeded,
     bool StartedConcentration,
     int ConcentrationRounds,
-    int? Healing = null);
+    int? Healing = null,
+    int TakesRounds = 0);
 
 /// <summary>A proposal waiting for the GM, as an agent sees it.</summary>
 public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Kind, string Summary, DateTime CreatedAt);
@@ -759,7 +762,8 @@ public class NpcAgentActions
                     $"{ActionDuration.WhenItTakesEffect(result.TakesRounds)}, and get_npc's LastConcentrationCheck has the result.";
         var check = new AgentCheckResult(result.Name, result.Roll?.AbilityScore, result.Roll?.Roll, result.Roll?.Total,
             result.TargetValue, result.Roll != null ? result.SuccessValue : null, result.Succeeded,
-            result.StartedPreUseConcentration, result.ConcentrationRounds);
+            result.StartedPreUseConcentration || result.StartedFullRoundAction, result.ConcentrationRounds,
+            TakesRounds: result.StartedFullRoundAction ? result.TakesRounds : 0);
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id, check: check);
     }
 

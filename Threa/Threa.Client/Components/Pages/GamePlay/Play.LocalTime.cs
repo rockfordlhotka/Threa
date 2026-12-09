@@ -160,9 +160,19 @@ public partial class Play
             return;
         if (done.ActionType == GameMechanics.Combat.FullRoundActions.ConcentrationType)
         {
-            if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { } action
-                && await FullRoundCompleter.CompleteAsync(character, action) is { } tookEffect)
-                AddLogEntry(tookEffect, ActivityCategory.Action);
+            try
+            {
+                if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { } action
+                    && await FullRoundCompleter.CompleteAsync(character, action) is { } tookEffect)
+                    AddLogEntry(tookEffect, ActivityCategory.Action);
+            }
+            catch (Exception ex)
+            {
+                // As the time system does at a table: not carried out (its cost is spent), and said so
+                Logger.LogWarning(ex, "A completed full-round action failed for character {CharacterId}", character.Id);
+                AddLogEntry($"Error: {character.Name}'s completed full-round action wasn't carried out: {Threa.Services.UserErrors.Describe(ex)}",
+                    ActivityCategory.General);
+            }
             return;
         }
         if (done.ActionType != "SkillUse")

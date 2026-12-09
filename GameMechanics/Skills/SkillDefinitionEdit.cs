@@ -327,6 +327,14 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
     public bool IsManaSkill => Category == SkillCategory.Mana;
     public bool IsActiveSpell => Category == SkillCategory.Spell || Category == SkillCategory.Theology || Category == SkillCategory.Psionic;
     public bool IsCombatSkill => Category == SkillCategory.Combat;
+    public bool IsMedicalSkill => MedicalSkills.IsMedical(Id, Name, Category);
+
+    /// <summary>
+    /// Whether the skill can take a full round or longer (design/ACTIONS.md "How Long an Action Takes"): only skills
+    /// used through Use Skill (<see cref="Combat.CombatService.UseSkill"/>). Attacks and medical treatment don't honor
+    /// it, so combat and medical skills always take one action.
+    /// </summary>
+    public bool CanTakeLonger => !IsCombatSkill && !IsMedicalSkill;
     public bool CanBeDeleted => Category != SkillCategory.Standard;
 
     protected override void AddBusinessRules()
@@ -346,6 +354,9 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(TakesRoundsProperty, TakesProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(RequiresPreUseConcentrationProperty, TakesProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PreUseConcentrationRoundsProperty, TakesProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(CategoryProperty, TakesProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(NameProperty, TakesProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IdProperty, TakesProperty));
     }
 
     /// <summary>
@@ -377,6 +388,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             var preUse = (bool)context.InputPropertyValues[_requiresPreUse]! && (int)context.InputPropertyValues[_preUse]! > 0;
             if (Combat.ActionDuration.Refusal(takes, rounds) is { } refusal)
                 context.AddErrorResult(refusal);
+            else if (takes != ActionTakes.OneAction && context.Target is SkillDefinitionEdit { CanTakeLonger: false })
+                context.AddErrorResult("Combat and medical skills take one action: attacks and treatment don't wait for the end of the round.");
             else if (takes != ActionTakes.OneAction && preUse)
                 context.AddErrorResult("A skill that takes a full round or longer has no pre-use concentration: its rounds are the concentration.");
         }
