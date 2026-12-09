@@ -45,6 +45,50 @@ public class VisionModeSetter : CommandBase<VisionModeSetter>
 }
 
 /// <summary>
+/// The table's game master shows players the whole active scene, or stops (design/BATTLE_MAP.md "Built
+/// (stage 23)"; Rocky 2026-12-08, off by default): with it on, a player's view has no fog and every token
+/// players may see (an NPC the GM hides, a hidden object and an object on a layer out of play still
+/// aren't), and players with no token there see the map too. It changes what they are shown, not the
+/// rules: attacks, refusals, light modifiers and NPCs' sight still go by each character's own sight, and
+/// what characters see is still recorded. Publishes a vision change.
+/// </summary>
+[Serializable]
+public class PlayersSeeAllSetter : CommandBase<PlayersSeeAllSetter>
+{
+    [ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(PlayersSeeAllSetter), new TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    public static readonly PropertyInfo<bool> ChangedProperty = RegisterProperty<bool>(nameof(Changed));
+    /// <summary>Whether the switch changed (false: it was already so; nothing was published).</summary>
+    public bool Changed
+    {
+        get => ReadProperty(ChangedProperty);
+        private set => LoadProperty(ChangedProperty, value);
+    }
+
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, bool on,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        var (sceneId, changed) = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            if (scene.PlayersSeeAll == on)
+                return (scene.Id, false);
+            await sceneDal.SetPlayersSeeAllAsync(scene.Id, on);
+            return (scene.Id, true);
+        });
+        Changed = changed;
+        if (changed)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
+    }
+}
+
+/// <summary>
 /// The table's game master sets how far one sees through the active scene's air (design/BATTLE_MAP.md
 /// "Visibility", Rocky 2026-12-07): fog, rain, a blizzard, haze, smoke, in meters, or clear (null, or 0
 /// and less). Brightly lit things are seen out to it, dimly lit ones about 0.6 of it, light sources the

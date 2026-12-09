@@ -29,4 +29,10 @@ public class MapImageDto
     public int UploadedByPlayerId { get; set; }
 
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>
+    /// Stored only as a character's portrait copy (stage 23), not uploaded: deleted once no portrait row
+    /// and no map or scene uses it. An upload of the same bytes by the same player clears it.
+    /// </summary>
+    public bool PortraitCopy { get; set; }
 }

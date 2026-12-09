@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Threa.Dal.Dto;
@@ -16,6 +17,12 @@ public interface ISceneExplorationDal
     /// characters' rows, or with <paramref name="npcs"/> the NPCs' (<see cref="SceneExplorationDto.IsNpc"/>).
     /// </summary>
     Task<List<SceneExplorationDto>> GetExplorationAsync(int sceneId, bool npcs = false);
+
+    /// <summary>
+    /// The player characters' last-seen markers for one token on a scene (each character whose row has one,
+    /// and whether it sees the token now), without the rows' masks (stage 23's portrait check).
+    /// </summary>
+    Task<List<(int CharacterId, bool Visible)>> GetLastSeenOfTokenAsync(int sceneId, Guid tokenId);
 
     /// <summary>
     /// Stores a row, adding it or replacing the scene and character's one. A row's

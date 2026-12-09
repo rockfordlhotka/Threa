@@ -297,7 +297,9 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   `MeleeReachMeters` with the 0.25 m tolerance), and `InMeleeReach` is within it, by distance only. Stage 20 (design/BATTLE_MAP.md
   "Built (stage 20)"): each token's `SizeMeters` (its footprint, a character's species' size unless the GM sized the
   token) and a character's `Size` (its species'), and the NPC's own; `get_npc` gives the NPC's `Size`, and `defend`
-  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in).
+  takes an optional `size` against ranged attacks, by name only (Tiny, Small, Medium or Normal, Large, Huge; a number is refused), default the species' (as every defense is filled in). The GM's "players see the
+  whole map" switch (design/BATTLE_MAP.md "Built (stage 23)") changes only what players are shown: an NPC
+  still sees for itself, and its attacks go by that.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.

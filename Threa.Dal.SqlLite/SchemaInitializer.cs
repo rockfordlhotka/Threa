@@ -44,6 +44,7 @@ internal static class SchemaInitializer
         new(19, "Light in the rules: each skill's sight setting (not affected, uses sight, fine visual work, reading, stealth)", AddSkillSight),
         new(20, "Token size: species are Medium; character tokens take their species' size (none was sized by hand)", AddSpeciesSize),
         new(21, "Reach: polearm and spear weapon templates reach Range 2", SetPolearmReach),
+        new(22, "Battle maps: stored copies of portraits from other sites, and a scene's switch that shows players the whole map", AddPortraitsAndPlayersSeeAll),
         new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
     ];
 
@@ -731,6 +732,27 @@ internal static class SchemaInitializer
             update.Parameters.AddWithValue("@Id", id);
             update.ExecuteNonQuery();
         }
+    }
+
+    // Migration 22, map and table (design/BATTLE_MAP.md "Built (stage 23)"): the stored copy of each character's portrait
+    // from another site (the image the map draws; ImageId null: the last download failed), one row per
+    // character, for the URL it was taken from; MapImages.PortraitCopy marks an image stored only as a
+    // portrait copy (deleted once no portrait row or map uses it; an upload of the same bytes clears it); and a
+    // scene's switch that shows players the whole map
+    private static void AddPortraitsAndPlayersSeeAll(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS CharacterPortraits (
+                CharacterId INTEGER NOT NULL PRIMARY KEY,
+                SourceUrl TEXT NOT NULL,
+                ImageId INTEGER,
+                AttemptedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_CharacterPortraits_ImageId ON CharacterPortraits(ImageId);");
+        if (!ColumnExists(connection, transaction, "MapImages", "PortraitCopy"))
+            Execute(connection, transaction, "ALTER TABLE MapImages ADD COLUMN PortraitCopy INTEGER NOT NULL DEFAULT 0");
+        if (!ColumnExists(connection, transaction, "Scenes", "PlayersSeeAll"))
+            Execute(connection, transaction, "ALTER TABLE Scenes ADD COLUMN PlayersSeeAll INTEGER NOT NULL DEFAULT 0");
     }
 
     // design/BATTLE_MAP.md "Built (stage 25)": an effect template names the map effect played at the
