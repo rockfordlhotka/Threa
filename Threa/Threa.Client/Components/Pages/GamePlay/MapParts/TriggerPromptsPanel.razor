@@ -49,6 +49,10 @@
                                 <input id="trigger-activate-@p.Id" type="checkbox" class="form-check-input" checked="@activate.Contains(p.Id)"
                                        @onchange="e => SetActivate(p.Id, e)" data-testid="trigger-activate-scene" />
                                 <label class="form-check-label" for="trigger-activate-@p.Id">Also put @(p.ToSceneName ?? "that scene") up at the table</label>
+                                @if (Queue.WouldDrop(TableId, p.ToSceneId.Value, p.Id) is > 0 and var dropped)
+                                {
+                                    <span class="item-meta ms-1" data-testid="trigger-activate-drops">(drops @dropped other prompt@(dropped == 1 ? "" : "s") or notice@(dropped == 1 ? "" : "s") for this map)</span>
+                                }
                             </div>
                         }
                     </div>

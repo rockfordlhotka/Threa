@@ -1243,7 +1243,8 @@ public class CombatService
             VitalityDamage = result.TotalVitalityDamage,
             Wounds = result.TotalWounds,
             Location = location,
-            FullyAbsorbed = result.FullyAbsorbed,
+            // Only when some armor really took it (no passes, or no armor at all, isn't absorbed)
+            FullyAbsorbed = result.PerTypeResults.Count > 0 && result.FullyAbsorbed && absorption.Count > 0,
             DurabilityChanges = durability,
             ConcentrationNote = BreakConcentrationIfIncapacitated(target),
             Summary = result.Summary

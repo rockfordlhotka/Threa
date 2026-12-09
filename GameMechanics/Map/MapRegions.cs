@@ -184,6 +184,9 @@ public static class MapRegionChanges
         return true;
     }
 
+    /// <summary>The lowest SV a trigger's damage may have (stage 24); below it there is no damage action.</summary>
+    public const int MinDamageSV = 1;
+
     /// <summary>The highest SV a trigger's damage may have (stage 24).</summary>
     public const int MaxDamageSV = 30;
 
@@ -232,9 +235,10 @@ public static class MapRegionChanges
         MoveToRegionId = t.MoveToRegionId is { } to && doc.Regions.Any(r => r.Id == to) ? to : null,
         MoveToPoint = t.MoveToPoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y) ? OnMap(doc, p.X, p.Y) : null,
         // Damage (stage 24): a fixed SV, a known type (Bashing otherwise) and location (the torso otherwise)
-        DamageSV = t.DamageSV is { } sv ? Math.Clamp(sv, 0, MaxDamageSV) : null,
-        DamageType = t.DamageSV == null ? null : TriggerDamage.TypeOf(t).ToString(),
-        DamageLocation = t.DamageSV == null ? null : TriggerDamage.LocationOf(t).ToString(),
+        // (below 1: no damage action)
+        DamageSV = t.DamageSV is >= MinDamageSV and var sv ? Math.Min(sv, MaxDamageSV) : null,
+        DamageType = t.DamageSV is >= MinDamageSV ? TriggerDamage.TypeOf(t).ToString() : null,
+        DamageLocation = t.DamageSV is >= MinDamageSV ? TriggerDamage.LocationOf(t).ToString() : null,
         GmNote = Text(t.GmNote, MaxTextLength)
     };
 

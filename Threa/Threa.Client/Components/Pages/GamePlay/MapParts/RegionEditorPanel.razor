@@ -172,7 +172,7 @@
                         <div>
                             <label class="form-label mb-0" title="A fixed SV dealt to the token's character as a hit is: armor absorbs it. Nothing is rolled for the trigger itself.">Damage (SV)</label>
                             <div class="input-group input-group-sm">
-                                <input type="number" class="form-control" style="width: 5em" min="0" max="@MapRegionChanges.MaxDamageSV" placeholder="None"
+                                <input type="number" class="form-control" style="width: 5em" min="@MapRegionChanges.MinDamageSV" max="@MapRegionChanges.MaxDamageSV" placeholder="None"
                                        value="@t.DamageSV" @onchange="e => SetDamage(t, e)" data-testid="trigger-damage-sv" />
                                 @if (t.DamageSV != null)
                                 {
@@ -277,8 +277,9 @@
                                         </optgroup>
                                     }
                                 </select>
-                                @if (t.MoveToSceneId != null && t.MoveToScenePoint is { } scenePoint)
+                                @if (t.MoveToSceneId != null)
                                 {
+                                    var scenePoint = ScenePoint(t);
                                     <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="scenePoint.X" title="Squares from the left, on that scene" data-testid="trigger-scene-x" />
                                     <input type="number" class="form-control" style="width: 5em" step="0.5" @bind="scenePoint.Y" title="Squares from the top, on that scene" data-testid="trigger-scene-y" />
                                 }
@@ -463,16 +464,23 @@
 
     private const string ScenePrefix = "scene:";
 
+    // Stage 24: the spot on the stairs' scene, made when there is none yet (that scene's middle; a scene no
+    // longer listed: its corner), as the point move makes its point
+    private MapPointDto ScenePoint(MapRegionTriggerDto t) =>
+        t.MoveToScenePoint ??= OtherScenes.FirstOrDefault(s => s.Id == t.MoveToSceneId) is { } scene
+            ? new MapPointDto { X = scene.WidthSquares / 2.0, Y = scene.HeightSquares / 2.0 }
+            : new MapPointDto();
+
     private static string MoveChoice(MapRegionTriggerDto t) =>
         t.MoveToSceneId is { } sceneId ? ScenePrefix + sceneId
         : t.MoveToRegionId?.ToString() ?? (t.MoveToPoint != null ? "point" : "");
 
-    // Stage 24: an empty SV is no damage; Bashing at the torso until the GM picks otherwise
+    // Stage 24: an empty SV (or one below 1) is no damage; Bashing at the torso until the GM picks otherwise
     private static void SetDamage(MapRegionTriggerDto t, ChangeEventArgs e)
     {
-        if (int.TryParse((string?)e.Value, out var sv))
+        if (int.TryParse((string?)e.Value, out var sv) && sv >= MapRegionChanges.MinDamageSV)
         {
-            t.DamageSV = Math.Clamp(sv, 0, MapRegionChanges.MaxDamageSV);
+            t.DamageSV = Math.Min(sv, MapRegionChanges.MaxDamageSV);
             t.DamageType ??= TriggerDamage.TypeOf(t).ToString();
             t.DamageLocation ??= TriggerDamage.LocationOf(t).ToString();
         }

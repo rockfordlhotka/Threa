@@ -17,7 +17,7 @@ namespace GameMechanics.Map;
 // SceneTriggers then asks the GM (a TriggerPrompt in the TriggerPromptQueue, shown as a card on the GM
 // table's map panel) or, for an automatic trigger, does it at once and tells the GM with a notice.
 // The GM answers a prompt with TriggerResolver (apply or ignore) and fires a trigger by hand with
-// TriggerFirer. Triggers never roll: a trap that calls for a check tells the GM (the trigger's GM
+// TriggerFirer. A trigger makes no check of its own: a trap that calls for one tells the GM (the trigger's GM
 // note). The table's activity log only gets what the party could see happen (TriggerOutcome).
 
 /// <summary>
@@ -200,9 +200,24 @@ public class TriggerPromptQueue
         return prompt;
     }
 
-    /// <summary>Drops the table's prompts for any scene but <paramref name="activeSceneId"/> (null: all of them): the map changed.</summary>
-    public void KeepOnlyScene(Guid tableId, int? activeSceneId) =>
-        RemoveWhere(tableId, p => p.SceneId != activeSceneId);
+    /// <summary>
+    /// Drops the table's prompts for any scene but <paramref name="activeSceneId"/> (null: all of them): the
+    /// map changed. Stage 24: a prompt whose stairs go to the scene now up stays (it still makes sense).
+    /// Returns how many were dropped.
+    /// </summary>
+    public int KeepOnlyScene(Guid tableId, int? activeSceneId) =>
+        RemoveWhere(tableId, p => !StaysWith(p, activeSceneId));
+
+    /// <summary>
+    /// How many of the table's prompts and notices, other than <paramref name="exceptPromptId"/>, putting
+    /// scene <paramref name="sceneId"/> up would drop (<see cref="KeepOnlyScene"/>; stage 24: the stairs
+    /// prompt's checkbox says so before it happens).
+    /// </summary>
+    public int WouldDrop(Guid tableId, int sceneId, Guid exceptPromptId) =>
+        GetPending(tableId).Count(p => p.Id != exceptPromptId && !StaysWith(p, sceneId));
+
+    private static bool StaysWith(TriggerPrompt p, int? activeSceneId) =>
+        p.SceneId == activeSceneId || (!p.IsNotice && activeSceneId != null && p.ToSceneId == activeSceneId);
 
     /// <summary>Drops a deleted scene's prompts.</summary>
     public void ClearScene(Guid tableId, int sceneId) => RemoveWhere(tableId, p => p.SceneId == sceneId);
@@ -210,18 +225,19 @@ public class TriggerPromptQueue
     /// <summary>Drops a deleted table's prompts.</summary>
     public void ClearTable(Guid tableId) => RemoveWhere(tableId, _ => true);
 
-    private void RemoveWhere(Guid tableId, Func<TriggerPrompt, bool> drop)
+    private int RemoveWhere(Guid tableId, Func<TriggerPrompt, bool> drop)
     {
-        bool removed;
+        int removed;
         lock (_lock)
         {
             var ids = _pending.Values.Where(p => p.TableId == tableId && drop(p)).Select(p => p.Id).ToList();
             foreach (var id in ids)
                 _pending.Remove(id);
-            removed = ids.Count > 0;
+            removed = ids.Count;
         }
-        if (removed)
+        if (removed > 0)
             Changed?.Invoke(tableId);
+        return removed;
     }
 
     private void ExpireLocked(Guid tableId)
@@ -625,7 +641,8 @@ public sealed class SceneTriggers
         }
 
         // Stairs (stage 24): to a spot on another scene of the table (the GM confirmed: stairs always ask)
-        if (trigger.MoveToSceneId is { } toSceneId && tokens.Count > 0)
+        // (for tokens that set it off; one no longer on the scene is told, not skipped)
+        if (trigger.MoveToSceneId is { } toSceneId && tokenIds.Count > 0)
         {
             var toScene = await StairsAsync(tableId, sceneId, toSceneId, trigger.MoveToScenePoint, tokens, seen, done);
             return new TriggerRun(done, Names(tokens.Where(t => seen.Contains(t.Id)))) { MovedToSceneId = toScene };
@@ -727,10 +744,14 @@ public sealed class SceneTriggers
                 {
                     var token = going[i];
                     var (x, y) = i < spots.Count ? (spots[i].X, spots[i].Y) : (cx, cy);
+                    Guid landed;
                     if (there.FirstOrDefault(t => t.CharacterId == token.CharacterId) is { } existing)
+                    {
                         await _sceneDal.MoveTokenAsync(existing.Id, x, y);
+                        landed = existing.Id;
+                    }
                     else
-                        await _sceneDal.AddTokenAsync(new SceneTokenDto
+                        landed = (await _sceneDal.AddTokenAsync(new SceneTokenDto
                         {
                             SceneId = toSceneId,
                             Kind = SceneTokenKind.Character,
@@ -744,13 +765,18 @@ public sealed class SceneTriggers
                             SizeMeters = token.SizeMeters,
                             Hidden = token.Hidden,
                             Light = token.Light?.Copy()
-                        });
+                        })).Id;
+                    // The round's movement goes with the character: taking the stairs doesn't reset it
+                    await _sceneDal.SetRoundMovementAsync(landed, token.MovedThisRound, token.RoundSprint, token.RoundDifficultTerrain);
                     await _sceneDal.RemoveTokenAsync(token.Id);
                 }
                 return (target.Name, going);
             });
             if (moved.Count == 0)
+            {
+                done.Add(new TriggerOutcome("the tokens weren't taken to the other scene (they are no longer on this scene)", null));
                 return null;
+            }
             SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = fromSceneId });
             SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.TokensChanged, SceneId = toSceneId });
             var movedIds = moved.Select(t => t.Id).ToHashSet();
@@ -924,8 +950,12 @@ public class TriggerResolver : CommandBase<TriggerResolver>
         {
             try
             {
-                ActivatedSceneId = (await activator.ExecuteAsync(tableId, SceneActivation.Scene, sceneId)).SceneId;
+                var activated = await activator.ExecuteAsync(tableId, SceneActivation.Scene, sceneId);
+                ActivatedSceneId = activated.SceneId;
                 Done += "; put that scene up at the table";
+                // Prompts for the scene left behind go with it (stairs to this scene stay): the GM is told
+                if (activated.DroppedPrompts > 0)
+                    Done += $" ({activated.DroppedPrompts} other trigger prompt{(activated.DroppedPrompts == 1 ? " or notice was" : "s or notices were")} dropped with the old map)";
             }
             catch (Exception ex)
             {

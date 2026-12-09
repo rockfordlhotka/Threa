@@ -193,9 +193,11 @@ public class MapTriggerActionTests : TestBase
 
     [TestMethod]
     [DataRow(50, "Cutting", "LeftLeg", 30, "Cutting", "LeftLeg")]
-    [DataRow(-3, "piercing", null, 0, "Piercing", "Torso")]
+    [DataRow(1, "piercing", null, 1, "Piercing", "Torso")]
     [DataRow(4, "Lava", "Tail", 4, "Bashing", "Torso")]
-    public void Update_Damage_IsCleaned(int sv, string type, string? location, int keptSv, string keptType, string keptLocation)
+    [DataRow(0, "Cutting", "Head", null, null, null)]
+    [DataRow(-3, "Cutting", "Head", null, null, null)]
+    public void Update_Damage_IsCleaned(int sv, string type, string? location, int? keptSv, string? keptType, string? keptLocation)
     {
         var doc = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 10 } };
         var region = MapRegionChanges.Add(doc, MapRegionShape.Circle, [5, 5], 2);
@@ -310,14 +312,80 @@ public class MapTriggerActionTests : TestBase
         await Portal<SceneActivator>().ExecuteAsync(w.TableId, SceneActivation.Scene, w.SceneId);
         await BandAsync(w, Stairs(w));
         await MoveAsAliceAsync(w, 6, 2.5);
+        // This round's movement on the Field, and a stale one on the Cellar token
+        await SceneDal.SetRoundMovementAsync(w.AliceToken, 4.5, TokenRoundSprint.Sprint, true);
+        await SceneDal.SetRoundMovementAsync(cellarToken, 1, TokenRoundSprint.None, false);
 
         await ApplyAsync(w);
 
         var there = (await SceneDal.GetTokensAsync(w.CellarId)).Single(t => t.CharacterId == w.AlicePc);
         Assert.AreEqual(cellarToken, there.Id, "one token per character per scene: that one moved");
+        Assert.AreEqual(4.5, there.MovedThisRound, 1e-9, "the round's movement goes with her");
+        Assert.AreEqual(TokenRoundSprint.Sprint, there.RoundSprint);
+        Assert.IsTrue(there.RoundDifficultTerrain);
         Assert.AreEqual(3.5, there.X, 1e-9);
         Assert.AreEqual(4.5, there.Y, 1e-9);
         Assert.IsFalse((await SceneDal.GetTokensAsync(w.SceneId)).Any(t => t.CharacterId == w.AlicePc));
+    }
+
+    [TestMethod]
+    public async Task Stairs_NewToken_KeepsTheRoundsMovement()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Stairs(w));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        await SceneDal.SetRoundMovementAsync(w.AliceToken, 7.5, TokenRoundSprint.FullRound, true);
+
+        await ApplyAsync(w);
+
+        var there = (await SceneDal.GetTokensAsync(w.CellarId)).Single(t => t.CharacterId == w.AlicePc);
+        Assert.AreEqual(7.5, there.MovedThisRound, 1e-9, "taking the stairs doesn't reset the round's metering");
+        Assert.AreEqual(TokenRoundSprint.FullRound, there.RoundSprint);
+        Assert.IsTrue(there.RoundDifficultTerrain);
+    }
+
+    [TestMethod]
+    public async Task Stairs_TokenGoneFromTheScene_TheGmIsTold()
+    {
+        var w = await SetupAsync();
+        await BandAsync(w, Stairs(w));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        SignInAsGm();
+        await Portal<TokenRemover>().ExecuteAsync(w.TableId, w.AliceToken);
+
+        var resolver = await ApplyAsync(w);
+
+        StringAssert.Contains(resolver.Done, "weren't taken to the other scene (they are no longer on this scene)");
+        Assert.IsFalse((await SceneDal.GetTokensAsync(w.CellarId)).Any());
+    }
+
+    [TestMethod]
+    public async Task Stairs_PutUp_KeepsOtherStairsToThatScene_DropsTheRest_AndSaysHowMany()
+    {
+        var w = await SetupAsync();
+        // Stairs and a GM-confirmed damage on the same band: Alia and the goblin each set off both
+        await BandAsync(w, Stairs(w), Damage(2));
+        await MoveAsAliceAsync(w, 6, 2.5);
+        var goblin = await PlaceAsync(w, w.Npc, 2.5, 6.5);
+        SignInAsGm();
+        await Portal<TokenMover>().ExecuteAsync(w.TableId, goblin, 6.0, 6.5);
+        var pending = Prompts.GetPending(w.TableId);
+        Assert.AreEqual(4, pending.Count);
+        var aliaStairs = pending.Single(p => p.ToSceneId != null && p.TokenIds.Contains(w.AliceToken));
+        var goblinStairs = pending.Single(p => p.ToSceneId != null && p.TokenIds.Contains(goblin));
+        Assert.AreEqual(2, Prompts.WouldDrop(w.TableId, w.CellarId, aliaStairs.Id), "the two damage prompts; the goblin's stairs stay");
+
+        var resolver = await Portal<TriggerResolver>().ExecuteAsync(w.TableId, aliaStairs.Id, true, true);
+
+        Assert.AreEqual(w.CellarId, resolver.ActivatedSceneId);
+        StringAssert.Contains(resolver.Done, "(2 other trigger prompts or notices were dropped with the old map)");
+        var left = Prompts.GetPending(w.TableId);
+        Assert.AreEqual(goblinStairs.Id, left.Single().Id, "stairs to the scene now up still make sense");
+
+        // The goblin can still follow her down
+        await Portal<TriggerResolver>().ExecuteAsync(w.TableId, goblinStairs.Id, true, false);
+        var cellar = await SceneDal.GetTokensAsync(w.CellarId);
+        Assert.IsTrue(cellar.Any(t => t.CharacterId == w.AlicePc) && cellar.Any(t => t.CharacterId == w.Npc));
     }
 
     [TestMethod]
@@ -417,6 +485,7 @@ public class MapTriggerActionTests : TestBase
         var notice = Prompts.GetPending(w.TableId).Single();
         Assert.IsTrue(notice.IsNotice, "automatic: done at once");
         var dealt = notice.Actions.Single(a => a.StartsWith("dealt Alia SV 4 Bashing (Torso): "));
+        Assert.IsFalse(dealt.Contains("armor"), "no armor: nothing is said to have absorbed it");
         StringAssert.Contains(dealt, $"{fat} FAT and {vit} VIT damage");
         var line = log.Single(m => m.StartsWith("Alia sets something off: "));
         StringAssert.Contains(line, $"Alia takes {fat} FAT and {vit} VIT damage");

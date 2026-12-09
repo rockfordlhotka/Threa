@@ -1652,8 +1652,8 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   GameMechanics types). Cleaning (`MapRegionChanges.Update`): stairs are kept only on a scene and only to
   another scene of the same table (`SceneRegionEditor` passes the table's scenes; the stored scene's name
   is kept, the point clamped onto that scene), and they replace a move on this scene (`MoveToRegionId`/
-  `MoveToPoint` cleared); a library map's stairs are dropped (it has no scenes). Damage: SV 0 to
-  `MapRegionChanges.MaxDamageSV` (30; default; for Rocky), an unknown type reads as Bashing, an unknown or
+  `MoveToPoint` cleared); a library map's stairs are dropped (it has no scenes). Damage: SV 1
+  (`MapRegionChanges.MinDamageSV`; below it, no damage action) to `MapRegionChanges.MaxDamageSV` (30; default; for Rocky), an unknown type reads as Bashing, an unknown or
   missing location as the torso (`TriggerDamage.DefaultLocation`; default; for Rocky: a location is needed
   because armor covers locations and wounds are taken at one, and picking one at random would be a roll);
   no SV clears the type and location. Damage class 1 against the character's own class (default; for
@@ -1663,13 +1663,18 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   see only the active scene. The prompt carries the scene (`TriggerPrompt.ToSceneId`/`ToSceneName`) and the
   card has **Also put Cellar up at the table**: `TriggerResolver`'s overload with `activateScene` runs
   `SceneActivator` (the GM's own command, so the GM's check runs again) after the move, if a token went
-  (`TriggerRun.MovedToSceneId`; `ActivatedSceneId` says it was). In one unit of work: the target scene is
+  (`TriggerRun.MovedToSceneId`; `ActivatedSceneId` says it was). Putting a scene up drops the prompts for
+  other scenes (`TriggerPromptQueue.KeepOnlyScene`), but a waiting stairs prompt to the scene now up stays (it
+  still makes sense: another party member's stairs); the checkbox says beforehand how many others would go
+  (`WouldDrop`), and what applying did says how many went (`SceneActivator.DroppedPrompts`). In one unit of work: the target scene is
   read (gone, or not the table's: "The scene the stairs go to is no longer at the table.", the token
   stays), the tokens as stored now (one moved off the scene since stays), spread over free squares round
   the point as the GM places the party (`TokenLayout.Spread`, square grids); a character that already has
   a token on that scene has **that token moved** (one token per character per scene, `ISceneDal.AddTokenAsync`'s
-  duplicate key), else its token is made there as it was (name, art, size, facing, elevation, light); then
-  its token here is removed. Both scenes' views get `TokensChanged`. **Object tokens** never fire triggers,
+  duplicate key), else its token is made there as it was (name, art, size, facing, elevation, light); the
+  round's movement goes with it (`MovedThisRound`, `RoundSprint`, `RoundDifficultTerrain` copied onto the
+  token there, new or existing, so stairs don't reset a round's metering); then its token here is removed
+  (no token left here to take: "the tokens weren't taken to the other scene", told to the GM). Both scenes' views get `TokensChanged`. **Object tokens** never fire triggers,
   so stairs never move one. **An NPC's token** goes as a player character's does; its visibility is its
   character's, so a hidden NPC stays hidden there; its agent sees it off the map (`OnMap` false) until
   that scene is up (agents read the active scene). The GM's **Fire** button runs a stairs trigger at once
@@ -1681,7 +1686,7 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   `MultiDamageResolver` with `WeaponDamageProfile.FromSingle(type, 0)` at the fixed SV, then
   `ApplyDamageAsync` (pending FAT/VIT, wounds at the location, the armor's durability written to the items),
   and an incapacitating hit breaks concentration (`BreakConcentrationIfIncapacitated`; no concentration
-  check, as it isn't an attack: default; for Rocky). The trigger makes no roll; the damage path's own rolls
+  check, as it isn't an attack: default; for Rocky). The trigger makes no check of its own; the damage path's own rolls
   (the armor skill check, the damage table's dice) are made as for any hit. `SceneTriggers` runs it on the
   stored character in one unit of work (`GmCharacterChange.RunAsync`, the clock brought up to the table's,
   as wounds are timed), for each token's character, automatic or GM-confirmed, and publishes a
