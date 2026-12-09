@@ -331,3 +331,7 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   triggers. A trigger's damage on an NPC goes into its pending pools and wounds as any hit's does, so
   `get_npc` shows it; stairs that take an NPC's token to a scene that isn't up at the table leave it off
   the map for the agent (`OnMap` false) until the GM puts that scene up.
+- **No search** (design/BATTLE_MAP.md "Built (stage 22)"; Rocky 2026-12-08): NPCs are the GM's, who
+  knows what is hidden, so there is no `search` tool and the server's Search (`MapSearch`) refuses an
+  NPC. Notice TVs and what players' characters found never reach the agent; `get_surroundings` lists
+  secret doors as Secret, as before.

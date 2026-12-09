@@ -8,7 +8,8 @@
 // ordinary doors for a player). A click on a door calls DoorClicked; with editWalls on, the
 // 'wall-draw' tool collects a line (WallsDrawn, once it ends) and 'wall-select' picks a wall
 // (WallClicked).
-// Regions (stage 9): setRegions draws the GM's regions (players are never sent any); with
+// Regions (stage 9): setRegions draws the GM's regions (players are sent only the outlines of traps they
+// found by searching, stage 22); with
 // setRegionOptions({ editRegions }) the 'region-draw' tool draws one (RegionDrawn) and
 // 'region-select' picks one (RegionClicked).
 // Vision (stage 5): setVision draws the viewer's fog of war over the map (black where never
@@ -1730,7 +1731,7 @@ class ThreaMap {
     // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
     // radius) in squares; 'region-select' picks the smallest region under a click (RegionClicked).
 
-    /** The regions to draw: [{ id, name, shape, points: [{x, y}], radius, terrain, armed }] (squares). */
+    /** The regions to draw: [{ id, name, shape, points: [{x, y}], radius, terrain, armed, found }] (squares; found: a trap a player found, stage 22). */
     setRegions(regions) {
         if (this.destroyed || !this.app) return;
         this.regions = (regions || []).map(r => ({ ...r, points: (r.points || []).map(p => ({ x: p.x, y: p.y })) }));
@@ -1861,7 +1862,8 @@ class ThreaMap {
         this.regionShapes.removeChildren().forEach(c => c.destroy());
         if (!this.scene) return;
         for (const r of this.regions || []) {
-            const color = r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            // Stage 22: a trap a player found by searching: an amber outline, nothing more
+            const color = r.found ? 0xffb300 : r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
             const selected = r.id === this.selectedRegionId;
             const g = new Graphics();
             this.tracePath(g, r);

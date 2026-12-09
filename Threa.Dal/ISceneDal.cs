@@ -110,6 +110,12 @@ public interface ISceneDal
     /// </summary>
     Task SetTokenSizeAsync(Guid id, double sizeMeters);
 
+    /// <summary>
+    /// Sets a token's <see cref="SceneTokenDto.NoticeTV"/> only (stage 22: the TV a search must reach to find it
+    /// while it's hidden; null: none). Throws <see cref="NotFoundException"/> for no such token.
+    /// </summary>
+    Task SetTokenNoticeTVAsync(Guid id, int? noticeTV);
+
     /// <summary>Deletes a token. A missing token does nothing.</summary>
     Task RemoveTokenAsync(Guid id);
 

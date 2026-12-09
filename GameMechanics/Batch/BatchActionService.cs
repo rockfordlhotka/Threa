@@ -22,6 +22,9 @@ public class BatchActionService
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapUpdateService? _mapUpdates;
+    private readonly ISceneDal? _sceneDal;
+    private readonly ISceneExplorationDal? _explorationDal;
+    private readonly Map.SceneVisionCache? _visionCache;
 
     public BatchActionService(
         IDataPortal<CharacterEdit> characterPortal,
@@ -29,8 +32,14 @@ public class BatchActionService
         ITableDal tableDal,
         IChildDataPortal<EffectRecord> effectPortal,
         IUnitOfWork unitOfWork,
-        IMapUpdateService? mapUpdates = null)
+        IMapUpdateService? mapUpdates = null,
+        ISceneDal? sceneDal = null,
+        ISceneExplorationDal? explorationDal = null,
+        Map.SceneVisionCache? visionCache = null)
     {
+        _sceneDal = sceneDal;
+        _explorationDal = explorationDal;
+        _visionCache = visionCache;
         _unitOfWork = unitOfWork;
         _mapUpdates = mapUpdates;
         _characterPortal = characterPortal;
@@ -84,8 +93,12 @@ public class BatchActionService
                     if (!character.IsNpc)
                         continue;
 
+                    var hidesAgain = character.VisibleToPlayers && request.VisibilityTarget == false;
                     character.VisibleToPlayers = request.VisibilityTarget ?? true;
                     await _characterPortal.UpdateAsync(character);
+                    // Stage 22: hidden again, what players' characters found of it by searching is forgotten
+                    if (hidesAgain && _sceneDal != null && _explorationDal != null)
+                        await Map.SceneFinds.ForgetCharacterAsync(_sceneDal, _explorationDal, _unitOfWork, _visionCache, request.TableId, characterId);
                     result.SuccessIds.Add(characterId);
                     result.SuccessNames.Add(character.Name);
                 }

@@ -95,6 +95,7 @@ public static class ServiceCollectionExtensions
         // ...and what the table's active scene says about an attack: distance, range, sight, cover
         services.AddScoped<Map.MapQueries>();
         services.AddScoped<Map.BlindAttacks>();
+        services.AddScoped<Map.MapSearch>();
         // ...and what the party sees on a scene (vision, fog, exploration; cached per scene in memory)
         services.AddSingleton<Map.SceneVisionCache>();
         services.AddScoped<Map.SceneVisibility>();
