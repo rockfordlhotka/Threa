@@ -321,9 +321,10 @@ standing character in the line of fire (any side; not the attacker or the target
 gives the target **½ cover** against a **ranged** attack. It doesn't add to the walls' cover: the target
 has the higher of the two (a low wall's ½ and a person's ½ are still ½; a corner's ¾ stays ¾). Someone
 the attacker can't see (in the dark, invisible) still gives it: they are physically in the way (the map
-says "someone in the way"). The one exception is on the map's suggestion for a player's attack: an NPC
-the GM has hidden isn't counted or mentioned there, so an ambush isn't given away (the GM can still set
-the cover on the defender's side). Someone past the wall the line of fire runs into (in the next room)
+says "someone in the way"). The one exception is the map's suggestion: an NPC the GM has hidden from
+players is never counted or mentioned in it, whoever builds the attack (a player, the GM, an NPC agent;
+NPC against NPC too), so an ambush isn't given away (the GM can still set the cover on the defender's
+side); only the GM's line on a miss names it. Someone past the wall the line of fire runs into (in the next room)
 isn't in the way. On a **miss** with someone in the line of fire (the single shot, or every round of a burst),
 the GM decides whether the shot hit them: nothing is rolled or applied.
 

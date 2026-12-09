@@ -1214,17 +1214,35 @@ public class ExchangePaymentsTests : TestBase
     }
 
     // Stage 18 (Rocky 2026-12-08): a ranged attack that misses with someone in the line of fire gets the GM a GM-only
-    // line naming them; nothing is rolled or applied. Attack 4dF+ = -10: a miss
+    // line naming them; nothing is rolled or applied. Review: who was in the way is read from the scene at resolution,
+    // server-side, so an NPC the GM hid (Bram here), which no attack's facts carry, is named too. Attack 4dF+ = -10: a miss
     [TestMethod]
-    [DataRow(true, DisplayName = "Bram in the way")]
+    [DataRow(true, DisplayName = "Bram (hidden from players) in the way")]
     [DataRow(false, DisplayName = "Nobody in the way")]
     public async Task Resolution_RangedMissPastSomeone_GmOnlyLineNamingThem(bool someone)
     {
         Init(new DeterministicDiceRoller().Queue4dFPlusResults(-10, -10, -10));
         var ligo = await CharacterAsync("Ligo", isNpc: false);
         var brigand = await CharacterAsync("Brigand", isNpc: true);
-        var facts = new GameMechanics.Map.MapTargetFacts { Known = true, Meters = 12, RangeValue = 4 }
-            .WithPeople(someone ? [new GameMechanics.Map.MapPersonInTheWay(99, "Bram", false)] : []);
+        var bram = await CharacterAsync("Bram", isNpc: true);
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var hidden = await dal.GetCharacterAsync(bram);
+        hidden.VisibleToPlayers = false;
+        await dal.SaveCharacterAsync(hidden);
+        await TableAsync(ligo, brigand, bram);
+        var scenes = Services!.GetRequiredService<ISceneDal>();
+        var scene = await scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = TableId,
+            Name = "Yard",
+            Document = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 1.5 } }
+        });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = ligo, Name = "Ligo", X = 1.5, Y = 1.5 });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = brigand, Name = "Brigand", X = 10.5, Y = 1.5 });
+        await scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = bram, Name = "Bram", X = 5.5, Y = someone ? 1.5 : 6.5 });
+        await Services!.GetRequiredService<ITableDal>().SetActiveSceneAsync(TableId, scene.Id);
+        var facts = await Services!.GetRequiredService<GameMechanics.Map.MapQueries>().GetFactsAsync(TableId, ligo, brigand);
+        Assert.AreEqual(0, facts.InTheWay.Count, "The attack's facts never carry an NPC the GM hid");
         var shot = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Bow", WeaponDamageClass = 1,
@@ -1238,16 +1256,21 @@ public class ExchangePaymentsTests : TestBase
         await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
 
         Assert.IsFalse(Targeting.GetInteraction(id)!.Resolution!.IsHit);
-        ActivityLogMessage[] lines;
-        lock (log)
-            lines = log.Where(m => m.Message.Contains("line of fire")).ToArray();
+        // The line is read apart from the exchange: wait for it (or, with nobody, give it the time it would take)
+        ActivityLogMessage[] lines = [];
+        for (var i = 0; i < (someone ? 200 : 20) && lines.Length == 0; i++)
+        {
+            await Task.Delay(10);
+            lock (log)
+                lines = log.Where(m => m.Message.Contains("line of fire")).ToArray();
+        }
         if (!someone)
         {
             Assert.AreEqual(0, lines.Length);
             return;
         }
         Assert.AreEqual("Ligo's shot missed; Bram was in the line of fire: your call.", lines.Single().Message,
-            "Named for the GM even when the attacker's side may not know him");
+            "Named for the GM, though players aren't shown him");
         Assert.IsTrue(lines.Single().GmOnly);
         Assert.AreEqual(ActivityCategory.Combat, lines.Single().Category);
     }

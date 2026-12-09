@@ -135,7 +135,7 @@ public class MapPeopleCoverTests : TestBase
     }
 
     [TestMethod]
-    public void InTheWayText_NamedUnnamedAndGmOnly_EachPersonOnce()
+    public void InTheWayText_NamedAndUnnamed_EachPersonOnce()
     {
         Assert.AreEqual("", MapCover.InTheWayText([]));
         Assert.AreEqual("Bram in the way", MapCover.InTheWayText([new(1, "Bram", true)]));
@@ -145,13 +145,12 @@ public class MapPeopleCoverTests : TestBase
             MapCover.InTheWayText([new(1, "Bram", true), new(2, "Lurker", false), new(3, "Cara", true)]));
         Assert.AreEqual("Goblin and Goblin in the way", MapCover.InTheWayText([new(1, "Goblin", true), new(2, "Goblin", true)]),
             "Two characters of one name are two people");
-        Assert.AreEqual("", MapCover.InTheWayText([new(1, "Lurker", false, GmOnly: true)]), "A GM-only person is never mentioned");
     }
 
     [TestMethod]
     public void InLineOfFireText_TwoOfOneName_BothAndWere() =>
         Assert.AreEqual("Goblin and Goblin were in the line of fire",
-            MapCover.InLineOfFireText([new(1, "Goblin", true), new(2, "Goblin", false, GmOnly: true)]));
+            MapCover.InLineOfFireText([new(1, "Goblin", true), new(2, "Goblin", false)]));
 
     // ----- The facts -----
 
@@ -170,30 +169,53 @@ public class MapPeopleCoverTests : TestBase
         Assert.AreEqual("12.5 m (Range 4), half cover (Innkeeper in the way)", facts.Describe());
     }
 
-    // Review: for a player, an NPC the GM hid gives no cover and isn't mentioned ("someone in the way" would give the
-    // ambush away); the GM's own facts count it (unnamed: Alia's side doesn't know it), and the GM's line on a miss
-    // names it either way
+    // Review (round 2): one rule, whoever builds the attack: an NPC the GM hid never adds cover or a note to any facts
+    // ("someone in the way" would give the ambush away, and the GM's or an agent's attack on a player character reaches
+    // that player's panels). It isn't in InTheWay at all; only the GM's line on a miss, read from the scene at
+    // resolution, names it (ExchangePaymentsTests). An attack between two NPCs doesn't count it either (documented:
+    // facts don't know who will read them)
     [TestMethod]
-    public async Task GetFactsAsync_GmHiddenNpcInTheWay_NothingForAPlayerCoverForTheGm()
+    [DataRow("Player", "Alia", "Goblin", DisplayName = "A player's attack")]
+    [DataRow("Gm", "Alia", "Goblin", DisplayName = "The GM builds a player's attack")]
+    [DataRow("Gm", "Goblin", "Alia", DisplayName = "The GM builds an NPC's attack on a player character")]
+    [DataRow("Agent", "Goblin", "Alia", DisplayName = "The agent builds an NPC's attack on a player character")]
+    [DataRow("Gm", "Goblin", "Innkeeper", DisplayName = "The GM: NPC against NPC")]
+    [DataRow("Agent", "Goblin", "Innkeeper", DisplayName = "The agent: NPC against NPC")]
+    public async Task GetFactsAsync_GmHiddenNpcInTheWay_NoCoverNoNoteWhoeverBuildsIt(string caller, string attackerName, string targetName)
+    {
+        var w = await SetupAsync();
+        int Id(string name) => name switch { "Alia" => w.Alia, "Goblin" => w.Goblin, _ => w.Innkeeper };
+        await SceneAsync(w.TableId, [], (Id(attackerName), 1.5, 1.5), (w.Lurker, 5.5, 1.5), (Id(targetName), 10.5, 1.5));
+        switch (caller)
+        {
+            case "Player": SignIn(Alice, GameMechanics.Player.Roles.Player); break;
+            case "Gm": SignIn(Gm, GameMechanics.Player.Roles.GameMaster); break;
+            default: SignInAsAgent(w.TableId); break;
+        }
+
+        var facts = await Queries.GetFactsAsync(w.TableId, Id(attackerName), Id(targetName));
+
+        Assert.IsTrue(facts.Known);
+        Assert.AreEqual(CoverType.None, facts.SuggestedCover, "No cover from a token players aren't shown");
+        Assert.AreEqual(0, facts.InTheWay.Count, "Nothing about the Lurker in the facts");
+        Assert.AreEqual("", facts.CoverNote);
+        Assert.AreEqual("12.5 m (Range 4), in sight", facts.Describe());
+    }
+
+    // Review (round 2): a player's facts hold nothing at all about the hidden NPC: not its id, not its name
+    [TestMethod]
+    public async Task GetFactsAsync_GmHiddenNpcInTheWay_APlayersFactsSayNothingOfIt()
     {
         var w = await SetupAsync();
         await SceneAsync(w.TableId, [], (w.Alia, 1.5, 1.5), (w.Lurker, 5.5, 1.5), (w.Goblin, 10.5, 1.5));
-
         SignIn(Alice, GameMechanics.Player.Roles.Player);
-        var asPlayer = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
-        SignIn(Gm, GameMechanics.Player.Roles.GameMaster);
-        var asGm = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
 
-        Assert.AreEqual(CoverType.None, asPlayer.SuggestedCover, "No cover from a token players aren't shown");
-        Assert.AreEqual("", asPlayer.CoverNote);
-        Assert.AreEqual("12.5 m (Range 4), in sight", asPlayer.Describe());
-        Assert.IsTrue(asPlayer.InTheWay.Single().GmOnly, "...kept only for the GM's line on a miss");
-        Assert.AreEqual(CoverType.Half, asGm.SuggestedCover, "The GM's facts: physically in the way");
-        Assert.IsFalse(asGm.InTheWay.Single().Named, "Alia's side may not know who it is");
-        Assert.AreEqual("(someone in the way)", asGm.CoverNote);
-        foreach (var facts in new[] { asPlayer, asGm })
-            Assert.AreEqual("Alia's shot missed; Lurker was in the line of fire: your call.",
-                MapCover.MissLine(Resolved(Shot(TargetingActionType.RangedAttack, facts), false, false)));
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Alia, w.Goblin);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(facts);
+        Assert.IsFalse(json.Contains("Lurker"), json);
+        Assert.IsFalse(json.Contains($"\"CharacterId\":{w.Lurker}"), json);
+        Assert.AreEqual(0, facts.InTheWay.Count);
     }
 
     // Review: a character players are shown but Alia doesn't see (invisible) still counts, as "someone": a real clue
@@ -292,7 +314,7 @@ public class MapPeopleCoverTests : TestBase
         var attacker = Token(1, 1, "A", "Alia");
         var target = Token(3, 9, "G", "Goblin");
 
-        var people = MapCover.PeopleInTheWay([attacker, Token(2, 5, "Shadow", ""), target], attacker, target, 1.5, [], _ => true);
+        var people = MapCover.PeopleInTheWay([attacker, Token(2, 5, "Shadow", ""), target], attacker, target, 1.5, [], _ => true, counts: null);
 
         Assert.AreEqual("Shadow", people.Single().Name);
     }
@@ -394,10 +416,11 @@ public class MapPeopleCoverTests : TestBase
         await dal.SaveCharacterAsync(alia);
         var spot = new MapPoint(10.5, 1.5);
         var blind = await Queries.PlanBlindAttackAsync(w.TableId, w.Alia, spot);
+        Assert.AreEqual(0, blind.Facts.InTheWay.Count, "The Lurker is hidden from players: never in the attack's facts");
         var shot = new TargetingAttackerData
         {
             ActionType = TargetingActionType.RangedAttack, SkillAS = 10, WeaponName = "Bow",
-            ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, Map = blind.Facts
+            ActionCostType = ActionCostType.OneAPOneFat, CurrentLoadedAmmo = 1, Map = blind.Facts, BlindSpot = spot
         };
 
         var result = await Services!.GetRequiredService<TargetedExchange>()
@@ -446,16 +469,18 @@ public class MapPeopleCoverTests : TestBase
         }
     };
 
+    private static TargetingAttackerData RangedShot => new() { ActionType = TargetingActionType.RangedAttack, WeaponName = "Bow" };
+
     [TestMethod]
     public void MissLine_SingleShotMissedPastBram_NamesHimForTheGm() =>
         Assert.AreEqual("Alia's shot missed; Bram was in the line of fire: your call.",
-            MapCover.MissLine(Resolved(Shot(TargetingActionType.RangedAttack, InTheWay(CoverType.None, new MapPersonInTheWay(2, "Bram", true))), false, false)));
+            MapCover.MissLine(Resolved(RangedShot, false, false), [new MapPersonInTheWay(2, "Bram", true)]));
 
     [TestMethod]
     public void MissLine_BurstMissedPastTwo_NamesEveryoneEvenUnnamed() =>
         Assert.AreEqual("Alia's burst missed; Bram and Lurker were in the line of fire: your call.",
-            MapCover.MissLine(Resolved(Shot(TargetingActionType.RangedAttack,
-                InTheWay(CoverType.None, new MapPersonInTheWay(2, "Bram", true), new MapPersonInTheWay(4, "Lurker", false))), false, false, false, false)));
+            MapCover.MissLine(Resolved(RangedShot, false, false, false, false),
+                [new MapPersonInTheWay(2, "Bram", true), new MapPersonInTheWay(4, "Lurker", false)]));
 
     [TestMethod]
     [DataRow(TargetingActionType.RangedAttack, true, false, DisplayName = "A hit")]
@@ -463,20 +488,18 @@ public class MapPeopleCoverTests : TestBase
     [DataRow(TargetingActionType.MeleeAttack, false, false, DisplayName = "Melee")]
     public void MissLine_NotAMissedShot_None(TargetingActionType type, bool hit, bool oneRoundHits)
     {
-        var attack = Shot(type, InTheWay(CoverType.None, new MapPersonInTheWay(2, "Bram", true)));
+        var attack = new TargetingAttackerData { ActionType = type, WeaponName = "Bow" };
         var interaction = type == TargetingActionType.RangedAttack
             ? Resolved(attack, hit, false, oneRoundHits, false)
             : Resolved(attack, hit);
 
-        Assert.IsNull(MapCover.MissLine(interaction));
+        Assert.IsFalse(MapCover.IsMissedShot(interaction));
+        Assert.IsNull(MapCover.MissLine(interaction, [new MapPersonInTheWay(2, "Bram", true)]));
     }
 
     [TestMethod]
-    public void MissLine_NobodyInTheWayOrNoMap_None()
-    {
-        Assert.IsNull(MapCover.MissLine(Resolved(Shot(TargetingActionType.RangedAttack, InTheWay(CoverType.Half)), false, false)));
-        Assert.IsNull(MapCover.MissLine(Resolved(new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack }, false, false)));
-    }
+    public void MissLine_NobodyInTheWay_None() =>
+        Assert.IsNull(MapCover.MissLine(Resolved(RangedShot, false, false), []));
 
     // ----- NPC agents -----
 
@@ -495,5 +518,45 @@ public class MapPeopleCoverTests : TestBase
         var innkeeper = s.Sees.Single(t => t.CharacterId == w.Innkeeper);
         Assert.AreEqual("None", innkeeper.Cover);
         Assert.IsNull(innkeeper.InTheWay);
+    }
+
+    // Review (round 2): get_surroundings names only whom the NPC sees, as its attack's facts do: Bram, only sensed beside
+    // the Goblin in the dark, is "someone" (Alia lit by her torch is seen)
+    [TestMethod]
+    public async Task GetSurroundings_PersonOnlySensedInTheWay_Someone()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Bram, 2.5, 1.5), (w.Alia, 10.5, 1.5));
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.AmbientLight = 0;
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        await Services!.GetRequiredService<IDataPortal<GameMechanics.GamePlay.EffectSetter>>().ExecuteAsync(w.TableId, w.Alia, (Guid?)null,
+            EffectType.SpellEffect, "Torch", "", new GameMechanics.Effects.EffectState { Light = new EffectLightDto { BrightMeters = 3, DimMeters = 6 } }.Serialize(), (long?)3600, true);
+        SignInAsAgent(w.TableId);
+
+        var s = await Services!.GetRequiredService<NpcAgentActions>().GetSurroundingsAsync(w.TableId, w.Goblin);
+        var facts = await Queries.GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+
+        Assert.IsTrue(s.Sees.Single(t => t.CharacterId == w.Bram).OnlySensed, "The setup: Bram only sensed");
+        var alia = s.Sees.Single(t => t.CharacterId == w.Alia);
+        Assert.IsFalse(alia.OnlySensed, "The setup: Alia seen by her torch");
+        Assert.AreEqual("Half", alia.Cover);
+        Assert.AreEqual("someone in the way", alia.InTheWay);
+        Assert.AreEqual("(someone in the way)", facts.CoverNote, "The attack's facts say the same");
+    }
+
+    // Review (round 2): the same rule as the attack facts': an NPC the GM hid gives the NPC's target no cover
+    [TestMethod]
+    public async Task GetSurroundings_GmHiddenNpcInTheWay_NoCover()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Lurker, 5.5, 1.5), (w.Alia, 10.5, 1.5));
+        SignInAsAgent(w.TableId);
+
+        var s = await Services!.GetRequiredService<NpcAgentActions>().GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        var alia = s.Sees.Single(t => t.CharacterId == w.Alia);
+        Assert.AreEqual("None", alia.Cover);
+        Assert.IsNull(alia.InTheWay);
     }
 }

@@ -1531,11 +1531,11 @@ people").
   while one on a line through a doorway is.
 - **The cover** (`MapCover.WithPeople`): ½ when anyone is in the way, the higher of it and the walls' (they don't add);
   Full (no line of sight) stays Full. `MapTargetFacts.InTheWay` lists them (`MapPersonInTheWay`: character, name (its
-  character's, else the token's, as the map shows it), `Named`, `GmOnly`), nearest the attacker first;
+  character's, else the token's, as the map shows it), `Named`), nearest the attacker first;
   `MapTargetFacts.WithPeople` sets them, the cover and `WallCover` (the walls' alone). `MapQueries.GetFactsAsync` adds them to
   every pair's facts, so every attack builder has them (the Actions tab, the Map tab's card, the GM's character modal,
   NPC agents); firing blind (`PlanBlindAttackAsync`, revealing callers only) counts them toward whoever is at the spot,
-  or toward the spot when nothing is there (no cover then, but the GM's notice names them).
+  or toward the spot when nothing is there (no cover then; the GM's notice names who is there, read server-side).
 - **Unseen people still give cover** (physically they are in the way): a character the attacker's side doesn't see (in
   the dark, invisible, out of its sight) counts the same, as "someone": a real clue in the fiction (something is there).
   It is only **named** when the attacker's side may know it (`MapQueries.NamedInTheWayAsync`): a token players are shown
@@ -1544,11 +1544,14 @@ people").
   attack gets the same text); an NPC's own eye (the rules sight, `SceneVisibility.GetRulesSightAsync`, which records
   nothing; as `get_surroundings` names what the NPC sees: an invisible PC is "someone"). Several unnamed are "2 people".
   Each person is listed once, by character: two Goblins are "Goblin and Goblin".
-- **An NPC the GM hid** (a token players aren't shown) is the exception, for a caller who doesn't see everything (a
-  player): a "someone in the way" would give the ambush away, so in a player's facts it gives no cover and no text
-  mentions it (`MapPersonInTheWay.GmOnly`, `MapQueries.GmOnlyInTheWay`); it is kept only so that the GM's line on a miss
-  names it. The GM's (and the NPC agent's) facts count it as cover ("someone" for a player character's attack). The GM
-  can still give the cover on the defender's side.
+- **An NPC the GM hid** (a token players aren't shown) is the exception, one rule whoever asks
+  (`MapCover.CountsInTheWay`, review of #330): it never adds to the suggested cover or the note, and isn't in
+  `MapTargetFacts.InTheWay` at all, in any facts: a player's, the GM's building any attack, the NPC agent's, and
+  `get_surroundings`. A "someone in the way" would give the ambush away, and facts the GM or an agent builds for an
+  attack on a player character reach that player's panels, so the result can't depend on who built it. An attack
+  between two NPCs doesn't count it either (the facts don't know who will read them; for Rocky: the GM gives the cover
+  on the defender's side when it matters, as for any hidden NPC). Only the GM's line on a miss names it, read from the
+  scene server-side at resolution (below).
 - **The suggestion names who**: `MapTargetFacts.Describe()` says "12.5 m (Range 4), half cover (Bram in the way)" ("Bram
   and someone in the way") when the ½ cover is the people's (`CoverNote`: the walls alone give less, `WallCover`); with
   the walls' ¾ it says "three-quarters cover" and names nobody, and a low wall that alone gives ½ says "half cover"
@@ -1558,24 +1561,28 @@ people").
   side's names (a defender's player can learn the name of someone players are shown who is outside their own fog:
   default; for Rocky).
 - **A miss past someone** (`MapCover.MissLine`): when a ranged exchange resolves as a miss (the single shot, or every
-  round of a burst) and its facts have anyone in the way, `ExchangePayments` (at resolution, once, beside the map
-  effects) publishes a GM-only activity line (`ActivityLogMessage.GmOnly`: the GM table and its character modal show it,
-  the Play page doesn't) naming everyone, whatever the attacker's side knows (a GM-hidden NPC too, and whatever the
-  cover was): "Alia's shot missed; Bram was in the line
-  of fire: your call." ("Alia's burst missed; Bram and Cara were ..."). Nothing is rolled or applied. Firing blind at a
-  spot where nothing is: the GM's notice adds "Bram was in the line of fire." The facts are the ones taken when the
-  attack was built (stage 19 takes them again at resolution).
+  round of a burst), `ExchangePayments` (at resolution, once, beside the map effects, apart from the exchange) reads
+  who is in the line of fire from the attacker's token to the defender's on the scene as it stands then
+  (`MapQueries.EveryoneInTheWayAsync`, internal: the server's own reading, no caller asked, never given to a page) and,
+  with anyone, publishes a GM-only activity line (`ActivityLogMessage.GmOnly`: the GM table and its character modal show
+  it, the Play page doesn't) naming everyone, whatever the attacker's side knows (a GM-hidden NPC too, and whatever the
+  cover was): "Alia's shot missed; Bram was in the line of fire: your call." ("Alia's burst missed; Bram and Cara
+  were ..."). Nothing is rolled or applied. Firing blind at a spot where nothing is: the GM's notice adds "Bram was in
+  the line of fire.", read the same way toward the spot (`TargetingAttackerData.BlindSpot`).
 - **NPC agents**: their attacks get the same facts (the summary for the GM: "on the map 12.5 m (Range 4), half cover
-  (Bram in the way)", named as the NPC sees them); `get_surroundings` gives each character it sees `InTheWay` ("Bram in the way"; "someone" for a
-  person the NPC doesn't see) beside its `Cover`; `get_pending_attacks` gives each attack on an NPC its `SuggestedCover`
-  (`defend`'s default) and `CoverNote`.
+  (Bram in the way)", named as the NPC sees them); `get_surroundings` gives each character it sees `InTheWay` by the
+  same rules ("Bram in the way"; "someone" for a person the NPC doesn't see or only senses in the dark; never an NPC
+  the GM hid) beside its `Cover`; `get_pending_attacks` gives each attack on an NPC its `SuggestedCover` (`defend`'s
+  default) and `CoverNote`.
 - Tests: `MapPeopleCoverTests` (the line of fire's geometry, a big person, the higher not added, who stands, the text,
-  a PC shooting past an NPC, a GM-hidden NPC in the way for a player (nothing) and the GM (cover; the miss line names it
-  either way), an invisible person ("someone"), an NPC attacker naming by its own eye, a low wall's ½ not credited to
-  people, a nameless character, the wall between rooms (behind the wall, through the doorway, before it), nobody on
-  the line, the dead and passed out, the walls' ¾ winning, several nearest first, two of one name, firing blind, the blind miss's notice, the
-  defender's cover and note, the GM's line and when there's none, `get_surroundings`), `ExchangePaymentsTests` (the
-  GM-only line at resolution, none with nobody in the way).
+  a PC shooting past an NPC, a GM-hidden NPC in the way giving nothing whoever builds the attack (a player, the GM for
+  either side, the agent, NPC against NPC) and a player's facts holding nothing of it, an invisible person
+  ("someone"), an NPC attacker naming by its own eye, a low wall's ½ not credited to people, a nameless character, the
+  wall between rooms (behind the wall, through the doorway, before it), nobody on the line, the dead and passed out,
+  the walls' ¾ winning, several nearest first, two of one name, firing blind, the blind miss's notice naming a hidden
+  NPC, the defender's cover and note, the GM's line and when there's none, `get_surroundings` with someone seen, only
+  sensed, and hidden), `ExchangePaymentsTests` (the GM-only line at resolution read from the scene, naming a hidden
+  NPC; none with nobody in the way).
 
 ### Movement
 

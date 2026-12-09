@@ -111,8 +111,8 @@ public sealed record NpcSurroundings
 /// cone; 0 when unseen), added to the light's. Stage 20: <c>SizeMeters</c>, its footprint across (its species' size unless the GM sized the token:
 /// distances are edge to edge); <c>Size</c>, a character's species' size (Tiny, Small, Medium, Large, Huge: against a ranged attack Tiny +2,
 /// Small +1, Large -1, Huge -2 TV, filled in on the defense; null for an object). Stage 18: <c>InTheWay</c>, who stands
-/// in the NPC's line of fire to a character ("Bram in the way"; "someone" for a person the NPC doesn't see): ½ cover
-/// for it, in <c>Cover</c> unless the walls give more; null for nobody.
+/// in the NPC's line of fire to a character ("Bram in the way"; "someone" for a person the NPC doesn't see or only
+/// senses): ½ cover for it, in <c>Cover</c> unless the walls give more; never an NPC the GM hid; null for nobody.
 /// </summary>
 public sealed record NpcSeenToken(
     int? CharacterId,
@@ -352,9 +352,13 @@ public sealed class NpcMapQueries
                 continue;
             var to = ctx.Footprint(t);
             var facts = MapQueries.Facts(self, to, ctx.Walls);
-            // Stage 18: people in its line of fire to a character give that character ½ cover (named if the NPC sees them)
+            // Stage 18: people in its line of fire to a character give that character ½ cover, by the attack facts' rules
+            // (MapQueries.GetFactsAsync): never an NPC the GM hid (MapCover.CountsInTheWay), named only when the NPC
+            // sees them (only sensed in the dark is "someone", as its attack's facts say)
             if (t.Kind == SceneTokenKind.Character)
-                facts = facts.WithPeople(MapCover.PeopleInTheWay(ctx.Tokens, me, t, mps, ctx.Walls, p => sight.Eye.Sees.Contains(p.Id)));
+                facts = facts.WithPeople(MapCover.PeopleInTheWay(ctx.Tokens, me, t, mps, ctx.Walls,
+                    p => sight.Eye.Sees.Contains(p.Id) && !sight.Eye.Sensed.Contains(p.Id) && SceneView.PlayersSee(p, ctx.Scene.Document),
+                    p => MapCover.CountsInTheWay(p, ctx.Scene.Document)));
             var bearing = Bearing(self.Center, to.Center);
             seen.Add(new NpcSeenToken(
                 t.Kind == SceneTokenKind.Character ? t.CharacterId : null,

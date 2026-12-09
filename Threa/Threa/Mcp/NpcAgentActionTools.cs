@@ -521,7 +521,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "hide things; the GM showing the players the whole map doesn't change what an NPC sees): every token it sees now (character id, name, PlayerCharacter/Npc/Object, position in squares, " +
                  "Meters between the tokens' edges, RangeValue, Bearing in degrees clockwise from north = up the map, Compass, " +
                  "the Cover it has against the NPC's ranged attack (InTheWay: who stands in the line of fire to it, \"Bram in the way\", " +
-                 "\"someone\" for a person the NPC doesn't see: ½ cover unless walls give more), InMeleeReach (within MeleeReach, its longest melee weapon's reach: " +
+                 "\"someone\" for a person the NPC doesn't see or only senses: ½ cover unless walls give more), InMeleeReach (within MeleeReach, its longest melee weapon's reach: " +
                  "Range 1 = 1 m, 2 = 4 m for a polearm or spear, MeleeReachMeters with the tolerance), Moving this round, Down, " +
                  "OnlySensed: it isn't " +
                  "seen, only sensed within 1.5 m in the dark). The NPC's own senses count (darkvision, thermal sight, seeing " +

@@ -101,18 +101,27 @@ public static class MapCover
     }
 
     /// <summary>
+    /// Whether a person in the line of fire counts toward the cover the map suggests and its note (stage 18, review): a
+    /// token players are shown (<see cref="SceneView.PlayersSee(SceneTokenDto, MapDocumentDto)"/>). An NPC the GM hid never
+    /// does, in anyone's facts (a GM's, an NPC agent's or a player's): the facts of an attack on or by a player character
+    /// reach that player's panels, and "someone in the way" would give the ambush away. One rule whoever builds the attack,
+    /// even an attack between two NPCs (the GM can set the cover by hand). Only the GM's line on a miss names it, read
+    /// from the scene at resolution (<see cref="MapQueries.EveryoneInTheWayAsync"/>).
+    /// </summary>
+    public static bool CountsInTheWay(SceneTokenDto token, MapDocumentDto doc) => SceneView.PlayersSee(token, doc);
+
+    /// <summary>
     /// The people in the line of fire from <paramref name="attacker"/> to <paramref name="target"/> among
     /// <paramref name="tokens"/> (a scene's) against <paramref name="walls"/> (the scene's, in meters): every other token
-    /// that <see cref="StandsInTheWay"/> and whose footprint the line crosses before a wall stops it (<see cref="InLineOfFire"/>,
-    /// <see cref="LineOfFireEnd"/>), nearest the attacker first. <paramref name="named"/> says whether the attacker's side
-    /// may be told who one is (else it is "someone"); <paramref name="gmOnly"/> marks one kept only for the GM's line on a
-    /// miss (<see cref="MapPersonInTheWay.GmOnly"/>: for a caller who doesn't see everything, a token players aren't shown,
-    /// which gives no cover and is never mentioned, so an ambush isn't given away).
+    /// that <see cref="StandsInTheWay"/>, that <paramref name="counts"/> (<see cref="CountsInTheWay"/> for the facts; null:
+    /// everyone, for the GM's line on a miss) and whose footprint the line crosses before a wall stops it
+    /// (<see cref="InLineOfFire"/>, <see cref="LineOfFireEnd"/>), nearest the attacker first. <paramref name="named"/> says
+    /// whether the attacker's side may be told who one is (else it is "someone").
     /// </summary>
     public static IReadOnlyList<MapPersonInTheWay> PeopleInTheWay(IEnumerable<SceneTokenDto> tokens, SceneTokenDto attacker,
         SceneTokenDto target, double metersPerSquare, IReadOnlyList<MapWall> walls, Func<SceneTokenDto, bool> named,
-        Func<SceneTokenDto, bool>? gmOnly = null) =>
-        PeopleInTheWay(tokens, attacker, MapQueries.Footprint(target, metersPerSquare), target.CharacterId, metersPerSquare, walls, named, gmOnly);
+        Func<SceneTokenDto, bool>? counts) =>
+        PeopleInTheWay(tokens, attacker, MapQueries.Footprint(target, metersPerSquare), target.CharacterId, metersPerSquare, walls, named, counts);
 
     /// <summary>
     /// <see cref="PeopleInTheWay(IEnumerable{SceneTokenDto}, SceneTokenDto, SceneTokenDto, double, IReadOnlyList{MapWall}, Func{SceneTokenDto, bool}, Func{SceneTokenDto, bool})"/>
@@ -121,12 +130,13 @@ public static class MapCover
     /// </summary>
     public static IReadOnlyList<MapPersonInTheWay> PeopleInTheWay(IEnumerable<SceneTokenDto> tokens, SceneTokenDto attacker,
         MapFootprint to, int? targetCharacterId, double metersPerSquare, IReadOnlyList<MapWall> walls,
-        Func<SceneTokenDto, bool> named, Func<SceneTokenDto, bool>? gmOnly = null)
+        Func<SceneTokenDto, bool> named, Func<SceneTokenDto, bool>? counts)
     {
         var from = MapQueries.Footprint(attacker, metersPerSquare).Center;
         var candidates = tokens
             .Where(t => t.Id != attacker.Id && t.CharacterId != attacker.CharacterId
-                        && (targetCharacterId == null || t.CharacterId != targetCharacterId) && StandsInTheWay(t))
+                        && (targetCharacterId == null || t.CharacterId != targetCharacterId) && StandsInTheWay(t)
+                        && (counts == null || counts(t)))
             .Select(t => (Token: t, Footprint: MapQueries.Footprint(t, metersPerSquare)))
             .Where(p => InLineOfFire(from, to.Center, p.Footprint))
             .ToList();
@@ -137,7 +147,7 @@ public static class MapCover
         return candidates
             .Where(p => InLineOfFire(from, end, p.Footprint))
             .OrderBy(p => p.Footprint.Center.DistanceTo(from))
-            .Select(p => new MapPersonInTheWay(p.Token.CharacterId!.Value, NameOf(p.Token), named(p.Token), gmOnly?.Invoke(p.Token) ?? false))
+            .Select(p => new MapPersonInTheWay(p.Token.CharacterId!.Value, NameOf(p.Token), named(p.Token)))
             .ToList();
     }
 
@@ -155,11 +165,11 @@ public static class MapCover
     /// <summary>
     /// "Bram in the way", "Goblin, Goblin and someone in the way", "2 people in the way": each person once (two
     /// characters of one name both listed); those the attacker's side may not be told about are "someone", or "N people"
-    /// for more than one; people kept only for the GM (<see cref="MapPersonInTheWay.GmOnly"/>) left out. Empty for nobody.
+    /// for more than one. Empty for nobody.
     /// </summary>
     public static string InTheWayText(IReadOnlyList<MapPersonInTheWay> people)
     {
-        var shown = people.Where(p => !p.GmOnly).DistinctBy(p => p.CharacterId).ToList();
+        var shown = people.DistinctBy(p => p.CharacterId).ToList();
         if (shown.Count == 0)
             return string.Empty;
         var names = shown.Where(p => p.Named).Select(p => p.Name).ToList();
@@ -172,22 +182,25 @@ public static class MapCover
     }
 
     /// <summary>
-    /// The GM's line when a ranged attack with someone in the line of fire misses (Rocky 2026-12-08: every round of a
-    /// burst missed, or the single shot): "Alia's shot missed; Bram was in the line of fire: your call." Names everyone
-    /// (the line is GM-only). Null when it isn't that: not ranged, a hit, no map facts or nobody in the way. Nothing is
-    /// rolled or applied: the GM decides.
+    /// The GM's line when a ranged attack misses with someone in the line of fire (Rocky 2026-12-08: every round of a
+    /// burst missed, or the single shot): "Alia's shot missed; Bram was in the line of fire: your call." The
+    /// <paramref name="people"/> are everyone in the way as the scene stands at resolution, an NPC the GM hid too
+    /// (<see cref="MapQueries.EveryoneInTheWayAsync"/>, read server-side: the line is GM-only). Null when it isn't that:
+    /// not ranged, not resolved, a hit or nobody in the way. Nothing is rolled or applied: the GM decides.
     /// </summary>
-    public static string? MissLine(TargetingInteraction interaction)
+    public static string? MissLine(TargetingInteraction interaction, IReadOnlyList<MapPersonInTheWay> people)
     {
-        var attack = interaction.AttackerData;
-        if (attack.ActionType != TargetingActionType.RangedAttack || interaction.Resolution is not { } resolution
-            || attack.Map is not { Known: true, InTheWay.Count: > 0 } facts)
+        if (!IsMissedShot(interaction) || people.Count == 0)
             return null;
-        if (resolution.IsHit || resolution.Shots.Any(s => s.IsHit))
-            return null;
-        var what = resolution.Shots.Count > 1 ? "burst" : "shot";
-        return $"{interaction.AttackerName}'s {what} missed; {InLineOfFireText(facts.InTheWay)}: your call.";
+        var what = interaction.Resolution!.Shots.Count > 1 ? "burst" : "shot";
+        return $"{interaction.AttackerName}'s {what} missed; {InLineOfFireText(people)}: your call.";
     }
+
+    /// <summary>Whether <paramref name="interaction"/> is a resolved ranged attack that missed: the single shot, or every
+    /// round of a burst (when the GM's line on a miss is worth reading the scene for).</summary>
+    public static bool IsMissedShot(TargetingInteraction interaction) =>
+        interaction.AttackerData.ActionType == TargetingActionType.RangedAttack
+        && interaction.Resolution is { } resolution && !resolution.IsHit && !resolution.Shots.Any(s => s.IsHit);
 
     /// <summary>"Bram was in the line of fire", "Bram and Cara were in the line of fire", naming everyone: for the GM
     /// only. Empty for nobody.</summary>
@@ -210,8 +223,7 @@ public static class MapCover
 /// <summary>
 /// Someone in the line of fire of an attack (stage 18, <see cref="MapCover.PeopleInTheWay"/>): their character and
 /// name, and whether the attacker's side may be told who they are (<paramref name="Named"/>: else "someone"; the GM's
-/// line on a miss names everyone). <paramref name="GmOnly"/>: a token players aren't shown (an NPC the GM hid), in facts
-/// built for a caller who doesn't see everything: it gives no cover and no text mentions it (an ambush isn't given away
-/// by a "someone in the way"); only the GM's line on a miss names it.
+/// line on a miss names everyone). In the facts only people who count (<see cref="MapCover.CountsInTheWay"/>: never an
+/// NPC the GM hid).
 /// </summary>
-public sealed record MapPersonInTheWay(int CharacterId, string Name, bool Named, bool GmOnly = false);
+public sealed record MapPersonInTheWay(int CharacterId, string Name, bool Named);
