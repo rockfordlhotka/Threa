@@ -572,6 +572,31 @@ public class ExchangePaymentsTests : TestBase
     }
 
     [TestMethod]
+    public async Task PassiveDefenseWhileResting_FocusCheckFailsAtResolution_RestSpoiledAndSaved()
+    {
+        // Rocky 2026-12-08: a failed Focus roll fails a full-round action. Attack 4dF+ = -10 (AV 2): a miss,
+        // so no damage dice; then the Focus check at resolution 4dF+ = -20: a failure
+        Init(new DeterministicDiceRoller().Queue4dFPlusResults(-10, -20));
+        var ligo = await CharacterAsync("Ligo", isNpc: false);
+        var brigand = await CharacterAsync("Brigand", isNpc: true);
+        await RestAsync(brigand);
+        var id = await StartAsync(ligo, brigand);
+        await Payments.LockInAttackAsync(Caller, id);
+
+        var locked = await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 9 });
+        Assert.IsFalse(locked.Paid, "a passive defense costs nothing");
+        Assert.AreEqual(TargetingState.Resolved, Targeting.GetInteraction(id)!.State);
+        await Payments.SettleAsync(id);
+
+        var stored = await Characters.FetchAsync(brigand);
+        Assert.IsNull(FullRoundActions.Current(stored), "the failed Focus check spoiled the rest");
+        Assert.AreEqual(4, stored.ActionPoints.Available, "the held AP comes back");
+        Assert.AreEqual(0, stored.ActionPoints.Locked);
+        Assert.AreEqual(2, stored.ActionPoints.Spent, "the AP rested stays spent");
+        Assert.AreEqual(0, stored.Fatigue.PendingHealing, "a spoiled rest recovers nothing");
+    }
+
+    [TestMethod]
     public async Task ActiveDefenseWhileResting_CalledOff_RefundGoesBackToTheHold()
     {
         Init();
