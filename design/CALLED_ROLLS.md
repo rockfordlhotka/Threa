@@ -207,6 +207,36 @@ close and cancel included.
 - A medical skill can be called: its post-use rounds are its treatment time, and a plain check with it
   starts no concentration (as Use Skill has it), so "everyone roll First Aid" works.
 
+## Built (stage 2)
+
+The GM side, in `Threa.Client`:
+
+- **Calling**: the `SelectionBar`'s **Call for a Roll** opens `CallForRollModal`
+  (`Components/Shared`). The dialog has a select with Skills and Attributes groups, filled from
+  `CallableAsync`; Focus is picked first. It also has "Against a TV" (on by default, TV 8; off means
+  the GM judges each total), "Hide the TV from players", a note, and a line naming the selected
+  characters who will be skipped (dead or passed out, read from the table's roster). It returns its
+  choices, and the bar calls `CallAsync`; a refusal shows under the bar.
+- **Watching**: `GmTableParts/RollCallsPanel` sits on the GM table's right side, under the NPC agents'
+  proposals. It shows only while the table has calls: open calls first, newest first. Each call shows:
+  - its title and the round, a "TV hidden" badge and the note;
+  - every character, rolled ones first (highest total first), then waiting, then the rest. A rolled
+    character shows the total, the SV and its result, and the full breakdown (with the SV even when
+    the TV is hidden), noting a roll made by the GM or the agent. A waiting player's character shows
+    its connection status. A skipped character shows the reason. A hidden NPC has an eye-slash
+    mark.
+  - **Roll** on each waiting row. An NPC's row also has AP and FAT boost inputs; a player's
+    character never gets a boost.
+  - **NPCs** (rolls for every waiting NPC without a boost; shown when two or more are waiting),
+    **Close** and **Cancel** on an open call, and dismiss (×) on a closed one.
+
+  The panel re-reads `GetTableCallsAsync` on `RollCallTracker.Changed` for its table. It does one
+  read at a time; a change that arrives during a read triggers one more read afterwards.
+
+Not done from the plan above: the skill list is a plain select (every callable skill), not a search,
+and there's no call from one character's detail. Selecting one character and using the bar does the
+same.
+
 ## Stages (one PR each)
 
 1. **Rules core** (built, above). `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
@@ -218,7 +248,7 @@ close and cancel included.
    concentration skills refused; dead and passed-out characters skipped (at the call, and passing out
    while waiting); hidden TV results; double answers; cancel after some answers; access checks
    (a player can't answer for another's PC, a non-GM can't call).
-2. **GM side.** `SelectionBar` button + call dialog, `RollCallsPanel` with roll-for-them, close,
+2. **GM side** (built, above). `SelectionBar` button + call dialog, `RollCallsPanel` with roll-for-them, close,
    cancel, dismiss. Browser smoke test (Playwright, GM only, on a DB copy).
 3. **Player side.** `RollCallModal` on the Play page, queued calls, load-on-arrive, the modal over an
    open action mode and over the targeting modal, reload through the owner. Browser smoke test with a

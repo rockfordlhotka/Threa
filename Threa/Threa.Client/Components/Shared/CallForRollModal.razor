@@ -1,0 +1,102 @@
+@* The GM's call for a roll from the selected characters (design/CALLED_ROLLS.md, "GM experience"): what to roll,
+   the TV (or none), whether the players see it, and a note. Closes with a CallForRollInput, or null. *@
+
+@using GameMechanics.RollCalls
+@using Radzen
+
+@inject DialogService DialogService
+
+<div class="p-3" data-testid="call-for-roll-modal">
+    <div class="mb-3">
+        <label class="form-label" for="roll-call-what">Roll</label>
+        <select id="roll-call-what" class="form-select" @bind="what" data-testid="roll-call-what">
+            <optgroup label="Skills">
+                @foreach (var s in Subjects.Where(s => !s.IsAttribute))
+                {
+                    <option value="@s.Name">@s.DisplayName</option>
+                }
+            </optgroup>
+            <optgroup label="Attributes">
+                @foreach (var s in Subjects.Where(s => s.IsAttribute))
+                {
+                    <option value="@s.Name">@s.DisplayName</option>
+                }
+            </optgroup>
+        </select>
+        <small class="text-muted">Skills that need concentration or take a full round can't be called.</small>
+    </div>
+
+    <div class="mb-3">
+        <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" id="roll-call-has-tv" @bind="hasTargetValue" data-testid="roll-call-has-tv" />
+            <label class="form-check-label" for="roll-call-has-tv">Against a TV</label>
+        </div>
+        @if (hasTargetValue)
+        {
+            <div class="d-flex align-items-center gap-3">
+                <input type="number" class="form-control" style="max-width: 7rem;" min="0" max="50"
+                       @bind="targetValue" data-testid="roll-call-tv" />
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="roll-call-hide-tv" @bind="hideTargetValue" data-testid="roll-call-hide-tv" />
+                    <label class="form-check-label" for="roll-call-hide-tv">Hide the TV from players</label>
+                </div>
+            </div>
+        }
+        else
+        {
+            <small class="text-muted">No TV: you'll see each total and judge it.</small>
+        }
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label" for="roll-call-note">Note to the players <span class="text-muted">(optional)</span></label>
+        <textarea id="roll-call-note" class="form-control" rows="2" maxlength="@RollCallService.MaxNoteLength"
+                  @bind="note" placeholder="You hear something behind the door..." data-testid="roll-call-note"></textarea>
+    </div>
+
+    @if (Skipped.Count > 0)
+    {
+        <div class="alert alert-secondary py-2 small" data-testid="roll-call-skipped">
+            <i class="bi bi-info-circle me-1"></i>
+            Skipped: @string.Join(", ", Skipped) (dead or passed out).
+        </div>
+    }
+
+    <div class="d-flex justify-content-end gap-2 mt-4">
+        <button type="button" class="btn btn-secondary" @onclick="Cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" @onclick="Confirm"
+                disabled="@(string.IsNullOrEmpty(what) || SelectedCount <= Skipped.Count)" data-testid="roll-call-send">
+            <i class="bi bi-dice-5 me-1"></i>
+            Call for @(SelectedCount - Skipped.Count) Roll@(SelectedCount - Skipped.Count != 1 ? "s" : "")
+        </button>
+    </div>
+</div>
+
+@code {
+    /// <summary>What can be called (<see cref="RollCallService.CallableAsync"/>).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<RollCallSubject> Subjects { get; set; } = [];
+
+    [Parameter] public int SelectedCount { get; set; }
+
+    /// <summary>The selected characters who will be skipped (dead or passed out), by name.</summary>
+    [Parameter] public IReadOnlyList<string> Skipped { get; set; } = [];
+
+    private string what = "";
+    private bool hasTargetValue = true;
+    private int targetValue = GameMechanics.GameRules.StandardTV;
+    private bool hideTargetValue;
+    private string? note;
+
+    protected override void OnInitialized() =>
+        what = Subjects.FirstOrDefault(s => s.Name == "Focus")?.Name ?? Subjects.FirstOrDefault()?.Name ?? "";
+
+    private void Cancel() => DialogService.Close(null);
+
+    private void Confirm() => DialogService.Close(new CallForRollInput(what,
+        hasTargetValue ? targetValue : null,
+        hasTargetValue && hideTargetValue,
+        string.IsNullOrWhiteSpace(note) ? null : note.Trim()));
+
+    /// <summary>What the GM chose.</summary>
+    public sealed record CallForRollInput(string What, int? TargetValue, bool HideTargetValue, string? Note);
+}

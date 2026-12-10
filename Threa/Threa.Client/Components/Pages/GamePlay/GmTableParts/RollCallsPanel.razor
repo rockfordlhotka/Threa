@@ -1,0 +1,313 @@
+@* The GM's calls for a roll (design/CALLED_ROLLS.md, "GM experience"): each call with everyone's place in it,
+   rolling for whoever hasn't answered, and closing, cancelling or dismissing calls. GM only: it shows hidden NPCs
+   and hidden TVs. *@
+@using GameMechanics.GamePlay
+@using GameMechanics.RollCalls
+@using Threa.Dal.Dto
+@using Threa.Services
+@implements IDisposable
+@inject RollCallService RollCalls
+@inject RollCallTracker Tracker
+
+@if (calls.Count > 0 || error != null)
+{
+    <div class="card mb-3 border-primary" data-testid="roll-calls-panel">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-dice-5 me-1"></i>Calls for a Roll</strong>
+            <span class="badge bg-primary">@calls.Count(c => !c.IsClosed) open</span>
+        </div>
+        <div class="card-body py-2">
+            @if (error != null)
+            {
+                <div class="alert alert-warning py-1 px-2 small d-flex justify-content-between align-items-center" data-testid="roll-calls-error">
+                    <span><i class="bi bi-exclamation-triangle me-1"></i>@error</span>
+                    <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => error = null"><i class="bi bi-x"></i></button>
+                </div>
+            }
+
+            @foreach (var call in calls)
+            {
+                List<RollCallAnswer> waitingNpcs = call.IsClosed ? [] : call.Answers.Where(a => a.IsNpc && a.Status == RollCallAnswerStatus.Waiting).ToList();
+                <div @key="call.CallId" class="mb-2 p-2 rounded roll-call" style="background: var(--color-bg-tertiary);" data-testid="roll-call" data-call-id="@call.CallId">
+                    <div class="d-flex justify-content-between align-items-start gap-2">
+                        <div>
+                            <strong data-testid="roll-call-title">@call.Describe(forPlayers: false)</strong>
+                            @if (call.HideTargetValue)
+                            {
+                                <span class="badge bg-dark ms-1" title="Players don't see the TV or their SV"><i class="bi bi-eye-slash me-1"></i>TV hidden</span>
+                            }
+                            @if (call.IsCancelled)
+                            {
+                                <span class="badge bg-secondary ms-1">Cancelled</span>
+                            }
+                            else if (call.IsClosed)
+                            {
+                                <span class="badge bg-secondary ms-1">Closed</span>
+                            }
+                            <span class="text-muted small ms-1">round @call.CalledAtRound</span>
+                            @if (!string.IsNullOrEmpty(call.Note))
+                            {
+                                <div class="small fst-italic text-muted">"@call.Note"</div>
+                            }
+                        </div>
+                        <div class="d-flex gap-1 flex-shrink-0">
+                            @if (!call.IsClosed)
+                            {
+                                @if (waitingNpcs.Count > 1)
+                                {
+                                    <button class="btn btn-sm btn-outline-primary" disabled="@busy" title="Roll for every waiting NPC, without a boost"
+                                            @onclick="() => RollForNpcs(call, waitingNpcs)" data-testid="roll-call-roll-npcs">
+                                        <i class="bi bi-dice-5"></i> NPCs
+                                    </button>
+                                }
+                                <button class="btn btn-sm btn-outline-secondary" disabled="@busy" title="Close: whoever hasn't answered gets no answer"
+                                        @onclick="() => Run(() => RollCalls.CloseAsync(call.CallId))" data-testid="roll-call-close">
+                                    Close
+                                </button>
+                                <button class="btn btn-sm btn-outline-danger" disabled="@busy" title="Cancel: whoever hasn't answered is let off"
+                                        @onclick="() => Run(() => RollCalls.CancelAsync(call.CallId))" data-testid="roll-call-cancel">
+                                    Cancel
+                                </button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-outline-secondary" disabled="@busy" title="Take it off the list"
+                                        @onclick="() => Run(() => RollCalls.DismissAsync(call.CallId))" data-testid="roll-call-dismiss">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    <ul class="list-unstyled mb-0 mt-1">
+                        @foreach (var answer in Ordered(call))
+                        {
+                            <li @key="answer.CharacterId" class="d-flex justify-content-between align-items-center gap-2 py-1 border-top small"
+                                data-testid="roll-call-answer" data-character-id="@answer.CharacterId" data-status="@answer.Status">
+                                <div>
+                                    <span class="fw-semibold">@answer.CharacterName</span>
+                                    @if (answer.HiddenFromPlayers)
+                                    {
+                                        <i class="bi bi-eye-slash text-muted ms-1" title="Hidden from players"></i>
+                                    }
+                                    @switch (answer.Status)
+                                    {
+                                        case RollCallAnswerStatus.Rolled when answer.Roll != null:
+                                            <span class="badge @ResultBadge(answer.Roll) ms-1" data-testid="roll-call-total">
+                                                @answer.Roll.Total@(answer.Roll.SuccessValue is int sv ? $" (SV {sv:+0;-0;0})" : "")
+                                            </span>
+                                            @if (answer.Roll.Result is { } result)
+                                            {
+                                                <span class="ms-1">@result.Label</span>
+                                            }
+                                            <div class="text-muted">
+                                                @answer.Roll.Describe()@RollerNote(answer.RolledBy)
+                                            </div>
+                                            break;
+                                        case RollCallAnswerStatus.Waiting:
+                                            <span class="badge bg-warning text-dark ms-1">Waiting</span>
+                                            @if (!answer.IsNpc && ConnectionOf(answer.CharacterId) is { } connection)
+                                            {
+                                                <span class="text-muted ms-1">@connection</span>
+                                            }
+                                            break;
+                                        case RollCallAnswerStatus.Skipped:
+                                            <span class="badge bg-secondary ms-1">Skipped</span>
+                                            <span class="text-muted ms-1">@answer.Reason</span>
+                                            break;
+                                        case RollCallAnswerStatus.NoAnswer:
+                                            <span class="badge bg-secondary ms-1">No answer</span>
+                                            break;
+                                        case RollCallAnswerStatus.Cancelled:
+                                            <span class="badge bg-secondary ms-1">Let off</span>
+                                            break;
+                                    }
+                                </div>
+                                @if (!call.IsClosed && answer.Status == RollCallAnswerStatus.Waiting)
+                                {
+                                    var key = (call.CallId, answer.CharacterId);
+                                    <div class="d-flex gap-1 align-items-center flex-shrink-0">
+                                        @if (answer.IsNpc)
+                                        {
+                                            <input type="number" class="form-control form-control-sm" style="width: 4rem;" min="0" title="Boost: AP"
+                                                   placeholder="AP" value="@Boost(key).AP" data-testid="roll-call-boost-ap"
+                                                   @onchange="e => SetBoost(key, ap: Parse(e.Value))" />
+                                            <input type="number" class="form-control form-control-sm" style="width: 4rem;" min="0" title="Boost: FAT"
+                                                   placeholder="FAT" value="@Boost(key).FAT" data-testid="roll-call-boost-fat"
+                                                   @onchange="e => SetBoost(key, fat: Parse(e.Value))" />
+                                        }
+                                        <button class="btn btn-sm btn-outline-primary" disabled="@busy" data-testid="roll-call-roll-for"
+                                                title="@(answer.IsNpc ? "Roll for this NPC" : "Roll for them (no boost: it would spend the player's AP and FAT)")"
+                                                @onclick="() => RollFor(call.CallId, answer)">
+                                            <i class="bi bi-dice-5"></i> Roll
+                                        </button>
+                                    </div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>The table's characters, for players' connection status.</summary>
+    [Parameter] public IEnumerable<TableCharacterInfo>? Characters { get; set; }
+
+    private IReadOnlyList<RollCall> calls = [];
+    private readonly Dictionary<(Guid, int), (int AP, int FAT)> boosts = new();
+    private string? error;
+    private bool busy;
+
+    // One read at a time; a change while reading reads again once it's done
+    private Task? loadTask;
+    private bool reloadWanted;
+    private bool disposed;
+    private Guid loadedFor;
+
+    protected override void OnInitialized() => Tracker.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor != TableId)
+        {
+            loadedFor = TableId;
+            await LoadAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Tracker.Changed -= OnChanged;
+    }
+
+    private void OnChanged(Guid tableId, Guid callId)
+    {
+        if (tableId != TableId || disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    // A read already running reads again when it's done; the caller waits for that, so a button is enabled again
+    // only once the list shows what it did
+    private Task LoadAsync()
+    {
+        if (loadTask is { IsCompleted: false })
+        {
+            reloadWanted = true;
+            return loadTask;
+        }
+        return loadTask = ReadAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            do
+            {
+                reloadWanted = false;
+                calls = (await RollCalls.GetTableCallsAsync(TableId))
+                    .OrderBy(c => c.IsClosed)
+                    .ThenByDescending(c => c.CalledAt)
+                    .ToList();
+            } while (reloadWanted && !disposed);
+            var live = calls.SelectMany(c => c.Answers.Select(a => (c.CallId, a.CharacterId))).ToHashSet();
+            foreach (var stale in boosts.Keys.Where(k => !live.Contains(k)).ToList())
+                boosts.Remove(stale);
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    private Task Run(Func<Task<RollCallResult>> action) => ActAsync(async () => (await action()).Error);
+
+    private Task RollFor(Guid callId, RollCallAnswer answer) => ActAsync(async () =>
+    {
+        var (ap, fat) = answer.IsNpc ? Boost((callId, answer.CharacterId)) : (0, 0);
+        return (await RollCalls.RollForAsync(callId, answer.CharacterId, ap, fat)).Error;
+    });
+
+    private Task RollForNpcs(RollCall call, IReadOnlyList<RollCallAnswer> npcs) => ActAsync(async () =>
+    {
+        var errors = new List<string>();
+        foreach (var npc in npcs)
+        {
+            var result = await RollCalls.RollForAsync(call.CallId, npc.CharacterId);
+            if (result.Error != null)
+                errors.Add($"{npc.CharacterName}: {result.Error}");
+        }
+        return errors.Count > 0 ? string.Join(" ", errors) : null;
+    });
+
+    // One GM action: its refusal (or failure) shown, the buttons off until the list has been read again after it
+    private async Task ActAsync(Func<Task<string?>> action)
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            error = await action();
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private (int AP, int FAT) Boost((Guid, int) key) => boosts.TryGetValue(key, out var b) ? b : (0, 0);
+
+    private void SetBoost((Guid, int) key, int? ap = null, int? fat = null)
+    {
+        var current = Boost(key);
+        boosts[key] = (Math.Max(0, ap ?? current.AP), Math.Max(0, fat ?? current.FAT));
+    }
+
+    private static int Parse(object? value) => int.TryParse(value?.ToString(), out int n) ? n : 0;
+
+    /// <summary>Rolled first (best first), then waiting, then the rest, by name.</summary>
+    private static IEnumerable<RollCallAnswer> Ordered(RollCall call) => call.Answers
+        .OrderBy(a => a.Status switch
+        {
+            RollCallAnswerStatus.Rolled => 0,
+            RollCallAnswerStatus.Waiting => 1,
+            _ => 2
+        })
+        .ThenByDescending(a => a.Roll?.Total ?? int.MinValue)
+        .ThenBy(a => a.CharacterName);
+
+    private static string ResultBadge(CalledRoll roll) => roll.SuccessValue switch
+    {
+        null => "bg-info text-dark",
+        >= 0 => "bg-success",
+        _ => "bg-danger"
+    };
+
+    private static string RollerNote(RollCallRoller? roller) => roller switch
+    {
+        RollCallRoller.GameMaster => " (rolled by the GM)",
+        RollCallRoller.Agent => " (rolled by the agent)",
+        _ => ""
+    };
+
+    private string? ConnectionOf(int characterId) =>
+        Characters?.FirstOrDefault(c => c.CharacterId == characterId)?.ConnectionStatusDisplay;
+}

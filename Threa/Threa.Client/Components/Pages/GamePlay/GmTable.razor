@@ -133,6 +133,9 @@ else
             @* NPC agents' proposals waiting for the GM *@
             <NpcProposalsPanel TableId="TableId" />
 
+            @* Calls for a roll (design/CALLED_ROLLS.md) *@
+            <RollCallsPanel TableId="TableId" Characters="tableCharacters" />
+
             @* Incoming Player Attacks on NPCs *@
             @if (pendingNpcTargetingRequests.Any())
             {
