@@ -81,6 +81,8 @@ builder.Services
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
             "move, turn and set_posture (stand, crouch, go prone) aren't proposals: they're done at once and the GM sees them. " +
+            "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
+            "not an action; a boost is your choice). " +
             "get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +
             "document (Threa/Threa/Mcp/SKILL.md in the Threa repo).";
     })
@@ -92,7 +94,8 @@ builder.Services
     .WithRequestFilters(f => f.AddCallToolFilter(NpcAgentCallMode.DetachTasks))
     .WithTools<NpcAgentTools>()
     .WithTools<NpcAgentActionTools>()
-    .WithTools<NpcAgentTurnTools>();
+    .WithTools<NpcAgentTurnTools>()
+    .WithTools<NpcAgentRollCallTools>();
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

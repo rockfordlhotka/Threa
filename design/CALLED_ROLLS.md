@@ -1,6 +1,6 @@
 # Called Rolls
 
-**Status: being built in stages** (see [Stages](#stages-one-pr-each)). The decisions are Rocky's
+**Status: built** (all four [stages](#stages-one-pr-each); the "Built" sections say what exists). The decisions are Rocky's
 (2026-12-10); no rules points are open.
 
 The GM often needs a quick roll from one or more characters: "everyone make a Focus roll", "Alice and
@@ -265,6 +265,30 @@ The log line of a character's own answer now names the character only as its sou
 AS 6 + 1 boost + 4dF+ (+1) = 8", not "Ligo: Ligo: Focus ..."). An answer the GM rolled keeps the name
 in the message, with the source "GM".
 
+## Built (stage 4)
+
+NPC agents (design/NPC_AGENT_MCP.md, stage 5's table):
+
+- `NpcTurnWatcher` wakes on `RollCallTracker.Changed` as well. In or out of combat, each open call
+  still waiting for one of the table's NPCs that can roll (not dead or passed out) is a `RollCall`
+  need with the key `rollcall:{callId}`. Its `NpcIds` are the NPCs still to answer, and
+  `AgentTurnNeed.CallId` is new. Its message names:
+  - the roll, with the TV as players see it ("the TV is hidden", or "no TV: the GM judges the
+    total");
+  - the NPCs;
+  - the GM's note.
+
+  A call for player characters only doesn't wake the agent. An answered NPC drops out of the need,
+  and the need goes once none are left.
+- `answer_roll_call(callId, npcId, apBoost, fatBoost)` (`Threa/Mcp/NpcAgentRollCallTools.cs`) answers
+  through `RollCallService.AnswerAsync`, as the table's agent. It is a plain call: not a proposal and
+  not a task. Decided: no GM approval. It returns:
+  - the roll, total, SV and result (no SV with a hidden TV or none);
+  - or "Skipped" with the reason.
+
+  A refusal (a boost it can't pay, an answer already made) is a tool error.
+- SKILL.md has the tool in its table and the `RollCall` need in the loop's.
+
 ## Stages (one PR each)
 
 1. **Rules core** (built, above). `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
@@ -282,7 +306,7 @@ in the message, with the source "GM".
    open action mode and over the targeting modal, reload through the owner. Browser smoke test with a
    GM and two players on a DB copy: call, both answer with boosts, GM sees results, an action mode
    left open underneath survives, a hidden-TV call shows no SV to the players.
-4. **NPC agents.** Watcher key, `answer_roll_call`, SKILL.md section, `NpcAgentActionTests`-style tests.
+4. **NPC agents** (built, above). Watcher key, `answer_roll_call`, SKILL.md section, `NpcAgentActionTests`-style tests.
 
 Later, if wanted: opposed calls (the GM rolls an NPC's skill and its total becomes the TV for the
 players' answers, ACTIONS.md "Opposed TV"); fully secret calls (other players don't see the answer at

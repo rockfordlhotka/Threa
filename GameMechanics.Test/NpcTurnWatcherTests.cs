@@ -7,6 +7,7 @@ using GameMechanics.Agents;
 using GameMechanics.Combat;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
+using GameMechanics.RollCalls;
 using GameMechanics.Time;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -249,6 +250,59 @@ public class NpcTurnWatcherTests : TestBase
 
         Assert.IsFalse(result.InCombat);
         Only(result, "CombatEnded");
+    }
+
+    // ---- The GM's call for a roll (design/CALLED_ROLLS.md, stage 4) ----
+
+    [TestMethod]
+    public async Task Wait_GmCallsForARollFromAnNpc_WakesWithTheCall_OutOfCombat()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var rollCalls = Services!.GetRequiredService<RollCallService>();
+        var wait = await StartWaitingAsync(s, null);
+
+        var call = (await rollCalls.CallAsync(new RollCallRequest(s.TableId, "WIL", [s.Brigand, s.Guard],
+            HideTargetValue: true, Note: "A cold wind."))).Call!;
+        var need = Only(await wait, "RollCall");
+
+        Assert.AreEqual(call.CallId, need.CallId);
+        CollectionAssert.AreEqual(new[] { s.Brigand }, need.NpcIds.ToArray(), "Only the NPC, not the player's character");
+        StringAssert.Contains(need.Message, "the TV is hidden");
+        Assert.IsFalse(need.Message.Contains("TV 8"), need.Message);
+        StringAssert.Contains(need.Message, "A cold wind.");
+        StringAssert.Contains(need.Message, "answer_roll_call");
+    }
+
+    [TestMethod]
+    public async Task Wait_RollCallAnswered_NoLongerListed()
+    {
+        var s = await SetupAsync(inCombat: true);
+        var rollCalls = Services!.GetRequiredService<RollCallService>();
+        var call = (await rollCalls.CallAsync(new RollCallRequest(s.TableId, "WIL", [s.Brigand]))).Call!;
+        var first = await s.Watcher.WaitAsync(s.TableId, null, Short);
+        var need = first.Needs.Single(n => n.Kind == "RollCall");
+        Assert.IsTrue(need.IsNew);
+        StringAssert.Contains(need.Message, "(TV 8)");
+
+        SignInAsAgent(s.TableId);
+        var answer = await rollCalls.AnswerAsync(call.CallId, s.Brigand);
+        Assert.IsTrue(answer.Succeeded, answer.Error);
+        var after = await s.Watcher.PeekAsync(s.TableId, first.Cursor);
+
+        Assert.IsFalse(after.Needs.Any(n => n.Kind == "RollCall"), Describe(after));
+    }
+
+    [TestMethod]
+    public async Task Wait_RollCallForAPlayersCharacterOnly_DoesntWake()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var rollCalls = Services!.GetRequiredService<RollCallService>();
+        var wait = s.Watcher.WaitAsync(s.TableId, null, Short);
+
+        await rollCalls.CallAsync(new RollCallRequest(s.TableId, "WIL", [s.Guard]));
+        var result = await wait;
+
+        Assert.AreEqual("TimedOut", result.Status, Describe(result));
     }
 
     [TestMethod]

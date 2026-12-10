@@ -62,6 +62,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `set_stance` | Propose an NPC's combat stance: `ParryMode` (an action, 1 AP + 1 FAT or 2 AP; then its parries against melee are free until it takes any other action), `DodgeFocus` or `BlockWithShield` (free; that defense becomes the default), or `Normal`. |
 | `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
+| `answer_roll_call` | Answer the GM's **call for a roll** for one NPC (`callId` from a `RollCall` need, `npcId`, optional `apBoost`/`fatBoost`). **Not a proposal**: it rolls at once (AS + 4dF+ vs the call's TV) and comes back with the total, and the SV and its result unless the TV is hidden or there is none. **Not an action**: no base cost, no −1 AS for having acted, nothing counted, concentration and parry mode kept; each AP or FAT of boost is +1 AS, paid from the NPC (refused if it can't pay). Logged at the table (a hidden NPC only in the GM's lines). An NPC that is dead, passed out or no longer at the table is skipped (`Status: "Skipped"`, with the reason). |
 
 ## The loop
 
@@ -70,7 +71,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 2. **Wait:** `wait_for_npc_turn` with no cursor the first time. It returns at once with whatever
    is open now; later calls pass back the `Cursor` from the last result.
 3. **Read the result.** `Needs` lists everything open; **`IsNew` marks what woke you**. Each need
-   has a `Kind`, a `Message`, the `NpcIds` it concerns, and a `Phase` or `InteractionId`.
+   has a `Kind`, a `Message`, the `NpcIds` it concerns, and a `Phase`, `InteractionId` or `CallId`.
 4. **Decide and propose** for each new need (table below). Start the proposals as tasks so several
    NPCs can wait on the GM at once; you don't have to wait for one before proposing the next.
 5. **Wait again** with the new cursor. On `"TimedOut"` nothing came up: just wait again.
@@ -83,6 +84,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `BuyForwardCall` | After P: the GM asks who acts in the next phase (`Phase`). | `act_in_next_phase` for each NPC that should act then (`held` if it held its regular action, else `extra`). NPCs that don't act need no call. |
 | `Attacked` | A character is attacking an NPC (`InteractionId`, `NpcIds` = the defender). | `defend` with that interaction id. Passive is free; an active defense raises the TV but costs AP and FAT the NPC may want for its own action. |
 | `CombatEnded` | Combat is over. | Stop proposing combat actions; wait for the next combat. |
+| `RollCall` | The GM calls for a skill or attribute roll from NPCs (`CallId`, `NpcIds` = NPCs still to answer), in or out of combat: "everyone roll Awareness". The `Message` names the roll, the TV (or that it's hidden, or none) and the GM's note. | `answer_roll_call` for **each** NPC in `NpcIds`. The need stays listed (no longer new) while any NPC is still to answer, and doesn't wake you again: if one is still listed, answer the NPCs it names. Boost only when it matters (noticing an ambush, resisting a spell): the AP and FAT spent are gone for the NPC's own actions this round. |
 
 ## Playing the NPCs
 
