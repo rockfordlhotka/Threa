@@ -262,6 +262,7 @@ like a character"):
   | `NpcPhase` | `phase:{round}:{phase}` | The GM plays P (every NPC), or a phase an NPC bought back or forward to |
   | `BuyForwardCall` | `buyforward:{round}:{phase}` | The GM calls for buy-forwards |
   | `Attacked` | `attack:{interaction}` | An attack on an NPC is waiting for its defense |
+  | `RollCall` | `rollcall:{call}` | The GM's call for a roll is waiting for NPCs that can roll (design/CALLED_ROLLS.md "Built (stage 4)"); in or out of combat; `CallId` for `answer_roll_call` |
 
 - The result's **cursor** holds the keys open at the time; the next wait returns only when a key
   it doesn't hold appears (or combat ends). So the agent isn't woken twice for the same phase or
@@ -269,7 +270,7 @@ like a character"):
   now is returned at once, except that being out of combat isn't news. `Needs` lists everything
   open, with `IsNew` on what woke the agent.
 - It wakes on `RoundPhaseTracker.Changed` (every timeline step; combat starting or ending and a
-  new round reset the timeline), checks attacks on NPCs (in memory) every 0.5 s, and reads the
+  new round reset the timeline) and `RollCallTracker.Changed`, checks attacks on NPCs (in memory) every 0.5 s, and reads the
   table again every 15 s. It waits up to `waitMinutes` (default 30, at most 110, under the task
   store's 2 h TTL), then returns `TimedOut`.
 - The guide for the NPC agent (a dedicated agent built on the RockBot framework) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
