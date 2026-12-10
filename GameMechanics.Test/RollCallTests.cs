@@ -248,7 +248,7 @@ public class RollCallServiceTests : TestBase
         Assert.AreEqual(5, k.ActionPoints.Available);
         Assert.AreEqual(10, k.Fatigue.Value);
         Assert.AreEqual(0, k.ActionPoints.ActionsTakenThisRound, "A called roll isn't an action");
-        Assert.IsTrue(_log.Any(l => !l.GmOnly && l.Message.StartsWith($"Kara: Focus AS {expectedAs} + 4dF+ (+2) = {expectedAs + 2} vs TV 8")),
+        Assert.IsTrue(_log.Any(l => !l.GmOnly && l.Source == "Kara" && l.Message.StartsWith($"Focus AS {expectedAs} + 4dF+ (+2) = {expectedAs + 2} vs TV 8")),
             string.Join("\n", _log.Select(l => l.Message)));
     }
 
@@ -408,6 +408,70 @@ public class RollCallServiceTests : TestBase
         Assert.AreEqual(0, (await service.GetWaitingForAsync(kara)).Count);
     }
 
+    [TestMethod]
+    public async Task GetWaitingForAsync_OwnOnly_TheGmGetsNothingForAPlayersCharacter()
+    {
+        var (service, tableId) = await SetupAsync();
+        int kara = await AddCharacterAsync(tableId, "Kara", PlayerA);
+        await CallAsync(service, tableId, "Focus", 8, kara);
+
+        Assert.AreEqual(1, (await service.GetWaitingForAsync(kara)).Count);
+        Assert.AreEqual(0, (await service.GetWaitingForAsync(kara, ownOnly: true)).Count);
+        AsPlayer(PlayerA);
+        Assert.AreEqual(1, (await service.GetWaitingForAsync(kara, ownOnly: true)).Count);
+    }
+
+    [TestMethod]
+    public async Task GetCallForAsync_GmRolledForThem_PlayerSeesTheRollWithoutAHiddenTv()
+    {
+        var (service, tableId) = await SetupAsync();
+        int kara = await AddCharacterAsync(tableId, "Kara", PlayerA);
+        var call = (await CallAsync(service, new RollCallRequest(tableId, "Focus", [kara], 12, HideTargetValue: true))).Call!;
+        Assert.IsTrue((await service.RollForAsync(call.CallId, kara)).Succeeded);
+
+        AsPlayer(PlayerA);
+        Assert.AreEqual(0, (await service.GetWaitingForAsync(kara)).Count);
+        var seen = await service.GetCallForAsync(call.CallId, kara);
+
+        Assert.IsNotNull(seen);
+        Assert.IsNull(seen.TargetValue);
+        var answer = seen.AnswerFor(kara)!;
+        Assert.AreEqual(RollCallAnswerStatus.Rolled, answer.Status);
+        Assert.AreEqual(RollCallRoller.GameMaster, answer.RolledBy);
+        Assert.IsNull(answer.Roll!.SuccessValue);
+    }
+
+    [TestMethod]
+    public async Task GetCallForAsync_Cancelled_PlayerSeesTheyWereLetOff()
+    {
+        var (service, tableId) = await SetupAsync();
+        int kara = await AddCharacterAsync(tableId, "Kara", PlayerA);
+        var call = (await CallAsync(service, tableId, "Focus", 8, kara)).Call!;
+        Assert.IsTrue((await service.CancelAsync(call.CallId)).Succeeded);
+
+        AsPlayer(PlayerA);
+        var seen = await service.GetCallForAsync(call.CallId, kara);
+
+        Assert.AreEqual(RollCallAnswerStatus.Cancelled, seen!.AnswerFor(kara)!.Status);
+    }
+
+    [TestMethod]
+    public async Task GetCallForAsync_AnotherPlayersCharacterOrDismissed_Null()
+    {
+        var (service, tableId) = await SetupAsync();
+        int kara = await AddCharacterAsync(tableId, "Kara", PlayerA);
+        var call = (await CallAsync(service, tableId, "Focus", 8, kara)).Call!;
+        Assert.IsTrue((await service.CloseAsync(call.CallId)).Succeeded);
+
+        AsPlayer(PlayerB);
+        Assert.IsNull(await service.GetCallForAsync(call.CallId, kara));
+
+        AsGm();
+        Assert.IsTrue((await service.DismissAsync(call.CallId)).Succeeded);
+        AsPlayer(PlayerA);
+        Assert.IsNull(await service.GetCallForAsync(call.CallId, kara));
+    }
+
     // ---- Hidden TV ----
 
     [TestMethod]
@@ -434,9 +498,9 @@ public class RollCallServiceTests : TestBase
         Assert.AreEqual(12, gmView.TargetValue);
         Assert.AreEqual(expectedAs + 1 - 12, gmView.AnswerFor(kara)!.Roll!.SuccessValue);
 
-        var publicLine = _log.Single(l => !l.GmOnly && l.Message.StartsWith("Kara:"));
+        var publicLine = _log.Single(l => !l.GmOnly && l.Source == "Kara" && l.Message.StartsWith("Awareness AS"));
         Assert.IsFalse(publicLine.Message.Contains("TV"), publicLine.Message);
-        Assert.IsTrue(_log.Any(l => l.GmOnly && l.Message.StartsWith("Kara:") && l.Message.Contains("vs TV 12")));
+        Assert.IsTrue(_log.Any(l => l.GmOnly && l.Source == "Kara" && l.Message.StartsWith("Awareness AS") && l.Message.Contains("vs TV 12")));
     }
 
     // ---- The GM rolling for someone ----
@@ -675,7 +739,7 @@ public class RollCallServiceTests : TestBase
 
         Assert.IsTrue(result.Succeeded, result.Error);
         Assert.AreEqual(RollCallAnswerStatus.Rolled, result.Answer!.Status);
-        Assert.IsTrue(_log.Any(l => l.Message.StartsWith("Kara: Focus")));
+        Assert.IsTrue(_log.Any(l => l.Source == "Kara" && l.Message.StartsWith("Focus AS")));
     }
 
     // ---- Closing, cancelling, dismissing ----

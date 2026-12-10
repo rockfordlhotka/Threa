@@ -295,7 +295,12 @@ public class RollCallService
     /// when hidden). Each is brought up to date from its table's roster first, so a character who has died, passed
     /// out or left the table is taken out of it (and gets none).
     /// </summary>
-    public async Task<IReadOnlyList<RollCall>> GetWaitingForAsync(int characterId)
+    /// <param name="ownOnly">
+    /// Only calls the caller can answer with <see cref="AnswerAsync"/> (the character's player, or the table's agent
+    /// for its NPC), not those a GM sees for any character at their table: the Play page's modal asks for these, so a
+    /// GM looking at someone else's character isn't shown a roll only its player can make.
+    /// </param>
+    public async Task<IReadOnlyList<RollCall>> GetWaitingForAsync(int characterId, bool ownOnly = false)
     {
         var waiting = _tracker.WaitingFor(characterId);
         if (waiting.Count == 0
@@ -304,15 +309,10 @@ public class RollCallService
 
         // The character's player (or the table's agent, for its NPC) sees their calls; anyone else who may change the
         // character (a GM) only the calls at tables they run
-        var user = _applicationContext.User;
         var seen = new List<RollCall>();
         foreach (var call in waiting)
         {
-            var answer = call.AnswerFor(characterId)!;
-            bool own = ThreaPrincipal.AgentTableId(user) is { } agentTable
-                ? agentTable == call.TableId && answer.IsNpc
-                : !answer.IsNpc && ThreaPrincipal.PlayerId(user) == answer.PlayerId;
-            if (!own && !await IsGmAsync(call.TableId))
+            if (!IsOwn(call, call.AnswerFor(characterId)!) && (ownOnly || !await IsGmAsync(call.TableId)))
                 continue;
             if (await TryRosterAsync(call.TableId) is not { } roster)
             {
@@ -327,6 +327,26 @@ public class RollCallService
         }
         return seen;
     }
+
+    /// <summary>
+    /// One call as <paramref name="characterId"/>'s player sees it (no TV when hidden), open or closed, or null when
+    /// it's gone, the character isn't in it, or the caller may not see it. The Play page uses it to say why a call it
+    /// was showing has ended (the GM rolled, closed or cancelled it, or the character was skipped). The same callers
+    /// as <see cref="GetWaitingForAsync"/>.
+    /// </summary>
+    public async Task<RollCall?> GetCallForAsync(Guid callId, int characterId)
+    {
+        if (_tracker.Get(callId) is not { } call || call.AnswerFor(characterId) is not { } answer
+            || !await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+            return null;
+        return IsOwn(call, answer) || await IsGmAsync(call.TableId) ? call.AsSeenByPlayers(characterId) : null;
+    }
+
+    // The character's player, or the table's agent for its NPC
+    private bool IsOwn(RollCall call, RollCallAnswer answer) =>
+        ThreaPrincipal.AgentTableId(_applicationContext.User) is { } agentTable
+            ? agentTable == call.TableId && answer.IsNpc
+            : !answer.IsNpc && ThreaPrincipal.PlayerId(_applicationContext.User) == answer.PlayerId;
 
     /// <summary>
     /// A character's own answer: its player for a player's character, the table's agent for an NPC. Rolls with the
@@ -547,21 +567,23 @@ public class RollCallService
     private void LogAnswer(RollCall call, RollCallAnswer answer)
     {
         var roll = answer.Roll!;
-        string what = call.Subject.DisplayName;
-        string by = answer.RolledBy == RollCallRoller.GameMaster ? " (rolled by the GM)" : "";
-        string source = answer.RolledBy == RollCallRoller.GameMaster ? GmSource : answer.CharacterName;
+        // The line's source is whoever rolled: the character (named by the source), or the GM ("Kara: Focus ...")
+        bool byGm = answer.RolledBy == RollCallRoller.GameMaster;
+        string what = byGm ? $"{answer.CharacterName}: {call.Subject.DisplayName}" : call.Subject.DisplayName;
+        string by = byGm ? " (rolled by the GM)" : "";
+        string source = byGm ? GmSource : answer.CharacterName;
         if (answer.HiddenFromPlayers)
         {
-            Log(call.TableId, $"{answer.CharacterName}: {what} {roll.Describe()}{by}", source, gmOnly: true);
+            Log(call.TableId, $"{what} {roll.Describe()}{by}", source, gmOnly: true);
         }
         else if (call.HideTargetValue)
         {
-            Log(call.TableId, $"{answer.CharacterName}: {what} {roll.WithoutTargetValue().Describe()}{by}", source, gmOnly: false);
-            Log(call.TableId, $"{answer.CharacterName}: {what} {roll.Describe()} (TV hidden from players)", source, gmOnly: true);
+            Log(call.TableId, $"{what} {roll.WithoutTargetValue().Describe()}{by}", source, gmOnly: false);
+            Log(call.TableId, $"{what} {roll.Describe()} (TV hidden from players)", source, gmOnly: true);
         }
         else
         {
-            Log(call.TableId, $"{answer.CharacterName}: {what} {roll.Describe()}{by}", source, gmOnly: false);
+            Log(call.TableId, $"{what} {roll.Describe()}{by}", source, gmOnly: false);
         }
     }
 
