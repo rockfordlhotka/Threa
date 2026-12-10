@@ -484,6 +484,26 @@ Some actions have cooldowns before they can be repeated:
 
 See [TIME_SYSTEM.md](TIME_SYSTEM.md) for cooldown mechanics.
 
+### Called Rolls
+
+The GM often asks one or more characters for a quick roll ("everyone make a Focus roll"). In the app the GM
+**calls for a roll** (design/CALLED_ROLLS.md); the rules are Rocky's (2026-12-10):
+
+- **It isn't an action.** No base cost, no multiple-action penalty, not counted as an action, and it doesn't
+  end concentration (or parry mode).
+- **Boosts as normal**: 1 AP or 1 FAT per +1 AS, mixed freely, paid as a cost that isn't an action.
+- The roll is `AS + boost + 4dF+` vs the GM's TV (none: the GM judges the total). The AS is the skill's
+  (a skill the character hasn't learned at level 0, attribute − 5) or the attribute's.
+- **No concentration skills**: a skill with pre-use or post-use concentration, or one that takes a full round
+  or longer, can't be called. A called roll never starts or ends concentration. A medical skill's post-use rounds
+  are its treatment time, not concentration for a check, so a medical skill can be called (a plain check with it
+  starts nothing).
+- **Dead or passed-out characters are skipped.**
+- **The GM can hide the TV**: players then see their dice and total, not the TV or SV.
+- An NPC's agent answers for its NPC, boost included, without the GM's approval. The GM may roll for an NPC
+  (with a boost paid from the NPC) or for a player's character whose player isn't there (never with a boost).
+- The battle map's light doesn't change a called roll: the GM sets the TV with the conditions in mind.
+
 ---
 
 ## App Implementation

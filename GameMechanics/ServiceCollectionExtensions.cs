@@ -78,6 +78,9 @@ public static class ServiceCollectionExtensions
         // Each table's round timeline (phase 0 buy-backs, phases, buy-forwards) lives in memory
         services.AddSingleton<RoundPhaseTracker>();
         services.AddScoped<RoundPhaseService>();
+        // The GM's calls for a roll (design/CALLED_ROLLS.md) live in memory; the service holds their rules
+        services.AddSingleton<RollCalls.RollCallTracker>();
+        services.AddScoped<RollCalls.RollCallService>();
 
         // AI agents running a table's NPCs over MCP: the table's agent key and what the agent can read
         services.AddScoped<Agents.TableAgentKeyService>();
