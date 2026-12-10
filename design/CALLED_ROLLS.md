@@ -1,13 +1,28 @@
 # Called Rolls
 
-**Status: proposal.** Nothing here is built. Points marked **Open** need Rocky's answer before the
-stage that depends on them; each has a proposed default the stage would build if he agrees.
+**Status: proposal.** Nothing here is built. Points marked **Decided** are Rocky's (2026-12-10); the
+one point marked **Open** has a proposed default that stage 1 builds unless he says otherwise.
 
-The GM **calls for a roll**: picks one or more characters at the table and a skill (or attribute),
-say "everyone make a Focus roll" or "Alice and Bob, Awareness vs TV 10". Each player's Play page
-shows the call at once as a modal over whatever they are doing. They choose a boost as they would for
-any other action, roll, and the result goes back to the GM and into the activity log. The GM rolls
-the NPCs in the call from the GM table; NPCs run by an agent answer through MCP.
+The GM often needs a quick roll from one or more characters: "everyone make a Focus roll", "Alice and
+Bob, Awareness". The GM **calls for a roll**: picks the characters and the skill (or attribute) and a
+TV. Each player's Play page shows the call at once as a modal over whatever they are doing. They
+boost it as they would any action, roll, and the result goes back to the GM and into the activity
+log. The GM rolls the NPCs in the call from the GM table; NPCs run by an agent answer through MCP.
+
+## Decisions (Rocky 2026-12-10)
+
+- **Not an action.** A called roll has no base cost, takes no multiple-action penalty, isn't counted
+  in `ActionsTakenThisRound` and doesn't end concentration. There is no "counts as an action" option.
+- **Boosts as normal.** The player boosts the roll exactly as for an action: 1 AP or 1 FAT per +1 AS,
+  mixed freely (ACTIONS.md "Boost Mechanic"). The boost is paid as a cost that isn't an action.
+- **No concentration skills.** A skill with pre-use or post-use concentration can't be called; the
+  GM's picker leaves them out. So a called roll never starts or ends concentration. (Skills that take
+  a full round or longer are left out too; see "The roll".)
+- **Dead or passed-out characters are skipped.** They get no modal; the GM's panel lists them as
+  skipped, with the reason.
+- **The GM can hide the TV.** Players then roll without knowing it, and only the GM sees whether
+  they succeeded.
+- **Agent-run NPCs roll as their agent decides**, boost included, without GM approval.
 
 ## What exists today
 
@@ -15,7 +30,7 @@ the NPCs in the call from the GM table; NPCs run by an agent answer through MCP.
 |------|-------|-----|
 | GM asks for a roll | Said out loud, or an announcement (`AnnouncementPanel` → activity log text) | Nothing tracks who was asked or who has answered |
 | Player rolls a skill | Play page → Actions → Use Skill (`SkillCheckMode` → `CombatService.UseSkill`), player types the TV | Always a paid action; nothing links the roll to the GM's request; the result is only a log line |
-| Boost UI | `BoostSelector`, `ActionCostSelector` (used by every action mode) | Reusable as is |
+| Boost UI | `BoostSelector` (used by every action mode) | Reusable as is |
 | Standard skills anyone can roll | `StandardSkills.CheckContexts`, `SkillCheckContext.ForAnyone` (unlearned = level 0, attribute - 5) | Reusable as is |
 | Something pops up on a player's page | The defender's targeting request: a badge (`TargetingNotificationBadge`) the player clicks to open `TargetingModal` | Not forced; per exchange; combat-specific |
 | GM acts on several characters | `SelectionBar` batch actions (damage, healing, effects, visibility, dismiss) | No "call for a roll" |
@@ -25,43 +40,37 @@ the NPCs in the call from the GM table; NPCs run by an agent answer through MCP.
 
 ## The roll
 
-A called roll is the ordinary check from ACTIONS.md, with the GM supplying the skill and TV:
+A called roll is the ordinary check from ACTIONS.md, with the GM supplying the skill and TV, minus
+the action:
 
-`AS + boost (+ multiple-action penalty, only if it counts as an action) + 4dF+` vs TV → SV.
+`AS + boost + 4dF+` vs TV → SV.
 
-- **What is rolled**: a skill by name or id, resolved per character with
+- **What is rolled**: a skill by name or id, or an attribute (`ActionAbilityScore.ForAttribute`).
+  The call names it once; each character rolls their own version, resolved with
   `SkillCheckContext.ForAnyone` (own skill, else a chip-granted one, else level 0 with AS =
-  attribute - 5), or an attribute (`ActionAbilityScore.ForAttribute`). The call names it once; each
-  character rolls their own version. "Focus" is the standard Focus skill, so a character without it
-  rolls at level 0 (as `Consciousness.FocusAbilityScore` does).
-- **TV**: set by the GM, default `GameRules.StandardTV` (8). Blank TV is allowed: the result is
-  then the roll total (AV) only and the GM judges it (an opposed roll the GM resolves by hand).
-- **Boost**: chosen by the player in the modal, paid in AP and/or FAT (`BoostSelector`), +1 AS each.
+  attribute - 5). "Focus" is the standard Focus skill, so a character without it rolls at level 0
+  (as `Consciousness.FocusAbilityScore` does).
+- **Only skills without concentration**: the GM's picker offers the standard skills and every skill
+  definition whose pre-use and post-use concentration rounds are both 0, plus the attributes. A skill
+  that takes a full round or longer (`Skill.Takes` other than OneAction, ACTIONS.md "How Long an
+  Action Takes") is left out too: it runs as a `FullRoundAction` concentration, so it falls under the
+  same ruling. The service checks again against the skill's definition (a chip-granted skill carries
+  no concentration settings of its own, so the definition decides) and refuses a call naming one.
+- **TV**: set by the GM, default `GameRules.StandardTV` (8). Blank TV is allowed: the result is then
+  the roll total (AV) only and the GM judges it (an opposed roll the GM resolves by hand).
+- **Boost**: chosen in the modal (`BoostSelector`, AP and/or FAT), paid as a cost that isn't an action
+  (through `CombatService`, the way `RollFreeParry` pays the boost on a free parry:
+  `ActionPoints.Pay`). With no boost the roll costs nothing.
+- **Who can roll**: anyone at the table who isn't dead or passed out (`IsPassedOut`, `DiedAtGameTime`).
+  Low FAT or VIT doesn't stop a roll that isn't an action; it only limits what can be paid for a boost
+  (`ActionPoints.CanPay` on the boost's cost, and spending the last FAT has its usual consequence,
+  `Fatigue.Spend`).
 - **Result**: SV and the general interpretation from `ResultTables.GetResult`. The roll is made on
   the server with the injected `IDiceRoller`, never in the browser.
 - The rule lives in GameMechanics as a static resolver taking an `IDiceRoller`
   (`CalledRollResolver`), and the payment and save in a service that runs one unit of work on the
   stored character (`RollCallService.AnswerAsync`), like `ExchangePayments`: nothing a page holds is
   saved, so a player halfway through an attack setup loses nothing.
-
-### Cost and side effects (Open)
-
-**Proposed default: a called roll is a reaction, not an action**, like a defense or a consciousness
-Focus check: no base cost, no multiple-action penalty, not counted in `ActionsTakenThisRound`, and it
-doesn't end concentration. A boost is still paid, as a cost that isn't an action (through
-`CombatService`, the way `RollFreeParry` pays the boost on a free parry: `ActionPoints.Pay`). The GM can tick **"counts as an
-action"** on a call ("everyone climb the wall this round"): then it is `CombatService.UseSkill` /
-`CheckAttribute` exactly (1 AP + 1 FAT or 2 AP chosen in the modal, the -1 penalty, ends concentration,
-counted).
-
-Further proposals under the same question:
-
-- A called roll never **starts** concentration (pre- or post-use): it is a check of the skill, not
-  using it. A pre-use skill is rolled at once.
-- A character who **can't act** (passed out, dead: `CannotActReason`) isn't shown the modal; the
-  GM's panel shows them as "can't roll: passed out" and the GM may roll for them (below). A free
-  called roll needs nothing else (FAT 0 doesn't stop a reaction); one that counts as an action
-  uses `SkillCheckRefusal`.
 
 ## The call
 
@@ -73,15 +82,15 @@ Further proposals under the same question:
 | `TableId`, `CalledAtRound`, `CalledAt` (game time and wall clock) | Where and when |
 | `Skill` or `Attribute` | What to roll (display name kept for the log) |
 | `TargetValue` | int?, null = AV only |
-| `ShowTargetValue` | Players see the TV (default yes) |
-| `Secret` | Results go to the GM only (default no) |
-| `CountsAsAction` | See "Cost and side effects" (default no) |
+| `HideTargetValue` | Players don't see the TV, and nobody but the GM sees the SV (default: shown) |
 | `Note` | Optional text from the GM shown in the modal ("You hear something behind the door...") |
-| `Answers` | Per character: `Waiting`, `Rolled` (AS, boost, AP/FAT paid, penalty, dice, total, SV, interpretation, who rolled: player, GM, agent), `CantRoll` (reason), `Cancelled` |
+| `Answers` | Per character: `Waiting`, `Rolled` (AS, boost, AP/FAT paid, dice, total, SV, interpretation, who rolled: player, GM, agent), `Skipped` (dead or passed out, at the call or before answering), `NoAnswer` (the call closed first), `Cancelled` |
 
 A call is **closed** by the GM (or automatically once every character has an answer); a closed call
 stays in the GM's panel until dismissed, or for 12 hours (as `ExchangePayments.ResultRetention`).
-There is no timeout on a waiting answer: the GM closes the call or rolls for the character.
+There is no timeout on a waiting answer: the GM closes the call or rolls for the character. A
+character who passes out or dies while their answer is waiting becomes `Skipped` and their modal
+closes.
 
 A character can be in several open calls; the player answers them one at a time, oldest first.
 
@@ -89,12 +98,12 @@ A character can be in several open calls; the player answers them one at a time,
 
 - **Call, close, cancel**: the table's GM (`AccessChecks.IsTableGameMasterAsync`), for characters at
   that table.
-- **Answer**: whoever may change the character (the player for their PC, an agent for its NPCs,
-  the GM for anyone at the table). The answer is checked against the call: the character must be
+- **Answer**: whoever may change the character (the player for their PC, an agent for its NPCs, the
+  GM for anyone at the table). The answer is checked against the call: the character must be
   `Waiting` in an open call. A second answer is a no-op returning the first (double click, two tabs).
-- **GM rolls for someone**: the GM answers a waiting PC (a player who stepped away) or an NPC. For a
-  player's PC the GM's roll has no boost (it would spend the player's resources). **Open**: should the
-  GM be able to boost on a player's behalf? Proposed: no.
+- **GM rolls for someone**: the GM answers a waiting NPC (with an optional boost paid from the NPC)
+  or a waiting PC whose player has stepped away. **Open**: for a player's PC, proposed no boost (it
+  would spend the player's AP and FAT without them).
 
 ## Player experience
 
@@ -106,41 +115,43 @@ A character can be in several open calls; the player answers them one at a time,
   continuing. Nothing underneath is reset: the action mode, its picks and the targeting modal keep
   their component state and are there when the modal closes.
 - The modal shows: who called and the note; the skill or attribute with the character's AS for it;
-  the TV (unless hidden); the cost choice (only if it counts as an action); `BoostSelector` with the
-  character's AP and FAT; the resulting AS. **Roll** sends the answer; the modal then shows the
-  result (dice, total, SV, interpretation; or "rolled for the GM" if secret) with a **Done** button.
+  the TV unless hidden; `BoostSelector` with the character's AP and FAT; the resulting AS. **Roll**
+  sends the answer; the modal then shows the result with a **Done** button: dice, total, and SV with
+  its interpretation, or with a hidden TV only the dice and total ("The GM will tell you what
+  happens").
 - After the answer the page reloads the character through its owner (`ChangeAndReloadAsync`), so AP
   and FAT on the page and in an open action mode are current.
-- If the GM cancels the call or rolls for the character while the modal is open, it closes with a
-  short note ("The GM cancelled the Focus roll").
-- A character that can't act sees a passive notice in the activity log instead of the modal.
+- If the GM cancels the call, rolls for the character, or the character is skipped while the modal is
+  open, it closes with a short note ("The GM cancelled the Focus roll").
 
 ## GM experience
 
 - **Calling**: select characters on the GM table (the existing selection: PCs and NPCs, select-all
-  per section) → **Call for a roll** on the `SelectionBar` → a dialog: skill (standard skills first,
-  then a search over skill definitions) or attribute; TV (default 8, blank = AV only); show TV;
-  secret; counts as an action; note. Also reachable for one character from the character's detail.
-- **Watching**: a `RollCallsPanel` on the GM table, one card per open or recently closed call:
-  each character with a status (waiting, connected or not via the existing connection tracking;
-  rolled with the full breakdown; can't roll), and per row **Roll for them** (NPCs with an optional
-  boost paid from the NPC; PCs without). Per call: **Close** (waiting answers become "no answer"),
-  **Cancel** (nothing is paid by anyone who hasn't answered; answers already made stand, since their
-  boosts were spent on a roll that happened), **Dismiss** (closed calls).
-- Results are sorted by SV so "who noticed" reads at a glance.
+  per section) → **Call for a roll** on the `SelectionBar` → a dialog: skill (the standard skills
+  first, then a search over skill definitions without concentration) or attribute; TV (default 8,
+  blank = AV only); hide TV; note. Also reachable for one character from the character's detail.
+  The dialog says which selected characters will be skipped (dead or passed out) before the GM sends.
+- **Watching**: a `RollCallsPanel` on the GM table, one card per open or recently closed call: each
+  character with a status (waiting, with whether their player is connected via the existing
+  connection tracking; rolled with the full breakdown including the SV when the TV is hidden;
+  skipped with the reason), and per waiting row **Roll for them** (see "Who may do what"). Per call:
+  **Close** (waiting answers become "no answer"), **Cancel** (nothing is paid by anyone who hasn't
+  answered; answers already made stand, since their boosts were spent on a roll that happened),
+  **Dismiss** (closed calls).
+- Results are sorted by SV (or total, with no TV) so "who noticed" reads at a glance.
 
 ## Logs
 
 | Where | What |
 |-------|------|
-| Activity log (`IActivityLogService`, category `Action`), seen by the GM table and every Play page at the table | The call: "GM calls for Focus (TV 8): Alice, Bob, Goblin 2". Each answer: "Alice: Focus AS 11 + 2 boost + 4dF+ (+1) = 14 vs TV 8 → SV +6 (success)". A secret call logs "Alice rolled Focus for the GM" and the TV is left out when hidden. The close: "Focus roll closed: 2 rolled, 1 no answer" |
-| GM's `RollCallsPanel` | The full per-character breakdown, including secret results, kept after the activity log scrolls away |
-| Player's own Play activity log | Their own result, in full even for a secret call (it's their roll; **Open**: or should a secret call hide the player's own SV? Proposed: the player sees their dice and total, not the TV or SV) |
+| Activity log (`IActivityLogService`, category `Action`), seen by the GM table and every Play page at the table | The call: "GM calls for Focus (TV 8): Alice, Bob, Goblin 2" (skipped characters named as skipped). Each answer: "Alice: Focus AS 11 + 2 boost + 4dF+ (+1) = 14 vs TV 8 → SV +6 (success)". With a hidden TV: "Alice: Focus AS 11 + 2 boost + 4dF+ (+1) = 14" (no TV, SV or outcome), plus a GM-only line with the TV and SV (`ActivityLogMessage.GmOnly`, which the Play page skips). An NPC players can't see is named only in GM-only lines (`ActivityLogVisibility.GmOnly`), in the call line and its answer. The close: "Focus roll closed: 2 rolled, 1 no answer" |
+| GM's `RollCallsPanel` | The full per-character breakdown, including the SV of a hidden-TV call, kept after the activity log scrolls away |
+| Player's own Play activity log | Their own result, as the modal showed it |
 | Server log (`ILogger`) | Call, answer, close, failures |
 | Character chronicle | Nothing: it records life events (first played, deaths, revivals), not rolls |
 
-Nothing is persisted to the database except the boost (or action cost) paid on the character. On an
-app restart open calls are lost, like targeted exchanges; anything already paid stays paid.
+Nothing is persisted to the database except the boost paid on the character. On an app restart open
+calls are lost, like targeted exchanges; anything already paid stays paid.
 
 ## Messages
 
@@ -152,11 +163,11 @@ subscribe and re-read. A paid answer also publishes a `CharacterUpdateMessage` f
 ## NPC agents (MCP)
 
 - `NpcTurnWatcher` gains the key `rollcall:{callId}` for a call naming one of the agent's NPCs that
-  is still waiting; `wait_for_npc_turn` returns it in `Needs` with the call's skill, TV (if shown) and
-  note.
-- New tool `answer_roll_call(callId, npcId, boostAP, boostFAT, costType?)` answers it through
-  `RollCallService` and returns the result. **Proposed: no GM approval** (the GM asked for the roll;
-  the only choice is the boost). The NPC's SKILL.md gets a short section.
+  is still waiting; `wait_for_npc_turn` returns it in `Needs` with the call's skill, the TV unless
+  hidden, and the note.
+- New tool `answer_roll_call(callId, npcId, boostAP, boostFAT)` answers it through `RollCallService`
+  and returns the result (without the SV when the TV is hidden). **Decided: no GM approval**: the
+  agent picks the boost and the roll goes through. The NPC's SKILL.md gets a short section.
 - An NPC with no agent attached is rolled by the GM from the panel, as above.
 
 ## Stages (one PR each)
@@ -164,26 +175,24 @@ subscribe and re-read. A paid answer also publishes a `CharacterUpdateMessage` f
 1. **Rules core.** `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
    `RollCallTracker` (in-memory, per table, `Changed`), `RollCallService` (call, answer, GM roll,
    close, cancel, dismiss; authorization; one unit of work per answer; activity log lines;
-   `CharacterUpdateMessage`). ACTIONS.md gains a "Called Rolls" section with Rocky's answers to the
-   Open points. Tests with `DeterministicDiceRoller`: free vs action cost, boosts paid, level-0
-   skills, attribute rolls, can't-act characters, double answers, cancel after some answers, access
-   checks (player can't answer for another's PC, non-GM can't call).
+   `CharacterUpdateMessage`). ACTIONS.md gains a "Called Rolls" section with the decisions above.
+   Tests with `DeterministicDiceRoller`: no action cost, penalty or action count; concentration kept;
+   boosts paid as non-action costs and refused when unaffordable; level-0 skills; attribute rolls;
+   concentration skills refused; dead and passed-out characters skipped (at the call, and passing out
+   while waiting); hidden TV results; double answers; cancel after some answers; access checks
+   (a player can't answer for another's PC, a non-GM can't call).
 2. **GM side.** `SelectionBar` button + call dialog, `RollCallsPanel` with roll-for-them, close,
    cancel, dismiss. Browser smoke test (Playwright, GM only, on a DB copy).
 3. **Player side.** `RollCallModal` on the Play page, queued calls, load-on-arrive, the modal over an
    open action mode and over the targeting modal, reload through the owner. Browser smoke test with a
    GM and two players on a DB copy: call, both answer with boosts, GM sees results, an action mode
-   left open underneath survives.
+   left open underneath survives, a hidden-TV call shows no SV to the players.
 4. **NPC agents.** Watcher key, `answer_roll_call`, SKILL.md section, `NpcAgentActionTests`-style tests.
 
 Later, if wanted: opposed calls (the GM rolls an NPC's skill and its total becomes the TV for the
-players' answers, ACTIONS.md "Opposed TV"); saved call presets ("Perception check").
+players' answers, ACTIONS.md "Opposed TV"); fully secret calls (other players don't see the answer at
+all); saved call presets ("Perception check").
 
-## Open points (summary)
+## Open points
 
-1. A called roll is a free reaction by default with an optional "counts as an action"? (Proposed yes.)
-2. A called roll never starts pre- or post-use concentration? (Proposed yes.)
-3. Characters who can't act are skipped and shown to the GM, who may roll for them? (Proposed yes.)
-4. The GM rolling for a player's PC: no boost? (Proposed no boost.)
-5. Secret calls: what does the rolling player see? (Proposed: dice and total, no TV or SV.)
-6. Agent NPCs answer without GM approval? (Proposed yes.)
+1. When the GM rolls for an absent player's PC: no boost? (Proposed yes.)

@@ -130,7 +130,7 @@ Core design documents in `design/`:
 | `NPC_AGENT_MCP.md` | MCP endpoint for AI agents running NPCs: agent keys, tools, staged plan |
 | `TARGETED_EXCHANGE.md` | Who pays and refunds a targeted exchange's sides, retries, what pages do |
 | `BATTLE_MAP.md` | **Being built in stages** (its "Stages" says which are done): 2D map, tokens, vision, range/cover/movement from positions. Geometry is `GameMechanics/Map` |
-| `CALLED_ROLLS.md` | **Proposal, not built**: the GM calls for a roll, players answer in a modal with boosts, results to the GM and the logs, staged plan |
+| `CALLED_ROLLS.md` | **Proposal, not built** (rules decided 2026-12-10): the GM calls for a roll (not an action, no concentration skills, dead/passed-out skipped, optional hidden TV), players answer in a modal with boosts, results to the GM and the logs, staged plan |
 
 ## Build & Test Commands
 
