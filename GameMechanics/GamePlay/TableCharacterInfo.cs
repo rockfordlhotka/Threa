@@ -272,6 +272,14 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         private set => LoadProperty(IsDeadProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsPassedOutProperty = RegisterProperty<bool>(nameof(IsPassedOut));
+    /// <summary>Whether the character is passed out (skipped by a call for a roll, design/CALLED_ROLLS.md).</summary>
+    public bool IsPassedOut
+    {
+        get => GetProperty(IsPassedOutProperty);
+        private set => LoadProperty(IsPassedOutProperty, value);
+    }
+
     public string ConnectionStatusDisplay => ConnectionStatus switch
     {
         ConnectionStatus.Connected => "Connected",
@@ -295,6 +303,7 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
             CharacterName = character.Name;
             Species = character.Species;
             IsDead = character.DiedAtGameTime.HasValue;
+            IsPassedOut = character.IsPassedOut;
             FatValue = character.FatValue;
             FatMax = character.FatBaseValue;
             VitValue = character.VitValue;

@@ -1,7 +1,7 @@
 # Called Rolls
 
-**Status: proposal.** Nothing here is built. The decisions are Rocky's (2026-12-10); no rules
-points are open.
+**Status: being built in stages** (see [Stages](#stages-one-pr-each)). The decisions are Rocky's
+(2026-12-10); no rules points are open.
 
 The GM often needs a quick roll from one or more characters: "everyone make a Focus roll", "Alice and
 Bob, Awareness". The GM **calls for a roll**: picks the characters and the skill (or attribute) and a
@@ -172,9 +172,44 @@ subscribe and re-read. A paid answer also publishes a `CharacterUpdateMessage` f
   agent picks the boost and the roll goes through. The NPC's SKILL.md gets a short section.
 - An NPC with no agent attached is rolled by the GM from the panel, as above.
 
+## Built (stage 1)
+
+`GameMechanics/RollCalls`: `RollCallSubject` (a skill by name, or an attribute by code; `DisplayName`),
+`CalledRoll` (`Total`, `SuccessValue`, `Result` on the skill definition's result table, `Describe`,
+`WithoutTargetValue`), `RollCallAnswer`, `RollCall` (`AsSeenByPlayers`: no TV or SV when hidden, no
+hidden NPCs), `CalledRollResolver.Roll`, the singleton `RollCallTracker` (`Changed(tableId, callId)`;
+`TryBeginAnswer` / `Finish` / `Abandon` make each answer happen once, and one being made when the GM
+closes or cancels still lands; closed calls kept 12 hours or until dismissed) and the scoped
+`RollCallService`:
+
+| Method | Who | What |
+|--------|-----|------|
+| `CallableAsync` | anyone | The standard skills, other skills without concentration, then the attributes |
+| `CallAsync(RollCallRequest)` | table GM | Makes the call; skips the dead, the passed out and anyone whose own skill needs concentration |
+| `GetTableCallsAsync` | table GM | The table's calls with everything |
+| `GetWaitingForAsync(characterId)` | who may change the character | Open calls waiting for them, as players see them; skips a character who has passed out or died since |
+| `AnswerAsync(callId, characterId, boostAP, boostFAT)` | the character's player, or the table's agent for an NPC | Rolls, paying the boost on the stored character in one unit of work |
+| `RollForAsync(...)` | table GM | Rolls for an NPC (boost allowed) or a player's character (no boost) |
+| `CloseAsync`, `CancelAsync`, `DismissAsync` | table GM | Waiting answers become no answer / cancelled; a closed call leaves the list |
+
+A paid answer publishes a `CharacterUpdateMessage` (source `roll-call`). Tests: `RollCallTests.cs`.
+
+Open calls are brought up to date from the table's roster when they are read (no character is loaded;
+`TableCharacterInfo.IsPassedOut` was added for it): the GM's list (`GetTableCallsAsync`) and a player's
+read skip characters who died, passed out or left the table while waiting, and re-read which NPCs are
+hidden. An answer from a character who has left the table is skipped, with nothing paid. A call with only hidden NPCs in it never reaches the table's log, its
+close and cancel included.
+
+**My calls, not rulings:**
+
+- The battle map's light doesn't change a called roll (the Use Skill screen suggests a light modifier
+  from the map; a called roll has no such step). The GM sets the TV with the conditions in mind.
+- A medical skill can be called: its post-use rounds are its treatment time, and a plain check with it
+  starts no concentration (as Use Skill has it), so "everyone roll First Aid" works.
+
 ## Stages (one PR each)
 
-1. **Rules core.** `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
+1. **Rules core** (built, above). `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
    `RollCallTracker` (in-memory, per table, `Changed`), `RollCallService` (call, answer, GM roll,
    close, cancel, dismiss; authorization; one unit of work per answer; activity log lines;
    `CharacterUpdateMessage`). ACTIONS.md gains a "Called Rolls" section with the decisions above.
