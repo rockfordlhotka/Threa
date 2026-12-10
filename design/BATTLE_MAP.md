@@ -1439,14 +1439,15 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   without the tolerance; the tolerance was kept, as decided); on 3 m squares a neighbour beside you (2 m) is out of
   Range 1 and within Range 2, a diagonal one (3.24 m) the same. With stage 20's footprints (`MapTokenSize.Meters`)
   a bigger token's edge is nearer: a Huge ogre (3 m) two 1.5 m squares away is 1 m off.
-- **A consequence for Rocky to decide: the canvas snaps dropped tokens to square middles.** On a square grid a token
-  a player (or the GM) drags settles in the middle of its square (`threa-map.js`, the token drop; not changed here).
-  Two Medium (1 m) tokens in neighbouring squares are then a square's width less 1 m apart, edge to edge, so with
-  squares over 2.25 m (1 m + Range 1's 1.25 m) **no two Medium tokens dropped on the grid are ever within Range 1**:
-  melee with a Range 1 weapon on such a map needs the GM's **Allow anyway** every time (Range 2 reaches a neighbour
-  up to 5.25 m squares). NPC agents aren't held to it (their `move` ends at an exact point, below). Ways out, none
-  built: no snapping on large squares, snapping to an exact point within reach of a token dropped next to, or reach
-  counted in squares again on large grids.
+- **Snapping only on small squares (Rocky 2026-12-09).** A token dropped on a square grid settles in the middle of
+  its square only when the squares are at most `GameRules.TokenSnapMaxMetersPerSquare` (2 m: two Medium tokens in
+  neighbouring squares are then 1 m apart, edge to edge, within Range 1); on bigger squares it stays where it's
+  dropped (`TokenLayout.SnapsToSquares`, sent to the canvas as the scene's `snapTokens`, `SceneView.SnapTokens`). With
+  snapping on squares over 2.25 m no two Medium tokens dropped on the grid would ever be within Range 1. Placing
+  tokens on the server follows the same rule (`TokenLayout.Spread`: the GM's drop from the roster and Place party,
+  a region trigger's move, stairs): on bigger squares they go to free points `GameRules.DefaultMetersPerSquare`
+  (1.5 m) apart round the point, starting at the point itself, not to square middles. NPC agents' `move` ends at an
+  exact point within reach either way (below).
 - **Every reach reads the weapon's**: the attack carries its weapon's reach (`TargetingAttackerData.Reach`, set with
   the weapon by `With`); `AttackOptions.WithMap` checks it (`MapTargeting.Refusal(..., reach, weaponName)`: "Brute is
   out of reach: 3 m away; the Short sword reaches Range 1 (1 m)."). A weapon switched on the targeting panel is checked

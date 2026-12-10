@@ -75,6 +75,12 @@ public static class GameRules
     /// (design/BATTLE_MAP.md "Coordinates and scale").</summary>
     public const double DefaultMetersPerSquare = 1.5;
 
+    /// <summary>The largest square (meters) tokens snap to the middle of (Rocky 2026-12-09): on bigger squares two
+    /// neighbours' middles are too far apart for melee (Range 1 is 1 m edge to edge, 2 m squares leave 1 m between
+    /// two 1 m tokens), so a token stays where it's dropped and placing several spreads them
+    /// <see cref="DefaultMetersPerSquare"/> apart (`TokenLayout`).</summary>
+    public const double TokenSnapMaxMetersPerSquare = 2.0;
+
     /// <summary>Up to this distance (meters) range doesn't make things harder to notice; past it -1 AS per
     /// doubling (GAME_RULES_SPECIFICATION.md "Noticing at Range"; the battle map's `MapNoticing`).</summary>
     public const double NoticingFreeMeters = 25;

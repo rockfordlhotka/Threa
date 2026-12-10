@@ -114,6 +114,10 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(MetersPerSquareProperty, value);
     }
 
+    /// <summary>Whether a dropped token settles in the middle of its square (<see cref="TokenLayout.SnapsToSquares"/>:
+    /// not on squares too big for melee between neighbours).</summary>
+    public bool SnapTokens => TokenLayout.SnapsToSquares(MetersPerSquare, GridKind);
+
     public static readonly PropertyInfo<string?> BackgroundUrlProperty = RegisterProperty<string?>(nameof(BackgroundUrl));
     /// <summary>
     /// The background image's URL (the authorized image endpoint), or empty for none. A player's

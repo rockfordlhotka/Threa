@@ -1228,9 +1228,11 @@ class ThreaMap {
             if (this.scene) {
                 x = Math.min(Math.max(x, 0), this.scene.widthSquares);
                 y = Math.min(Math.max(y, 0), this.scene.heightSquares);
-                // On a square grid a dropped token settles in the middle of its square; a prone one
-                // doesn't (stage 21: crawling is 1 m a round, less than a usual 1.5 m square)
-                if (this.scene.gridKind === 'Square' && token.data.posture !== 'Prone') {
+                // On a square grid of small squares a dropped token settles in the middle of its
+                // square (the scene's snapTokens: SceneView.SnapTokens; on bigger squares two
+                // neighbours' middles are out of melee reach, so it stays where it's dropped); a
+                // prone one doesn't (stage 21: crawling is 1 m a round, less than a usual 1.5 m square)
+                if (this.scene.snapTokens && token.data.posture !== 'Prone') {
                     x = Math.min(Math.floor(x), this.scene.widthSquares - 1) + 0.5;
                     y = Math.min(Math.floor(y), this.scene.heightSquares - 1) + 0.5;
                 }

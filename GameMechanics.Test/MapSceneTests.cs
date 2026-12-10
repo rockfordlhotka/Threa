@@ -365,6 +365,43 @@ public class MapSceneTests : TestBase
         Assert.HasCount(3, spots.Distinct());
     }
 
+    [TestMethod]
+    [DataRow(1.0, MapGridKind.Square, true)]
+    [DataRow(1.5, MapGridKind.Square, true)]
+    [DataRow(2.0, MapGridKind.Square, true)]     // neighbours' middles 1 m apart edge to edge: within Range 1
+    [DataRow(2.5, MapGridKind.Square, false)]
+    [DataRow(5.0, MapGridKind.Square, false)]
+    [DataRow(0.0, MapGridKind.Square, true)]     // unset: the default 1.5 m
+    [DataRow(1.5, MapGridKind.None, false)]
+    public void SnapsToSquares_BySquareSize_OnlySmallSquares(double metersPerSquare, MapGridKind kind, bool expected)
+    {
+        Assert.AreEqual(expected, TokenLayout.SnapsToSquares(metersPerSquare, kind));
+    }
+
+    [TestMethod]
+    [DataRow(0, 4.2, 4.7)]       // the point itself, not its square's middle
+    [DataRow(1, 4.5, 4.7)]       // then 1.5 m (0.3 of a 5 m square) to the right, ...
+    [DataRow(2, 4.2, 5.0)]       // ... below
+    [DataRow(3, 3.9, 4.7)]       // ... left
+    public void Spread_OnBigSquares_FreePointsCloseTogether(int index, double expectedX, double expectedY)
+    {
+        var spots = TokenLayout.Spread(new MapPoint(4.2, 4.7), index + 1, 10, 10, [], metersPerSquare: 5);
+
+        Assert.AreEqual(expectedX, spots[index].X, 1e-9);
+        Assert.AreEqual(expectedY, spots[index].Y, 1e-9);
+    }
+
+    [TestMethod]
+    public void Spread_OnBigSquares_SkipsTakenPointsAndStaysOnTheMap()
+    {
+        var spots = TokenLayout.Spread(new MapPoint(0, 0), 3, 10, 10, [new MapPoint(0.05, 0.05)], metersPerSquare: 5);
+
+        Assert.AreEqual(new MapPoint(0.3, 0), spots[0]);
+        Assert.AreEqual(new MapPoint(0, 0.3), spots[1]);
+        Assert.AreEqual(new MapPoint(0.3, 0.3), spots[2]);
+        Assert.IsTrue(spots.All(p => p.X >= 0 && p.Y >= 0));
+    }
+
     // ----- TokenMover -----
 
     [TestMethod]
