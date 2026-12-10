@@ -248,7 +248,7 @@ public class TokenPlacer : CommandBase<TokenPlacer>
             var (cx, cy) = SceneCommand.Clamp(scene, x, y);
             var occupied = tokens.Where(t => t.CharacterId != characterId).Select(t => new MapPoint(t.X, t.Y));
             var spot = TokenLayout.Spread(new MapPoint(cx, cy), 1, scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares, occupied,
-                scene.Document.Grid.MetersPerSquare);
+                scene.Document.Grid.MetersPerSquare, scene.Document.Grid.Kind);
             var at = spot.Count > 0 ? (spot[0].X, spot[0].Y) : (cx, cy);
             await PlaceAsync(scene, characterId, atTable.CharacterName, at, tokens, sceneDal);
             return scene.Id;
@@ -288,7 +288,7 @@ public class TokenPlacer : CommandBase<TokenPlacer>
             var occupied = tokens.Where(t => t.CharacterId is not { } id || !partyIds.Contains(id)).Select(t => new MapPoint(t.X, t.Y));
             var (cx, cy) = SceneCommand.Clamp(scene, x, y);
             var spots = TokenLayout.Spread(new MapPoint(cx, cy), party.Count, scene.Document.Grid.WidthSquares, scene.Document.Grid.HeightSquares, occupied,
-                scene.Document.Grid.MetersPerSquare);
+                scene.Document.Grid.MetersPerSquare, scene.Document.Grid.Kind);
             for (var i = 0; i < spots.Count; i++)
                 await PlaceAsync(scene, party[i].CharacterId, party[i].CharacterName, (spots[i].X, spots[i].Y), tokens, sceneDal);
             return (scene.Id, spots.Count);
@@ -955,23 +955,28 @@ public static class TokenLayout
     /// <summary>
     /// Up to <paramref name="count"/> places around <paramref name="center"/> on a map of
     /// <paramref name="widthSquares"/> × <paramref name="heightSquares"/> squares of
-    /// <paramref name="metersPerSquare"/>. Where tokens snap (<see cref="SnapsToSquares"/>), square
-    /// middles: its own square first, then the squares around it, nearest first (ties clockwise from the
-    /// right), skipping squares off the map and squares whose middle has a token within half a square
-    /// (<paramref name="occupied"/>). On bigger squares the same over points
+    /// <paramref name="metersPerSquare"/> (unset: <see cref="GameRules.DefaultMetersPerSquare"/>), a grid of
+    /// <paramref name="kind"/>. Where tokens snap (<see cref="SnapsToSquares"/>), square middles: its own
+    /// square first, then the squares around it, nearest first (ties clockwise from the right), skipping
+    /// squares off the map and squares whose middle has a token within half a square
+    /// (<paramref name="occupied"/>). On bigger squares and gridless maps the same over points
     /// <see cref="GameRules.DefaultMetersPerSquare"/> apart starting at the center itself (a lattice
-    /// through it), so tokens stand close together, not a big square apart. Fewer when the map runs out
-    /// of room.
+    /// through it), skipping points with a token nearer than that, so tokens stand close together, not a
+    /// big square apart (token sizes aren't read: a bigger token can still overlap). Fewer when the map
+    /// runs out of room.
     /// </summary>
     public static List<MapPoint> Spread(MapPoint center, int count, int widthSquares, int heightSquares, IEnumerable<MapPoint> occupied,
-        double metersPerSquare = GameRules.DefaultMetersPerSquare)
+        double metersPerSquare = GameRules.DefaultMetersPerSquare, MapGridKind kind = MapGridKind.Square)
     {
         var result = new List<MapPoint>();
         if (count <= 0 || widthSquares <= 0 || heightSquares <= 0)
             return result;
         var taken = occupied.ToList();
-        if (!SnapsToSquares(metersPerSquare))
-            return SpreadFree(center, count, widthSquares, heightSquares, taken, GameRules.DefaultMetersPerSquare / metersPerSquare, result);
+        if (!SnapsToSquares(metersPerSquare, kind))
+        {
+            var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
+            return SpreadFree(center, count, widthSquares, heightSquares, taken, GameRules.DefaultMetersPerSquare / mps, result);
+        }
         var cx = (int)Math.Clamp(Math.Floor(center.X), 0, widthSquares - 1);
         var cy = (int)Math.Clamp(Math.Floor(center.Y), 0, heightSquares - 1);
         var maxRing = Math.Max(widthSquares, heightSquares);
@@ -1001,14 +1006,16 @@ public static class TokenLayout
         return result;
     }
 
-    /// <summary><see cref="Spread"/> off the squares: points <paramref name="step"/> squares apart round the center.</summary>
+    /// <summary><see cref="Spread"/> off the squares: points <paramref name="step"/> squares apart round the center, none
+    /// nearer than a step to a taken one.</summary>
     private static List<MapPoint> SpreadFree(MapPoint center, int count, int widthSquares, int heightSquares,
         List<MapPoint> taken, double step, List<MapPoint> result)
     {
         var cx = Math.Clamp(center.X, 0, widthSquares);
         var cy = Math.Clamp(center.Y, 0, heightSquares);
         var maxRing = (int)Math.Ceiling(Math.Max(widthSquares, heightSquares) / step);
-        var half = step / 2;
+        // A point exactly a step from a taken one is free (rounding aside)
+        var apart = step * (1 - 1e-9);
         for (var ring = 0; ring <= maxRing && result.Count < count; ring++)
         {
             var cells = new List<(int X, int Y)>();
@@ -1023,7 +1030,8 @@ public static class TokenLayout
                 var spot = new MapPoint(cx + dx * step, cy + dy * step);
                 if (spot.X < 0 || spot.Y < 0 || spot.X > widthSquares || spot.Y > heightSquares)
                     continue;
-                if (taken.Any(p => Math.Abs(p.X - spot.X) < half && Math.Abs(p.Y - spot.Y) < half))
+                if (taken.Any(p => Math.Abs(p.X - spot.X) < apart && Math.Abs(p.Y - spot.Y) < apart
+                        && Math.Sqrt((p.X - spot.X) * (p.X - spot.X) + (p.Y - spot.Y) * (p.Y - spot.Y)) < apart))
                     continue;
                 result.Add(spot);
                 taken.Add(spot);

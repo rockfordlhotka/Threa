@@ -1445,9 +1445,11 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   dropped (`TokenLayout.SnapsToSquares`, sent to the canvas as the scene's `snapTokens`, `SceneView.SnapTokens`). With
   snapping on squares over 2.25 m no two Medium tokens dropped on the grid would ever be within Range 1. Placing
   tokens on the server follows the same rule (`TokenLayout.Spread`: the GM's drop from the roster and Place party,
-  a region trigger's move, stairs): on bigger squares they go to free points `GameRules.DefaultMetersPerSquare`
-  (1.5 m) apart round the point, starting at the point itself, not to square middles. NPC agents' `move` ends at an
-  exact point within reach either way (below).
+  a region trigger's move, stairs): on bigger squares, and on gridless scenes, they go to free points
+  `GameRules.DefaultMetersPerSquare` (1.5 m) apart round the point, starting at the point itself, none nearer than
+  that to a token already there (token sizes aren't read), not to square middles (a gridless scene's trigger move
+  and stairs used to put every token on the one point). NPC agents' `move` ends at an exact point within reach
+  either way (below).
 - **Every reach reads the weapon's**: the attack carries its weapon's reach (`TargetingAttackerData.Reach`, set with
   the weapon by `With`); `AttackOptions.WithMap` checks it (`MapTargeting.Refusal(..., reach, weaponName)`: "Brute is
   out of reach: 3 m away; the Short sword reaches Range 1 (1 m)."). A weapon switched on the targeting panel is checked

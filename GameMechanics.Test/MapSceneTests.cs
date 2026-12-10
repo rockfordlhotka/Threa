@@ -394,12 +394,53 @@ public class MapSceneTests : TestBase
     [TestMethod]
     public void Spread_OnBigSquares_SkipsTakenPointsAndStaysOnTheMap()
     {
-        var spots = TokenLayout.Spread(new MapPoint(0, 0), 3, 10, 10, [new MapPoint(0.05, 0.05)], metersPerSquare: 5);
+        var spots = TokenLayout.Spread(new MapPoint(0, 0), 3, 10, 10, [new MapPoint(0, 0)], metersPerSquare: 5);
 
         Assert.AreEqual(new MapPoint(0.3, 0), spots[0]);
         Assert.AreEqual(new MapPoint(0, 0.3), spots[1]);
         Assert.AreEqual(new MapPoint(0.3, 0.3), spots[2]);
         Assert.IsTrue(spots.All(p => p.X >= 0 && p.Y >= 0));
+    }
+
+    [TestMethod]
+    public void Spread_OnBigSquares_ATokenNearerThanAStepTakesThePoint()
+    {
+        // 0.8 m off the point (0.16 of a 5 m square): two 1 m tokens there would overlap
+        var spots = TokenLayout.Spread(new MapPoint(4.2, 4.7), 1, 10, 10, [new MapPoint(4.36, 4.7)], metersPerSquare: 5);
+
+        Assert.AreNotEqual(new MapPoint(4.2, 4.7), spots[0]);
+        Assert.IsGreaterThanOrEqualTo(0.3 - 1e-9, Math.Sqrt(Math.Pow(spots[0].X - 4.36, 2) + Math.Pow(spots[0].Y - 4.7, 2)));
+    }
+
+    [TestMethod]
+    public void Spread_Gridless_FreePointsAStepApart()
+    {
+        var spots = TokenLayout.Spread(new MapPoint(4.2, 4.7), 2, 10, 10, [], metersPerSquare: 1.5, kind: MapGridKind.None);
+
+        Assert.AreEqual(new MapPoint(4.2, 4.7), spots[0]);
+        Assert.AreEqual(5.2, spots[1].X, 1e-9);
+        Assert.AreEqual(4.7, spots[1].Y, 1e-9);
+    }
+
+    [TestMethod]
+    public async Task TokenPlacer_PartyOnBigSquares_FreePointsCloseTogether()
+    {
+        var w = await SetupAsync();
+        var map = await Portal<MapEdit>().FetchAsync(w.MapId);
+        map.MetersPerSquare = 5;
+        _ = await map.SaveAsync();
+        var sceneId = await ActivateAsync(w);
+
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, 5.2, 4.7);
+
+        var tokens = await SceneDal.GetTokensAsync(sceneId);
+        var alia = tokens.Single(t => t.CharacterId == w.AlicePc);
+        var borin = tokens.Single(t => t.CharacterId == w.BobPc);
+        // Alphabetical: Alia on the point itself (not its square's middle), Borin 1.5 m to the right
+        Assert.AreEqual((5.2, 4.7), (alia.X, alia.Y));
+        Assert.AreEqual(5.5, borin.X, 1e-9);
+        Assert.AreEqual(4.7, borin.Y, 1e-9);
+        Assert.IsFalse((await Portal<SceneView>().FetchAsync(w.TableId)).SnapTokens);
     }
 
     // ----- TokenMover -----

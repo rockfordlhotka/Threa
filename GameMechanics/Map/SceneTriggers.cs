@@ -693,19 +693,19 @@ public sealed class SceneTriggers
                 {
                     var current = await _sceneDal.GetTokensAsync(sceneId);
                     var occupied = current.Where(t => !moving.Contains(t.Id)).Select(t => new MapPoint(t.X, t.Y)).ToList();
-                    List<MapPoint> spots = [];
-                    if (grid.Kind == MapGridKind.Square)
+                    // Square middles on small squares, free points 1.5 m apart on big squares and gridless
+                    // scenes (TokenLayout.Spread)
+                    List<MapPoint> spots;
+                    if (targetRegion != null)
                     {
-                        if (targetRegion != null)
-                        {
-                            var candidates = TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count * 16 + 16,
-                                grid.WidthSquares, grid.HeightSquares, occupied, grid.MetersPerSquare);
-                            spots = candidates.Where(p => RegionTriggers.Inside(scene.Document, targetRegion, p.X, p.Y)).Take(tokens.Count).ToList();
-                        }
-                        else
-                        {
-                            spots = TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count, grid.WidthSquares, grid.HeightSquares, occupied, grid.MetersPerSquare);
-                        }
+                        var candidates = TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count * 16 + 16,
+                            grid.WidthSquares, grid.HeightSquares, occupied, grid.MetersPerSquare, grid.Kind);
+                        spots = candidates.Where(p => RegionTriggers.Inside(scene.Document, targetRegion, p.X, p.Y)).Take(tokens.Count).ToList();
+                    }
+                    else
+                    {
+                        spots = TokenLayout.Spread(new MapPoint(cx, cy), tokens.Count, grid.WidthSquares, grid.HeightSquares, occupied,
+                            grid.MetersPerSquare, grid.Kind);
                     }
                     var result = new List<(Guid Id, double X, double Y)>();
                     for (var i = 0; i < tokens.Count; i++)
@@ -765,9 +765,8 @@ public sealed class SceneTriggers
                 var there = await _sceneDal.GetTokensAsync(toSceneId);
                 var characters = going.Select(t => t.CharacterId!.Value).ToHashSet();
                 var occupied = there.Where(t => t.CharacterId is not { } id || !characters.Contains(id)).Select(t => new MapPoint(t.X, t.Y)).ToList();
-                List<MapPoint> spots = grid.Kind == MapGridKind.Square
-                    ? TokenLayout.Spread(new MapPoint(cx, cy), going.Count, grid.WidthSquares, grid.HeightSquares, occupied, grid.MetersPerSquare)
-                    : [];
+                var spots = TokenLayout.Spread(new MapPoint(cx, cy), going.Count, grid.WidthSquares, grid.HeightSquares, occupied,
+                    grid.MetersPerSquare, grid.Kind);
                 for (var i = 0; i < going.Count; i++)
                 {
                     var token = going[i];
