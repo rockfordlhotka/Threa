@@ -1,7 +1,7 @@
 # Called Rolls
 
-**Status: proposal.** Nothing here is built. Points marked **Decided** are Rocky's (2026-12-10); the
-one point marked **Open** has a proposed default that stage 1 builds unless he says otherwise.
+**Status: proposal.** Nothing here is built. The decisions are Rocky's (2026-12-10); no rules
+points are open.
 
 The GM often needs a quick roll from one or more characters: "everyone make a Focus roll", "Alice and
 Bob, Awareness". The GM **calls for a roll**: picks the characters and the skill (or attribute) and a
@@ -23,6 +23,8 @@ log. The GM rolls the NPCs in the call from the GM table; NPCs run by an agent a
 - **The GM can hide the TV.** Players then roll without knowing it, and only the GM sees whether
   they succeeded.
 - **Agent-run NPCs roll as their agent decides**, boost included, without GM approval.
+- **The GM rolling for a player's character uses no boost** (a player who has stepped away). An
+  NPC the GM rolls for may be boosted, paid from the NPC.
 
 ## What exists today
 
@@ -102,8 +104,8 @@ A character can be in several open calls; the player answers them one at a time,
   GM for anyone at the table). The answer is checked against the call: the character must be
   `Waiting` in an open call. A second answer is a no-op returning the first (double click, two tabs).
 - **GM rolls for someone**: the GM answers a waiting NPC (with an optional boost paid from the NPC)
-  or a waiting PC whose player has stepped away. **Open**: for a player's PC, proposed no boost (it
-  would spend the player's AP and FAT without them).
+  or a waiting PC whose player has stepped away, with **no boost** (decided: it would spend the
+  player's AP and FAT without them).
 
 ## Player experience
 
@@ -193,6 +195,3 @@ Later, if wanted: opposed calls (the GM rolls an NPC's skill and its total becom
 players' answers, ACTIONS.md "Opposed TV"); fully secret calls (other players don't see the answer at
 all); saved call presets ("Perception check").
 
-## Open points
-
-1. When the GM rolls for an absent player's PC: no boost? (Proposed yes.)
