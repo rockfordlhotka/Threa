@@ -1,0 +1,309 @@
+@* A call for a roll waiting for this character (design/CALLED_ROLLS.md, "Player experience"): over everything on
+   the Play page, with no close button, until the player rolls. Whatever is open underneath keeps its state. Calls
+   queue oldest first; one made while the player was away shows when they arrive. *@
+@using GameMechanics.RollCalls
+@using Threa.Services
+@implements IDisposable
+@inject RollCallService RollCalls
+@inject RollCallTracker Tracker
+
+@if (Character != null && (current != null || result != null || notice != null))
+{
+    <div class="roll-call-overlay" style="position: fixed; inset: 0; z-index: 2000; background-color: rgba(0,0,0,0.6);
+         display: flex; align-items: center; justify-content: center;" data-testid="roll-call-modal">
+        <div class="modal-dialog modal-dialog-centered" style="min-width: min(32rem, 95vw);">
+            @* Opaque: the theme's modal background lets whatever is open underneath show through *@
+            <div class="modal-content" style="background-color: var(--color-bg-secondary);">
+                @if (result != null && answeredCall != null)
+                {
+                    var roll = result.Roll!;
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-dice-5 me-2"></i>@answeredCall.Describe(forPlayers: true)</h5>
+                    </div>
+                    <div class="modal-body" data-testid="roll-call-result">
+                        <div class="text-muted small mb-2">@roll.Describe()</div>
+                        <div class="display-6 mb-2" data-testid="roll-call-result-total">@roll.Total</div>
+                        @if (roll.SuccessValue is int sv)
+                        {
+                            <div class="fs-5 @(sv >= 0 ? "text-success" : "text-danger")" data-testid="roll-call-result-sv">
+                                SV @sv.ToString("+0;-0;0") · @roll.Result!.Label
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="text-muted" data-testid="roll-call-result-gm">The GM will tell you what happens.</div>
+                        }
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-primary" @onclick="DoneAsync" data-testid="roll-call-done">Done</button>
+                    </div>
+                }
+                else if (current != null)
+                {
+                    var (abilityScore, cantRoll) = RollCallService.AbilityScoreFor(Character, current.Subject);
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-dice-5 me-2"></i>The GM calls for a roll</h5>
+                        @if (queue.Count > 1)
+                        {
+                            <span class="badge bg-secondary" title="More calls are waiting">1 of @queue.Count</span>
+                        }
+                    </div>
+                    <div class="modal-body">
+                        <div class="fs-5 mb-1" data-testid="roll-call-what">@current.Subject.DisplayName</div>
+                        @if (!string.IsNullOrEmpty(current.Note))
+                        {
+                            <div class="fst-italic mb-2" data-testid="roll-call-note">"@current.Note"</div>
+                        }
+                        <table class="table table-sm mb-3" style="max-width: 20rem;">
+                            <tbody>
+                                <tr><td>Your AS</td><td class="fw-bold" data-testid="roll-call-as">@(abilityScore?.ToString() ?? "-")</td></tr>
+                                @if (boost > 0)
+                                {
+                                    <tr><td>Boost</td><td class="fw-bold text-success">+@boost</td></tr>
+                                    <tr><td>AS with boost</td><td class="fw-bold">@(abilityScore + boost)</td></tr>
+                                }
+                                <tr>
+                                    <td>TV</td>
+                                    <td data-testid="roll-call-tv">
+                                        @if (current.TargetValue is int tv)
+                                        {
+                                            <span class="fw-bold">@tv</span>
+                                        }
+                                        else if (current.HideTargetValue)
+                                        {
+                                            <span class="text-muted">hidden</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">none: the GM judges the total</span>
+                                        }
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="text-muted small mb-2">Not an action: only a boost costs anything.</div>
+                        @if (cantRoll == null)
+                        {
+                            <BoostSelector Value="@boost"
+                                           AvailableAP="@Character.ActionPoints.Available"
+                                           AvailableFAT="@Character.Fatigue.Value"
+                                           IsReadOnly="@busy"
+                                           OnBoostCostChanged="OnBoostCostChanged" />
+                        }
+                        else
+                        {
+                            <div class="alert alert-secondary py-2 small mb-0">@cantRoll</div>
+                        }
+                        @if (error != null)
+                        {
+                            <div class="alert alert-warning py-2 small mt-2 mb-0" data-testid="roll-call-error">@error</div>
+                        }
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-primary" disabled="@busy" @onclick="RollAsync" data-testid="roll-call-roll">
+                            <i class="bi bi-dice-5 me-1"></i>Roll
+                        </button>
+                    </div>
+                }
+                else
+                {
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-dice-5 me-2"></i>Call for a roll</h5>
+                    </div>
+                    <div class="modal-body" data-testid="roll-call-notice">@notice</div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" @onclick="DoneAsync" data-testid="roll-call-notice-ok">OK</button>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public GameMechanics.CharacterEdit? Character { get; set; }
+
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>The Play page: the answer runs through it, so the page's character is reloaded after the boost.</summary>
+    [Parameter, EditorRequired] public ICharacterOwner Owner { get; set; } = default!;
+
+    private IReadOnlyList<RollCall> queue = [];
+    private RollCall? current;
+    private RollCall? answeredCall;
+    private RollCallAnswer? result;
+    private string? notice;
+    private string? error;
+    private int boost, boostAP, boostFAT;
+    private bool busy;
+
+    // One read at a time; a change while reading reads again once it's done (and the caller waits for that)
+    private Task? loadTask;
+    private bool reloadWanted, disposed;
+    private int loadedFor;
+
+    protected override void OnInitialized() => Tracker.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Character != null && loadedFor != Character.Id)
+        {
+            loadedFor = Character.Id;
+            await LoadAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Tracker.Changed -= OnChanged;
+    }
+
+    private void OnChanged(Guid tableId, Guid callId)
+    {
+        if (tableId != TableId || disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private Task LoadAsync()
+    {
+        if (loadTask is { IsCompleted: false })
+        {
+            reloadWanted = true;
+            return loadTask;
+        }
+        return loadTask = ReadAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            do
+            {
+                reloadWanted = false;
+                if (Character == null) return;
+                int characterId = Character.Id;
+                // Only calls this user can answer (a GM viewing someone's character rolls from the GM table instead)
+                queue = (await RollCalls.GetWaitingForAsync(characterId, ownOnly: true))
+                    .Where(c => c.TableId == TableId).ToList();
+                await ShowNextAsync(characterId);
+            } while (reloadWanted && !disposed);
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    // The call on screen: kept while still waiting; one that ended without our answer says why
+    // (Not while a roll is being sent: its own answer decides what shows next)
+    private async Task ShowNextAsync(int characterId)
+    {
+        if (result != null || notice != null || busy)
+            return;
+        if (current != null && queue.FirstOrDefault(c => c.CallId == current.CallId) is { } still)
+        {
+            current = still;
+            return;
+        }
+        if (current != null)
+        {
+            var gone = current;
+            current = null;
+            ResetBoost();
+            notice = await WhyGoneAsync(gone, characterId);
+            return;
+        }
+        current = queue.FirstOrDefault();
+        if (current != null)
+            error = null;
+    }
+
+    private async Task<string> WhyGoneAsync(RollCall gone, int characterId)
+    {
+        string what = gone.Subject.DisplayName;
+        RollCall? call;
+        try
+        {
+            call = await RollCalls.GetCallForAsync(gone.CallId, characterId);
+        }
+        catch
+        {
+            // Saying why is a courtesy: the call has ended either way
+            call = null;
+        }
+        var mine = call?.AnswerFor(characterId);
+        return mine?.Status switch
+        {
+            RollCallAnswerStatus.Rolled when mine.Roll != null && mine.RolledBy == RollCallRoller.GameMaster =>
+                $"The GM rolled {what} for you: {mine.Roll.Describe()}.",
+            // Answered from another tab or device
+            RollCallAnswerStatus.Rolled when mine.Roll != null => $"You rolled {what}: {mine.Roll.Describe()}.",
+            RollCallAnswerStatus.Cancelled => $"The GM cancelled the {what} roll.",
+            RollCallAnswerStatus.NoAnswer => $"The GM closed the {what} roll.",
+            RollCallAnswerStatus.Skipped => $"You don't roll {what}: {mine.Reason}.",
+            _ => $"The {what} roll is no longer open."
+        };
+    }
+
+    private void OnBoostCostChanged((int Boost, int APCost, int FATCost) cost) =>
+        (boost, boostAP, boostFAT) = cost;
+
+    private void ResetBoost() => (boost, boostAP, boostFAT) = (0, 0, 0);
+
+    private async Task RollAsync()
+    {
+        if (current == null || Character == null || busy) return;
+        busy = true;
+        error = null;
+        var call = current;
+        RollCallAnswerResult? answer = null;
+        try
+        {
+            await Owner.ChangeAndReloadAsync(async () =>
+                answer = await RollCalls.AnswerAsync(call.CallId, Character.Id, boostAP, boostFAT));
+        }
+        finally
+        {
+            busy = false;
+        }
+        if (answer == null)
+        {
+            // The page shows what went wrong; the call is still there to answer
+            error = "The roll didn't go through. Try again.";
+        }
+        else if (answer.Error != null)
+        {
+            error = answer.Error;
+        }
+        else if (answer.Answer?.Status == RollCallAnswerStatus.Rolled)
+        {
+            result = answer.Answer;
+            answeredCall = answer.Call ?? call;
+            current = null;
+            ResetBoost();
+        }
+        else
+        {
+            // Skipped as it was answered (left the table, passed out, died)
+            notice = $"You don't roll {call.Subject.DisplayName}: {answer.Answer?.Reason}.";
+            current = null;
+            ResetBoost();
+        }
+        await LoadAsync();
+    }
+
+    private async Task DoneAsync()
+    {
+        result = null;
+        answeredCall = null;
+        notice = null;
+        error = null;
+        await LoadAsync();
+    }
+}

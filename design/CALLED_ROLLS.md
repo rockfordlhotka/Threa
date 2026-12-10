@@ -237,6 +237,34 @@ Not done from the plan above: the skill list is a plain select (every callable s
 and there's no call from one character's detail. Selecting one character and using the bar does the
 same.
 
+## Built (stage 3)
+
+The player side, `PlayParts/RollCallModal` on the Play page (at a table only; solo play has no calls):
+
+- It reads the calls waiting for the page's character at this table (`GetWaitingForAsync`) when the
+  page opens and on every `RollCallTracker.Changed` for the table, one read at a time. A call made
+  while the player was away shows when they arrive. Calls queue oldest first ("1 of 2").
+- It covers the whole page on top of everything (z-index 2000), the targeting modal and Radzen
+  dialogs included, and has no close button. What's open underneath (an action screen, a dialog) is
+  left alone and is still there afterwards.
+- **Asking**: the skill or attribute, the GM's note, the character's AS for it
+  (`RollCallService.AbilityScoreFor`), the TV ("hidden", or "none: the GM judges the total"), and
+  `BoostSelector` with the character's AP and FAT (1 AP or 1 FAT per +1). **Roll** answers through
+  the page's owner (`ChangeAndReloadAsync`), so the page's AP and FAT are current afterwards; a
+  refusal (a boost the character can't pay) shows in the modal and the call stays.
+- **The result**: the breakdown and total, and the SV with its result, or with a hidden TV "The GM
+  will tell you what happens". **Done** goes on to the next call.
+- **A call that ends without the player's answer** shows why, read with the new
+  `RollCallService.GetCallForAsync(callId, characterId)` (the call as the player sees it, open or
+  closed; same callers as `GetWaitingForAsync`):
+  - "The GM rolled Focus for you: …";
+  - "The GM cancelled the Focus roll." or "The GM closed the Focus roll.";
+  - "You don't roll Focus: passed out.".
+
+The log line of a character's own answer now names the character only as its source ("Ligo: Focus
+AS 6 + 1 boost + 4dF+ (+1) = 8", not "Ligo: Ligo: Focus ..."). An answer the GM rolled keeps the name
+in the message, with the source "GM".
+
 ## Stages (one PR each)
 
 1. **Rules core** (built, above). `CalledRollResolver` (static, `IDiceRoller`), `RollCall`/answer records,
@@ -250,7 +278,7 @@ same.
    (a player can't answer for another's PC, a non-GM can't call).
 2. **GM side** (built, above). `SelectionBar` button + call dialog, `RollCallsPanel` with roll-for-them, close,
    cancel, dismiss. Browser smoke test (Playwright, GM only, on a DB copy).
-3. **Player side.** `RollCallModal` on the Play page, queued calls, load-on-arrive, the modal over an
+3. **Player side** (built, above). `RollCallModal` on the Play page, queued calls, load-on-arrive, the modal over an
    open action mode and over the targeting modal, reload through the owner. Browser smoke test with a
    GM and two players on a DB copy: call, both answer with boosts, GM sees results, an action mode
    left open underneath survives, a hidden-TV call shows no SV to the players.

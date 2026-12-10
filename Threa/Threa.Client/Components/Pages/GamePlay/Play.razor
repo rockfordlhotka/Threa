@@ -207,6 +207,12 @@ else
         </div>
     }
 
+    <!-- A call for a roll from the GM: over everything above, answered before going on (design/CALLED_ROLLS.md) -->
+    @if (table != null)
+    {
+        <RollCallModal Character="character" TableId="table.Id" Owner="this" />
+    }
+
     <!-- Activity Log (hidden when Actions tab is active to avoid duplication) -->
     @if (activeTab != "Actions")
     {
