@@ -204,9 +204,10 @@ public class SceneDeleter : CommandBase<SceneDeleter>
 }
 
 /// <summary>
-/// The table's game master puts characters at the table on the active scene: one character in the
-/// nearest free square to a point, or the party (every player character at the table) spread
-/// around a point (<see cref="TokenLayout.Spread"/>). A character already on the scene is moved
+/// The table's game master puts characters at the table on the active scene: one character at the
+/// nearest free place to a point, or the party (every player character at the table) spread
+/// around a point (<see cref="TokenLayout.Spread"/>: square middles on small squares, free points
+/// 1.5 m apart on bigger squares and gridless scenes). A character already on the scene is moved
 /// there: a character has at most one token per scene.
 /// </summary>
 [Serializable]
@@ -975,7 +976,8 @@ public static class TokenLayout
         if (!SnapsToSquares(metersPerSquare, kind))
         {
             var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
-            return SpreadFree(center, count, widthSquares, heightSquares, taken, GameRules.DefaultMetersPerSquare / mps, result);
+            return SpreadFree(center, count, widthSquares, heightSquares, taken, GameRules.DefaultMetersPerSquare / mps,
+                MapFootprint.HumanSize / 2 / mps, result);
         }
         var cx = (int)Math.Clamp(Math.Floor(center.X), 0, widthSquares - 1);
         var cy = (int)Math.Clamp(Math.Floor(center.Y), 0, heightSquares - 1);
@@ -1007,12 +1009,15 @@ public static class TokenLayout
     }
 
     /// <summary><see cref="Spread"/> off the squares: points <paramref name="step"/> squares apart round the center, none
-    /// nearer than a step to a taken one.</summary>
+    /// nearer than a step to a taken one, and at least <paramref name="inset"/> squares (half a person) inside the map's
+    /// edges, so a token isn't placed half off the map (the middle of the map when it's narrower than that).</summary>
     private static List<MapPoint> SpreadFree(MapPoint center, int count, int widthSquares, int heightSquares,
-        List<MapPoint> taken, double step, List<MapPoint> result)
+        List<MapPoint> taken, double step, double inset, List<MapPoint> result)
     {
-        var cx = Math.Clamp(center.X, 0, widthSquares);
-        var cy = Math.Clamp(center.Y, 0, heightSquares);
+        double minX = Math.Min(inset, widthSquares / 2.0), maxX = widthSquares - minX;
+        double minY = Math.Min(inset, heightSquares / 2.0), maxY = heightSquares - minY;
+        var cx = Math.Clamp(center.X, minX, maxX);
+        var cy = Math.Clamp(center.Y, minY, maxY);
         var maxRing = (int)Math.Ceiling(Math.Max(widthSquares, heightSquares) / step);
         // A point exactly a step from a taken one is free (rounding aside)
         var apart = step * (1 - 1e-9);
@@ -1028,7 +1033,7 @@ public static class TokenLayout
                 .ThenBy(c => (Math.Atan2(c.Y, c.X) + 2 * Math.PI) % (2 * Math.PI)))
             {
                 var spot = new MapPoint(cx + dx * step, cy + dy * step);
-                if (spot.X < 0 || spot.Y < 0 || spot.X > widthSquares || spot.Y > heightSquares)
+                if (spot.X < minX || spot.Y < minY || spot.X > maxX || spot.Y > maxY)
                     continue;
                 if (taken.Any(p => Math.Abs(p.X - spot.X) < apart && Math.Abs(p.Y - spot.Y) < apart
                         && Math.Sqrt((p.X - spot.X) * (p.X - spot.X) + (p.Y - spot.Y) * (p.Y - spot.Y)) < apart))

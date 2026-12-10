@@ -396,10 +396,24 @@ public class MapSceneTests : TestBase
     {
         var spots = TokenLayout.Spread(new MapPoint(0, 0), 3, 10, 10, [new MapPoint(0, 0)], metersPerSquare: 5);
 
-        Assert.AreEqual(new MapPoint(0.3, 0), spots[0]);
-        Assert.AreEqual(new MapPoint(0, 0.3), spots[1]);
-        Assert.AreEqual(new MapPoint(0.3, 0.3), spots[2]);
-        Assert.IsTrue(spots.All(p => p.X >= 0 && p.Y >= 0));
+        // The corner is moved half a person (0.5 m, 0.1 of a 5 m square) inside the map, where the token at
+        // (0, 0) is too near; then the points a step (0.3) from it
+        Assert.AreEqual(0.4, spots[0].X, 1e-9);
+        Assert.AreEqual(0.1, spots[0].Y, 1e-9);
+        Assert.AreEqual(0.1, spots[1].X, 1e-9);
+        Assert.AreEqual(0.4, spots[1].Y, 1e-9);
+        Assert.AreEqual(0.4, spots[2].X, 1e-9);
+        Assert.AreEqual(0.4, spots[2].Y, 1e-9);
+        Assert.IsTrue(spots.All(p => p.X >= 0.1 - 1e-9 && p.Y >= 0.1 - 1e-9));
+    }
+
+    [TestMethod]
+    public void Spread_OnBigSquares_AtTheEdge_StaysHalfAPersonInside()
+    {
+        var spots = TokenLayout.Spread(new MapPoint(10, 3), 1, 10, 10, [], metersPerSquare: 5);
+
+        Assert.AreEqual(9.9, spots[0].X, 1e-9);
+        Assert.AreEqual(3, spots[0].Y, 1e-9);
     }
 
     [TestMethod]

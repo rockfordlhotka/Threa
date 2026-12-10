@@ -728,8 +728,8 @@ public sealed class SceneTriggers
     /// <summary>
     /// Stairs (stage 24): takes <paramref name="tokens"/> (character tokens; objects never fire
     /// triggers) from scene <paramref name="fromSceneId"/> to <paramref name="at"/> on scene
-    /// <paramref name="toSceneId"/> of the same table (its middle when null), spread over free squares
-    /// round it as the GM places the party. A character has one token per scene: one that already has a
+    /// <paramref name="toSceneId"/> of the same table (its middle when null), spread round it as the GM
+    /// places the party (<see cref="TokenLayout.Spread"/>). A character has one token per scene: one that already has a
     /// token there has that token moved; else its token is made there as it was (name, art, size,
     /// facing, light). Either way the token it had here goes. Read and moved in one unit of work, then
     /// both scenes' views are told. Adds what was done to <paramref name="done"/>; returns the scene the
