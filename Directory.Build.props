@@ -1,0 +1,14 @@
+<Project>
+
+  <!--
+    The one version for every project in the repo. Change it here only (no project sets its own).
+    The build adds the git commit to the informational version (Threa 0.8.0+<sha>): the SDK reads it
+    from .git, and the Docker build, which has no .git, gets it from the SOURCE_REVISION build arg
+    (k8s/build.sh passes it). The app shows both: BuildInfo (Threa/Threa/BuildInfo.cs).
+  -->
+  <PropertyGroup>
+    <VersionPrefix>0.8.0</VersionPrefix>
+    <Product>Threa</Product>
+  </PropertyGroup>
+
+</Project>

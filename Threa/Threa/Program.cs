@@ -65,7 +65,7 @@ builder.Services.AddScoped<NpcAutoNamingService>();
 builder.Services
     .AddMcpServer(options =>
     {
-        options.ServerInfo = new() { Name = "threa", Version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0" };
+        options.ServerInfo = new() { Name = "threa", Version = Threa.BuildInfo.Version };
         options.ServerInstructions =
             "Threa is a tabletop RPG assistant. Your agent key belongs to one game table, and you run " +
             "that table's NPCs for its game master. Start with get_table_state, then get_npc for the " +

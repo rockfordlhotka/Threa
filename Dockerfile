@@ -18,7 +18,11 @@ RUN dotnet restore
 
 # Copy everything else and build
 COPY . .
-RUN dotnet publish Threa/Threa/Threa.csproj -c Release -o /app/publish
+# The git commit for the version shown in the app (.git isn't copied in); k8s/build.sh passes it.
+# The version itself is VersionPrefix in Directory.Build.props.
+ARG SOURCE_REVISION=
+RUN dotnet publish Threa/Threa/Threa.csproj -c Release -o /app/publish \
+    ${SOURCE_REVISION:+-p:SourceRevisionId=$SOURCE_REVISION}
 
 # Runtime stage
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

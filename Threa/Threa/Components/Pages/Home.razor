@@ -7,9 +7,4 @@
 
 <img src="/favicon.png" class="responsive-image" />
 
-@code
-{
-    protected override async Task OnInitializedAsync()
-    {
-    }
-}
+<div class="build-version" data-testid="build-version" title="Threa @BuildInfo.Display">@BuildInfo.Display</div>
