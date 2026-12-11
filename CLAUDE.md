@@ -150,6 +150,10 @@ cd Threa/Threa
 dotnet run
 ```
 
+### Versioning
+
+One version for the whole repo: `VersionPrefix` in `Directory.Build.props` (no project sets its own). The build adds the git commit to the informational version (`0.8.0+<sha>`; the Docker build gets it from the `SOURCE_REVISION` build arg, which `k8s/build.sh` passes, and tags the image with the version too). The app reads both through `BuildInfo` (`Threa/Threa/BuildInfo.cs`): the landing page's corner shows `v0.8.0 (abc1234)`, the top bar the version, and the MCP server reports it. Change the version only by editing `VersionPrefix`.
+
 ### Live data
 
 `Threa/Threa/appsettings.json` and `Threa.Admin/appsettings.json` point at the live database. Never run the web app or `Threa.Admin` against it for testing: copy it (`sqlite3 -readonly <live> ".backup <copy>"`) and run with `ConnectionStrings__Sqlite=<copy>` (a bare path, not `Data Source=...`). The deployed site is public.

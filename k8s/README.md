@@ -37,12 +37,18 @@ Internet --> Tailscale Funnel --> Ingress --> Service --> Deployment --> Pod
 
 ```bash
 # From repository root
-docker build -t rockylhotka/threa:latest .
+docker build --build-arg SOURCE_REVISION=$(git rev-parse HEAD) -t rockylhotka/threa:latest .
 docker push rockylhotka/threa:latest
 
 # Or with a specific tag
 ./k8s/build.sh v1.0.0
 ```
+
+`build.sh` tags the image with the version too (`rockylhotka/threa:0.8.0`; the version is
+`VersionPrefix` in `Directory.Build.props`) and builds the git commit into it
+(`SOURCE_REVISION`), so the app shows which build is running: `v0.8.0 (abc1234)` in the landing
+page's corner. Build from a clean, committed tree so the commit shown is the code that runs. Bump
+`VersionPrefix` before building a release that should be told apart from the last one.
 
 ### Deploy to Cluster
 
