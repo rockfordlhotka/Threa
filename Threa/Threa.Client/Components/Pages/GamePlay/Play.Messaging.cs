@@ -11,10 +11,12 @@ namespace Threa.Client.Components.Pages.GamePlay;
 public partial class Play
 {
     private IDisposable? activityLogSubscription;
-    private bool timeEventSubscribed;
+    // This page's hold on the circuit's shared subscriber (ITimeEventSubscriber); null when not listening
+    private IDisposable? timeEventLease;
 
     private void SubscribeToActivityLog(Guid tableId)
     {
+        if (_disposed) return; // left while it was still loading
         // Unsubscribe from any previous subscription
         activityLogSubscription?.Dispose();
 
@@ -33,14 +35,15 @@ public partial class Play
 
     private async Task SubscribeToTimeEvents(Guid tableId)
     {
-        if (timeEventSubscribed)
+        // Not once the page is gone (it can be left while it was still loading)
+        if (timeEventLease != null || _disposed)
         {
             return;
         }
 
         // Connect and subscribe to time events
         await TimeEventSubscriber.ConnectAsync();
-        await TimeEventSubscriber.SubscribeAsync();
+        timeEventLease = await TimeEventSubscriber.SubscribeAsync();
 
         // Connect publisher to send character update notifications
         await TimeEventPublisher.ConnectAsync();
@@ -58,13 +61,11 @@ public partial class Play
         TimeEventSubscriber.TargetingUpdateReceived += OnTargetingUpdateReceived;
         TimeEventSubscriber.TargetingResultReceived += OnTargetingResultReceived;
         TimeEventSubscriber.TargetingCancelledReceived += OnTargetingCancelledReceived;
-
-        timeEventSubscribed = true;
     }
 
-    private async Task UnsubscribeFromTimeEvents()
+    private void UnsubscribeFromTimeEvents()
     {
-        if (!timeEventSubscribed)
+        if (timeEventLease == null)
         {
             return;
         }
@@ -83,8 +84,9 @@ public partial class Play
         TimeEventSubscriber.TargetingResultReceived -= OnTargetingResultReceived;
         TimeEventSubscriber.TargetingCancelledReceived -= OnTargetingCancelledReceived;
 
-        await TimeEventSubscriber.UnsubscribeAsync();
-        timeEventSubscribed = false;
+        // Only this page's hold: a dialog or the next page may still be listening
+        timeEventLease.Dispose();
+        timeEventLease = null;
     }
 
     /// <summary>

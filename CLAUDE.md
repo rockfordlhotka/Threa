@@ -186,6 +186,7 @@ private async Task FetchAsync(int id, [Inject] ICharacterDal dal, ...) { ... }
 - **Nullable enabled** project-wide
 - **DTOs** in `Threa.Dal.Dto` are simple POCOs; business objects in `GameMechanics` contain rules
 - **Item template JSON settings** (`WeaponDamage`, `ArmorAbsorption`, `CustomProperties`) are read and written as the types combat reads them, through `ItemTemplateEdit` (`Get`/`SetWeaponDamage`, `Get`/`SetArmorAbsorption`, `Get`/`SetRangedSettings`, `Get`/`SetAmmoSettings`, `Get`/`SetAmmoContainerSettings`; per-type values as `DamageTypeValues`, `RangedWeaponProperties`/`AmmunitionProperties.GetDamageValues`/`SetDamage`). A page never has its own copy of a settings class: a copy drops the fields it doesn't know when it saves
+- **Listening to messages** (`ITimeEventSubscriber`, one per circuit, shared by its components): each component keeps its own lease (`_lease = await TimeEventSubscriber.SubscribeAsync()`, not after it was disposed), adds its handlers, and on teardown removes them and disposes the lease. Never tear down the shared subscriber for others. The bus (`InMemoryMessageBus`) delivers each stream one message at a time; a handler must not block (hand work to `InvokeAsync`). Components with async teardown implement `IAsyncDisposable`, never `async void Dispose`
 - **Pages show errors through `UserErrors`** (`UserErrors.Describe(ex)`, `UserErrors.For(vm)`), never `ex.ToString()` or raw database messages
 - **Test naming**: `MethodName_Scenario_ExpectedResult`
 - **Use `[DataRow]`** for parameterized tests on result tables

@@ -266,8 +266,9 @@
     private bool isLoading = true;
     private CharacterEdit? character;
     private string? currentGmNotes;
-    private bool subscribed;
-    private bool ownedSubscription;
+    // This dialog's hold on the circuit's shared subscriber (the GM table under it has its own); null when not listening
+    private IDisposable? timeEventLease;
+    private bool disposed;
     private bool isEditMode;
     private string tableTheme = "fantasy";
     private long currentTimeSeconds;
@@ -310,13 +311,11 @@
 
     private async Task SubscribeToUpdatesAsync()
     {
-        if (subscribed) return;
+        // Not once the dialog is gone (it can be closed while it was still loading)
+        if (timeEventLease != null || disposed) return;
 
         await TimeEventSubscriber.ConnectAsync();
-        // Track whether this component initiated the subscription so we only unsubscribe if we own it.
-        // GmTable (the parent) may have already subscribed on the shared scoped instance.
-        ownedSubscription = !TimeEventSubscriber.IsSubscribed;
-        await TimeEventSubscriber.SubscribeAsync();
+        timeEventLease = await TimeEventSubscriber.SubscribeAsync();
         TimeEventSubscriber.CharacterUpdateReceived += OnCharacterUpdateReceived;
 
         // Subscribe to targeting events
@@ -325,8 +324,6 @@
         TimeEventSubscriber.TargetingUpdateReceived += OnTargetingUpdateReceived;
         TimeEventSubscriber.TargetingResultReceived += OnTargetingResultReceived;
         TimeEventSubscriber.TargetingCancelledReceived += OnTargetingCancelledReceived;
-
-        subscribed = true;
     }
 
     private void OnCharacterUpdateReceived(object? sender, CharacterUpdateMessage e)
@@ -447,6 +444,8 @@
 
     private void SubscribeToActivityLog(Guid tableId)
     {
+        if (disposed) return; // closed while it was still loading
+
         // Unsubscribe from any previous subscription
         activityLogSubscription?.Dispose();
 
@@ -984,9 +983,10 @@
         });
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (subscribed)
+        disposed = true;
+        if (timeEventLease != null)
         {
             TimeEventSubscriber.CharacterUpdateReceived -= OnCharacterUpdateReceived;
 
@@ -997,17 +997,12 @@
             TimeEventSubscriber.TargetingResultReceived -= OnTargetingResultReceived;
             TimeEventSubscriber.TargetingCancelledReceived -= OnTargetingCancelledReceived;
 
-            // Only tear down the underlying Rx subscriptions if this component initiated them.
-            // When GmTable opens this modal, GmTable already owns the subscription on the shared
-            // scoped ITimeEventSubscriber. Calling UnsubscribeAsync here would destroy those Rx
-            // subscriptions and prevent GmTable from receiving any further messages.
-            if (ownedSubscription)
-            {
-                await TimeEventSubscriber.UnsubscribeAsync();
-            }
-            subscribed = false;
+            // Only this dialog's hold: the GM table under it keeps listening on its own
+            timeEventLease.Dispose();
+            timeEventLease = null;
         }
 
         activityLogSubscription?.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

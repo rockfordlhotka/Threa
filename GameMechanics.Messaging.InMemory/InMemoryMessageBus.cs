@@ -1,29 +1,27 @@
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
-
 namespace GameMechanics.Messaging.InMemory;
 
 /// <summary>
 /// In-memory message bus using Rx.NET for pub/sub messaging.
 /// This is a singleton service that allows components to publish and subscribe to messages.
+/// Each stream delivers one message at a time, in order, whoever publishes (<see cref="SerialSubject{T}"/>).
 /// </summary>
 public class InMemoryMessageBus : IDisposable
 {
-    private readonly Subject<TimeEventMessage> _timeEvents = new();
-    private readonly Subject<TimeSkipMessage> _timeSkips = new();
-    private readonly Subject<CombatStateMessage> _combatStates = new();
-    private readonly Subject<TimeResultMessage> _timeResults = new();
-    private readonly Subject<ActivityLogMessage> _activityLogs = new();
-    private readonly Subject<CharacterUpdateMessage> _characterUpdates = new();
-    private readonly Subject<TableUpdateMessage> _tableUpdates = new();
-    private readonly Subject<JoinRequestMessage> _joinRequests = new();
-    private readonly Subject<CharactersUpdatedMessage> _charactersUpdated = new();
-    private readonly Subject<TargetingRequestMessage> _targetingRequests = new();
-    private readonly Subject<TargetingResponseMessage> _targetingResponses = new();
-    private readonly Subject<TargetingUpdateMessage> _targetingUpdates = new();
-    private readonly Subject<TargetingResultMessage> _targetingResults = new();
-    private readonly Subject<TargetingCancelledMessage> _targetingCancelled = new();
-    private readonly Subject<MapUpdateMessage> _mapUpdates = new();
+    private readonly SerialSubject<TimeEventMessage> _timeEvents = new();
+    private readonly SerialSubject<TimeSkipMessage> _timeSkips = new();
+    private readonly SerialSubject<CombatStateMessage> _combatStates = new();
+    private readonly SerialSubject<TimeResultMessage> _timeResults = new();
+    private readonly SerialSubject<ActivityLogMessage> _activityLogs = new();
+    private readonly SerialSubject<CharacterUpdateMessage> _characterUpdates = new();
+    private readonly SerialSubject<TableUpdateMessage> _tableUpdates = new();
+    private readonly SerialSubject<JoinRequestMessage> _joinRequests = new();
+    private readonly SerialSubject<CharactersUpdatedMessage> _charactersUpdated = new();
+    private readonly SerialSubject<TargetingRequestMessage> _targetingRequests = new();
+    private readonly SerialSubject<TargetingResponseMessage> _targetingResponses = new();
+    private readonly SerialSubject<TargetingUpdateMessage> _targetingUpdates = new();
+    private readonly SerialSubject<TargetingResultMessage> _targetingResults = new();
+    private readonly SerialSubject<TargetingCancelledMessage> _targetingCancelled = new();
+    private readonly SerialSubject<MapUpdateMessage> _mapUpdates = new();
     private bool _disposed;
 
     /// <summary>

@@ -1,5 +1,4 @@
 using System.Reactive.Linq;
-using System.Reactive.Subjects;
 using Microsoft.Extensions.Logging;
 
 namespace GameMechanics.Messaging.InMemory;
@@ -10,7 +9,7 @@ namespace GameMechanics.Messaging.InMemory;
 /// </summary>
 public sealed class InMemoryMapEffectService : IMapEffectService, IDisposable
 {
-    private readonly Subject<MapEffectMessage> _effects = new();
+    private readonly SerialSubject<MapEffectMessage> _effects = new();
     private readonly ILogger<InMemoryMapEffectService> _logger;
 
     public InMemoryMapEffectService(ILogger<InMemoryMapEffectService> logger)
@@ -21,7 +20,7 @@ public sealed class InMemoryMapEffectService : IMapEffectService, IDisposable
     public void Publish(MapEffectMessage message) => _effects.OnNext(message);
 
     public IDisposable Subscribe(Guid tableId, Action<MapEffectMessage> onMessage) =>
-        _effects.Where(m => m.TableId == tableId).Subscribe(m =>
+        _effects.AsObservable().Where(m => m.TableId == tableId).Subscribe(m =>
         {
             // A subscriber's failure would reach the publisher (an exchange already resolved) and
             // keep the effect from the subscribers after it

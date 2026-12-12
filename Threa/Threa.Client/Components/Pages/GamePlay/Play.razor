@@ -8,7 +8,7 @@
 
 @attribute [Authorize]
 
-@implements IDisposable
+@implements IAsyncDisposable
 @implements Threa.Services.ICharacterOwner
 
 @using GameMechanics.Messaging
@@ -386,7 +386,8 @@ private async Task LoadTableCharactersAsync()
         }
     }
 
-    public async void Dispose()
+    // Async disposal (not an async void Dispose, whose exceptions would take the circuit down)
+    public async ValueTask DisposeAsync()
     {
         if (_disposed)
         {
@@ -394,14 +395,21 @@ private async Task LoadTableCharactersAsync()
         }
         _disposed = true;
 
-        _locationChangingRegistration?.Dispose();
-        DialogService.OnOpen -= OnDialogOpened;
-        DialogService.OnClose -= OnDialogClosed;
+        // A failure here must not reach the circuit: the page is going away either way
+        try
+        {
+            _locationChangingRegistration?.Dispose();
+            DialogService.OnOpen -= OnDialogOpened;
+            DialogService.OnClose -= OnDialogClosed;
+            activityLogSubscription?.Dispose();
+            UnsubscribeFromTimeEvents();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Ending the Play page's subscriptions failed for character {CharacterId}", CharacterId);
+        }
 
-        activityLogSubscription?.Dispose();
-        await UnsubscribeFromTimeEvents();
-
-        // An attack of ours left open would block its defender: call it off and refund it
+        // An attack of ours left open would block its defender: call it off and refund it (doesn't throw)
         await CallOffOwnAttackOnLeaveAsync();
     }
 

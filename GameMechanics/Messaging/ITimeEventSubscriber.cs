@@ -8,6 +8,13 @@ namespace GameMechanics.Messaging;
 /// Subscribes to time events from a message broker.
 /// Used by character assistants to receive time advancement commands.
 /// </summary>
+/// <remarks>
+/// One instance per circuit (scoped), shared by every component on it that listens. Each component
+/// takes its own lease from <see cref="SubscribeAsync"/>, adds its handlers, and when it's torn
+/// down removes its handlers and disposes its lease. The events are raised while any lease is held,
+/// so one component letting go never stops the others (a page and a dialog over it, or the page a
+/// navigation leaves and the one it opens, whichever is torn down first).
+/// </remarks>
 public interface ITimeEventSubscriber : IAsyncDisposable
 {
     /// <summary>
@@ -77,18 +84,16 @@ public interface ITimeEventSubscriber : IAsyncDisposable
     Task ConnectAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Starts listening for time events.
+    /// Starts listening for time events, for one caller: the events are raised until every lease
+    /// handed out has been disposed. Dispose your lease once (a second dispose does nothing) and
+    /// remove your own handlers.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task SubscribeAsync(CancellationToken cancellationToken = default);
+    /// <returns>The caller's lease.</returns>
+    Task<IDisposable> SubscribeAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Stops listening for time events.
-    /// </summary>
-    Task UnsubscribeAsync(CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Gets whether the subscriber is actively listening.
+    /// Gets whether the subscriber is actively listening (a lease is held).
     /// </summary>
     bool IsSubscribed { get; }
 

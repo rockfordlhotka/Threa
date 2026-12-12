@@ -35,7 +35,8 @@
     // The table's theme, and the one applied to the page (null until it is)
     private string? theme;
     private string? appliedTheme;
-    private bool subscribed;
+    // This page's hold on the circuit's shared subscriber; null when not listening
+    private IDisposable? timeEventLease;
     private bool disposed;
 
     protected override async Task OnInitializedAsync()
@@ -54,9 +55,11 @@
         try
         {
             await TimeEventSubscriber.ConnectAsync();
-            await TimeEventSubscriber.SubscribeAsync();
-            TimeEventSubscriber.TableUpdateReceived += OnTableUpdateReceived;
-            subscribed = true;
+            if (!disposed)
+            {
+                timeEventLease = await TimeEventSubscriber.SubscribeAsync();
+                TimeEventSubscriber.TableUpdateReceived += OnTableUpdateReceived;
+            }
         }
         catch (Exception ex)
         {
@@ -98,19 +101,15 @@
         });
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         disposed = true;
-        if (!subscribed)
-            return;
+        if (timeEventLease == null)
+            return ValueTask.CompletedTask;
         TimeEventSubscriber.TableUpdateReceived -= OnTableUpdateReceived;
-        try
-        {
-            await TimeEventSubscriber.UnsubscribeAsync();
-        }
-        catch (Exception ex)
-        {
-            Logger.LogDebug(ex, "Unsubscribing the table map from time events failed");
-        }
+        // Only this page's hold: another page on the circuit may still be listening
+        timeEventLease.Dispose();
+        timeEventLease = null;
+        return ValueTask.CompletedTask;
     }
 }
