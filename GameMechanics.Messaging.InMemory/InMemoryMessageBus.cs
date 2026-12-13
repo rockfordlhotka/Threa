@@ -1,30 +1,52 @@
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
+using Microsoft.Extensions.Logging;
 
 namespace GameMechanics.Messaging.InMemory;
 
 /// <summary>
 /// In-memory message bus using Rx.NET for pub/sub messaging.
 /// This is a singleton service that allows components to publish and subscribe to messages.
+/// The streams deliver one message at a time, in publish order across all of them, whoever publishes (<see cref="DeliveryQueue"/>).
 /// </summary>
 public class InMemoryMessageBus : IDisposable
 {
-    private readonly Subject<TimeEventMessage> _timeEvents = new();
-    private readonly Subject<TimeSkipMessage> _timeSkips = new();
-    private readonly Subject<CombatStateMessage> _combatStates = new();
-    private readonly Subject<TimeResultMessage> _timeResults = new();
-    private readonly Subject<ActivityLogMessage> _activityLogs = new();
-    private readonly Subject<CharacterUpdateMessage> _characterUpdates = new();
-    private readonly Subject<TableUpdateMessage> _tableUpdates = new();
-    private readonly Subject<JoinRequestMessage> _joinRequests = new();
-    private readonly Subject<CharactersUpdatedMessage> _charactersUpdated = new();
-    private readonly Subject<TargetingRequestMessage> _targetingRequests = new();
-    private readonly Subject<TargetingResponseMessage> _targetingResponses = new();
-    private readonly Subject<TargetingUpdateMessage> _targetingUpdates = new();
-    private readonly Subject<TargetingResultMessage> _targetingResults = new();
-    private readonly Subject<TargetingCancelledMessage> _targetingCancelled = new();
-    private readonly Subject<MapUpdateMessage> _mapUpdates = new();
+    private readonly SerialSubject<TimeEventMessage> _timeEvents;
+    private readonly SerialSubject<TimeSkipMessage> _timeSkips;
+    private readonly SerialSubject<CombatStateMessage> _combatStates;
+    private readonly SerialSubject<TimeResultMessage> _timeResults;
+    private readonly SerialSubject<ActivityLogMessage> _activityLogs;
+    private readonly SerialSubject<CharacterUpdateMessage> _characterUpdates;
+    private readonly SerialSubject<TableUpdateMessage> _tableUpdates;
+    private readonly SerialSubject<JoinRequestMessage> _joinRequests;
+    private readonly SerialSubject<CharactersUpdatedMessage> _charactersUpdated;
+    private readonly SerialSubject<TargetingRequestMessage> _targetingRequests;
+    private readonly SerialSubject<TargetingResponseMessage> _targetingResponses;
+    private readonly SerialSubject<TargetingUpdateMessage> _targetingUpdates;
+    private readonly SerialSubject<TargetingResultMessage> _targetingResults;
+    private readonly SerialSubject<TargetingCancelledMessage> _targetingCancelled;
+    private readonly SerialSubject<MapUpdateMessage> _mapUpdates;
     private bool _disposed;
+
+    /// <summary>Creates the bus; <paramref name="logger"/> logs a failure delivering a message another thread published.</summary>
+    public InMemoryMessageBus(ILogger<InMemoryMessageBus>? logger = null)
+    {
+        // One queue for every stream: a publisher's messages keep their order across streams
+        var deliveries = new DeliveryQueue(logger);
+        _timeEvents = new(deliveries);
+        _timeSkips = new(deliveries);
+        _combatStates = new(deliveries);
+        _timeResults = new(deliveries);
+        _activityLogs = new(deliveries);
+        _characterUpdates = new(deliveries);
+        _tableUpdates = new(deliveries);
+        _joinRequests = new(deliveries);
+        _charactersUpdated = new(deliveries);
+        _targetingRequests = new(deliveries);
+        _targetingResponses = new(deliveries);
+        _targetingUpdates = new(deliveries);
+        _targetingResults = new(deliveries);
+        _targetingCancelled = new(deliveries);
+        _mapUpdates = new(deliveries);
+    }
 
     /// <summary>
     /// Observable stream of battle map updates (every table's; <see cref="InMemoryMapUpdateService"/> filters).

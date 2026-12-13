@@ -11,15 +11,18 @@ namespace Threa.Client.Components.Pages.GamePlay;
 /// </summary>
 public partial class GmTable
 {
-    private bool timeEventSubscribed;
+    // This page's hold on the circuit's shared subscriber (ITimeEventSubscriber); null when not listening
+    private IDisposable? timeEventLease;
     private bool _disposed;
 
     private async Task SubscribeToTimeEventsAsync()
     {
-        if (timeEventSubscribed) return;
+        // Not once the page is gone (it can be left while it was still loading)
+        if (timeEventLease != null || _disposed) return;
 
         await TimeEventSubscriber.ConnectAsync();
-        await TimeEventSubscriber.SubscribeAsync();
+        if (_disposed) return; // left while that was awaited
+        timeEventLease = await TimeEventSubscriber.SubscribeAsync();
 
         TimeEventSubscriber.TimeEventReceived += OnTimeEventReceived;
         TimeEventSubscriber.TimeSkipReceived += OnTimeSkipReceived;
@@ -30,7 +33,6 @@ public partial class GmTable
         TimeEventSubscriber.TargetingUpdateReceived += OnTargetingUpdateReceived;
         TimeEventSubscriber.TargetingResultReceived += OnTargetingResultReceived;
         TimeEventSubscriber.TargetingCancelledReceived += OnTargetingCancelledReceived;
-        timeEventSubscribed = true;
     }
 
     private void OnTimeEventReceived(object? sender, TimeEventMessage e)
@@ -133,9 +135,9 @@ public partial class GmTable
         });
     }
 
-    private async Task UnsubscribeFromTimeEventsAsync()
+    private void UnsubscribeFromTimeEvents()
     {
-        if (!timeEventSubscribed) return;
+        if (timeEventLease == null) return;
 
         TimeEventSubscriber.TimeEventReceived -= OnTimeEventReceived;
         TimeEventSubscriber.TimeSkipReceived -= OnTimeSkipReceived;
@@ -146,12 +148,14 @@ public partial class GmTable
         TimeEventSubscriber.TargetingUpdateReceived -= OnTargetingUpdateReceived;
         TimeEventSubscriber.TargetingResultReceived -= OnTargetingResultReceived;
         TimeEventSubscriber.TargetingCancelledReceived -= OnTargetingCancelledReceived;
-        await TimeEventSubscriber.UnsubscribeAsync();
-        timeEventSubscribed = false;
+        // Only this page's hold: a dialog or the next page may still be listening
+        timeEventLease.Dispose();
+        timeEventLease = null;
     }
 
     private void SubscribeToActivityLog()
     {
+        if (_disposed) return; // left while it was still loading
         activityLogSubscription = ActivityLog.Subscribe(TableId, msg =>
         {
             InvokeAsync(() =>
@@ -180,7 +184,7 @@ public partial class GmTable
         }
         try
         {
-            await UnsubscribeFromTimeEventsAsync();
+            UnsubscribeFromTimeEvents();
         }
         catch (Exception ex)
         {

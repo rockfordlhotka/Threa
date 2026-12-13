@@ -1,9 +1,34 @@
-# Threa review fix series: to-do (as of 2026-12-01, session 3)
+# Threa review fix series: to-do (updated 2026-12-12)
 
 Full review report: `architecture-review-2026-12-01.md` (not in the repo; kept locally in `S:\src\rdl\threa-review`). Repo: `S:\src\rdl\threa`
-(rockfordlhotka/Threa, **public**). Main is at `42c9d45` (#254, B5 GM commands) as of 2026-12-05.
+(rockfordlhotka/Threa, **public**).
 
-## Start here (next session)
+## Start here (2026-12-12)
+
+Main `a9d9f72` (#341, v0.8.0) is live; see "Deployed". Since the notes below were written (2026-12-05) the review
+items were done by #255–#289 (UI rules out of the pages, theme selector #258, the component splits #260–#266,
+`UserErrors` everywhere #284, one effect mechanic with chained effects #285, #208's linked effects #318), and the
+battle map (stages 1–25) and called rolls were built on top.
+
+**Left from the review**, in suggested order (one PR each):
+
+1. **Messaging** (this file's update came with it): per-component leases on the circuit's shared
+   `ITimeEventSubscriber` (a dialog or page letting go no longer stops the others), Play's `async void Dispose`
+   → `DisposeAsync`, no subscriptions made by a page torn down while loading, a failing handler no longer drops
+   its circuit or reaches the publisher, and the bus delivers one message at a time in publish order across its
+   streams (`DeliveryQueue`, queue-drain: no publisher waits, so it can't deadlock). Not done, deliberately: Play reloads
+   the table's roster on any character update (there's no table id on `CharacterUpdateMessage`, and a filter
+   by the roster would miss a character just added to the table); harmless at one table.
+2. **Threa.Client → Razor class library** (Rocky said yes 12-02; it is still `Sdk.BlazorWebAssembly`). Watch
+   blazor.web.js 404s when restore sees no .razor files (`RequiresAspNetWebAssets=true`).
+3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
+   Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before.
+4. Small: the GM sheet's attribute min 1 and `TabSkills`' "NPC standard skills can't be removed" are still page
+   checks (move into the BOs); local (solo) attacks never apply attacker effects (can't tell a hit).
+
+Also open, not from the review: #293's battle map questions 25–33 and the "defaults taken" list.
+
+## Earlier session notes (to 2026-12-05)
 
 1. `cd S:\src\rdl\threa; git fetch origin` and check `gh pr list` (should be empty).
 2. **Rocky 12-03: "do all 6"** = (a) concentration rules on the live path, then NPC parity: (b) skill/attribute checks,
@@ -206,7 +231,7 @@ or fix db-pull.sh to do that (TODO, small PR).
 | #229 | `b43dec5` | C: Play-page modes through `CombatService` (one action roll/payment, shared shield block + Physicality checks, shared damage/ammo/Overexertion). **Behavior: Take Damage shield block takes the -1; unlearned Physicality rolls at level 0; local ammo needs AccessChecks** |
 | #223 | `4ab7b7d` | C2b, closes #198: round AP state (actions taken, spent, locked) saved; targeted path carries MultipleActionPenalty; ending combat clears the round's AP state (rested AP was lost/locked) |
 
-## Remaining PRs (suggested order)
+## Remaining PRs as of 2026-12-05 (mostly done since: "Start here" has what is left)
 
 ### B. UI boundaries (large: split into several PRs)
 - B1 done (#214): NPC archive/restore/delete, GM notes.
@@ -294,7 +319,7 @@ or fix db-pull.sh to do that (TODO, small PR).
 - Done (#223): #198 ActionsTakenThisRound persisted.
 - Done (#219): recovery reset token.
 - Done (#217): wrong-password lockout.
-- `InMemoryMessageBus` calls `Subject.OnNext` unsynchronized: concurrent publishes to one subject run
+- Done (messaging PR, 2026-12-12): `InMemoryMessageBus` called `Subject.OnNext` unsynchronized: concurrent publishes to one subject run
   observers concurrently. `Subject.Synchronize` would fix it but could deadlock a handler that waits on
   another thread publishing to the same subject: check subscribers first (from #218's review).
 

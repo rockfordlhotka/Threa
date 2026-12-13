@@ -42,7 +42,19 @@ public class InMemoryActivityLogService : IActivityLogService
     {
         _logger.LogDebug("Subscribing to activity log for table {TableId}", tableId);
 
-        return GetStream(tableId).Subscribe(onMessage);
+        return GetStream(tableId).Subscribe(msg =>
+        {
+            // A subscriber's failure would reach the publisher and keep the line from the
+            // subscribers after it (other players' pages)
+            try
+            {
+                onMessage(msg);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "An activity log subscriber failed for table {TableId}", tableId);
+            }
+        });
     }
 
     public IObservable<ActivityLogMessage> GetStream(Guid tableId)

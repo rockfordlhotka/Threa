@@ -5,26 +5,21 @@ namespace GameMechanics.Messaging.InMemory;
 /// <summary>
 /// In-memory implementation of <see cref="ITimeEventSubscriber"/> using Rx.NET.
 /// </summary>
+/// <remarks>
+/// Scoped: one per circuit, shared by the components on it. It listens to the bus while any lease
+/// from <see cref="SubscribeAsync"/> is held, and stops when the last one is disposed.
+/// </remarks>
 public class InMemoryTimeEventSubscriber : ITimeEventSubscriber
 {
     private readonly InMemoryMessageBus _bus;
     private readonly ILogger<InMemoryTimeEventSubscriber> _logger;
+    private readonly object _gate = new();
 
-    private IDisposable? _timeEventSubscription;
-    private IDisposable? _timeSkipSubscription;
-    private IDisposable? _combatStateSubscription;
-    private IDisposable? _characterUpdateSubscription;
-    private IDisposable? _tableUpdateSubscription;
-    private IDisposable? _joinRequestSubscription;
-    private IDisposable? _charactersUpdatedSubscription;
-    private IDisposable? _targetingRequestSubscription;
-    private IDisposable? _targetingResponseSubscription;
-    private IDisposable? _targetingUpdateSubscription;
-    private IDisposable? _targetingResultSubscription;
-    private IDisposable? _targetingCancelledSubscription;
+    // The bus subscriptions, while any lease is held
+    private List<IDisposable>? _subscriptions;
+    private int _leases;
 
     private bool _connected;
-    private bool _subscribed;
     private bool _disposed;
 
     public InMemoryTimeEventSubscriber(
@@ -48,169 +43,156 @@ public class InMemoryTimeEventSubscriber : ITimeEventSubscriber
     public event EventHandler<TargetingResultMessage>? TargetingResultReceived;
     public event EventHandler<TargetingCancelledMessage>? TargetingCancelledReceived;
 
-    public bool IsConnected => _connected && !_disposed;
-    public bool IsSubscribed => _subscribed && !_disposed;
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_gate)
+                return _connected && !_disposed;
+        }
+    }
+
+    public bool IsSubscribed
+    {
+        get
+        {
+            lock (_gate)
+                return _subscriptions != null && !_disposed;
+        }
+    }
+
+    /// <summary>The leases held now (for tests).</summary>
+    public int LeaseCount
+    {
+        get
+        {
+            lock (_gate)
+                return _leases;
+        }
+    }
 
     public Task ConnectAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed)
-            throw new ObjectDisposedException(nameof(InMemoryTimeEventSubscriber));
-
-        _connected = true;
-        _logger.LogInformation("In-memory time event subscriber connected");
-        return Task.CompletedTask;
-    }
-
-    public Task SubscribeAsync(CancellationToken cancellationToken = default)
-    {
-        EnsureConnected();
-
-        if (_subscribed)
+        lock (_gate)
         {
-            _logger.LogDebug("Already subscribed to time events");
-            return Task.CompletedTask;
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(InMemoryTimeEventSubscriber));
+            _connected = true;
         }
-
-        _timeEventSubscription = _bus.TimeEvents.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TimeEventMessage: {EventType} x {Count}", msg.EventType, msg.Count);
-            TimeEventReceived?.Invoke(this, msg);
-        });
-
-        _timeSkipSubscription = _bus.TimeSkips.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TimeSkipMessage: {SkipUnit} x {Count}", msg.SkipUnit, msg.Count);
-            TimeSkipReceived?.Invoke(this, msg);
-        });
-
-        _combatStateSubscription = _bus.CombatStates.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received CombatStateMessage: EnteringCombat={Entering}", msg.EnteringCombat);
-            CombatStateReceived?.Invoke(this, msg);
-        });
-
-        _characterUpdateSubscription = _bus.CharacterUpdates.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received CharacterUpdateMessage: CharacterId={CharacterId}, Type={UpdateType}",
-                msg.CharacterId, msg.UpdateType);
-            CharacterUpdateReceived?.Invoke(this, msg);
-        });
-
-        _tableUpdateSubscription = _bus.TableUpdates.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TableUpdateMessage: TableId={TableId}, Type={UpdateType}",
-                msg.TableId, msg.UpdateType);
-            TableUpdateReceived?.Invoke(this, msg);
-        });
-
-        _joinRequestSubscription = _bus.JoinRequests.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received JoinRequestMessage: RequestId={RequestId}, Status={Status}",
-                msg.RequestId, msg.Status);
-            JoinRequestReceived?.Invoke(this, msg);
-        });
-
-        _charactersUpdatedSubscription = _bus.CharactersUpdated.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received CharactersUpdatedMessage: TableId={TableId}, CharacterCount={Count}, EventType={EventType}",
-                msg.TableId, msg.CharacterIds.Count, msg.EventType);
-            CharactersUpdatedReceived?.Invoke(this, msg);
-        });
-
-        _targetingRequestSubscription = _bus.TargetingRequests.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TargetingRequestMessage: InteractionId={InteractionId}, Attacker={AttackerId}, Defender={DefenderId}",
-                msg.InteractionId, msg.AttackerId, msg.DefenderId);
-            TargetingRequestReceived?.Invoke(this, msg);
-        });
-
-        _targetingResponseSubscription = _bus.TargetingResponses.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TargetingResponseMessage: InteractionId={InteractionId}, Acknowledged={Acknowledged}",
-                msg.InteractionId, msg.Acknowledged);
-            TargetingResponseReceived?.Invoke(this, msg);
-        });
-
-        _targetingUpdateSubscription = _bus.TargetingUpdates.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TargetingUpdateMessage: InteractionId={InteractionId}, FromAttacker={IsFromAttacker}",
-                msg.InteractionId, msg.IsFromAttacker);
-            TargetingUpdateReceived?.Invoke(this, msg);
-        });
-
-        _targetingResultSubscription = _bus.TargetingResults.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TargetingResultMessage: InteractionId={InteractionId}, IsHit={IsHit}",
-                msg.InteractionId, msg.Resolution.IsHit);
-            TargetingResultReceived?.Invoke(this, msg);
-        });
-
-        _targetingCancelledSubscription = _bus.TargetingCancelled.Subscribe(msg =>
-        {
-            _logger.LogDebug("Received TargetingCancelledMessage: InteractionId={InteractionId}, AttackerId={AttackerId}",
-                msg.InteractionId, msg.AttackerId);
-            TargetingCancelledReceived?.Invoke(this, msg);
-        });
-
-        _subscribed = true;
-        _logger.LogInformation("Subscribed to in-memory time events");
-
+        _logger.LogDebug("In-memory time event subscriber connected");
         return Task.CompletedTask;
     }
 
-    public Task UnsubscribeAsync(CancellationToken cancellationToken = default)
+    public Task<IDisposable> SubscribeAsync(CancellationToken cancellationToken = default)
     {
-        if (!_subscribed) return Task.CompletedTask;
+        bool started;
+        lock (_gate)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(InMemoryTimeEventSubscriber));
+            if (!_connected)
+                throw new InvalidOperationException("Subscriber is not connected. Call ConnectAsync first.");
 
-        _timeEventSubscription?.Dispose();
-        _timeSkipSubscription?.Dispose();
-        _combatStateSubscription?.Dispose();
-        _characterUpdateSubscription?.Dispose();
-        _tableUpdateSubscription?.Dispose();
-        _joinRequestSubscription?.Dispose();
-        _charactersUpdatedSubscription?.Dispose();
-        _targetingRequestSubscription?.Dispose();
-        _targetingResponseSubscription?.Dispose();
-        _targetingUpdateSubscription?.Dispose();
-        _targetingResultSubscription?.Dispose();
-        _targetingCancelledSubscription?.Dispose();
-
-        _timeEventSubscription = null;
-        _timeSkipSubscription = null;
-        _combatStateSubscription = null;
-        _characterUpdateSubscription = null;
-        _tableUpdateSubscription = null;
-        _joinRequestSubscription = null;
-        _charactersUpdatedSubscription = null;
-        _targetingRequestSubscription = null;
-        _targetingResponseSubscription = null;
-        _targetingUpdateSubscription = null;
-        _targetingResultSubscription = null;
-        _targetingCancelledSubscription = null;
-
-        _subscribed = false;
-        _logger.LogInformation("Unsubscribed from in-memory time events");
-
-        return Task.CompletedTask;
+            _leases++;
+            started = _subscriptions == null;
+            if (started)
+                _subscriptions = SubscribeToBus();
+        }
+        if (started)
+            _logger.LogDebug("Subscribed to in-memory time events");
+        return Task.FromResult<IDisposable>(new Lease(this));
     }
 
-    private void EnsureConnected()
-    {
-        if (_disposed)
-            throw new ObjectDisposedException(nameof(InMemoryTimeEventSubscriber));
+    private List<IDisposable> SubscribeToBus() =>
+    [
+        _bus.TimeEvents.Subscribe(msg => Raise(TimeEventReceived, msg)),
+        _bus.TimeSkips.Subscribe(msg => Raise(TimeSkipReceived, msg)),
+        _bus.CombatStates.Subscribe(msg => Raise(CombatStateReceived, msg)),
+        _bus.CharacterUpdates.Subscribe(msg => Raise(CharacterUpdateReceived, msg)),
+        _bus.TableUpdates.Subscribe(msg => Raise(TableUpdateReceived, msg)),
+        _bus.JoinRequests.Subscribe(msg => Raise(JoinRequestReceived, msg)),
+        _bus.CharactersUpdated.Subscribe(msg => Raise(CharactersUpdatedReceived, msg)),
+        _bus.TargetingRequests.Subscribe(msg => Raise(TargetingRequestReceived, msg)),
+        _bus.TargetingResponses.Subscribe(msg => Raise(TargetingResponseReceived, msg)),
+        _bus.TargetingUpdates.Subscribe(msg => Raise(TargetingUpdateReceived, msg)),
+        _bus.TargetingResults.Subscribe(msg => Raise(TargetingResultReceived, msg)),
+        _bus.TargetingCancelled.Subscribe(msg => Raise(TargetingCancelledReceived, msg)),
+    ];
 
-        if (!_connected)
-            throw new InvalidOperationException("Subscriber is not connected. Call ConnectAsync first.");
+    // Each handler on its own: one that throws would otherwise reach the publisher (whose change is
+    // already made) and keep the message from the handlers, and the other circuits, after it
+    private void Raise<T>(EventHandler<T>? handlers, T message)
+    {
+        if (handlers == null)
+            return;
+        foreach (var handler in handlers.GetInvocationList().Cast<EventHandler<T>>())
+        {
+            try
+            {
+                handler(this, message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "A {MessageType} handler failed", typeof(T).Name);
+            }
+        }
     }
 
-    public async ValueTask DisposeAsync()
+    private void Release()
     {
-        if (_disposed) return;
-        _disposed = true;
+        List<IDisposable>? stopping = null;
+        lock (_gate)
+        {
+            if (_leases == 0)
+                return;
+            _leases--;
+            if (_leases == 0)
+            {
+                stopping = _subscriptions;
+                _subscriptions = null;
+            }
+        }
+        if (stopping != null)
+        {
+            Unsubscribe(stopping);
+            _logger.LogDebug("Unsubscribed from in-memory time events (last lease released)");
+        }
+    }
 
-        await UnsubscribeAsync();
-        _connected = false;
+    private static void Unsubscribe(List<IDisposable> subscriptions)
+    {
+        foreach (var subscription in subscriptions)
+            subscription.Dispose();
+    }
 
-        _logger.LogInformation("In-memory time event subscriber disposed");
+    public ValueTask DisposeAsync()
+    {
+        List<IDisposable>? stopping;
+        lock (_gate)
+        {
+            if (_disposed)
+                return ValueTask.CompletedTask;
+            _disposed = true;
+            _connected = false;
+            _leases = 0;
+            stopping = _subscriptions;
+            _subscriptions = null;
+        }
+        if (stopping != null)
+            Unsubscribe(stopping);
+        _logger.LogDebug("In-memory time event subscriber disposed");
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>One caller's hold on the subscription; disposing it twice releases it once.</summary>
+    private sealed class Lease(InMemoryTimeEventSubscriber owner) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                owner.Release();
+        }
     }
 }
