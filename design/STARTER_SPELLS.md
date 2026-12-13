@@ -1,172 +1,174 @@
 # Starter Spells (DRAFT for Rocky's review)
 
-**Status: draft, not seeded.** This is the starter set [POWERS.md](POWERS.md) decision 16 asks for: a full set per
-school, for Rocky to review before stage 10 seeds it. Every number here is a proposal.
+**Status: draft, not seeded.** The starter set [POWERS.md](POWERS.md) decision 16 asks for: **Rocky's own spells**,
+his 2023 list plus the 2021 list's any-color spells (decision 51), **rebalanced to the powers model** (Rocky
+2026-12-13: "I am not married to the old spreadsheet - I'd rather rebalance it to meet my goals"). Stage 10 seeds the
+reviewed set. It replaces an earlier draft of invented spells.
 
-**Superseded (Rocky 2026-12-13):** Rocky has his own spell lists and pricing sheets, so the starter set will be his
-spells, priced by his calculators ([POWERS.md](POWERS.md) decisions 40-42); this draft stays until that rewrite.
-Decisions 44 and 48 (gathering is slow; only gathering reclaims mana) rule out its mana-restoring spells (Rootdraw,
-Bellows Breath, Vein Offering).
+## How each spell was converted
 
-**Inspiration and the names rule.** Rocky 2026-12-12: "we modeled a lot of our magic system (loosely) on Magic the
-Gathering - colored mana plus FAT to cast, FAT to boost." So the schools are colors, and these spells borrow the
-*mechanics* of MtG's instants and sorceries (direct damage, counters, bounce, removal, pump, protection, healing,
-insight like card draw, mental disruption like discard, drain, fog, mana rituals). No summoned creatures and no
-auras (decision 35). **Every name and every line of wording is Threa's own**: no card names, card text or flavor.
-
-| School | Color | Identity |
-|---|---|---|
-| Fire | red | Direct damage, haste, breaking things, fast mana at a price |
-| Water | blue | Counters, pushing and freezing (tempo), insight, invisibility, copying, time |
-| Light | white | Protection, preventing damage, dazzling, rallying allies, dispel, judgment of the undead |
-| Life | green | Strength surges, regrowth and healing over time, roots and haze, shrugging off spells, mana from the land |
-| Dark | black | Drain, curses, fear, stripping mana and thought, speaking with the dead, death outright |
-
-## Legend
-
-- **Tier** (SKILL_PROGRESSION.md difficulty, so XP cost): **C** cantrip (3), **S** standard (6), **A** advanced (9),
-  **M** master (12).
-- **Speed:** **Inst** = instant (a phase; castable as a reaction: a defense, or a counter to a spell being cast);
-  **Sorc** = sorcery (your own action only).
-- **Cost** (on top of the ordinary action, 1 AP + 1 FAT or 2 AP): `{F}` Fire, `{W}` Water, `{L}` Light, `{G}` Life
-  (green), `{D}` Dark; `{n}` is n generic points, each paid with another school's mana, or 2 AP, or 1 AP + 1 FAT.
-  `{1}{F}{F}` = 2 Fire + 1 generic. Spent whatever the roll (decision 3).
-- **Casting time:** *phase* (instants), or *n rd* (rounds of casting concentration; 1 rd is a full round). Each step
-  down the ladder is +1 TV (decision 37); not repeated per spell.
-- **Requirements:** **G** gestures, **V** vocals, **C:** a component, consumed by the cast. Skipping any is +1 TV
-  (decision 36); a cast with neither G nor V is subtle (decision 39).
-- **Check:** **TV 8** fixed (self, ally, object); **Def** = the target defends as against an attack; **Res X** = the
-  target makes a resistance roll with X (Focus = WIL, Drive = END, Physicality = STR, Awareness = ITT) against the
-  caster's AV. "each" = an area: one roll by the caster, each target defends or resists (decision 10).
-- **Delivery:** Self; Other (touch or a range); Attack (through the exchange; touch / short / medium / long); Area
-  (radius in meters, at a range); Place (a map region, lasting its duration; no map: a note to the GM).
-- **Outcome:** damage is **normal SV damage** as a weapon's: *Energy +3* = the hit's SV + 3, damage type Energy,
-  armor absorbs. Named tables are the existing `ResultTableType`s. Effects in *italics* are existing templates;
-  **bold** ones are new (see [New effects](#new-effects-these-spells-need)).
-- **Pump f:** straight FAT after a success (decision 32), and what it buys. "—" = no pump beyond the ordinary boost.
-- **Lasting:** Instant, a duration (rd = round, turn = 10 minutes in this draft; the app no longer has turns, POWERS.md decision 47), or *sust.* (concentration with its drain tier:
-  minor 1 FAT, moderate 2 FAT, major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT per round).
+- **Cost:** his letters as schools: `{F}` Fire, `{W}` Water, `{L}` Light, `{G}` Life (his E, green), `{D}` Dark,
+  `{M}` any one color (decision 51); `{n}` generic mana; `{X}` power chosen before the roll (decisions 40, 53). The
+  cost is the casting's: on top of the action's AP and FAT.
+- **Casting TV:** the casting TV of [POWER_PRICING.md](POWER_PRICING.md), his old TV in parentheses, and the band
+  it gives (the spell skill's XP difficulty): **C** cantrip (3), **S** standard (6), **A** advanced (9), **M** master
+  (12).
+- **Speed, casting:** his "1 phase" is an instant (a phase; castable as a reaction), anything else a sorcery with
+  its casting time in rounds; his old "turn" (about 10 seconds) is 3 rounds (decision 47). Faster is +1 TV a step
+  when cast (decision 37).
+- **Requirements:** his sheets don't list them, so every spell is cast in full with **gestures and vocals** and no
+  component (question 1); skipping each is +1 TV (decision 36).
+- **Range; area:** range values, as a weapon's (r is r² m); an area is a diameter (decision 56).
+- **Then:** the second step (decision 55): after a successful cast, **Def (Dodge)** = each target defends as
+  against an attack, **Res X** = each target resists with X against the cast's AV, **-** = no save.
+- **Effect:** damage is **RVs** (+ a fixed bonus), amounts and sizes **RVe** (decision 45), as his sheets' SV.
+  **A fixed damage bonus over +3 moved into power** (decision 54): his +6 is +3 fixed and the rest bought with
+  power (+1 damage a point against one target, +½ for an area).
+- **Power buys:** what each point of power gets (X before the roll, the pump after; colorless mana or FAT, decision
+  53); "-" = the spell takes none.
+- **Lasting:** his durations, "SV" as RVe, "lvl" as the caster's level in the spell.
+- **Fail:** the fail penalty, -1 AS for that many rounds on a failed cast (decision 50).
 - **Tags:** every spell here is **magical**.
 
-## Fire (red)
+## Fire
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Ember Flick | C | Inst | `{F}` | phase | G | Def | Attack, short | Energy +1 | +1 SV / 2f | Instant |
-| Palm Flame | C | Sorc | `{F}` | 1 rd | G V | TV 8 | Self | *Glowing* (a flame in the hand; lights dry tinder it touches) | +1 turn / f | 1 hour |
-| Bellows Breath | C | Inst | `{F}` | phase | V | TV 8 | Self | **Stoked**: +2 Fire mana, Fire spells only; the caster takes 1 FAT | — | To end of next rd |
-| Coal Dart | S | Inst | `{1}{F}` | phase | G V | Def | Attack, medium | Energy +3 | +1 SV / 2f | Instant |
-| Branching Flame | S | Sorc | `{1}{F}{F}` | 1 rd | G V | Def each | Attack, up to 3 targets, short | Energy +1 each (one roll) | +1 target / 2f | Instant |
-| Quickening Heat | S | Inst | `{1}{F}` | phase | G | TV 8 | Other, touch | *Haste* | +1 rd / f | 3 rd |
-| Brittleflame | S | Inst | `{1}{F}` | phase | G V | TV 8 (loose item); Def (held or worn) | Attack, short, one item | Energy +4 to the item's durability (a blade, a shield, a lock) | +1 SV / 2f | Instant |
-| Burning Line | A | Sorc | `{2}{F}{F}` | 2 rd | G V; C: a flask of lamp oil | TV 8 | Place: line 8 m x 1 m, medium | Region: Energy SV 3 on entering or ending a round in it; gives light | +1 rd / f | 3 rd, or sust. (moderate) |
-| Ember Globe | A | Sorc | `{2}{F}{F}` | 2 rd | G V; C: a pinch of sulfur | Def each | Area 3 m radius, long | Energy +4 | +1 SV / 2f, or +1 m / 2f | Instant |
-| Unbound Pyre | M | Sorc | `{3}{F}{F}{F}` | 3 rd | G V; C: a fire opal | Def each | Area 6 m radius, long | Energy +6; the area keeps burning (region Energy SV 2) | +1 SV / 2f | Instant; region 2 rd |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Shield of Flame | `{F}{2}` | 10 S (9) | Sorc, 1 rd | touch | - | Water and Life (earth) damage to the caster -3 SV | - | 1 min per level | 4 |
+| Wall of Flame | `{F}{F}{4}` | 15 M (11) | Sorc, 1 rd | 4 (16 m); area 2 (4 m across) | - | A wall of fire: damage RVs + 3 to whoever touches or crosses it | - | 3 rd per level | 8 |
+| Burning hands | `{F}` | 7 C (7) | Sorc, 1 rd | touch | - | damage RVs | - | Instant | 2 |
+| Essential flame | `{F}{F}` | 10 S (9) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe cubic cm of mystic fire (can't be doused like normal fire) | - | 3 rd per level | 4 |
+| Flame arrow | `{F}{F}{1}{X}` | 9 S (10) | Inst, phase | 3 (9 m) | - | An arrow or bolt burns: +3 damage a point of power | +3 damage a point | 1 rd | 7 |
+| Flame sword | `{F}{2}` | 12 A (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon burns: + damage RVs + 3 | - | 1 rd per level | 4 |
+| Field of Fire | `{F}{3}{X}` | 11 S (9) | Sorc, 1 rd | 6 (36 m); area 3 (9 m across) | Def (Dodge) | damage RVs | 1 rd of duration a point | 1 rd per power | 7 |
+| Call fire | `{F}` | 9 S (6) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe cubic cm of fire | - | 3 rd | 2 |
+| Flame boost | `{F}{2}{X}` | 8 C (9) | Inst, phase | touch | - | A Fire damage spell being cast gets +1 damage a point of power | +1 damage a point | Instant | 6 |
+| Fireball | `{F}{F}{4}{X}` | 13 A (10) | Sorc, 1 rd | 6 (36 m); area 4 (16 m across) | Def (Dodge) | damage RVs + ½ a point of power to everyone in the area | +½ damage a point (area) | Instant | 10 |
 
-## Water (blue)
+## Water
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Ripple Sight | C | Inst | `{W}` | phase | V | TV 8 | Self | **Foresight**: +2 AS on your next roll | — | Until used, max 3 rd |
-| Frost Slick | C | Sorc | `{W}` | 1 rd | G | TV 8 | Place: 2 m radius, short | Region: difficult terrain; entering, a Dodge roll vs TV 8 or *Prone* | +1 rd / f | 3 rd |
-| Quell the Cast | S | Inst | `{W}{W}` | phase (reaction) | G V | vs the casting caster's AV (see Questions) | A spell being cast, medium | **Counter**: the spell fails; its cost and mana stay spent; its casting concentration ends | — | Instant |
-| Undertow Push | S | Inst | `{1}{W}` | phase | G | Res Physicality | Attack, short | Pushed 1 m per SV (min 2 m) straight away from the caster; *Prone* at SV 4+ | +1 m / f | Instant |
-| Hoarfrost Spear | S | Inst | `{1}{W}` | phase | G V | Def | Attack, medium | Piercing +3 (an ice shard) | +1 SV / 2f | Instant |
-| Frozen Footing | S | Sorc | `{1}{W}` | 1 rd | G V | Res Physicality | Attack, medium | **Ice-bound** | +1 rd / f | 1 rd per 2 SV (min 1) |
-| Glass-Water Shroud | A | Sorc | `{1}{W}{W}` | 2 rd | G V | TV 8 | Self or other, touch | *Invisibility* | — | Sust. (minor) |
-| Reading the Deep | A | Sorc | `{1}{W}{W}` | 3 rd | G V; C: a vial of rainwater | TV 8 | Self; a place or object within 10 m | Perception table: one true answer from the GM per 2 SV (what happened here, what it is, what's hidden) | +1 answer / 3f | Instant |
-| Twin Ripple | A | Inst | `{1}{W}{W}` + the copied spell's mana (any colors) | phase (reaction) | G V | TV 8 | As the copied spell (new targets allowed) | Copies a cantrip or standard spell cast within medium range this phase, with this roll | — | As the copied spell |
-| Tide Held Still | M | Sorc | `{3}{W}{W}{W}` | 3 rd | G V; C: an hourglass (shatters) | TV 8 | Self or other, touch | The target alone takes an extra round after this one (AP refilled; the GM runs it before the next round) | — | 1 extra rd |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Ice Sheath | `{W}` | 10 S (9) | Sorc, 1 rd | touch | - | Fire damage to the caster -3 SV | - | 1 min per RVe | 2 |
+| Seek water | `{W}` | 8 C (6) | Sorc, 3 rd | 7 (49 m) | - | Caster can sense the location of nearby water | - | 1 min per RVe | 2 |
+| Purify water | `{W}` | 9 S (10) | Sorc, 3 rd | touch | - | Purify up to 2^RVe gallons of water (does not remove poison) | - | Instant | 2 |
+| Water breathing | `{W}` | 7 C (9) | Sorc, 1 rd | touch | - | Target can breath under water | - | 1 min per RVe | 2 |
+| Luminesce | `{W}` | 7 C (6) | Sorc, 1 rd | touch | - | Glass of water glows like torchlight (range 2) | - | 1 min per RVe | 2 |
+| Chill touch | `{W}{1}` | 9 S (7) | Inst, phase | touch | - | damage RVs + 2 | - | Instant | 3 |
+| Disrupt | `{W}{W}` | 11 S (8) | Inst, phase | 6 (36 m) | - | Add RVe to target caster's TV | - | Instant | 4 |
+| Essential water | `{W}{W}` | 10 S (9) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe gallons of mystic water (can doused mystic fire) | - | 3 rd per level | 4 |
+| Destroy water | `{W}{W}{X}` | 10 S (11) | Sorc, 3 rd | 3 (9 m) | - | Destroys up to 2^power gallons of water | the amount (2^power gallons) | Instant | 6 |
+| Greater quickness | `{W}{W}{X}` | 11 S (9) | Sorc, 1 rd | 3 (9 m) | - | DEX + 3 | 1 rd of duration a point | 1 rd per power | 6 |
+| Gate | `{W}{W}{X}` | 10 S (10) | Sorc, power rd | power * 2; area 1 (1 m across) | - | Opens a portal to a remote place (range 2 a point of power) | range 2 and casting 1 rd a point | 1 min per RVe | 6 |
+| Create water | `{W}{X}` | 10 S (10) | Sorc, 3 rd | 3 (9 m) | - | Creates up to 2^power gallons of fresh water | the amount (2^power gallons) | Instant | 4 |
+| Quickness | `{W}{X}` | 9 S (7) | Sorc, 1 rd | 3 (9 m) | - | DEX + 1 | 1 rd of duration a point | 1 rd per power | 4 |
 
-## Light (white)
+## Light
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Lantern Word | C | Sorc | `{L}` | 1 rd | V | TV 8 | Other, touch (a person or an object) | *Glowing* | +1 turn / f | 1 hour |
-| Gleam Guard | C | Inst | `{L}` | phase (defense) | G | The cast is the active defense: its roll vs the attack's AV | Self | A flash of light turns the blow: success is a miss, as a dodge | — | Instant |
-| Kindly Dawn | C | Sorc | `{L}` | 1 rd | G V | TV 8 | Other, touch | Healing table at once by SV, FAT only | +1 FAT / 2f | Instant |
-| Glare | S | Inst | `{1}{L}` | phase | G | Res Awareness | Attack, short | *Blinded* | +1 rd / f | 1 rd per 2 SV (min 1) |
-| Brightmail | S | Inst | `{1}{L}` | phase | G V | TV 8 | Self or other, short | **Warded**: absorbs SV/2 + 2 of damage SV, any type, before armor | +1 absorbed / 2f | 1 turn, or until spent |
-| Banner of Morning | S | Sorc | `{1}{L}{L}` | 1 rd | G V | TV 8 | Area: allies within 6 m of the caster | *Blessed* | +1 rd / f | 3 rd |
-| Lift the Working | S | Sorc | `{1}{L}` | 1 rd | G V | Per effect: TV 8, +2 advanced, +4 master; a sustained one: its caster's Res Focus | Other or object, touch | **Dispel**: removes each magical-tagged effect on the target the roll beats (caster picks the order) | — | Instant |
-| Sunshaft | A | Inst | `{2}{L}` | phase | G V | Def | Attack, long | Energy +3; +3 more against cold characters (undead, constructs) | +1 SV / 2f | Instant |
-| Truce of Light | A | Inst | `{2}{L}{L}` | phase | G V | TV 8 | Place: 6 m radius round the caster | **Truce** region: attacks inside or into it deal no damage (they still roll; on-hit effects still land) | +1 rd / 2f | 1 rd |
-| Noon's Reckoning | M | Sorc | `{3}{L}{L}{L}` | 3 rd | G V; C: a silver sunburst | Def each | Area 10 m radius round the caster: everyone in it | Energy +5 (+3 more vs cold); ends magical *Darkness* in the area | Spare one target / 2f | Instant |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Aura of Light | `{L}` | 10 S (7) | Sorc, 1 rd | touch | - | Dark damage to the caster -3 SV | - | 1 min per level | 2 |
+| Flare | `{L}{1}` | 9 S (7) | Inst, phase | 2 (4 m) | - | Dazzles: -1 on its next roll this round | - | Instant | 3 |
+| Blur | `{L}{2}` | 10 S (9) | Sorc, 1 rd | touch | - | Target is hard to see; -3 vs attacks | - | 3 rd per RVe | 4 |
+| Breath air | `{L}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Target can breath in air | - | 1 min per RVe | 3 |
+| Whispering wind | `{L}` | 7 C (7) | Sorc, 1 rd | 7 + level | - | Send short message on the wind | - | Instant | 2 |
+| Thunderclap | `{L}{L}{5}` | 15 M (10) | Inst, phase | 5 (25 m); area 2 (4 m across) | Res Drive | damage RVs + 3 | +½ damage a point (his +5: +3 fixed, the rest powered) | Instant | 9 |
+| Lightning | `{L}{L}{1}` | 12 A (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 3 | +1 damage a point (his +10: +3 fixed, the rest powered) | Instant | 5 |
+| Eye for an Eye | `{L}{L}` | 8 C (9) | Inst, phase | touch | - | Attacker takes damage they dealt to caster (so does caster) | - | Instant | 4 |
+| Guardian Angel | `{L}{X}` | 8 C (9) | Inst, phase | 3 (9 m) | - | Prevents power damage from one source to one target | 1 damage prevented a point | 1 rd per RVe | 4 |
+| Healing Salve | `{L}` | 11 S (9) | Sorc, 1 rd | 3 (9 m) | - | Heal 3 damage | - | Instant | 2 |
+| Holy day | `{L}{1}` | 11 S (10) | Inst, phase | touch; area 5 (25 m across) | Res Reasoning | Mesmerize all sighted people in area, preventing any action | - | 1 rd per RVe | 3 |
+| Reverse damage | `{L}{L}{X}` | 10 S (11) | Inst, phase | touch | - | Damage RVs + power taken by the caster is reflected to the attacker and heals the caster | +1 damage reflected a point | Instant | 6 |
+| Air burst | `{L}{2}` | 8 C (6) | Inst, phase | 2 (4 m); area 1 (1 m across) | Res Physicality | damage RVs; target is knocked back 2m | - | Instant | 4 |
+| Walk on Air | `{L}` | 7 C (6) | Sorc, 1 rd | touch | - | Caster can walk on air as if it were solid | - | 1 rd per RVe | 2 |
+| Continual light | `{L}{4}` | 9 S (9) | Sorc, 1 rd | touch; area 3 (9 m across) | - | Create small light source attached to inanimate object | - | 1 hour per RVe | 6 |
+| Wall of Wind | `{L}{L}{4}` | 11 S (10) | Sorc, 1 rd | 5 (25 m); area 3 (9 m across) | - | Deflect arrows, insects, birds | - | 1 min per RVe | 8 |
+| Flying | `{L}{1}` | 7 C (7) | Sorc, 1 rd | touch | - | Caster can fly at running speed | - | 1 min per RVe | 3 |
+| Adonis | `{L}{2}` | 10 S (9) | Sorc, 1 rd | 3 (9 m) | - | PHY + 2 | - | 10 min per RVe | 4 |
+| Body of Air | `{L}{L}{2}` | 11 S (12) | Sorc, 1 rd | touch | - | Caster's body/belongings turn to vapour | - | 3 rd per RVe | 6 |
+| Light | `{L}{X}` | 7 C (7) | Sorc, 1 rd | touch; area power | - | Soft light round the caster (area: a range value a point of power) | a range value of area a point | 5 min per RVe | 4 |
 
-## Life (green)
+## Life
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Draw the Venom | C | Sorc | `{G}` | 1 rd | G; C: a pinch of charcoal | TV 8 + the poison's strength | Other, touch | Removes *Poisoned* (one poison) | — | Instant |
-| Rootdraw | C | Sorc | `{G}` | 3 rd | G V (standing on living ground) | TV 8 | Self | ManaRecovery table by SV, into any one school's pool; usable in a fight, unlike gather; once per rest | — | Instant |
-| Beastspeech | C | Sorc | `{G}` | 1 rd | V | TV 8 | Self | **Beast-tongue**: talk with animals (Social table as usual) | +1 turn / f | 1 turn |
-| Heartwood Swell | S | Inst | `{G}` | phase | G | TV 8 | Self or other, touch | **Oak-strong**: +3 Physicality, +2 SV on melee hits | +1 rd / f | 1 rd |
-| Greensap Mending | S | Sorc | `{1}{G}` | 2 rd | G V | TV 8 | Other, touch | Healing like medical treatment: *Regenerating* | +1 turn / 2f | 1 turn |
-| Clutching Roots | S | Sorc | `{1}{G}{G}` | 2 rd | G V | Res Physicality each, entering and each round inside | Place: 4 m radius, medium | *Grappled* while inside | +1 m / 2f | Sust. (minor) |
-| Pollen Haze | S | Sorc | `{1}{G}` | 1 rd | G | TV 8 | Place: 6 m radius, medium | **Haze** region: sight 2 m inside; ranged attacks into, out of or through it +4 TV | +1 rd / f | 3 rd |
-| Leafcloak | A | Inst | `{1}{G}{G}` | phase (reaction to a spell) | G | TV 8 | Self or other, short | **Spellshroud**: +4 to defenses and resistance rolls against spells | +1 rd / f | 3 rd |
-| Old Grove's Mercy | A | Sorc | `{2}{G}{G}` | 2 rd | G V; C: a sprig of living heartwood | TV 8 | Other, touch | Healing table at once by SV (VIT and FAT); removes 1 wound per 4 SV | — | Instant |
-| Hymn of the Running Herd | M | Sorc | `{3}{G}{G}{G}` | 3 rd | G V; C: a stag's antler tine | TV 8 | Area: allies within 10 m of the caster | **Oak-strong** and *Haste* | +1 rd / f | 3 rd |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Piercing Arrow | `{G}` | 9 S (7) | Inst, phase | touch | - | An arrow's damage +2 | - | Instant | 2 |
+| Speeding Arrow | `{G}` | 9 S (7) | Inst, phase | touch | - | An arrow's AV +2 | - | Instant | 2 |
+| Wall of thorns | `{G}` | 12 A (11) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | A wall of animated thorny vines: damage RVs + 3 to whoever crosses it | +½ damage a point (his +4: +3 fixed, the rest powered) | 5 mins per level | 2 |
+| Barkskin | `{G}` | 11 S (8) | Inst, phase | touch | - | DEX -4; physical damage to the target -4 SV | - | 1 rd per level | 2 |
+| Mend | `{G}` | 7 C (6) | Sorc, 3 rd | touch | - | Mend minor damage to small object | - | Instant | 2 |
+| Desert twister | `{G}{G}{4}` | 14 M (10) | Sorc, 1 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 3 | +½ damage a point (his +6: +3 fixed, the rest powered) | 2 rd | 8 |
+| Fog | `{G}` | 6 C (6) | Sorc, 1 rd | touch; area RVe | Res Awareness | Area is covered by super-dense fog | - | 3 rd | 2 |
+| Giant growth | `{G}` | 10 S (8) | Inst, phase | 4 (16 m) | - | STR + 2; DEX + 2 | - | 1 rd | 2 |
+| Stream of life | `{G}{X}` | 7 C (8) | Sorc, 1 rd | touch | - | Heals power (VIT and FAT) | 1 healing a point | Instant | 4 |
+| Web | `{G}` | 8 C (8) | Sorc, 1 rd | 4 (16 m); area 3 (9 m across) | Def (Dodge) | Fills area with sticky webs | - | 3 rd per RVe | 2 |
+| Wall of stone | `{G}{G}` | 11 S (11) | Sorc, 1 rd | 4 (16 m); area 2 (4 m across) | - | Create wall of stone (VIT = RVe * 5) | - | 3 rd per level | 4 |
+| Living Barrier | `{G}{G}` | 10 S (8) | Sorc, 1 rd | touch | - | Magical damage to the caster -3 SV | - | 1 min per level | 4 |
+| Greater strength | `{G}{G}{X}` | 10 S (10) | Sorc, 1 rd | 3 (9 m) | - | STR + RVe | 3 rd of duration a point | 3 rd per power | 6 |
+| Major weakness | `{G}{G}{X}` | 10 S (10) | Sorc, 1 rd | 3 (9 m) | Res Focus | END - RVe; max FAT - RVe | 1 rd of duration a point | 1 rd per power | 6 |
+| Weakness | `{G}{X}` | 9 S (8) | Sorc, 1 rd | 3 (9 m) | Res Focus | END - 2; max FAT - 4; AP recovery - 1 | 1 rd of duration a point | 1 rd per power | 4 |
+| Strength | `{G}{X}` | 10 S (8) | Sorc, 1 rd | 3 (9 m) | - | STR + RVe | 1 rd of duration a point | 1 rd per power | 4 |
+| Distraction | `{G}{X}` | 9 S (8) | Sorc, 1 rd | 3 (9 m) | Res Reasoning | WIL - 2 | 1 rd of duration a point | 1 rd per power | 4 |
 
-## Dark (black)
+## Dark
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Cold Palm | C | Inst | `{D}` | phase | G | Def | Attack, touch | Energy +2; the caster regains FAT equal to half the FAT it deals | +1 SV / 2f | Instant |
-| Pooling Dusk | C | Sorc | `{D}` | 1 rd | G V | TV 8 | Place: 3 m radius, short | *Darkness* (magical) | +1 m / 2f | Sust. (minor) |
-| Vein Offering | C | Inst | `{D}` + 1-3 VIT | phase | G | TV 8 | Self | **Stoked**: Dark mana = VIT paid + 1, past the pool's max; the VIT is lost on a failure too | — | To end of next rd |
-| Sapping Curse | S | Sorc | `{1}{D}` | 1 rd | G V | Res Drive | Attack, medium | *Weakened* | +1 turn / f | 1 turn |
-| Marrow Draw | S | Sorc | `{1}{D}{D}` | 1 rd | G V | Def | Attack, short | Energy +3; the caster heals 1 VIT per 2 VIT it deals | +1 SV / 2f | Instant |
-| Cold Murmur | S | Inst | `{1}{D}` | phase | V | Res Focus | Attack, medium | **Frightened** of the caster | +1 rd / f | 2 rd |
-| Hollow Mind | S | Sorc | `{1}{D}` | 1 rd | G V | Res Focus | Attack, short | Loses SV/2 mana (min 1) from its fullest pool, or 2 FAT with no mana; any casting concentration breaks | +1 mana / 3f | Instant |
-| Ask the Buried | A | Sorc | `{1}{D}{D}` | 3 rd | G V; C: a handful of grave soil | TV 8, +2 per day dead | Other, touch: a corpse | Social table: one answer per 2 SV, only what the dead knew | +1 answer / 3f | Instant |
-| Final Syllable | A | Inst | `{2}{D}{D}` | phase | V | Def | Attack, medium | Energy +6; no effect on cold characters | +1 SV / 2f | Instant |
-| The Night That Feeds | M | Sorc | `{3}{D}{D}{D}` | 3 rd | G V; C: a black pearl | Def each | Area 6 m radius, long | Energy +4 to each (cold characters unharmed); the caster heals 1 FAT and 1 VIT per target hit; magical *Darkness* on the area | +1 SV / 2f | Instant; Darkness 3 rd |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Light into Dark | `{D}` | 10 S (7) | Sorc, 1 rd | touch | - | Light damage to the caster -3 SV | - | 1 min per level | 2 |
+| Terror | `{D}` | 8 C (8) | Sorc, 1 rd | 4 (16 m) | Res Reasoning | Target cowers in fear | - | 3 rd per RVe | 2 |
+| Hide in shadow | `{D}` | 9 S (6) | Sorc, 1 rd | touch | - | Unmoving target is hidden in shadow; -RVe vs detect | - | 3 rd per level | 2 |
+| Move through shadow | `{D}` | 9 S (8) | Sorc, 1 rd | touch | - | Target can move undetected through shadows; -RVe vs detect | - | 3 rd per level | 2 |
+| Darkvision | `{D}` | 8 C (8) | Sorc, 1 rd | touch; area 5 (25 m across) | - | Target can see clearly in total darkness | - | 3 rd per RVe | 2 |
+| Continual darkness | `{D}{1}` | 8 C (8) | Sorc, 1 rd | touch; area 3 (9 m across) | - | Create darkness attached to inanimate object | - | 1 hour per RVe | 3 |
+| Finger of Death | `{D}{D}{D}` | 12 A (13) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage RVs + 3 | +1 damage a point (his +6: +3 fixed, the rest powered) | Instant | 6 |
+| Darkness | `{D}{X}` | 7 C (6) | Sorc, 1 rd | touch; area power | - | Complete darkness round the caster (area: a range value a point of power) | a range value of area a point | 5 min per RVe | 4 |
 
 ## Multi-school
 
-| Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Kettle Burst (Fire + Water) | S | Sorc | `{1}{F}{W}` | 1 rd | G V | Def each | Area 3 m radius, medium | Scalding steam: Energy +3; *Blinded* 1 rd at SV 3+ | +1 SV / 2f | Instant |
-| Hush of the Deep (Water + Dark) | A | Inst | `{1}{W}{D}` | phase (reaction) | V | As Quell the Cast | A spell being cast, medium | **Counter** (as Quell the Cast), and its caster is **Silenced** | +1 rd / f | 2 rd |
-| Dawn of Return (Light + Life) | M | Sorc | `{1}{L}{L}{G}{G}` | 3 rd | G V; C: a flawless diamond | TV 8, +2 per round dead | Other, touch: dead no more than 1 minute | Revived at VIT 1 (as the GM's revive), damaging effects cleared | — | Instant |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Magic missile | `{F}{L}` | 9 S (6) | Inst, phase | 5 (25 m) | Def (Dodge) | damage RVs | - | Instant | 4 |
+| Missile swarm | `{F}{L}{X}` | 9 S (9) | Sorc, 1 rd | 6 (36 m) | Def (Dodge) | damage RVs, one missile a point of power | one missile a point | Instant | 6 |
 
-**Counts:** 53 spells (10 per school + 3 multi-school): 14 cantrips, 21 standard, 12 advanced, 6 master (one per school,
-plus Dawn of Return); 22 instants, 31 sorceries. Counters: Quell the Cast, Hush of the Deep. Dispel: Lift the Working.
-Instant defenses: Gleam Guard; reactions to a spell: Leafcloak, Twin Ripple.
+## Not yet costed
 
-## New effects these spells need
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Sense magic | `?` | ? (6) | Sorc, 1 rd | touch; area 4 (16 m across) | vs the spell's AV | Detect (TV=6)/Identify (TV=10) magic | - | 1 min per level | 0 |
+| Arcane mark | `?` | ? (6) | Sorc, 1 rd | touch | - | Inscribe magical personal rune/signature | - | Instant | 0 |
 
-Existing templates used: Glowing, Haste, Prone, Blinded, Invisibility, Blessed, Poisoned, Regenerating, Grappled,
-Darkness, Weakened. New ones:
+## Any color (his 2021 list; decision 51)
 
-| Effect | Type | What it does | Used by |
-|---|---|---|---|
-| **Stoked** | Spell Effect | Temporary mana in one school's pool, allowed past its max, gone at the end of the next round (Fire's version only pays Fire spells). Needs stage 2's pools to hold it | Bellows Breath, Vein Offering |
-| **Foresight** | Buff | +2 AS on the bearer's next roll, then ends | Ripple Sight |
-| **Ice-bound** | Condition | Can't move from where it stands (can still act, turn and attack); Dodge -2 | Frozen Footing |
-| **Warded** | Spell Effect (protection) | Absorbs a number of damage SV, any type and location, before shields and armor; ends when used up | Brightmail |
-| **Oak-strong** | Buff | +3 Physicality and +2 SV on melee hits | Heartwood Swell, Hymn of the Running Herd |
-| **Spellshroud** | Spell Effect (protection) | +4 to the bearer's defenses and resistance rolls against magical-tagged powers | Leafcloak |
-| **Beast-tongue** | Spell Effect (sensory) | Can talk with animals; no modifiers (a note for the GM) | Beastspeech |
-| **Frightened** | Debuff | -2 AV on attacks against its source; can't willingly move closer to it | Cold Murmur |
-| **Silenced** | Condition | No vocals: every cast must skip them (+1 TV); the condition POWERS.md "Suppression" names | Hush of the Deep |
-| **Truce** (region) | Map region effect | Attacks inside or into it deal no damage; on-hit effects still land | Truce of Light |
-| **Haze** (region) | Map region effect | Sight 2 m inside; ranged attacks into, out of or through it +4 TV | Pollen Haze |
+| Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
+|---|---|---|---|---|---|---|---|---|---|
+| Fixed damage | `{M}` | 10 S (6) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage SV 3 | - | Instant | 2 |
+| Basic damage | `{M}` | 9 S (6) | Sorc, 1 rd | touch | Def (Dodge) | damage RVs + 3 | - | Instant | 2 |
+| Ranged damage | `{M}{M}` | 12 A (7) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 | - | Instant | 4 |
+| Area damage | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | damage RVs + 3 to everyone in the area | - | Instant | 4 |
+| X damage | `{M}{M}{2}{X}` | 15 M (8) | Sorc, 1 rd | 5 (25 m); area 4 (16 m across) | Def (Dodge) | damage RVs + 3 + ½ a point of power to everyone in the area | +½ damage a point (area) | Instant | 8 |
+| X boost | `{M}{2}{X}` | 8 C (9) | Sorc, - | touch | - | An any-color damage spell being cast gets +1 damage a point of power (if it succeeds) | +1 damage a point | Instant | 6 |
+| X target damage | `{M}{M}{X}` | 12 A (9) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 to one target a point of power | one target a point | Instant | 6 |
+| Temp enchant dmg | `{M}{2}` | 10 S (8) | Sorc, 2 rd | touch | - | A held weapon: + damage RVs + 3 | - | ? (blank in his sheet) | 4 |
+| Temp ranged enchant | `{M}{M}{1}` | 12 A (10) | Inst, phase | 3 (9 m) | - | A missile weapon's shots: + damage RVs + 3 | - | ? (blank in his sheet) | 5 |
+| Personal shield | `{M}` | 10 S (6) | Sorc, 1 rd | touch | - | One damage type to the caster -(RVs + 3) SV | - | ? (blank in his sheet) | 2 |
+| Area shield | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3) SV | - | ? (blank in his sheet) | 4 |
+| X shield | `{M}{M}{X}` | 12 A (8) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3 + power) SV | 1 SV of protection a point | 1 min per level | 6 |
+| Alter attribute | `{M}{M}{X}` | 9 S (10) | Sorc, 1 rd | 3 (9 m) | Res Focus | One attribute +/- RVe | 10 min of duration a point | 10 min per power | 6 |
+| Wall | `{M}{M}` | 8 C (9) | Sorc, 1 rd | 4 (16 m); area power | - | A wall of the color's element (basic damage) (area: a range value a point of power) | - | 1 min per level | 4 |
 
-The burning regions (Burning Line, Unbound Pyre) and Frost Slick use the existing region triggers (damage, difficult
-terrain, an effect), so they need no new effect.
+## Not carried over (yet)
+
+In his 2021 list but not his 2023 one: Shadow shield, Become shadow, Shadow walk, Blades of shadow, Night vision, Cloud kill, Stone form, Stone walk, Walk on coals, Immunity to fire, Shape fire, Flame jet, Flame form, Infravision, Steam ball, Fire to ice, Ice to fire, Heal wound, Pervasive light, Disguise, Ice blast, Frost sword, Ice sword, Water spout, Path of ice, Rain shield, Freeze, Melt, Shape water, Shape ice, Water walk. Each can be added the same way if he wants it.
 
 ## Questions for Rocky
 
-1. **What does a counter roll against?** Proposal: the casting caster's AV (their cast roll, made then if a
-   sorcery is still being cast); the alternative is a Focus resistance. And can a subtle cast (no G, no V) be
-   countered at all, or only if someone notices it?
-2. **Temporary mana past the pool's max** (Bellows Breath, Vein Offering, MtG's rituals): keep it, gone at the end
-   of the next round, or drop rituals for mana?
-3. **Dispel strength:** is TV 8 (+2 advanced, +4 master) per effect right for Lift the Working, or should it beat
-   the original cast's SV?
-4. **Damage scale:** is a spell's hit SV the full AV - TV (as melee) or halved as a ranged hit's, before its +n?
-   The modifiers here (+1 cantrip to +6 master) assume the full SV.
-5. **The two biggest masters:** is bringing back the dead (Dawn of Return, within a minute) and an extra round
-   for one character (Tide Held Still) in keeping with Threa, or too strong for a starter set?
+1. **Gestures and vocals on every spell, no components?** His sheets don't say; components could come back for the
+   big ones (a fire opal for Fireball), each one skippable for +1 TV.
+2. **His standard "+3"** (SV = RVs + 3 on many spells) counts +3 TV as a fixed bonus (decision 54), so a spell with it
+   prices higher than one with plain RVs (Flame sword 8 → 12, Basic damage 6 → 9). Any fixed number counts the same way:
+   a heal of 3, -3 to attacks, -3 SV of damage taken, a fixed SV 3. Keep that, or treat +3 as the
+   ordinary base of spell damage (free), as a weapon's own SV is?
+3. **Sense magic and Arcane mark** have no cost in his sheet ("?"); give them one (say {M}, any color)?
+4. **The 2021-only spells** above: add them, some, or leave them for the GM?
+5. **Durations his 2021 sheet leaves blank** (Personal shield, Area shield, Temp enchant dmg, Temp ranged enchant):
+   how long? Proposal: 1 minute per level, as his X shield has.

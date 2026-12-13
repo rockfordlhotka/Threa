@@ -120,7 +120,8 @@ enchantment cards, but a lot of the other cards really fit quite well")
     beside Fire, Water, Light and Life (roughly red, blue, white, green). Rocky 2026-12-13: green is **Life**, and
     black is **Dark**, not Shadow: "let's reserve Shadow for something cool".
 35. **The starter spells draw on MtG's instants and sorceries** (summoning and enchantment cards are out: no
-    summoned creatures, no auras), with their own Threa names and wording: the mechanics, not the cards.
+    summoned creatures, no auras), with their own Threa names and wording: the mechanics, not the cards. (Since
+    decision 41 the starter set is Rocky's own spells, rebalanced to this model: [STARTER_SPELLS.md](STARTER_SPELLS.md).)
 
 **Casting faster and with fewer extras** (Rocky 2026-12-12/13: "a spell can be cast in less time or without
 components or gestures or vocals by having the spell's TV be higher. Basically, the idea is that a novice needs to
