@@ -160,7 +160,7 @@
                        @bind="Power.AreaMeters" @bind:event="onchange" @bind:after="Changed" />
                 @if (Power.AreaMeters is double radius && radius > 0)
                 {
-                    <span class="small text-muted">range value @GameMechanics.Map.MapRange.RangeValue(radius)</span>
+                    <span class="small text-muted">@((radius * 2).ToString("0.#")) m across: area @GameMechanics.Map.MapRange.RangeValue(radius * 2) (areas are measured across, on the range scale)</span>
                 }
             </div>
             <span class="text-danger small">@Error(PowerSettingsEdit.AreaMetersProperty)</span>

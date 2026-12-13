@@ -140,7 +140,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 
 **Rocky's own spell sheets** (2026-12-13: his spell lists and spell-pricing calculators, kept outside the repo)
 40. **X is paid before the roll.** A spell with a variable cost (`X` in a cost such as `{2}{F}{F}{X}`) has the
-    caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3).
+    caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3). X is
+    power, so it is paid in colorless mana or FAT, never AP (decision 53).
 41. **Pricing is one calculation in GameMechanics** that gives the starter spells and the editor's suggested TV and
     cost (a TV from range, area, duration, extra SV and casting time; extra energy lowering it). His calculators are
     the starting point, not the rule: Rocky 2026-12-13, the 2021 calculator "was a concept - if we have something

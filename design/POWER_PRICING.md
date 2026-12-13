@@ -5,6 +5,13 @@ GameMechanics: what TV, cost and difficulty a power should have, suggested in th
 starter spells. Rocky 2026-12-13: his 2021 calculator "was a concept - if we have something better we should use
 it". This is that model, built on his decisions 53-56: **casting is not powering**.
 
+**Sources** (kept outside the repo): Rocky's 2021 spell list (116 spells, with a Fail column), his 2023 revision (77
+spells) and three pricing sheets (2020 point-buy, 2020 cost ratings, the 2021 calculator). The 2021 calculator
+reproduces 30 of his 70 priced 2023 spells' TVs within 1. A first model fitted to his TVs reproduced 60, but his
+TVs top out at 13, and a good caster (AS 10-12, boosted to 14-16) makes those easily: Rocky wants big spells to be
+a challenge at that level, and the effect's size paid for in power. So the TV below prices casting only, against
+what casters of each level can do, not against his old TVs ([the comparison](#the-comparison) still shows them).
+
 ## Casting and powering
 
 A spell is two things, priced two ways (decision 53):
