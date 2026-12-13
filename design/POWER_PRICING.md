@@ -69,9 +69,10 @@ other weights around +1 per value doesn't bring them back (42 of 70 at best, and
 as his 2021 calculator did). So under this rule long range and big areas are for strong casters, and his starter
 spells' TVs would rise to match unless he keeps his own (the GM's TV is what's stored).
 
-**The practical limit comes first.** A fixed TV can't pass 30 (`GameRules.MaxPowerTV`), so range and area together
-past about 20 (400 m) can't be reached by an ordinary activation anyway; the 10 km limit (decision 52) only says
-what a ritual is for.
+**Limits.** A fixed TV can't pass 30 (`GameRules.MaxPowerTV`), so for a power checked against a fixed TV, range and
+area together past about 20 (400 m) are out of reach for an ordinary activation. A power checked against the
+target's defense or resistance has no TV of its own in the settings yet (question 8), so for it the 10 km rule
+(decision 52) is the bound.
 **Converting his spells:** Rocky 2026-12-13: "area and distance have the same scale". His Area column is a range
 value like his Range column, so a spell's area in meters is its value squared;
 his Range column is a range value already, as a weapon's. Whether his area is the **radius or the diameter** is a
@@ -128,6 +129,11 @@ Not in the base TV, because his TVs don't follow them:
 7. **Your spells' TVs under +1 per range value:** long-range and big-area spells come out well above what you set
    (Seek water 6 → 14, Fireball 10 → 18). Use the new TVs for the starter set, keep yours, or lower another part
    (the base 6, or mana's weight) to bring them closer?
+8. **A casting TV and a save.** Your spells have both (Fireball: TV 10, save Dodge), but a power's settings hold a TV
+   only for a fixed-TV check; one checked against the target's defense or resistance has none, so a priced TV has
+   nowhere to go. Proposal: two steps, as your sheets read: the cast rolls against the spell's TV (the priced one),
+   and on a success the target defends or resists against the cast's AV. The activation stage would add the casting
+   TV to the check settings.
 
 ## The comparison
 
