@@ -5,6 +5,8 @@ school, for Rocky to review before stage 10 seeds it. Every number here is a pro
 
 **Superseded (Rocky 2026-12-13):** Rocky has his own spell lists and pricing sheets, so the starter set will be his
 spells, priced by his calculators ([POWERS.md](POWERS.md) decisions 40-42); this draft stays until that rewrite.
+Decisions 44 and 48 (gathering is slow; only gathering reclaims mana) rule out its mana-restoring spells (Rootdraw,
+Bellows Breath, Vein Offering).
 
 **Inspiration and the names rule.** Rocky 2026-12-12: "we modeled a lot of our magic system (loosely) on Magic the
 Gathering - colored mana plus FAT to cast, FAT to boost." So the schools are colors, and these spells borrow the
@@ -30,7 +32,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
   (green), `{D}` Dark; `{n}` is n generic points, each paid with another school's mana, or 2 AP, or 1 AP + 1 FAT.
   `{1}{F}{F}` = 2 Fire + 1 generic. Spent whatever the roll (decision 3).
 - **Casting time:** *phase* (instants), or *n rd* (rounds of casting concentration; 1 rd is a full round). Each step
-  down the ladder is +2 TV (decision 37); not repeated per spell.
+  down the ladder is +1 TV (decision 37); not repeated per spell.
 - **Requirements:** **G** gestures, **V** vocals, **C:** a component, consumed by the cast. Skipping any is +2 TV
   (decision 36); a cast with neither G nor V is subtle (decision 39).
 - **Check:** **TV 8** fixed (self, ally, object); **Def** = the target defends as against an attack; **Res X** = the
