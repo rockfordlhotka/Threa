@@ -90,9 +90,10 @@ public partial class Play
 
         localTimeSeconds += seconds;
 
-        // The skip in the units a table's skip uses (the largest that divides it, else whole minutes or rounds)
-        var skip = GameMechanics.Time.TableTimeService.GetSkipUnits(seconds)
-            ?? new GameMechanics.Time.TimeSkip(GameMechanics.Time.TimeEventType.EndOfRound, 1);
+        // The skip in the units a table's skip uses (the largest that divides it, else whole minutes or rounds);
+        // under a round there's nothing to process, as at a table
+        if (GameMechanics.Time.TableTimeService.GetSkipUnits(seconds) is not { } skip)
+            return;
         var (skipUnit, skipCount) = (skip.Unit, skip.Count);
 
         // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip

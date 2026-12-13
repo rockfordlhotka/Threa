@@ -328,8 +328,8 @@
         {
             "Rounds" => durationValue * (long)GameMechanics.GameRules.SecondsPerRound,
             "Minutes" => durationValue * (long)GameMechanics.GameRules.SecondsPerMinute,
-            "Hours" => durationValue * 3600L,
-            "Days" => durationValue * 86400L,
+            "Hours" => durationValue * (long)GameMechanics.GameRules.SecondsPerHour,
+            "Days" => durationValue * (long)GameMechanics.GameRules.SecondsPerDay,
             _ => null
         };
     }

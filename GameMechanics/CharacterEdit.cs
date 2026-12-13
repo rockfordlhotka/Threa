@@ -1415,15 +1415,8 @@ namespace GameMechanics
     }
 
     /// <summary>The length of a time skip in game seconds.</summary>
-    public static long SkipSeconds(GameMechanics.Time.TimeEventType skipUnit, int count) => skipUnit switch
-    {
-      GameMechanics.Time.TimeEventType.EndOfRound => count * (long)GameRules.SecondsPerRound,
-      GameMechanics.Time.TimeEventType.EndOfMinute => count * (long)GameRules.SecondsPerMinute,
-      GameMechanics.Time.TimeEventType.EndOfHour => count * 3600L,
-      GameMechanics.Time.TimeEventType.EndOfDay => count * 86400L,
-      GameMechanics.Time.TimeEventType.EndOfWeek => count * 604800L,
-      _ => 0
-    };
+    public static long SkipSeconds(GameMechanics.Time.TimeEventType skipUnit, int count) =>
+      new GameMechanics.Time.TimeSkip(skipUnit, count).Seconds;
 
     protected override void AddBusinessRules()
     {
