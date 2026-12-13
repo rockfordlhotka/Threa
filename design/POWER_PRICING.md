@@ -10,13 +10,18 @@ it". This is that better model, fitted to the TVs he actually gave his spells.
 Rocky's material (kept outside the repo): a 2021 spell list (116 spells, with a Fail column), a 2023 revision
 (77 spells), and three pricing sheets (2020 point-buy, 2020 cost ratings, the 2021 calculator).
 
+The comparisons use the 70 of his 77 2023 spells that have a cost: the five gather spells are left out (they are
+the mana skills now), and Sense magic and Arcane mark have none ("?").
+
 - **The 2021 calculator** (TV = range + area + duration rank + extra SV + casting-time rank, less extra energy)
-  reproduces **31 of the 72** 2023 spells' TVs within 1 (the five gather spells are left out: they are the mana
-  skills now).
+  reproduces **30 of the 70** within 1. That leaves out its extra SV and energy discount, which the spell lists
+  don't record, and takes each extra round of casting as -1.
 - **His TVs mostly follow the spell's mana and what it does**, not its duration or casting time: bigger spells cost
-  more and are harder. A fit over the 72 shows which parts matter and by how much.
-- **The model below reproduces 62 of the 72 within 1** (26 exactly). The ones it misses are judgment calls, and the
-  GM keeps that judgment: the calculator suggests, the GM sets the TV (see [the comparison](#the-comparison)).
+  more and are harder. A fit over the 70 shows which parts matter and by how much.
+- **The model below reproduces 60 of the 70 within 1** (24 exactly). Most of what it misses are judgment calls the
+  GM keeps (the calculator suggests, the GM sets the TV), but one pattern isn't: **big damage bonuses with a large
+  generic cost come out about 3 high** (Thunderclap, Lightning, Desert twister). Tapering the size weight or
+  lightening generic mana doesn't fix it without losing others (tried). See [the comparison](#the-comparison).
 
 ## The suggested TV
 
@@ -49,7 +54,7 @@ Not in the base TV, because his TVs don't follow them:
   cantrip (trained 3), TV 8-9 standard (6), TV 10-11 advanced (9), TV 12 or more master (12). Untrained is trained
   + 3, as the mana skills' 6/9.
 - **Fail penalty** (decision 50): -1 AS for F rounds, with **F = 2 per colored mana + 1 per generic + 2 for an X**.
-  That is his Fail column's own pattern: it gives his 2021 values for about three spells in four (the rest are a
+  That is his Fail column's own pattern: it gives his 2021 value exactly for 87 of his 116 spells (the rest are a
   point or two apart, set by hand).
 
 ## Where it lives
@@ -72,17 +77,17 @@ Not in the base TV, because his TVs don't follow them:
    effect). Keep it that way?
 3. **The fail penalty from the cost** (F = 2 per colored + 1 per generic + 2 for X), as -1 AS for F rounds?
 4. **The difficulty bands** by TV (7 or less cantrip, 8-9 standard, 10-11 advanced, 12+ master)?
+5. **Big damage spells** (Thunderclap, Lightning, Desert twister) price about 3 above your TVs: were those set low
+   on purpose (long casting, a save), or should the model treat big damage as cheaper than it does?
 
 ## The comparison
 
 His 2023 spells, his TV and the suggested one (the effect's size, scaling and control read from each spell's
-effect text; the five gather spells left out). His cost letters: F Fire, W Water, L Light, E green (Life here), D
+effect text; the gather spells and the two without a cost left out). His cost letters: F Fire, W Water, L Light, E green (Life here), D
 Dark; a digit is generic mana, X the variable amount. His range and area are range values.
 
 | Spell | Cost | Rocky's TV | Suggested | Difference |
 |---|---|---|---|---|
-| Sense magic | `?` | 6 | 6 | 0 |
-| Arcane mark | `?` | 6 | 6 | 0 |
 | Light into Dark | `D` | 7 | 7 | 0 |
 | Terror | `D` | 8 | 7 | -1 |
 | Hide in shadow | `D` | 6 | 7 | +1 |
