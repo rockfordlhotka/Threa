@@ -15,7 +15,17 @@ which this document calls a **power**, with magic as its first user. Adding psio
 kind, a skill category, its powers) and its own few rules, not another casting system.
 
 A power is a spell, a psionic power, a prayer, or an item's activated effect (an implant's wired reflexes, a
-gadget's cloak). Ability score (AS) keeps its meaning; "ability" isn't used for powers to avoid the clash.
+gadget's cloak), and someday a superhero's power (flight, an energy blast). Ability score (AS) keeps its meaning;
+"ability" isn't used for powers to avoid the clash.
+
+## Decisions (Rocky)
+
+1. **Scope and name (2026-12-12):** yes, one foundation called **powers**. Rocky: "I like that, because I suppose
+   someone might do superheroes someday too." So nothing in the foundation may assume a power is magical, needs a
+   pool, comes from a school, or is a skill: a superhero's power is one more source (a skill in a powers category,
+   say, or a trait), with its own pool kind or none.
+
+Questions 2-20 below are still open.
 
 ## What exists today
 
@@ -111,8 +121,9 @@ power whose effect removes effects with a tag.
 Nothing below is decided; each has the current docs' or code's answer where there is one.
 
 **Shared**
-1. Is the shared foundation the right scope: spells, psionics, prayers and item activations all as "powers" with
-   one settings type, one pool mechanic and one activation path?
+1. ~~Is the shared foundation the right scope: spells, psionics, prayers and item activations all as "powers" with
+   one settings type, one pool mechanic and one activation path?~~ Decided: yes, and superheroes someday too
+   ([Decisions](#decisions-rocky) 1).
 2. Pool recovery in general: an active "gather" action (a skill roll on a result table, taking minutes) and/or a
    refill on rest or sleep (all of it, or a rate)? Per pool kind?
 3. Is a pool spent whatever the roll (like AP and FAT), or only on a success?
