@@ -170,6 +170,7 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 **Answers to the spell sheets' questions** (Rocky 2026-12-13)
 48. **Only gathering reclaims mana:** no refill on a night's rest (the mana pool kind overrides decision 2).
 49. **Pricing:** use the best model we have (decision 41); casting-time steps are +1 TV each (decision 37).
+    Skipping gestures, vocals or components stays +2 TV (decision 36): his answer was about the time steps.
 50. **Failing has a cost beyond the spent pool:** a power can carry a **fail penalty**, his sheets' "Fail" column:
     a failed attempt puts a -AS effect on the caster for a while, as an interrupted concentration does (the same
     debuff, `EffectList.ApplyConcentrationInterruption`, not a new one).
@@ -240,7 +241,8 @@ One settings type, used wherever a power is defined:
 
 | Setting | Meaning |
 |---|---|
-| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each; spent whatever the roll |
+| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), mana of **any one school** whose color can set the damage type (decision 51), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each, and a variable X chosen and paid before the roll (decision 40); spent whatever the roll. Stage 1 stores named pools and generic; the activation stage adds any-one-school and X |
+| Fail penalty | What a failed attempt costs beyond the spent pool: a -AS effect on the caster for a while (decision 50; the concentration interruption debuff). Added with activation (stage 3) |
 | Speed | Instant (takes a phase; castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
 | Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped for +2 TV, or the time shortened a step for +1 TV |
 | Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |

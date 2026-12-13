@@ -5,6 +5,8 @@ school, for Rocky to review before stage 10 seeds it. Every number here is a pro
 
 **Superseded (Rocky 2026-12-13):** Rocky has his own spell lists and pricing sheets, so the starter set will be his
 spells, priced by his calculators ([POWERS.md](POWERS.md) decisions 40-42); this draft stays until that rewrite.
+Decisions 44 and 48 (gathering is slow; only gathering reclaims mana) rule out its mana-restoring spells (Rootdraw,
+Bellows Breath, Vein Offering).
 
 **Inspiration and the names rule.** Rocky 2026-12-12: "we modeled a lot of our magic system (loosely) on Magic the
 Gathering - colored mana plus FAT to cast, FAT to boost." So the schools are colors, and these spells borrow the
