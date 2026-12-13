@@ -33,6 +33,31 @@ namespace GameMechanics
       set => SetProperty(LevelProperty, value);
     }
 
+    protected override void AddBusinessRules()
+    {
+      base.AddBusinessRules();
+      BusinessRules.AddRule(new NotBelowMinimumLevel());
+    }
+
+    /// <summary>
+    /// A level is never below <see cref="GameRules.MinSkillLevel"/> (0, unlearned). Above
+    /// <see cref="GameRules.MaxSkillLevel"/> is the GM's call (their character sheet warns, it doesn't refuse).
+    /// </summary>
+    private class NotBelowMinimumLevel : Csla.Rules.BusinessRule
+    {
+      public NotBelowMinimumLevel() : base(LevelProperty)
+      {
+        InputProperties.Add(LevelProperty);
+      }
+
+      protected override void Execute(Csla.Rules.IRuleContext context)
+      {
+        var target = (SkillEdit)context.Target;
+        if (target.Level < GameRules.MinSkillLevel)
+          context.AddErrorResult($"{target.Name} can't be below level {GameRules.MinSkillLevel}.");
+      }
+    }
+
     public static readonly PropertyInfo<string> PrimaryAttributeProperty = RegisterProperty<string>(nameof(PrimaryAttribute));
     public string PrimaryAttribute
     {

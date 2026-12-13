@@ -251,22 +251,13 @@ else
         StateHasChanged();
     }
 
-    private bool CanRemoveNpcSkill(GameMechanics.SkillEdit skill)
-    {
-        // Core standard skills cannot be removed from NPC templates
-        var skillInfo = allSkills?.FirstOrDefault(s => s.Name == skill.Name);
-        return skillInfo?.IsStandard != true;
-    }
+    // The template's rule (its standard skills stay) is SkillAdvancement's
+    private bool CanRemoveNpcSkill(GameMechanics.SkillEdit skill) =>
+        GameMechanics.SkillAdvancement.TemplateRemoveRefusal(vm!.Model!, skill) == null;
 
     private void RemoveNpcSkill(GameMechanics.SkillEdit skill)
     {
-        errorMessage = null;
-        if (!CanRemoveNpcSkill(skill))
-        {
-            errorMessage = "Core standard skills cannot be removed.";
-            return;
-        }
-        vm!.Model!.Skills.Remove(skill);
+        errorMessage = GameMechanics.SkillAdvancement.RemoveFromTemplate(vm!.Model!, skill);
         StateHasChanged();
     }
 
