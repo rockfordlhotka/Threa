@@ -47,9 +47,9 @@ reviewed set. It replaces an earlier draft of invented spells.
 | Call fire | `{F}` | 9 S (6) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe cubic cm of fire | - | 3 rd | 2 |
 | Flame boost | `{F}{2}{X}` | 8 C (9) | Inst, phase | touch | - | A Fire damage spell being cast gets +1 damage a point of power | +1 damage a point | Instant | 6 |
 | Fireball | `{F}{F}{4}{X}` | 13 A (10) | Sorc, 1 rd | 6 (36 m); area 4 (16 m across) | Def (Dodge) | damage RVs + ½ a point of power to everyone in the area | +½ damage a point (area) | Instant | 10 |
-| Walk on coals (2021) | `{F}` | 7 C (6) | Sorc, 1 rd | touch | - | The target can walk on or touch normal fire unharmed | - | 1 rd/RVe | 2 |
-| Immunity to fire (2021) | `{F}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Normal fire doesn't harm the target | - | 1 min/RVe | 3 |
-| Shape fire (2021) | `{F}` | 7 C (7) | Sorc, 1 rd | touch | - | The caster shapes existing fire at will | - | 1 rd/RVe | 2 |
+| Walk on coals (2021) | `{F}` | 7 C (6) | Sorc, 1 rd | touch | - | The target can walk on or touch normal fire unharmed | - | 1 rd per RVe | 2 |
+| Immunity to fire (2021) | `{F}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Normal fire doesn't harm the target | - | 1 min per RVe | 3 |
+| Shape fire (2021) | `{F}` | 7 C (7) | Sorc, 1 rd | touch | - | The caster shapes existing fire at will | - | 1 rd per RVe | 2 |
 | Flame jet (2021) | `{F}{F}{2}` | 10 S (8) | Sorc, 1 rd | 5 (25 m); area a 45° cone | Def (Dodge) | damage RVs + 3 in a 45° cone; half on a successful save | - | Instant | 6 |
 
 ## Water
@@ -71,13 +71,13 @@ reviewed set. It replaces an earlier draft of invented spells.
 | Quickness | `{W}{X}` | 9 S (7) | Sorc, 1 rd | 3 (9 m) | - | DEX + 1 | 1 rd of duration a point | 1 rd per power | 4 |
 | Frost sword (2021) | `{W}{2}` | 9 S (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon freezes: + damage RVs + 3 | - | 1 rd per level | 4 |
 | Ice sword (2021) | `{W}{W}{1}` | 8 C (9) | Sorc, 3 rd | touch | - | The caster makes a sword of ice: damage RVs + 4 | - | 1 min per level | 5 |
-| Path of ice (2021) | `{W}{1}` | 7 C (7) | Sorc, 1 rd | 1 (1 m) | - | An ice path forms under the caster as they walk | - | 3 rd/RVe | 3 |
-| Rain shield (2021) | `{W}` | 8 C (6) | Sorc, 1 rd | touch; area 3 (9 m across) | - | An umbrella over the caster keeps the rain off | - | 1 min/RVe | 2 |
-| Freeze (2021) | `{W}{1}` | 9 S (7) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | Freezes all water in the area | - | 3 rd/RVe | 3 |
-| Melt (2021) | `{W}{1}` | 9 S (7) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | Melts all ice in the area | - | 3 rd/RVe | 3 |
-| Shape water (2021) | `{W}` | 7 C (7) | Sorc, 1 rd | touch | - | The caster shapes existing water at will | - | 1 rd/RVe | 2 |
+| Path of ice (2021) | `{W}{1}` | 7 C (7) | Sorc, 1 rd | 1 (1 m) | - | An ice path forms under the caster as they walk | - | 3 rd per RVe | 3 |
+| Rain shield (2021) | `{W}` | 8 C (6) | Sorc, 1 rd | touch; area 3 (9 m across) | - | An umbrella over the caster keeps the rain off | - | 1 min per RVe | 2 |
+| Freeze (2021) | `{W}{1}` | 9 S (7) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | Freezes all water in the area | - | 3 rd per RVe | 3 |
+| Melt (2021) | `{W}{1}` | 9 S (7) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | Melts all ice in the area | - | 3 rd per RVe | 3 |
+| Shape water (2021) | `{W}` | 7 C (7) | Sorc, 1 rd | touch | - | The caster shapes existing water at will | - | 1 rd per RVe | 2 |
 | Shape ice (2021) | `{W}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | The caster shapes existing ice at will | - | Instant | 3 |
-| Water walk (2021) | `{W}` | 8 C (6) | Sorc, 1 rd | 3 (9 m) | - | The target walks on water as on solid ground | - | 1 min/RVe | 2 |
+| Water walk (2021) | `{W}` | 8 C (6) | Sorc, 1 rd | 3 (9 m) | - | The target walks on water as on solid ground | - | 1 min per RVe | 2 |
 
 ## Light
 
@@ -142,7 +142,7 @@ reviewed set. It replaces an earlier draft of invented spells.
 | Darkness | `{D}{X}` | 7 C (6) | Sorc, 1 rd | touch; area power | - | Complete darkness round the caster (area: a range value a point of power) | a range value of area a point | 5 min per RVe | 4 |
 | Shadow shield (2021) | `{D}{D}{X}` | 8 C (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | Light damage to one target a point of power -RVs SV | one target a point | 1 min per level | 6 |
 | Shadow walk (2021) | `{D}{D}{X}` | 8 C (9) | Sorc, 1 rd | touch; area power | - | The caster steps into a nearby shadow and out of another within the area (a range value of area a point of power) | a range value of area a point | Instant | 6 |
-| Blades of shadow (2021) | `{D}{D}` | 9 S (6) | Sorc, 1 rd | touch; area 5 (25 m across) | Def (Dodge) | damage SV 4 to every target in the area near a shadow | - | 1 rd/RVe | 4 |
+| Blades of shadow (2021) | `{D}{D}` | 9 S (6) | Sorc, 1 rd | touch; area 5 (25 m across) | Def (Dodge) | damage SV 4 to every target in the area near a shadow | - | 1 rd per RVe | 4 |
 
 ## Multi-school
 
@@ -150,17 +150,17 @@ reviewed set. It replaces an earlier draft of invented spells.
 |---|---|---|---|---|---|---|---|---|---|
 | Magic missile | `{F}{L}` | 9 S (6) | Inst, phase | 5 (25 m) | Def (Dodge) | damage RVs | - | Instant | 4 |
 | Missile swarm | `{F}{L}{X}` | 9 S (9) | Sorc, 1 rd | 6 (36 m) | Def (Dodge) | damage RVs, one missile a point of power | one missile a point | Instant | 6 |
-| Become shadow (2021) | `{D}{W}{2}` | 8 C (9) | Inst, phase | touch | - | The target becomes a shadow | - | 1 rd/RVe | 6 |
-| Night vision (2021) | `{D}{W}` | 8 C (7) | Sorc, 1 rd | 3 (9 m) | - | The target sees in low light | - | 1 min/RVe | 4 |
+| Become shadow (2021) | `{D}{W}{2}` | 8 C (9) | Inst, phase | touch | - | The target becomes a shadow | - | 1 rd per RVe | 6 |
+| Night vision (2021) | `{D}{W}` | 8 C (7) | Sorc, 1 rd | 3 (9 m) | - | The target sees in low light | - | 1 min per RVe | 4 |
 | Cloud kill (2021) | `{D}{G}` | 11 S (7) | Sorc, 1 rd | 5 (25 m); area 4 (16 m across) | Res Drive | Everyone in the area is poisoned: damage RVs + 2 a round (his "WND /") | - | 3 rd per level | 4 |
 | Stone form (2021) | `{G}{F}{X}` | 8 C (8) | Inst, phase | touch | - | The target turns to stone: can't move; takes damage as class C | 1 rd of duration a point | 1 rd per power | 6 |
 | Flame form (2021) | `{F}{L}{X}` | 8 C (10) | Inst, phase | touch | - | The target becomes mystic flame: damage RVs + 3 to whatever it touches | 1 rd of duration a point | 1 rd per power | 6 |
-| Infravision (2021) | `{F}{L}` | 8 C (7) | Sorc, 1 rd | 3 (9 m) | - | The target sees heat (thermal sight) | - | 1 min/RVe | 4 |
-| Steam ball (2021) | `{F}{W}{2}{X}` | 12 A (9) | Sorc, 1 rd | 6 (36 m); area 4 (16 m across) | Def (Dodge) | damage RVs + 3 + 1 a point of power (fire and water) to everyone in the area; half on a successful save | +1 damage a point | Instant | 8 |
+| Infravision (2021) | `{F}{L}` | 8 C (7) | Sorc, 1 rd | 3 (9 m) | - | The target sees heat (thermal sight) | - | 1 min per RVe | 4 |
+| Steam ball (2021) | `{F}{W}{2}{X}` | 12 A (9) | Sorc, 1 rd | 6 (36 m); area 4 (16 m across) | Def (Dodge) | damage RVs + 3 + ½ a point of power (fire and water) to everyone in the area; half on a successful save | +½ damage a point (area) | Instant | 8 |
 | Fire to ice (2021) | `{F}{W}` | 10 S (9) | Sorc, 2 rd | 1 (1 m) | - | Turns RVe cubic m of fire to ice | - | 3 rd per level | 4 |
 | Ice to fire (2021) | `{F}{W}` | 10 S (9) | Sorc, 2 rd | 1 (1 m) | - | Turns RVe cubic m of ice to fire | - | 3 rd per level | 4 |
 | Heal wound (2021) | `{L}{G}{2}` | 8 C (9) | Sorc, 3 rd | touch | - | Heals a wound; the target, or the caster instead, takes a light wound (his "WND /") | - | Instant | 6 |
-| Disguise (2021) | `{L}{W}{1}` | 7 C (9) | Sorc, 3 rd | touch | Res Reasoning | The target looks like someone else | - | 10 min/RVe | 5 |
+| Disguise (2021) | `{L}{W}{1}` | 7 C (9) | Sorc, 3 rd | touch | Res Reasoning | The target looks like someone else | - | 10 min per RVe | 5 |
 | Ice blast (2021) | `{W}{L}{2}` | 10 S (8) | Sorc, 1 rd | 5 (25 m); area a 45° cone | Def (Dodge) | damage RVs + 3 in a 45° cone; half on a successful save | - | Instant | 6 |
 | Water spout (2021) | `{L}{W}{6}` | 12 A (12) | Sorc, 2 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 8 to everyone in the area | - | 2 rd | 10 |
 
@@ -195,3 +195,4 @@ reviewed set. It replaces an earlier draft of invented spells.
 2. **Arcane mark** (his 2021 list: "Inscribe magical personal rune/signature", cost 4, TV 6, lasting 2^RVe months)
    is a caster's own magical rune or signature put on a thing or a surface: it proves who made or owns it, and Sense
    magic finds it. Keep it (given `{M}` here)?
+3. **His "WND /"** (Cloud kill, Heal wound): what wound does it mean (a light wound, as written here)?
