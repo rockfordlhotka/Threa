@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Threa.Dal.Dto;
 
 namespace GameMechanics
 {
@@ -96,12 +98,28 @@ namespace GameMechanics
       return null;
     }
 
+    /// <summary>The refusal for removing a standard skill.</summary>
+    public const string StandardSkillRefusal = "Core standard skills cannot be removed.";
+
     /// <summary>
-    /// Whether the skill can be removed: only one added since the character was loaded.
+    /// Whether the skill is one of the standard (attribute) skills every character has, which are
+    /// never removed: as its definition says (a fetched character carries them), else by the
+    /// category it was created or stored with.
+    /// </summary>
+    public static bool IsStandard(CharacterEdit character, SkillEdit skill)
+    {
+      var definition = character.SkillDefinitions.FirstOrDefault(d => d.Id == skill.Id)
+        ?? character.SkillDefinitions.FirstOrDefault(d => d.Name == skill.Name);
+      return (definition?.Category ?? skill.Category) == SkillCategory.Standard;
+    }
+
+    /// <summary>
+    /// Whether the skill can be removed: only one added since the character was loaded, and never
+    /// a standard skill.
     /// </summary>
     public static bool CanRemove(CharacterEdit character, SkillEdit skill)
     {
-      return !character.OriginalSkillLevels.ContainsKey(skill.Name);
+      return !character.OriginalSkillLevels.ContainsKey(skill.Name) && !IsStandard(character, skill);
     }
 
     /// <summary>
@@ -109,6 +127,8 @@ namespace GameMechanics
     /// </summary>
     public static string? Remove(CharacterEdit character, SkillEdit skill)
     {
+      if (IsStandard(character, skill))
+        return StandardSkillRefusal;
       if (!CanRemove(character, skill))
         return "You can only remove skills added since the character was loaded.";
 
@@ -126,8 +146,30 @@ namespace GameMechanics
     {
       if (!character.IsTemplate)
         return "Only an NPC template's skill levels can be set directly.";
-      skill.Level = Math.Clamp(level, 0, GameRules.MaxSkillLevel);
+      skill.Level = Math.Clamp(level, GameRules.MinSkillLevel, GameRules.MaxSkillLevel);
       skill.XPSpent = CumulativeCost(skill);
+      return null;
+    }
+
+    /// <summary>
+    /// Why the skill can't be taken off the NPC template, or null: a template's skills come and go
+    /// freely (no XP is banked), except its standard skills.
+    /// </summary>
+    public static string? TemplateRemoveRefusal(CharacterEdit character, SkillEdit skill)
+    {
+      if (!character.IsTemplate)
+        return "Only an NPC template's skills can be removed freely.";
+      if (IsStandard(character, skill))
+        return StandardSkillRefusal;
+      return null;
+    }
+
+    /// <summary>Takes the skill off the NPC template (<see cref="TemplateRemoveRefusal"/> first).</summary>
+    public static string? RemoveFromTemplate(CharacterEdit character, SkillEdit skill)
+    {
+      var refusal = TemplateRemoveRefusal(character, skill);
+      if (refusal != null) return refusal;
+      character.Skills.Remove(skill);
       return null;
     }
   }

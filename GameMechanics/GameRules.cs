@@ -48,6 +48,15 @@ public static class GameRules
     /// <summary>The highest base value a player can give an attribute during creation.</summary>
     public const int MaxAttributeBase = 14;
 
+    /// <summary>
+    /// The lowest base value any attribute can have, for any character (the GM's NPCs and templates
+    /// too, who may go outside the creation range).
+    /// </summary>
+    public const int LowestAttributeBase = 1;
+
+    /// <summary>The lowest level a skill can have (0: unlearned).</summary>
+    public const int MinSkillLevel = 0;
+
     /// <summary>The highest level a skill can be raised to with XP (SKILL_PROGRESSION.md).</summary>
     public const int MaxSkillLevel = 10;
 

@@ -217,7 +217,156 @@ public class UiRulesInMechanicsTests : TestBase
         Assert.AreEqual(SkillCost.GetCumulativeCost(GameRules.MaxSkillLevel, swords.TrainedDifficulty), swords.XPSpent);
     }
 
+    // === Standard skills and skill levels ===
+
+    [TestMethod]
+    public async Task IsStandard_NewCharactersStandardSkillsYesOthersNo()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+        var standard = character.Skills.First(s => s.Category == SkillCategory.Standard);
+
+        Assert.IsTrue(SkillAdvancement.IsStandard(character, standard), standard.Name);
+        Assert.IsFalse(SkillAdvancement.IsStandard(character, swords));
+    }
+
+    [TestMethod]
+    public async Task IsStandard_FetchedSkillStoredWithTheWrongCategory_GoesByItsDefinition()
+    {
+        var character = NewCharacter();
+        await AddSkillAsync(character, "Swords");
+        character = await character.SaveAsync();
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var stored = await dal.GetCharacterAsync(character.Id);
+        stored.Skills.First(s => s.Name == "Swords").Category = SkillCategory.Standard;
+        await dal.SaveCharacterAsync(stored);
+
+        var loaded = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(character.Id);
+
+        Assert.IsFalse(SkillAdvancement.IsStandard(loaded, loaded.Skills.First(s => s.Name == "Swords")));
+    }
+
+    [TestMethod]
+    public async Task RemoveFromTemplate_OtherSkill_Removed()
+    {
+        var character = NewCharacter();
+        character.IsNpc = true;
+        character.IsTemplate = true;
+        var swords = await AddSkillAsync(character, "Swords");
+
+        Assert.IsNull(SkillAdvancement.RemoveFromTemplate(character, swords));
+        Assert.IsFalse(character.Skills.Any(s => s.Name == "Swords"));
+    }
+
+    [TestMethod]
+    public void RemoveFromTemplate_StandardSkill_Refused()
+    {
+        var character = NewCharacter();
+        character.IsNpc = true;
+        character.IsTemplate = true;
+        var standard = character.Skills.First(s => s.Category == SkillCategory.Standard);
+
+        Assert.AreEqual(SkillAdvancement.StandardSkillRefusal, SkillAdvancement.RemoveFromTemplate(character, standard));
+        Assert.IsTrue(character.Skills.Contains(standard));
+    }
+
+    [TestMethod]
+    public async Task RemoveFromTemplate_NotATemplate_Refused()
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+
+        Assert.IsNotNull(SkillAdvancement.RemoveFromTemplate(character, swords));
+        Assert.IsTrue(character.Skills.Contains(swords));
+    }
+
+    [TestMethod]
+    public void Remove_StandardSkill_RefusedAsStandard()
+    {
+        var character = NewCharacter();
+        var standard = character.Skills.First(s => s.Category == SkillCategory.Standard);
+
+        Assert.IsFalse(SkillAdvancement.CanRemove(character, standard));
+        Assert.AreEqual(SkillAdvancement.StandardSkillRefusal, SkillAdvancement.Remove(character, standard));
+    }
+
+    [TestMethod]
+    [DataRow(-1, false)]
+    [DataRow(0, true)]
+    [DataRow(14, true)]
+    public async Task SkillLevel_NeverBelowZero(int level, bool valid)
+    {
+        var character = NewCharacter();
+        var swords = await AddSkillAsync(character, "Swords");
+
+        swords.Level = level;
+
+        Assert.AreEqual(valid, swords.IsValid, swords.BrokenRulesCollection.ToString());
+        Assert.AreEqual(valid, character.Skills.IsValid);
+    }
+
     // === Attributes ===
+
+    [TestMethod]
+    [DataRow(0, false)]
+    [DataRow(-3, false)]
+    [DataRow(1, true)]
+    public void AttributeBase_NpcTemplate_NeverBelowOne(int value, bool valid)
+    {
+        var character = NewCharacter();
+        character.IsNpc = true;
+        character.IsTemplate = true;
+        var str = character.AttributeList.First(a => a.Name == "STR");
+
+        str.BaseValue = value;
+
+        Assert.AreEqual(valid, str.IsValid, str.BrokenRulesCollection.ToString());
+        if (!valid)
+            StringAssert.Contains(str.BrokenRulesCollection.ToString(), $"at least {GameRules.LowestAttributeBase}");
+    }
+
+    [TestMethod]
+    public void AttributeBase_ZeroDuringCreation_OneMessageTheCreationRange()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+
+        str.BaseValue = 0;
+
+        Assert.AreEqual(1, str.BrokenRulesCollection.ErrorCount, str.BrokenRulesCollection.ToString());
+        StringAssert.Contains(str.BrokenRulesCollection.ToString(), $"between {GameRules.MinAttributeBase} and {GameRules.MaxAttributeBase}");
+
+        character.IsNpc = true;
+        Assert.AreEqual(1, str.BrokenRulesCollection.ErrorCount, "An NPC has the lowest-base rule instead");
+        StringAssert.Contains(str.BrokenRulesCollection.ToString(), $"at least {GameRules.LowestAttributeBase}");
+    }
+
+    [TestMethod]
+    public async Task AttributeBase_StoredBelowOne_LoadedCharacterStillSavesWithItsValues()
+    {
+        // Old spawned NPCs were stored with base 0 beside their real Value; the rule runs when a
+        // base value changes, never on load, so nothing that saves them unedited is refused
+        var character = NewCharacter();
+        character.IsNpc = true;
+        character = await character.SaveAsync();
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var stored = await dal.GetCharacterAsync(character.Id);
+        foreach (var attribute in stored.AttributeList)
+        {
+            attribute.Value = 11;
+            attribute.BaseValue = 0;
+        }
+        await dal.SaveCharacterAsync(stored);
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+
+        var loaded = await portal.FetchAsync(character.Id);
+        loaded.Name = "Guard 1";
+
+        Assert.IsTrue(loaded.IsSavable, loaded.BrokenRulesCollection.ToString());
+        loaded = await loaded.SaveAsync();
+        var reloaded = await portal.FetchAsync(loaded.Id);
+        Assert.IsTrue(reloaded.AttributeList.All(a => a.Value == 11), "Their values are kept");
+    }
 
     [TestMethod]
     [DataRow(5, false)]

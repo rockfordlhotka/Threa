@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Csla;
@@ -96,6 +96,31 @@ namespace GameMechanics
       // Recalculate Value when BaseValue changes
       BusinessRules.AddRule(new RecalculateValue());
       BusinessRules.AddRule(new CreationRange());
+      BusinessRules.AddRule(new LowestBase());
+    }
+
+    /// <summary>
+    /// No base value goes below <see cref="GameRules.LowestAttributeBase"/>, for any character. Like the
+    /// other rules it runs when the value changes, not when a character is loaded, so a stored value
+    /// below it (old spawned NPCs have base 0 beside their real Value) doesn't stop saves of a
+    /// character nobody edited.
+    /// </summary>
+    private class LowestBase : Csla.Rules.BusinessRule
+    {
+      public LowestBase() : base(BaseValueProperty)
+      {
+        InputProperties.Add(BaseValueProperty);
+      }
+
+      protected override void Execute(Csla.Rules.IRuleContext context)
+      {
+        var target = (AttributeEdit)context.Target;
+        // A player character in creation has the narrower creation range, which says it already
+        if (target.InCreation && target.Character?.IsNpc != true)
+          return;
+        if (target.BaseValue < GameRules.LowestAttributeBase)
+          context.AddErrorResult($"{target.Name} must be at least {GameRules.LowestAttributeBase}.");
+      }
     }
 
     /// <summary>

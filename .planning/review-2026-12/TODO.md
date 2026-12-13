@@ -24,8 +24,13 @@ battle map (stages 1–25) and called rolls were built on top.
    server sets `RequiresAspNetWebAssets=true` so blazor.web.js survives a restore from project files alone.
 3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
    Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before.
-4. Small: the GM sheet's attribute min 1 and `TabSkills`' "NPC standard skills can't be removed" are still page
-   checks (move into the BOs); local (solo) attacks never apply attacker effects (can't tell a hit).
+4. Page checks into the BOs: done (2026-12-12): attribute base at least 1 (`AttributeEdit` rule), skill level at
+   least 0 (`SkillEdit` rule), standard skills never removed (`SkillAdvancement.IsStandard`, `RemoveFromTemplate`);
+   the GM sheet reads the rules. **Left:** local (solo) attacks never apply attacker effects (can't tell a hit).
+   **Data for Rocky:** four NPCs at the live table (Guard 1-3, Nevil 4, ids 16-19, spawned before the spawner
+   copied `BaseValue`) are stored with every attribute's base 0 beside the right Value. They play correctly; editing
+   or re-checking their attributes (species change, template from them) recalculates Value from base 0. A data
+   fix (base = Value - species modifier where base is 0 and Value isn't) needs Rocky's OK.
 
 Also open, not from the review: #293's battle map questions 25–33 and the "defaults taken" list.
 

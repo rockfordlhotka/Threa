@@ -91,10 +91,10 @@
                             </div>
                             <div class="col-5">
                                 <input type="number"
-                                       class="form-control form-control-sm @GetAttributeValidationClass(attr.BaseValue)"
+                                       class="form-control form-control-sm @GetAttributeValidationClass(attr)"
                                        @bind="attr.BaseValue"
                                        @bind:event="onchange"
-                                       min="1" />
+                                       min="@GameMechanics.GameRules.LowestAttributeBase" />
                             </div>
                             <div class="col-4 text-end">
                                 <span class="badge bg-info" title="Effective = Base @FormatModifier(attr.SpeciesModifier)">
@@ -102,13 +102,18 @@
                                 </span>
                             </div>
                         </div>
-                        @if (attr.BaseValue < 1)
+                        @if (!attr.IsValid)
                         {
-                            <div class="text-danger small mb-1"><i class="bi bi-x-circle me-1"></i>Minimum value is 1</div>
+                            <div class="text-danger small mb-1"><i class="bi bi-x-circle me-1"></i>@BrokenRules(attr)</div>
                         }
-                        else if (attr.BaseValue > 14)
+                        else if (attr.BaseValue < GameMechanics.GameRules.LowestAttributeBase)
                         {
-                            <div class="text-warning small mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Above typical range (6-14)</div>
+                            @* Stored that way before the rule (old spawned NPCs): the rule runs on a change, not on load *@
+                            <div class="text-warning small mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Stored base @attr.BaseValue is below @GameMechanics.GameRules.LowestAttributeBase; it plays at @attr.Value. Set the base to fix it.</div>
+                        }
+                        else if (attr.BaseValue > GameMechanics.GameRules.MaxAttributeBase)
+                        {
+                            <div class="text-warning small mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Above typical range (@GameMechanics.GameRules.MinAttributeBase-@GameMechanics.GameRules.MaxAttributeBase)</div>
                         }
                     }
 
@@ -204,18 +209,17 @@
                             <span class="small flex-grow-1 text-truncate" title="@skill.Name">@skill.Name</span>
                             <span class="text-muted small" style="width: 65px; text-align: center; flex-shrink: 0; white-space: nowrap;">@skill.PrimaryAttribute</span>
                             <input type="number"
-                                   class="form-control form-control-sm @GetSkillValidationClass(skill.Level)"
+                                   class="form-control form-control-sm @GetSkillValidationClass(skill)"
                                    style="width: 50px; text-align: center;"
                                    @bind="skill.Level"
                                    @bind:event="onchange"
-                                   min="0"
-                                   max="99" />
+                                   min="@GameMechanics.GameRules.MinSkillLevel" />
                         </div>
-                        @if (skill.Level < 0)
+                        @if (!skill.IsValid)
                         {
-                            <div class="text-danger small mb-1"><i class="bi bi-x-circle me-1"></i>Min 0</div>
+                            <div class="text-danger small mb-1"><i class="bi bi-x-circle me-1"></i>@BrokenRules(skill)</div>
                         }
-                        else if (skill.Level > 10)
+                        else if (skill.Level > GameMechanics.GameRules.MaxSkillLevel)
                         {
                             <div class="text-warning small mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Above typical max</div>
                         }
@@ -363,12 +367,19 @@
         successMessage = null;
     }
 
-    private string GetAttributeValidationClass(int baseValue)
+    // The limits are the business objects' rules (AttributeEdit, SkillEdit); above the typical range
+    // is only a warning, the GM's call
+    private string GetAttributeValidationClass(GameMechanics.AttributeEdit attr)
     {
-        if (baseValue < 1) return "is-invalid";
-        if (baseValue > 14) return "border-warning";
+        if (!attr.IsValid) return "is-invalid";
+        if (attr.BaseValue > GameMechanics.GameRules.MaxAttributeBase) return "border-warning";
         return "";
     }
+
+    private static string BrokenRules(Csla.Core.BusinessBase item) =>
+        string.Join(" ", item.BrokenRulesCollection
+            .Where(r => r.Severity == Csla.Rules.RuleSeverity.Error)
+            .Select(r => r.Description));
 
     private string FormatModifier(int modifier)
     {
@@ -379,21 +390,14 @@
     {
         if (editingCharacter == null) return false;
 
-        // Validate attributes
-        if (editingCharacter.AttributeList.Any(a => a.BaseValue < 1))
-            return false;
-
-        // Validate skills
-        if (editingCharacter.Skills.Any(s => s.Level < 0))
-            return false;
-
-        return true;
+        // The attributes' and skills' own rules (a list is valid when every item in it is)
+        return editingCharacter.AttributeList.IsValid && editingCharacter.Skills.IsValid;
     }
 
-    private string GetSkillValidationClass(int level)
+    private string GetSkillValidationClass(GameMechanics.SkillEdit skill)
     {
-        if (level < 0) return "is-invalid";
-        if (level > 10) return "border-warning";
+        if (!skill.IsValid) return "is-invalid";
+        if (skill.Level > GameMechanics.GameRules.MaxSkillLevel) return "border-warning";
         return "";
     }
 
