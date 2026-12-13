@@ -24,7 +24,7 @@ battle map (stages 1–25) and called rolls were built on top.
    server sets `RequiresAspNetWebAssets=true` so blazor.web.js survives a restore from project files alone.
 3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
    Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before. The magic plan is
-   design/POWERS.md (2026-12-12); its question 20 and stage 11 (retire the old magic code with its tables) settle this.
+   design/POWERS.md (2026-12-12); Rocky decided 2026-12-12 (decision 20): retire the old magic code with its tables in its last stage (13), which settles this.
 4. Page checks into the BOs: done (2026-12-12): attribute base at least 1 (`AttributeEdit` rule), skill level at
    least 0 (`SkillEdit` rule), standard skills never removed (`SkillAdvancement.IsStandard`, `RemoveFromTemplate`);
    the GM sheet reads the rules. **Left:** local (solo) attacks never apply attacker effects (can't tell a hit).

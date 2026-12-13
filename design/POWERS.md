@@ -1,10 +1,10 @@
 # Powers: Magic, Psionics, Prayers and Activated Items
 
-**Status: plan, not built.** Nothing here is wired into the app yet. The questions in
-[Questions for Rocky](#questions-for-rocky) come first; the [stages](#stages-one-pr-each) start once they're
-answered. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md), whose
-three "completed" phases were built before the targeted exchange, effect templates, chained effects, full-round
-actions and the battle map existed, and never reached the app.
+**Status: decided, not built** (Rocky answered every question 2026-12-12; see [Decisions](#decisions-rocky)).
+The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
+whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
+full-round actions and the battle map existed, and never reached the app.
 
 ## The goal
 
@@ -21,17 +21,96 @@ score (AS) keeps its meaning; "ability" isn't used for powers to avoid the clash
 **Enchantment** (Rocky 2026-12-12) is the fantasy side of implants: in the fantasy setting an enchantment is
 usually bound to a gem or rune set into an item as it is enchanted; some have a number of charges, others draw on
 a mystical source such as another plane of existence. So enchantments are item powers like an implant's, the gem or
-rune is a socketed item (as a skill chip is slotted into a Skillwire), and charges and outside sources are pools
-(see [Sockets](#sockets) and [Pools](#pools)).
+rune is a socketed item (as a skill chip is slotted into a Skillwire), and charges and outside sources are pools.
+
+**Ritual magic** (Rocky 2026-12-12) has many steps over a long time but major outcomes, and is perhaps most
+similar to hacking: both are [extended actions](#extended-actions-rituals-hacking-and-other-long-undertakings).
 
 ## Decisions (Rocky)
 
-1. **Scope and name (2026-12-12):** yes, one foundation called **powers**. Rocky: "I like that, because I suppose
-   someone might do superheroes someday too." So nothing in the foundation may assume a power is magical, needs a
-   pool, comes from a school, or is a skill: a superhero's power is one more source (a skill in a powers category,
-   say, or a trait), with its own pool kind or none.
+All 2026-12-12. Numbers are the questions they answered.
 
-Questions 2-30 below are still open.
+**The foundation**
+1. **Scope and name:** one foundation called **powers**. Rocky: "I like that, because I suppose someone might do
+   superheroes someday too." Nothing in it may assume a power is magical, needs a pool, comes from a school, or is
+   a skill: a superhero's power is one more source, with its own pool kind or none.
+2. **Pool recovery:** an active **gather** action (a skill roll on a result table, taking minutes, not usable in a
+   fight) and a **full refill after a night's rest**; a pool kind can override it.
+3. **A failed check still spends** its pool cost, as AP and FAT are spent.
+4. **Cost:** an ordinary action (1 AP + 1 FAT or 2 AP; ends concentration and parry mode) plus the pool cost,
+   unless the power says otherwise (an item toggle that isn't an action, as now).
+5. **What a check rolls against:** a fixed TV (default 8) on yourself, an ally or an object; against an unwilling
+   target, **per power**: the target defends as against an attack, or makes a resistance roll (e.g. WIL/Focus).
+6. **Pump:** normally the ordinary AP/FAT **boost**. Some spells also allow **pumping pure FAT** into the effort;
+   in the middle of pumping, the caster can make a **Drive** roll to **convert VIT to FAT** and keep pumping, over
+   and over. **What a pumped FAT buys is set per spell** (power, duration, range...).
+7. **Damage, per power:** a power that does physical damage usually does **SV damage like normal** (the weapon
+   damage path: a damage type, armor absorbs); others read their result from a **result table the power names**.
+8. **Healing, per power** (at once by SV, or like medical treatment).
+9. **Sustained powers' drain, per power**, from the concentration doc's tiers: minor 1 FAT, moderate 2 FAT, major
+   1 FAT + 1 VIT, epic 2 FAT + 2 VIT per round.
+10. **Area powers:** one roll by the caster, compared with each target's defense (or resistance) separately.
+11. **Powers on a place:** battle map regions with their triggers and effects, lasting the power's duration or the
+    caster's concentration; with no map up, a note to the GM.
+12. **Suppression by tag:** each power is tagged (magical, psionic, divine, powered); a condition suppresses a tag
+    (silence or anti-magic, a null field, EMP): suppressed powers can't be activated and their lasting effects
+    pause. Dispel is a power that removes effects with a tag.
+
+**Magic**
+13. **Mana:** one pool per school; its max is the school's mana skill level.
+14. **A spell can need mana from more than one school** (e.g. 1 Fire + 1 Light).
+15. **Schools are the GM's list:** a GM-added school gets a mana skill, a pool and spells.
+16. **Spells:** the GM writes them in the skill editor, and the app seeds a **full starter set** per school. I
+    draft the list in a design doc for Rocky to review before it's seeded.
+
+**Implants and items**
+17. **Implant batteries and energy weapons' power cells are pools on the item**, the same mechanic as fuel and
+    charges.
+18. **Conditional activation now**, with item powers: an implant that switches itself on when its wearer is hurt,
+    at low health, or when combat starts.
+
+**Psionics**
+19. Later; pools are designed so a power can spend a **psi pool or FAT**, decided when psionics is built.
+
+**The old code**
+20. **Retire it once covered:** the old unwired magic code and its tables go in the last stage, which also takes
+    the effect rules out of the data layer (the review's last DAL item).
+
+**Enchantment**
+21. **Sockets:** the Skillwire generalized; any item can have sockets for certain item types, and what's socketed
+    works through its host while the host is equipped.
+22. **Charges:** each enchantment says how it recharges (never, on rest, by a recharge power, over time); an
+    empty one stays as an **inert** gem or item that could be recharged.
+23. **Outside sources** (another plane, a deity, a power grid): **unlimited unless the GM gives one a limit**
+    (then shared by everything drawing on it); the GM can **cut one off** for a time, stopping what draws on it.
+24. **Enchanting is a ritual process from the start** (an extended action), not something the GM just sets. A
+    socketed gem or rune **can be moved to another item, but that is a process too** (its own extended action,
+    risking the enchantment).
+
+**Extended actions**
+25. **One mechanic** for rituals, hacking, crafting projects, enchanting and implant installation.
+26. **A running AV:** each step is a roll against the step's TV, and its SV (good or bad) adds to the action's
+    running **AV**; at the end the outcome's **SV = AV - TV** (the action's TV). The AV grows over time, as Rocky
+    put it: "There is the concept of AV (attack value) that is compared against TV. Over time the AV should grow,
+    and the AV-TV remains the SV."
+27. **Risk and backlash: the GM decides.** The app tracks the risk (a ritual's instability, a hack's alarm) and
+    shows it; what happens as it rises is the GM's call.
+28. **Participants:** several characters take steps or help; each spends their own pool for their step; all hold
+    concentration, and **if any participant's concentration breaks, the ritual is ruined**.
+29. **Who drives it: both.** Participants take steps themselves from the Play page; the GM can also call for a
+    step's roll (as called rolls do) and step it along.
+30. **Components are consumed as it goes:** each step uses up its own.
+
+## Details to settle in their stage
+
+Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
+- **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
+  and the TV of that roll.
+- **Extended actions** (decision 26): the TV of each step and the action's final TV, set per action (a hack's
+  layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
+- **The starter spell set** (decision 16): the draft list, for Rocky's review.
+- **The hack:** the example below is a proposal; Rocky has a hacking system of his own (not in this repo) to
+  compare it with.
 
 ## What exists today
 
@@ -48,6 +127,8 @@ Water, Light, Life) are seeded.
 | `CombatService.UseSkill` | A skill as an action: refusals, payment, AS, multiple-action penalty, roll, pre-use concentration, post-use concentration, full-round actions |
 | Concentration | Casting time, sustained effects with FAT/VIT drain, linked effects removed when it ends |
 | Targeted exchange | Attack and defense, payment and refunds, map facts, on-hit effects, bonus damage, damage through armor (`MultiDamageResolver`; `DamageType` includes Energy) |
+| Result tables | `ResultTableType` (General, CombatDamage, Crafting, Healing, Social, Perception, Defense, SpellEffect, Movement, ManaRecovery): what a power that names a table reads its result from |
+| Called rolls | The GM asking characters for a roll: how the GM calls for an extended action's step |
 | Battle map | Area templates, regions with triggers (damage, effects, darkness), map effects |
 | Skill chips in a Skillwire | A host item with a number of slots (`MaxChipSlots`) that takes one item type (skill chips; `ItemManagementService.MoveToContainerAsync` enforces it); what's slotted works while the host is equipped (`CharacterEdit` sets chip-granted skills from equipped Skillwires). Today it passes through only a granted skill |
 | Magic schools | `MagicSchools` table and admin pages (the list's Delete link goes to a page that doesn't exist) |
@@ -71,32 +152,37 @@ Water, Light, Life) are seeded.
 One settings type, used wherever a power is defined:
 - on a **skill definition** for spells, psionic powers and prayers (`Category` Spell / Psionic / Theology): the
   skill editor's Power section;
-- on an **item effect definition** for implants and gadgets: the item effect dialog's matching fields.
+- on an **item effect definition** for implants, gadgets and enchantments: the item effect dialog's matching
+  fields.
 
 | Setting | Meaning |
 |---|---|
-| Cost | The action (an ordinary action, a cost that isn't an action, free), and what it takes from pools (e.g. 2 Fire mana, 1 psi, battery charge) |
-| Check | None (an item just works), a skill roll vs a fixed TV, or a roll against the target (their defense, or a resistance roll) |
+| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge); spent whatever the roll |
+| Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |
+| Pump | The ordinary boost always; whether pure FAT can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (power, duration, range...) |
 | Delivery | Self, someone else (touch or range), an attack, an area, or a place |
-| What it does | An effect template, and/or damage (type and base) or healing; the check's SV scales it where the power says so |
-| Timing | The existing `Takes` settings and pre-use concentration (instant, full round, N rounds) |
-| Lasting | Instant, a duration, sustained by concentration (drain per round from FAT/VIT or a pool), or switched on until switched off (drain per time from a pool) |
+| What it does | An effect template; damage as normal SV damage (a damage type, armor absorbs) or a result from a named result table; healing, at once by SV or like medical treatment |
+| Timing | The existing `Takes` settings and pre-use concentration (instant, full round, N rounds), or an extended action (a ritual) |
+| Lasting | Instant, a duration, sustained by concentration (a drain tier per round), or switched on until switched off (drain per time from a pool) |
+| Triggers (items) | Switched on by hand, or by a condition: its wearer hurt, low health, combat starting |
 | Range, area | Range values like a weapon's; the area template's shape and size |
-| Tags | What kind of power it is (magical, psionic, divine, powered): what can stop it |
+| Tags | What kind of power it is (magical, psionic, divine, powered): what can suppress it |
 
 ### Pools
 
 One pool mechanic for every resource a power spends:
-- **On the character:** mana (one per school), and later psi, favor. A pool has a kind, current and max (from a
-  skill's level, an attribute, or fixed), and how it recovers (an action with a skill roll on a result table, rest,
-  a rate over time).
-- **On an item:** an implant's battery, a power cell, a torch's fuel, an enchantment's **charges**. The existing
-  fuel becomes the first item pool rather than staying a special case. Recovery is the pool's own: never (used up,
-  as a wand's last charge), on rest (a battery), by a power (a recharge spell), over time.
+- **On the character:** mana (one per school, max the school's mana skill level), and later psi or favor (a
+  psionic power may instead spend FAT). A pool has a kind, current and max (from a skill's level, an attribute,
+  or fixed), and recovers by its gather action (a skill roll on a result table, minutes, not in a fight) and a
+  full refill after a night's rest, unless its kind says otherwise.
+- **On an item:** an implant's battery, an energy weapon's power cell, a torch's fuel, an enchantment's
+  **charges**. The existing fuel becomes the first item pool rather than staying a special case. Recovery is the
+  pool's own: never (used up), on rest (a battery), by a power (a recharge spell), over time; an empty
+  enchantment stays as an inert gem or item that can be recharged.
 - **A source outside both:** another plane of existence, a deity (a prayer's), a power grid. The GM defines a
-  source; any number of items or characters draw on it; it may be unlimited, or limited and shared with its own
-  recovery; and it can be cut off (a planar disruption, a lost faith, a blackout), which stops what draws on it,
-  as suppression does.
+  source; any number of items or characters draw on it; it is unlimited unless the GM gives it a limit (then
+  shared, with its own recovery); and the GM can cut it off for a time (a planar disruption, a lost faith, a
+  blackout), which stops what draws on it, as suppression does.
 A pool on a character or an item is saved with it, so clone-on-save, concurrency and units of work work as for
 everything else; a source is its own record.
 
@@ -105,215 +191,142 @@ everything else; a source is its own record.
 The Skillwire generalized. An item can have **sockets** that take certain item types: skill chips in a Skillwire,
 gems or runes in a sword or a shield, later a mod in a gun. What's socketed works through its host: while the host
 is equipped, the socketed item's granted skills, bonuses, item effects (while equipped, on hit for a weapon,
-toggles) and powers work as if it were equipped. Moving something in or out goes through `ItemManagementService`
-and `EquipmentService` as slotting a chip does now (free out of combat, an action in combat). The Skillwire becomes
-the first host on this, with no change in how chips play.
+toggles) and powers work as if it were equipped. A chip is slotted as now (`ItemManagementService` and
+`EquipmentService`: free out of combat, an action in combat); setting an enchanted gem or rune in, or moving one to
+another item, is an extended action that risks the enchantment. The Skillwire becomes the first host on this, with
+no change in how chips play.
 
 ### One activation path
 
 `CombatService` (with a `PowerService` behind it if it grows) activates any power the same way:
 refusals (`CanAct`, AP, pools, suppression) → pay (`ActionPoints` and pools, one unit of work on the stored
-character) → the check, if any (`SkillEdit.AbilityScore` + boost + multiple-action penalty, the injected
+character) → the check, if any (`SkillEdit.AbilityScore` + boost + pump + multiple-action penalty, the injected
 `IDiceRoller`) → delivery:
-- self or someone else: the effect template onto the target (`EffectRecord`), healing through the healing path;
+- self or someone else: the effect template onto the target (`EffectRecord`), healing per the power;
 - an attack: the targeted exchange, the power building an attack the way a weapon does (damage type, range
   values, on-hit effect), so armor, defense, the map's facts, payments and refunds are the exchange's;
-- an area: the battle map's area template picks the targets; one roll, each target defends;
+- an area: the battle map's area template picks the targets; one roll, each target defends or resists;
 - a place: a scene region with its triggers and effects, lasting its duration or the concentration.
 
 `ItemActivationService`'s toggle and use move onto this path (an item's power has no check and a battery or no
-pool), so there is one way to activate anything. Casting time, full-round powers and sustaining use the existing
-concentration and full-round actions; nothing new.
+pool), so there is one way to activate anything, and an item power's trigger (hurt, low health, combat starting)
+activates it through the same path. Casting time, full-round powers and sustaining use the existing concentration
+and full-round actions; nothing new.
 
 ### Suppression
 
 A condition can stop powers with a tag: silence or an anti-magic field (magical), a null field (psionic), an EMP
 (powered). A suppressed power can't be activated, and its lasting effects pause while suppressed. Dispel is a
-power whose effect removes effects with a tag.
+power whose effect removes effects with a tag. A source cut off works the same way for whatever draws on it.
 
 ### Extended actions: rituals, hacking and other long undertakings
 
-Rocky 2026-12-12: ritual magic has many steps over a long time but major outcomes, and is perhaps most similar
-to hacking. Both have the same shape, and so do crafting a masterwork, enchanting an item (question 24),
-installing an implant and, in sci-fi, a long repair: one mechanic, built once.
+Rituals, hacking, crafting a masterwork, enchanting an item (and moving a gem), installing an implant and, in
+sci-fi, a long repair have the same shape: one mechanic, built once.
 
 An **extended action** is:
-- **Steps**, each a check (a skill or attribute against a TV) that takes time: rounds in a fight, minutes or hours
-  out of one, played out with the table's game time (time skips run it). A step may be anyone's: several
-  participants (a coven, a netrunner and a rigger) each take steps or help.
-- **Progress** toward a goal: each step's SV adds to it (or a step passes or fails, per the action); the action
-  succeeds when progress reaches its target.
-- **Opposition** that pushes back: a ward's strength, ICE, a rival caster or sysop, as a TV that may rise step by
-  step, or an opponent who acts.
-- **Risk** that builds with failed steps: a ritual destabilising, a hack's trace or alarm. Past a threshold, a
-  **complication** or **backlash** happens: an effect on the participants (magical backlash, biofeedback), lost
-  progress, the alarm raised, the action ruined.
-- **Costs**: pools spent along the way (mana from every participant, a battery), components used up (items
-  consumed, as ammunition is), concentration held throughout (breaking it pauses or ruins the action).
-- **The outcome**, when it succeeds: a power's delivery like any other (an effect template on someone, a scene
-  region on a place, a summoned NPC, an enchanted item), or for a hack or a craft its own result (a door opened,
-  data, an item made), scaled by the progress beyond the target where the action says so.
+- **Steps**, each a roll (a skill or attribute against the step's TV) that takes time: rounds in a fight, minutes
+  or hours out of one, played out with the table's game time (time skips run it). Several participants (a coven, a
+  netrunner and a rigger) take steps or help. Participants take steps from the Play page; the GM can also call
+  for a step's roll, as called rolls do.
+- **A running AV**: each step's SV, good or bad, adds to the action's AV. When the action ends, its outcome's
+  **SV = AV - TV** (the action's own TV), read like any SV (a result table, the outcome's strength).
+- **Opposition** that pushes back: a ward's strength, ICE, a rival caster or sysop, as a step TV that rises, or an
+  opponent who acts.
+- **Risk**: a track the app keeps and shows (a ritual's instability, a hack's alarm), rising with failed steps or
+  risky choices; **what happens as it rises is the GM's call** (a complication, backlash on the participants, the
+  action ruined).
+- **Costs**: each participant spends their own pool for their step; **components are consumed step by step**
+  (items used up as ammunition is); every participant holds concentration, and **any participant's break ruins
+  the ritual**.
+- **The outcome**: a power's delivery like any other (an effect template on someone, a scene region on a place, a
+  summoned NPC, an enchanted item), or for a hack or a craft its own result (a door opened, data, an item made),
+  scaled by its SV.
 
-#### Example: a hack (a proposal, to compare with Rocky's existing hacking system)
+Rituals are powers whose timing is an extended action instead of one check; the rest of the power (pools, tags,
+suppression, delivery) is the same. Called rolls, concentration, full-round actions and the time system already
+carry long actions; an extended action ties them together rather than replacing them.
+
+#### Example: a hack (a proposal, to compare with Rocky's hacking system)
 
 The netrunner jacks into a corporate system while the team works the building on the battle map, in the same
 rounds: the hack's clock and the fight's are one clock.
 
-- **The system** (set up by the GM): layers, each a step to get through: *Perimeter* (TV 8, target progress 4),
-  *Gateway* (TV 10, target 6), *Core* (TV 12, target 8). Some layers have ICE: a *Watchdog* that raises the alarm
-  by 1 each round it isn't dealt with, *Black ICE* that attacks the runner (biofeedback: FAT/VIT damage through the
-  ordinary damage path).
-- **Each round the runner picks an approach**, the choice that makes it a game: *Quiet* (AS -1, a failed step adds
-  1 alarm), *Fast* (normal AS, a failed step adds 2), *Brute force* (AS +2, every step adds 1 alarm, success or
-  not). The step's SV adds to the layer's progress; overflow carries into the next layer.
-- **Programs are powers on the runner's deck**: the cyberdeck is a host with sockets (sockets above), its programs
-  socketed chips, each a power spending the deck's battery (pools above): *Icebreaker* (an attack on ICE),
-  *Decoy* (alarm -2), *Cloak* (the next failed step adds no alarm). So hacking adds no activation code of its own.
-- **The alarm track**: 3 a sysop notices (the system gets a turn: it may lock a layer, add ICE, or call security,
-  which shows up on the battle map); 6 a trace starts (the runner's real location is found in N rounds unless they
-  jack out); 9 lockout: the runner is thrown out, taking biofeedback.
-- **Payoffs at the Core** are ordinary app actions: open a door on the scene (`DoorSetter`), loop the cameras
-  (the guards' sight on the map), turn a turret (an object token) against its owners, take data (a GM note or an
-  item).
-- **Helping**: a rigger with Electronics gives the runner +1; a teammate in meatspace protecting the runner's body
-  matters, because the body is on the map.
+- **The system** (set up by the GM): layers, each with a TV the running AV must reach to get through it:
+  *Perimeter* (AV 4), *Gateway* (AV 10), *Core* (AV 18, and the payoff's TV). Each step rolls against the layer's
+  step TV (8, 10, 12). Some layers have ICE: a *Watchdog* that raises the alarm each round it isn't dealt with,
+  *Black ICE* that attacks the runner (biofeedback: FAT/VIT damage through the ordinary damage path).
+- **Each round the runner picks an approach**, the choice that makes it a game: *Quiet* (AS -1, little alarm),
+  *Fast* (normal AS, more alarm on a failure), *Brute force* (AS +2, alarm on every step). The step's SV adds to
+  the running AV.
+- **Programs are powers on the runner's deck**: the cyberdeck is a host with sockets, its programs socketed
+  chips, each a power spending the deck's battery: *Icebreaker* (an attack on ICE), *Decoy* (alarm down),
+  *Cloak* (the next failed step raises no alarm). So hacking adds no activation code of its own.
+- **The alarm track** is shown to the GM, who decides what it means as it rises: a sysop noticing (the system
+  locks a layer, adds ICE, or calls security, who show up on the battle map), a trace starting, lockout with
+  biofeedback.
+- **Payoffs at the Core** are ordinary app actions, stronger with more SV: open a door on the scene
+  (`DoorSetter`), loop the cameras (the guards' sight on the map), turn a turret (an object token) against its
+  owners, take data (a GM note or an item).
+- **Helping**: a rigger with Electronics helps the runner's steps; a teammate in meatspace protecting the
+  runner's body matters, because the body is on the map.
 
 #### Example: a ritual (the same mechanic)
 
 A coven raises a ward around a keep before the siege.
 
-- **Setup**: the GM's ritual (or a ritual power): *Preparation* (components consumed: silver dust, a heartstone;
-  the circle drawn as a scene region), then *Invocation* steps, then the *Binding*.
-- **Each step** a participant rolls the ritual's skill; SV adds to progress (target 15 for the whole ward); every
-  step spends 1 mana from whoever takes it; all participants hold concentration.
-- **Opposition**: the Veil's resistance, TV 8 rising by 1 each step (the longer it goes, the harder it gets), or a
-  rival caster's counter-ritual (an opponent taking steps of their own).
-- **Instability** (the alarm track's twin): each failed step adds 1; at 3 a complication (a spirit drawn by the
-  power manifests: an NPC appears; or a wild effect lands on a participant); at 6 backlash: the power turns on the
-  circle (damage or an effect on every participant), and the ritual is ruined.
-- **Interruption**: a participant whose concentration breaks drops out; the others can go on at a higher TV, or
-  stop and keep their progress for one turn.
-- **The payoff**: the ward is a scene region with its effects (a barrier, darkness against intruders) lasting days;
-  more progress past the target makes it last longer.
-
-Rituals are powers whose activation is an extended action instead of one check; the rest of the power (pools,
-tags, suppression, delivery) is the same. Called rolls (the GM asking characters for a roll) already give the GM a
-way to ask each participant for a step, and concentration, full-round actions and the time system already carry
-long actions; an extended action ties them together rather than replacing them.
+- **Setup**: the ritual power (TV 15): the circle drawn as a scene region, then *Invocation* steps, then the
+  *Binding*.
+- **Each step** a participant rolls the ritual's skill against the Veil's resistance (TV 8, rising by 1 each step:
+  the longer it goes, the harder it gets) or a rival caster's counter-ritual; its SV adds to the running AV; the
+  step spends 1 mana from whoever takes it and consumes its components (silver dust, then a heartstone).
+- **Instability** rises with failed steps; the GM decides when a spirit drawn by the power manifests, a wild
+  effect lands on a participant, or backlash turns the power on the circle.
+- **Interruption**: if any participant's concentration breaks, the ritual is ruined.
+- **The payoff** at the Binding: SV = AV - 15; the ward is a scene region with its effects (a barrier, darkness
+  against intruders) lasting days, longer with more SV.
 
 ### What stays specific
 
-- **Magic:** schools, a mana pool per school, the spell XP tiers (SKILL_PROGRESSION.md).
-- **Psionics, prayers (later):** their pool kinds and anything genuinely their own (e.g. psionics spending FAT).
-- **Implants:** installation surgery, rejection, grades, maintenance; skill chips.
-- **Enchanting:** how an item becomes enchanted (the GM simply sets it up, or a process: a ritual power with time,
-  cost and a check, as installing an implant is a procedure); whether a gem or rune can be moved to another item.
-
-## Questions for Rocky
-
-Nothing below is decided; each has the current docs' or code's answer where there is one.
-
-**Shared**
-1. ~~Is the shared foundation the right scope: spells, psionics, prayers and item activations all as "powers" with
-   one settings type, one pool mechanic and one activation path?~~ Decided: yes, and superheroes someday too
-   ([Decisions](#decisions-rocky) 1).
-2. Pool recovery in general: an active "gather" action (a skill roll on a result table, taking minutes) and/or a
-   refill on rest or sleep (all of it, or a rate)? Per pool kind?
-3. Is a pool spent whatever the roll (like AP and FAT), or only on a success?
-4. A power's cost: an ordinary action (1 AP + 1 FAT or 2 AP, ends concentration and parry mode) plus its pool
-   cost, unless the power says otherwise (an item toggle that isn't an action, as now)?
-5. What a check rolls against, per power: a fixed TV (default 8) on yourself, an ally or an object; against an
-   unwilling target (a) their defense as against an attack, (b) a resistance roll (WIL/Focus), or (c) either,
-   chosen per power?
-6. "Pump": spending more for a stronger power. The existing boost (AP/FAT added to the roll), extra pool spent for
-   +SV, or both, per power?
-7. Damage powers through the weapon damage tables with a damage type (mostly Energy) and armor absorbing as for
-   weapons, not a separate spell damage table?
-8. Healing powers: heal by SV at once, or like medical treatment (heals when a concentration completes)?
-9. Sustained powers' drain: per power, using the concentration doc's tiers (minor 1 FAT, moderate 2 FAT, major
-   1 FAT + 1 VIT, epic 2 FAT + 2 VIT) or a pool?
-10. Area powers: one roll by the caster compared with each target's defense?
-11. Lasting powers on a place (wall of fire, fog, silence): battle map regions ending with their duration or the
-    caster's concentration; without a map, a note to the GM?
-12. Suppression by tag (silence/anti-magic, EMP, null field) as above?
-
-**Magic**
-13. A mana pool per school (the docs), and its max the school's mana skill level (not the mock's `Level * 2`)?
-14. Can a spell need mana from more than one school (`ManaRequirements` is a list)? I'd say no.
-15. Can a GM add schools that get mana and spells (the old enum couldn't)? I'd say yes.
-16. Who writes spells: the GM in the skill editor; and a small starter set per school (fire bolt, heal, light,
-    shield...)? The live database has none.
-
-**Implants and items**
-17. Should implant power be tracked at all (the implants doc's batteries: hours of use, recharge on 8 hours'
-    rest), as a pool on the item? And energy weapons' power cells, now ammunition, the same pool?
-18. Conditional activation (an implant that switches on when its wearer is hurt, at low health, when combat
-    starts): wanted, and later?
-
-**Psionics and prayers**
-19. Later, as data on this foundation; is psionics' resource a psi pool, FAT, or both? (Only so the pool design
-    doesn't rule it out.)
-
-**The old code**
-20. Once the stages cover what the old unwired magic code did, may it be retired with its tables
-    (`SpellCastingService`, resolvers, `ISpellEffect`, `EffectManager`, `CharacterEffects`, `EffectDefinitions`,
-    `SpellLocations`, `LocationEffects`, `CharacterMana`, `SpellDefinitions`)? You said never delete the magic work
-    while it was in progress. Retiring it also settles the review's "effect stacking and DoT ticks in the DAL"
-    item: those rules live only in `CharacterEffectDal`/`ItemEffectDal`, used only by `EffectManager`.
-
-**Enchantment** (added after Rocky's note on enchantment, 2026-12-12)
-21. Sockets as a generalized Skillwire: a host item with sockets for certain item types (gems, runes, chips),
-    whose socketed items' effects, bonuses, granted skills and powers work while the host is equipped?
-22. Charges: does a charged enchantment recharge (never, on rest, by a recharge power, over time), set per
-    enchantment? Does an empty one crumble or stay as an inert gem?
-23. Outside sources (a plane, a deity, a power grid): unlimited, or limited and shared by everything drawing on
-    them? Can the GM cut one off for a time (planar disruption), stopping its enchantments and prayers?
-24. Enchanting: does the GM just set an item up as enchanted, or is enchanting a process (a ritual power: time,
-    cost, a check, as an implant is installed)? Can a gem or rune be pried out and set into another item?
-
-**Extended actions: rituals and hacking** (added after Rocky's note on ritual magic, 2026-12-12)
-25. One extended-action mechanic for rituals, hacking, crafting projects, enchanting and implant installation, as
-    above?
-26. Progress: each step's SV adds up toward a target (degrees of success matter), or each step simply passes or
-    fails toward a number of successes? Per action?
-27. Risk and backlash: failed steps build risk (instability, trace) and past a threshold a complication or
-    backlash hits the participants; and what does a ritual's backlash typically do (FAT/VIT damage, an effect,
-    something the GM decides)?
-28. Participants: several characters taking steps, and helping each other (a bonus to another's step)? Does
-    every participant spend their own mana, and if one breaks concentration is the ritual paused, ruined, or does
-    it go on with the others?
-29. Who runs it: the GM steps it along (calling for each step's roll, as called rolls do), or the participants
-    take steps themselves, or both?
-30. Components: rituals that consume items (a rare herb, a gem), used up when the ritual starts, or as it goes?
+- **Magic:** schools, mana pools per school, the spell XP tiers (SKILL_PROGRESSION.md), the starter spells.
+- **Psionics, prayers (later):** their pool kinds (or FAT) and anything genuinely their own.
+- **Implants:** installation (an extended action), rejection, grades, maintenance; skill chips.
+- **Enchanting:** a ritual (an extended action) that binds a power and its pool (charges or a source) into an
+  item or a gem; moving a gem is another.
 
 ## Stages (one PR each)
 
-A first sketch; it changes with the answers. Each stage leaves the app working, and each shared piece is built
-once and used by everything after it.
+Each stage leaves the app working, and each shared piece is built once and used by everything after it.
 
 1. **Power settings.** The one settings type; the skill editor's Power section (spells first); schools with their
-   mana skills; the schools list's Delete fixed. No activation yet.
-2. **Pools.** The pool mechanic on characters (mana per school first), on items (fuel moved onto it; charges) and
-   outside sources; recovery by action, rest and time; the Play page shows a character's pools (the Magic tab mock
-   goes); NPC agents see them.
-3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, effect, healing,
-   casting time, sustaining); casting spells; item toggle and use moved onto it with no change in how items play.
-   Logged at the table.
+   mana skills; the schools list's Delete fixed. No activation yet. Alongside: the **draft starter spell list**
+   (a design doc for Rocky's review, not seeded yet).
+2. **Pools.** The pool mechanic on characters (mana per school first), on items (fuel moved onto it; batteries,
+   power cells, charges) and outside sources; gather and rest recovery; the Play page shows a character's pools
+   (the Magic tab mock goes); NPC agents see them.
+3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, boost and pump
+   with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); casting spells; item
+   toggle and use moved onto it with no change in how items play; item triggers (hurt, low health, combat
+   starting). Logged at the table.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks.** Through the targeted exchange, built like a weapon attack; damage through armor; on-hit
-   effects; the map's facts.
-6. **Area powers.** Map area templates pick targets; one roll, each target defends; map effects play.
+5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+   named result table; on-hit effects; the map's facts.
+6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
-8. **Extended actions.** Steps, progress, opposition, risk and backlash, participants, costs and components, over
-   game time; rituals as powers activated this way. Built so hacking, crafting projects, enchanting and implant
-   installation can use it later without a second mechanic.
-9. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
-10. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
+8. **Extended actions.** Steps, the running AV, opposition, the risk track for the GM, participants, per-step
+   costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
+   powers activated this way.
+9. **Enchanting.** A ritual that binds a power and its pool into an item or a gem; moving a gem as its own
+   extended action.
+10. **Starter spells.** The reviewed set, seeded per school.
+11. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
+12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
     taking a step in an extended action.
-11. **Retire the old magic code** (if question 20 says so), with its tables in a migration, which also takes the
-    effect rules out of the DAL.
+13. **Retire the old magic code** with its tables in a migration, which also takes the effect rules out of the
+    DAL.
 
-Psionics or prayers later: a pool kind, a skill category's Power section, their powers as data, and only what is
-genuinely theirs; a test then proves a psionic power runs through the same path as a spell.
+Hacking, crafting projects and implant installation use the extended action when they're built; psionics or
+prayers later are a pool kind, a skill category's Power section, their powers as data and only what is genuinely
+theirs, and a test then proves a psionic power runs through the same path as a spell.

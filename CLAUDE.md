@@ -131,7 +131,7 @@ Core design documents in `design/`:
 | `NPC_AGENT_MCP.md` | MCP endpoint for AI agents running NPCs: agent keys, tools, staged plan |
 | `TARGETED_EXCHANGE.md` | Who pays and refunds a targeted exchange's sides, retries, what pages do |
 | `BATTLE_MAP.md` | **Being built in stages** (its "Stages" says which are done): 2D map, tokens, vision, range/cover/movement from positions. Geometry is `GameMechanics/Map` |
-| `POWERS.md` | **Plan, not built** (questions for Rocky first; Rocky 2026-12-12: no duplicate code for similar capabilities): one foundation for anything activated (spells first; psionics, prayers, superheroes, implant/item activation and enchantments on the same settings, pools, sockets and activation path; rituals, hacking and other long undertakings as one extended-action mechanic); what of the old unwired magic code is usable |
+| `POWERS.md` | **Decided, not built** (Rocky answered all its questions 2026-12-12; his goal: no duplicate code for similar capabilities): one foundation for anything activated (spells first; psionics, prayers, superheroes, implant/item activation and enchantments on the same settings, pools, sockets and activation path; rituals, hacking and other long undertakings as one extended-action mechanic); what of the old unwired magic code is usable |
 | `CALLED_ROLLS.md` | Built (rules decided 2026-12-10; its "Built" sections say what each stage made): the GM calls for a roll (not an action, no concentration skills, dead/passed-out skipped, optional hidden TV), players answer in a modal with boosts, results to the GM and the logs |
 
 ## Build & Test Commands
