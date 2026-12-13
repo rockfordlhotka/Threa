@@ -143,7 +143,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 41. **Pricing is one calculation in GameMechanics** that gives the starter spells and the editor's suggested TV and
     cost (a TV from range, area, duration, extra SV and casting time; extra energy lowering it). His calculators are
     the starting point, not the rule: Rocky 2026-12-13, the 2021 calculator "was a concept - if we have something
-    better we should use it" (decision 49).
+    better we should use it" (decision 49). The proposal, fitted to his spells' TVs:
+    [POWER_PRICING.md](POWER_PRICING.md).
 42. **The RV tables** (RVr, RVs, RVa, RVe, RVx; his "RV values" chart) are the scales a power's outcome and
     duration read ("1 min per RVe", "2^RVe", RVx already doubling); the app has their numbers
     (`GameMechanics/Reference/ResultValues.cs`). A bad failure's entries in the chart also carry an AV penalty for
