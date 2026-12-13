@@ -15,7 +15,8 @@ public static class ManaSkills
 
     /// <summary>
     /// The Mana category, a magic skill at the Mana Recovery difficulty (SKILL_PROGRESSION.md: typical 6), read on
-    /// the Mana Recovery table against TV 6.
+    /// the Mana Recovery table against TV 6. (Threa.Dal can't reach GameMechanics' GameRules, so the numbers are
+    /// written here: the difficulties are SKILL_PROGRESSION.md's, the TV the old mana recovery doc's.)
     /// </summary>
     public static Skill Create(string skillId, string schoolName, string primaryAttribute) => new()
     {

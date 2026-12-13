@@ -204,6 +204,36 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         TagsText = JoinTags(tags);
     }
 
+    /// <summary>
+    /// Back to fresh settings: for a skill that stops being a power, so settings it no longer shows (or saves) can't
+    /// hold it back with their rules.
+    /// </summary>
+    internal void Reset()
+    {
+        PoolCosts.Clear();
+        Components.Clear();
+        GenericCost = 0;
+        Speed = PowerSpeed.Sorcery;
+        Gestures = false;
+        Vocals = false;
+        CheckKind = PowerCheckKind.FixedTV;
+        CheckTV = GameRules.StandardTV;
+        ResistWith = null;
+        Delivery = PowerDeliveryKind.Self;
+        Range = 0;
+        AreaMeters = null;
+        EffectTemplateId = null;
+        DamageType = null;
+        ResultTable = null;
+        Healing = PowerHealing.None;
+        PumpFatigue = false;
+        PumpBuys = PowerPumpBuys.None;
+        PumpDescription = null;
+        Lasting = PowerLastingKind.Instant;
+        SustainTier = PowerSustainTier.Minor;
+        TagsText = string.Empty;
+    }
+
     /// <summary>Gives the power its category's tag (a spell is magical) if it has no tags yet.</summary>
     internal void DefaultTagsFor(SkillCategory category)
     {
@@ -253,8 +283,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             var kind = (PowerCheckKind)context.InputPropertyValues[CheckKindProperty]!;
             var tv = (int)context.InputPropertyValues[CheckTVProperty]!;
-            if (kind == PowerCheckKind.FixedTV && (tv < 1 || tv > GameRules.MaxNoticeTV))
-                context.AddErrorResult($"A fixed TV is between 1 and {GameRules.MaxNoticeTV}.");
+            if (kind == PowerCheckKind.FixedTV && (tv < 1 || tv > GameRules.MaxPowerTV))
+                context.AddErrorResult($"A fixed TV is between 1 and {GameRules.MaxPowerTV}.");
             if (kind == PowerCheckKind.TargetResistance
                 && string.IsNullOrWhiteSpace((string?)context.InputPropertyValues[ResistWithProperty]))
                 context.AddErrorResult(ResistWithProperty,

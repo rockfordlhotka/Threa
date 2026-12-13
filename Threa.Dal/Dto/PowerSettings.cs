@@ -102,7 +102,7 @@ public class PowerCheck
 {
     public PowerCheckKind Kind { get; set; } = PowerCheckKind.FixedTV;
 
-    /// <summary>The TV of a fixed-TV check.</summary>
+    /// <summary>The TV of a fixed-TV check (default GameRules.StandardTV, 8; Threa.Dal can't reach GameRules).</summary>
     public int TV { get; set; } = 8;
 
     /// <summary>The attribute (e.g. <c>WIL</c>) or skill a target resists with.</summary>

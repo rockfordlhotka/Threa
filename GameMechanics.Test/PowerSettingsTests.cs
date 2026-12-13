@@ -184,6 +184,22 @@ public class PowerSettingsTests : TestBase
     }
 
     [TestMethod]
+    public async Task Category_SpellWithAnUnfinishedCostMadeKnowledge_SettingsResetAndSavable()
+    {
+        var skill = await NewSpellAsync();
+        skill.Power.PoolCosts.AddCost(string.Empty, 1, Services!.GetRequiredService<IChildDataPortal<PowerCostEdit>>());
+        skill.Power.Speed = PowerSpeed.Instant;
+        Assert.IsFalse(skill.IsValid);
+
+        skill.Category = SkillCategory.Knowledge;
+
+        Assert.IsTrue(skill.IsValid, Broken(skill) + Broken(skill.Power));
+        Assert.AreEqual(0, skill.Power.PoolCosts.Count);
+        Assert.AreEqual(PowerSpeed.Sorcery, skill.Power.Speed);
+        Assert.AreEqual(0, skill.Power.Tags.Count);
+    }
+
+    [TestMethod]
     [DataRow("mana:fire", "fire")]
     [DataRow("mana:", null)]
     [DataRow("battery", null)]
@@ -246,6 +262,38 @@ public class PowerSettingsTests : TestBase
 
         Assert.AreEqual("ITT", (await skills.GetSkillAsync("tide-gathering"))!.PrimaryAttribute);
         Assert.IsNull(await skills.GetSkillAsync("tide-mana"));
+    }
+
+    [TestMethod]
+    public async Task Create_SchoolWithNoIdOrName_NotSavable()
+    {
+        InitServices(seedData: false);
+        var school = await Services!.GetRequiredService<IDataPortal<MagicSchoolDefinitionEdit>>().CreateAsync();
+        StringAssert.Contains(Broken(school), "needs an id");
+        StringAssert.Contains(Broken(school), "needs a name");
+
+        school.Id = "storm";
+        school.Name = "Storm";
+
+        Assert.IsTrue(school.IsSavable, Broken(school));
+    }
+
+    [TestMethod]
+    public async Task Update_SchoolGivenANewManaSkillId_GetsThatSkill()
+    {
+        InitServices(seedData: false);
+        var portal = Services!.GetRequiredService<IDataPortal<MagicSchoolDefinitionEdit>>();
+        var school = await portal.CreateAsync();
+        school.Id = "storm";
+        school.Name = "Storm";
+        school = await school.SaveAsync();
+
+        school.ManaSkillId = "storm-gathering";
+        school = await school.SaveAsync();
+
+        var skill = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("storm-gathering");
+        Assert.AreEqual("Storm Mana", skill!.Name);
+        Assert.AreEqual(SkillCategory.Mana, skill.Category);
     }
 
     [TestMethod]

@@ -33,6 +33,9 @@ public static class GameRules
     /// </summary>
     public const int StandardTV = 8;
 
+    /// <summary>The highest TV a power's fixed-TV check may set (design/POWERS.md).</summary>
+    public const int MaxPowerTV = 30;
+
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
 

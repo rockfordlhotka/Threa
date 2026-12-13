@@ -195,9 +195,15 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>, Powers.IPo
                 LoadProperty(SightChosenProperty, true);
             return;
         }
-        // A skill made a power gets its category's tag (a spell is magical) unless it has tags already
-        if (propertyInfo == CategoryProperty && IsPower)
-            Power?.DefaultTagsFor(Category);
+        // A skill made a power gets its category's tag (a spell is magical) unless it has tags already; one that
+        // stops being a power drops its settings, which are no longer shown or saved and mustn't block a save
+        if (propertyInfo == CategoryProperty)
+        {
+            if (IsPower)
+                Power?.DefaultTagsFor(Category);
+            else
+                Power?.Reset();
+        }
         if (IsNew && !ReadProperty(SightChosenProperty)
             && (propertyInfo == IdProperty || propertyInfo == NameProperty || propertyInfo == CategoryProperty))
         {

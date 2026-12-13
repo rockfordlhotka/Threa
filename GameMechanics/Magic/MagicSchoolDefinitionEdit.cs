@@ -145,8 +145,16 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         BusinessRules.CheckRules();
     }
 
+    protected override void AddBusinessRules()
+    {
+        base.AddBusinessRules();
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(IdProperty) { MessageText = "A school needs an id." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(NameProperty) { MessageText = "A school needs a name." });
+    }
+
     [Insert]
-    private async Task Insert([Inject] IMagicSchoolDal dal, [Inject] ISkillDal skillDal, [Inject] IUnitOfWork unitOfWork)
+    [Update]
+    private async Task Save([Inject] IMagicSchoolDal dal, [Inject] ISkillDal skillDal, [Inject] IUnitOfWork unitOfWork)
     {
         if (string.IsNullOrWhiteSpace(ManaSkillId))
             using (BypassPropertyChecks)
@@ -154,7 +162,8 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         await unitOfWork.RunAsync(async () =>
         {
             await dal.SaveSchoolAsync(ToDto());
-            // A new school gets its mana gathering skill (design/POWERS.md decision 15), unless the GM made it already
+            // Every school has its mana gathering skill (design/POWERS.md decision 15): one made now if the skill it
+            // names (new, or changed by the GM) doesn't exist yet; a skill already there is kept as it is
             if (await skillDal.GetSkillAsync(ManaSkillId) is null)
             {
                 var skill = ManaSkills.Create(ManaSkillId, Name, ManaSkills.DefaultAttribute);
@@ -162,12 +171,6 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
                 await skillDal.SaveSkillAsync(skill);
             }
         });
-    }
-
-    [Update]
-    private async Task Update([Inject] IMagicSchoolDal dal)
-    {
-        await dal.SaveSchoolAsync(ToDto());
     }
 
     private MagicSchoolDefinition ToDto()
