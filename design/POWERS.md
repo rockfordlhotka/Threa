@@ -231,7 +231,8 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   and the TV of that roll.
 - **Extended actions** (decision 26; a ritual's: decisions 59-60): the TV of each step and the action's final TV, set
   per action (a hack's layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can
-  be tried.
+  be tried. A ritual's settings lift the ordinary power's limits that `PowerSettingsEdit` enforces now (a fixed TV of
+  at most 30, range and an area's radius of at most 10 km): decisions 52 and 59.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
 - **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
   `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells
