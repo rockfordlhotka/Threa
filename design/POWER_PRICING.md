@@ -1,6 +1,6 @@
-# Pricing a Power (DRAFT for Rocky's review)
+# Pricing a Power
 
-**Status: proposal, not built.** [POWERS.md](POWERS.md) decisions 41 and 49 ask for one pricing calculation in
+**Status: decided (Rocky 2026-12-13), not built.** [POWERS.md](POWERS.md) decisions 41 and 49 ask for one pricing calculation in
 GameMechanics: what TV, cost and difficulty a power should have, suggested in the skill editor and used for the
 starter spells. Rocky 2026-12-13: his 2021 calculator "was a concept - if we have something better we should use
 it". This is that model, built on his decisions 53-56: **casting is not powering**.
@@ -120,14 +120,18 @@ across (an 8 m radius in the settings).
   (Rocky 2026-12-13: "I am not married to the old spreadsheet - I'd rather rebalance it to meet my goals"): each
   takes the casting TV here, its big damage moved into power; his old TV is kept only for reference.
 
-## Questions for Rocky
+## Decided
 
-1. **The casting TV's shape:** harmful range and area at ½ per doubling (others ¼), a fixed built-in effect +1 TV a
-   point, hard control +3, a save -1, duration not priced?
-2. **The fail penalty from the cost** (F = 2 per colored + 1 per generic + 2 for X), as -1 AS for F rounds?
-3. **The difficulty bands** by TV (8 or less cantrip, 9-11 standard, 12-13 advanced, 14+ master)?
-4. **A limit on power?** Nothing caps X or the pump but the caster's FAT and VIT (and Drive rolls). Should one cast
-   take at most so much power (say, the spell skill's level, or 2x it)?
+Rocky 2026-12-13 accepted the casting TV's shape (harmful range and area at ½ per doubling, others ¼; a fixed
+built-in effect +1 TV a point; hard control +3; a save -1; duration not priced), the fail penalty from the cost (-1 AS
+for F rounds), and the difficulty bands. **No cap on power** ("let's try with no caps"): a cast takes as much power
+as the caster can pour in, limited only by their mana, FAT and VIT (through Drive). A failed cast loses the power it
+was given (decision 3: spent whatever the roll), which is the price of a big one going wrong; the fail penalty stays
+the cost's own (its X term is a flat 2 however much was poured).
+
+**Rituals** gather more power over a longer time; see [POWERS.md](POWERS.md) "Details to settle", extended actions:
+the proposal is that a ritual's TV is priced as any casting (what it does, reach past 10 km included) and its size
+is power gathered over its steps, whose price is risk, not TV.
 
 ## The comparison
 

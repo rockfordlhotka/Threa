@@ -206,6 +206,10 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     target(s) to avoid or reduce the effect"): the cast rolls against the spell's TV; on a success each target
     defends or resists against the cast's AV. The check settings gain the casting TV beside the save (stage 3).
 56. **An area is a diameter** on the distance scale (Rocky: "Area is a diameter"): area 4 is 16 m across.
+57. **Pricing is decided** ([POWER_PRICING.md](POWER_PRICING.md)): the casting TV's shape, the fail penalty from the
+    cost, the difficulty bands by TV.
+58. **No cap on power** (Rocky: "let's try with no caps"): a cast takes as much power as the caster can pour in,
+    limited only by their mana, FAT and VIT (through Drive).
 
 ## Details to settle in their stage
 
@@ -214,6 +218,13 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   and the TV of that roll.
 - **Extended actions** (decision 26): the TV of each step and the action's final TV, set per action (a hack's
   layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
+- **A ritual's power** (Rocky 2026-12-13: rituals "should be able to pull more power together over a longer time - I
+  don't know if that raises the TV, or just the power?"). Proposal: **just the power**, with risk as its price. The
+  ritual's TV is priced as any casting (what it does; reach past 10 km keeps adding, decision 52). Its power is
+  gathered over its steps: each participant pours in their own mana, FAT and VIT (Drive), and outside sources
+  (decision 23) and stored power (a charged gem) can feed it; no cap (decision 58). The power held is the ritual's
+  risk (decision 27's track): the more it holds, the worse the backlash when it breaks (decision 28: a broken
+  concentration ruins it), the GM deciding what that does.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
 - **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
   `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells
