@@ -1,6 +1,6 @@
 # Powers: Magic, Psionics, Prayers and Activated Items
 
-**Status: decided, not built** (Rocky answered every question 2026-12-12, and described the MtG-like magic model; see [Decisions](#decisions-rocky)).
+**Status: decided, not built** (Rocky answered every question 2026-12-12, described the MtG-like magic model and the casting trade-offs; see [Decisions](#decisions-rocky)).
 The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
@@ -119,6 +119,20 @@ enchantment cards, but a lot of the other cards really fit quite well")
 35. **The starter spells draw on MtG's instants and sorceries** (summoning and enchantment cards are out: no
     summoned creatures, no auras), with their own Threa names and wording: the mechanics, not the cards.
 
+**Casting faster and with fewer extras** (Rocky 2026-12-12/13: "a spell can be cast in less time or without
+components or gestures or vocals by having the spell's TV be higher. Basically, the idea is that a novice needs to
+do all the extras, but a high level caster can skip them because they can generate a higher AS/AV"; and "some
+spells (instants) require a _phase_ in a round, while normal spells require n rounds")
+36. **Requirements:** a spell's full casting has its **casting time**, **components**, **gestures** and **vocals**.
+    A caster may skip gestures, vocals or components, each **+2 TV**: a fixed rule, the same for every spell.
+37. **The time ladder:** an instant takes **a phase** (one action in the round timeline's phase it's cast in); a
+    normal spell takes **n rounds** (casting-time concentration); a full round lies between. Each step down the
+    ladder (n rounds → n-1 ... → a full round → a phase) is **+2 TV**, and **any spell can come down to a phase**.
+38. **Instants are cast in any phase you act in** (including phases bought back or forward) **and as reactions**:
+    as your active defense when attacked (paid as a defense is), or to counter a spell as it's cast.
+39. **A subtle cast is unnoticed:** with no gestures and no vocals, the table's log doesn't name the caster (the
+    effect may still be seen); the GM sees it in a GM-only line.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -176,7 +190,8 @@ One settings type, used wherever a power is defined:
 | Setting | Meaning |
 |---|---|
 | Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each; spent whatever the roll |
-| Speed | Instant (castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
+| Speed | Instant (takes a phase; castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
+| Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped, or the time shortened a step, for +2 TV |
 | Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |
 | Pump | The ordinary boost on the roll always; after a success, whether straight FAT ("f") can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (damage, duration, range...) |
 | Delivery | Self, someone else (touch or range), an attack, an area, or a place |
@@ -232,11 +247,25 @@ pool), so there is one way to activate anything, and an item power's trigger (hu
 activates it through the same path. Casting time, full-round powers and sustaining use the existing concentration
 and full-round actions; nothing new.
 
+### Action options
+
+Rocky's casting rule (decisions 36-37) is one case of a pattern that recurs: **an option chosen when acting that
+changes the TV and something else**. Casting: skip gestures, vocals or components, or shorten the time, +2 TV
+each. A hack's step: Quiet, Fast or Brute force (AS, alarm). A ritual step: skip its components. Later perhaps a
+called shot. So it's one mechanic, built once: a power (or an extended action's step) offers **options**, each with
+its TV change and what it changes (time, cost, components used, noticeability, risk); the activation path applies
+the chosen ones before the roll, and the cast screen shows them beside the boost with the resulting TV, so the
+trade is seen before rolling. A higher TV means a lower SV, so a quick, silent fire bolt is a weaker fire bolt:
+the existing math prices it.
+
 ### Suppression
 
-A condition can stop powers with a tag: silence or an anti-magic field (magical), a null field (psionic), an EMP
-(powered). A suppressed power can't be activated, and its lasting effects pause while suppressed. Dispel is a
-power whose effect removes effects with a tag. A source cut off works the same way for whatever draws on it.
+Two kinds:
+- **Conditions block requirements, not magic.** Gagged or silenced: no vocals; bound or grappled: no gestures; no
+  components to hand: none. The caster can still cast by skipping what's blocked, at its +2 TV (decision 36).
+- **Suppression by tag** stops a whole kind of power: an anti-magic field (magical), a null field (psionic), an EMP
+  (powered). A suppressed power can't be activated, and its lasting effects pause while suppressed. Dispel is a
+  power whose effect removes effects with a tag. A source cut off works the same way for whatever draws on it.
 
 ### Extended actions: rituals, hacking and other long undertakings
 
@@ -307,7 +336,7 @@ A coven raises a ward around a keep before the siege.
 
 ### What stays specific
 
-- **Magic:** schools (colors), mana pools per school, generic mana, instants and sorceries, the spell XP tiers
+- **Magic:** schools (colors), mana pools per school, generic mana, instants and sorceries, the casting requirements and time ladder, the spell XP tiers
   (SKILL_PROGRESSION.md), the starter spells.
 - **Psionics, prayers (later):** their pool kinds (or FAT) and anything genuinely their own.
 - **Implants:** installation (an extended action), rejection, grades, maintenance; skill chips.
@@ -326,9 +355,10 @@ Each stage leaves the app working, and each shared piece is built once and used 
    power cells, charges) and outside sources; gather and rest recovery; the Play page shows a character's pools
    (the Magic tab mock goes); NPC agents see them.
 3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, boost and pump
-   with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); casting spells; item
-   toggle and use moved onto it with no change in how items play; item triggers (hurt, low health, combat
-   starting). Logged at the table.
+   with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); **action options**
+   (skipping requirements and shortening casting time down the ladder, +2 TV each; conditions that block a
+   requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
+   how items play; item triggers (hurt, low health, combat starting). Logged at the table.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
@@ -337,13 +367,14 @@ Each stage leaves the app working, and each shared piece is built once and used 
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped).
 6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
-8. **Extended actions.** Steps, the running AV, opposition, the risk track for the GM, participants, per-step
+8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
    powers activated this way.
 9. **Enchanting.** A ritual that binds a power and its pool into an item or a gem; moving a gem as its own
    extended action.
 10. **Starter spells.** The reviewed set, seeded per school.
-11. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
+11. **Suppression by tag.** Anti-magic, null fields, EMP; a source cut off; dispel. (Conditions that block a
+    requirement come with stage 3.)
 12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
     taking a step in an extended action.
 13. **Retire the old magic code** with its tables in a migration, which also takes the effect rules out of the
