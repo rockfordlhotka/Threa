@@ -48,7 +48,7 @@ internal static class SchemaInitializer
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
         new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
         new(25, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
-        new(26, "Powers: the Shadow school, and a mana gathering skill for every school", AddShadowSchoolAndManaSkills),
+        new(26, "Powers: the Dark school, and a mana gathering skill for every school", AddDarkSchoolAndManaSkills),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -900,10 +900,10 @@ internal static class SchemaInitializer
     // design/POWERS.md decisions 13 and 34: the fifth core school, and each school's mana gathering skill (its
     // level is the school's max mana). A school the GM added gets one too (its ManaSkillId, else "<id>-mana").
     // INSERT OR IGNORE: a GM's own skill or school with the same id is kept.
-    private static void AddShadowSchoolAndManaSkills(SqliteConnection connection, SqliteTransaction transaction)
+    private static void AddDarkSchoolAndManaSkills(SqliteConnection connection, SqliteTransaction transaction)
     {
-        var shadow = MagicSchoolDal.ShadowSchool();
-        InsertNamedJson(connection, transaction, "MagicSchools", shadow.Id, shadow.Name, JsonSerializer.Serialize(shadow));
+        var dark = MagicSchoolDal.DarkSchool();
+        InsertNamedJson(connection, transaction, "MagicSchools", dark.Id, dark.Name, JsonSerializer.Serialize(dark));
 
         var schools = new List<MagicSchoolDefinition>();
         using (var read = connection.CreateCommand())

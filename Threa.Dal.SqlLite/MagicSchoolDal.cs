@@ -129,14 +129,15 @@ public class MagicSchoolDal : IMagicSchoolDal
     }
 
     /// <summary>
-    /// The fifth core school (design/POWERS.md decision 34: black's themes), added by migration 26. Not in
+    /// The fifth core school (design/POWERS.md decision 34: black's themes), added by migration 26. Rocky
+    /// 2026-12-13: it is Dark; the name Shadow is kept for something else later. Not in
     /// <see cref="GetHardcodedSchools"/>, which is migration 2's seed.
     /// </summary>
-    internal static MagicSchoolDefinition ShadowSchool() => new()
+    internal static MagicSchoolDefinition DarkSchool() => new()
     {
-        Id = "shadow", Name = "Shadow", Description = "Shadow magic deals in death, drain and curses: power taken at a price.",
-        ShortDescription = "Necromancy, drain and curses", ColorCode = "#4B0082", IsActive = true, IsCore = true,
-        ManaSkillId = "shadow-mana", DisplayOrder = 5, TypicalSpellTypes = "Drain, curses, fear, necromancy"
+        Id = "dark", Name = "Dark", Description = "Dark magic is necromancy and darkness: death, drain and curses, power taken at a price.",
+        ShortDescription = "Necromancy and darkness", ColorCode = "#4B0082", IsActive = true, IsCore = true,
+        ManaSkillId = "dark-mana", DisplayOrder = 5, TypicalSpellTypes = "Darkness, drain, curses, fear, necromancy"
     };
 
     /// <summary>
@@ -149,6 +150,6 @@ public class MagicSchoolDal : IMagicSchoolDal
         ["water"] = "INT/ITT",
         ["light"] = "WIL/SOC",
         ["life"] = "STR/ITT",
-        ["shadow"] = "INT/PHY"
+        ["dark"] = "INT/PHY"
     };
 }

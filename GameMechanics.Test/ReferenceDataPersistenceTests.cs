@@ -172,7 +172,7 @@ public class ReferenceDataPersistenceTests : TestBase
         var schools = await dal.GetAllSchoolsAsync();
 
         CollectionAssert.AreEqual(
-            new[] { "fire", "water", "light", "life", "shadow" },
+            new[] { "fire", "water", "light", "life", "dark" },
             schools.Select(s => s.Id).ToArray());
         Assert.IsTrue(schools.All(s => s.IsCore && s.IsActive));
         Assert.AreEqual("water-mana", schools.Single(s => s.Id == "water").ManaSkillId);

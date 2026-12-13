@@ -7,7 +7,7 @@ namespace Threa.Dal.Dto;
 public class MagicSchoolDefinition
 {
     /// <summary>
-    /// Unique identifier for the school (e.g., "fire", "water", "shadow").
+    /// Unique identifier for the school (e.g., "fire", "water", "dark").
     /// </summary>
     public string Id { get; set; } = string.Empty;
 

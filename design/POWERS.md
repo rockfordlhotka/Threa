@@ -115,8 +115,9 @@ enchantment cards, but a lot of the other cards really fit quite well")
 33. **Instants and sorceries:** a spell says whether it can be cast as a **reaction** (an instant: as your defense
     against an attack, or in response to someone else's spell to counter it) or only as your own action (a
     sorcery).
-34. **A fifth school, Shadow/Death** (black's themes: necromancy, drain, curses), seeded with its mana skill
-    beside Fire, Water, Light and Life (roughly red, blue, white, green).
+34. **A fifth school, Dark** (black's themes: necromancy and darkness, drain, curses), seeded with its mana skill
+    beside Fire, Water, Light and Life (roughly red, blue, white, green). Rocky 2026-12-13: green is **Life**, and
+    black is **Dark**, not Shadow: "let's reserve Shadow for something cool".
 35. **The starter spells draw on MtG's instants and sorceries** (summoning and enchantment cards are out: no
     summoned creatures, no auras), with their own Threa names and wording: the mechanics, not the cards.
 
@@ -133,6 +134,15 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     as your active defense when attacked (paid as a defense is), or to counter a spell as it's cast.
 39. **A subtle cast is unnoticed:** with no gestures and no vocals, the table's log doesn't name the caster (the
     effect may still be seen); the GM sees it in a GM-only line.
+
+**Rocky's own spell sheets** (2026-12-13: his spell lists and spell-pricing calculators, kept outside the repo)
+40. **X is paid before the roll.** A spell with a variable cost (`X` in a cost such as `{2}{F}{F}{X}`) has the
+    caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3).
+41. **Pricing comes from his calculators:** the starter spells and the editor's suggested TV and cost are worked
+    out from his pricing sheets (a TV from range, area, duration, extra SV and casting time; extra energy lowering
+    it), in one place in GameMechanics. Their details are settled in the stage that builds them.
+42. **The RV tables** (RVr, RVs, RVa, RVe, RVx; his "RV values" chart) are the scales a power's outcome and
+    duration read ("1 min per RVe", "2^RVx"); the app already has them (`GameMechanics/Reference/ResultValues.cs`).
 
 ## Details to settle in their stage
 
@@ -365,9 +375,9 @@ A coven raises a ward around a keep before the siege.
   `ActionResolver` reads it).
 - **The skill editor's Power section** is the `PowerSettingsEditor` component (`Threa.Client/Components/Shared`),
   rows of its owner's form table, so the item effect dialog can use the same one later.
-- **Schools and mana skills** (migration 26): the fifth core school, **Shadow**; every school gets its mana
+- **Schools and mana skills** (migration 26): the fifth core school, **Dark**; every school gets its mana
   gathering skill (`ManaSkills.Create`: the Mana category, a magic skill at difficulty 6/9, the Mana Recovery table
-  at TV 6), with Rocky's attributes per color (Fire END/WIL, Water INT/ITT, Light WIL/SOC, Life STR/ITT, Shadow
+  at TV 6), with Rocky's attributes per color (Fire END/WIL, Water INT/ITT, Light WIL/SOC, Life STR/ITT, Dark
   INT/PHY; `MagicSchoolDal.ManaAttributes`); a school the GM had added gets one with WIL; a skill already there under
   the id is kept. A school the GM adds now gets its mana skill when it's saved (`MagicSchoolDefinitionEdit`, one unit
   of work; its `ManaSkillId` defaults to `<id>-mana`).
@@ -381,7 +391,7 @@ A coven raises a ward around a keep before the siege.
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
 
 1. **Power settings.** The one settings type (colored and generic mana, speed); the skill editor's Power section
-   (spells first); schools with their mana skills, and the fifth school (Shadow/Death) seeded; the schools list's
+   (spells first); schools with their mana skills, and the fifth school (Dark) seeded; the schools list's
    Delete fixed. No activation yet. Alongside: the **draft starter spell list** (MtG's instants and sorceries as
    the model; a design doc for Rocky's review, not seeded yet).
 2. **Pools.** The pool mechanic on characters (mana per school first), on items (fuel moved onto it; batteries,

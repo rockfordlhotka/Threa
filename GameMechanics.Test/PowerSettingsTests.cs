@@ -215,7 +215,7 @@ public class PowerSettingsTests : TestBase
     [DataRow("water", "Water Mana", "INT/ITT")]
     [DataRow("light", "Light Mana", "WIL/SOC")]
     [DataRow("life", "Life Mana", "STR/ITT")]
-    [DataRow("shadow", "Shadow Mana", "INT/PHY")]
+    [DataRow("dark", "Dark Mana", "INT/PHY")]
     public async Task Schema_EachCoreSchool_HasItsManaSkill(string school, string name, string attributes)
     {
         InitServices(seedData: false);
