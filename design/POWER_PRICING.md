@@ -129,9 +129,9 @@ as the caster can pour in, limited only by their mana, FAT and VIT (through Driv
 was given (decision 3: spent whatever the roll), which is the price of a big one going wrong; the fail penalty stays
 the cost's own (its X term is a flat 2 however much was poured).
 
-**Rituals** gather more power over a longer time; see [POWERS.md](POWERS.md) "Details to settle", extended actions:
-the proposal is that a ritual's TV is priced as any casting (what it does, reach past 10 km included) and its size
-is power gathered over its steps, whose price is risk, not TV.
+**Rituals** gather more power over a longer time; decided as [POWERS.md](POWERS.md) decisions 59-60:
+a ritual's TV is priced as any casting (what it does, reach past 10 km included; not capped at 30) and its size
+is power gathered over its steps, whose price is risk, not TV; each step rolls against a fixed step TV.
 
 ## The comparison
 
