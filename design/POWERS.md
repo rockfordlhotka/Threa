@@ -211,20 +211,28 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 58. **No cap on power** (Rocky: "let's try with no caps"): a cast takes as much power as the caster can pour in,
     limited only by their mana, FAT and VIT (through Drive).
 
+**Rituals** (Rocky 2026-12-13, answering "do rituals have one TV or one per step?": "I think the backlash risk is
+sufficient. yes proceed")
+59. **A ritual gathers power, not TV.** Rituals "should be able to pull more power together over a longer time":
+    its power is gathered over its steps (each participant's own mana, FAT and VIT through Drive; outside sources,
+    decision 23; stored power such as a charged gem), with no cap (decision 58). Its TV is priced as any casting
+    (what it does; reach past 10 km keeps adding, decision 52) and **isn't capped at 30** (`GameRules.MaxPowerTV`
+    is an ordinary power's cap), so a ritual can reach orbit or another planet.
+60. **Both kinds of TV, as decision 26:** each step rolls against the **step's TV**, a fixed one (the standard TV 8
+    unless the ritual sets another; the casting options apply to a step, such as skipping its components for +1);
+    its SV adds to the running AV; at the end the outcome is the running AV - **the ritual's TV**. The step TV
+    **doesn't rise with the power held**: the backlash risk is power's only price. The power held is the ritual's
+    risk (decision 27's track): the more it holds, the worse the backlash when a broken concentration ruins it
+    (decision 28), the GM deciding what that does.
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
 - **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
   and the TV of that roll.
-- **Extended actions** (decision 26): the TV of each step and the action's final TV, set per action (a hack's
-  layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
-- **A ritual's power** (Rocky 2026-12-13: rituals "should be able to pull more power together over a longer time - I
-  don't know if that raises the TV, or just the power?"). Proposal: **just the power**, with risk as its price. The
-  ritual's TV is priced as any casting (what it does; reach past 10 km keeps adding, decision 52). Its power is
-  gathered over its steps: each participant pours in their own mana, FAT and VIT (Drive), and outside sources
-  (decision 23) and stored power (a charged gem) can feed it; no cap (decision 58). The power held is the ritual's
-  risk (decision 27's track): the more it holds, the worse the backlash when it breaks (decision 28: a broken
-  concentration ruins it), the GM deciding what that does.
+- **Extended actions** (decision 26; a ritual's: decisions 59-60): the TV of each step and the action's final TV, set
+  per action (a hack's layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can
+  be tried. A ritual's settings lift the ordinary power's limits that `PowerSettingsEdit` enforces now (a fixed TV of
+  at most 30, range and an area's radius of at most 10 km): decisions 52 and 59.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
 - **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
   `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells
