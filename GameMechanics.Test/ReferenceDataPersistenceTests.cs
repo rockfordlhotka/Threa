@@ -172,7 +172,7 @@ public class ReferenceDataPersistenceTests : TestBase
         var schools = await dal.GetAllSchoolsAsync();
 
         CollectionAssert.AreEqual(
-            new[] { "fire", "water", "light", "life" },
+            new[] { "fire", "water", "light", "life", "shadow" },
             schools.Select(s => s.Id).ToArray());
         Assert.IsTrue(schools.All(s => s.IsCore && s.IsActive));
         Assert.AreEqual("water-mana", schools.Single(s => s.Id == "water").ManaSkillId);
@@ -184,22 +184,22 @@ public class ReferenceDataPersistenceTests : TestBase
         var provider = InitServices();
         await provider.GetRequiredService<IMagicSchoolDal>().SaveSchoolAsync(new MagicSchoolDefinition
         {
-            Id = "shadow",
-            Name = "Shadow",
-            Description = "Darkness and concealment.",
-            ManaSkillId = "shadow-mana",
+            Id = "storm",
+            Name = "Storm",
+            Description = "Wind and lightning.",
+            ManaSkillId = "storm-mana",
             DisplayOrder = 5
         });
 
         using var restartedProvider = Restart();
         var dal = restartedProvider.GetRequiredService<IMagicSchoolDal>();
-        var shadow = await dal.GetSchoolAsync("shadow");
+        var storm = await dal.GetSchoolAsync("storm");
 
-        Assert.IsNotNull(shadow);
-        Assert.AreEqual("Darkness and concealment.", shadow.Description);
-        Assert.AreEqual("shadow-mana", shadow.ManaSkillId);
-        Assert.IsFalse(shadow.IsCore);
-        Assert.AreEqual(5, (await dal.GetAllSchoolsAsync()).Count);
+        Assert.IsNotNull(storm);
+        Assert.AreEqual("Wind and lightning.", storm.Description);
+        Assert.AreEqual("storm-mana", storm.ManaSkillId);
+        Assert.IsFalse(storm.IsCore);
+        Assert.AreEqual(6, (await dal.GetAllSchoolsAsync()).Count);
     }
 
     [TestMethod]
@@ -220,7 +220,7 @@ public class ReferenceDataPersistenceTests : TestBase
         Assert.IsNotNull(reloaded);
         Assert.AreEqual("#000000", reloaded.ColorCode);
         Assert.IsFalse(reloaded.IsActive);
-        Assert.AreEqual(4, (await restarted.GetAllSchoolsAsync()).Count);
+        Assert.AreEqual(5, (await restarted.GetAllSchoolsAsync()).Count);
     }
 
     [TestMethod]
@@ -228,14 +228,14 @@ public class ReferenceDataPersistenceTests : TestBase
     {
         var provider = InitServices();
         var dal = provider.GetRequiredService<IMagicSchoolDal>();
-        await dal.SaveSchoolAsync(new MagicSchoolDefinition { Id = "shadow", Name = "Shadow" });
-        await dal.DeleteSchoolAsync("shadow");
+        await dal.SaveSchoolAsync(new MagicSchoolDefinition { Id = "storm", Name = "Storm" });
+        await dal.DeleteSchoolAsync("storm");
 
         using var restartedProvider = Restart();
         var restarted = restartedProvider.GetRequiredService<IMagicSchoolDal>();
 
-        Assert.IsNull(await restarted.GetSchoolAsync("shadow"));
-        Assert.AreEqual(4, (await restarted.GetAllSchoolsAsync()).Count);
+        Assert.IsNull(await restarted.GetSchoolAsync("storm"));
+        Assert.AreEqual(5, (await restarted.GetAllSchoolsAsync()).Count);
     }
 
     [TestMethod]
@@ -270,7 +270,7 @@ public class ReferenceDataPersistenceTests : TestBase
         first.Clear();
 
         var second = await dal.GetAllSchoolsAsync();
-        Assert.AreEqual(4, second.Count);
+        Assert.AreEqual(5, second.Count);
         Assert.IsFalse(second.Any(s => s.Name == "mutated"));
     }
 }

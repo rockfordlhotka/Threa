@@ -1,7 +1,8 @@
 # Powers: Magic, Psionics, Prayers and Activated Items
 
-**Status: decided, not built** (Rocky answered every question 2026-12-12, described the MtG-like magic model and the casting trade-offs; see [Decisions](#decisions-rocky)).
-The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+**Status: being built, stage by stage** (Rocky answered every question 2026-12-12, described the MtG-like magic
+model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings));
+nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -342,6 +343,38 @@ A coven raises a ward around a keep before the siege.
 - **Implants:** installation (an extended action), rejection, grades, maintenance; skill chips.
 - **Enchanting:** a ritual (an extended action) that binds a power and its pool (charges or a source) into an
   item or a gem; moving a gem is another.
+
+## Built (stage 1): power settings
+
+- **The settings** are `PowerSettings` (`Threa.Dal/Dto/PowerSettings.cs`), kept on a skill definition as
+  `Skill.Power` (null for a skill that isn't a power): pool costs (`PowerPoolCost`, a pool kind and an amount;
+  a school's mana is `PowerPools.Mana(schoolId)`, `"mana:fire"`), generic cost, speed (`PowerSpeed` Sorcery /
+  Instant), requirements (gestures, vocals, components: item template and quantity), check (`PowerCheckKind`:
+  none, fixed TV, the target's defense, the target's resistance with an attribute or skill), delivery
+  (`PowerDeliveryKind` self / other / attack / area / place, a range value, a radius), outcome (an effect
+  template, an SV damage type, a result table, `PowerHealing`), pump (straight FAT, `PowerPumpBuys`, the GM's
+  words), lasting (`PowerLastingKind`, a sustain tier), tags (`PowerTags`: magical, psionic, divine, powered).
+  How long it takes is the skill's own `Takes` (a phase is one action).
+- **Editing** is `SkillDefinitionEdit.Power`, a `PowerSettingsEdit` child (`GameMechanics/Powers`) with its rules
+  (generic cost 0+, a fixed TV 1-30, a resistance names what resists, an area or place has a radius, pumped FAT
+  says what it buys, each cost has a pool and 1+, each component an item and 1+). Its owner (`IPowerOwner`) is
+  told when the speed changes: **an instant takes one action** is a rule on the skill's `Takes`. A skill made a
+  power gets its category's tag (`PowerTags.DefaultFor`: a spell is magical); only a power's category saves the
+  settings (`PowerSkills.IsPowerCategory`). The old pump flags on `Skill` (`CanPumpWithFatigue`,
+  `CanPumpWithMana`, `PumpDescription`) are gone; `ManaRequirements` stays until stage 13 (only the unwired
+  `ActionResolver` reads it).
+- **The skill editor's Power section** is the `PowerSettingsEditor` component (`Threa.Client/Components/Shared`),
+  rows of its owner's form table, so the item effect dialog can use the same one later.
+- **Schools and mana skills** (migration 26): the fifth core school, **Shadow**; every school gets its mana
+  gathering skill (`ManaSkills.Create`: the Mana category, a magic skill at difficulty 6/9, the Mana Recovery table
+  at TV 6), with Rocky's attributes per color (Fire END/WIL, Water INT/ITT, Light WIL/SOC, Life STR/ITT, Shadow
+  INT/PHY; `MagicSchoolDal.ManaAttributes`); a school the GM had added gets one with WIL; a skill already there under
+  the id is kept. A school the GM adds now gets its mana skill when it's saved (`MagicSchoolDefinitionEdit`, one unit
+  of work; its `ManaSkillId` defaults to `<id>-mana`).
+- **The schools list's Delete** goes to a confirm page (`MagicSchoolDelete`, as skills and items have); the school's
+  mana skill and spells stay.
+- **The starter spells** are drafted for Rocky's review in [STARTER_SPELLS.md](STARTER_SPELLS.md) (not seeded;
+  stage 10 seeds the reviewed set).
 
 ## Stages (one PR each)
 

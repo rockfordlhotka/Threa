@@ -146,10 +146,33 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
     }
 
     [Insert]
-    [Update]
-    private async Task Save([Inject] IMagicSchoolDal dal)
+    private async Task Insert([Inject] IMagicSchoolDal dal, [Inject] ISkillDal skillDal, [Inject] IUnitOfWork unitOfWork)
     {
-        var dto = new MagicSchoolDefinition
+        if (string.IsNullOrWhiteSpace(ManaSkillId))
+            using (BypassPropertyChecks)
+                ManaSkillId = ManaSkills.IdFor(Id);
+        await unitOfWork.RunAsync(async () =>
+        {
+            await dal.SaveSchoolAsync(ToDto());
+            // A new school gets its mana gathering skill (design/POWERS.md decision 15), unless the GM made it already
+            if (await skillDal.GetSkillAsync(ManaSkillId) is null)
+            {
+                var skill = ManaSkills.Create(ManaSkillId, Name, ManaSkills.DefaultAttribute);
+                skill.Sight = SkillSightDefaults.For(skill.Id, skill.Name, skill.Category);
+                await skillDal.SaveSkillAsync(skill);
+            }
+        });
+    }
+
+    [Update]
+    private async Task Update([Inject] IMagicSchoolDal dal)
+    {
+        await dal.SaveSchoolAsync(ToDto());
+    }
+
+    private MagicSchoolDefinition ToDto()
+    {
+        return new MagicSchoolDefinition
         {
             Id = Id,
             Name = Name,
@@ -163,8 +186,6 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
             DisplayOrder = DisplayOrder,
             TypicalSpellTypes = TypicalSpellTypes
         };
-
-        await dal.SaveSchoolAsync(dto);
     }
 
     [Delete]

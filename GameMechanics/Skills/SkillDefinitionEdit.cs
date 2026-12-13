@@ -9,7 +9,7 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Skills;
 
 [Serializable]
-public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
+public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>, Powers.IPowerOwner
 {
     /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
     [Csla.ObjectAuthorizationRules]
@@ -195,6 +195,9 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
                 LoadProperty(SightChosenProperty, true);
             return;
         }
+        // A skill made a power gets its category's tag (a spell is magical) unless it has tags already
+        if (propertyInfo == CategoryProperty && IsPower)
+            Power?.DefaultTagsFor(Category);
         if (IsNew && !ReadProperty(SightChosenProperty)
             && (propertyInfo == IdProperty || propertyInfo == NameProperty || propertyInfo == CategoryProperty))
         {
@@ -215,26 +218,22 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         }
     }
 
-    public static readonly PropertyInfo<bool> CanPumpWithFatigueProperty = RegisterProperty<bool>(nameof(CanPumpWithFatigue));
-    public bool CanPumpWithFatigue
+    public static readonly PropertyInfo<Powers.PowerSettingsEdit> PowerProperty = RegisterProperty<Powers.PowerSettingsEdit>(nameof(Power));
+    /// <summary>
+    /// What the skill does as a power (design/POWERS.md "A power's settings"). Always there; saved only for a
+    /// power's category (<see cref="Powers.PowerSkills.IsPowerCategory"/>).
+    /// </summary>
+    public Powers.PowerSettingsEdit Power
     {
-        get => GetProperty(CanPumpWithFatigueProperty);
-        set => SetProperty(CanPumpWithFatigueProperty, value);
+        get => GetProperty(PowerProperty);
+        private set => LoadProperty(PowerProperty, value);
     }
 
-    public static readonly PropertyInfo<bool> CanPumpWithManaProperty = RegisterProperty<bool>(nameof(CanPumpWithMana));
-    public bool CanPumpWithMana
-    {
-        get => GetProperty(CanPumpWithManaProperty);
-        set => SetProperty(CanPumpWithManaProperty, value);
-    }
+    /// <summary>Whether the skill is a power (a spell, a psionic power, a prayer).</summary>
+    public bool IsPower => Powers.PowerSkills.IsPowerCategory(Category);
 
-    public static readonly PropertyInfo<string?> PumpDescriptionProperty = RegisterProperty<string?>(nameof(PumpDescription));
-    public string? PumpDescription
-    {
-        get => GetProperty(PumpDescriptionProperty);
-        set => SetProperty(PumpDescriptionProperty, value);
-    }
+    /// <summary>An instant takes a phase: the <see cref="Takes"/> rule reads the power's speed.</summary>
+    void Powers.IPowerOwner.PowerSpeedChanged() => BusinessRules.CheckRules(TakesProperty);
 
     public static readonly PropertyInfo<bool> IsFreeActionProperty = RegisterProperty<bool>(nameof(IsFreeAction));
     public bool IsFreeAction
@@ -392,11 +391,14 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
                 context.AddErrorResult("Combat and medical skills take one action: attacks and treatment don't wait for the end of the round.");
             else if (takes != ActionTakes.OneAction && preUse)
                 context.AddErrorResult("A skill that takes a full round or longer has no pre-use concentration: its rounds are the concentration.");
+            else if (takes != ActionTakes.OneAction
+                     && context.Target is SkillDefinitionEdit { IsPower: true, Power.Speed: PowerSpeed.Instant })
+                context.AddErrorResult("An instant takes a phase: one action (design/POWERS.md decision 37).");
         }
     }
 
     [Create]
-    private async Task Create()
+    private async Task Create([Inject] IChildDataPortal<Powers.PowerSettingsEdit> powerPortal)
     {
         using (BypassPropertyChecks)
         {
@@ -424,9 +426,6 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             // Follows the id and category until the GM picks one (OnPropertyChanged)
             LoadProperty(SightProperty, SkillSightDefaults.For(Id, Name, Category));
             LoadProperty(SightChosenProperty, false);
-            CanPumpWithFatigue = false;
-            CanPumpWithMana = false;
-            PumpDescription = null;
             IsFreeAction = false;
             IsPassive = false;
             ActionDescription = null;
@@ -439,19 +438,20 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             TakesRounds = 0;
             SvBonus = 0;
         }
+        Power = powerPortal.CreateChild(Category);
         BusinessRules.CheckRules();
         await Task.CompletedTask;
     }
 
     [Fetch]
-    private async Task Fetch(string id, [Inject] ISkillDal dal)
+    private async Task Fetch(string id, [Inject] ISkillDal dal, [Inject] IChildDataPortal<Powers.PowerSettingsEdit> powerPortal)
     {
         var data = await dal.GetSkillAsync(id)
             ?? throw new InvalidOperationException($"Skill {id} not found");
-        LoadFromDto(data);
+        LoadFromDto(data, powerPortal);
     }
 
-    private void LoadFromDto(Skill data)
+    private void LoadFromDto(Skill data, IChildDataPortal<Powers.PowerSettingsEdit> powerPortal)
     {
         using (BypassPropertyChecks)
         {
@@ -478,9 +478,6 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             RequiresLineOfSight = data.RequiresLineOfSight;
             LoadProperty(SightProperty, data.Sight);
             LoadProperty(SightChosenProperty, true);
-            CanPumpWithFatigue = data.CanPumpWithFatigue;
-            CanPumpWithMana = data.CanPumpWithMana;
-            PumpDescription = data.PumpDescription;
             IsFreeAction = data.IsFreeAction;
             IsPassive = data.IsPassive;
             ActionDescription = data.ActionDescription;
@@ -493,6 +490,7 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
             TakesRounds = data.TakesRounds;
             SvBonus = data.SvBonus;
         }
+        Power = data.Power is { } power ? powerPortal.FetchChild(power) : powerPortal.CreateChild(data.Category);
         BusinessRules.CheckRules();
     }
 
@@ -526,9 +524,6 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         dto.RequiresTarget = RequiresTarget;
         dto.RequiresLineOfSight = RequiresLineOfSight;
         dto.Sight = Sight;
-        dto.CanPumpWithFatigue = CanPumpWithFatigue;
-        dto.CanPumpWithMana = CanPumpWithMana;
-        dto.PumpDescription = PumpDescription;
         dto.IsFreeAction = IsFreeAction;
         dto.IsPassive = IsPassive;
         dto.ActionDescription = ActionDescription;
@@ -540,6 +535,8 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>
         dto.Takes = Takes;
         dto.TakesRounds = Takes == ActionTakes.Rounds ? TakesRounds : 0;
         dto.SvBonus = SvBonus;
+        // Only a power keeps its settings (a skill moved out of a power's category drops them)
+        dto.Power = IsPower ? Power.ToDto() : null;
 
         await dal.SaveSkillAsync(dto);
     }

@@ -208,26 +208,11 @@ else
                         <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.AppliesPhysicalityBonus)" />
                     }
 
-                    <!-- Spell-Specific Properties -->
-                    @if (vm.Model.IsActiveSpell)
+                    <!-- A spell's (later a psionic power's or prayer's) settings: design/POWERS.md -->
+                    @if (vm.Model.IsPower)
                     {
-                        <tr><td colspan="2"><hr /></td></tr>
-                        <tr><td colspan="2"><div class="info-box card-header-purple"><strong>Spell Properties</strong></div></td></tr>
-                
-                <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.CanPumpWithFatigue)" />
-                <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.CanPumpWithMana)" />
-                
-                @if (vm.Model.CanPumpWithFatigue || vm.Model.CanPumpWithMana)
-                {
-                    <TextAreaRow Property="vm.GetPropertyInfo<string?>(() => vm.Model.PumpDescription)" />
-                }
-
-                <tr>
-                    <td colspan="2">
-                        <em>Note: Mana requirements are managed separately through the spell definition system.</em>
-                    </td>
-                </tr>
-            }
+                        <Threa.Client.Components.Shared.PowerSettingsEditor Power="vm.Model.Power" OnChanged="StateHasChanged" />
+                    }
 
                     <!-- Mana Skill Properties -->
                     @if (vm.Model.IsManaSkill)

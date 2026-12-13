@@ -48,6 +48,7 @@ internal static class SchemaInitializer
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
         new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
         new(25, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
+        new(26, "Powers: the Shadow school, and a mana gathering skill for every school", AddShadowSchoolAndManaSkills),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -896,6 +897,42 @@ internal static class SchemaInitializer
         }
     }
 
+    // design/POWERS.md decisions 13 and 34: the fifth core school, and each school's mana gathering skill (its
+    // level is the school's max mana). A school the GM added gets one too (its ManaSkillId, else "<id>-mana").
+    // INSERT OR IGNORE: a GM's own skill or school with the same id is kept.
+    private static void AddShadowSchoolAndManaSkills(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var shadow = MagicSchoolDal.ShadowSchool();
+        InsertNamedJson(connection, transaction, "MagicSchools", shadow.Id, shadow.Name, JsonSerializer.Serialize(shadow));
+
+        var schools = new List<MagicSchoolDefinition>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT Json FROM MagicSchools";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                if (JsonSerializer.Deserialize<MagicSchoolDefinition>(reader.GetString(0)) is { } school)
+                    schools.Add(school);
+        }
+        foreach (var school in schools)
+        {
+            var skillId = string.IsNullOrWhiteSpace(school.ManaSkillId) ? ManaSkills.IdFor(school.Id) : school.ManaSkillId;
+            var skill = ManaSkills.Create(skillId, school.Name,
+                MagicSchoolDal.ManaAttributes.TryGetValue(school.Id, out var attributes) ? attributes : ManaSkills.DefaultAttribute);
+            skill.Sight = Migration19Sight(skill.Id, skill.Category);
+            InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
+            if (string.IsNullOrWhiteSpace(school.ManaSkillId))
+            {
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE MagicSchools SET Json = json_set(Json, '$.ManaSkillId', @Skill) WHERE Id = @Id";
+                update.Parameters.AddWithValue("@Skill", skillId);
+                update.Parameters.AddWithValue("@Id", school.Id);
+                update.ExecuteNonQuery();
+            }
+        }
+    }
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)
     {
         using var insert = connection.CreateCommand();

@@ -1,0 +1,224 @@
+using System.Collections.Generic;
+
+namespace Threa.Dal.Dto;
+
+/// <summary>
+/// What a power is and does (design/POWERS.md "A power's settings"): kept on a skill definition (spells; later
+/// psionic powers and prayers) and, once item powers move onto the activation path, on an item effect
+/// definition. Nothing here may assume a power is magical, spends a pool, comes from a school or is a skill
+/// (decision 1). How long it takes is the owner's own <c>Takes</c> setting (a phase, a full round, n rounds).
+/// </summary>
+public class PowerSettings
+{
+    /// <summary>What it takes from pools, each by pool kind (mana of a school: <c>"mana:fire"</c>).</summary>
+    public List<PowerPoolCost> PoolCosts { get; set; } = [];
+
+    /// <summary>
+    /// Generic mana: each point paid with any school's mana, or 2 AP, or 1 AP + 1 FAT (decision 31).
+    /// </summary>
+    public int GenericCost { get; set; }
+
+    /// <summary>Instant (takes a phase; can be a reaction) or sorcery (your own action only).</summary>
+    public PowerSpeed Speed { get; set; } = PowerSpeed.Sorcery;
+
+    /// <summary>The full casting's extras; each can be skipped for +2 TV (decision 36).</summary>
+    public PowerRequirements Requirements { get; set; } = new();
+
+    /// <summary>What its roll is against, if anything.</summary>
+    public PowerCheck Check { get; set; } = new();
+
+    /// <summary>Whom or where it reaches.</summary>
+    public PowerDelivery Delivery { get; set; } = new();
+
+    /// <summary>What it does when it succeeds.</summary>
+    public PowerOutcome Outcome { get; set; } = new();
+
+    /// <summary>Straight FAT pumped after a success, and what it buys.</summary>
+    public PowerPump Pump { get; set; } = new();
+
+    /// <summary>How long what it does lasts.</summary>
+    public PowerLasting Lasting { get; set; } = new();
+
+    /// <summary>What kind of power it is (<c>magical</c>, <c>psionic</c>, <c>divine</c>, <c>powered</c>): what can suppress it.</summary>
+    public List<string> Tags { get; set; } = [];
+}
+
+/// <summary>Points taken from one pool kind.</summary>
+public class PowerPoolCost
+{
+    /// <summary>The pool kind: <c>"mana:&lt;school id&gt;"</c> for a school's mana.</summary>
+    public string Pool { get; set; } = string.Empty;
+
+    public int Amount { get; set; }
+}
+
+/// <summary>When a power can be activated.</summary>
+public enum PowerSpeed
+{
+    /// <summary>Your own action only (a normal spell, n rounds unless cast faster).</summary>
+    Sorcery = 0,
+
+    /// <summary>Takes a phase; can be cast in any phase you act in and as a reaction (a defense, a counter).</summary>
+    Instant = 1
+}
+
+/// <summary>The full casting's extras besides its time.</summary>
+public class PowerRequirements
+{
+    public bool Gestures { get; set; }
+
+    public bool Vocals { get; set; }
+
+    /// <summary>Items used up by the casting.</summary>
+    public List<PowerComponent> Components { get; set; } = [];
+}
+
+/// <summary>An item a casting uses up.</summary>
+public class PowerComponent
+{
+    /// <summary>The item template the component is.</summary>
+    public int ItemTemplateId { get; set; }
+
+    public int Quantity { get; set; } = 1;
+}
+
+/// <summary>What a power's roll is against.</summary>
+public enum PowerCheckKind
+{
+    /// <summary>No roll: it just works (an item's power).</summary>
+    None = 0,
+
+    /// <summary>A skill roll against a fixed TV (yourself, an ally, an object).</summary>
+    FixedTV = 1,
+
+    /// <summary>Against an unwilling target's defense, as an attack is.</summary>
+    TargetDefense = 2,
+
+    /// <summary>Against an unwilling target's resistance roll.</summary>
+    TargetResistance = 3
+}
+
+public class PowerCheck
+{
+    public PowerCheckKind Kind { get; set; } = PowerCheckKind.FixedTV;
+
+    /// <summary>The TV of a fixed-TV check.</summary>
+    public int TV { get; set; } = 8;
+
+    /// <summary>The attribute (e.g. <c>WIL</c>) or skill a target resists with.</summary>
+    public string? ResistWith { get; set; }
+}
+
+/// <summary>Whom or where a power reaches.</summary>
+public enum PowerDeliveryKind
+{
+    Self = 0,
+
+    /// <summary>Someone else, by touch or at range.</summary>
+    Other = 1,
+
+    /// <summary>An attack, through the targeted exchange.</summary>
+    Attack = 2,
+
+    /// <summary>Everyone in an area.</summary>
+    Area = 3,
+
+    /// <summary>A place (a scene region).</summary>
+    Place = 4
+}
+
+public class PowerDelivery
+{
+    public PowerDeliveryKind Kind { get; set; } = PowerDeliveryKind.Self;
+
+    /// <summary>A range value as a weapon's (0: touch).</summary>
+    public int Range { get; set; }
+
+    /// <summary>The area's or place's size in meters (its radius).</summary>
+    public double? AreaMeters { get; set; }
+}
+
+/// <summary>How a healing power heals.</summary>
+public enum PowerHealing
+{
+    None = 0,
+
+    /// <summary>At once, by the SV.</summary>
+    AtOnceBySV = 1,
+
+    /// <summary>Like medical treatment: heals when a concentration completes.</summary>
+    LikeMedical = 2
+}
+
+public class PowerOutcome
+{
+    /// <summary>The effect template put on the target, if any.</summary>
+    public int? EffectTemplateId { get; set; }
+
+    /// <summary>The damage type of SV damage (a <c>DamageType</c> name), if it does damage.</summary>
+    public string? DamageType { get; set; }
+
+    /// <summary>The result table its result is read from, if not SV damage.</summary>
+    public ResultTableType? ResultTable { get; set; }
+
+    public PowerHealing Healing { get; set; } = PowerHealing.None;
+}
+
+/// <summary>What pumped FAT buys.</summary>
+[System.Flags]
+public enum PowerPumpBuys
+{
+    None = 0,
+    Damage = 1,
+    Duration = 2,
+    Range = 4
+}
+
+public class PowerPump
+{
+    /// <summary>Whether straight FAT can be pumped after a success (with Drive rolls turning VIT into FAT).</summary>
+    public bool Fatigue { get; set; }
+
+    public PowerPumpBuys Buys { get; set; } = PowerPumpBuys.None;
+
+    /// <summary>How much each pumped FAT buys, in the GM's words.</summary>
+    public string? Description { get; set; }
+}
+
+/// <summary>How long what a power does lasts.</summary>
+public enum PowerLastingKind
+{
+    Instant = 0,
+
+    /// <summary>For its effect's duration.</summary>
+    Duration = 1,
+
+    /// <summary>While the caster's concentration holds, draining each round.</summary>
+    Sustained = 2,
+
+    /// <summary>Switched on until switched off (an item's).</summary>
+    Toggle = 3
+}
+
+/// <summary>A sustained power's drain per round (the concentration doc's tiers).</summary>
+public enum PowerSustainTier
+{
+    /// <summary>1 FAT a round.</summary>
+    Minor = 0,
+
+    /// <summary>2 FAT a round.</summary>
+    Moderate = 1,
+
+    /// <summary>1 FAT + 1 VIT a round.</summary>
+    Major = 2,
+
+    /// <summary>2 FAT + 2 VIT a round.</summary>
+    Epic = 3
+}
+
+public class PowerLasting
+{
+    public PowerLastingKind Kind { get; set; } = PowerLastingKind.Instant;
+
+    public PowerSustainTier SustainTier { get; set; } = PowerSustainTier.Minor;
+}
