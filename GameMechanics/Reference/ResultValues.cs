@@ -9,7 +9,7 @@ namespace GameMechanics.Reference
     {
       new ResultValue(-10, "Terrible", -3, -3, -3, -3),
       new ResultValue(-9, "Terrible", -3, -3, -3, -3),
-      new ResultValue(-8, "Horrible", -2, -2, -2, -2),
+      new ResultValue(-8, "Horrible", -2, -2, -3, -3), // RVe/RVx: the chart's -9/-8 row, "-3 / -2 AV (2 rnds)"
       new ResultValue(-7, "Horrible", -2, -2, -2, -2),
       new ResultValue(-6, "Worse", -2, -2, -2, -2),
       new ResultValue(-5, "Worse", -2, -2, -1, -1),

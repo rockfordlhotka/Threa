@@ -142,7 +142,10 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     out from his pricing sheets (a TV from range, area, duration, extra SV and casting time; extra energy lowering
     it), in one place in GameMechanics. Their details are settled in the stage that builds them.
 42. **The RV tables** (RVr, RVs, RVa, RVe, RVx; his "RV values" chart) are the scales a power's outcome and
-    duration read ("1 min per RVe", "2^RVx"); the app already has them (`GameMechanics/Reference/ResultValues.cs`).
+    duration read ("1 min per RVe", "2^RVe", RVx already doubling); the app has their numbers
+    (`GameMechanics/Reference/ResultValues.cs`). A bad failure's entries in the chart also carry an AV penalty for
+    some rounds ("-3 / -2 AV (2 rnds)"), which the app has only for RVs (`DebuffBehavior`): the stage that reads RVe
+    or RVx on a failure adds it.
 
 ## Details to settle in their stage
 
@@ -375,7 +378,8 @@ A coven raises a ward around a keep before the siege.
   `ActionResolver` reads it).
 - **The skill editor's Power section** is the `PowerSettingsEditor` component (`Threa.Client/Components/Shared`),
   rows of its owner's form table, so the item effect dialog can use the same one later.
-- **Schools and mana skills** (migration 26): the fifth core school, **Dark**; every school gets its mana
+- **Schools and mana skills** (migration 26): the fifth core school, **Dark** (migration 27 turns a Shadow school
+  left by 26's first version, which seeded "shadow", into Dark); every school gets its mana
   gathering skill (`ManaSkills.Create`: the Mana category, a magic skill at difficulty 6/9, the Mana Recovery table
   at TV 6), with Rocky's attributes per color (Fire END/WIL, Water INT/ITT, Light WIL/SOC, Life STR/ITT, Dark
   INT/PHY; `MagicSchoolDal.ManaAttributes`); a school the GM had added gets one with WIL; a skill already there under

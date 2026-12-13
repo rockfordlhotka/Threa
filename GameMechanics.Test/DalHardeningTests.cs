@@ -101,6 +101,31 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(1, await SkillsWith("Id = 'fire-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'WIL'"), "the GM's own skill is kept");
     }
 
+    // Migration 27: a database that ran migration 26 when it still seeded "shadow" gets "dark" in its place
+    [TestMethod]
+    public async Task EnsureSchema_ShadowFromFirstMigration26_BecomesDark()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 27;
+            DELETE FROM MagicSchools WHERE Id = 'dark';
+            DELETE FROM Skills WHERE Id = 'dark-mana';
+            INSERT INTO MagicSchools (Id, Name, Json) VALUES ('shadow', 'Shadow', '{""Id"":""shadow"",""Name"":""Shadow"",""IsCore"":true,""ManaSkillId"":""shadow-mana""}');
+            INSERT INTO Skills (Id, Name, Json) VALUES ('shadow-mana', 'Shadow Mana', '{""Id"":""shadow-mana"",""Name"":""Shadow Mana"",""Category"":10}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'shadow'"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'dark' AND json_extract(Json, '$.IsCore') = 1 AND json_extract(Json, '$.ManaSkillId') = 'dark-mana'"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'shadow-mana'"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'dark-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
+    }
+
     // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)
     // become NPC rows, so they never feed the party's Shared vision
     [TestMethod]
