@@ -90,16 +90,10 @@ public partial class Play
 
         localTimeSeconds += seconds;
 
-        // Map seconds to TimeEventType + count for ProcessTimeSkip
-        var (skipUnit, skipCount) = seconds switch
-        {
-            GameMechanics.GameRules.SecondsPerMinute => (GameMechanics.Time.TimeEventType.EndOfMinute, 1),
-            GameMechanics.GameRules.SecondsPerTurn => (GameMechanics.Time.TimeEventType.EndOfTurn, 1),
-            3600 => (GameMechanics.Time.TimeEventType.EndOfHour, 1),
-            86400 => (GameMechanics.Time.TimeEventType.EndOfDay, 1),
-            604800 => (GameMechanics.Time.TimeEventType.EndOfWeek, 1),
-            _ => (GameMechanics.Time.TimeEventType.EndOfMinute, Math.Max(1, seconds / GameMechanics.GameRules.SecondsPerMinute))
-        };
+        // The skip in the units a table's skip uses (the largest that divides it, else whole minutes or rounds)
+        var skip = GameMechanics.Time.TableTimeService.GetSkipUnits(seconds)
+            ?? new GameMechanics.Time.TimeSkip(GameMechanics.Time.TimeEventType.EndOfRound, 1);
+        var (skipUnit, skipCount) = (skip.Unit, skip.Count);
 
         // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip
         // covers, stopping where a concentration completes to carry it out (a pre-use skill's roll), as at a table
@@ -115,15 +109,7 @@ public partial class Play
                 break;
         }
 
-        string timeDesc = seconds switch
-        {
-            GameMechanics.GameRules.SecondsPerMinute => "1 minute",
-            GameMechanics.GameRules.SecondsPerTurn => "10 minutes",
-            3600 => "1 hour",
-            86400 => "1 day",
-            604800 => "1 week",
-            _ => $"{seconds} seconds"
-        };
+        string timeDesc = skip.Description;
 
         AddLogEntry($"Advanced time by {timeDesc}", ActivityCategory.Time);
         await SaveCharacterAsync();

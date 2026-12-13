@@ -316,18 +316,18 @@ public class TableTimeServiceTests : TestBase
     #region Clock
 
     [TestMethod]
-    public async Task AdvanceTime_OneTurn_ProcessesOneTurn()
+    public async Task AdvanceTime_TenMinutes_ProcessesTenMinutes()
     {
         var (service, tableId) = await SetupAsync();
         int characterId = await AddCharacterAsync(tableId);
 
         var result = await service.AdvanceTimeAsync(tableId, 600);
 
-        Assert.AreEqual(new TimeSkip(TimeEventType.EndOfTurn, 1), result.Skip);
+        Assert.AreEqual(new TimeSkip(TimeEventType.EndOfMinute, 10), result.Skip);
         Assert.AreEqual(Start + 3 + 600, result.Table.CurrentTimeSeconds);
         Assert.AreEqual(result.Table.CurrentTimeSeconds, (await FetchCharacterAsync(characterId)).CurrentGameTimeSeconds);
-        CollectionAssert.Contains(_log, "Advanced time by 1 turn (10 minutes)");
-        Assert.AreEqual(TimeEventType.EndOfTurn, _published.OfType<TimeSkipMessage>().Single().SkipUnit);
+        CollectionAssert.Contains(_log, "Advanced time by 10 minutes");
+        Assert.AreEqual(TimeEventType.EndOfMinute, _published.OfType<TimeSkipMessage>().Single().SkipUnit);
     }
 
     [TestMethod]
@@ -375,10 +375,10 @@ public class TableTimeServiceTests : TestBase
     [DataRow(30L, TimeEventType.EndOfRound, 10)]
     [DataRow(60L, TimeEventType.EndOfMinute, 1)]
     [DataRow(90L, TimeEventType.EndOfMinute, 1)]
-    [DataRow(600L, TimeEventType.EndOfTurn, 1)]
-    [DataRow(5400L, TimeEventType.EndOfTurn, 9)]
+    [DataRow(600L, TimeEventType.EndOfMinute, 10)]
+    [DataRow(5400L, TimeEventType.EndOfMinute, 90)]
     [DataRow(7200L, TimeEventType.EndOfHour, 2)]
-    [DataRow(9000L, TimeEventType.EndOfTurn, 15)]
+    [DataRow(9000L, TimeEventType.EndOfMinute, 150)]
     [DataRow(86400L, TimeEventType.EndOfDay, 1)]
     [DataRow(1209600L, TimeEventType.EndOfWeek, 2)]
     [DataRow(90061L, TimeEventType.EndOfMinute, 1501)]

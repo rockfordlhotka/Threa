@@ -45,8 +45,7 @@ public class StandardFantasyCalendar : IGameCalendar
         |---|---|
         | 1 Round | 3 seconds |
         | 1 Minute | 20 rounds (60 seconds) |
-        | 1 Turn | 10 minutes (200 rounds) |
-        | 1 Hour | 6 turns (60 minutes) |
+        | 1 Hour | 60 minutes (1200 rounds) |
         | 1 Day | 24 hours |
         | 1 Month | 30 days |
         | 1 Year | 12 months (360 days) |

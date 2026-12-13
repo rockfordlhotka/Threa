@@ -21,13 +21,6 @@ public enum TimeEventType
     EndOfMinute,
 
     /// <summary>
-    /// End of a turn (10 minutes / 200 rounds).
-    /// Triggers: Torch/light consumption, wandering monster checks,
-    /// short-term buff expirations, exploration timekeeping.
-    /// </summary>
-    EndOfTurn,
-
-    /// <summary>
     /// End of an hour (60 minutes / 1200 rounds).
     /// Triggers: VIT recovery (+1 if VIT > 0), extended rest benefits,
     /// travel distance calculations, long-duration spell checks.

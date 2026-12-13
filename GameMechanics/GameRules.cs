@@ -18,14 +18,11 @@ public static class GameRules
     /// <summary>A day: 86400 seconds.</summary>
     public const int SecondsPerDay = 24 * SecondsPerHour;
 
-    /// <summary>A turn is 10 minutes.</summary>
-    public const int SecondsPerTurn = 600;
+    /// <summary>A week: 604800 seconds.</summary>
+    public const int SecondsPerWeek = 7 * SecondsPerDay;
 
-    /// <summary>Rounds in a turn (200).</summary>
-    public const int RoundsPerTurn = SecondsPerTurn / SecondsPerRound;
-
-    /// <summary>Minutes in a turn (10).</summary>
-    public const int MinutesPerTurn = SecondsPerTurn / SecondsPerMinute;
+    // There is no "turn" (design/POWERS.md decision 47, Rocky 2026-12-13: "we could totally drop 'Turn' as it is
+    // confusing"): times are rounds, minutes, hours, days and weeks.
 
     /// <summary>
     /// The standard target value for the fixed checks: Physicality bonus, shield block, armor

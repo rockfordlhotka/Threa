@@ -163,8 +163,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 46. **Extended actions keep this design's running AV** (decision 26), not the old document's dice that grow with
     each attempt.
 47. **"Turn" goes.** The old sheets' turn is about 10 seconds and the app's is 10 minutes; Rocky: "A Turn should now
-    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app will drop the word (its own
-    change, with TIME_SYSTEM.md): times are rounds (3 s), minutes, hours and days. His spells' "turn" (about 10
+    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app has dropped the word (with
+    TIME_SYSTEM.md): times are rounds (3 s), minutes, hours and days. His spells' "turn" (about 10
     seconds) converts to 3 rounds.
 
 **Answers to the spell sheets' questions** (Rocky 2026-12-13)

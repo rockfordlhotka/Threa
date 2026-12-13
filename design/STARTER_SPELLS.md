@@ -44,7 +44,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
   armor absorbs. Named tables are the existing `ResultTableType`s. Effects in *italics* are existing templates;
   **bold** ones are new (see [New effects](#new-effects-these-spells-need)).
 - **Pump f:** straight FAT after a success (decision 32), and what it buys. "—" = no pump beyond the ordinary boost.
-- **Lasting:** Instant, a duration (rd = round, turn = 10 minutes), or *sust.* (concentration with its drain tier:
+- **Lasting:** Instant, a duration (rd = round, turn = 10 minutes in this draft; the app no longer has turns, POWERS.md decision 47), or *sust.* (concentration with its drain tier:
   minor 1 FAT, moderate 2 FAT, major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT per round).
 - **Tags:** every spell here is **magical**.
 

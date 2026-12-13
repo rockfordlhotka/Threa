@@ -1402,7 +1402,7 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Processes a time skip (minutes, turns, hours, days, weeks) as the rounds it covers
+    /// Processes a time skip (minutes, hours, days, weeks) as the rounds it covers
     /// (<see cref="AdvanceTime"/>), all of them: a concentration that completes on the way leaves
     /// only the last <see cref="LastConcentrationResult"/> (TimeAdvancementService carries out each
     /// as it comes). Returns the last change: death, or the last pass-out or come-to.
@@ -1419,7 +1419,6 @@ namespace GameMechanics
     {
       GameMechanics.Time.TimeEventType.EndOfRound => count * (long)GameRules.SecondsPerRound,
       GameMechanics.Time.TimeEventType.EndOfMinute => count * (long)GameRules.SecondsPerMinute,
-      GameMechanics.Time.TimeEventType.EndOfTurn => count * (long)GameRules.SecondsPerTurn,
       GameMechanics.Time.TimeEventType.EndOfHour => count * 3600L,
       GameMechanics.Time.TimeEventType.EndOfDay => count * 86400L,
       GameMechanics.Time.TimeEventType.EndOfWeek => count * 604800L,

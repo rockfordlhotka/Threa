@@ -87,7 +87,7 @@ public class EffectFormTests : TestBase
     }
 
     [TestMethod]
-    [DataRow(DurationType.Minutes, 30, EffectFormDuration.Turns, 3, DurationType.Minutes, 30)]
+    [DataRow(DurationType.Minutes, 30, EffectFormDuration.Minutes, 30, DurationType.Minutes, 30)]
     [DataRow(DurationType.Minutes, 5, EffectFormDuration.Minutes, 5, DurationType.Minutes, 5)]
     [DataRow(DurationType.Weeks, 2, EffectFormDuration.Days, 14, DurationType.Days, 14)]
     [DataRow(DurationType.Hours, 0, EffectFormDuration.Permanent, 5, DurationType.Permanent, null)]

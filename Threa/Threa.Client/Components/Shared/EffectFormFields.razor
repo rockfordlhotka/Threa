@@ -47,7 +47,6 @@
         <select id="effect-duration-unit" class="form-select" @bind="Form.DurationUnit" disabled="@Disabled" data-testid="effect-duration-unit">
             <option value="@EffectFormDuration.Permanent">@(ForTemplate ? "Until removed" : "Permanent")</option>
             <option value="@EffectFormDuration.Rounds">Rounds</option>
-            <option value="@EffectFormDuration.Turns">Turns (10 minutes)</option>
             <option value="@EffectFormDuration.Minutes">Minutes</option>
             <option value="@EffectFormDuration.Hours">Hours</option>
             <option value="@EffectFormDuration.Days">Days</option>
