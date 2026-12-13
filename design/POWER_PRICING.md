@@ -18,61 +18,59 @@ the mana skills now), and Sense magic and Arcane mark have none ("?").
   don't record, and takes each extra round of casting as -1.
 - **His TVs mostly follow the spell's mana and what it does**, not its duration or casting time: bigger spells cost
   more and are harder. A fit over the 70 shows which parts matter and by how much.
-- **A first model fitted to his TVs** (range and area at ¼ TV per doubling) reproduced 60 of the 70 within 1. Rocky
-  2026-12-13 turned its range and area pricing down: "I think each should be +1 TV, not fractional", **+1 TV per range
-  value**, as his 2021 calculator had it. The model below keeps the rest of the fit and takes his rule, so it **no
-  longer matches his 2023 TVs for long-range or big-area spells**: those come out harder (see
-  [Range and area](#range-and-area-1-tv-per-range-value) and [the comparison](#the-comparison)). Big damage bonuses
-  with a large generic cost also run high (Thunderclap, Lightning, Desert twister).
+- **The model below reproduces 60 of the 70 within 1** (26 exactly). Most of what it misses are judgment calls the
+  GM keeps (the calculator suggests, the GM sets the TV), but one pattern isn't: **big damage bonuses with a large
+  generic cost come out about 3 high** (Thunderclap, Lightning, Desert twister). Tapering the size weight or
+  lightening generic mana doesn't fix it without losing others (tried). See [the comparison](#the-comparison).
 
 ## The suggested TV
 
 ```
-TV = 6 + ¾·Mana + Range + Area + ½·Size + 2·Scales + 3·Control - Save      (rounded)
+TV = 6 + ¾·Mana + Reach(range) + Reach(area) + ½·Size + 2·Scales + 3·Control - Save      (rounded)
+
+Reach(m) = ¼·log2(m) for m meters (0 for 1 m or less): ¼ TV for each doubling of the distance or radius
 ```
 
 | Part | What it is |
 |---|---|
 | **Mana** | The cost's weight: each colored mana (or any-one-school mana, decision 51) counts 1, each generic ½. X (decision 40) doesn't count: what it buys is paid for as it's cast |
-| **Range** | The delivery's range value (as a weapon's; 0 touch): +1 TV each |
-| **Area** | The area's radius as a range value (`MapRange.RangeValue` of `PowerDelivery.AreaMeters`, rounded up): +1 TV each |
+| **Range** | The delivery's distance: its range value r is r² meters (`MapRange.Meters`), so Reach(range) = ½·log2(r) |
+| **Area** | The area's radius in meters (`PowerDelivery.AreaMeters`; his sheets give a range value a, a² meters) |
 | **Size** | The effect's own fixed size: a damage bonus n (damage SV = RVs + n), or a fixed attribute or AS modifier n |
 | **Scales** | 1 when the effect's size grows with the roll on RVe or RVx (decision 45): "STR + RVe", "2^RVe gallons", a wall with RVe wounds. Damage that is only SV doesn't count |
 | **Control** | 1 for hard control or a big change: stops the target acting, turns the body to vapour, opens a portal, reflects damage |
 | **Save** | 1 when the target gets a defense or resistance roll against it |
 
-### Range and area: +1 TV per range value
+### Range and area are squared scales
 
-Rocky 2026-12-13: "I think each should be +1 TV, not fractional", each **range value** (he chose that over each
-doubling of the distance). Range and area share the scale ("area and distance have the same scale"): a value v is v²
-meters, so each step is a bigger step in meters (1 → 2 is 1 m → 4 m, 4 → 5 is 16 m → 25 m) at the same +1 TV.
+Rocky 2026-12-13: "make sure area works given the x^2 nature of the concept". A range value r is r² meters, so the
+steps aren't even: range or area 1 → 2 is 1 m → 4 m (4 times the radius, 16 times the ground), while 4 → 5 is
+16 m → 25 m (1.6 times the radius, 2.4 times the ground). A price per range value (¼ each, the first draft) charges
+those two steps the same. Reach charges each **doubling** of the distance or radius the same instead, whichever step
+it falls on:
 
-| Range or area value | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 10 | 20 |
-|---|---|---|---|---|---|---|---|---|---|
-| Meters (radius for an area) | 1 | 4 | 9 | 16 | 25 | 36 | 49 | 100 | 400 |
-| TV added | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 10 | 20 |
+| Range or area value | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| Meters (radius for an area) | 1 | 4 | 9 | 16 | 25 | 36 | 49 |
+| TV added | 0 | 0.5 | 0.8 | 1.0 | 1.2 | 1.3 | 1.4 |
 
-What it does to his 2023 spells (their TVs were set with far less for range and area):
+It works for any radius (an area of 3 m is 0.4), so the editor can keep the area in meters. Tried against his
+spells: Reach fits as well as the flat price per value (60 of 70 within 1 either way) and better exactly (26 against
+24). Pricing an area by the ground it covers (m²) doesn't fit: his TVs don't grow with the ground (Holy day
+mesmerizes everyone within 25 m at TV 10; Darkvision at area 5 is TV 8). At a weight where ground matters (1 TV per
+100 m²) only 6 of his 15 area spells come within 1, and a weight small enough to fit makes area nearly free. So big areas stay cheap: a 25 m radius costs 1.2 TV over a touch. If that's too cheap, the knob is Reach's
+weight for an area (½ instead of ¼: 59 of 70 within 1).
 
-| Spell | Range, area | His TV | Suggested now |
-|---|---|---|---|
-| Burning hands | touch | 7 | 7 |
-| Darkvision | area 5 | 8 | 12 |
-| Holy day | area 5 | 10 | 14 |
-| Magic missile | range 5 | 6 | 12 |
-| Seek water | range 7 | 6 | 14 |
-| Fireball | range 6, area 4 | 10 | 18 |
-| Field of Fire | range 6, area 3 | 9 | 16 |
+**Whole TV steps were tried and turned down** (Rocky 2026-12-13). He first asked for "+1 TV, not fractional", per
+range value; his 2023 spells then came out far too hard (Seek water 6 → 14, Fireball 10 → 18; 34 of 70 within 1),
+and he decided "the distance/range _does_ need to be cheaper" and chose ¼ per doubling over the whole-step options:
++1 per 3 range values (59 of 70), per doubling of the range value (55), per 2 range values (54).
 
-Overall 34 of the 70 come within 1 of his TVs (11 exactly), and on average the suggestion is 2 higher. Refitting the
-other weights around +1 per value doesn't bring them back (42 of 70 at best, and only by making mana *lower* the TV,
-as his 2021 calculator did). So under this rule long range and big areas are for strong casters, and his starter
-spells' TVs would rise to match unless he keeps his own (the GM's TV is what's stored).
+**The limit** (decision 52; Rocky 2026-12-13: "it should require a ritual to reach orbit or another planet"): per
+doubling, huge distances would be cheap (orbit, about 400 km, is only 4.6 TV of reach), so an ordinary activation
+stops at range value 100, **10 km** (`GameRules.MaxPowerRangeValue`), for its range and its area's radius: at most
+3.3 TV of reach. Farther is a ritual (an extended action), whose TV keeps adding Reach past 10 km.
 
-**Limits.** A fixed TV can't pass 30 (`GameRules.MaxPowerTV`), so for a power checked against a fixed TV, range and
-area together past about 20 (400 m) are out of reach for an ordinary activation. A power checked against the
-target's defense or resistance has no TV of its own in the settings yet (question 8), so for it the 10 km rule
-(decision 52) is the bound.
 **Converting his spells:** Rocky 2026-12-13: "area and distance have the same scale". His Area column is a range
 value like his Range column, so a spell's area in meters is its value squared;
 his Range column is a range value already, as a weapon's. Whether his area is the **radius or the diameter** is a
@@ -105,7 +103,7 @@ Not in the base TV, because his TVs don't follow them:
 - `GameMechanics/Powers/PowerPricing`: a static calculation from a power's settings (`PowerSettings`) giving the
   suggested TV, level, difficulty and fail penalty, with the breakdown (each part's points), so the editor can show
   why.
-- The skill editor's Power section shows "Suggested TV 9 (level 4, standard): mana 1.5, range 3, ...", with a
+- The skill editor's Power section shows "Suggested TV 9 (level 4, standard): mana 1.5, range 0.8, ...", with a
   button to use it; the GM's TV is what's stored. The area field shows its range value beside the meters, as the
   item editor shows meters beside a range value.
 - The settings it reads that stage 1 doesn't have yet (the effect's size, which RV table scales it, control, the
@@ -117,7 +115,7 @@ Not in the base TV, because his TVs don't follow them:
 ## Questions for Rocky
 
 1. **The formula:** right shape? In particular: duration not priced, casting time priced only when cast faster,
-   and range and area at +1 TV per range value.
+   and range and area priced per doubling (so a 25 m area is only 1.2 TV: cheap, as his TVs have it).
 2. **X never lowers the TV** (his 2021 calculator let extra energy lower it; his spell lists use X to buy more
    effect). Keep it that way?
 3. **The fail penalty from the cost** (F = 2 per colored + 1 per generic + 2 for X), as -1 AS for F rounds?
@@ -126,10 +124,7 @@ Not in the base TV, because his TVs don't follow them:
    on purpose (long casting, a save), or should the model treat big damage as cheaper than it does?
 6. **Area in your sheets: radius or diameter?** The scale is settled (the same as distance: area 4 is 16 m); is that
    16 m from the center (a circle 32 m across) or 16 m across?
-7. **Your spells' TVs under +1 per range value:** long-range and big-area spells come out well above what you set
-   (Seek water 6 → 14, Fireball 10 → 18). Use the new TVs for the starter set, keep yours, or lower another part
-   (the base 6, or mana's weight) to bring them closer?
-8. **A casting TV and a save.** Your spells have both (Fireball: TV 10, save Dodge), but a power's settings hold a TV
+7. **A casting TV and a save.** Your spells have both (Fireball: TV 10, save Dodge), but a power's settings hold a TV
    only for a fixed-TV check; one checked against the target's defense or resistance has none, so a priced TV has
    nowhere to go. Proposal: two steps, as your sheets read: the cast rolls against the spell's TV (the priced one),
    and on a success the target defends or resists against the cast's AV. The activation stage would add the casting
@@ -144,72 +139,72 @@ Dark; a digit is generic mana, X the variable amount. His range and area are ran
 | Spell | Cost | Rocky's TV | Suggested | Difference |
 |---|---|---|---|---|
 | Light into Dark | `D` | 7 | 7 | 0 |
-| Terror | `D` | 8 | 10 | +2 |
+| Terror | `D` | 8 | 7 | -1 |
 | Hide in shadow | `D` | 6 | 7 | +1 |
 | Move through shadow | `D` | 8 | 7 | -1 |
-| Darkvision | `D` | 8 | 12 | +4 |
-| Continual darkness | `D1` | 8 | 10 | +2 |
-| Finger of Death | `DDD` | 13 | 13 | 0 |
+| Darkvision | `D` | 8 | 8 | 0 |
+| Continual darkness | `D1` | 8 | 8 | 0 |
+| Finger of Death | `DDD` | 13 | 11 | -2 |
 | Darkness | `DX` | 6 | 7 | +1 |
 | Piercing Arrow | `E` | 7 | 7 | 0 |
 | Speeding Arrow | `E` | 7 | 7 | 0 |
-| Wall of thorns | `E` | 11 | 16 | +5 |
+| Wall of thorns | `E` | 11 | 11 | 0 |
 | Barkskin | `E` | 8 | 9 | +1 |
 | Mend | `E` | 6 | 7 | +1 |
-| Desert twister | `EE4` | 10 | 18 | +8 |
+| Desert twister | `EE4` | 10 | 13 | +3 |
 | Fog | `E` | 6 | 6 | 0 |
-| Giant growth | `E` | 8 | 12 | +4 |
+| Giant growth | `E` | 8 | 9 | +1 |
 | Stream of life | `EX` | 8 | 7 | -1 |
-| Web | `E` | 8 | 13 | +5 |
-| Wall of stone | `EE` | 11 | 16 | +5 |
+| Web | `E` | 8 | 8 | 0 |
+| Wall of stone | `EE` | 11 | 11 | 0 |
 | Living Barrier | `EE` | 8 | 8 | 0 |
-| Greater strength | `EEX` | 10 | 12 | +2 |
-| Major weakness | `EEX` | 10 | 12 | +2 |
-| Weakness | `EX` | 8 | 10 | +2 |
-| Strength | `EX` | 8 | 12 | +4 |
-| Distraction | `EX` | 8 | 10 | +2 |
+| Greater strength | `EEX` | 10 | 10 | 0 |
+| Major weakness | `EEX` | 10 | 9 | -1 |
+| Weakness | `EX` | 8 | 8 | 0 |
+| Strength | `EX` | 8 | 10 | +2 |
+| Distraction | `EX` | 8 | 8 | 0 |
 | Shield of Flame | `F2` | 9 | 8 | -1 |
-| Wall of Flame | `FF4` | 11 | 15 | +4 |
+| Wall of Flame | `FF4` | 11 | 10 | -1 |
 | Burning hands | `F` | 7 | 7 | 0 |
 | Essential flame | `FF` | 9 | 10 | +1 |
-| Flame arrow | `FF1X` | 10 | 11 | +1 |
-| Flame sword | `F2` | 8 | 10 | +2 |
-| Field of Fire | `F3X` | 9 | 16 | +7 |
-| Magic missile | `FL` | 6 | 12 | +6 |
-| Missile swarm | `FLX` | 9 | 12 | +3 |
-| Call fire | `F` | 6 | 10 | +4 |
+| Flame arrow | `FF1X` | 10 | 9 | -1 |
+| Flame sword | `F2` | 8 | 8 | 0 |
+| Field of Fire | `F3X` | 9 | 9 | 0 |
+| Magic missile | `FL` | 6 | 8 | +2 |
+| Missile swarm | `FLX` | 9 | 8 | -1 |
+| Call fire | `F` | 6 | 9 | +3 |
 | Flame boost | `F2X` | 9 | 8 | -1 |
-| Fireball | `FF4X` | 10 | 18 | +8 |
+| Fireball | `FF4X` | 10 | 10 | 0 |
 | Aura of Light | `L` | 7 | 7 | 0 |
-| Flare | `L1` | 7 | 9 | +2 |
+| Flare | `L1` | 7 | 8 | +1 |
 | Blur | `L2` | 9 | 8 | -1 |
 | Breath air | `L1` | 8 | 7 | -1 |
 | Whispering wind | `L` | 7 | 7 | 0 |
-| Thunderclap | `LL5` | 10 | 18 | +8 |
-| Lightning | `LL1` | 10 | 18 | +8 |
+| Thunderclap | `LL5` | 10 | 13 | +3 |
+| Lightning | `LL1` | 10 | 13 | +3 |
 | Eye for an Eye | `LL` | 9 | 8 | -1 |
-| Guardian Angel | `LX` | 9 | 10 | +1 |
-| Healing Salve | `L` | 9 | 10 | +1 |
-| Holy day | `L1` | 10 | 14 | +4 |
+| Guardian Angel | `LX` | 9 | 8 | -1 |
+| Healing Salve | `L` | 9 | 8 | -1 |
+| Holy day | `L1` | 10 | 10 | 0 |
 | Reverse damage | `LLX` | 11 | 10 | -1 |
-| Air burst | `L2` | 6 | 10 | +4 |
+| Air burst | `L2` | 6 | 7 | +1 |
 | Walk on Air | `L` | 6 | 7 | +1 |
-| Continual light | `L4` | 9 | 11 | +2 |
-| Wall of Wind | `LL4` | 10 | 17 | +7 |
+| Continual light | `L4` | 9 | 9 | 0 |
+| Wall of Wind | `LL4` | 10 | 11 | +1 |
 | Flying | `L1` | 7 | 7 | 0 |
-| Adonis | `L2` | 9 | 12 | +3 |
+| Adonis | `L2` | 9 | 9 | 0 |
 | Body of Air | `LL2` | 12 | 11 | -1 |
 | Light | `LX` | 7 | 7 | 0 |
 | Ice Sheath | `W` | 9 | 7 | -2 |
-| Seek water | `W` | 6 | 14 | +8 |
+| Seek water | `W` | 6 | 8 | +2 |
 | Purify water | `W` | 10 | 9 | -1 |
 | Water breathing | `W` | 9 | 7 | -2 |
 | Luminesce | `W` | 6 | 7 | +1 |
 | Chill touch | `W1` | 7 | 8 | +1 |
-| Disrupt | `WW` | 8 | 14 | +6 |
+| Disrupt | `WW` | 8 | 9 | +1 |
 | Essential water | `WW` | 9 | 10 | +1 |
-| Destroy water | `WWX` | 11 | 12 | +1 |
-| Greater quickness | `WWX` | 9 | 12 | +3 |
-| Gate | `WWX` | 10 | 12 | +2 |
-| Create water | `WX` | 10 | 12 | +2 |
-| Quickness | `WX` | 7 | 10 | +3 |
+| Destroy water | `WWX` | 11 | 10 | -1 |
+| Greater quickness | `WWX` | 9 | 10 | +1 |
+| Gate | `WWX` | 10 | 10 | 0 |
+| Create water | `WX` | 10 | 10 | 0 |
+| Quickness | `WX` | 7 | 8 | +1 |
