@@ -162,6 +162,24 @@ public class PowerSettingsTests : TestBase
         power.AreaMeters = 6;
         Assert.IsTrue(power.IsValid, Broken(power));
 
+        // Decision 52: past range 100 (10 km), for the range or an area's radius, is a ritual
+        power.Range = GameRules.MaxPowerRangeValue + 1;
+        StringAssert.Contains(Broken(power), "ritual");
+        power.Range = GameRules.MaxPowerRangeValue;
+        Assert.IsTrue(power.IsValid, Broken(power));
+        // Self has no range (the editor hides it), so a range left over can't block the save
+        power.Delivery = PowerDeliveryKind.Self;
+        power.Range = GameRules.MaxPowerRangeValue + 50;
+        Assert.IsTrue(power.IsValid, Broken(power));
+        power.Delivery = PowerDeliveryKind.Place;
+        StringAssert.Contains(Broken(power), "ritual");
+        power.Range = GameRules.MaxPowerRangeValue;
+        power.AreaMeters = 10_001;
+        StringAssert.Contains(Broken(power), "ritual");
+        power.AreaMeters = 10_000;
+        Assert.IsTrue(power.IsValid, Broken(power));
+        power.AreaMeters = 6;
+
         power.PumpFatigue = true;
         StringAssert.Contains(Broken(power), "pumped FAT buys");
         power.PumpBuys = PowerPumpBuys.Duration;

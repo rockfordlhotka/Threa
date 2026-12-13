@@ -178,6 +178,11 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 51. **"Any color" spells stay where they make sense:** a cost can ask for mana of any one school (his sheets' `M`,
     e.g. a basic bolt or shield any caster can cast), and the color paid can set what the spell does (its damage
     type).
+52. **Past 10 km takes a ritual** (Rocky 2026-12-13: "it should require a ritual to reach orbit or another planet";
+    he chose 10 km). An ordinary activation reaches at most range value 100 (`GameRules.MaxPowerRangeValue`, 10 km),
+    for its range and for an area's radius (the same scale). Farther (another city, orbit, another planet) is an
+    extended action (decision 25), whose own TV keeps growing with each doubling of the distance
+    ([POWER_PRICING.md](POWER_PRICING.md)). The power settings' rules refuse more for an ordinary power now.
 
 ## Details to settle in their stage
 
