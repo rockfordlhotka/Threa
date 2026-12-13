@@ -15,8 +15,14 @@ which this document calls a **power**, with magic as its first user. Adding psio
 kind, a skill category, its powers) and its own few rules, not another casting system.
 
 A power is a spell, a psionic power, a prayer, or an item's activated effect (an implant's wired reflexes, a
-gadget's cloak), and someday a superhero's power (flight, an energy blast). Ability score (AS) keeps its meaning;
-"ability" isn't used for powers to avoid the clash.
+gadget's cloak, an enchanted sword's flame), and someday a superhero's power (flight, an energy blast). Ability
+score (AS) keeps its meaning; "ability" isn't used for powers to avoid the clash.
+
+**Enchantment** (Rocky 2026-12-12) is the fantasy side of implants: in the fantasy setting an enchantment is
+usually bound to a gem or rune set into an item as it is enchanted; some have a number of charges, others draw on
+a mystical source such as another plane of existence. So enchantments are item powers like an implant's, the gem or
+rune is a socketed item (as a skill chip is slotted into a Skillwire), and charges and outside sources are pools
+(see [Sockets](#sockets) and [Pools](#pools)).
 
 ## Decisions (Rocky)
 
@@ -25,7 +31,7 @@ gadget's cloak), and someday a superhero's power (flight, an energy blast). Abil
    pool, comes from a school, or is a skill: a superhero's power is one more source (a skill in a powers category,
    say, or a trait), with its own pool kind or none.
 
-Questions 2-20 below are still open.
+Questions 2-24 below are still open.
 
 ## What exists today
 
@@ -43,7 +49,7 @@ Water, Light, Life) are seeded.
 | Concentration | Casting time, sustained effects with FAT/VIT drain, linked effects removed when it ends |
 | Targeted exchange | Attack and defense, payment and refunds, map facts, on-hit effects, bonus damage, damage through armor (`MultiDamageResolver`; `DamageType` includes Energy) |
 | Battle map | Area templates, regions with triggers (damage, effects, darkness), map effects |
-| Skill chips | Items that grant skills |
+| Skill chips in a Skillwire | A host item with a number of slots (`MaxChipSlots`) that takes one item type (skill chips; `ItemManagementService.MoveToContainerAsync` enforces it); what's slotted works while the host is equipped (`CharacterEdit` sets chip-granted skills from equipped Skillwires). Today it passes through only a granted skill |
 | Magic schools | `MagicSchools` table and admin pages (the list's Delete link goes to a page that doesn't exist) |
 
 **Mock or unwired, and why it can't be switched on:**
@@ -84,9 +90,24 @@ One pool mechanic for every resource a power spends:
 - **On the character:** mana (one per school), and later psi, favor. A pool has a kind, current and max (from a
   skill's level, an attribute, or fixed), and how it recovers (an action with a skill roll on a result table, rest,
   a rate over time).
-- **On an item:** an implant's battery, a power cell, a torch's fuel. The existing fuel becomes the first item
-  pool rather than staying a special case.
-Saved with the character (or item), so clone-on-save, concurrency and units of work work as for everything else.
+- **On an item:** an implant's battery, a power cell, a torch's fuel, an enchantment's **charges**. The existing
+  fuel becomes the first item pool rather than staying a special case. Recovery is the pool's own: never (used up,
+  as a wand's last charge), on rest (a battery), by a power (a recharge spell), over time.
+- **A source outside both:** another plane of existence, a deity (a prayer's), a power grid. The GM defines a
+  source; any number of items or characters draw on it; it may be unlimited, or limited and shared with its own
+  recovery; and it can be cut off (a planar disruption, a lost faith, a blackout), which stops what draws on it,
+  as suppression does.
+A pool on a character or an item is saved with it, so clone-on-save, concurrency and units of work work as for
+everything else; a source is its own record.
+
+### Sockets
+
+The Skillwire generalized. An item can have **sockets** that take certain item types: skill chips in a Skillwire,
+gems or runes in a sword or a shield, later a mod in a gun. What's socketed works through its host: while the host
+is equipped, the socketed item's granted skills, bonuses, item effects (while equipped, on hit for a weapon,
+toggles) and powers work as if it were equipped. Moving something in or out goes through `ItemManagementService`
+and `EquipmentService` as slotting a chip does now (free out of combat, an action in combat). The Skillwire becomes
+the first host on this, with no change in how chips play.
 
 ### One activation path
 
@@ -115,6 +136,8 @@ power whose effect removes effects with a tag.
 - **Magic:** schools, a mana pool per school, the spell XP tiers (SKILL_PROGRESSION.md).
 - **Psionics, prayers (later):** their pool kinds and anything genuinely their own (e.g. psionics spending FAT).
 - **Implants:** installation surgery, rejection, grades, maintenance; skill chips.
+- **Enchanting:** how an item becomes enchanted (the GM simply sets it up, or a process: a ritual power with time,
+  cost and a check, as installing an implant is a procedure); whether a gem or rune can be moved to another item.
 
 ## Questions for Rocky
 
@@ -168,6 +191,16 @@ Nothing below is decided; each has the current docs' or code's answer where ther
     while it was in progress. Retiring it also settles the review's "effect stacking and DoT ticks in the DAL"
     item: those rules live only in `CharacterEffectDal`/`ItemEffectDal`, used only by `EffectManager`.
 
+**Enchantment** (added after Rocky's note on enchantment, 2026-12-12)
+21. Sockets as a generalized Skillwire: a host item with sockets for certain item types (gems, runes, chips),
+    whose socketed items' effects, bonuses, granted skills and powers work while the host is equipped?
+22. Charges: does a charged enchantment recharge (never, on rest, by a recharge power, over time), set per
+    enchantment? Does an empty one crumble or stay as an inert gem?
+23. Outside sources (a plane, a deity, a power grid): unlimited, or limited and shared by everything drawing on
+    them? Can the GM cut one off for a time (planar disruption), stopping its enchantments and prayers?
+24. Enchanting: does the GM just set an item up as enchanted, or is enchanting a process (a ritual power: time,
+    cost, a check, as an implant is installed)? Can a gem or rune be pried out and set into another item?
+
 ## Stages (one PR each)
 
 A first sketch; it changes with the answers. Each stage leaves the app working, and each shared piece is built
@@ -175,18 +208,22 @@ once and used by everything after it.
 
 1. **Power settings.** The one settings type; the skill editor's Power section (spells first); schools with their
    mana skills; the schools list's Delete fixed. No activation yet.
-2. **Pools.** The pool mechanic on characters (mana per school first) and on items (fuel moved onto it); recovery
-   by action and rest; the Play page shows a character's pools (the Magic tab mock goes); NPC agents see them.
+2. **Pools.** The pool mechanic on characters (mana per school first), on items (fuel moved onto it; charges) and
+   outside sources; recovery by action, rest and time; the Play page shows a character's pools (the Magic tab mock
+   goes); NPC agents see them.
 3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, effect, healing,
    casting time, sustaining); casting spells; item toggle and use moved onto it with no change in how items play.
    Logged at the table.
-4. **Power attacks.** Through the targeted exchange, built like a weapon attack; damage through armor; on-hit
+4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
+   host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
+   how chips play.
+5. **Power attacks.** Through the targeted exchange, built like a weapon attack; damage through armor; on-hit
    effects; the map's facts.
-5. **Area powers.** Map area templates pick targets; one roll, each target defends; map effects play.
-6. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
-7. **Suppression.** Tags and the conditions that stop them (silence, EMP); dispel.
-8. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items) and `recover_pool`.
-9. **Retire the old magic code** (if question 20 says so), with its tables in a migration, which also takes the
+6. **Area powers.** Map area templates pick targets; one roll, each target defends; map effects play.
+7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
+8. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
+9. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items) and `recover_pool`.
+10. **Retire the old magic code** (if question 20 says so), with its tables in a migration, which also takes the
    effect rules out of the DAL.
 
 Psionics or prayers later: a pool kind, a skill category's Power section, their powers as data, and only what is
