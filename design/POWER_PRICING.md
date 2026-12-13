@@ -56,13 +56,18 @@ it falls on:
 
 It works for any radius (an area of 3 m is 0.4), so the editor can keep the area in meters. Tried against his
 spells: Reach fits as well as the flat price per value (60 of 70 within 1 either way) and better exactly (26 against
-24). Pricing an area by the ground it covers (m²) doesn't fit at all: his TVs don't grow with the ground (Holy day
-mesmerizes everyone within 25 m at TV 10; Darkvision at area 5 is TV 8), only 6 of his 15 area spells come within 1
-of it. So big areas stay cheap: a 25 m radius costs 1.2 TV over a touch. If that's too cheap, the knob is Reach's
+24). Pricing an area by the ground it covers (m²) doesn't fit: his TVs don't grow with the ground (Holy day
+mesmerizes everyone within 25 m at TV 10; Darkvision at area 5 is TV 8). At a weight where ground matters (1 TV per
+100 m²) only 6 of his 15 area spells come within 1, and a weight small enough to fit makes area nearly free. So big areas stay cheap: a 25 m radius costs 1.2 TV over a touch. If that's too cheap, the knob is Reach's
 weight for an area (½ instead of ¼: 59 of 70 within 1).
 
-**Converting his spells:** his Area column is a range value, so a spell's area in meters is its value squared
-(Fireball's area 4 is a 16 m radius); his Range column is a range value already, as a weapon's.
+**Converting his spells:** his Area column is a range value, so a spell's area in meters is its value squared;
+his Range column is a range value already, as a weapon's. Whether his area is the **radius or the diameter** is a
+question (6 below): as a radius, Fireball's area 4 is a 16 m radius, a circle 32 m across; as a diameter, 8 m.
+
+**Pumping range or area** (decision 32: straight FAT after a success) works on the same scale: a pump buys **range
+value steps** (one step of range per f, as the spell says), so its effect and its price agree; an area pumped the
+same way grows a step of its range value at a time.
 
 Not in the base TV, because his TVs don't follow them:
 - **Casting time.** It is a choice made when casting (decision 37): each step faster is +1 TV then. A spell is
@@ -106,6 +111,7 @@ Not in the base TV, because his TVs don't follow them:
 4. **The difficulty bands** by TV (7 or less cantrip, 8-9 standard, 10-11 advanced, 12+ master)?
 5. **Big damage spells** (Thunderclap, Lightning, Desert twister) price about 3 above your TVs: were those set low
    on purpose (long casting, a save), or should the model treat big damage as cheaper than it does?
+6. **Area in your sheets: radius or diameter?** (Fireball's area 4: a 16 m radius, or 16 m across.)
 
 ## The comparison
 
