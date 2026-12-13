@@ -5,8 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
-    <!-- blazor.web.js comes from a package restore adds only when it sees .razor files; a restore from the
-         project files alone (the Dockerfile's cached layer) wouldn't, and the page would never go interactive -->
+    <!-- blazor.web.js comes from a package restore adds only when it sees .razor files. Insurance: a
+         restore from the project files alone, followed by a publish that doesn't restore again (the
+         Dockerfile's restore layer, if its publish ever skips restoring), would leave it out and the page would never go interactive -->
+
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     <!-- The version is the repo's, in Directory.Build.props -->
   </PropertyGroup>

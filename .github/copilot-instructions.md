@@ -100,9 +100,10 @@ dotnet build Threa.sln
 The application is a Blazor Web App: every page renders on the server (static SSR or InteractiveServer); `Threa.Client` is a Razor class library it hosts:
 
 ```bash
-# Run the web application (from repository root)
+# Run the web application (from repository root) against a COPY of the database,
+# never the one appsettings.json names (see below)
 cd Threa/Threa
-dotnet run
+ConnectionStrings__Sqlite=/path/to/copy/threa.db dotnet run
 
 # The app will be available at:
 # - HTTPS: https://localhost:7133
