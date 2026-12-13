@@ -148,7 +148,7 @@
                 <label class="small mb-0" for="powerRange">Range value</label>
                 <input id="powerRange" type="number" min="0" max="@GameMechanics.GameRules.MaxPowerRangeValue" class="form-control form-control-sm" style="max-width: 5rem"
                        @bind="Power.Range" @bind:event="onchange" @bind:after="Changed" />
-                <span class="small text-muted">@(Power.Range > 0 ? $"{GameMechanics.Map.MapRange.Meters(Power.Range):0} m; " : "")as a weapon's; 0 is touch; past @GameMechanics.GameRules.MaxPowerRangeValue (10 km) is a ritual</span>
+                <span class="small text-muted">@(Power.Range > 0 ? $"{GameMechanics.Map.MapRange.Meters(Power.Range):0} m; " : "")as a weapon's; 0 is touch; past @GameMechanics.GameRules.MaxPowerRangeValue (@PowerSettingsEdit.MaxReachText) is a ritual</span>
             </div>
             <span class="text-danger small">@Error(PowerSettingsEdit.RangeProperty)</span>
         }

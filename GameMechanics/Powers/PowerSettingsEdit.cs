@@ -259,11 +259,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     {
         base.AddBusinessRules();
         BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(GenericCostProperty, 0));
-        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(RangeProperty, 0));
-        BusinessRules.AddRule(new Csla.Rules.CommonRules.MaxValue<int>(RangeProperty, GameRules.MaxPowerRangeValue)
-        {
-            MessageText = $"Past range {GameRules.MaxPowerRangeValue} (10 km) a power takes a ritual, not an ordinary activation."
-        });
+        BusinessRules.AddRule(new RangeRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, RangeProperty));
         BusinessRules.AddRule(new CheckRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(CheckKindProperty, CheckTVProperty, ResistWithProperty));
         BusinessRules.AddRule(new AreaRule());
@@ -296,6 +293,42 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
+    /// <summary>The farthest an ordinary activation reaches, in words ("10 km").</summary>
+    public static string MaxReachText
+    {
+        get
+        {
+            var meters = Map.MapRange.Meters(GameRules.MaxPowerRangeValue);
+            return meters >= 1000 ? $"{meters / 1000:0.#} km" : $"{meters:0} m";
+        }
+    }
+
+    /// <summary>
+    /// A range is 0 (touch) or more, and within an ordinary activation's reach (decision 52: farther is a ritual).
+    /// Only a delivery that has a range is checked: the editor hides the range for Self, so an error there couldn't
+    /// be seen.
+    /// </summary>
+    private sealed class RangeRule : Csla.Rules.BusinessRule
+    {
+        public RangeRule() : base(RangeProperty)
+        {
+            InputProperties.Add(RangeProperty);
+            InputProperties.Add(DeliveryProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            if ((PowerDeliveryKind)context.InputPropertyValues[DeliveryProperty]! == PowerDeliveryKind.Self)
+                return;
+            var range = (int)context.InputPropertyValues[RangeProperty]!;
+            if (range < 0)
+                context.AddErrorResult("A range is 0 (touch) or more.");
+            else if (range > GameRules.MaxPowerRangeValue)
+                context.AddErrorResult(
+                    $"Past range {GameRules.MaxPowerRangeValue} ({MaxReachText}) a power takes a ritual, not an ordinary activation.");
+        }
+    }
+
     /// <summary>An area or a place has a size, within an ordinary activation's reach (decision 52: past
     /// <see cref="GameRules.MaxPowerRangeValue"/>, the same scale as range, is a ritual).</summary>
     private sealed class AreaRule : Csla.Rules.BusinessRule
@@ -316,7 +349,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
                 context.AddErrorResult("An area or a place needs its size in meters.");
             else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue))
                 context.AddErrorResult(
-                    $"Past {Map.MapRange.Meters(GameRules.MaxPowerRangeValue):0} m (range {GameRules.MaxPowerRangeValue}) an area takes a ritual, not an ordinary activation.");
+                    $"Past {MaxReachText} (range {GameRules.MaxPowerRangeValue}) an area takes a ritual, not an ordinary activation.");
         }
     }
 
