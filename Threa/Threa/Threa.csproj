@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!-- blazor.web.js comes from a package restore adds only when it sees .razor files; a restore from the
+         project files alone (the Dockerfile's cached layer) wouldn't, and the page would never go interactive -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     <!-- The version is the repo's, in Directory.Build.props -->
   </PropertyGroup>
 
@@ -15,7 +18,6 @@
     <ProjectReference Include="..\..\Threa.Dal.SqlLite\Threa.Dal.Sqlite.csproj" />
     <ProjectReference Include="..\..\Threa.Dal\Threa.Dal.csproj" />
     <ProjectReference Include="..\Threa.Client\Threa.Client.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.15" />
     <PackageReference Include="Csla.AspNetCore" Version="10.2.0" />
     <PackageReference Include="Csla.Blazor" Version="10.2.0" />
     <PackageReference Include="Radzen.Blazor" Version="13.2.1" />

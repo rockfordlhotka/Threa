@@ -1,12 +1,11 @@
-﻿namespace Threa.Services;
+namespace Threa.Services;
 
 public enum RenderMode
 {
     Unknown,
     ServerStatic,
     ServerStaticStreaming,
-    ServerInteractive,
-    WebAssemblyInteractive
+    ServerInteractive
 }
 
 public static class RenderModeFlagsExtensions
@@ -14,11 +13,6 @@ public static class RenderModeFlagsExtensions
     public static bool IsServer(this RenderMode mode)
     {
         return mode.ToString().Contains("Server");
-    }
-
-    public static bool IsWebAssembly(this RenderMode mode)
-    {
-        return mode == RenderMode.WebAssemblyInteractive;
     }
 
     public static bool IsInteractive(this RenderMode mode)
