@@ -61,7 +61,8 @@ mesmerizes everyone within 25 m at TV 10; Darkvision at area 5 is TV 8). At a we
 100 m²) only 6 of his 15 area spells come within 1, and a weight small enough to fit makes area nearly free. So big areas stay cheap: a 25 m radius costs 1.2 TV over a touch. If that's too cheap, the knob is Reach's
 weight for an area (½ instead of ¼: 59 of 70 within 1).
 
-**Converting his spells:** his Area column is a range value, so a spell's area in meters is its value squared;
+**Converting his spells:** Rocky 2026-12-13: "area and distance have the same scale". His Area column is a range
+value like his Range column, so a spell's area in meters is its value squared;
 his Range column is a range value already, as a weapon's. Whether his area is the **radius or the diameter** is a
 question (6 below): as a radius, Fireball's area 4 is a 16 m radius, a circle 32 m across; as a diameter, 8 m.
 
@@ -111,7 +112,8 @@ Not in the base TV, because his TVs don't follow them:
 4. **The difficulty bands** by TV (7 or less cantrip, 8-9 standard, 10-11 advanced, 12+ master)?
 5. **Big damage spells** (Thunderclap, Lightning, Desert twister) price about 3 above your TVs: were those set low
    on purpose (long casting, a save), or should the model treat big damage as cheaper than it does?
-6. **Area in your sheets: radius or diameter?** (Fireball's area 4: a 16 m radius, or 16 m across.)
+6. **Area in your sheets: radius or diameter?** The scale is settled (the same as distance: area 4 is 16 m); is that
+   16 m from the center (a circle 32 m across) or 16 m across?
 
 ## The comparison
 
