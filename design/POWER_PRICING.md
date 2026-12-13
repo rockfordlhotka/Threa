@@ -56,7 +56,7 @@ Reach(m) = w·log2(m) for m meters (0 for 1 m or less), per doubling of the dist
 | **Mana** | The cost's weight: each colored mana (or any-one-school mana, decision 51) counts 1, each generic ½. Power (X, the pump) doesn't count: it is paid in energy, not in difficulty |
 | **Range** | The delivery's distance: its range value r is r² meters (`MapRange.Meters`) |
 | **Area** | The area's **diameter** in meters (decision 56; `PowerDelivery.AreaMeters` is the radius, so twice that) |
-| **Size** | A fixed effect built into the spell, +1 TV a point: a damage bonus n (damage SV = RVs + n), or a fixed attribute or AS modifier n. Big damage should be powered instead (decision 54) |
+| **Size** | A fixed effect built into the spell, other than damage, +1 TV a point: a fixed attribute, AS, AV or TV modifier, a protection (-n SV), a heal of n. **A spell's base damage is free**, like a weapon's (decision 61): damage SV = RVs + its base, more bought with power |
 | **Scales** | 1 when the effect's size grows with the roll on RVe or RVx (decision 45): "STR + RVe", "2^RVe gallons", a wall with RVe wounds. Damage that is only SV doesn't count |
 | **Control** | 1 for hard control or a big change: stops the target acting, turns the body to vapour, opens a portal, reflects damage |
 | **Save** | 1 when the target gets a defense or resistance roll against it |

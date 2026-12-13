@@ -201,8 +201,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     drops some extras, level 7+ casts simple spells almost on a whim, and anything major makes even a level 5-7
     caster spend AP and FAT to cast it and FAT (and VIT, through Drive) to power it.
 54. **Power buys damage at his sheets' rate:** each point of power adds 1 to the damage against one target, ½ for an
-    area ("SV = X + RVs + 3"; Fireball "SV + X/2"). Big damage spells are powered, not priced into the TV; a fixed
-    damage bonus built into a spell counts +1 TV a point.
+    area ("SV = X + RVs + 3"; Fireball "SV + X/2"). A spell's own base damage is free (decision 61); first decided
+    as +1 TV a point.
 55. **Two steps** (Rocky: "the TV to actually cast the spell successfully, and then possible saving throws by the
     target(s) to avoid or reduce the effect"): the cast rolls against the spell's TV; on a success each target
     defends or resists against the cast's AV. The check settings gain the casting TV beside the save (stage 3).
@@ -225,6 +225,17 @@ sufficient. yes proceed")
     **doesn't rise with the power held**: the backlash risk is power's only price. The power held is the ritual's
     risk (decision 27's track): the more it holds, the worse the backlash when a broken concentration ruins it
     (decision 28), the GM deciding what that does.
+
+**The starter set** (Rocky 2026-12-13, on [STARTER_SPELLS.md](STARTER_SPELLS.md))
+61. **A spell's base damage is free, like a weapon's:** "different spells should have different free base damage -
+    like different weapons do". Damage is RVs + the spell's base, which the casting TV doesn't price; power adds to it
+    (decision 54). (Whether a big base should still cost something, in mana or TV, is a question in the starter set.)
+62. **Gestures and vocals on every starter spell, no components**; each skippable for +1 TV (decision 36).
+63. **Sense magic grows with the caster:** a cantrip low-level casters can use, its range the caster's level in it (as
+    a range value) and its detail the result (RVr: Fair, there is magic; Good, where; Great, what it is; Superb, its
+    details). The starter set also takes the spells only his 2021 list has, and the four blank durations are 1 minute
+    per level.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
