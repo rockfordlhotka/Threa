@@ -19,8 +19,9 @@ battle map (stages 1–25) and called rolls were built on top.
    streams (`DeliveryQueue`, queue-drain: no publisher waits, so it can't deadlock). Not done, deliberately: Play reloads
    the table's roster on any character update (there's no table id on `CharacterUpdateMessage`, and a filter
    by the roster would miss a character just added to the table); harmless at one table.
-2. **Threa.Client → Razor class library** (Rocky said yes 12-02; it is still `Sdk.BlazorWebAssembly`). Watch
-   blazor.web.js 404s when restore sees no .razor files (`RequiresAspNetWebAssets=true`).
+2. **Threa.Client → Razor class library**: done (2026-12-12, #345). `Microsoft.NET.Sdk.Razor` with the
+   ASP.NET Core framework reference; the WebAssembly packages, `Program.cs`, render mode and debugging are gone; the
+   server sets `RequiresAspNetWebAssets=true` so blazor.web.js survives a restore from project files alone.
 3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
    Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before.
 4. Small: the GM sheet's attribute min 1 and `TabSkills`' "NPC standard skills can't be removed" are still page

@@ -11,7 +11,7 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 | Domain/Business | `GameMechanics` | Game rules, CSLA business objects, resolvers, domain services |
 | Data Access | `Threa.Dal` | Interface-only; defines `I*Dal` contracts and the DTOs |
 | Data Implementation | `Threa.Dal.Sqlite` (folder `Threa.Dal.SqlLite`) | The only DAL implementation: SQLite, mostly JSON documents per row |
-| Presentation | `Threa.Client` | Blazor UI components and pages. Built with the WebAssembly SDK, but every page renders as static SSR or InteractiveServer; there is no remote data portal |
+| Presentation | `Threa.Client` | Blazor UI components and pages: a Razor class library (`Microsoft.NET.Sdk.Razor`) hosted by `Threa`. Every page renders on the server as static SSR or InteractiveServer; there is no WebAssembly client and no remote data portal |
 | Server | `Threa` | Blazor Web App host; the NPC agent MCP endpoint (`Threa/Mcp`) |
 | Messaging | `GameMechanics.Messaging.InMemory` | In-memory pub/sub using Rx.NET |
 | Admin CLI | `Threa.Admin` | Console admin tool. Its appsettings point at the LIVE database |

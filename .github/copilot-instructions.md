@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** built with .NET 10, CSLA.NET 9.1 business objects, and Blazor WebAssembly. It implements a skill-based RPG system using **4dF+ (exploding Fudge dice)** mechanics.
+Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** built with .NET 10, CSLA.NET 10 business objects, and a Blazor Web App (static SSR + InteractiveServer). It implements a skill-based RPG system using **4dF+ (exploding Fudge dice)** mechanics.
 
 ## Prerequisites
 
@@ -28,9 +28,9 @@ git --version
 |-------|---------|---------|
 | Domain/Business | `GameMechanics` | Game rules, CSLA business objects, resolvers |
 | Data Access | `Threa.Dal` | Interface-only; defines `I*Dal` contracts |
-| Data Implementation | `Threa.Dal.MockDb`, `Threa.Dal.Sqlite` | Pluggable DAL implementations |
-| Presentation | `Threa.Client` (Blazor WASM) | UI components, pages |
-| Server | `Threa` | Blazor host, CSLA data portal server |
+| Data Implementation | `Threa.Dal.Sqlite` | The SQLite DAL implementation |
+| Presentation | `Threa.Client` (Razor class library) | UI components, pages, rendered on the server |
+| Server | `Threa` | Blazor Web App host (InteractiveServer), NPC agent MCP endpoint |
 | Messaging | `GameMechanics.Messaging.InMemory` | In-memory pub/sub using Rx.NET |
 | Tests | `GameMechanics.Test` | MSTest unit tests |
 
@@ -97,19 +97,20 @@ dotnet build Threa.sln
 
 ### Running the Application
 
-The application is a Blazor WebAssembly app with an ASP.NET Core host:
+The application is a Blazor Web App: every page renders on the server (static SSR or InteractiveServer); `Threa.Client` is a Razor class library it hosts:
 
 ```bash
-# Run the web application (from repository root)
+# Run the web application (from repository root) against a COPY of the database,
+# never the one appsettings.json names (see below)
 cd Threa/Threa
-dotnet run
+ConnectionStrings__Sqlite=/path/to/copy/threa.db dotnet run
 
 # The app will be available at:
 # - HTTPS: https://localhost:7133
 # - HTTP: http://localhost:5181
 ```
 
-The application uses the **MockDb** data access layer by default for development (no database setup required).
+The application uses SQLite; `Threa/Threa/appsettings.json` points at the live database, so run it against a copy (`ConnectionStrings__Sqlite=<copy>`).
 
 ### Build & Test
 
@@ -153,10 +154,10 @@ Key dependencies and their purposes:
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `Csla` | 9.1.0 | Core business object framework |
-| `Csla.AspNetCore` | 9.1.0 | ASP.NET Core integration |
-| `Csla.Blazor.WebAssembly` | 9.1.0 | Blazor WASM data portal |
-| `Radzen.Blazor` | 8.4.2 | UI component library |
+| `Csla` | 10.2.0 | Core business object framework |
+| `Csla.AspNetCore` | 10.2.0 | ASP.NET Core integration |
+| `Csla.Blazor` | 10.2.0 | Blazor integration |
+| `Radzen.Blazor` | 13.2.1 | UI component library |
 
 **Important**: When updating CSLA packages, update all CSLA packages together to maintain version compatibility.
 
@@ -200,17 +201,9 @@ Update the corresponding `design/*.md` document first, then implement matching c
 - Check that dice roll values match expected results in test setup
 - Review `CombatResultTables` for correct damage values
 
-### Debugging Blazor WASM
+### Debugging the Blazor app
 
-```bash
-# Run with detailed logging
-dotnet run --project Threa/Threa/Threa.csproj --verbosity detailed
-
-# Debug in browser
-# 1. Run the application
-# 2. Press Shift+Alt+D in the browser
-# 3. Follow the browser-specific debugging instructions
-```
+Everything runs on the server (InteractiveServer), so debug the `Threa` host process with the IDE's .NET debugger; there is no WebAssembly code to debug in the browser.
 
 ## Security Considerations
 
