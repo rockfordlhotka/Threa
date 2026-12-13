@@ -29,6 +29,7 @@ reviewed set. It replaces an earlier draft of invented spells.
 - **Lasting:** his durations, "SV" as RVe, "lvl" as the caster's level in the spell.
 - **Fail:** the fail penalty, -1 AS for that many rounds on a failed cast (decision 50).
 - **Tags:** every spell here is **magical**.
+
 ## Fire
 
 | Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
@@ -67,15 +68,15 @@ reviewed set. It replaces an earlier draft of invented spells.
 | Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
 |---|---|---|---|---|---|---|---|---|---|
 | Aura of Light | `{L}` | 10 S (7) | Sorc, 1 rd | touch | - | Dark damage to the caster -3 SV | - | 1 min per level | 2 |
-| Flare | `{L}{1}` | 8 C (7) | Inst, phase | 2 (4 m) | - | Dazzles: -1 on its next roll this round | - | Instant | 3 |
-| Blur | `{L}{2}` | 8 C (9) | Sorc, 1 rd | touch | - | Target is hard to see; -3 vs attacks | - | 3 rd per RVe | 4 |
+| Flare | `{L}{1}` | 9 S (7) | Inst, phase | 2 (4 m) | - | Dazzles: -1 on its next roll this round | - | Instant | 3 |
+| Blur | `{L}{2}` | 10 S (9) | Sorc, 1 rd | touch | - | Target is hard to see; -3 vs attacks | - | 3 rd per RVe | 4 |
 | Breath air | `{L}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Target can breath in air | - | 1 min per RVe | 3 |
 | Whispering wind | `{L}` | 7 C (7) | Sorc, 1 rd | 7 + level | - | Send short message on the wind | - | Instant | 2 |
 | Thunderclap | `{L}{L}{5}` | 15 M (10) | Inst, phase | 5 (25 m); area 2 (4 m across) | Res Drive | damage RVs + 3 | +½ damage a point (his +5: +3 fixed, the rest powered) | Instant | 9 |
 | Lightning | `{L}{L}{1}` | 12 A (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 3 | +1 damage a point (his +10: +3 fixed, the rest powered) | Instant | 5 |
 | Eye for an Eye | `{L}{L}` | 8 C (9) | Inst, phase | touch | - | Attacker takes damage they dealt to caster (so does caster) | - | Instant | 4 |
 | Guardian Angel | `{L}{X}` | 8 C (9) | Inst, phase | 3 (9 m) | - | Prevents power damage from one source to one target | 1 damage prevented a point | 1 rd per RVe | 4 |
-| Healing Salve | `{L}` | 8 C (9) | Sorc, 1 rd | 3 (9 m) | - | Heal 3 damage | - | Instant | 2 |
+| Healing Salve | `{L}` | 11 S (9) | Sorc, 1 rd | 3 (9 m) | - | Heal 3 damage | - | Instant | 2 |
 | Holy day | `{L}{1}` | 11 S (10) | Inst, phase | touch; area 5 (25 m across) | Res Reasoning | Mesmerize all sighted people in area, preventing any action | - | 1 rd per RVe | 3 |
 | Reverse damage | `{L}{L}{X}` | 10 S (11) | Inst, phase | touch | - | Damage RVs + power taken by the caster is reflected to the attacker and heals the caster | +1 damage reflected a point | Instant | 6 |
 | Air burst | `{L}{2}` | 8 C (6) | Inst, phase | 2 (4 m); area 1 (1 m across) | Res Physicality | damage RVs; target is knocked back 2m | - | Instant | 4 |
@@ -140,22 +141,20 @@ reviewed set. It replaces an earlier draft of invented spells.
 
 | Name | Cost | Casting TV (his) | Speed, casting | Range; area | Then | Effect | Power buys | Lasting | Fail |
 |---|---|---|---|---|---|---|---|---|---|
-| Fixed damage | `{M}` | 7 C (6) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage SV 3 | - | Instant | 2 |
+| Fixed damage | `{M}` | 10 S (6) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage SV 3 | - | Instant | 2 |
 | Basic damage | `{M}` | 9 S (6) | Sorc, 1 rd | touch | Def (Dodge) | damage RVs + 3 | - | Instant | 2 |
 | Ranged damage | `{M}{M}` | 12 A (7) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 | - | Instant | 4 |
 | Area damage | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | damage RVs + 3 to everyone in the area | - | Instant | 4 |
 | X damage | `{M}{M}{2}{X}` | 15 M (8) | Sorc, 1 rd | 5 (25 m); area 4 (16 m across) | Def (Dodge) | damage RVs + 3 + ½ a point of power to everyone in the area | +½ damage a point (area) | Instant | 8 |
 | X boost | `{M}{2}{X}` | 8 C (9) | Sorc, - | touch | - | An any-color damage spell being cast gets +1 damage a point of power (if it succeeds) | +1 damage a point | Instant | 6 |
 | X target damage | `{M}{M}{X}` | 12 A (9) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 to one target a point of power | one target a point | Instant | 6 |
-| Temp enchant dmg | `{M}{2}` | 10 S (8) | Sorc, 2 rd | touch | - | A held weapon: + damage RVs + 3 | - | Instant | 4 |
-| Temp ranged enchant | `{M}{M}{1}` | 12 A (10) | Inst, phase | 3 (9 m) | - | A missile weapon's shots: + damage RVs + 3 | - | Instant | 5 |
-| Personal shield | `{M}` | 10 S (6) | Sorc, 1 rd | touch | - | One damage type to the caster -(RVs + 3) SV | - | Instant | 2 |
-| Area shield | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3) SV | - | Instant | 4 |
+| Temp enchant dmg | `{M}{2}` | 10 S (8) | Sorc, 2 rd | touch | - | A held weapon: + damage RVs + 3 | - | ? (blank in his sheet) | 4 |
+| Temp ranged enchant | `{M}{M}{1}` | 12 A (10) | Inst, phase | 3 (9 m) | - | A missile weapon's shots: + damage RVs + 3 | - | ? (blank in his sheet) | 5 |
+| Personal shield | `{M}` | 10 S (6) | Sorc, 1 rd | touch | - | One damage type to the caster -(RVs + 3) SV | - | ? (blank in his sheet) | 2 |
+| Area shield | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3) SV | - | ? (blank in his sheet) | 4 |
 | X shield | `{M}{M}{X}` | 12 A (8) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3 + power) SV | 1 SV of protection a point | 1 min per level | 6 |
 | Alter attribute | `{M}{M}{X}` | 9 S (10) | Sorc, 1 rd | 3 (9 m) | Res Focus | One attribute +/- RVe | 10 min of duration a point | 10 min per power | 6 |
 | Wall | `{M}{M}` | 8 C (9) | Sorc, 1 rd | 4 (16 m); area power | - | A wall of the color's element (basic damage) (area: a range value a point of power) | - | 1 min per level | 4 |
-
-
 
 ## Not carried over (yet)
 
@@ -166,7 +165,10 @@ In his 2021 list but not his 2023 one: Shadow shield, Become shadow, Shadow walk
 1. **Gestures and vocals on every spell, no components?** His sheets don't say; components could come back for the
    big ones (a fire opal for Fireball), each one skippable for +1 TV.
 2. **His standard "+3"** (SV = RVs + 3 on many spells) counts +3 TV as a fixed bonus (decision 54), so a spell with it
-   prices higher than one with plain RVs (Flame sword 8 → 12, Basic damage 6 → 9). Keep that, or treat +3 as the
+   prices higher than one with plain RVs (Flame sword 8 → 12, Basic damage 6 → 9). Any fixed number counts the same way:
+   a heal of 3, -3 to attacks, -3 SV of damage taken, a fixed SV 3. Keep that, or treat +3 as the
    ordinary base of spell damage (free), as a weapon's own SV is?
 3. **Sense magic and Arcane mark** have no cost in his sheet ("?"); give them one (say {M}, any color)?
 4. **The 2021-only spells** above: add them, some, or leave them for the GM?
+5. **Durations his 2021 sheet leaves blank** (Personal shield, Area shield, Temp enchant dmg, Temp ranged enchant):
+   how long? Proposal: 1 minute per level, as his X shield has.
