@@ -127,7 +127,8 @@ components or gestures or vocals by having the spell's TV be higher. Basically, 
 do all the extras, but a high level caster can skip them because they can generate a higher AS/AV"; and "some
 spells (instants) require a _phase_ in a round, while normal spells require n rounds")
 36. **Requirements:** a spell's full casting has its **casting time**, **components**, **gestures** and **vocals**.
-    A caster may skip gestures, vocals or components, each **+2 TV**: a fixed rule, the same for every spell.
+    A caster may skip gestures, vocals or components, each **+1 TV** (Rocky 2026-12-13, first decided as +2: at +1 a
+    level 7 caster skips them all on a whim, decision 53): a fixed rule, the same for every spell.
 37. **The time ladder:** an instant takes **a phase** (one action in the round timeline's phase it's cast in); a
     normal spell takes **n rounds** (casting-time concentration); a full round lies between. Each step down the
     ladder (n rounds → n-1 ... → a full round → a phase) is **+1 TV** (Rocky 2026-12-13: "+1 TV is enough"; first
@@ -139,7 +140,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 
 **Rocky's own spell sheets** (2026-12-13: his spell lists and spell-pricing calculators, kept outside the repo)
 40. **X is paid before the roll.** A spell with a variable cost (`X` in a cost such as `{2}{F}{F}{X}`) has the
-    caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3).
+    caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3). X is
+    power, so it is paid in colorless mana or FAT, never AP (decision 53).
 41. **Pricing is one calculation in GameMechanics** that gives the starter spells and the editor's suggested TV and
     cost (a TV from range, area, duration, extra SV and casting time; extra energy lowering it). His calculators are
     the starting point, not the rule: Rocky 2026-12-13, the 2021 calculator "was a concept - if we have something
@@ -174,7 +176,7 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     and area are **¼ TV per doubling** of the distance or radius (area and distance share the scale). Rocky tried
     whole steps first ("+1 TV, not fractional", per range value), then: "the distance/range _does_ need to be
     cheaper", and chose ¼ per doubling.
-    Skipping gestures, vocals or components stays +2 TV (decision 36): his answer was about the time steps.
+    Skipping gestures, vocals or components is +1 TV each too, since decision 53 (decision 36).
 50. **Failing has a cost beyond the spent pool:** a power can carry a **fail penalty**, his sheets' "Fail" column:
     a failed attempt puts a -AS effect on the caster for a while, as an interrupted concentration does (the same
     debuff, `EffectList.ApplyConcentrationInterruption`, not a new one).
@@ -186,6 +188,24 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     for its range and for an area's radius (the same scale). Farther (another city, orbit, another planet) is an
     extended action (decision 25), whose own TV keeps growing with each doubling of the distance
     ([POWER_PRICING.md](POWER_PRICING.md)). The power settings' rules refuse more for an ordinary power now.
+
+**Casting and powering** (Rocky 2026-12-13)
+53. **Casting is not powering.** *Casting* a spell is the normal skill mechanic: the roll against the spell's TV,
+    paid as an action (AP and FAT), boosted with AP or FAT, plus the spell's own mana. *Powering* it is the energy
+    poured into what it does: X chosen before the roll (decision 40) and the straight-FAT pump after a success
+    (decision 32), paid in colorless mana (any school's) or FAT, one for one, with Drive rolls turning VIT into FAT
+    to keep going (decision 6). **AP never powers a spell**: "no one ever has enough AP", and powering is where a
+    caster can literally harm themselves to channel energy. The TV prices casting only; how big the effect is, is
+    paid in power. Narrative goal: casters at levels 1-3 cast minor spells usefully (with all the extras), level 5
+    drops some extras, level 7+ casts simple spells almost on a whim, and anything major makes even a level 5-7
+    caster spend AP and FAT to cast it and FAT (and VIT, through Drive) to power it.
+54. **Power buys damage at his sheets' rate:** each point of power adds 1 to the damage against one target, ½ for an
+    area ("SV = X + RVs + 3"; Fireball "SV + X/2"). Big damage spells are powered, not priced into the TV; a fixed
+    damage bonus built into a spell counts +1 TV a point.
+55. **Two steps** (Rocky: "the TV to actually cast the spell successfully, and then possible saving throws by the
+    target(s) to avoid or reduce the effect"): the cast rolls against the spell's TV; on a success each target
+    defends or resists against the cast's AV. The check settings gain the casting TV beside the save (stage 3).
+56. **An area is a diameter** on the distance scale (Rocky: "Area is a diameter"): area 4 is 16 m across.
 
 ## Details to settle in their stage
 
@@ -253,7 +273,7 @@ One settings type, used wherever a power is defined:
 | Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), mana of **any one school** whose color can set the damage type (decision 51), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each, and a variable X chosen and paid before the roll (decision 40); spent whatever the roll. Stage 1 stores named pools and generic; the activation stage adds any-one-school and X |
 | Fail penalty | What a failed attempt costs beyond the spent pool: a -AS effect on the caster for a while (decision 50; the concentration interruption debuff). Added with activation (stage 3) |
 | Speed | Instant (takes a phase; castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
-| Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped for +2 TV, or the time shortened a step for +1 TV |
+| Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped, or the time shortened a step, for +1 TV |
 | Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |
 | Pump | The ordinary boost on the roll always; after a success, whether straight FAT ("f") can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (damage, duration, range...) |
 | Delivery | Self, someone else (touch or range), an attack, an area, or a place |
@@ -313,8 +333,8 @@ and full-round actions; nothing new.
 ### Action options
 
 Rocky's casting rule (decisions 36-37) is one case of a pattern that recurs: **an option chosen when acting that
-changes the TV and something else**. Casting: skip gestures, vocals or components (+2 TV each), or shorten
-the time (+1 TV a step). A hack's step: Quiet, Fast or Brute force (AS, alarm). A ritual step: skip its components. Later perhaps a
+changes the TV and something else**. Casting: skip gestures, vocals or components, or shorten the time a step,
++1 TV each. A hack's step: Quiet, Fast or Brute force (AS, alarm). A ritual step: skip its components. Later perhaps a
 called shot. So it's one mechanic, built once: a power (or an extended action's step) offers **options**, each with
 its TV change and what it changes (time, cost, components used, noticeability, risk); the activation path applies
 the chosen ones before the roll, and the cast screen shows them beside the boost with the resulting TV, so the
@@ -325,7 +345,7 @@ the existing math prices it.
 
 Two kinds:
 - **Conditions block requirements, not magic.** Gagged or silenced: no vocals; bound or grappled: no gestures; no
-  components to hand: none. The caster can still cast by skipping what's blocked, at its +2 TV (decision 36).
+  components to hand: none. The caster can still cast by skipping what's blocked, at its +1 TV (decision 36).
 - **Suppression by tag** stops a whole kind of power: an anti-magic field (magical), a null field (psionic), an EMP
   (powered). A suppressed power can't be activated, and its lasting effects pause while suppressed. Dispel is a
   power whose effect removes effects with a tag. A source cut off works the same way for whatever draws on it.
@@ -452,7 +472,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    (the Magic tab mock goes); NPC agents see them.
 3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, boost and pump
    with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); **action options**
-   (skipping requirements, +2 TV each, and shortening casting time down the ladder, +1 TV a step; conditions that block a
+   (skipping requirements and shortening casting time down the ladder, +1 TV each; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its

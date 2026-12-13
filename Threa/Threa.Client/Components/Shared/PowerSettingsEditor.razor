@@ -91,7 +91,7 @@
         }
         <button type="button" class="btn btn-sm btn-outline-secondary mt-1" @onclick="AddComponent">Add a component</button>
         <div class="small text-muted">
-            The full casting. A caster may skip gestures, vocals or components, or cast a step faster, at +2 TV each.
+            The full casting. A caster may skip gestures, vocals or components, or cast a step faster, at +1 TV each.
         </div>
     </td>
 </tr>
@@ -160,7 +160,7 @@
                        @bind="Power.AreaMeters" @bind:event="onchange" @bind:after="Changed" />
                 @if (Power.AreaMeters is double radius && radius > 0)
                 {
-                    <span class="small text-muted">range value @GameMechanics.Map.MapRange.RangeValue(radius)</span>
+                    <span class="small text-muted">@((radius * 2).ToString("0.#")) m across: area @GameMechanics.Map.MapRange.RangeValue(radius * 2) (areas are measured across, on the range scale)</span>
                 }
             </div>
             <span class="text-danger small">@Error(PowerSettingsEdit.AreaMetersProperty)</span>
