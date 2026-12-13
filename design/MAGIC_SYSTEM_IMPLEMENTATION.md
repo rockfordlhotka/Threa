@@ -1,8 +1,8 @@
 # Magic & Mana System Implementation Plan
 
-> **Superseded by [MAGIC.md](MAGIC.md)** (2026-12-12). The phases below were built (tests only) before the
-> targeted exchange, effect templates and the battle map existed, and never reached the app; MAGIC.md says what
-> of it is usable and plans magic on the live systems. Kept for its history and tables.
+> **Superseded by [POWERS.md](POWERS.md)** (2026-12-12). The phases below were built (tests only) before the
+> targeted exchange, effect templates and the battle map existed, and never reached the app; POWERS.md says what
+> of it is usable and plans magic (with psionics, prayers and item activation) on the live systems. Kept for its history and tables.
 
 ## Overview
 

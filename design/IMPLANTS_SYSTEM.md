@@ -103,6 +103,8 @@ Removal: Time, accelerated with medical care
 
 ## Implant Activation Modes
 
+> Activation and power are planned in [POWERS.md](POWERS.md) (2026-12-12): an implant's activated effect is a power on the shared activation path, and its battery a pool on the item, the same mechanics as spells and (later) psionics. Build them there, not as implant-only code.
+
 Implants can be configured with different activation behaviors.
 
 ### Always-On Implants
@@ -137,6 +139,8 @@ Some implants activate automatically based on conditions:
 ---
 
 ## Power Requirements
+
+> Activation and power are planned in [POWERS.md](POWERS.md) (2026-12-12): an implant's activated effect is a power on the shared activation path, and its battery a pool on the item, the same mechanics as spells and (later) psionics. Build them there, not as implant-only code.
 
 ### Powered Implants
 
