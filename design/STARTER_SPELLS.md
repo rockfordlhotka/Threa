@@ -33,7 +33,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
   `{1}{F}{F}` = 2 Fire + 1 generic. Spent whatever the roll (decision 3).
 - **Casting time:** *phase* (instants), or *n rd* (rounds of casting concentration; 1 rd is a full round). Each step
   down the ladder is +1 TV (decision 37); not repeated per spell.
-- **Requirements:** **G** gestures, **V** vocals, **C:** a component, consumed by the cast. Skipping any is +2 TV
+- **Requirements:** **G** gestures, **V** vocals, **C:** a component, consumed by the cast. Skipping any is +1 TV
   (decision 36); a cast with neither G nor V is subtle (decision 39).
 - **Check:** **TV 8** fixed (self, ally, object); **Def** = the target defends as against an attack; **Res X** = the
   target makes a resistance roll with X (Focus = WIL, Drive = END, Physicality = STR, Awareness = ITT) against the
@@ -150,7 +150,7 @@ Darkness, Weakened. New ones:
 | **Spellshroud** | Spell Effect (protection) | +4 to the bearer's defenses and resistance rolls against magical-tagged powers | Leafcloak |
 | **Beast-tongue** | Spell Effect (sensory) | Can talk with animals; no modifiers (a note for the GM) | Beastspeech |
 | **Frightened** | Debuff | -2 AV on attacks against its source; can't willingly move closer to it | Cold Murmur |
-| **Silenced** | Condition | No vocals: every cast must skip them (+2 TV); the condition POWERS.md "Suppression" names | Hush of the Deep |
+| **Silenced** | Condition | No vocals: every cast must skip them (+1 TV); the condition POWERS.md "Suppression" names | Hush of the Deep |
 | **Truce** (region) | Map region effect | Attacks inside or into it deal no damage; on-hit effects still land | Truce of Light |
 | **Haze** (region) | Map region effect | Sight 2 m inside; ranged attacks into, out of or through it +4 TV | Pollen Haze |
 

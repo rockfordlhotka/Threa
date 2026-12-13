@@ -21,7 +21,7 @@ public class PowerSettings
     /// <summary>Instant (takes a phase; can be a reaction) or sorcery (your own action only).</summary>
     public PowerSpeed Speed { get; set; } = PowerSpeed.Sorcery;
 
-    /// <summary>The full casting's extras; each can be skipped for +2 TV (decision 36).</summary>
+    /// <summary>The full casting's extras; each can be skipped for +1 TV (decision 36).</summary>
     public PowerRequirements Requirements { get; set; } = new();
 
     /// <summary>What its roll is against, if anything.</summary>
