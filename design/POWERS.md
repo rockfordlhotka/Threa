@@ -147,6 +147,22 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     some rounds ("-3 / -2 AV (2 rnds)"), which the app has only for RVs (`DebuffBehavior`): the stage that reads RVe
     or RVx on a failure adds it.
 
+**His older rules document compared with this design** (Rocky 2026-12-13; his rules document predates this plan)
+43. **This design wins over the old rules:** a spell is its own skill, cast with its own AS; the old document's
+    Sorcery, Enchantment and Summoning casting skills (with the color skill only setting the mana) are not used.
+44. **Gathering mana is slow, like a ritual, and the place matters.** It stays the school's mana gathering skill
+    (stage 1), but it takes a long time and its difficulty depends on where the caster is: "recovering water mana in
+    a desert, or desert mana in an ocean should be _hard_". The surroundings shift each school's gathering TV (the
+    GM sets how a place leans; easy where the school's element is plentiful, hard where it's scarce).
+45. **Each power says which RV table its numbers come from:** RVs (an SV, e.g. damage "SV = RVs + 3"), RVe (an
+    amount or a duration: "1 min per RVe"), RVx (exponential: sizes and quantities). They are different scales, not
+    one formula.
+46. **Extended actions keep this design's running AV** (decision 26), not the old document's dice that grow with
+    each attempt.
+47. **"Turn" goes.** The old sheets' turn is about 10 seconds and the app's is 10 minutes; Rocky: "A Turn should now
+    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app drops the word: times are rounds
+    (3 s), minutes, hours and days. His spells' "turn" (about 10 seconds) converts to 3 rounds.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -154,7 +170,11 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   and the TV of that roll.
 - **Extended actions** (decision 26): the TV of each step and the action's final TV, set per action (a hack's
   layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
-- **The starter spell set** (decision 16): the draft list, for Rocky's review.
+- **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
+- **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
+  `Takes` a number of rounds, as any long skill use does, and its RV on the ManaRecovery table gives the mana; no
+  second mechanic); where a place's lean per school is set (the table's location, a map region, or the GM per
+  gathering); whether a night's rest still refills mana (decision 2) or only gathering does.
 - **The hack:** the example below is a proposal; Rocky has a hacking system of his own (not in this repo) to
   compare it with.
 
@@ -221,8 +241,9 @@ One settings type, used wherever a power is defined:
 One pool mechanic for every resource a power spends:
 - **On the character:** mana (one per school, max the school's mana skill level), and later psi or favor (a
   psionic power may instead spend FAT). A pool has a kind, current and max (from a skill's level, an attribute,
-  or fixed), and recovers by its gather action (a skill roll on a result table, minutes, not in a fight) and a
-  full refill after a night's rest, unless its kind says otherwise.
+  or fixed), and recovers by its gather action (a skill roll on a result table, slow, not in a fight; for mana,
+  harder or easier with the surroundings, decision 44) and a full refill after a night's rest, unless its kind
+  says otherwise.
 - **On an item:** an implant's battery, an energy weapon's power cell, a torch's fuel, an enchantment's
   **charges**. The existing fuel becomes the first item pool rather than staying a special case. Recovery is the
   pool's own: never (used up), on rest (a battery), by a power (a recharge spell), over time; an empty
