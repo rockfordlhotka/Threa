@@ -31,7 +31,7 @@ rune is a socketed item (as a skill chip is slotted into a Skillwire), and charg
    pool, comes from a school, or is a skill: a superhero's power is one more source (a skill in a powers category,
    say, or a trait), with its own pool kind or none.
 
-Questions 2-24 below are still open.
+Questions 2-30 below are still open.
 
 ## What exists today
 
@@ -131,6 +131,76 @@ A condition can stop powers with a tag: silence or an anti-magic field (magical)
 (powered). A suppressed power can't be activated, and its lasting effects pause while suppressed. Dispel is a
 power whose effect removes effects with a tag.
 
+### Extended actions: rituals, hacking and other long undertakings
+
+Rocky 2026-12-12: ritual magic has many steps over a long time but major outcomes, and is perhaps most similar
+to hacking. Both have the same shape, and so do crafting a masterwork, enchanting an item (question 24),
+installing an implant and, in sci-fi, a long repair: one mechanic, built once.
+
+An **extended action** is:
+- **Steps**, each a check (a skill or attribute against a TV) that takes time: rounds in a fight, minutes or hours
+  out of one, played out with the table's game time (time skips run it). A step may be anyone's: several
+  participants (a coven, a netrunner and a rigger) each take steps or help.
+- **Progress** toward a goal: each step's SV adds to it (or a step passes or fails, per the action); the action
+  succeeds when progress reaches its target.
+- **Opposition** that pushes back: a ward's strength, ICE, a rival caster or sysop, as a TV that may rise step by
+  step, or an opponent who acts.
+- **Risk** that builds with failed steps: a ritual destabilising, a hack's trace or alarm. Past a threshold, a
+  **complication** or **backlash** happens: an effect on the participants (magical backlash, biofeedback), lost
+  progress, the alarm raised, the action ruined.
+- **Costs**: pools spent along the way (mana from every participant, a battery), components used up (items
+  consumed, as ammunition is), concentration held throughout (breaking it pauses or ruins the action).
+- **The outcome**, when it succeeds: a power's delivery like any other (an effect template on someone, a scene
+  region on a place, a summoned NPC, an enchanted item), or for a hack or a craft its own result (a door opened,
+  data, an item made), scaled by the progress beyond the target where the action says so.
+
+#### Example: a hack (a proposal, to compare with Rocky's existing hacking system)
+
+The netrunner jacks into a corporate system while the team works the building on the battle map, in the same
+rounds: the hack's clock and the fight's are one clock.
+
+- **The system** (set up by the GM): layers, each a step to get through: *Perimeter* (TV 8, target progress 4),
+  *Gateway* (TV 10, target 6), *Core* (TV 12, target 8). Some layers have ICE: a *Watchdog* that raises the alarm
+  by 1 each round it isn't dealt with, *Black ICE* that attacks the runner (biofeedback: FAT/VIT damage through the
+  ordinary damage path).
+- **Each round the runner picks an approach**, the choice that makes it a game: *Quiet* (AS -1, a failed step adds
+  1 alarm), *Fast* (normal AS, a failed step adds 2), *Brute force* (AS +2, every step adds 1 alarm, success or
+  not). The step's SV adds to the layer's progress; overflow carries into the next layer.
+- **Programs are powers on the runner's deck**: the cyberdeck is a host with sockets (sockets above), its programs
+  socketed chips, each a power spending the deck's battery (pools above): *Icebreaker* (an attack on ICE),
+  *Decoy* (alarm -2), *Cloak* (the next failed step adds no alarm). So hacking adds no activation code of its own.
+- **The alarm track**: 3 a sysop notices (the system gets a turn: it may lock a layer, add ICE, or call security,
+  which shows up on the battle map); 6 a trace starts (the runner's real location is found in N rounds unless they
+  jack out); 9 lockout: the runner is thrown out, taking biofeedback.
+- **Payoffs at the Core** are ordinary app actions: open a door on the scene (`DoorSetter`), loop the cameras
+  (the guards' sight on the map), turn a turret (an object token) against its owners, take data (a GM note or an
+  item).
+- **Helping**: a rigger with Electronics gives the runner +1; a teammate in meatspace protecting the runner's body
+  matters, because the body is on the map.
+
+#### Example: a ritual (the same mechanic)
+
+A coven raises a ward around a keep before the siege.
+
+- **Setup**: the GM's ritual (or a ritual power): *Preparation* (components consumed: silver dust, a heartstone;
+  the circle drawn as a scene region), then *Invocation* steps, then the *Binding*.
+- **Each step** a participant rolls the ritual's skill; SV adds to progress (target 15 for the whole ward); every
+  step spends 1 mana from whoever takes it; all participants hold concentration.
+- **Opposition**: the Veil's resistance, TV 8 rising by 1 each step (the longer it goes, the harder it gets), or a
+  rival caster's counter-ritual (an opponent taking steps of their own).
+- **Instability** (the alarm track's twin): each failed step adds 1; at 3 a complication (a spirit drawn by the
+  power manifests: an NPC appears; or a wild effect lands on a participant); at 6 backlash: the power turns on the
+  circle (damage or an effect on every participant), and the ritual is ruined.
+- **Interruption**: a participant whose concentration breaks drops out; the others can go on at a higher TV, or
+  stop and keep their progress for one turn.
+- **The payoff**: the ward is a scene region with its effects (a barrier, darkness against intruders) lasting days;
+  more progress past the target makes it last longer.
+
+Rituals are powers whose activation is an extended action instead of one check; the rest of the power (pools,
+tags, suppression, delivery) is the same. Called rolls (the GM asking characters for a roll) already give the GM a
+way to ask each participant for a step, and concentration, full-round actions and the time system already carry
+long actions; an extended action ties them together rather than replacing them.
+
 ### What stays specific
 
 - **Magic:** schools, a mana pool per school, the spell XP tiers (SKILL_PROGRESSION.md).
@@ -201,6 +271,21 @@ Nothing below is decided; each has the current docs' or code's answer where ther
 24. Enchanting: does the GM just set an item up as enchanted, or is enchanting a process (a ritual power: time,
     cost, a check, as an implant is installed)? Can a gem or rune be pried out and set into another item?
 
+**Extended actions: rituals and hacking** (added after Rocky's note on ritual magic, 2026-12-12)
+25. One extended-action mechanic for rituals, hacking, crafting projects, enchanting and implant installation, as
+    above?
+26. Progress: each step's SV adds up toward a target (degrees of success matter), or each step simply passes or
+    fails toward a number of successes? Per action?
+27. Risk and backlash: failed steps build risk (instability, trace) and past a threshold a complication or
+    backlash hits the participants; and what does a ritual's backlash typically do (FAT/VIT damage, an effect,
+    something the GM decides)?
+28. Participants: several characters taking steps, and helping each other (a bonus to another's step)? Does
+    every participant spend their own mana, and if one breaks concentration is the ritual paused, ruined, or does
+    it go on with the others?
+29. Who runs it: the GM steps it along (calling for each step's roll, as called rolls do), or the participants
+    take steps themselves, or both?
+30. Components: rituals that consume items (a rare herb, a gem), used up when the ritual starts, or as it goes?
+
 ## Stages (one PR each)
 
 A first sketch; it changes with the answers. Each stage leaves the app working, and each shared piece is built
@@ -221,10 +306,14 @@ once and used by everything after it.
    effects; the map's facts.
 6. **Area powers.** Map area templates pick targets; one roll, each target defends; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
-8. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
-9. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items) and `recover_pool`.
-10. **Retire the old magic code** (if question 20 says so), with its tables in a migration, which also takes the
-   effect rules out of the DAL.
+8. **Extended actions.** Steps, progress, opposition, risk and backlash, participants, costs and components, over
+   game time; rituals as powers activated this way. Built so hacking, crafting projects, enchanting and implant
+   installation can use it later without a second mechanic.
+9. **Suppression.** Tags and the conditions that stop them (silence, EMP); a source cut off; dispel.
+10. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
+    taking a step in an extended action.
+11. **Retire the old magic code** (if question 20 says so), with its tables in a migration, which also takes the
+    effect rules out of the DAL.
 
 Psionics or prayers later: a pool kind, a skill category's Power section, their powers as data, and only what is
 genuinely theirs; a test then proves a psionic power runs through the same path as a spell.
