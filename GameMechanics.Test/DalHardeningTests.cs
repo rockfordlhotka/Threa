@@ -70,6 +70,37 @@ public class DalHardeningTests : TestBase
         Assert.IsGreaterThan(0, await CountAsync("SELECT COUNT(*) FROM EffectTemplates"));
     }
 
+    // Migration 26 (design/POWERS.md stage 1): the Shadow school, and a mana gathering skill for every school (a
+    // GM-added one too); a skill the GM already made under a mana skill's id is kept
+    [TestMethod]
+    public async Task EnsureSchema_VersionTwentyFiveDatabase_AddsShadowAndEverySchoolsManaSkill()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 26;
+            DELETE FROM MagicSchools WHERE Id = 'shadow';
+            DELETE FROM Skills WHERE json_extract(Json, '$.Category') = 10;
+            INSERT INTO MagicSchools (Id, Name, Json) VALUES ('storm', 'Storm', '{""Id"":""storm"",""Name"":""Storm"",""ManaSkillId"":""""}');
+            INSERT INTO Skills (Id, Name, Json) VALUES ('fire-mana', 'Fire Mana', '{""Id"":""fire-mana"",""Name"":""Fire Mana"",""Category"":10,""PrimaryAttribute"":""WIL""}');");
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'shadow' AND json_extract(Json, '$.IsCore') = 1"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'storm' AND json_extract(Json, '$.ManaSkillId') = 'storm-mana'"));
+        async Task<long> SkillsWith(string where) => await CountAsync($"SELECT COUNT(*) FROM Skills WHERE {where}");
+        Assert.AreEqual(6, await SkillsWith("json_extract(Json, '$.Category') = 10"), "five core schools and the GM's");
+        Assert.AreEqual(1, await SkillsWith("Id = 'shadow-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
+        Assert.AreEqual(1, await SkillsWith("Id = 'storm-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'WIL'"));
+        Assert.AreEqual(1, await SkillsWith("Id = 'fire-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'WIL'"), "the GM's own skill is kept");
+    }
+
     // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)
     // become NPC rows, so they never feed the party's Shared vision
     [TestMethod]

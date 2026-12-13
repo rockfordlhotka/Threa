@@ -1,0 +1,564 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Csla;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Powers;
+
+/// <summary>
+/// The owner of a power's settings (a skill definition now, an item effect later), told when a setting
+/// that its own rules read changes.
+/// </summary>
+public interface IPowerOwner
+{
+    /// <summary>The power's speed changed (an instant takes a phase: the owner's <c>Takes</c> rule reads it).</summary>
+    void PowerSpeedChanged();
+}
+
+/// <summary>
+/// A power's settings, edited (design/POWERS.md "A power's settings"): a child of its owner, saved with it as
+/// a <see cref="PowerSettings"/>. Activation (stage 3) reads the stored settings; this only edits them.
+/// </summary>
+[Serializable]
+public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
+{
+    public static readonly PropertyInfo<PowerCostEditList> PoolCostsProperty = RegisterProperty<PowerCostEditList>(nameof(PoolCosts));
+    /// <summary>Colored costs: mana from one or more schools (decision 14).</summary>
+    public PowerCostEditList PoolCosts
+    {
+        get => GetProperty(PoolCostsProperty);
+        private set => LoadProperty(PoolCostsProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> GenericCostProperty = RegisterProperty<int>(nameof(GenericCost));
+    /// <summary>Generic mana: each point paid with any school's mana, or 2 AP, or 1 AP + 1 FAT (decision 31).</summary>
+    public int GenericCost
+    {
+        get => GetProperty(GenericCostProperty);
+        set => SetProperty(GenericCostProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerSpeed> SpeedProperty = RegisterProperty<PowerSpeed>(nameof(Speed));
+    public PowerSpeed Speed
+    {
+        get => GetProperty(SpeedProperty);
+        set => SetProperty(SpeedProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> GesturesProperty = RegisterProperty<bool>(nameof(Gestures));
+    public bool Gestures
+    {
+        get => GetProperty(GesturesProperty);
+        set => SetProperty(GesturesProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> VocalsProperty = RegisterProperty<bool>(nameof(Vocals));
+    public bool Vocals
+    {
+        get => GetProperty(VocalsProperty);
+        set => SetProperty(VocalsProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerComponentEditList> ComponentsProperty = RegisterProperty<PowerComponentEditList>(nameof(Components));
+    /// <summary>Items the casting uses up.</summary>
+    public PowerComponentEditList Components
+    {
+        get => GetProperty(ComponentsProperty);
+        private set => LoadProperty(ComponentsProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerCheckKind> CheckKindProperty = RegisterProperty<PowerCheckKind>(nameof(CheckKind));
+    public PowerCheckKind CheckKind
+    {
+        get => GetProperty(CheckKindProperty);
+        set => SetProperty(CheckKindProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> CheckTVProperty = RegisterProperty<int>(nameof(CheckTV));
+    /// <summary>A fixed-TV check's TV.</summary>
+    public int CheckTV
+    {
+        get => GetProperty(CheckTVProperty);
+        set => SetProperty(CheckTVProperty, value);
+    }
+
+    public static readonly PropertyInfo<string?> ResistWithProperty = RegisterProperty<string?>(nameof(ResistWith));
+    /// <summary>The attribute (e.g. WIL) or skill a target resists with.</summary>
+    public string? ResistWith
+    {
+        get => GetProperty(ResistWithProperty);
+        set => SetProperty(ResistWithProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerDeliveryKind> DeliveryProperty = RegisterProperty<PowerDeliveryKind>(nameof(Delivery));
+    public PowerDeliveryKind Delivery
+    {
+        get => GetProperty(DeliveryProperty);
+        set => SetProperty(DeliveryProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> RangeProperty = RegisterProperty<int>(nameof(Range));
+    /// <summary>A range value as a weapon's (0: touch).</summary>
+    public int Range
+    {
+        get => GetProperty(RangeProperty);
+        set => SetProperty(RangeProperty, value);
+    }
+
+    public static readonly PropertyInfo<double?> AreaMetersProperty = RegisterProperty<double?>(nameof(AreaMeters));
+    /// <summary>An area's or place's radius in meters.</summary>
+    public double? AreaMeters
+    {
+        get => GetProperty(AreaMetersProperty);
+        set => SetProperty(AreaMetersProperty, value);
+    }
+
+    public static readonly PropertyInfo<int?> EffectTemplateIdProperty = RegisterProperty<int?>(nameof(EffectTemplateId));
+    /// <summary>The effect template put on the target, if any.</summary>
+    public int? EffectTemplateId
+    {
+        get => GetProperty(EffectTemplateIdProperty);
+        set => SetProperty(EffectTemplateIdProperty, value);
+    }
+
+    public static readonly PropertyInfo<string?> DamageTypeProperty = RegisterProperty<string?>(nameof(DamageType));
+    /// <summary>SV damage's type (a <see cref="Combat.DamageType"/> name), if it does damage.</summary>
+    public string? DamageType
+    {
+        get => GetProperty(DamageTypeProperty);
+        set => SetProperty(DamageTypeProperty, value);
+    }
+
+    public static readonly PropertyInfo<ResultTableType?> ResultTableProperty = RegisterProperty<ResultTableType?>(nameof(ResultTable));
+    /// <summary>The result table its result is read from, if not SV damage.</summary>
+    public ResultTableType? ResultTable
+    {
+        get => GetProperty(ResultTableProperty);
+        set => SetProperty(ResultTableProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerHealing> HealingProperty = RegisterProperty<PowerHealing>(nameof(Healing));
+    public PowerHealing Healing
+    {
+        get => GetProperty(HealingProperty);
+        set => SetProperty(HealingProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> PumpFatigueProperty = RegisterProperty<bool>(nameof(PumpFatigue));
+    /// <summary>Whether straight FAT can be pumped after a success (decision 32).</summary>
+    public bool PumpFatigue
+    {
+        get => GetProperty(PumpFatigueProperty);
+        set => SetProperty(PumpFatigueProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerPumpBuys> PumpBuysProperty = RegisterProperty<PowerPumpBuys>(nameof(PumpBuys));
+    public PowerPumpBuys PumpBuys
+    {
+        get => GetProperty(PumpBuysProperty);
+        set => SetProperty(PumpBuysProperty, value);
+    }
+
+    public static readonly PropertyInfo<string?> PumpDescriptionProperty = RegisterProperty<string?>(nameof(PumpDescription));
+    /// <summary>How much each pumped FAT buys, in the GM's words.</summary>
+    public string? PumpDescription
+    {
+        get => GetProperty(PumpDescriptionProperty);
+        set => SetProperty(PumpDescriptionProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerLastingKind> LastingProperty = RegisterProperty<PowerLastingKind>(nameof(Lasting));
+    public PowerLastingKind Lasting
+    {
+        get => GetProperty(LastingProperty);
+        set => SetProperty(LastingProperty, value);
+    }
+
+    public static readonly PropertyInfo<PowerSustainTier> SustainTierProperty = RegisterProperty<PowerSustainTier>(nameof(SustainTier));
+    public PowerSustainTier SustainTier
+    {
+        get => GetProperty(SustainTierProperty);
+        set => SetProperty(SustainTierProperty, value);
+    }
+
+    public static readonly PropertyInfo<string> TagsTextProperty = RegisterProperty<string>(nameof(TagsText));
+    /// <summary>The tags, comma-separated (one property, so a change is tracked).</summary>
+    public string TagsText
+    {
+        get => GetProperty(TagsTextProperty);
+        private set => SetProperty(TagsTextProperty, value);
+    }
+
+    /// <summary>The power's tags (<see cref="PowerTags"/>).</summary>
+    public IReadOnlyList<string> Tags => SplitTags(TagsText);
+
+    public bool HasTag(string tag) => Tags.Contains(tag);
+
+    /// <summary>Gives the power a tag or takes it away.</summary>
+    public void SetTag(string tag, bool on)
+    {
+        var tags = Tags.Where(t => t != tag).ToList();
+        if (on)
+            tags.Add(tag);
+        TagsText = JoinTags(tags);
+    }
+
+    /// <summary>
+    /// Back to fresh settings: for a skill that stops being a power, so settings it no longer shows (or saves) can't
+    /// hold it back with their rules.
+    /// </summary>
+    internal void Reset()
+    {
+        PoolCosts.Clear();
+        Components.Clear();
+        GenericCost = 0;
+        Speed = PowerSpeed.Sorcery;
+        Gestures = false;
+        Vocals = false;
+        CheckKind = PowerCheckKind.FixedTV;
+        CheckTV = GameRules.StandardTV;
+        ResistWith = null;
+        Delivery = PowerDeliveryKind.Self;
+        Range = 0;
+        AreaMeters = null;
+        EffectTemplateId = null;
+        DamageType = null;
+        ResultTable = null;
+        Healing = PowerHealing.None;
+        PumpFatigue = false;
+        PumpBuys = PowerPumpBuys.None;
+        PumpDescription = null;
+        Lasting = PowerLastingKind.Instant;
+        SustainTier = PowerSustainTier.Minor;
+        TagsText = string.Empty;
+    }
+
+    /// <summary>Gives the power its category's tag (a spell is magical) if it has no tags yet.</summary>
+    internal void DefaultTagsFor(SkillCategory category)
+    {
+        if (Tags.Count == 0 && PowerTags.DefaultFor(category) is { } tag)
+            TagsText = tag;
+    }
+
+    private static List<string> SplitTags(string? text) =>
+        string.IsNullOrWhiteSpace(text)
+            ? []
+            : text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToList();
+
+    private static string JoinTags(IEnumerable<string> tags) => string.Join(",", tags.Distinct());
+
+    protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+    {
+        base.OnPropertyChanged(propertyInfo);
+        if (propertyInfo == SpeedProperty && Parent is IPowerOwner owner)
+            owner.PowerSpeedChanged();
+    }
+
+    protected override void AddBusinessRules()
+    {
+        base.AddBusinessRules();
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(GenericCostProperty, 0));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(RangeProperty, 0));
+        BusinessRules.AddRule(new CheckRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(CheckKindProperty, CheckTVProperty, ResistWithProperty));
+        BusinessRules.AddRule(new AreaRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, AreaMetersProperty));
+        BusinessRules.AddRule(new PumpRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
+    }
+
+    /// <summary>A fixed TV is a TV; a resistance check names what it's resisted with.</summary>
+    private sealed class CheckRule : Csla.Rules.BusinessRule
+    {
+        public CheckRule() : base(CheckTVProperty)
+        {
+            InputProperties.Add(CheckTVProperty);
+            InputProperties.Add(CheckKindProperty);
+            InputProperties.Add(ResistWithProperty);
+            AffectedProperties.Add(ResistWithProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            var kind = (PowerCheckKind)context.InputPropertyValues[CheckKindProperty]!;
+            var tv = (int)context.InputPropertyValues[CheckTVProperty]!;
+            if (kind == PowerCheckKind.FixedTV && (tv < 1 || tv > GameRules.MaxPowerTV))
+                context.AddErrorResult($"A fixed TV is between 1 and {GameRules.MaxPowerTV}.");
+            if (kind == PowerCheckKind.TargetResistance
+                && string.IsNullOrWhiteSpace((string?)context.InputPropertyValues[ResistWithProperty]))
+                context.AddErrorResult(ResistWithProperty,
+                    "Say what the target resists with (an attribute such as WIL, or a skill).");
+        }
+    }
+
+    /// <summary>An area or a place has a size.</summary>
+    private sealed class AreaRule : Csla.Rules.BusinessRule
+    {
+        public AreaRule() : base(AreaMetersProperty)
+        {
+            InputProperties.Add(AreaMetersProperty);
+            InputProperties.Add(DeliveryProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            var delivery = (PowerDeliveryKind)context.InputPropertyValues[DeliveryProperty]!;
+            var meters = (double?)context.InputPropertyValues[AreaMetersProperty];
+            if (delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place && (meters is null || meters <= 0))
+                context.AddErrorResult("An area or a place needs its size in meters.");
+        }
+    }
+
+    /// <summary>A power that takes pumped FAT says what it buys.</summary>
+    private sealed class PumpRule : Csla.Rules.BusinessRule
+    {
+        public PumpRule() : base(PumpBuysProperty)
+        {
+            InputProperties.Add(PumpBuysProperty);
+            InputProperties.Add(PumpFatigueProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            if ((bool)context.InputPropertyValues[PumpFatigueProperty]!
+                && (PowerPumpBuys)context.InputPropertyValues[PumpBuysProperty]! == PowerPumpBuys.None)
+                context.AddErrorResult("Say what pumped FAT buys: damage, duration or range.");
+        }
+    }
+
+    [CreateChild]
+    private void Create(SkillCategory category,
+        [Inject] IChildDataPortal<PowerCostEditList> costsPortal,
+        [Inject] IChildDataPortal<PowerComponentEditList> componentsPortal)
+    {
+        Load(new PowerSettings(), costsPortal, componentsPortal);
+        DefaultTagsFor(category);
+        BusinessRules.CheckRules();
+    }
+
+    [FetchChild]
+    private void Fetch(PowerSettings settings,
+        [Inject] IChildDataPortal<PowerCostEditList> costsPortal,
+        [Inject] IChildDataPortal<PowerComponentEditList> componentsPortal)
+    {
+        Load(settings, costsPortal, componentsPortal);
+        BusinessRules.CheckRules();
+    }
+
+    private void Load(PowerSettings settings, IChildDataPortal<PowerCostEditList> costsPortal,
+        IChildDataPortal<PowerComponentEditList> componentsPortal)
+    {
+        using (BypassPropertyChecks)
+        {
+            PoolCosts = costsPortal.FetchChild(settings.PoolCosts ?? []);
+            GenericCost = settings.GenericCost;
+            Speed = settings.Speed;
+            Gestures = settings.Requirements?.Gestures ?? false;
+            Vocals = settings.Requirements?.Vocals ?? false;
+            Components = componentsPortal.FetchChild(settings.Requirements?.Components ?? []);
+            CheckKind = settings.Check?.Kind ?? PowerCheckKind.FixedTV;
+            CheckTV = settings.Check?.TV ?? GameRules.StandardTV;
+            ResistWith = settings.Check?.ResistWith;
+            Delivery = settings.Delivery?.Kind ?? PowerDeliveryKind.Self;
+            Range = settings.Delivery?.Range ?? 0;
+            AreaMeters = settings.Delivery?.AreaMeters;
+            EffectTemplateId = settings.Outcome?.EffectTemplateId;
+            DamageType = settings.Outcome?.DamageType;
+            ResultTable = settings.Outcome?.ResultTable;
+            Healing = settings.Outcome?.Healing ?? PowerHealing.None;
+            PumpFatigue = settings.Pump?.Fatigue ?? false;
+            PumpBuys = settings.Pump?.Buys ?? PowerPumpBuys.None;
+            PumpDescription = settings.Pump?.Description;
+            Lasting = settings.Lasting?.Kind ?? PowerLastingKind.Instant;
+            SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
+            LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
+        }
+    }
+
+    /// <summary>The settings as stored.</summary>
+    internal PowerSettings ToDto() => new()
+    {
+        PoolCosts = PoolCosts.Select(c => new PowerPoolCost { Pool = c.Pool, Amount = c.Amount }).ToList(),
+        GenericCost = GenericCost,
+        Speed = Speed,
+        Requirements = new PowerRequirements
+        {
+            Gestures = Gestures,
+            Vocals = Vocals,
+            Components = Components.Select(c => new PowerComponent { ItemTemplateId = c.ItemTemplateId, Quantity = c.Quantity }).ToList()
+        },
+        Check = new PowerCheck { Kind = CheckKind, TV = CheckTV, ResistWith = string.IsNullOrWhiteSpace(ResistWith) ? null : ResistWith.Trim() },
+        Delivery = new PowerDelivery
+        {
+            Kind = Delivery,
+            Range = Range,
+            AreaMeters = Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place ? AreaMeters : null
+        },
+        Outcome = new PowerOutcome
+        {
+            EffectTemplateId = EffectTemplateId,
+            DamageType = string.IsNullOrWhiteSpace(DamageType) ? null : DamageType,
+            ResultTable = ResultTable,
+            Healing = Healing
+        },
+        Pump = new PowerPump
+        {
+            Fatigue = PumpFatigue,
+            Buys = PumpFatigue ? PumpBuys : PowerPumpBuys.None,
+            Description = PumpFatigue && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
+        },
+        Lasting = new PowerLasting { Kind = Lasting, SustainTier = SustainTier },
+        Tags = Tags.ToList()
+    };
+}
+
+/// <summary>A power's colored costs.</summary>
+[Serializable]
+public class PowerCostEditList : BusinessListBase<PowerCostEditList, PowerCostEdit>
+{
+    /// <summary>Adds a cost from a pool (a school's mana: <see cref="PowerPools.Mana"/>).</summary>
+    public PowerCostEdit AddCost(string pool, int amount, IChildDataPortal<PowerCostEdit> portal)
+    {
+        var cost = portal.CreateChild(pool, amount);
+        Add(cost);
+        return cost;
+    }
+
+    [FetchChild]
+    private void Fetch(List<PowerPoolCost> costs, [Inject] IChildDataPortal<PowerCostEdit> portal)
+    {
+        using (LoadListMode)
+        {
+            foreach (var cost in costs)
+                Add(portal.FetchChild(cost));
+        }
+    }
+}
+
+/// <summary>Points from one pool.</summary>
+[Serializable]
+public class PowerCostEdit : BusinessBase<PowerCostEdit>
+{
+    public static readonly PropertyInfo<string> PoolProperty = RegisterProperty<string>(nameof(Pool));
+    /// <summary>The pool kind (<see cref="PowerPools"/>).</summary>
+    public string Pool
+    {
+        get => GetProperty(PoolProperty);
+        set => SetProperty(PoolProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> AmountProperty = RegisterProperty<int>(nameof(Amount));
+    public int Amount
+    {
+        get => GetProperty(AmountProperty);
+        set => SetProperty(AmountProperty, value);
+    }
+
+    /// <summary>The school of a mana cost, or null.</summary>
+    public string? School
+    {
+        get => PowerPools.SchoolOf(Pool);
+        set => Pool = string.IsNullOrWhiteSpace(value) ? string.Empty : PowerPools.Mana(value);
+    }
+
+    protected override void AddBusinessRules()
+    {
+        base.AddBusinessRules();
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(PoolProperty) { MessageText = "Pick the school (or pool) it costs." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(AmountProperty, 1) { MessageText = "A cost is at least 1." });
+    }
+
+    [CreateChild]
+    private void Create(string pool, int amount)
+    {
+        using (BypassPropertyChecks)
+        {
+            Pool = pool;
+            Amount = amount;
+        }
+        BusinessRules.CheckRules();
+    }
+
+    [FetchChild]
+    private void Fetch(PowerPoolCost cost)
+    {
+        using (BypassPropertyChecks)
+        {
+            Pool = cost.Pool;
+            Amount = cost.Amount;
+        }
+        BusinessRules.CheckRules();
+    }
+}
+
+/// <summary>The items a casting uses up.</summary>
+[Serializable]
+public class PowerComponentEditList : BusinessListBase<PowerComponentEditList, PowerComponentEdit>
+{
+    /// <summary>Adds a component.</summary>
+    public PowerComponentEdit AddComponent(int itemTemplateId, int quantity, IChildDataPortal<PowerComponentEdit> portal)
+    {
+        var component = portal.CreateChild(itemTemplateId, quantity);
+        Add(component);
+        return component;
+    }
+
+    [FetchChild]
+    private void Fetch(List<PowerComponent> components, [Inject] IChildDataPortal<PowerComponentEdit> portal)
+    {
+        using (LoadListMode)
+        {
+            foreach (var component in components)
+                Add(portal.FetchChild(component));
+        }
+    }
+}
+
+/// <summary>An item a casting uses up.</summary>
+[Serializable]
+public class PowerComponentEdit : BusinessBase<PowerComponentEdit>
+{
+    public static readonly PropertyInfo<int> ItemTemplateIdProperty = RegisterProperty<int>(nameof(ItemTemplateId));
+    public int ItemTemplateId
+    {
+        get => GetProperty(ItemTemplateIdProperty);
+        set => SetProperty(ItemTemplateIdProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> QuantityProperty = RegisterProperty<int>(nameof(Quantity));
+    public int Quantity
+    {
+        get => GetProperty(QuantityProperty);
+        set => SetProperty(QuantityProperty, value);
+    }
+
+    protected override void AddBusinessRules()
+    {
+        base.AddBusinessRules();
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(ItemTemplateIdProperty, 1) { MessageText = "Pick the item." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(QuantityProperty, 1) { MessageText = "At least 1." });
+    }
+
+    [CreateChild]
+    private void Create(int itemTemplateId, int quantity)
+    {
+        using (BypassPropertyChecks)
+        {
+            ItemTemplateId = itemTemplateId;
+            Quantity = quantity;
+        }
+        BusinessRules.CheckRules();
+    }
+
+    [FetchChild]
+    private void Fetch(PowerComponent component)
+    {
+        using (BypassPropertyChecks)
+        {
+            ItemTemplateId = component.ItemTemplateId;
+            Quantity = component.Quantity;
+        }
+        BusinessRules.CheckRules();
+    }
+}

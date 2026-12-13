@@ -145,11 +145,37 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         BusinessRules.CheckRules();
     }
 
+    protected override void AddBusinessRules()
+    {
+        base.AddBusinessRules();
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(IdProperty) { MessageText = "A school needs an id." });
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(NameProperty) { MessageText = "A school needs a name." });
+    }
+
     [Insert]
     [Update]
-    private async Task Save([Inject] IMagicSchoolDal dal)
+    private async Task Save([Inject] IMagicSchoolDal dal, [Inject] ISkillDal skillDal, [Inject] IUnitOfWork unitOfWork)
     {
-        var dto = new MagicSchoolDefinition
+        if (string.IsNullOrWhiteSpace(ManaSkillId))
+            using (BypassPropertyChecks)
+                ManaSkillId = ManaSkills.IdFor(Id);
+        await unitOfWork.RunAsync(async () =>
+        {
+            await dal.SaveSchoolAsync(ToDto());
+            // Every school has its mana gathering skill (design/POWERS.md decision 15): one made now if the skill it
+            // names (new, or changed by the GM) doesn't exist yet; a skill already there is kept as it is
+            if (await skillDal.GetSkillAsync(ManaSkillId) is null)
+            {
+                var skill = ManaSkills.Create(ManaSkillId, Name, ManaSkills.DefaultAttribute);
+                skill.Sight = SkillSightDefaults.For(skill.Id, skill.Name, skill.Category);
+                await skillDal.SaveSkillAsync(skill);
+            }
+        });
+    }
+
+    private MagicSchoolDefinition ToDto()
+    {
+        return new MagicSchoolDefinition
         {
             Id = Id,
             Name = Name,
@@ -163,8 +189,6 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
             DisplayOrder = DisplayOrder,
             TypicalSpellTypes = TypicalSpellTypes
         };
-
-        await dal.SaveSchoolAsync(dto);
     }
 
     [Delete]

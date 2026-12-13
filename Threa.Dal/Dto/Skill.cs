@@ -182,26 +182,16 @@ public class Skill
     public bool CanBeDeleted => Category != SkillCategory.Standard;
 
     /// <summary>
-    /// Mana requirements for activating this spell (for spell skills only).
-    /// A spell can require multiple mana types with minimum amounts.
+    /// The old magic code's mana model, read only by the unwired <c>ActionResolver</c>; retired with it
+    /// (design/POWERS.md stage 13). A power's costs are <see cref="Power"/>'s <c>PoolCosts</c>.
     /// </summary>
     public List<SkillManaRequirement>? ManaRequirements { get; set; }
 
     /// <summary>
-    /// Whether this spell can be pumped with additional FAT to boost its effect.
+    /// What the skill does as a power (design/POWERS.md): a spell's costs, speed, requirements, check,
+    /// delivery, outcome, pump and lasting. Null for a skill that isn't a power.
     /// </summary>
-    public bool CanPumpWithFatigue { get; set; } = false;
-
-    /// <summary>
-    /// Whether this spell can be pumped with any color of mana to boost its effect.
-    /// </summary>
-    public bool CanPumpWithMana { get; set; } = false;
-
-    /// <summary>
-    /// Description of what pumping does to this spell's effect.
-    /// Example: "Each additional mana increases damage by 1 class"
-    /// </summary>
-    public string? PumpDescription { get; set; }
+    public PowerSettings? Power { get; set; }
 
     /// <summary>
     /// Whether this skill is a free action (no AP/FAT cost).

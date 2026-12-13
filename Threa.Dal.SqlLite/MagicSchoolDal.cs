@@ -127,4 +127,28 @@ public class MagicSchoolDal : IMagicSchoolDal
             new MagicSchoolDefinition { Id = "life", Name = "Life", Description = "Life magic taps into the vital force of living things.", ShortDescription = "Healing, growth, and vitality", ColorCode = "#32CD32", IsActive = true, IsCore = true, ManaSkillId = "life-mana", DisplayOrder = 4, TypicalSpellTypes = "Healing, growth enhancement, vitality buffs" }
         ];
     }
+
+    /// <summary>
+    /// The fifth core school (design/POWERS.md decision 34: black's themes), added by migration 26. Not in
+    /// <see cref="GetHardcodedSchools"/>, which is migration 2's seed.
+    /// </summary>
+    internal static MagicSchoolDefinition ShadowSchool() => new()
+    {
+        Id = "shadow", Name = "Shadow", Description = "Shadow magic deals in death, drain and curses: power taken at a price.",
+        ShortDescription = "Necromancy, drain and curses", ColorCode = "#4B0082", IsActive = true, IsCore = true,
+        ManaSkillId = "shadow-mana", DisplayOrder = 5, TypicalSpellTypes = "Drain, curses, fear, necromancy"
+    };
+
+    /// <summary>
+    /// Each core school's mana gathering skill's attributes (Rocky 2026-12-13: a pair per color, from its
+    /// identity). A school the GM adds gets <see cref="ManaSkills.DefaultAttribute"/>, which the GM can change.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> ManaAttributes = new Dictionary<string, string>
+    {
+        ["fire"] = "END/WIL",
+        ["water"] = "INT/ITT",
+        ["light"] = "WIL/SOC",
+        ["life"] = "STR/ITT",
+        ["shadow"] = "INT/PHY"
+    };
 }

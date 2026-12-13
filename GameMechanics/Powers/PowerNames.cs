@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Powers;
+
+/// <summary>
+/// Pool kinds a power spends from (design/POWERS.md "Pools"), named the one way: a school's mana is
+/// <c>"mana:&lt;school id&gt;"</c>. Later kinds (psi, favor, an item's battery) are named here too.
+/// </summary>
+public static class PowerPools
+{
+    public const string ManaPrefix = "mana:";
+
+    /// <summary>The pool kind of a school's mana.</summary>
+    public static string Mana(string schoolId) => ManaPrefix + schoolId;
+
+    /// <summary>The school a mana pool kind belongs to, or null for a pool that isn't mana.</summary>
+    public static string? SchoolOf(string pool) =>
+        pool.StartsWith(ManaPrefix, StringComparison.Ordinal) && pool.Length > ManaPrefix.Length
+            ? pool[ManaPrefix.Length..]
+            : null;
+}
+
+/// <summary>
+/// What kind of power a power is (design/POWERS.md "Suppression"): what can suppress it.
+/// </summary>
+public static class PowerTags
+{
+    public const string Magical = "magical";
+    public const string Psionic = "psionic";
+    public const string Divine = "divine";
+    public const string Powered = "powered";
+
+    public static readonly IReadOnlyList<string> All = [Magical, Psionic, Divine, Powered];
+
+    /// <summary>The tag a skill category's powers start with (a spell is magical), or null.</summary>
+    public static string? DefaultFor(SkillCategory category) => category switch
+    {
+        SkillCategory.Spell => Magical,
+        SkillCategory.Psionic => Psionic,
+        SkillCategory.Theology => Divine,
+        _ => null
+    };
+}
+
+/// <summary>Which skills are powers.</summary>
+public static class PowerSkills
+{
+    /// <summary>Whether a skill of this category is a power (a spell, a psionic power, a prayer).</summary>
+    public static bool IsPowerCategory(SkillCategory category) =>
+        category is SkillCategory.Spell or SkillCategory.Psionic or SkillCategory.Theology;
+}

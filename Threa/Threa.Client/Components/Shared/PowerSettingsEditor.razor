@@ -1,0 +1,360 @@
+@* A power's settings (design/POWERS.md "A power's settings"), as rows of the owner's form table: the skill
+   editor's Power section now, the item effect dialog's later. The settings and their rules are
+   GameMechanics.Powers.PowerSettingsEdit's; this only shows and edits them. *@
+
+@using GameMechanics.Powers
+@using GameMechanics.Magic
+@using Threa.Dal.Dto
+
+@inject IDataPortal<MagicSchoolInfoList> SchoolListPortal
+@inject IDataPortal<GameMechanics.EffectTemplateList> TemplateListPortal
+@inject IDataPortal<GameMechanics.Items.ItemTemplateCatalog> CatalogPortal
+@inject IChildDataPortal<PowerCostEdit> CostPortal
+@inject IChildDataPortal<PowerComponentEdit> ComponentPortal
+@inject ILogger<PowerSettingsEditor> Logger
+
+<tr><td colspan="2"><hr /></td></tr>
+<tr><td colspan="2"><div class="info-box card-header-purple" data-testid="power-section"><strong>Power</strong></div></td></tr>
+
+@if (loadError != null)
+{
+    <tr><td colspan="2"><div class="alert alert-warning small mb-1">@loadError</div></td></tr>
+}
+
+<tr>
+    <td>Mana cost</td>
+    <td>
+        @foreach (var cost in Power.PoolCosts)
+        {
+            <div class="d-flex gap-2 align-items-center mb-1" data-testid="power-cost">
+                <select class="form-control form-control-sm" style="max-width: 12rem" @bind="cost.School" @bind:after="Changed">
+                    <option value="">(school)</option>
+                    @foreach (var school in schools)
+                    {
+                        <option value="@school.Id">@school.Name</option>
+                    }
+                </select>
+                <input type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="cost.Amount" @bind:event="onchange" @bind:after="Changed" />
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveCost(cost)">Remove</button>
+                <span class="text-danger small">@ErrorsOf(cost)</span>
+            </div>
+        }
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="AddCost" data-testid="power-add-cost">Add mana</button>
+        <div class="d-flex gap-2 align-items-center mt-2">
+            <label class="small mb-0" for="powerGeneric">Generic</label>
+            <input id="powerGeneric" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                   @bind="Power.GenericCost" @bind:event="onchange" @bind:after="Changed" />
+            <span class="small text-muted">each point: any school's mana, or 2 AP, or 1 AP + 1 FAT</span>
+        </div>
+        <span class="text-danger small">@Error(PowerSettingsEdit.GenericCostProperty)</span>
+        <div class="small text-muted">Casting is an ordinary action (1 AP + 1 FAT or 2 AP) plus this mana.</div>
+    </td>
+</tr>
+
+<tr>
+    <td><label for="powerSpeed">Speed</label></td>
+    <td>
+        <select id="powerSpeed" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Speed" @bind:after="Changed">
+            <option value="@PowerSpeed.Sorcery">Sorcery: your own action</option>
+            <option value="@PowerSpeed.Instant">Instant: a phase, or a reaction</option>
+        </select>
+        @if (Power.Speed == PowerSpeed.Instant)
+        {
+            <div class="small text-muted">An instant takes a phase: "Using it takes" below is one action.</div>
+        }
+    </td>
+</tr>
+
+<tr>
+    <td>Requirements</td>
+    <td>
+        <div class="d-flex gap-3">
+            <label class="mb-0"><input type="checkbox" @bind="Power.Gestures" @bind:after="Changed" /> Gestures</label>
+            <label class="mb-0"><input type="checkbox" @bind="Power.Vocals" @bind:after="Changed" /> Vocals</label>
+        </div>
+        @foreach (var component in Power.Components)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1" data-testid="power-component">
+                <select class="form-control form-control-sm" style="max-width: 16rem" @bind="component.ItemTemplateId" @bind:after="Changed">
+                    <option value="0">(item)</option>
+                    @foreach (var template in itemTemplates)
+                    {
+                        <option value="@template.Id">@template.Name</option>
+                    }
+                </select>
+                <input type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="component.Quantity" @bind:event="onchange" @bind:after="Changed" />
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveComponent(component)">Remove</button>
+                <span class="text-danger small">@ErrorsOf(component)</span>
+            </div>
+        }
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-1" @onclick="AddComponent">Add a component</button>
+        <div class="small text-muted">
+            The full casting. A caster may skip gestures, vocals or components, or cast a step faster, at +2 TV each.
+        </div>
+    </td>
+</tr>
+
+<tr>
+    <td><label for="powerCheck">Check</label></td>
+    <td>
+        <select id="powerCheck" class="form-control form-control-sm" style="max-width: 20rem" @bind="Power.CheckKind" @bind:after="Changed">
+            <option value="@PowerCheckKind.FixedTV">A fixed TV (yourself, an ally, an object)</option>
+            <option value="@PowerCheckKind.TargetDefense">Against the target's defense</option>
+            <option value="@PowerCheckKind.TargetResistance">Against the target's resistance roll</option>
+            <option value="@PowerCheckKind.None">No roll</option>
+        </select>
+        @if (Power.CheckKind == PowerCheckKind.FixedTV)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerTV">TV</label>
+                <input id="powerTV" type="number" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.CheckTV" @bind:event="onchange" @bind:after="Changed" />
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.CheckTVProperty)</span>
+        }
+        @if (Power.CheckKind == PowerCheckKind.TargetResistance)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerResist">Resisted with</label>
+                <input id="powerResist" class="form-control form-control-sm" style="max-width: 10rem" list="powerResistAttributes"
+                       @bind="Power.ResistWith" @bind:event="onchange" @bind:after="Changed" />
+                <datalist id="powerResistAttributes">
+                    @foreach (var attributeCode in Attributes)
+                    {
+                        <option value="@attributeCode"></option>
+                    }
+                </datalist>
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.ResistWithProperty)</span>
+        }
+    </td>
+</tr>
+
+<tr>
+    <td><label for="powerDelivery">Delivery</label></td>
+    <td>
+        <select id="powerDelivery" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Delivery" @bind:after="Changed">
+            <option value="@PowerDeliveryKind.Self">Self</option>
+            <option value="@PowerDeliveryKind.Other">Someone else</option>
+            <option value="@PowerDeliveryKind.Attack">An attack</option>
+            <option value="@PowerDeliveryKind.Area">An area</option>
+            <option value="@PowerDeliveryKind.Place">A place</option>
+        </select>
+        @if (Power.Delivery != PowerDeliveryKind.Self)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerRange">Range value</label>
+                <input id="powerRange" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.Range" @bind:event="onchange" @bind:after="Changed" />
+                <span class="small text-muted">as a weapon's; 0 is touch</span>
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.RangeProperty)</span>
+        }
+        @if (Power.Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerArea">Radius (m)</label>
+                <input id="powerArea" type="number" min="0" step="0.5" class="form-control form-control-sm" style="max-width: 6rem"
+                       @bind="Power.AreaMeters" @bind:event="onchange" @bind:after="Changed" />
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.AreaMetersProperty)</span>
+        }
+    </td>
+</tr>
+
+<tr>
+    <td>What it does</td>
+    <td>
+        <div class="d-flex gap-2 align-items-center mb-1">
+            <label class="small mb-0" style="width: 7rem" for="powerEffect">Effect</label>
+            <select id="powerEffect" class="form-control form-control-sm" style="max-width: 16rem" @bind="EffectTemplateText" @bind:after="Changed">
+                <option value="">(none)</option>
+                @foreach (var template in effectTemplates)
+                {
+                    <option value="@template.Id">@template.Name</option>
+                }
+            </select>
+        </div>
+        <div class="d-flex gap-2 align-items-center mb-1">
+            <label class="small mb-0" style="width: 7rem" for="powerDamage">SV damage</label>
+            <select id="powerDamage" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.DamageType" @bind:after="Changed">
+                <option value="">(none)</option>
+                @foreach (var type in Enum.GetNames<GameMechanics.Combat.DamageType>())
+                {
+                    <option value="@type">@type</option>
+                }
+            </select>
+        </div>
+        <div class="d-flex gap-2 align-items-center mb-1">
+            <label class="small mb-0" style="width: 7rem" for="powerTable">Result table</label>
+            <select id="powerTable" class="form-control form-control-sm" style="max-width: 16rem" @bind="ResultTableText" @bind:after="Changed">
+                <option value="">(none)</option>
+                @foreach (var table in Enum.GetNames<ResultTableType>())
+                {
+                    <option value="@table">@table</option>
+                }
+            </select>
+        </div>
+        <div class="d-flex gap-2 align-items-center">
+            <label class="small mb-0" style="width: 7rem" for="powerHealing">Healing</label>
+            <select id="powerHealing" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Healing" @bind:after="Changed">
+                <option value="@PowerHealing.None">(none)</option>
+                <option value="@PowerHealing.AtOnceBySV">At once, by SV</option>
+                <option value="@PowerHealing.LikeMedical">Like medical treatment</option>
+            </select>
+        </div>
+    </td>
+</tr>
+
+<tr>
+    <td>Pump</td>
+    <td>
+        <label class="mb-0"><input type="checkbox" @bind="Power.PumpFatigue" @bind:after="Changed" /> Takes straight FAT after a success</label>
+        @if (Power.PumpFatigue)
+        {
+            <div class="d-flex gap-3 mt-1">
+                @foreach (var buys in PumpChoices)
+                {
+                    <label class="mb-0">
+                        <input type="checkbox" checked="@Power.PumpBuys.HasFlag(buys)"
+                               @onchange="e => SetPumpBuys(buys, e.Value is true)" /> @buys
+                    </label>
+                }
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.PumpBuysProperty)</span>
+            <input class="form-control form-control-sm mt-1" placeholder="What each FAT buys (e.g. +1 SV damage)"
+                   @bind="Power.PumpDescription" @bind:event="onchange" @bind:after="Changed" />
+            <div class="small text-muted">Drive rolls can turn VIT into FAT to keep pumping.</div>
+        }
+        <div class="small text-muted">The roll can always be boosted like any action.</div>
+    </td>
+</tr>
+
+<tr>
+    <td><label for="powerLasting">Lasting</label></td>
+    <td>
+        <select id="powerLasting" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Lasting" @bind:after="Changed">
+            <option value="@PowerLastingKind.Instant">Instant</option>
+            <option value="@PowerLastingKind.Duration">Its effect's duration</option>
+            <option value="@PowerLastingKind.Sustained">Sustained by concentration</option>
+            <option value="@PowerLastingKind.Toggle">Switched on until off</option>
+        </select>
+        @if (Power.Lasting == PowerLastingKind.Sustained)
+        {
+            <select class="form-control form-control-sm mt-1" style="max-width: 16rem" @bind="Power.SustainTier" @bind:after="Changed">
+                <option value="@PowerSustainTier.Minor">Minor: 1 FAT a round</option>
+                <option value="@PowerSustainTier.Moderate">Moderate: 2 FAT a round</option>
+                <option value="@PowerSustainTier.Major">Major: 1 FAT + 1 VIT a round</option>
+                <option value="@PowerSustainTier.Epic">Epic: 2 FAT + 2 VIT a round</option>
+            </select>
+        }
+    </td>
+</tr>
+
+<tr>
+    <td>Tags</td>
+    <td>
+        <div class="d-flex gap-3">
+            @foreach (var tag in PowerTags.All)
+            {
+                <label class="mb-0">
+                    <input type="checkbox" checked="@Power.HasTag(tag)" @onchange="e => SetTag(tag, e.Value is true)" /> @tag
+                </label>
+            }
+        </div>
+        <div class="small text-muted">What can suppress it (anti-magic, a null field, EMP).</div>
+    </td>
+</tr>
+
+@code {
+    [Parameter, EditorRequired]
+    public PowerSettingsEdit Power { get; set; } = default!;
+
+    /// <summary>Called after any change, so the owner can refresh (its Save button, its own rules).</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private static readonly string[] Attributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC"];
+    private static readonly PowerPumpBuys[] PumpChoices = [PowerPumpBuys.Damage, PowerPumpBuys.Duration, PowerPumpBuys.Range];
+
+    private List<MagicSchoolInfo> schools = [];
+    private List<GameMechanics.EffectTemplate> effectTemplates = [];
+    private List<Threa.Dal.Dto.ItemTemplate> itemTemplates = [];
+    private string? loadError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            schools = (await SchoolListPortal.FetchAsync()).OrderBy(s => s.DisplayOrder).ThenBy(s => s.Name).ToList();
+            effectTemplates = (await GameMechanics.EffectTemplateList.GetAllAsync(TemplateListPortal)).OrderBy(t => t.Name).ToList();
+            itemTemplates = (await CatalogPortal.FetchAsync()).Templates.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the power editor's lists failed");
+            loadError = $"Couldn't load the schools, effects or items: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    // A select's string for a nullable setting
+    private string EffectTemplateText
+    {
+        get => Power.EffectTemplateId?.ToString() ?? "";
+        set => Power.EffectTemplateId = int.TryParse(value, out var id) ? id : null;
+    }
+
+    private string ResultTableText
+    {
+        get => Power.ResultTable?.ToString() ?? "";
+        set => Power.ResultTable = Enum.TryParse<ResultTableType>(value, out var table) ? table : null;
+    }
+
+    private Task Changed() => OnChanged.InvokeAsync();
+
+    private Task AddCost()
+    {
+        Power.PoolCosts.AddCost(string.Empty, 1, CostPortal);
+        return Changed();
+    }
+
+    private Task RemoveCost(PowerCostEdit cost)
+    {
+        Power.PoolCosts.Remove(cost);
+        return Changed();
+    }
+
+    private Task AddComponent()
+    {
+        Power.Components.AddComponent(0, 1, ComponentPortal);
+        return Changed();
+    }
+
+    private Task RemoveComponent(PowerComponentEdit component)
+    {
+        Power.Components.Remove(component);
+        return Changed();
+    }
+
+    private Task SetPumpBuys(PowerPumpBuys buys, bool on)
+    {
+        Power.PumpBuys = on ? Power.PumpBuys | buys : Power.PumpBuys & ~buys;
+        return Changed();
+    }
+
+    private Task SetTag(string tag, bool on)
+    {
+        Power.SetTag(tag, on);
+        return Changed();
+    }
+
+    private string Error(Csla.Core.IPropertyInfo property) => string.Join(" ", Power.BrokenRulesCollection
+        .Where(r => r.Property == property.Name && r.Severity == Csla.Rules.RuleSeverity.Error)
+        .Select(r => r.Description));
+
+    private static string ErrorsOf(Csla.Core.BusinessBase item) => string.Join(" ", item.BrokenRulesCollection
+        .Where(r => r.Severity == Csla.Rules.RuleSeverity.Error)
+        .Select(r => r.Description));
+}

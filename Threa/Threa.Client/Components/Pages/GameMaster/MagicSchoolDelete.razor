@@ -1,0 +1,127 @@
+@page "/gamemaster/magicschools/{Id}/delete"
+
+@rendermode InteractiveServer
+
+@attribute [Authorize(Roles = "GameMaster,Administrator")]
+
+@using GameMechanics.Magic
+@using Microsoft.AspNetCore.Authorization
+
+@inject IDataPortal<MagicSchoolDefinitionEdit> schoolPortal
+@inject NavigationManager NavigationManager
+@inject ILogger<MagicSchoolDelete> Logger
+
+<div class="info-box d-flex justify-content-between align-items-center">
+    <div>
+        <strong>Delete Magic School</strong>
+    </div>
+    <a href="/gamemaster/magicschools" class="btn btn-outline-secondary btn-sm">Back to Magic Schools</a>
+</div>
+
+@if (school == null && errorMessage == null)
+{
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="item-meta mb-2">Loading magic school...</div>
+            <img src="images/busy.gif" class="busy-animation" />
+        </div>
+    </div>
+}
+else if (errorMessage != null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+    <p><a href="/gamemaster/magicschools">Return to the magic schools</a></p>
+}
+else
+{
+    <div class="alert alert-danger">
+        <h4>Confirm Deletion</h4>
+        <p>
+            Are you sure you want to delete the magic school <strong>@school!.Name</strong>?
+        </p>
+        <p>
+            Its mana skill (<strong>@school.ManaSkillId</strong>) and its spells stay: delete them from the skills list if
+            they should go too.
+        </p>
+        <p>
+            <strong>This action cannot be undone.</strong>
+        </p>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">
+            School Details
+        </div>
+        <div class="card-body">
+            <p><strong>Id:</strong> @school.Id</p>
+            <p><strong>Name:</strong> @school.Name</p>
+            <p><strong>Description:</strong> @(string.IsNullOrWhiteSpace(school.ShortDescription) ? "(none)" : school.ShortDescription)</p>
+        </div>
+    </div>
+
+    @if (isDeleting)
+    {
+        <button class="btn btn-danger" disabled>
+            Deleting...
+        </button>
+        <img src="images/busy.gif" class="busy-animation" />
+    }
+    else
+    {
+        <button class="btn btn-danger" @onclick="ConfirmDelete">
+            Yes, Delete This School
+        </button>
+        <a href="/gamemaster/magicschools" class="btn btn-secondary ms-2">
+            Cancel
+        </a>
+    }
+}
+
+@code {
+    [Parameter]
+    public string Id { get; set; } = string.Empty;
+
+    private MagicSchoolDefinitionEdit? school;
+    private string? errorMessage;
+    private bool isDeleting = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            school = await schoolPortal.FetchAsync(Id);
+            if (!school.CanBeDeleted)
+            {
+                errorMessage = "Core magic schools cannot be deleted.";
+                school = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error loading magic school {SchoolId}", Id);
+            errorMessage = $"Error loading magic school: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (school == null)
+            return;
+
+        isDeleting = true;
+        StateHasChanged();
+
+        try
+        {
+            await schoolPortal.DeleteAsync(Id);
+            NavigationManager.NavigateTo("/gamemaster/magicschools");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error deleting magic school {SchoolId}", Id);
+            errorMessage = $"Error deleting magic school: {Threa.Services.UserErrors.Describe(ex)}";
+            isDeleting = false;
+            StateHasChanged();
+        }
+    }
+}
