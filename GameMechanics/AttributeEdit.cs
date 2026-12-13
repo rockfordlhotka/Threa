@@ -115,6 +115,9 @@ namespace GameMechanics
       protected override void Execute(Csla.Rules.IRuleContext context)
       {
         var target = (AttributeEdit)context.Target;
+        // A player character in creation has the narrower creation range, which says it already
+        if (target.InCreation && target.Character?.IsNpc != true)
+          return;
         if (target.BaseValue < GameRules.LowestAttributeBase)
           context.AddErrorResult($"{target.Name} must be at least {GameRules.LowestAttributeBase}.");
       }

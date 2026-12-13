@@ -326,6 +326,22 @@ public class UiRulesInMechanicsTests : TestBase
     }
 
     [TestMethod]
+    public void AttributeBase_ZeroDuringCreation_OneMessageTheCreationRange()
+    {
+        var character = NewCharacter();
+        var str = character.AttributeList.First(a => a.Name == "STR");
+
+        str.BaseValue = 0;
+
+        Assert.AreEqual(1, str.BrokenRulesCollection.ErrorCount, str.BrokenRulesCollection.ToString());
+        StringAssert.Contains(str.BrokenRulesCollection.ToString(), $"between {GameRules.MinAttributeBase} and {GameRules.MaxAttributeBase}");
+
+        character.IsNpc = true;
+        Assert.AreEqual(1, str.BrokenRulesCollection.ErrorCount, "An NPC has the lowest-base rule instead");
+        StringAssert.Contains(str.BrokenRulesCollection.ToString(), $"at least {GameRules.LowestAttributeBase}");
+    }
+
+    [TestMethod]
     public async Task AttributeBase_StoredBelowOne_LoadedCharacterStillSavesWithItsValues()
     {
         // Old spawned NPCs were stored with base 0 beside their real Value; the rule runs when a
