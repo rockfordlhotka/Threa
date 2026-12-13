@@ -35,7 +35,7 @@ All 2026-12-12. Numbers are the questions they answered.
 1. **Scope and name:** one foundation called **powers**. Rocky: "I like that, because I suppose someone might do
    superheroes someday too." Nothing in it may assume a power is magical, needs a pool, comes from a school, or is
    a skill: a superhero's power is one more source, with its own pool kind or none.
-2. **Pool recovery:** an active **gather** action (a skill roll on a result table, taking minutes, not usable in a
+2. **Pool recovery:** an active **gather** action (a skill roll on a result table, slow, like a ritual (decision 44), not usable in a
    fight) and a **full refill after a night's rest**; a pool kind can override it.
 3. **A failed check still spends** its pool cost, as AP and FAT are spent.
 4. **Cost:** an ordinary action (1 AP + 1 FAT or 2 AP; ends concentration and parry mode) plus the pool cost,
@@ -160,7 +160,7 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 46. **Extended actions keep this design's running AV** (decision 26), not the old document's dice that grow with
     each attempt.
 47. **"Turn" goes.** The old sheets' turn is about 10 seconds and the app's is 10 minutes; Rocky: "A Turn should now
-    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app drops the word: times are rounds
+    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app will drop the word (its own change, with TIME_SYSTEM.md): times are rounds
     (3 s), minutes, hours and days. His spells' "turn" (about 10 seconds) converts to 3 rounds.
 
 ## Details to settle in their stage
@@ -172,7 +172,8 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
 - **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
-  `Takes` a number of rounds, as any long skill use does, and its RV on the ManaRecovery table gives the mana; no
+  `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells have it, "Reclaim RVe" (decision 45), not the ManaRecovery
+  table stage 1 set; no
   second mechanic); where a place's lean per school is set (the table's location, a map region, or the GM per
   gathering); whether a night's rest still refills mana (decision 2) or only gathering does.
 - **The hack:** the example below is a proposal; Rocky has a hacking system of his own (not in this repo) to
