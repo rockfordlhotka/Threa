@@ -70,16 +70,16 @@ public class DalHardeningTests : TestBase
         Assert.IsGreaterThan(0, await CountAsync("SELECT COUNT(*) FROM EffectTemplates"));
     }
 
-    // Migration 26 (design/POWERS.md stage 1): the Shadow school, and a mana gathering skill for every school (a
+    // Migration 26 (design/POWERS.md stage 1): the Dark school, and a mana gathering skill for every school (a
     // GM-added one too); a skill the GM already made under a mana skill's id is kept
     [TestMethod]
-    public async Task EnsureSchema_VersionTwentyFiveDatabase_AddsShadowAndEverySchoolsManaSkill()
+    public async Task EnsureSchema_VersionTwentyFiveDatabase_AddsDarkAndEverySchoolsManaSkill()
     {
         InitServices(seedData: false);
         Db.EnsureSchema();
         await ExecuteAsync(@"
             DELETE FROM SchemaVersion WHERE Version >= 26;
-            DELETE FROM MagicSchools WHERE Id = 'shadow';
+            DELETE FROM MagicSchools WHERE Id = 'dark';
             DELETE FROM Skills WHERE json_extract(Json, '$.Category') = 10;
             INSERT INTO MagicSchools (Id, Name, Json) VALUES ('storm', 'Storm', '{""Id"":""storm"",""Name"":""Storm"",""ManaSkillId"":""""}');
             INSERT INTO Skills (Id, Name, Json) VALUES ('fire-mana', 'Fire Mana', '{""Id"":""fire-mana"",""Name"":""Fire Mana"",""Category"":10,""PrimaryAttribute"":""WIL""}');");
@@ -92,13 +92,38 @@ public class DalHardeningTests : TestBase
             restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
 
         Assert.AreEqual(SqliteDatabase.SchemaVersion, await CountAsync("SELECT MAX(Version) FROM SchemaVersion"));
-        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'shadow' AND json_extract(Json, '$.IsCore') = 1"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'dark' AND json_extract(Json, '$.IsCore') = 1"));
         Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'storm' AND json_extract(Json, '$.ManaSkillId') = 'storm-mana'"));
         async Task<long> SkillsWith(string where) => await CountAsync($"SELECT COUNT(*) FROM Skills WHERE {where}");
         Assert.AreEqual(6, await SkillsWith("json_extract(Json, '$.Category') = 10"), "five core schools and the GM's");
-        Assert.AreEqual(1, await SkillsWith("Id = 'shadow-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
+        Assert.AreEqual(1, await SkillsWith("Id = 'dark-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
         Assert.AreEqual(1, await SkillsWith("Id = 'storm-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'WIL'"));
         Assert.AreEqual(1, await SkillsWith("Id = 'fire-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'WIL'"), "the GM's own skill is kept");
+    }
+
+    // Migration 27: a database that ran migration 26 when it still seeded "shadow" gets "dark" in its place
+    [TestMethod]
+    public async Task EnsureSchema_ShadowFromFirstMigration26_BecomesDark()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 27;
+            DELETE FROM MagicSchools WHERE Id = 'dark';
+            DELETE FROM Skills WHERE Id = 'dark-mana';
+            INSERT INTO MagicSchools (Id, Name, Json) VALUES ('shadow', 'Shadow', '{""Id"":""shadow"",""Name"":""Shadow"",""IsCore"":true,""ManaSkillId"":""shadow-mana""}');
+            INSERT INTO Skills (Id, Name, Json) VALUES ('shadow-mana', 'Shadow Mana', '{""Id"":""shadow-mana"",""Name"":""Shadow Mana"",""Category"":10}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'shadow'"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'dark' AND json_extract(Json, '$.IsCore') = 1 AND json_extract(Json, '$.ManaSkillId') = 'dark-mana'"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'shadow-mana'"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'dark-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
     }
 
     // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)

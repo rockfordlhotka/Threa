@@ -48,7 +48,8 @@ internal static class SchemaInitializer
         new(23, "Noticing: tokens' notice TV, and what characters found on a scene by searching", AddNoticing),
         new(24, "Battle maps: effect templates can name a map effect and its color", AddTemplateMapEffect),
         new(25, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
-        new(26, "Powers: the Shadow school, and a mana gathering skill for every school", AddShadowSchoolAndManaSkills),
+        new(26, "Powers: the Dark school, and a mana gathering skill for every school", AddDarkSchoolAndManaSkills),
+        new(27, "Powers: a database that ran migration 26 before its school was renamed gets Dark, not Shadow", RenameShadowSchoolToDark),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -900,10 +901,10 @@ internal static class SchemaInitializer
     // design/POWERS.md decisions 13 and 34: the fifth core school, and each school's mana gathering skill (its
     // level is the school's max mana). A school the GM added gets one too (its ManaSkillId, else "<id>-mana").
     // INSERT OR IGNORE: a GM's own skill or school with the same id is kept.
-    private static void AddShadowSchoolAndManaSkills(SqliteConnection connection, SqliteTransaction transaction)
+    private static void AddDarkSchoolAndManaSkills(SqliteConnection connection, SqliteTransaction transaction)
     {
-        var shadow = MagicSchoolDal.ShadowSchool();
-        InsertNamedJson(connection, transaction, "MagicSchools", shadow.Id, shadow.Name, JsonSerializer.Serialize(shadow));
+        var dark = MagicSchoolDal.DarkSchool();
+        InsertNamedJson(connection, transaction, "MagicSchools", dark.Id, dark.Name, JsonSerializer.Serialize(dark));
 
         var schools = new List<MagicSchoolDefinition>();
         using (var read = connection.CreateCommand())
@@ -933,6 +934,34 @@ internal static class SchemaInitializer
             }
         }
     }
+    // Migration 26 first seeded the fifth school as "shadow" (main only, never deployed); Rocky 2026-12-13 named it
+    // Dark and kept Shadow for later, and 26 now seeds "dark". A database that ran the first 26 has the core
+    // "shadow" school and its "shadow-mana" skill: they become "dark" and "dark-mana". A database without them (any
+    // that ran 26 as it is now) is unchanged, and a "dark" the database already has is kept.
+    private static void RenameShadowSchoolToDark(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        long Count(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            return Convert.ToInt64(command.ExecuteScalar());
+        }
+        if (Count("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'shadow' AND json_extract(Json, '$.IsCore') = 1") == 0
+            || Count("SELECT COUNT(*) FROM MagicSchools WHERE Id = 'dark'") > 0)
+            return;
+
+        var dark = MagicSchoolDal.DarkSchool();
+        Execute(connection, transaction, "DELETE FROM MagicSchools WHERE Id = 'shadow'");
+        InsertNamedJson(connection, transaction, "MagicSchools", dark.Id, dark.Name, JsonSerializer.Serialize(dark));
+
+        if (Count("SELECT COUNT(*) FROM Skills WHERE Id = 'shadow-mana' AND json_extract(Json, '$.Category') = 10") > 0)
+            Execute(connection, transaction, "DELETE FROM Skills WHERE Id = 'shadow-mana'");
+        var skill = ManaSkills.Create(dark.ManaSkillId, dark.Name, MagicSchoolDal.ManaAttributes[dark.Id]);
+        skill.Sight = Migration19Sight(skill.Id, skill.Category);
+        InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
+    }
+
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)
     {
         using var insert = connection.CreateCommand();

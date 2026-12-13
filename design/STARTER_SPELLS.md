@@ -3,6 +3,9 @@
 **Status: draft, not seeded.** This is the starter set [POWERS.md](POWERS.md) decision 16 asks for: a full set per
 school, for Rocky to review before stage 10 seeds it. Every number here is a proposal.
 
+**Superseded (Rocky 2026-12-13):** Rocky has his own spell lists and pricing sheets, so the starter set will be his
+spells, priced by his calculators ([POWERS.md](POWERS.md) decisions 40-42); this draft stays until that rewrite.
+
 **Inspiration and the names rule.** Rocky 2026-12-12: "we modeled a lot of our magic system (loosely) on Magic the
 Gathering - colored mana plus FAT to cast, FAT to boost." So the schools are colors, and these spells borrow the
 *mechanics* of MtG's instants and sorceries (direct damage, counters, bounce, removal, pump, protection, healing,
@@ -15,7 +18,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
 | Water | blue | Counters, pushing and freezing (tempo), insight, invisibility, copying, time |
 | Light | white | Protection, preventing damage, dazzling, rallying allies, dispel, judgment of the undead |
 | Life | green | Strength surges, regrowth and healing over time, roots and haze, shrugging off spells, mana from the land |
-| Shadow | black | Drain, curses, fear, stripping mana and thought, speaking with the dead, death outright |
+| Dark | black | Drain, curses, fear, stripping mana and thought, speaking with the dead, death outright |
 
 ## Legend
 
@@ -24,7 +27,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
 - **Speed:** **Inst** = instant (a phase; castable as a reaction: a defense, or a counter to a spell being cast);
   **Sorc** = sorcery (your own action only).
 - **Cost** (on top of the ordinary action, 1 AP + 1 FAT or 2 AP): `{F}` Fire, `{W}` Water, `{L}` Light, `{G}` Life
-  (green), `{S}` Shadow; `{n}` is n generic points, each paid with another school's mana, or 2 AP, or 1 AP + 1 FAT.
+  (green), `{D}` Dark; `{n}` is n generic points, each paid with another school's mana, or 2 AP, or 1 AP + 1 FAT.
   `{1}{F}{F}` = 2 Fire + 1 generic. Spent whatever the roll (decision 3).
 - **Casting time:** *phase* (instants), or *n rd* (rounds of casting concentration; 1 rd is a full round). Each step
   down the ladder is +2 TV (decision 37); not repeated per spell.
@@ -103,27 +106,27 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
 | Old Grove's Mercy | A | Sorc | `{2}{G}{G}` | 2 rd | G V; C: a sprig of living heartwood | TV 8 | Other, touch | Healing table at once by SV (VIT and FAT); removes 1 wound per 4 SV | — | Instant |
 | Hymn of the Running Herd | M | Sorc | `{3}{G}{G}{G}` | 3 rd | G V; C: a stag's antler tine | TV 8 | Area: allies within 10 m of the caster | **Oak-strong** and *Haste* | +1 rd / f | 3 rd |
 
-## Shadow (black)
+## Dark (black)
 
 | Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Cold Palm | C | Inst | `{S}` | phase | G | Def | Attack, touch | Energy +2; the caster regains FAT equal to half the FAT it deals | +1 SV / 2f | Instant |
-| Pooling Dusk | C | Sorc | `{S}` | 1 rd | G V | TV 8 | Place: 3 m radius, short | *Darkness* (magical) | +1 m / 2f | Sust. (minor) |
-| Vein Offering | C | Inst | `{S}` + 1-3 VIT | phase | G | TV 8 | Self | **Stoked**: Shadow mana = VIT paid + 1, past the pool's max; the VIT is lost on a failure too | — | To end of next rd |
-| Sapping Curse | S | Sorc | `{1}{S}` | 1 rd | G V | Res Drive | Attack, medium | *Weakened* | +1 turn / f | 1 turn |
-| Marrow Draw | S | Sorc | `{1}{S}{S}` | 1 rd | G V | Def | Attack, short | Energy +3; the caster heals 1 VIT per 2 VIT it deals | +1 SV / 2f | Instant |
-| Cold Murmur | S | Inst | `{1}{S}` | phase | V | Res Focus | Attack, medium | **Frightened** of the caster | +1 rd / f | 2 rd |
-| Hollow Mind | S | Sorc | `{1}{S}` | 1 rd | G V | Res Focus | Attack, short | Loses SV/2 mana (min 1) from its fullest pool, or 2 FAT with no mana; any casting concentration breaks | +1 mana / 3f | Instant |
-| Ask the Buried | A | Sorc | `{1}{S}{S}` | 3 rd | G V; C: a handful of grave soil | TV 8, +2 per day dead | Other, touch: a corpse | Social table: one answer per 2 SV, only what the dead knew | +1 answer / 3f | Instant |
-| Final Syllable | A | Inst | `{2}{S}{S}` | phase | V | Def | Attack, medium | Energy +6; no effect on cold characters | +1 SV / 2f | Instant |
-| The Night That Feeds | M | Sorc | `{3}{S}{S}{S}` | 3 rd | G V; C: a black pearl | Def each | Area 6 m radius, long | Energy +4 to each (cold characters unharmed); the caster heals 1 FAT and 1 VIT per target hit; magical *Darkness* on the area | +1 SV / 2f | Instant; Darkness 3 rd |
+| Cold Palm | C | Inst | `{D}` | phase | G | Def | Attack, touch | Energy +2; the caster regains FAT equal to half the FAT it deals | +1 SV / 2f | Instant |
+| Pooling Dusk | C | Sorc | `{D}` | 1 rd | G V | TV 8 | Place: 3 m radius, short | *Darkness* (magical) | +1 m / 2f | Sust. (minor) |
+| Vein Offering | C | Inst | `{D}` + 1-3 VIT | phase | G | TV 8 | Self | **Stoked**: Dark mana = VIT paid + 1, past the pool's max; the VIT is lost on a failure too | — | To end of next rd |
+| Sapping Curse | S | Sorc | `{1}{D}` | 1 rd | G V | Res Drive | Attack, medium | *Weakened* | +1 turn / f | 1 turn |
+| Marrow Draw | S | Sorc | `{1}{D}{D}` | 1 rd | G V | Def | Attack, short | Energy +3; the caster heals 1 VIT per 2 VIT it deals | +1 SV / 2f | Instant |
+| Cold Murmur | S | Inst | `{1}{D}` | phase | V | Res Focus | Attack, medium | **Frightened** of the caster | +1 rd / f | 2 rd |
+| Hollow Mind | S | Sorc | `{1}{D}` | 1 rd | G V | Res Focus | Attack, short | Loses SV/2 mana (min 1) from its fullest pool, or 2 FAT with no mana; any casting concentration breaks | +1 mana / 3f | Instant |
+| Ask the Buried | A | Sorc | `{1}{D}{D}` | 3 rd | G V; C: a handful of grave soil | TV 8, +2 per day dead | Other, touch: a corpse | Social table: one answer per 2 SV, only what the dead knew | +1 answer / 3f | Instant |
+| Final Syllable | A | Inst | `{2}{D}{D}` | phase | V | Def | Attack, medium | Energy +6; no effect on cold characters | +1 SV / 2f | Instant |
+| The Night That Feeds | M | Sorc | `{3}{D}{D}{D}` | 3 rd | G V; C: a black pearl | Def each | Area 6 m radius, long | Energy +4 to each (cold characters unharmed); the caster heals 1 FAT and 1 VIT per target hit; magical *Darkness* on the area | +1 SV / 2f | Instant; Darkness 3 rd |
 
 ## Multi-school
 
 | Name | Tier | Speed | Cost | Casting time | Requirements | Check | Delivery | Outcome | Pump f | Lasting |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Kettle Burst (Fire + Water) | S | Sorc | `{1}{F}{W}` | 1 rd | G V | Def each | Area 3 m radius, medium | Scalding steam: Energy +3; *Blinded* 1 rd at SV 3+ | +1 SV / 2f | Instant |
-| Hush of the Deep (Water + Shadow) | A | Inst | `{1}{W}{S}` | phase (reaction) | V | As Quell the Cast | A spell being cast, medium | **Counter** (as Quell the Cast), and its caster is **Silenced** | +1 rd / f | 2 rd |
+| Hush of the Deep (Water + Dark) | A | Inst | `{1}{W}{D}` | phase (reaction) | V | As Quell the Cast | A spell being cast, medium | **Counter** (as Quell the Cast), and its caster is **Silenced** | +1 rd / f | 2 rd |
 | Dawn of Return (Light + Life) | M | Sorc | `{1}{L}{L}{G}{G}` | 3 rd | G V; C: a flawless diamond | TV 8, +2 per round dead | Other, touch: dead no more than 1 minute | Revived at VIT 1 (as the GM's revive), damaging effects cleared | — | Instant |
 
 **Counts:** 53 spells (10 per school + 3 multi-school): 14 cantrips, 21 standard, 12 advanced, 6 master (one per school,
