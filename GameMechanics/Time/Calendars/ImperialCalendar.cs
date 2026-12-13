@@ -45,7 +45,7 @@ public class ImperialCalendar : IGameCalendar
         |---|---|
         | 1 round (3 sec) | 3 seconds |
         | 1 minute (20 rounds) | ~1 minute |
-        | 1 turn (10 min) | ~10 minutes |
+        | 10 minutes | ~10 minutes |
         | 30 min | 1 glass |
         | 1 hour (60 min) | ~1 bell (~63 min) |
 

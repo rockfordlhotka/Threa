@@ -47,22 +47,20 @@ public readonly record struct TimeSkip(TimeEventType Unit, int Count)
     {
         TimeEventType.EndOfRound => GameRules.SecondsPerRound,
         TimeEventType.EndOfMinute => GameRules.SecondsPerMinute,
-        TimeEventType.EndOfTurn => GameRules.SecondsPerTurn,
-        TimeEventType.EndOfHour => 3600,
-        TimeEventType.EndOfDay => 86400,
-        TimeEventType.EndOfWeek => 604800,
+        TimeEventType.EndOfHour => GameRules.SecondsPerHour,
+        TimeEventType.EndOfDay => GameRules.SecondsPerDay,
+        TimeEventType.EndOfWeek => GameRules.SecondsPerWeek,
         _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, null)
     };
 
     /// <summary>Total seconds the skip covers.</summary>
     public long Seconds => SecondsPer(Unit) * Count;
 
-    /// <summary>E.g. "1 round", "2 hours", "1 turn (10 minutes)".</summary>
+    /// <summary>E.g. "1 round", "10 minutes", "2 hours".</summary>
     public string Description => Unit switch
     {
         TimeEventType.EndOfRound => Plural(Count, "round"),
         TimeEventType.EndOfMinute => Plural(Count, "minute"),
-        TimeEventType.EndOfTurn => $"{Plural(Count, "turn")} ({Count * 10} minutes)",
         TimeEventType.EndOfHour => Plural(Count, "hour"),
         TimeEventType.EndOfDay => Plural(Count, "day"),
         TimeEventType.EndOfWeek => Plural(Count, "week"),
@@ -385,8 +383,7 @@ public class TableTimeService
 
         TimeEventType[] units =
         [
-            TimeEventType.EndOfWeek, TimeEventType.EndOfDay, TimeEventType.EndOfHour,
-            TimeEventType.EndOfTurn, TimeEventType.EndOfMinute
+            TimeEventType.EndOfWeek, TimeEventType.EndOfDay, TimeEventType.EndOfHour, TimeEventType.EndOfMinute
         ];
         var unit = units.First(u => seconds % TimeSkip.SecondsPer(u) == 0 || u == TimeEventType.EndOfMinute);
         return new TimeSkip(unit, (int)(seconds / TimeSkip.SecondsPer(unit)));

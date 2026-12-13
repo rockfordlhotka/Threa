@@ -10,8 +10,6 @@ public enum EffectFormDuration
 {
     Permanent,
     Rounds,
-    /// <summary>Turns of 10 minutes (<see cref="GameRules.SecondsPerTurn"/>).</summary>
-    Turns,
     Minutes,
     Hours,
     Days
@@ -100,7 +98,6 @@ public sealed class EffectForm
     public long? DurationSeconds => DurationUnit switch
     {
         EffectFormDuration.Rounds => DurationValue * (long)GameRules.SecondsPerRound,
-        EffectFormDuration.Turns => DurationValue * (long)GameRules.SecondsPerTurn,
         EffectFormDuration.Minutes => DurationValue * (long)GameRules.SecondsPerMinute,
         EffectFormDuration.Hours => DurationValue * (long)GameRules.SecondsPerHour,
         EffectFormDuration.Days => DurationValue * (long)GameRules.SecondsPerDay,
@@ -173,7 +170,6 @@ public sealed class EffectForm
         (DurationUnit, DurationValue) = template.DurationType switch
         {
             DurationType.Rounds => (EffectFormDuration.Rounds, value),
-            DurationType.Minutes when value > 0 && value % GameRules.MinutesPerTurn == 0 => (EffectFormDuration.Turns, value / GameRules.MinutesPerTurn),
             DurationType.Minutes => (EffectFormDuration.Minutes, value),
             DurationType.Hours => (EffectFormDuration.Hours, value),
             DurationType.Days => (EffectFormDuration.Days, value),
@@ -194,7 +190,6 @@ public sealed class EffectForm
         var (type, value) = DurationUnit switch
         {
             EffectFormDuration.Rounds => (DurationType.Rounds, (int?)DurationValue),
-            EffectFormDuration.Turns => (DurationType.Minutes, DurationValue * GameRules.MinutesPerTurn),
             EffectFormDuration.Minutes => (DurationType.Minutes, DurationValue),
             EffectFormDuration.Hours => (DurationType.Hours, DurationValue),
             EffectFormDuration.Days => (DurationType.Days, DurationValue),
@@ -243,7 +238,6 @@ public sealed class EffectForm
         {
             >= GameRules.SecondsPerDay when seconds % GameRules.SecondsPerDay == 0 => (EffectFormDuration.Days, (int)(seconds / GameRules.SecondsPerDay)),
             >= GameRules.SecondsPerHour when seconds % GameRules.SecondsPerHour == 0 => (EffectFormDuration.Hours, (int)(seconds / GameRules.SecondsPerHour)),
-            >= GameRules.SecondsPerTurn when seconds % GameRules.SecondsPerTurn == 0 => (EffectFormDuration.Turns, (int)(seconds / GameRules.SecondsPerTurn)),
             >= GameRules.SecondsPerMinute when seconds % GameRules.SecondsPerMinute == 0 => (EffectFormDuration.Minutes, (int)(seconds / GameRules.SecondsPerMinute)),
             _ => (EffectFormDuration.Rounds, Math.Max(1, (int)(seconds / GameRules.SecondsPerRound)))
         };

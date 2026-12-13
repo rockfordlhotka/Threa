@@ -174,7 +174,6 @@ public class TimeSystemTests
 
         CollectionAssert.Contains(values, TimeEventType.EndOfRound);
         CollectionAssert.Contains(values, TimeEventType.EndOfMinute);
-        CollectionAssert.Contains(values, TimeEventType.EndOfTurn);
         CollectionAssert.Contains(values, TimeEventType.EndOfHour);
         CollectionAssert.Contains(values, TimeEventType.EndOfDay);
         CollectionAssert.Contains(values, TimeEventType.EndOfWeek);

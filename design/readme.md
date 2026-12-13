@@ -15,7 +15,7 @@ This folder contains the game rules and design specifications for the Threa tabl
 | [Combat System](COMBAT_SYSTEM.md) | Combat resolution with AP integration, round phases, defense options, melee/ranged attacks, and damage |
 | [Movement](MOVEMENT.md) | Movement categories, distances, and battlefield positioning |
 | [Action Points](ACTION_POINTS.md) | Action economy system - AP calculation, costs, recovery, and interaction with Fatigue |
-| [Time System](TIME_SYSTEM.md) | Rounds and round phases, cooldowns, and long-term time events (minute, turn, hour, day, week) |
+| [Time System](TIME_SYSTEM.md) | Rounds and round phases, cooldowns, and long-term time events (minute, hour, day, week) |
 | [Skill Progression](SKILL_PROGRESSION.md) | Usage-based skill advancement system with base costs, multipliers, and level meanings |
 
 ### Character Systems

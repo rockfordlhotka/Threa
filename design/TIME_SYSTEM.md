@@ -12,10 +12,13 @@ The Threa time system provides structure for action resolution, recovery mechani
 |------|----------|-------------|
 | **Round** | 3 seconds | Combat, action resolution |
 | **Minute** | 20 rounds | Short-term effects, exploration |
-| **Turn** | 10 minutes | Dungeon exploration, travel segments |
-| **Hour** | 6 turns | Rest, vitality recovery, travel |
+| **Hour** | 60 minutes | Rest, vitality recovery, travel |
 | **Day** | 24 hours | Long rest, major healing, narrative time |
 | **Week** | 7 days | Long-term effects, training, crafting |
+
+There is no **turn** (Rocky 2026-12-13, design/POWERS.md decision 47: "we could totally drop 'Turn' as it is
+confusing"; it was 10 minutes here and about 10 seconds in older rules). Ten minutes is just 10 minutes:
+the GM's +10 Min and an effect lasting 10 minutes.
 
 ---
 
@@ -108,7 +111,7 @@ At the end of each round, the following occur in order:
    - Completed cooldowns make their actions available
 
 6. **Duration Tracking**
-   - Check for minute/turn/hour boundaries
+   - Check for minute/hour boundaries
    - Process time-based events
 
 ---
@@ -183,13 +186,6 @@ Certain game effects are processed at longer intervals. The GM triggers these ti
 - Process poison/toxin effects
 - Update environmental hazard exposure
 
-### End of Turn (10 minutes)
-
-- Dungeon exploration timekeeping
-- Torch/light source consumption
-- Wandering monster checks (if applicable)
-- Short-term buff expirations
-
 ### End of Hour
 
 - **Vitality Recovery**: Restore 1 VIT (if VIT > 0)
@@ -241,7 +237,7 @@ When a time event is triggered:
 ### Time Skips Are Simulated Rounds
 
 Rocky 2026-12-06: "in rounds" the GM advances time one round at a time and each round does its
-bookkeeping (End of Round Processing above). "Out of rounds" the GM skips minutes, turns, hours,
+bookkeeping (End of Round Processing above). "Out of rounds" the GM skips minutes, hours,
 days or more, and a skip of N rounds must come out **exactly as N rounds would**: the same pools,
 wound damage, effect expiries, next effects, recovery, passing out and death, each at the moment it
 happens. A skip has no rules of its own, and nothing piles up for the end of the skip.
@@ -271,7 +267,7 @@ happens. A skip has no rules of its own, and nothing piles up for the end of the
 
 ### Warning the GM Before a Skip
 
-Rocky 2026-12-06: a wounded character really can die over a skip of turns or hours; watching for
+Rocky 2026-12-06: a wounded character really can die over a skip of minutes or hours; watching for
 that is the GM's job, and the assistant warns them first. Before advancing time or setting the
 clock forward on an active table, the GM table runs the skip on freshly loaded copies of the
 table's characters (the same simulation, never saved; deferred actions of concentrations that would
@@ -293,7 +289,7 @@ rounds as they go). `TableTimeService.PreviewAdvanceAsync`/`PreviewSetTimeAsync`
 | Mode | Time Tracking | Event Processing |
 |------|---------------|------------------|
 | **Combat** | Round-by-round | Full detail, per-round events |
-| **Exploration** | Turn-by-turn | Summarized, skip to turn boundaries |
+| **Exploration** | Ten minutes at a time | Summarized, skip by minutes |
 | **Travel** | Hour-by-hour | Highly summarized, key events only |
 | **Downtime** | Day/Week | Narrative summary, major events |
 
@@ -349,7 +345,6 @@ Game time is tracked as a `long` value representing the number of seconds since 
 |------------------|---------------|
 | End of Round | 3 |
 | End of Minute | 60 |
-| End of Turn | 600 (10 minutes) |
 | End of Hour | 3600 |
 | End of Day | 86400 |
 | End of Week | 604800 |
@@ -386,7 +381,7 @@ Different game scenarios may use different calendar systems:
 The application needs to track:
 
 - Current round number (within combat/encounter)
-- Elapsed rounds since last minute/turn/hour boundary
+- Elapsed rounds since last minute/hour boundary
 - Active cooldowns per character (seconds remaining)
 - Active durations per effect (rounds/minutes remaining)
 - Pending damage/healing pools per character

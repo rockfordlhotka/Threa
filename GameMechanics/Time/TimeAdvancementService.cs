@@ -214,7 +214,7 @@ public class TimeAdvancementService
     }
 
     /// <summary>
-    /// Advances time by the specified time skip (minutes, turns, hours, days, weeks).
+    /// Advances time by the specified time skip (minutes, hours, days, weeks).
     /// Processes recovery, effect expiration, and other time-based mechanics.
     /// </summary>
     /// <param name="tableId">The table ID.</param>
@@ -555,7 +555,6 @@ public class TimeAdvancementService
         {
             TimeEventType.EndOfRound => $"{count} round(s)",
             TimeEventType.EndOfMinute => $"{count} minute(s)",
-            TimeEventType.EndOfTurn => $"{count} turn(s) ({count * 10} minutes)",
             TimeEventType.EndOfHour => $"{count} hour(s)",
             TimeEventType.EndOfDay => $"{count} day(s)",
             TimeEventType.EndOfWeek => $"{count} week(s)",

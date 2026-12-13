@@ -6,18 +6,20 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace GameMechanics.Test;
 
 /// <summary>
-/// The fixed numbers in GameRules and the rules decided with Rocky (2026-12-02): a turn is 10
-/// minutes, SV 6 rolls 1d6+1d8, and the low-pool attribute penalties.
+/// The fixed numbers in GameRules and the rules decided with Rocky (2026-12-02): SV 6 rolls 1d6+1d8,
+/// and the low-pool attribute penalties. There is no turn (2026-12-13).
 /// </summary>
 [TestClass]
 public class GameRulesTests : TestBase
 {
     [TestMethod]
-    public void Time_ATurnIsTenMinutes()
+    public void Time_RoundsMinutesHoursDaysWeeks()
     {
-        Assert.AreEqual(600, GameRules.SecondsPerTurn);
-        Assert.AreEqual(200, GameRules.RoundsPerTurn);
         Assert.AreEqual(3, GameRules.SecondsPerRound);
+        Assert.AreEqual(60, GameRules.SecondsPerMinute);
+        Assert.AreEqual(3600, GameRules.SecondsPerHour);
+        Assert.AreEqual(86400, GameRules.SecondsPerDay);
+        Assert.AreEqual(604800, GameRules.SecondsPerWeek);
     }
 
     [TestMethod]

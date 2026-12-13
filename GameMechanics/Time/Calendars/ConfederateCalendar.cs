@@ -40,7 +40,7 @@ public class ConfederateCalendar : IGameCalendar
         | 1 round (3 sec) | ~4 pips |
         | 2 rounds (6 sec) | ~1 tick |
         | 1 minute (20 rounds) | ~1 dec |
-        | 1 turn (10 min) | ~1 mark |
+        | 10 minutes | ~1 mark |
         | 1 hour (60 min) | ~half a kat |
 
         ### Travel & Planning Scale
@@ -50,7 +50,7 @@ public class ConfederateCalendar : IGameCalendar
         | 8 hours | 4 kats (full work shift) |
         | 1 day (24 hours) | 1 civil day (~24.4 hrs) |
         | 1 week (7 days) | ~1 decamyritick (~8 days) |
-        | 1 month (30 days) | ~1 pentade/turn (~40 days) |
+        | 1 month (30 days) | ~1 pentade (~40 days) |
         | 1 year (365 days) | ~1 CSY (~366 days) |
 
         ### NPC Says → GM Thinks
@@ -66,7 +66,7 @@ public class ConfederateCalendar : IGameCalendar
 
         ### Important Mismatches
         - Confederate "week" (decamyritick) is **~8 days**, not 7
-        - A "turn" (pentade) is **~40 days**, longer than an Earth month
+        - A pentade is **~40 days**, longer than an Earth month
         """;
 
     public string FormatDateTime(long epochSeconds)

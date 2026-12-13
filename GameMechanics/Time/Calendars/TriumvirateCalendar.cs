@@ -52,8 +52,7 @@ public class TriumvirateCalendar : ThreanCalendarBase
         |---|---|
         | 1 Round | 3 seconds |
         | 1 Minute | 20 rounds (60 sec) |
-        | 1 Turn | 10 minutes |
-        | 1 Hour | 6 turns |
+        | 1 Hour | 60 minutes |
         | FAT recovery | 1 per round |
         | AP recovery | FAT/4 per round (min 1) |
         | VIT recovery | 1 per hour |
