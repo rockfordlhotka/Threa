@@ -61,6 +61,11 @@ mesmerizes everyone within 25 m at TV 10; Darkvision at area 5 is TV 8). At a we
 100 m²) only 6 of his 15 area spells come within 1, and a weight small enough to fit makes area nearly free. So big areas stay cheap: a 25 m radius costs 1.2 TV over a touch. If that's too cheap, the knob is Reach's
 weight for an area (½ instead of ¼: 59 of 70 within 1).
 
+**The limit** (decision 52; Rocky 2026-12-13: "it should require a ritual to reach orbit or another planet"): per
+doubling, huge distances would be cheap (orbit, about 400 km, is only 4.6 TV of reach), so an ordinary activation
+stops at range value 100, **10 km** (`GameRules.MaxPowerRangeValue`), for its range and its area's radius: at most
+3.3 TV of reach. Farther is a ritual (an extended action), whose TV keeps adding Reach past 10 km.
+
 **Converting his spells:** Rocky 2026-12-13: "area and distance have the same scale". His Area column is a range
 value like his Range column, so a spell's area in meters is its value squared;
 his Range column is a range value already, as a weapon's. Whether his area is the **radius or the diameter** is a

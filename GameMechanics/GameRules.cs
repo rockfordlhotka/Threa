@@ -33,6 +33,13 @@ public static class GameRules
     /// <summary>The highest TV a power's fixed-TV check may set (design/POWERS.md).</summary>
     public const int MaxPowerTV = 30;
 
+    /// <summary>
+    /// The farthest an ordinary activation reaches, as a range value (100: 10 km), for its range and for an area's
+    /// radius. Farther (another city, orbit, another planet) takes a ritual, an extended action (design/POWERS.md
+    /// decision 52; Rocky 2026-12-13).
+    /// </summary>
+    public const int MaxPowerRangeValue = 100;
+
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
 
