@@ -116,8 +116,9 @@ across (an 8 m radius in the settings).
 - The settings it reads that stage 1 doesn't have yet (the casting TV beside a save, the effect's size, which RV
   table scales it, control, harmful, the fail penalty, X and what a point of power buys, any-one-school mana) come
   with the activation stage, which uses them anyway. Until then the calculation takes them as inputs.
-- The starter spells (decision 16) are Rocky's spells converted to these settings; the suggestion is shown beside
-  each.
+- The starter spells (decision 16) are Rocky's spells converted to these settings and **rebalanced to this model**
+  (Rocky 2026-12-13: "I am not married to the old spreadsheet - I'd rather rebalance it to meet my goals"): each
+  takes the casting TV here, its big damage moved into power; his old TV is kept only for reference.
 
 ## Questions for Rocky
 
