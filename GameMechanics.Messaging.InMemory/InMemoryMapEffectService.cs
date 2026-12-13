@@ -9,12 +9,14 @@ namespace GameMechanics.Messaging.InMemory;
 /// </summary>
 public sealed class InMemoryMapEffectService : IMapEffectService, IDisposable
 {
-    private readonly SerialSubject<MapEffectMessage> _effects = new();
+    private readonly SerialSubject<MapEffectMessage> _effects;
     private readonly ILogger<InMemoryMapEffectService> _logger;
 
     public InMemoryMapEffectService(ILogger<InMemoryMapEffectService> logger)
     {
         _logger = logger;
+        // Its own queue: map effects are their own stream, apart from the bus
+        _effects = new(new DeliveryQueue(logger));
     }
 
     public void Publish(MapEffectMessage message) => _effects.OnNext(message);

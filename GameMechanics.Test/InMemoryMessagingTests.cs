@@ -180,6 +180,78 @@ public class InMemoryMessagingTests
         }
     }
 
+    // Thread A publishes character 0 and is held inside its delivery; meanwhile `whileHeld` runs on
+    // another thread (its publishes are queued behind A's), then A is let go. Returns once A's publish
+    // has returned; A's exception, if any, is rethrown.
+    private static void WhileDelivering(InMemoryMessageBus bus, Action whileHeld)
+    {
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var hold = bus.CharacterUpdates.Subscribe(m =>
+        {
+            if (m.CharacterId != 0)
+                return;
+            inside.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        });
+        Exception? failure = null;
+        var a = new Thread(() =>
+        {
+            try { bus.PublishCharacterUpdate(Update(0)); }
+            catch (Exception ex) { failure = ex; }
+        });
+        a.Start();
+        Assert.IsTrue(inside.Wait(TimeSpan.FromSeconds(10)), "thread A never started delivering");
+        var b = new Thread(() => whileHeld());
+        b.Start();
+        Assert.IsTrue(b.Join(TimeSpan.FromSeconds(10)), "a publisher waited for the delivering thread");
+        release.Set();
+        Assert.IsTrue(a.Join(TimeSpan.FromSeconds(10)));
+        if (failure != null)
+            throw failure;
+    }
+
+    [TestMethod]
+    public void Publish_TwoStreamsWhileAnotherThreadDelivers_PublishOrderKept()
+    {
+        using var bus = new InMemoryMessageBus();
+        var order = new ConcurrentQueue<string>();
+        using var updates = bus.CharacterUpdates.Subscribe(m => order.Enqueue($"character {m.CharacterId}"));
+        using var tables = bus.TableUpdates.Subscribe(m => order.Enqueue($"table {m.UpdateType}"));
+
+        // B's character update is queued behind A's delivery; its table update must not overtake it
+        WhileDelivering(bus, () =>
+        {
+            bus.PublishCharacterUpdate(Update(1));
+            bus.PublishTableUpdate(new TableUpdateMessage { TableId = Guid.NewGuid(), UpdateType = "ThemeChanged" });
+        });
+
+        CollectionAssert.AreEqual(new[] { "character 0", "character 1", "table ThemeChanged" }, order.ToArray());
+    }
+
+    [TestMethod]
+    public void Publish_AnotherThreadsMessageFails_NotThrownToTheDeliveringPublisher()
+    {
+        using var bus = new InMemoryMessageBus();
+        var received = new ConcurrentQueue<int>();
+        using var failing = bus.CharacterUpdates.Subscribe(m =>
+        {
+            if (m.CharacterId == 1)
+                throw new InvalidOperationException("observer failed on B's message");
+        });
+        using var recording = bus.CharacterUpdates.Subscribe(m => received.Enqueue(m.CharacterId));
+
+        // A delivers B's failing message: A's own publish (character 0) succeeded, so A doesn't throw
+        WhileDelivering(bus, () =>
+        {
+            bus.PublishCharacterUpdate(Update(1));
+            bus.PublishCharacterUpdate(Update(2));
+        });
+
+        // The failing observer came before the recorder, so Rx kept message 1 from it; 2 still arrived
+        CollectionAssert.AreEqual(new[] { 0, 2 }, received.ToArray());
+    }
+
     [TestMethod]
     public void Publish_HandlerPublishesOnSameStream_DeliveredAfterCurrentBeforePublishReturns()
     {

@@ -15,8 +15,8 @@ battle map (stages 1–25) and called rolls were built on top.
 1. **Messaging** (this file's update came with it): per-component leases on the circuit's shared
    `ITimeEventSubscriber` (a dialog or page letting go no longer stops the others), Play's `async void Dispose`
    → `DisposeAsync`, no subscriptions made by a page torn down while loading, a failing handler no longer drops
-   its circuit or reaches the publisher, and the bus delivers each stream one message at a time
-   (`SerialSubject`, queue-drain: no publisher waits, so it can't deadlock). Not done, deliberately: Play reloads
+   its circuit or reaches the publisher, and the bus delivers one message at a time in publish order across its
+   streams (`DeliveryQueue`, queue-drain: no publisher waits, so it can't deadlock). Not done, deliberately: Play reloads
    the table's roster on any character update (there's no table id on `CharacterUpdateMessage`, and a filter
    by the roster would miss a character just added to the table); harmless at one table.
 2. **Threa.Client → Razor class library** (Rocky said yes 12-02; it is still `Sdk.BlazorWebAssembly`). Watch

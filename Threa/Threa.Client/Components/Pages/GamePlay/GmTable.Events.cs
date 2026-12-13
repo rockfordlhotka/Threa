@@ -21,6 +21,7 @@ public partial class GmTable
         if (timeEventLease != null || _disposed) return;
 
         await TimeEventSubscriber.ConnectAsync();
+        if (_disposed) return; // left while that was awaited
         timeEventLease = await TimeEventSubscriber.SubscribeAsync();
 
         TimeEventSubscriber.TimeEventReceived += OnTimeEventReceived;

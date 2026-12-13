@@ -48,6 +48,13 @@ public partial class Play
         // Connect publisher to send character update notifications
         await TimeEventPublisher.ConnectAsync();
 
+        // Left while those were awaited: let go of the lease taken above, add nothing
+        if (_disposed)
+        {
+            UnsubscribeFromTimeEvents();
+            return;
+        }
+
         TimeEventSubscriber.TimeEventReceived += OnTimeEventReceived;
         TimeEventSubscriber.TimeSkipReceived += OnTimeSkipReceived;
         TimeEventSubscriber.CombatStateReceived += OnCombatStateReceived;

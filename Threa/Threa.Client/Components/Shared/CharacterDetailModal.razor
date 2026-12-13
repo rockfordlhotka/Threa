@@ -315,6 +315,7 @@
         if (timeEventLease != null || disposed) return;
 
         await TimeEventSubscriber.ConnectAsync();
+        if (disposed) return; // closed while that was awaited
         timeEventLease = await TimeEventSubscriber.SubscribeAsync();
         TimeEventSubscriber.CharacterUpdateReceived += OnCharacterUpdateReceived;
 
