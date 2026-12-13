@@ -125,7 +125,9 @@ across (an 8 m radius in the settings).
 Rocky 2026-12-13 accepted the casting TV's shape (harmful range and area at ½ per doubling, others ¼; a fixed
 built-in effect +1 TV a point; hard control +3; a save -1; duration not priced), the fail penalty from the cost (-1 AS
 for F rounds), and the difficulty bands. **No cap on power** ("let's try with no caps"): a cast takes as much power
-as the caster can pour in, limited only by their mana, FAT and VIT (through Drive).
+as the caster can pour in, limited only by their mana, FAT and VIT (through Drive). A failed cast loses the power it
+was given (decision 3: spent whatever the roll), which is the price of a big one going wrong; the fail penalty stays
+the cost's own (its X term is a flat 2 however much was poured).
 
 **Rituals** gather more power over a longer time; see [POWERS.md](POWERS.md) "Details to settle", extended actions:
 the proposal is that a ritual's TV is priced as any casting (what it does, reach past 10 km included) and its size
