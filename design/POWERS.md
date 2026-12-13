@@ -36,7 +36,8 @@ All 2026-12-12. Numbers are the questions they answered.
    superheroes someday too." Nothing in it may assume a power is magical, needs a pool, comes from a school, or is
    a skill: a superhero's power is one more source, with its own pool kind or none.
 2. **Pool recovery:** an active **gather** action (a skill roll on a result table, slow, like a ritual (decision 44), not usable in a
-   fight) and a **full refill after a night's rest**; a pool kind can override it.
+   fight) and a **full refill after a night's rest**; a pool kind can override it, and **mana does: only gathering
+   brings mana back** (decision 48).
 3. **A failed check still spends** its pool cost, as AP and FAT are spent.
 4. **Cost:** an ordinary action (1 AP + 1 FAT or 2 AP; ends concentration and parry mode) plus the pool cost,
    unless the power says otherwise (an item toggle that isn't an action, as now).
@@ -129,7 +130,8 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
     A caster may skip gestures, vocals or components, each **+2 TV**: a fixed rule, the same for every spell.
 37. **The time ladder:** an instant takes **a phase** (one action in the round timeline's phase it's cast in); a
     normal spell takes **n rounds** (casting-time concentration); a full round lies between. Each step down the
-    ladder (n rounds → n-1 ... → a full round → a phase) is **+2 TV**, and **any spell can come down to a phase**.
+    ladder (n rounds → n-1 ... → a full round → a phase) is **+1 TV** (Rocky 2026-12-13: "+1 TV is enough"; first
+    decided as +2), and **any spell can come down to a phase**.
 38. **Instants are cast in any phase you act in** (including phases bought back or forward) **and as reactions**:
     as your active defense when attacked (paid as a defense is), or to counter a spell as it's cast.
 39. **A subtle cast is unnoticed:** with no gestures and no vocals, the table's log doesn't name the caster (the
@@ -138,9 +140,10 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 **Rocky's own spell sheets** (2026-12-13: his spell lists and spell-pricing calculators, kept outside the repo)
 40. **X is paid before the roll.** A spell with a variable cost (`X` in a cost such as `{2}{F}{F}{X}`) has the
     caster choose X and pay it with the rest of the cost, so it is spent whatever the roll (as decision 3).
-41. **Pricing comes from his calculators:** the starter spells and the editor's suggested TV and cost are worked
-    out from his pricing sheets (a TV from range, area, duration, extra SV and casting time; extra energy lowering
-    it), in one place in GameMechanics. Their details are settled in the stage that builds them.
+41. **Pricing is one calculation in GameMechanics** that gives the starter spells and the editor's suggested TV and
+    cost (a TV from range, area, duration, extra SV and casting time; extra energy lowering it). His calculators are
+    the starting point, not the rule: Rocky 2026-12-13, the 2021 calculator "was a concept - if we have something
+    better we should use it" (decision 49).
 42. **The RV tables** (RVr, RVs, RVa, RVe, RVx; his "RV values" chart) are the scales a power's outcome and
     duration read ("1 min per RVe", "2^RVe", RVx already doubling); the app has their numbers
     (`GameMechanics/Reference/ResultValues.cs`). A bad failure's entries in the chart also carry an AV penalty for
@@ -160,8 +163,19 @@ spells (instants) require a _phase_ in a round, while normal spells require n ro
 46. **Extended actions keep this design's running AV** (decision 26), not the old document's dice that grow with
     each attempt.
 47. **"Turn" goes.** The old sheets' turn is about 10 seconds and the app's is 10 minutes; Rocky: "A Turn should now
-    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app will drop the word (its own change, with TIME_SYSTEM.md): times are rounds
-    (3 s), minutes, hours and days. His spells' "turn" (about 10 seconds) converts to 3 rounds.
+    be 10 seconds - or we could totally drop 'Turn' as it is confusing". The app will drop the word (its own
+    change, with TIME_SYSTEM.md): times are rounds (3 s), minutes, hours and days. His spells' "turn" (about 10
+    seconds) converts to 3 rounds.
+
+**Answers to the spell sheets' questions** (Rocky 2026-12-13)
+48. **Only gathering reclaims mana:** no refill on a night's rest (the mana pool kind overrides decision 2).
+49. **Pricing:** use the best model we have (decision 41); casting-time steps are +1 TV each (decision 37).
+50. **Failing has a cost beyond the spent pool:** a power can carry a **fail penalty**, his sheets' "Fail" column:
+    a failed attempt puts a -AS effect on the caster for a while, as an interrupted concentration does (the same
+    debuff, `EffectList.ApplyConcentrationInterruption`, not a new one).
+51. **"Any color" spells stay where they make sense:** a cost can ask for mana of any one school (his sheets' `M`,
+    e.g. a basic bolt or shield any caster can cast), and the color paid can set what the spell does (its damage
+    type).
 
 ## Details to settle in their stage
 
@@ -172,10 +186,12 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can be tried.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
 - **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
-  `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells have it, "Reclaim RVe" (decision 45), not the ManaRecovery
-  table stage 1 set; no
-  second mechanic); where a place's lean per school is set (the table's location, a map region, or the GM per
-  gathering); whether a night's rest still refills mana (decision 2) or only gathering does.
+  `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells
+  have it, "Reclaim RVe" (decision 45), not the ManaRecovery table stage 1 set; no second mechanic); where a
+  place's lean per school is set (the table's location, a map region, or the GM per gathering).
+- **The fail penalty** (decision 50): what the Fail number means as an effect (proposal: -1 AS for that many
+  rounds, the plain concentration interruption penalty; or a larger penalty for fewer rounds) and whether it
+  scales with how badly the roll failed.
 - **The hack:** the example below is a proposal; Rocky has a hacking system of his own (not in this repo) to
   compare it with.
 
@@ -226,7 +242,7 @@ One settings type, used wherever a power is defined:
 |---|---|
 | Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each; spent whatever the roll |
 | Speed | Instant (takes a phase; castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
-| Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped, or the time shortened a step, for +2 TV |
+| Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped for +2 TV, or the time shortened a step for +1 TV |
 | Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |
 | Pump | The ordinary boost on the roll always; after a success, whether straight FAT ("f") can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (damage, duration, range...) |
 | Delivery | Self, someone else (touch or range), an attack, an area, or a place |
@@ -243,7 +259,7 @@ One pool mechanic for every resource a power spends:
 - **On the character:** mana (one per school, max the school's mana skill level), and later psi or favor (a
   psionic power may instead spend FAT). A pool has a kind, current and max (from a skill's level, an attribute,
   or fixed), and recovers by its gather action (a skill roll on a result table, slow, not in a fight; for mana,
-  harder or easier with the surroundings, decision 44) and a full refill after a night's rest, unless its kind
+  harder or easier with the surroundings, decision 44) and a full refill after a night's rest (not mana: only gathering, decision 48), unless its kind
   says otherwise.
 - **On an item:** an implant's battery, an energy weapon's power cell, a torch's fuel, an enchantment's
   **charges**. The existing fuel becomes the first item pool rather than staying a special case. Recovery is the
@@ -286,8 +302,8 @@ and full-round actions; nothing new.
 ### Action options
 
 Rocky's casting rule (decisions 36-37) is one case of a pattern that recurs: **an option chosen when acting that
-changes the TV and something else**. Casting: skip gestures, vocals or components, or shorten the time, +2 TV
-each. A hack's step: Quiet, Fast or Brute force (AS, alarm). A ritual step: skip its components. Later perhaps a
+changes the TV and something else**. Casting: skip gestures, vocals or components (+2 TV each), or shorten
+the time (+1 TV a step). A hack's step: Quiet, Fast or Brute force (AS, alarm). A ritual step: skip its components. Later perhaps a
 called shot. So it's one mechanic, built once: a power (or an extended action's step) offers **options**, each with
 its TV change and what it changes (time, cost, components used, noticeability, risk); the activation path applies
 the chosen ones before the roll, and the cast screen shows them beside the boost with the resulting TV, so the
@@ -425,7 +441,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    (the Magic tab mock goes); NPC agents see them.
 3. **Activation on yourself or someone else.** The one activation path (refusals, pay, check, boost and pump
    with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); **action options**
-   (skipping requirements and shortening casting time down the ladder, +2 TV each; conditions that block a
+   (skipping requirements, +2 TV each, and shortening casting time down the ladder, +1 TV a step; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its

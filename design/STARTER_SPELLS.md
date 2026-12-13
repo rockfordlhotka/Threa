@@ -30,7 +30,7 @@ auras (decision 35). **Every name and every line of wording is Threa's own**: no
   (green), `{D}` Dark; `{n}` is n generic points, each paid with another school's mana, or 2 AP, or 1 AP + 1 FAT.
   `{1}{F}{F}` = 2 Fire + 1 generic. Spent whatever the roll (decision 3).
 - **Casting time:** *phase* (instants), or *n rd* (rounds of casting concentration; 1 rd is a full round). Each step
-  down the ladder is +2 TV (decision 37); not repeated per spell.
+  down the ladder is +1 TV (decision 37); not repeated per spell.
 - **Requirements:** **G** gestures, **V** vocals, **C:** a component, consumed by the cast. Skipping any is +2 TV
   (decision 36); a cast with neither G nor V is subtle (decision 39).
 - **Check:** **TV 8** fixed (self, ally, object); **Def** = the target defends as against an attack; **Res X** = the
