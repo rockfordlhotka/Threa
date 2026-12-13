@@ -1,5 +1,9 @@
 # Magic & Mana System Implementation Plan
 
+> **Superseded by [MAGIC.md](MAGIC.md)** (2026-12-12). The phases below were built (tests only) before the
+> targeted exchange, effect templates and the battle map existed, and never reached the app; MAGIC.md says what
+> of it is usable and plans magic on the live systems. Kept for its history and tables.
+
 ## Overview
 
 This document outlines the phased implementation plan for the magic and mana systems in Threa. The approach prioritizes building common infrastructure first, enabling individual spells to be added incrementally over time.

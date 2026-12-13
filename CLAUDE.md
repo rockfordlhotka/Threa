@@ -131,6 +131,7 @@ Core design documents in `design/`:
 | `NPC_AGENT_MCP.md` | MCP endpoint for AI agents running NPCs: agent keys, tools, staged plan |
 | `TARGETED_EXCHANGE.md` | Who pays and refunds a targeted exchange's sides, retries, what pages do |
 | `BATTLE_MAP.md` | **Being built in stages** (its "Stages" says which are done): 2D map, tokens, vision, range/cover/movement from positions. Geometry is `GameMechanics/Map` |
+| `MAGIC.md` | **Plan, not built** (questions for Rocky first): magic on the live systems (spells as skills, casting through `CombatService`, effect templates, the targeted exchange, map areas and regions, mana on the character); what of the old unwired magic code is usable |
 | `CALLED_ROLLS.md` | Built (rules decided 2026-12-10; its "Built" sections say what each stage made): the GM calls for a roll (not an action, no concentration skills, dead/passed-out skipped, optional hidden TV), players answer in a modal with boosts, results to the GM and the logs |
 
 ## Build & Test Commands
