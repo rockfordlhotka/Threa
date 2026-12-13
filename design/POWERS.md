@@ -1,6 +1,6 @@
 # Powers: Magic, Psionics, Prayers and Activated Items
 
-**Status: decided, not built** (Rocky answered every question 2026-12-12; see [Decisions](#decisions-rocky)).
+**Status: decided, not built** (Rocky answered every question 2026-12-12, and described the MtG-like magic model; see [Decisions](#decisions-rocky)).
 The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
@@ -101,6 +101,24 @@ All 2026-12-12. Numbers are the questions they answered.
     step's roll (as called rolls do) and step it along.
 30. **Components are consumed as it goes:** each step uses up its own.
 
+**The magic model: loosely Magic: The Gathering** (Rocky 2026-12-12: "we modeled a lot of our magic system
+(loosely) on Magic the Gathering - colored mana plus FAT to cast, FAT to boost. We ignored summoning and
+enchantment cards, but a lot of the other cards really fit quite well")
+31. **Colored and generic mana:** a school's mana is a color. A spell's cost has colored mana (e.g. 2 Fire, from
+    that school's pool) and may have **generic** mana, each point of which is paid with **another school's mana,
+    or 2 AP, or 1 AP + 1 FAT** (Rocky: "'generic' mana is either another color or is 2AP or is AP+FAT").
+32. **Casting cost:** an ordinary action (1 AP + 1 FAT or 2 AP) plus the spell's mana; the cast's roll can be
+    boosted like any action (each +1: 1 AP + 1 FAT or 2 AP). **After a success**, a spell that allows it takes
+    **straight FAT ("f")** for more damage, a longer duration or a longer range (decision 6, with Drive rolls
+    turning VIT into FAT to keep pumping).
+33. **Instants and sorceries:** a spell says whether it can be cast as a **reaction** (an instant: as your defense
+    against an attack, or in response to someone else's spell to counter it) or only as your own action (a
+    sorcery).
+34. **A fifth school, Shadow/Death** (black's themes: necromancy, drain, curses), seeded with its mana skill
+    beside Fire, Water, Light and Life (roughly red, blue, white, green).
+35. **The starter spells draw on MtG's instants and sorceries** (summoning and enchantment cards are out: no
+    summoned creatures, no auras), with their own Threa names and wording: the mechanics, not the cards.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -157,9 +175,10 @@ One settings type, used wherever a power is defined:
 
 | Setting | Meaning |
 |---|---|
-| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge); spent whatever the roll |
+| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each; spent whatever the roll |
+| Speed | Instant (castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
 | Check | None (an item just works), a skill roll vs a fixed TV (default 8), or against the target: their defense, or a resistance roll (chosen per power) |
-| Pump | The ordinary boost always; whether pure FAT can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (power, duration, range...) |
+| Pump | The ordinary boost on the roll always; after a success, whether straight FAT ("f") can be pumped (with Drive rolls turning VIT into FAT to keep going), and what a pumped FAT buys (damage, duration, range...) |
 | Delivery | Self, someone else (touch or range), an attack, an area, or a place |
 | What it does | An effect template; damage as normal SV damage (a damage type, armor absorbs) or a result from a named result table; healing, at once by SV or like medical treatment |
 | Timing | The existing `Takes` settings and pre-use concentration (instant, full round, N rounds), or an extended action (a ritual) |
@@ -288,7 +307,8 @@ A coven raises a ward around a keep before the siege.
 
 ### What stays specific
 
-- **Magic:** schools, mana pools per school, the spell XP tiers (SKILL_PROGRESSION.md), the starter spells.
+- **Magic:** schools (colors), mana pools per school, generic mana, instants and sorceries, the spell XP tiers
+  (SKILL_PROGRESSION.md), the starter spells.
 - **Psionics, prayers (later):** their pool kinds (or FAT) and anything genuinely their own.
 - **Implants:** installation (an extended action), rejection, grades, maintenance; skill chips.
 - **Enchanting:** a ritual (an extended action) that binds a power and its pool (charges or a source) into an
@@ -298,9 +318,10 @@ A coven raises a ward around a keep before the siege.
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
 
-1. **Power settings.** The one settings type; the skill editor's Power section (spells first); schools with their
-   mana skills; the schools list's Delete fixed. No activation yet. Alongside: the **draft starter spell list**
-   (a design doc for Rocky's review, not seeded yet).
+1. **Power settings.** The one settings type (colored and generic mana, speed); the skill editor's Power section
+   (spells first); schools with their mana skills, and the fifth school (Shadow/Death) seeded; the schools list's
+   Delete fixed. No activation yet. Alongside: the **draft starter spell list** (MtG's instants and sorceries as
+   the model; a design doc for Rocky's review, not seeded yet).
 2. **Pools.** The pool mechanic on characters (mana per school first), on items (fuel moved onto it; batteries,
    power cells, charges) and outside sources; gather and rest recovery; the Play page shows a character's pools
    (the Magic tab mock goes); NPC agents see them.
@@ -312,7 +333,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
 5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
-   named result table; on-hit effects; the map's facts.
+   named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
+   exchange, and a counter in response to someone's spell (its casting broken or its effect stopped).
 6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps, the running AV, opposition, the risk track for the GM, participants, per-step
