@@ -156,8 +156,9 @@ public class PowerCastResolver
             else
             {
                 var sustained = sustainId != null;
+                // Only a timed effect lasts longer: one that lasts until removed stays so
                 var longer = !sustained && buys.HasFlag(PowerPumpBuys.Duration)
-                    && EffectTemplate.DurationSecondsOf(template.DurationType, 1) != null;
+                    && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) != null;
                 var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType,
                     (template.DefaultDurationValue ?? 0) + (longer ? points : 0));
                 var effect = _effectPortal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
@@ -208,7 +209,8 @@ public class PowerCastResolver
     /// A cast that took a full round or longer completes (<see cref="FullRoundActionCompleter"/>, from the time system
     /// and solo play): rolled now (the power's AS as it stands, the boost and penalty stored when it started) and
     /// landed on the target in memory, found in <paramref name="others"/> (the characters the time system has loaded,
-    /// which it saves). Nothing more is paid. Returns the log line.
+    /// which it saves). Nothing more is paid but the pump on a success (with its Drives, from the AP the casting held).
+    /// Returns the log line.
     /// </summary>
     public async Task<string> CompleteAsync(CharacterEdit caster, FullRoundActionPayload payload,
         IReadOnlyDictionary<int, CharacterEdit>? others)
@@ -237,9 +239,13 @@ public class PowerCastResolver
         var now = caster.CurrentGameTimeSeconds;
         var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty);
         var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, target.Name, cast.FailRounds);
-        var pumped = roll.Succeeded
-            ? PayPower(caster, "pumped", cast.Pump, cast.PumpPool, cast.DriveVitality, cast.MaxDrives, cast.DrivesMade)
-            : new PowerPaid(0, 0, []);
+        PowerPaid pumped = new(0, 0, []);
+        if (roll.Succeeded && cast.Pump > 0)
+        {
+            // The casting is done: the AP it held is the caster's again, for the pump's Drives
+            caster.ActionPoints.ReleaseHeld();
+            pumped = PayPower(caster, "pumped", cast.Pump, cast.PumpPool, cast.DriveVitality, cast.MaxDrives, cast.DrivesMade);
+        }
         parts.AddRange(pumped.Parts);
         var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount);
         parts.InsertRange(0, landing.Parts);
@@ -493,8 +499,6 @@ public class PowerCastingService
         if (power.TakesRounds > 0)
         {
             await PayPointsAsync();
-            PayAction();
-            var x = PayX();
             var payload = new FullRoundActionPayload
             {
                 Kind = FullRoundActionKind.Cast,
@@ -509,16 +513,22 @@ public class PowerCastingService
                     Boost = request.Boost,
                     MultipleActionPenalty = penalty,
                     FailRounds = failRounds,
-                    X = x.Amount,
                     Pump = request.Pump,
                     PumpPool = request.PumpPool,
                     DriveVitality = request.DriveVitality,
-                    MaxDrives = request.MaxDrives,
-                    DrivesMade = x.Drives
+                    MaxDrives = request.MaxDrives
                 }
             };
-            // Paid above (the action, then X with its Drives, which need the AP the action will hold)
-            var brokeFull = _combat.StartFullRoundAction(caster, payload, () => { });
+            // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
+            // round's other AP is held), and the X paid recorded on the running action for when it completes
+            var x = new PowerPaid(0, 0, []);
+            var brokeFull = _combat.StartFullRoundAction(caster, payload, () =>
+            {
+                PayAction();
+                x = PayX();
+                if (x.Amount > 0 || x.Drives > 0)
+                    RecordX(caster, payload, x);
+            });
             caster = await caster.SaveAsync();
             var takes = power.TakesRounds == 1 ? "a full round" : $"{power.TakesRounds} rounds";
             var xNote = x.Parts.Count > 0 ? $" ({string.Join("; ", x.Parts)})" : "";
@@ -579,7 +589,19 @@ public class PowerCastingService
             Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent, gmOnly), null);
     }
 
-    // A sustained concentration with nothing to sustain (its effect didn't reach another player's character): ended on
+    // Records the X paid (and its Drives) on caster's running full-round cast, whose payload was stored as it started
+    private static void RecordX(CharacterEdit caster, FullRoundActionPayload payload, PowerPaid x)
+    {
+        payload.Cast!.X = x.Amount;
+        payload.Cast.DrivesMade = x.Drives;
+        if (caster.GetConcentrationEffect() is { } effect && ConcentrationState.FromJson(effect.BehaviorState) is { } state)
+        {
+            state.DeferredActionPayload = payload.Serialize();
+            effect.BehaviorState = state.Serialize();
+        }
+    }
+
+        // A sustained concentration with nothing to sustain (its effect didn't reach another player's character): ended on
     // the stored caster, as the caller, so it drains nothing. A failure only logs (the GM can end it).
     private async Task<string?> DropSustainAsync(int casterId, Guid? sustainId)
     {

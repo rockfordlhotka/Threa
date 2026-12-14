@@ -551,6 +551,7 @@ public class PowerCastingTests : TestBase
     public async Task Drive_PaysOneAP_VitPending_FatAtOnce_TorsoWound()
     {
         var alia = await CasterAsync();
+        alia.Fatigue.Value -= 8;
         var fat = alia.Fatigue.Value;
         DriveFor(alia, sv: 2);
 
@@ -630,6 +631,7 @@ public class PowerCastingTests : TestBase
     public async Task Cast_XShortOfFatLeft_DrivesThenPays()
     {
         var alia = await CasterAsync(p => Powered(p, PowerPumpBuys.Duration));
+        alia.Fatigue.Value -= 5;
         alia.Fatigue.PendingDamage = alia.Fatigue.Value - 1;
         alia = await alia.SaveAsync();
         DriveFor(alia, sv: 0);
@@ -750,5 +752,55 @@ public class PowerCastingTests : TestBase
         StringAssert.Contains(done, "pumped 2 (FAT)");
         StringAssert.Contains(done, "(+3 rounds)");
         Assert.AreEqual(3, alia.Fatigue.PendingDamage);
+    }
+    [TestMethod]
+    public async Task Cast_DurationOnAnUntimedEffect_StaysUntilRemoved()
+    {
+        var alia = await CasterAsync(p => Powered(p, PowerPumpBuys.Duration));
+        var template = await Services!.GetRequiredService<IEffectTemplateDal>().GetTemplateAsync(_templateId);
+        template!.DefaultDurationValue = null;
+        await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(template);
+        RollFor(alia, sv: 0);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { X = 3 });
+
+        Assert.IsFalse(outcome.Message.Contains("+3 rounds"));
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsNull(alia.Effects.Single(e => e.Name == "Warded").ExpiresAtEpochSeconds, "not made temporary");
+    }
+
+    [TestMethod]
+    public async Task Drive_AtFullFat_TakesPendingFatDamageOff()
+    {
+        var alia = await CasterAsync();
+        var full = alia.Fatigue.BaseValue;
+        alia.Fatigue.Value = full;
+        alia.Fatigue.PendingDamage = full - 1;
+        DriveFor(alia, sv: 1);
+
+        PowerDrive.Drive(alia, 3, 0, _dice, EffectPortal);
+
+        Assert.AreEqual(full, alia.Fatigue.Value, "never past full");
+        Assert.AreEqual(full - 1 - 4, alia.Fatigue.PendingDamage, "the rest off the pending damage");
+        Assert.AreEqual(5, PowerDrive.FatigueLeft(alia), "FAT left up by all 4");
+    }
+
+    [TestMethod]
+    public async Task Complete_PumpDrivesWithTheAPTheCastingHeld()
+    {
+        var alia = await CasterAsync(p => Powered(p, PowerPumpBuys.Duration, x: false), takes: ActionTakes.FullRound);
+        await Casting.CastAsync(alia.Id, Ward() with { Pump = 3, DriveVitality = 3 });
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(0, alia.ActionPoints.Available, "held by the casting");
+        alia.Fatigue.PendingDamage = alia.Fatigue.Value;
+        var action = FullRoundActions.Current(alia)!;
+
+        RollFor(alia, sv: 0);
+        DriveFor(alia, sv: 0);
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, action.Payload, null);
+
+        StringAssert.Contains(done, "Drive 3 VIT");
+        StringAssert.Contains(done, "pumped 3 (FAT)");
+        Assert.AreEqual(3, alia.Vitality.PendingDamage);
     }
 }

@@ -463,7 +463,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             Fatigue = PumpFatigue,
             Buys = PumpFatigue || VariableCost ? PumpBuys : PowerPumpBuys.None,
-            Description = PumpFatigue && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
+            Description = (PumpFatigue || VariableCost) && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
         },
         Lasting = new PowerLasting { Kind = Lasting, SustainTier = SustainTier },
         Tags = Tags.ToList()

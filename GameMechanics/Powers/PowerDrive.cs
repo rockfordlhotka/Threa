@@ -20,7 +20,7 @@ public sealed record DriveResult(int Vitality, int Fatigue, int SuccessValue, in
 /// Drive (design/POWERS.md decisions 67, 68 and 74): turning VIT into FAT to keep powering a spell. The caster picks N
 /// VIT and rolls Drive (a standard skill, WIL/END) once against TV 8, +1 for each Drive before it in the same cast; it
 /// costs 1 AP (a cost that isn't an action). The N VIT goes into pending VIT damage whatever the roll, N + SV FAT
-/// (never below 0) is added to current FAT at once, and N gives wounds to the torso as the damage table's VIT does
+/// (never below 0) is added to current FAT at once (up to full FAT; past it, it takes FAT damage pending off), and N gives wounds to the torso as the damage table's VIT does
 /// (<see cref="DamageTables.WoundsForVitality"/>). At FAT 0 no one can Drive (decision 69: no action at all).
 /// </summary>
 public static class PowerDrive
@@ -71,7 +71,10 @@ public static class PowerDrive
         var fatigue = Math.Max(0, vitality + sv);
 
         character.Vitality.PendingDamage += vitality;
-        character.Fatigue.Value += fatigue;
+        // At once: up to full FAT, and past it off the FAT damage pending (FAT left goes up by all of it, as far as it can)
+        var toFull = Math.Max(0, character.Fatigue.BaseValue - character.Fatigue.Value);
+        character.Fatigue.Value += Math.Min(fatigue, toFull);
+        character.Fatigue.PendingDamage = Math.Max(0, character.Fatigue.PendingDamage - Math.Max(0, fatigue - toFull));
         var wounds = DamageTables.WoundsForVitality(vitality);
         for (var i = 0; i < wounds; i++)
             WoundBehavior.TakeWound(character, WoundLocation, effectPortal);

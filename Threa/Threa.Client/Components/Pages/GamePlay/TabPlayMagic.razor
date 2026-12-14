@@ -145,8 +145,9 @@
 
                     @if (selected.Power.VariableCost || selected.Power.Pump.Fatigue)
                     {
-                        var buys = PowerCasting.DescribeBuys(PowerCasting.BuysNow(selected.Power));
-                        <div class="small text-muted mb-1">Each point of power buys: @buys (mana or FAT, one for one; FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left).</div>
+                        var xBuys = selected.Power.VariableCost ? $"X buys {PowerCasting.DescribeBuys(PowerCasting.BuysNow(selected.Power))} a point. " : "";
+                        var pumpBuys = selected.Power.Pump.Fatigue ? $"Pumping buys {PowerCasting.DescribeBuys(PowerCasting.PumpBuysNow(selected.Power))} a point. " : "";
+                        <div class="small text-muted mb-1">@xBuys@(pumpBuys)(Paid in mana or FAT, one for one; FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left).</div>
                         <div class="row g-2 mb-2">
                             @if (selected.Power.VariableCost)
                             {

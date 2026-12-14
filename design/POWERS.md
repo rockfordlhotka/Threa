@@ -757,14 +757,15 @@ screen). The rules are `PowerDrive` and `PowerPaying` (`GameMechanics/Powers/Pow
 - **Drive** (decisions 67, 68, 74): when FAT left runs short of X or the pump, the caster Drives the VIT they chose
   (N), at most the number of Drives they allowed for the cast. Each Drive costs 1 AP (a cost that isn't an action) and
   rolls the Drive skill (a standard skill, WIL/END) against TV 8, +1 for each Drive before it in the same cast. N VIT
-  goes into pending VIT damage whatever the roll, N + SV FAT (never below 0) is added to current FAT at once, and N
-  gives torso wounds per the damage table (`DamageTables.WoundsForVitality`: 4 VIT 1, 10 2, 15 3, 20 4, +2 per 10). No
+  goes into pending VIT damage whatever the roll, N + SV FAT (never below 0) is added to current FAT at once (up to full
+  FAT; past it, it takes FAT damage pending off, so the FAT left goes up by all of it), and N gives torso wounds per the damage table (`DamageTables.WoundsForVitality`: 4 VIT 1, 10 2, 15 3, 20 4, +2 per 10). No
   one can Drive at FAT 0 or without AP. A Drive's wounds land before the cast is rolled.
 - **Range from X:** with a battle map up, the map's range check uses the power's range + X; if X then falls short (FAT
   ran out), and the target is out of reach of what was paid, everything stays spent and the cast falls short, unrolled.
 - **Casting time:** a cast that takes a full round pays X (and its Drives) when it starts, after the action and
-  before the round's other AP is held; its pump is paid when it completes, with the Drives left (its AP is usually
-  held, so usually from FAT left and mana).
+  before the round's other AP is held (recorded on the running action); its pump is paid when it completes, with the
+  Drives left, which may use the AP the casting held (it's done).
+- **Duration** is added only to a timed effect: one that lasts until removed stays so.
 - **Where:** the Magic tab's cast screen asks for X and its pool, the pump and its pool, the VIT a Drive turns and the
   most Drives, in one step (Rocky 2026-12-14); the server rolls and pumps only on a success. A step-by-step pump (decide
   after seeing the roll) could come later.
