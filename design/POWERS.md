@@ -269,15 +269,20 @@ sufficient. yes proceed")
     pending (Rocky 2026-12-13: "let's follow the damage
     table, so 4 VIT causes a wound, as does VIT 10"; "I agree with Drive wounds hitting the torso"). A wound's FAT
     drain and -2 to every action land while the caster is still casting, and it takes hours (or a healer) to go.
+69. **Powering stops at the FAT left; past it, Drive:** the FAT a caster pours into a spell (X in FAT, the straight-FAT
+    pump) is capped at the FAT they have left, their current FAT less the FAT damage already pending; for more they
+    Drive (decision 67: its FAT is there at once, its VIT through the pool, with decision 68's wounds), so the only
+    road from powering to VIT is Drive. The pool itself can still take FAT "negative" (Rocky 2026-12-13: "FAT from
+    the pool can bring FAT 'negative', which really means to 0 with VIT damage"): FAT damage that lands from
+    anywhere follows the FAT = 0 rule (GAME_RULES_SPECIFICATION.md "FAT = 0": FAT stops at 0, the excess, pending
+    included, plus 2 goes to VIT), and powering down to exactly the FAT left drops FAT to 0 when it lands. **FAT 0
+    ends it:** at FAT 0 a character can't take any action, Drive included, so a caster drives before their FAT runs
+    out or is done (Rocky 2026-12-13, asked after the review of this decision: overflowing FAT into VIT would have
+    been a cheaper road to VIT than Drive, with no roll and no wounds).
 
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
-- **How much FAT can power a spell** (decision 67): whether the pending FAT damage it adds may pass the FAT the
-  caster has left (proposal: yes, as damage can, so the excess hurts VIT when FAT drops to 0: powering is where a
-  caster can harm themselves, decision 53), or stops at the FAT left with Drive needed to go on. Either way, a
-  caster already at FAT 0 can't power with FAT: FAT damage added at 0 does nothing (`Fatigue.EndOfRound`: no VIT
-  overflow), so it would be free. Drive (VIT to FAT, the FAT there at once) comes first, or it's refused.
 - **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
   and the TV of that roll. What one use of Drive costs besides VIT (a roll that can fail, AP, part of the round)
   decides whether decision 68's wounds can be dodged by driving 3 VIT at a time.
