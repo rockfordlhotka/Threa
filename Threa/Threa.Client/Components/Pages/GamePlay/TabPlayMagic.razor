@@ -1,4 +1,12 @@
-@* Magic Tab for gameplay - Mana pools, gathering, and spell casting *@
+@* Magic Tab for gameplay: mana pools and gathering (design/POWERS.md stage 2), and casting powers (stage 3a) *@
+@using GameMechanics
+@using GameMechanics.Combat
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+@inject PowerCastingService castingService
+@inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
+@inject GameMechanics.Messaging.IActivityLogService activityLog
+@inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
 
 <div class="row">
     <!-- Mana Pools (design/POWERS.md stage 2) -->
@@ -17,43 +25,44 @@
             </div>
         </div>
     </div>
-    <!-- Spell List -->
+    <!-- Powers (design/POWERS.md "Stage 3a") -->
     <div class="col-md-8">
         <div class="card">
             <div class="card-header">
-                <strong>Known Spells</strong>
+                <strong>Powers</strong>
             </div>
             <div class="card-body">
-                @if (knownSpells == null || !knownSpells.Any())
+                @if (Character == null || powers.Count == 0)
                 {
-                    <p class="text-muted">No spells known. Learn spell skills to cast magic.</p>
+                    <p class="text-muted mb-0">No powers known. A power is a skill (a spell, a psionic power, a prayer) whose definition has power settings.</p>
                 }
                 else
                 {
-                    <table class="table table-sm table-hover">
+                    <table class="table table-sm table-hover mb-0" data-testid="power-list">
                         <thead>
                             <tr>
-                                <th>Spell</th>
-                                <th>School</th>
+                                <th>Power</th>
                                 <th>Cost</th>
-                                <th>Range</th>
-                                <th>Type</th>
-                                <th>Action</th>
+                                <th>Roll</th>
+                                <th>Reaches</th>
+                                <th>Takes</th>
+                                <th></th>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var spell in knownSpells)
+                            @foreach (var power in powers)
                             {
+                                var notYet = PowerCasting.NotYet(power);
                                 <tr>
-                                    <td>@spell.Name</td>
-                                    <td style="color: @spell.SchoolColor;">@spell.School</td>
-                                    <td>@spell.ManaCost</td>
-                                    <td>@spell.Range</td>
-                                    <td>@spell.Type</td>
+                                    <td>@power.Name <span class="text-muted small">(@power.Skill.Level)</span></td>
+                                    <td>@PowerCasting.DescribeCost(Character, power.Power)</td>
+                                    <td>@PowerCasting.DescribeCheck(power.Power)</td>
+                                    <td>@PowerCasting.DescribeReach(power.Power)</td>
+                                    <td>@Takes(power)</td>
                                     <td>
-                                        <button class="btn btn-sm btn-primary"
-                                                disabled="@(!CanCastSpell(spell))"
-                                                @onclick="() => CastSpell(spell)">
+                                        <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
+                                                title="@(notYet ?? $"Cast {power.Name}")"
+                                                @onclick="() => Select(power)" data-testid="power-cast">
                                             Cast
                                         </button>
                                     </td>
@@ -62,27 +71,91 @@
                         </tbody>
                     </table>
                 }
+                @if (message != null)
+                {
+                    <div class="alert alert-info mt-3 mb-0 py-2" data-testid="power-message">@message</div>
+                }
             </div>
         </div>
 
-        @if (selectedSpell != null)
+        @if (selected != null && Character != null)
         {
-            <div class="card mt-3">
+            var request = Request();
+            var refusal = PowerCasting.Refusal(Character, selected, request, request.TargetId == null || request.TargetId == Character.Id);
+            <div class="card mt-3" data-testid="power-cast-screen">
                 <div class="card-header bg-info text-white">
-                    <strong>Cast: @selectedSpell.Name</strong>
+                    <strong>Cast: @selected.Name</strong>
                 </div>
                 <div class="card-body">
-                    <p>@selectedSpell.Description</p>
-                    <p><strong>Mana Cost:</strong> @selectedSpell.ManaCost @selectedSpell.School</p>
-                    <p><strong>Range:</strong> @selectedSpell.Range</p>
+                    <p class="mb-2">
+                        <strong>Costs:</strong> @PowerCasting.DescribeCost(Character, selected.Power), plus the action.
+                        <strong>Roll:</strong> @PowerCasting.DescribeCheck(selected.Power)
+                        @if (selected.Power.Check.Kind != PowerCheckKind.None)
+                        {
+                            <span>(AS @selected.Skill.AbilityScore)</span>
+                        }
+                        . <strong>Reaches:</strong> @PowerCasting.DescribeReach(selected.Power).
+                        @if (PowerCasting.FailPenaltyRounds(selected.Power) is > 0 and var failRounds)
+                        {
+                            <span>A failure: -1 to all AS for @failRounds rounds.</span>
+                        }
+                    </p>
 
-                    <button class="btn btn-primary"
-                            disabled="@(!CanCastSpell(selectedSpell))">
-                        Confirm Cast
+                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Other)
+                    {
+                        <div class="mb-2">
+                            <label class="form-label small mb-0">On</label>
+                            <select class="form-select form-select-sm" @bind="targetId" data-testid="power-target">
+                                <option value="@Character.Id">@Character.Name (yourself)</option>
+                                @foreach (var other in targets)
+                                {
+                                    <option value="@other.CharacterId">@other.CharacterName</option>
+                                }
+                            </select>
+                        </div>
+                    }
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-sm-4">
+                            <label class="form-label small mb-0">The action</label>
+                            <select class="form-select form-select-sm" @bind="costType" data-testid="power-cost">
+                                <option value="@ActionCostType.OneAPOneFat">1 AP + 1 FAT</option>
+                                <option value="@ActionCostType.TwoAP">2 AP</option>
+                            </select>
+                        </div>
+                        <div class="col-sm-4">
+                            <label class="form-label small mb-0">Boost (AP)</label>
+                            <input type="number" min="0" class="form-control form-control-sm" @bind="boost" data-testid="power-boost" />
+                        </div>
+                        @if (selected.Power.GenericCost > 0)
+                        {
+                            <div class="col-sm-4">
+                                <label class="form-label small mb-0">@selected.Power.GenericCost generic, paid with</label>
+                                <select class="form-select form-select-sm" @bind="genericChoice" data-testid="power-generic">
+                                    <option value="@GenericAP">2 AP each</option>
+                                    <option value="@GenericAPAndFAT">1 AP + 1 FAT each</option>
+                                    @foreach (var pool in Character.Pools)
+                                    {
+                                        <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                    </div>
+
+                    @if (error != null)
+                    {
+                        <div class="alert alert-danger py-2" data-testid="power-error">@error</div>
+                    }
+                    else if (refusal != null)
+                    {
+                        <div class="alert alert-warning py-2" data-testid="power-refusal">@refusal</div>
+                    }
+
+                    <button class="btn btn-primary" disabled="@(busy || refusal != null)" @onclick="CastAsync" data-testid="power-confirm">
+                        Cast @selected.Name
                     </button>
-                    <button class="btn btn-secondary" @onclick="() => selectedSpell = null">
-                        Cancel
-                    </button>
+                    <button class="btn btn-secondary" disabled="@busy" @onclick="() => selected = null">Cancel</button>
                 </div>
             </div>
         }
@@ -91,7 +164,7 @@
 
 @code {
     [Parameter]
-    public GameMechanics.CharacterEdit? Character { get; set; }
+    public CharacterEdit? Character { get; set; }
 
     [Parameter]
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
@@ -100,46 +173,143 @@
     [Parameter]
     public bool InCombat { get; set; }
 
-    private List<SpellInfo>? knownSpells;
-    private SpellInfo? selectedSpell;
+    [CascadingParameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
 
-    private record SpellInfo(string Name, string School, string SchoolColor, int ManaCost, string Range, string Type, string Description);
+    private const string GenericAP = "ap";
+    private const string GenericAPAndFAT = "apfat";
 
-    protected override void OnInitialized()
+    private IReadOnlyList<CastablePower> powers = [];
+    private List<GameMechanics.GamePlay.TableCharacterInfo> targets = [];
+    private Guid? targetsTableId;
+    private CastablePower? selected;
+    private int targetId;
+    private ActionCostType costType = ActionCostType.OneAPOneFat;
+    private int boost;
+    private string genericChoice = GenericAP;
+    private bool busy;
+    private string? message;
+    private string? error;
+
+    protected override async Task OnParametersSetAsync()
     {
-        // TODO: Load actual spells from character's spell skills
-        knownSpells = new List<SpellInfo>
-        {
-            // Placeholder data
-        };
+        powers = Character != null ? PowerCasting.Powers(Character) : [];
+        if (selected != null)
+            selected = powers.FirstOrDefault(p => p.Skill.Id == selected.Skill.Id);
 
-        // Try to populate from character skills
-        if (Character?.Skills != null)
+        // The others at the table a power can be cast on (not the dead, not NPCs hidden from the players)
+        if (Table != null && Character != null && targetsTableId != Table.Id)
         {
-            // Spell skills: magic, theology or psionic (not weapon, medical or other skills)
-            var spellSkills = Character.Skills.Where(s => s.IsSpell && !IsMana(s));
-            knownSpells = spellSkills.Select(s => new SpellInfo(
-                s.Name,
-                "Unknown",
-                "#666",
-                1,
-                "Touch",
-                "Targeted",
-                $"Cast {s.Name}"
-            )).ToList();
+            targetsTableId = Table.Id;
+            try
+            {
+                var list = await tableCharacterPortal.FetchAsync(Table.Id);
+                targets = list.Where(c => c.CharacterId != Character.Id && !c.IsDead && (!c.IsNpc || c.VisibleToPlayers))
+                    .OrderBy(c => c.CharacterName).ToList();
+            }
+            catch (Exception ex)
+            {
+                targets = [];
+                error = Threa.Services.UserErrors.Describe(ex);
+            }
         }
     }
 
-    private static bool IsMana(GameMechanics.SkillEdit skill) =>
-        skill.IsManaSkill || skill.Name.EndsWith("Mana");
-
-    private bool CanCastSpell(SpellInfo spell) =>
-        Character?.ActionPoints.Available >= 1 &&
-        Character?.Fatigue.Value >= 1 &&
-        !Character.IsPassedOut;
-
-    private void CastSpell(SpellInfo spell)
+    private static string Takes(CastablePower power) => power.TakesRounds switch
     {
-        selectedSpell = spell;
+        0 => "an action",
+        1 => "a full round",
+        var n => $"{n} rounds"
+    };
+
+    private void Select(CastablePower power)
+    {
+        selected = power;
+        targetId = Character?.Id ?? 0;
+        costType = ActionCost.DefaultType(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
+        boost = 0;
+        genericChoice = GenericAP;
+        error = null;
+        message = null;
+    }
+
+    private CastRequest Request() => new()
+    {
+        SkillId = selected?.Skill.Id ?? "",
+        TargetId = targetId == 0 || targetId == Character?.Id ? null : targetId,
+        Cost = ActionCost.For(costType, Math.Max(0, boost)),
+        Boost = Math.Max(0, boost),
+        GenericPayment = genericChoice switch
+        {
+            GenericAP => GenericPayment.TwoAP,
+            GenericAPAndFAT => GenericPayment.APAndFAT,
+            _ => GenericPayment.Mana
+        },
+        GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice
+    };
+
+    private async Task CastAsync()
+    {
+        if (Owner == null || Character == null || selected == null)
+            return;
+        busy = true;
+        error = null;
+        try
+        {
+            var request = Request();
+            var characterId = Character.Id;
+            var characterName = Character.Name;
+            PowerCastOutcome? outcome = null;
+            string? refused = null;
+            // Other failures the owner shows itself
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        outcome = await castingService.CastAsync(characterId, request);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        refused = ex.Message;
+                    }
+                }))
+                return;
+            if (outcome == null)
+            {
+                error = refused ?? "Nothing changed.";
+                return;
+            }
+            message = outcome.Message;
+            selected = null;
+            if (Table != null)
+            {
+                if (outcome.ConcentrationNote != null)
+                    activityLog.Publish(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
+                activityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action);
+                // The target's page shows what landed; the sources' cards their amounts
+                if (outcome.TargetChanged)
+                    await timeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+                    {
+                        CharacterId = outcome.TargetId,
+                        UpdateType = GameMechanics.Messaging.CharacterUpdateType.EffectAdded,
+                        CampaignId = Table.Id.ToString(),
+                        SourceId = characterName,
+                        Description = outcome.Message
+                    });
+                if (outcome.SourcesSpent.Count > 0)
+                    await timeEventPublisher.PublishTableUpdateAsync(new GameMechanics.Messaging.TableUpdateMessage
+                    {
+                        TableId = Table.Id,
+                        UpdateType = GameMechanics.GamePlay.PowerSourceChanges.UpdateType
+                    });
+            }
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
     }
 }
