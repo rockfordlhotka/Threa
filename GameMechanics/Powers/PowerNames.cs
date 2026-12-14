@@ -21,8 +21,20 @@ public static class PowerPools
             ? pool[ManaPrefix.Length..]
             : null;
 
+    public const string SourcePrefix = "source:";
+
+    /// <summary>The pool kind of an outside source (design/POWERS.md "Built (stage 2d)"): what a power's cost names to draw on it.</summary>
+    public static string Source(string sourceId) => SourcePrefix + sourceId;
+
+    /// <summary>The outside source a pool kind draws on, or null for a pool that isn't one.</summary>
+    public static string? SourceOf(string pool) =>
+        pool.StartsWith(SourcePrefix, StringComparison.Ordinal) && pool.Length > SourcePrefix.Length
+            ? pool[SourcePrefix.Length..]
+            : null;
+
     /// <summary>A pool kind in words, for messages ("fire mana"), when no skill names it.</summary>
-    public static string Describe(string pool) => SchoolOf(pool) is { } school ? $"{school} mana" : pool;
+    public static string Describe(string pool) =>
+        SchoolOf(pool) is { } school ? $"{school} mana" : SourceOf(pool) is { } source ? source : pool;
 }
 
 /// <summary>

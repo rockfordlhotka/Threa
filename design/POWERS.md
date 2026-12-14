@@ -3,8 +3,9 @@
 **Status: being built, stage by stage** (Rocky answered every question 2026-12-12, described the MtG-like magic
 model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings)), and stage 2a,
 a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), stage 2b, gathering
-mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), and stage 2c, pools on items ([Built (stage
-2c)](#built-stage-2c-pools-on-items)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on items ([Built (stage
+2c)](#built-stage-2c-pools-on-items)), and stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources));
+nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -545,8 +546,8 @@ A coven raises a ward around a keep before the siege.
 
 ## Built (stage 2a): a character's mana pools
 
-Stage 2 is split: 2a the pools on characters (built), 2b gathering, 2c pools on items (fuel, batteries, charges),
-2d outside sources.
+Stage 2 is split: 2a the pools on characters, 2b gathering, 2c pools on items (fuel, batteries, charges), 2d outside
+sources (all built).
 
 - **Saved with the character:** `Character.Pools` (`CharacterPool`: `Kind` "mana:fire", `Current`, `MaxSkillId`),
   carried on `CharacterEdit` as JSON (`PoolsJson`, as the chronicle), so the save clone, concurrency and units of
@@ -629,24 +630,41 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
 - **Not yet:** nothing spends a battery or charges (activation, stage 3); an empty enchantment as an inert gem comes
   with sockets (stage 4); the NPC agent's `get_npc` doesn't list item pools.
 
-## Stage 2d: outside sources (proposed, to confirm with Rocky)
+## Built (stage 2d): outside sources
 
-Decision 23. Nothing spends a pool until activation (stage 3) and suppression is stage 11, so this stage builds the
-sources, their state at each table, the GM's controls, and the calls stage 3 spends through.
+Decision 23, and Rocky's answers of 2026-12-14 (a staff library with each table's own state; the GM can cut one
+character off; item pools can recharge from a source). The rules are `PowerSources` (`GameMechanics/Powers/PowerSources.cs`).
 
-- **The library:** a source (`PowerSource`: id, name, description, tag such as divine, magical or powered) is staff
-  data, edited as magic schools are, so item templates and powers can name one. It names a pool kind,
-  `source:<id>` (`PowerPools.Source`), which a power's cost can take from (a prayer's 1 from its deity).
-- **Its state is the table's:** each table keeps, per source, a limit (none by default: unlimited), the amount now,
-  its recovery (never, or over time on the table's clock, shaped like an item pool's) and whether it is cut off
-  (until restored, or until a game time). Everything at that table drawing on it shares the amount. The GM sets it on
-  the GM table's Sources card through a command (the table's GM only).
-- **A character cut off:** the GM can cut one character off from a source (a priest out of favor), stored with the
-  character.
-- **Items recharging from a source:** an item pool's over-time recharge can name a source; it recharges only while
-  the source is connected at its character's table.
-- **For stage 3:** `SourceSpendRefusal`/`SpendFromSource` (cut off for the table or the character, or not enough
-  left), in the same unit of work as the activation's other payments.
+- **The library:** a source (`PowerSource`: id, name, description, the tag of the powers that draw on it) is staff data
+  in its own table (`PowerSources`, migration 29; `IPowerSourceDal`), edited as `PowerSourceEdit` on the Game Master's
+  **Outside Sources** page (`/gamemaster/sources`) and read as `PowerSourceList`. Its pool kind is `source:<id>`
+  (`PowerPools.Source`/`SourceOf`), which a power's cost names to draw on it. A source an item template or a power names
+  can't be deleted (`PowerSourceEdit.DeleteRefusalAsync`); deleting one takes how it stands at every table and every
+  character's cut-offs with it.
+- **How it stands at a table:** `GameTable.Sources` (by source id, `PowerSourceState`), on the table's clock; no entry
+  is unlimited and connected. A limit (`Max`) holds an amount shared by everything at the table drawing on it, with an
+  optional recharge (an amount every so many seconds) worked out when read (`PowerSources.Current`), as an item pool's
+  is. Set in place (`ITableDal.SetPowerSourceStateAsync`, `json_set`; a table save keeps it) by the GM's commands
+  (`GamePlay/PowerSourceCommands.cs`, the table's GM only): `PowerSourceStateSetter` (the limit, amount and recharge)
+  and `PowerSourceCutOffSetter` (cut off for a time or until restored, or restore). The GM table's **Outside Sources**
+  card (`PowerSourcesPanel`, every theme) shows and sets them, publishes `PowerSourceChanges.UpdateType` (Play pages
+  reload the character) and logs a cut-off for the table (a limit GM-only). `TableEdit.Source(id)` reads it.
+- **Outages:** a cut-off is a `SourceOutage` (from, until; until null: until restored), kept after it ends (the newest
+  `PowerSources.OutagesKept`, 20) so an item recharging from the source leaves the time out
+  (`PowerSources.ConnectedSeconds`).
+- **One character cut off** (a priest out of favor): `Character.SourceOutages`, on the character's clock, saved with
+  it (`CharacterEdit.CutOffFromSource`/`RestoreSource`), set by the GM's `CharacterSourceCutOffSetter` from the
+  character modal's Outside Sources card (`CharacterSourcesPanel`; logged GM-only). A fetched `CharacterEdit` also
+  carries how its table's sources stood when it was loaded (`TableSource(id)`, not saved), so `IsCutOffFrom`,
+  `SourceOutagesFor` and `SourceSpendRefusal` read both.
+- **Items recharging from a source:** an over-time item pool can name a source (`ItemPoolDefinition.RechargeSource`,
+  the item editor's "from" select); it recharges only over the time no outage covers, the table's or the character's
+  (`ItemPools.Current` with the outages, `ItemPools.Of` reading them from the character).
+- **For stage 3:** `PowerSources.SpendRefusal`/`Spend` (cut off, or a limited source with too little; `Spend` gives the
+  state to store, in the activation's unit of work) and `CharacterEdit.SourceSpendRefusal`.
+- **Not yet:** nothing draws on a source (activation, stage 3); cutting one off doesn't pause effects already running
+  from it (suppression, stage 11); an item recharging from a limited source doesn't draw its amount down (only powers
+  spending from it will); the NPC agent's `get_npc` doesn't show sources.
 
 ## Stages (one PR each)
 

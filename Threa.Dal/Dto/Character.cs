@@ -96,6 +96,12 @@ public class Character
     public List<CharacterPool> Pools { get; set; } = [];
 
     /// <summary>
+    /// When this character was or is cut off from an outside source (a priest out of favor; design/POWERS.md
+    /// "Built (stage 2d)"), by source id, on the character's game clock. Set by the GM's <c>CharacterSourceCutOffSetter</c>.
+    /// </summary>
+    public Dictionary<string, List<SourceOutage>> SourceOutages { get; set; } = [];
+
+    /// <summary>
     /// Currency held by this character (in copper pieces for easy calculation).
     /// </summary>
     [Obsolete("Use Wallet instead. Kept for backward compatibility with existing JSON data.")]

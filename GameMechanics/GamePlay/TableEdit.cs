@@ -179,6 +179,19 @@ public class TableEdit : BusinessBase<TableEdit>
     /// <summary>The lean on school <paramref name="schoolId"/>'s gathering TV here (0 when none is set).</summary>
     public int ManaLean(string schoolId) => ManaLeans.TryGetValue(schoolId, out var lean) ? lean : 0;
 
+    public static readonly PropertyInfo<string> SourcesJsonProperty = RegisterProperty<string>(nameof(SourcesJson));
+    // Read only here (carried as JSON so it survives CSLA's clone): the GM changes it with PowerSourceStateSetter and
+    // PowerSourceCutOffSetter, and a table save keeps the stored value (it maps over the stored copy)
+    private string SourcesJson => ReadProperty(SourcesJsonProperty) is { Length: > 0 } json ? json : "{}";
+
+    /// <summary>
+    /// How outside source <paramref name="sourceId"/> stands at this table (design/POWERS.md "Built (stage 2d)"), or null:
+    /// unlimited and connected.
+    /// </summary>
+    public Threa.Dal.Dto.PowerSourceState? Source(string sourceId) =>
+        (System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, Threa.Dal.Dto.PowerSourceState>>(SourcesJson) ?? [])
+            .TryGetValue(sourceId, out var state) ? state : null;
+
     public string StatusDisplay => Status switch
     {
         TableStatus.Lobby => "Lobby",
@@ -410,6 +423,7 @@ public class TableEdit : BusinessBase<TableEdit>
         Description = dto.Description ?? string.Empty;
         DefaultCalendarId = dto.DefaultCalendarId ?? string.Empty;
         LoadProperty(ManaLeansJsonProperty, System.Text.Json.JsonSerializer.Serialize(dto.ManaLeans ?? []));
+        LoadProperty(SourcesJsonProperty, System.Text.Json.JsonSerializer.Serialize(dto.Sources ?? []));
     }
 
     private void MapToDto(GameTable dto)

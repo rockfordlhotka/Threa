@@ -1,0 +1,86 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using Csla;
+using GameMechanics.Powers;
+using Threa.Dal.Dto;
+
+namespace GameMechanics
+{
+  // design/POWERS.md "Built (stage 2d)": outside sources as they stand for this character. How each stands at its table
+  // (a limit, cut off) is loaded with the character from the table and never saved with it; the character's own cut-offs
+  // (a priest out of favor, the GM's CharacterSourceCutOffSetter) are saved with it.
+  public partial class CharacterEdit
+  {
+    // Carried as JSON so they survive CSLA's clone (managed string properties), as the pools are
+    public static readonly PropertyInfo<string> SourceOutagesJsonProperty = RegisterProperty<string>(nameof(SourceOutagesJson));
+    private string SourceOutagesJson
+    {
+      get => GetProperty(SourceOutagesJsonProperty) is { Length: > 0 } json ? json : "{}";
+      set => SetProperty(SourceOutagesJsonProperty, value);
+    }
+
+    public static readonly PropertyInfo<string> TableSourcesJsonProperty = RegisterProperty<string>(nameof(TableSourcesJson));
+    private string TableSourcesJson => ReadProperty(TableSourcesJsonProperty) is { Length: > 0 } json ? json : "{}";
+
+    private Dictionary<string, List<SourceOutage>> StoredSourceOutages() =>
+      JsonSerializer.Deserialize<Dictionary<string, List<SourceOutage>>>(SourceOutagesJson) ?? [];
+
+    private void LoadSources(Character dto, GameTable? table)
+    {
+      LoadProperty(SourceOutagesJsonProperty, JsonSerializer.Serialize(dto.SourceOutages ?? []));
+      LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(table?.Sources ?? []));
+    }
+
+    /// <summary>
+    /// How outside source <paramref name="sourceId"/> stands at the character's table as it was when the character was
+    /// loaded (null: unlimited and connected, or not at a table).
+    /// </summary>
+    public PowerSourceState? TableSource(string sourceId) =>
+      (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? []).GetValueOrDefault(sourceId);
+
+    /// <summary>When the GM cut this character off from source <paramref name="sourceId"/> (on the character's clock).</summary>
+    public IReadOnlyList<SourceOutage> SourceCutOffs(string sourceId) =>
+      StoredSourceOutages().GetValueOrDefault(sourceId) ?? [];
+
+    /// <summary>Every outage that keeps source <paramref name="sourceId"/> from this character: its table's and its own.</summary>
+    public IReadOnlyList<SourceOutage> SourceOutagesFor(string sourceId) =>
+      [.. TableSource(sourceId)?.Outages ?? [], .. SourceCutOffs(sourceId)];
+
+    /// <summary>Whether source <paramref name="sourceId"/> is cut off for this character now (at its table or for it alone).</summary>
+    public bool IsCutOffFrom(string sourceId) =>
+      PowerSources.CutOffAt(TableSource(sourceId)?.Outages, SourceCutOffs(sourceId), CurrentGameTimeSeconds) != null;
+
+    /// <summary>
+    /// Why the character can't draw <paramref name="amount"/> from source <paramref name="sourceId"/> now, or null
+    /// (activation, stage 3, spends it through the table: a limited source's amount is the table's).
+    /// </summary>
+    public string? SourceSpendRefusal(string sourceId, string sourceName, int amount) =>
+      PowerSources.SpendRefusal(sourceName, TableSource(sourceId), SourceCutOffs(sourceId), amount, CurrentGameTimeSeconds);
+
+    /// <summary>Cuts the character off from source <paramref name="sourceId"/> now, until <paramref name="until"/> (game seconds; null: until restored).</summary>
+    public void CutOffFromSource(string sourceId, long? until)
+    {
+      if (PowerSources.IdRefusal(sourceId) is { } refusal)
+        throw new ArgumentException(refusal, nameof(sourceId));
+      var all = StoredSourceOutages();
+      all[sourceId] = PowerSources.CutOff(all.GetValueOrDefault(sourceId), CurrentGameTimeSeconds, until);
+      SourceOutagesJson = JsonSerializer.Serialize(all);
+    }
+
+    /// <summary>Ends the character's own cut-off from source <paramref name="sourceId"/> now (the table's stays).</summary>
+    public void RestoreSource(string sourceId)
+    {
+      var all = StoredSourceOutages();
+      if (!all.TryGetValue(sourceId, out var outages))
+        return;
+      var restored = PowerSources.Restore(outages, CurrentGameTimeSeconds);
+      if (restored.Count == 0)
+        all.Remove(sourceId);
+      else
+        all[sourceId] = restored;
+      SourceOutagesJson = JsonSerializer.Serialize(all);
+    }
+  }
+}

@@ -3,6 +3,8 @@
 @using GameMechanics.Items
 @using Threa.Dal.Dto
 
+@inject IDataPortal<GameMechanics.Powers.PowerSourceList> sourceListPortal
+
 <div class="info-box mt-3">
     <strong>Basic Properties</strong>
 </div>
@@ -99,6 +101,24 @@
                                value="@(pool.RechargeSeconds / 60)" @onchange="e => ChangePool(index, p => p.RechargeSeconds = ParseInt(e.Value, p.RechargeSeconds / 60) * 60)"
                                data-testid="item-pool-recharge-minutes" />
                         <span class="small">minutes</span>
+                        @if (sources is { Count: > 0 } || !string.IsNullOrEmpty(pool.RechargeSource))
+                        {
+                            @* Powers stage 2d: recharges only while an outside source is connected (a battery on the grid) *@
+                            <span class="small">from</span>
+                            <select class="form-select form-select-sm" style="width: 11em" value="@(pool.RechargeSource ?? "")"
+                                    @onchange="e => ChangePool(index, p => p.RechargeSource = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString())"
+                                    data-testid="item-pool-recharge-source">
+                                <option value="">(on its own)</option>
+                                @foreach (var source in sources ?? Enumerable.Empty<GameMechanics.Powers.PowerSourceInfo>())
+                                {
+                                    <option value="@source.Id">@source.Name</option>
+                                }
+                                @if (!string.IsNullOrEmpty(pool.RechargeSource) && sources?.Any(s => s.Id == pool.RechargeSource) != true)
+                                {
+                                    <option value="@pool.RechargeSource">@pool.RechargeSource (not in the library)</option>
+                                }
+                            </select>
+                        }
                     }
                     <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemovePool(index)" title="Remove this pool">
                         <i class="bi bi-x"></i>
@@ -240,6 +260,22 @@
 
 @code {
     // ----- Powers stage 2c: the item's pools other than fuel -----
+
+    /// <summary>The outside sources a pool can recharge from (stage 2d); null until read, or if it can't be.</summary>
+    private GameMechanics.Powers.PowerSourceList? sources;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            sources = await sourceListPortal.FetchAsync();
+        }
+        catch (Exception)
+        {
+            // The editor works without them: a pool just can't be tied to a source here
+            sources = null;
+        }
+    }
 
     /// <summary>The kinds a pool row can be: its own and those the item doesn't have yet.</summary>
     private IEnumerable<string> KindsFor(string? own)

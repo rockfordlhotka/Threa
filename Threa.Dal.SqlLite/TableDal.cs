@@ -219,6 +219,35 @@ public class TableDal : ITableDal
         }
     }
 
+    public async Task SetPowerSourceStateAsync(Guid tableId, string sourceId, PowerSourceState? state)
+    {
+        if (string.IsNullOrEmpty(sourceId) || sourceId.IndexOfAny(['"', '\\']) >= 0)
+            throw new ArgumentException("A source id can't be empty or hold quotes or backslashes.", nameof(sourceId));
+        using var connection = _db.Open();
+        try
+        {
+            // One field, changed in place: no read-modify-write here, and the table's version stays
+            using var command = connection.CreateCommand(state == null
+                ? "UPDATE GameTables SET Json = json_remove(Json, @Path) WHERE Id = @Id"
+                : "UPDATE GameTables SET Json = json_set(Json, '$.Sources', " +
+                  "json_set(COALESCE(json_extract(Json, '$.Sources'), '{}'), @Key, json(@State))) WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", tableId.ToString());
+            command.Parameters.AddWithValue("@Path", $"$.Sources.\"{sourceId}\"");
+            command.Parameters.AddWithValue("@Key", $"$.\"{sourceId}\"");
+            command.Parameters.AddWithValue("@State", state == null ? "null" : JsonSerializer.Serialize(state));
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"GameTable {tableId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the table's outside source", ex);
+        }
+    }
+
     public async Task DeleteTableAsync(Guid id)
     {
         try

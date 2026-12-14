@@ -312,6 +312,21 @@
             </div>
         </div>
     }
+
+    <!-- Outside sources (design/POWERS.md stage 2d): the GM cuts this character alone off from one -->
+    @if (Character != null && TableId != Guid.Empty)
+    {
+        <div class="col-md-6">
+            <div class="card h-100" data-testid="gm-character-sources">
+                <div class="card-header card-header-purple">
+                    <strong><i class="bi bi-brightness-high me-1"></i>Outside Sources</strong>
+                </div>
+                <div class="card-body">
+                    <CharacterSourcesPanel Character="Character" TableId="TableId" OnChanged="OnCharacterUpdated" />
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @* Feedback messages *@

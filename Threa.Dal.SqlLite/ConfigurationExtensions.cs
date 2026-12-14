@@ -49,6 +49,7 @@ public static class SqliteConfigurationExtensions
         services.AddTransient<IItemEffectDal, ItemEffectDal>();
         services.AddTransient<ISkillDal, SkillDal>();
         services.AddTransient<IMagicSchoolDal, MagicSchoolDal>();
+        services.AddTransient<IPowerSourceDal, PowerSourceDal>();
         services.AddTransient<ITableDal, TableDal>();
         services.AddTransient<IEffectTemplateDal, EffectTemplateDal>();
         services.AddTransient<IJoinRequestDal, JoinRequestDal>();

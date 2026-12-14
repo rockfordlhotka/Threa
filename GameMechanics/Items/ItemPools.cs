@@ -29,10 +29,11 @@ public static class ItemPools
     /// <summary>
     /// What <paramref name="item"/> holds of pool <paramref name="definition"/> at game time <paramref name="now"/>: a full
     /// one's amount when it has no level, else its level plus what came back since (an over-time pool, up to full); never
-    /// past full except a light's fuel.
+    /// past full except a light's fuel. A pool recharging from an outside source (<see cref="ItemPoolDefinition.RechargeSource"/>)
+    /// recharges only over the time no outage in <paramref name="sourceOutages"/> covers (design/POWERS.md "Built (stage 2d)").
     /// A light's lit fuel is <see cref="ItemFuel.Remaining"/>, not this.
     /// </summary>
-    public static long Current(CharacterItem item, ItemPoolDefinition definition, long now)
+    public static long Current(CharacterItem item, ItemPoolDefinition definition, long now, IEnumerable<SourceOutage>? sourceOutages = null)
     {
         if (item.Pools == null || !item.Pools.TryGetValue(definition.Kind, out var level))
             return Math.Max(0, definition.Max);
@@ -43,7 +44,10 @@ public static class ItemPools
         if (definition.Recharge == ItemPoolRecharge.OverTime && definition.RechargeAmount > 0 && definition.RechargeSeconds > 0
             && current < definition.Max && now > level.AsOfSeconds)
         {
-            var periods = (now - level.AsOfSeconds) / definition.RechargeSeconds;
+            var elapsed = string.IsNullOrEmpty(definition.RechargeSource)
+                ? now - level.AsOfSeconds
+                : Powers.PowerSources.ConnectedSeconds(sourceOutages, level.AsOfSeconds, now);
+            var periods = elapsed / definition.RechargeSeconds;
             return Math.Min(definition.Max, current + periods * definition.RechargeAmount);
         }
         return current;
@@ -61,7 +65,8 @@ public static class ItemPools
         return pools
             .Where(p => p.Max > 0 && !string.IsNullOrEmpty(p.Kind))
             .Select(p => new ItemPoolState(p.Kind, ItemPoolKinds.Describe(p.Kind),
-                p.Kind == ItemPoolKinds.Fuel ? ItemFuel.Remaining(item, template, character) ?? 0 : Current(item, p, now),
+                p.Kind == ItemPoolKinds.Fuel ? ItemFuel.Remaining(item, template, character) ?? 0
+                    : Current(item, p, now, string.IsNullOrEmpty(p.RechargeSource) ? null : character?.SourceOutagesFor(p.RechargeSource)),
                 p.Max, p))
             .ToList();
     }
@@ -91,6 +96,13 @@ public static class ItemPools
                 return $"A full {ItemPoolKinds.Describe(kind)} pool holds 1 to {most:N0}.";
             if (pool.Recharge == ItemPoolRecharge.OverTime && (pool.RechargeAmount < 1 || pool.RechargeSeconds < 1))
                 return $"The {ItemPoolKinds.Describe(kind)} pool recharges over time: it needs how much and how often.";
+            if (!string.IsNullOrEmpty(pool.RechargeSource))
+            {
+                if (pool.Recharge != ItemPoolRecharge.OverTime)
+                    return $"The {ItemPoolKinds.Describe(kind)} pool recharges from a source only over time.";
+                if (Powers.PowerSources.IdRefusal(pool.RechargeSource) is { } sourceRefusal)
+                    return sourceRefusal;
+            }
         }
         return null;
     }
