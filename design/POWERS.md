@@ -702,11 +702,15 @@ one unit of work; `GameMechanics/Powers/PowerCastingService.cs`).
   power's TV; no check just works (SV 0).
 - **A success:** the power's effect template goes on the target (an `EffectRecord`, its source the caster, timed from
   the target's clock); healing at once by SV puts the healing table's amount for the SV into the target's pending FAT
-  and VIT healing now (`MedicalHealing.Apply`, the treatment's rule without its wound improvement), and healing like
+  and VIT healing now (`HealingTable.ApplyPending`, the treatment's rule without its wound improvement), and healing like
   medical treatment starts the caster's treatment concentration (as `CombatService.Treat`), its rounds the skill's
   post-use rounds (at least 1). A sustained power (`PowerLastingKind.Sustained`) starts the caster's sustained
   concentration linked to the effect it put on, draining its tier each round (decision 9: minor 1 FAT, moderate 2 FAT,
   major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT); breaking it removes the effect.
+- **Who can be a target:** the caster, or another character at its table who is alive and (for a player) one the
+  players see; an effect that harms (a wound, condition, poison, disease or debuff) goes only on the caster until
+  stage 5 brings unwilling targets. A cast that takes a full round reads the map again when it completes, and lands on
+  no one dead, out of reach or out of sight then.
 - **A failure:** the fail penalty (decision 50, POWER_PRICING.md): -1 AS for F rounds, F = 2 per point from a named
   pool (a school's mana or a source) + 1 per generic point, the concentration interruption's debuff.
 - **Casting time:** a power whose skill takes a full round or longer (`Skill.Takes`) is paid when it starts and is a

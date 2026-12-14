@@ -87,6 +87,9 @@ public class CastPayload
     public string Serialize() => JsonSerializer.Serialize(this);
 }
 
+/// <summary>Why a power can't be cast (a rule's refusal, for the player to read); nothing was paid.</summary>
+public sealed class PowerCastRefusedException(string message) : InvalidOperationException(message);
+
 /// <summary>What a cast came to.</summary>
 /// <param name="Message">For the caster's player and the table's log.</param>
 /// <param name="Started">A cast that takes a full round or longer started: it lands when it completes.</param>
@@ -96,8 +99,9 @@ public class CastPayload
 /// <param name="TargetId">The target's character id (the caster's own for itself).</param>
 /// <param name="TargetChanged">Whether something landed on a target other than the caster (its page reloads).</param>
 /// <param name="SourcesSpent">Outside sources whose table state the cast drew down (their cards reload).</param>
+/// <param name="GmOnly">Whether the table's log line is the GM's only (an NPC players can't see is involved).</param>
 public sealed record PowerCastOutcome(string Message, bool Started, bool? Succeeded, int? SuccessValue,
-    string? ConcentrationNote, int TargetId, bool TargetChanged, IReadOnlyList<string> SourcesSpent);
+    string? ConcentrationNote, int TargetId, bool TargetChanged, IReadOnlyList<string> SourcesSpent, bool GmOnly = false);
 
 /// <summary>
 /// Casting a power (design/POWERS.md "Stage 3a"; decisions 3-5, 8, 9, 31, 50, 73 and 75): what can be cast, on whom,
@@ -139,6 +143,19 @@ public static class PowerCasting
                 return $"{power.Name}'s cost from {PowerPools.Describe(cost.Pool)} can't be paid yet.";
         return null;
     }
+
+    /// <summary>
+    /// Whether an effect of this type harms whoever it is put on (a wound, a condition, a poison, a disease, a debuff):
+    /// on anyone but the caster, that is an unwilling target, which waits for stage 5 (decision 75).
+    /// </summary>
+    public static bool IsHarmful(EffectType type) =>
+        type is EffectType.Wound or EffectType.Condition or EffectType.Poison or EffectType.Disease or EffectType.Debuff;
+
+    /// <summary>Why <paramref name="power"/>'s effect can't go on someone else yet (a harmful one), or null.</summary>
+    public static string? HarmfulRefusal(CastablePower power, EffectTemplateDto? template, bool targetIsCaster) =>
+        !targetIsCaster && template != null && IsHarmful(template.EffectType)
+            ? $"{power.Name} puts {template.Name} on its target: on someone else that is an unwilling target, which comes in a later stage."
+            : null;
 
     /// <summary>What the generic points cost in AP and FAT (a cost that isn't an action; nothing with mana).</summary>
     public static ActionCost GenericCost(GenericPayment payment, int points) => payment switch

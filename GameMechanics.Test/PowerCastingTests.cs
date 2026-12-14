@@ -218,7 +218,7 @@ public class PowerCastingTests : TestBase
     {
         var alia = await CasterAsync(p => p.PoolCosts[0].Amount = 6);
 
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward()));
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
 
         StringAssert.Contains(ex.Message, "has only 5");
         alia = await Characters.FetchAsync(alia.Id);
@@ -249,7 +249,7 @@ public class PowerCastingTests : TestBase
     {
         var alia = await CasterAsync(p => { p.PoolCosts = []; p.GenericCost = 1; });
 
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() =>
             Casting.CastAsync(alia.Id, Ward() with { GenericPayment = GenericPayment.Mana }));
 
         StringAssert.Contains(ex.Message, "Pick the mana pool");
@@ -306,7 +306,7 @@ public class PowerCastingTests : TestBase
         stranger.Name = "Stranger";
         stranger = await stranger.SaveAsync();
 
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward(stranger.Id)));
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward(stranger.Id)));
 
         StringAssert.Contains(ex.Message, "isn't at Alia's table");
     }
@@ -317,7 +317,7 @@ public class PowerCastingTests : TestBase
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Self });
         var bo = await CharacterAsync("Bo", 42);
 
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward(bo.Id)));
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward(bo.Id)));
 
         StringAssert.Contains(ex.Message, "works only on its caster");
     }
@@ -326,11 +326,11 @@ public class PowerCastingTests : TestBase
     public async Task Cast_AttackOrUnwillingCheck_NotYet()
     {
         var alia = await CasterAsync(p => p.Delivery.Kind = PowerDeliveryKind.Attack);
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward()));
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
         StringAssert.Contains(ex.Message, "later stage");
 
         alia = await CasterAsync(p => p.Check.Kind = PowerCheckKind.TargetResistance);
-        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward()));
+        ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
         StringAssert.Contains(ex.Message, "unwilling target");
     }
 
@@ -395,7 +395,7 @@ public class PowerCastingTests : TestBase
         await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource { Id = "solara", Name = "Solara" });
         await Tables.SetPowerSourceStateAsync(_tableId, "solara", new PowerSourceState { Outages = [new SourceOutage { From = Start - 10 }] });
 
-        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Casting.CastAsync(alia.Id, Ward()));
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
 
         StringAssert.Contains(ex.Message, "Solara is cut off here");
     }
@@ -437,5 +437,86 @@ public class PowerCastingTests : TestBase
             .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload);
 
         StringAssert.Contains(done, "Bo isn't here: nothing happens");
+    }
+
+    [TestMethod]
+    public async Task Cast_HarmfulEffectOnAnother_RefusedButOnSelfAllowed()
+    {
+        var alia = await CasterAsync(p => p.Check.Kind = PowerCheckKind.None);
+        var templates = Services!.GetRequiredService<IEffectTemplateDal>();
+        var template = await templates.GetTemplateAsync(_templateId);
+        template!.EffectType = EffectType.Debuff;
+        await templates.SaveTemplateAsync(template);
+        var bo = await CharacterAsync("Bo", 42);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward(bo.Id)));
+        StringAssert.Contains(ex.Message, "unwilling target");
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+        Assert.IsTrue(outcome.Succeeded, "a debuff on yourself is your own choice");
+    }
+
+    [TestMethod]
+    public async Task Cast_OnTheDead_Refused()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 42);
+        bo.DiedAtGameTime = Start;
+        bo = await bo.SaveAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward(bo.Id)));
+
+        StringAssert.Contains(ex.Message, "Bo is dead");
+    }
+
+    [TestMethod]
+    public async Task Cast_OnAHiddenNpc_RefusedForAPlayerAsNotThere()
+    {
+        var alia = await CasterAsync();
+        var spy = await CharacterAsync("Spy", 42);
+        spy.IsNpc = true;
+        spy.VisibleToPlayers = false;
+        spy = await spy.SaveAsync();
+        SignIn(42, GameMechanics.Player.Roles.Player);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward(spy.Id)));
+
+        StringAssert.Contains(ex.Message, "isn't at Alia's table");
+    }
+
+    [TestMethod]
+    public async Task Complete_TargetDiedMeanwhile_NothingHappens()
+    {
+        var alia = await CasterAsync(takes: ActionTakes.FullRound);
+        var bo = await CharacterAsync("Bo", 42);
+        await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        bo = await Characters.FetchAsync(bo.Id);
+        bo.DiedAtGameTime = Start;
+
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
+            .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done, "Bo is dead: nothing happens");
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Warded"));
+    }
+
+    [TestMethod]
+    public async Task Complete_SustainedEffectGone_NothingToSustain()
+    {
+        var alia = await CasterAsync(p => p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained }, takes: ActionTakes.FullRound);
+        await Casting.CastAsync(alia.Id, Ward());
+        alia = await Characters.FetchAsync(alia.Id);
+        var payload = FullRoundActions.Current(alia)!.Payload;
+        // The full-round action's concentration completes and goes, as the time system has it
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+        await Services!.GetRequiredService<IEffectTemplateDal>().DeleteTemplateAsync(_templateId);
+        RollFor(alia, sv: 1);
+
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, payload);
+
+        StringAssert.Contains(done, "its effect was deleted");
+        StringAssert.Contains(done, "nothing to sustain");
+        Assert.IsFalse(alia.Effects.Any(e => e.EffectType == EffectType.Concentration), "no drain for nothing");
     }
 }

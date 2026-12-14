@@ -658,8 +658,10 @@ public class TimeAdvancementService
                             ?? throw new InvalidOperationException("its stored action can't be read");
                         if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } tookEffect)
                             return null;
+                        // A cast's target counts too: the GM's only when either is an NPC the players can't see
+                        var castTarget = action.Cast is { } cast ? loadedCharacters.GetValueOrDefault(cast.TargetId) : null;
                         advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
-                            GmOnly: ActivityLogVisibility.GmOnly(character)));
+                            GmOnly: ActivityLogVisibility.GmOnly(character, castTarget)));
                         return tookEffect;
                     }
                     break;

@@ -221,8 +221,11 @@
         var n => $"{n} rounds"
     };
 
-    private void Select(CastablePower power)
+    private async Task Select(CastablePower power)
     {
+        // The table's characters as they are now (someone may have joined, died or been hidden since)
+        targetsTableId = null;
+        await OnParametersSetAsync();
         selected = power;
         targetId = Character?.Id ?? 0;
         costType = ActionCost.DefaultType(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
@@ -247,6 +250,16 @@
         GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice
     };
 
+    private void Log(Guid tableId, string text, string source, GameMechanics.Messaging.ActivityCategory category, bool gmOnly) =>
+        activityLog.Publish(new GameMechanics.Messaging.ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = text,
+            Source = source,
+            Category = category,
+            GmOnly = gmOnly
+        });
+
     private async Task CastAsync()
     {
         if (Owner == null || Character == null || selected == null)
@@ -267,7 +280,7 @@
                     {
                         outcome = await castingService.CastAsync(characterId, request);
                     }
-                    catch (InvalidOperationException ex)
+                    catch (PowerCastRefusedException ex)
                     {
                         refused = ex.Message;
                     }
@@ -282,9 +295,10 @@
             selected = null;
             if (Table != null)
             {
+                // GM-only when an NPC players can't see is involved
                 if (outcome.ConcentrationNote != null)
-                    activityLog.Publish(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
-                activityLog.Publish(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action);
+                    Log(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect, outcome.GmOnly);
+                Log(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action, outcome.GmOnly);
                 // The target's page shows what landed; the sources' cards their amounts
                 if (outcome.TargetChanged)
                     await timeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
