@@ -296,6 +296,22 @@
             </div>
         </div>
     </div>
+
+    <!-- Mana pools (design/POWERS.md stage 2): the GM sets how much is in each -->
+    @if (Character?.Pools.Count > 0)
+    {
+        <div class="col-md-6">
+            <div class="card h-100" data-testid="gm-pools">
+                <div class="card-header card-header-purple">
+                    <strong><i class="bi bi-droplet-half me-1"></i>Mana Pools</strong>
+                </div>
+                <div class="card-body">
+                    <CharacterPoolsPanel Character="Character" Editable="TableId != Guid.Empty" TableId="TableId"
+                                         CharacterId="CharacterId" OnChanged="OnCharacterUpdated" />
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @* Feedback messages *@

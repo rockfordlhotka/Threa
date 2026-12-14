@@ -112,7 +112,11 @@ public sealed record AgentNpcDetail(
     IReadOnlyList<AgentEffect> ActiveEffects,
     string Stance,
     string? LastConcentrationCheck = null,
-    string Size = "Medium");
+    string Size = "Medium",
+    IReadOnlyList<AgentPowerPool>? PowerPools = null);
+
+/// <summary>One of an NPC's power pools (design/POWERS.md stage 2; FAT and VIT are <see cref="AgentPool"/>): a school's mana (<c>Kind</c> "mana:fire"), how much is in it and its max.</summary>
+public sealed record AgentPowerPool(string Kind, string Name, int Current, int Max);
 
 /// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense. <c>SuggestedCover</c>:
 /// the cover the battle map suggests for the NPC against it (a ranged attack's; <c>defend</c>'s default), with
@@ -239,7 +243,8 @@ public class NpcAgentView
             npc.LastConcentrationCheck is { Length: > 0 } check
                 ? npc.LastConcentrationCheckAt is { } at ? $"{check} (at {_timeFormat.FormatFull(at)})" : check
                 : null,
-            Reference.SpeciesSizes.Name(npc.SpeciesSize));
+            Reference.SpeciesSizes.Name(npc.SpeciesSize),
+            npc.Pools.Select(p => new AgentPowerPool(p.Kind, p.Name, p.Current, p.Max)).ToList());
     }
 
     /// <summary>

@@ -435,6 +435,31 @@ public class WalletSetter : CommandBase<WalletSetter>
 }
 
 /// <summary>
+/// The game master sets how much is in one of a character's power pools (not FAT and VIT: those are PoolAdjuster's) (design/POWERS.md "Pools", stage 2: a school's
+/// mana), within 0 and the pool's max (<see cref="CharacterEdit.SetPool"/>).
+/// </summary>
+[Serializable]
+public class PowerPoolSetter : CommandBase<PowerPoolSetter>
+{
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(PowerPoolSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>Sets pool <paramref name="kind"/> ("mana:fire") to <paramref name="amount"/>.</summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, string kind, int amount,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork) =>
+        GmCharacterChange.RunAsync(tableId, characterId, character =>
+        {
+            character.SetPool(kind, amount);
+            return Task.CompletedTask;
+        }, characterPortal, tableDal, unitOfWork);
+}
+
+/// <summary>
 /// The game master sets a light item's burn time (design/BATTLE_MAP.md stage 14: refilling a lantern's
 /// oil, new batteries, a fresh torch), in game seconds. While its light is on, the light lasts that
 /// long from now instead. 0 burns it out, lit or not: a torch is used up (one from its stack), anything

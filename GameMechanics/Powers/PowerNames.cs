@@ -20,6 +20,9 @@ public static class PowerPools
         pool.StartsWith(ManaPrefix, StringComparison.Ordinal) && pool.Length > ManaPrefix.Length
             ? pool[ManaPrefix.Length..]
             : null;
+
+    /// <summary>A pool kind in words, for messages ("fire mana"), when no skill names it.</summary>
+    public static string Describe(string pool) => SchoolOf(pool) is { } school ? $"{school} mana" : pool;
 }
 
 /// <summary>

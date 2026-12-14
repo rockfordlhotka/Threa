@@ -1,8 +1,8 @@
 # Powers: Magic, Psionics, Prayers and Activated Items
 
 **Status: being built, stage by stage** (Rocky answered every question 2026-12-12, described the MtG-like magic
-model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings));
-nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings)), and stage 2a,
+a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -495,6 +495,31 @@ A coven raises a ward around a keep before the siege.
   mana skill and spells stay.
 - **The starter spells** are drafted for Rocky's review in [STARTER_SPELLS.md](STARTER_SPELLS.md) (not seeded;
   stage 10 seeds the reviewed set).
+
+## Built (stage 2a): a character's mana pools
+
+Stage 2 is split: 2a the pools on characters (built), 2b gathering, 2c pools on items (fuel, batteries, charges),
+2d outside sources.
+
+- **Saved with the character:** `Character.Pools` (`CharacterPool`: `Kind` "mana:fire", `Current`, `MaxSkillId`),
+  carried on `CharacterEdit` as JSON (`PoolsJson`, as the chronicle), so the save clone, concurrency and units of
+  work work as for the rest of the character (no separate table; the old `CharacterMana` table goes with the old
+  magic code, decision 20). The pool code is `CharacterEdit.Pools.cs`.
+- **Which pools and their max:** one per school whose mana skill the character has at level 1 or more
+  (`SyncPools`, on fetch and before a save, from the schools as stored: a mana skill learned since the load gets
+  its pool at the save); the max is the skill's level, read live, so it follows the skill and the amount never
+  shows above it. A pool whose skill was lost is kept at 0 max and not listed.
+- **A new pool starts full until the character has first played** (its chronicle's FirstPlayed): a new character
+  starts with its mana; a mana skill learned after that starts empty, and only gathering brings it back (decision
+  48; there is no rest refill).
+- **For later stages:** `CharacterEdit.Pools`/`Pool(kind)` (`PoolState`: kind, name, current, max, school),
+  `PoolSpendRefusal`/`SpendFromPool` (activation, stage 3), `RestorePool` (gathering, 2b, up to the max),
+  `SetPool`.
+- **The GM** sets an amount with `PowerPoolSetter` (GmCharacterCommands: the table's GM only; within 0 and the
+  max), from the GM Actions tab's Mana Pools card; **the player** sees them on the Play page's Magic tab (the mock
+  pools there are gone). Both use `CharacterPoolsPanel` (a school's color on a swatch and the bar, the name in the
+  theme's text color: Dark's indigo is unreadable on a dark theme).
+- **The NPC agent's `get_npc`** lists them as `PowerPools` (`AgentPowerPool`: kind, name, current, max).
 
 ## Stages (one PR each)
 
