@@ -120,13 +120,15 @@ namespace GameMechanics
     /// <summary>
     /// Gives the character a pool for each school whose mana skill it has (at level 1 or more), from the schools
     /// as stored; a pool kept from a skill since lost stays (at 0 max). A new pool starts full until the
-    /// character has first played (a new character starts with its mana), empty after: mana comes back only by
+    /// character has first played (or is at a table) (a new character starts with its mana), empty after: mana comes back only by
     /// gathering (decision 48). Every pool's amount is brought within its max. Run on fetch and before a save.
     /// </summary>
     internal void SyncPools(IEnumerable<MagicSchoolDefinition> schools, bool loading = false)
     {
       var pools = StoredPools();
-      var started = Events.Any(e => e.Kind == CharacterEventKind.FirstPlayed);
+      // Played: its chronicle says so, or it is at a table (characters that joined before the chronicle have no
+      // FirstPlayed event)
+      var started = Events.Any(e => e.Kind == CharacterEventKind.FirstPlayed) || TableIds.Count > 0;
       foreach (var school in schools)
       {
         var skillId = string.IsNullOrWhiteSpace(school.ManaSkillId) ? ManaSkills.IdFor(school.Id) : school.ManaSkillId;

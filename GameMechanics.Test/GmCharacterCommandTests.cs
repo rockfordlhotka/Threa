@@ -431,6 +431,9 @@ public class GmCharacterCommandTests : TestBase
         var skill = await alice.Skills.AddSkillAsync("Fire Mana", Portal<Reference.SkillList>(), Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
         skill.Level = 4;
         alice = await alice.SaveAsync();
+        // At a table with no FirstPlayed in its chronicle (it joined before there was one): it has played, so it
+        // starts empty
+        Assert.AreEqual(0, alice.Pool("mana:fire")!.Current);
 
         await Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:fire", 2);
         Assert.AreEqual((2, 4), ((await LoadAsync(w.AliceCharacter)).Pool("mana:fire")!.Current, 4));

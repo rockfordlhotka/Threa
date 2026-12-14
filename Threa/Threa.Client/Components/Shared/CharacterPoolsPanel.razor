@@ -6,6 +6,7 @@
 
 @inject IDataPortal<MagicSchoolInfoList> schoolListPortal
 @inject IDataPortal<GameMechanics.GamePlay.PowerPoolSetter> poolSetterPortal
+@inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
 
 @if (Character == null || Character.Pools.Count == 0)
 {
@@ -101,7 +102,18 @@ else
                 return;
             }
             amounts.Remove(pool.Kind);
-            await OnChanged.InvokeAsync();
+            // The player's page reloads, as for the GM's other changes
+            await timeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+            {
+                CharacterId = CharacterId,
+                UpdateType = GameMechanics.Messaging.CharacterUpdateType.StatsChanged,
+                CampaignId = TableId.ToString(),
+                SourceId = "GM",
+                Description = $"{pool.Name} set to {amount}"
+            });
+            // An owner already reloaded its copy (RunCommandAsync)
+            if (Owner == null)
+                await OnChanged.InvokeAsync();
         }
         finally
         {
