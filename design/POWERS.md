@@ -235,10 +235,12 @@ sufficient. yes proceed")
     a range value) and its detail the result (RVr: Fair, there is magic; Good, where; Great, what it is; Superb, its
     details). The starter set also takes the spells only his 2021 list has, and the four blank durations are 1 minute
     per level.
-64. **Base damage costs colored mana:** a colored mana per 2 points of a spell's free base damage (Rocky 2026-12-13:
-    "increase the cost of those spells - probably with colored mana so it requires a higher level in that color").
-    A school's max mana is its mana skill level (decision 13), so a big base needs a high level in the color:
-    Lightning's +10 takes five Light mana. Arcane mark stays in the set, and his "WND /" is a light wound.
+64. **Base damage costs mana, colored up to 3:** a mana per 2 points of a spell's free base damage, colored up to 3
+    and generic past that (Rocky 2026-12-13: "increase the cost of those spells - probably with colored mana so it
+    requires a higher level in that color"; then, five Light for Lightning being "only available to someone at level
+    5, which is pretty high": "I'd like it to be 3L+2"). A school's max mana is its mana skill level (decision 13),
+    so a big base needs level 3 in the color: Lightning's +10 is `{L}{L}{L}{2}`. Arcane mark stays in the set, and his
+    "WND /" is a light wound.
 
 ## Details to settle in their stage
 
