@@ -101,6 +101,17 @@ public class ItemPoolTests : TestBase
     }
 
     [TestMethod]
+    public void Current_StoredPastFull_ReadsFullButFuelMayPassIt()
+    {
+        var item = new CharacterItem();
+        item.Pools[ItemPoolKinds.Battery] = new ItemPoolLevel { Current = 8 };
+        item.Pools[ItemPoolKinds.Fuel] = new ItemPoolLevel { Current = 900 };
+
+        Assert.AreEqual(5, ItemPools.Current(item, Battery(5), Start), "the template's full amount was lowered since");
+        Assert.AreEqual(900, ItemPools.Current(item, new ItemPoolDefinition { Kind = ItemPoolKinds.Fuel, Max = 600 }, Start));
+    }
+
+    [TestMethod]
     public void Refusal_BadPools_Refused()
     {
         Assert.IsNull(ItemPools.Refusal([Battery(5), new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 3 }]));
@@ -157,6 +168,21 @@ public class ItemPoolTests : TestBase
         stored = await ItemDal.GetItemAsync(item.Id);
         Assert.IsFalse(stored.Pools.ContainsKey(ItemPoolKinds.Battery), "no level: full");
         Assert.AreEqual(120, stored.BurnSeconds);
+    }
+
+    [TestMethod]
+    public async Task CharacterItemEdit_Save_KeepsTheStoredPools()
+    {
+        var (_, _, item) = await SetupAsync(Battery(5));
+        await ItemDal.SetPoolLevelAsync(item.Id, ItemPoolKinds.Battery, new ItemPoolLevel { Current = 2, AsOfSeconds = Start });
+        var edit = await Portal<CharacterItemEdit>().FetchAsync(item.Id);
+
+        edit.CustomName = "Old faithful";
+        edit = await edit.SaveAsync();
+
+        var stored = await ItemDal.GetItemAsync(item.Id);
+        Assert.AreEqual("Old faithful", stored.CustomName);
+        Assert.AreEqual(2, stored.Pools[ItemPoolKinds.Battery].Current);
     }
 
     [TestMethod]

@@ -28,14 +28,18 @@ public static class ItemPools
 
     /// <summary>
     /// What <paramref name="item"/> holds of pool <paramref name="definition"/> at game time <paramref name="now"/>: a full
-    /// one's amount when it has no level, else its level plus what came back since (an over-time pool, up to full).
+    /// one's amount when it has no level, else its level plus what came back since (an over-time pool, up to full); never
+    /// past full except a light's fuel.
     /// A light's lit fuel is <see cref="ItemFuel.Remaining"/>, not this.
     /// </summary>
     public static long Current(CharacterItem item, ItemPoolDefinition definition, long now)
     {
         if (item.Pools == null || !item.Pools.TryGetValue(definition.Kind, out var level))
             return Math.Max(0, definition.Max);
-        var current = Math.Max(0, level.Current);
+        // Never past full (the GM may have lowered the template's full amount since); a light's fuel may be (the GM's call)
+        var current = definition.Kind == ItemPoolKinds.Fuel
+            ? Math.Max(0, level.Current)
+            : Math.Clamp(level.Current, 0, Math.Max(0, definition.Max));
         if (definition.Recharge == ItemPoolRecharge.OverTime && definition.RechargeAmount > 0 && definition.RechargeSeconds > 0
             && current < definition.Max && now > level.AsOfSeconds)
         {

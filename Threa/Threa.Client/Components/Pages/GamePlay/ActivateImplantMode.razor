@@ -36,6 +36,14 @@
                     <i class="bi bi-cpu me-1"></i>
                     <strong>@(implant.Item.CustomName ?? implant.Item.Template?.Name ?? "Unknown item")</strong>
                     <span class="badge bg-secondary ms-2">@implant.Item.EquippedSlot.GetDisplayName()</span>
+                    @* Powers stage 2c: its battery or charges, once per item *@
+                    @foreach (var pool in ItemPools.Of(implant.Item, implant.Item.Template, Character).Where(p => p.Kind != Threa.Dal.Dto.ItemPoolKinds.Fuel))
+                    {
+                        <span class="badge @(pool.Current > 0 ? "bg-light text-dark border" : "bg-danger") ms-1" data-testid="item-pool"
+                              title="@pool.Name">
+                            <i class="bi bi-battery-half"></i> @pool.Name @pool.Amount
+                        </span>
+                    }
                 </div>
             </div>
             <div class="card-body p-0">
@@ -82,14 +90,6 @@
                                         <span class="badge @(burn > 0 ? "bg-light text-dark border" : "bg-danger") ms-1" data-testid="burn-time"
                                               title="Burn time left">
                                             <i class="bi bi-fire"></i> @ItemFuel.Describe(burn)
-                                        </span>
-                                    }
-                                    @* Powers stage 2c: its battery or charges *@
-                                    @foreach (var pool in ItemPools.Of(implant.Item, implant.Item.Template, Character).Where(p => p.Kind != Threa.Dal.Dto.ItemPoolKinds.Fuel))
-                                    {
-                                        <span class="badge @(pool.Current > 0 ? "bg-light text-dark border" : "bg-danger") ms-1" data-testid="item-pool"
-                                              title="@pool.Name">
-                                            <i class="bi bi-battery-half"></i> @pool.Name @pool.Amount
                                         </span>
                                     }
                                 </div>
