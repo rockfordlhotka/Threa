@@ -629,6 +629,25 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
 - **Not yet:** nothing spends a battery or charges (activation, stage 3); an empty enchantment as an inert gem comes
   with sockets (stage 4); the NPC agent's `get_npc` doesn't list item pools.
 
+## Stage 2d: outside sources (proposed, to confirm with Rocky)
+
+Decision 23. Nothing spends a pool until activation (stage 3) and suppression is stage 11, so this stage builds the
+sources, their state at each table, the GM's controls, and the calls stage 3 spends through.
+
+- **The library:** a source (`PowerSource`: id, name, description, tag such as divine, magical or powered) is staff
+  data, edited as magic schools are, so item templates and powers can name one. It names a pool kind,
+  `source:<id>` (`PowerPools.Source`), which a power's cost can take from (a prayer's 1 from its deity).
+- **Its state is the table's:** each table keeps, per source, a limit (none by default: unlimited), the amount now,
+  its recovery (never, or over time on the table's clock, shaped like an item pool's) and whether it is cut off
+  (until restored, or until a game time). Everything at that table drawing on it shares the amount. The GM sets it on
+  the GM table's Sources card through a command (the table's GM only).
+- **A character cut off:** the GM can cut one character off from a source (a priest out of favor), stored with the
+  character.
+- **Items recharging from a source:** an item pool's over-time recharge can name a source; it recharges only while
+  the source is connected at its character's table.
+- **For stage 3:** `SourceSpendRefusal`/`SpendFromSource` (cut off for the table or the character, or not enough
+  left), in the same unit of work as the activation's other payments.
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
