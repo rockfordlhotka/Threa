@@ -255,7 +255,7 @@ sufficient. yes proceed")
     damage pool, not a direct subtraction". X paid in FAT and the straight-FAT pump (decision 53) are added to the
     caster's pending FAT damage, which lands as any FAT damage does (half the pool each round, a dropped-to-0 FAT
     hurting VIT), not taken off current FAT at once. Casting's own costs stay as they are: the action and its AP/FAT
-    boost are paid at once (`ActionPoints.Pay`), as for any skill. Why it matters: ordinary actions cost next to
+    boost are paid at once (`ActionPoints.PayAction`), as for any skill. Why it matters: ordinary actions cost next to
     nothing in practice (FAT comes back a point a round at VIT 5+); the dent comes from pouring AP and FAT into
     boosts, buying time back or forward, and, for casters, powering spells.
 
@@ -264,7 +264,9 @@ sufficient. yes proceed")
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
 - **How much FAT can power a spell** (decision 67): whether the pending FAT damage it adds may pass the FAT the
   caster has left (proposal: yes, as damage can, so the excess hurts VIT when FAT drops to 0: powering is where a
-  caster can harm themselves, decision 53), or stops at the FAT left with Drive needed to go on.
+  caster can harm themselves, decision 53), or stops at the FAT left with Drive needed to go on. Either way, a
+  caster already at FAT 0 can't power with FAT: FAT damage added at 0 does nothing (`Fatigue.EndOfRound`: no VIT
+  overflow), so it would be free. Drive (VIT to FAT) comes first, or it's refused.
 - **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
   and the TV of that roll.
 - **Extended actions** (decision 26; a ritual's: decisions 59-60): the TV of each step and the action's final TV, set
