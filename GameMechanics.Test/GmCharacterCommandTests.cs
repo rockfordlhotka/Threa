@@ -126,6 +126,7 @@ public class GmCharacterCommandTests : TestBase
             await Denied(() => Portal<WoundSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, "Torso", "Minor", "cut", -1, 1, 0, (long?)null, true));
             await Denied(() => Portal<EffectSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, (Guid?)null, EffectType.Buff, "Blessed", "", "{}", (long?)null, true));
             await Denied(() => Portal<WalletSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, new[] { "GP" }, new[] { 999 }));
+            await Denied(() => Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:fire", 3));
             await Denied(() => Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Npc, true));
         }
     }
@@ -422,6 +423,23 @@ public class GmCharacterCommandTests : TestBase
         Assert.AreEqual(codes.Count, after.Wallet.Count, "an unknown currency adds nothing");
     }
 
+    [TestMethod]
+    public async Task PowerPoolSetter_Execute_SetsTheManaWithinTheMax()
+    {
+        var w = await SetupAsync();
+        var alice = await LoadAsync(w.AliceCharacter);
+        var skill = await alice.Skills.AddSkillAsync("Fire Mana", Portal<Reference.SkillList>(), Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        skill.Level = 4;
+        alice = await alice.SaveAsync();
+
+        await Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:fire", 2);
+        Assert.AreEqual((2, 4), ((await LoadAsync(w.AliceCharacter)).Pool("mana:fire")!.Current, 4));
+
+        await Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:fire", 99);
+        Assert.AreEqual(4, (await LoadAsync(w.AliceCharacter)).Pool("mana:fire")!.Current, "never past the max");
+        StringAssert.Contains(await RefusedAsync(() => Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:water", 1)),
+            "no water mana pool");
+    }
     [TestMethod]
     public async Task WalletSetter_AmountsDontMatchCurrencies_Refused()
     {

@@ -265,6 +265,24 @@ public class NpcAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task GetNpcAsync_NpcWithAManaSkill_ItsPowerPools()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Hedge witch", isNpc: true);
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var witch = await portal.FetchAsync(npcId);
+        var skill = await witch.Skills.AddSkillAsync("Dark Mana", Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+            Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        skill.Level = 3;
+        witch = await witch.SaveAsync();
+
+        var npc = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(tableId, npcId);
+
+        var pool = npc.PowerPools!.Single();
+        Assert.AreEqual(("mana:dark", "Dark Mana", 3), (pool.Kind, pool.Name, pool.Max));
+    }
+    [TestMethod]
     public async Task GetNpcAsync_PlayerCharacter_Refused()
     {
         InitServices();

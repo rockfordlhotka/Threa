@@ -20,7 +20,7 @@ using Threa.Dal.Dto;
 namespace GameMechanics
 {
   [Serializable]
-  public class CharacterEdit : BusinessBase<CharacterEdit>
+  public partial class CharacterEdit : BusinessBase<CharacterEdit>
   {
     /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
     [Csla.ObjectAuthorizationRules]
@@ -1533,6 +1533,8 @@ namespace GameMechanics
         nameof(EventsJson),
         nameof(PendingLinkedEffectRemovals),
         nameof(PendingLinkedEffectRemovalsJson),
+        nameof(Pools),
+        nameof(PoolsJson),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
@@ -1579,6 +1581,7 @@ namespace GameMechanics
       [Inject] Threa.Dal.ISkillDal skillDal,
       [Inject] ITableDal tableDal,
       [Inject] ICharacterItemDal itemDal,
+      [Inject] IMagicSchoolDal schoolDal,
       [Inject(AllowNull = true)] ILogger<CharacterEdit>? logger)
     {
       _walletPortal = walletPortal;
@@ -1616,6 +1619,10 @@ namespace GameMechanics
             skill.SyncConcentrationFromDefinition(def);
         }
         _skillDefinitions = skillDefs;
+
+        // Its pools (design/POWERS.md stage 2): one per school whose mana skill it has, their max the skill's level
+        LoadProperty(PoolsJsonProperty, JsonSerializer.Serialize(existing.Pools ?? []));
+        SyncPools(await schoolDal.GetAllSchoolsAsync(), loading: true);
 
         // The character comes with its equipment, so every ability score (on a page or in a
         // server-side service) includes the items' and loaded skill chips' bonuses. Items that
@@ -1669,9 +1676,11 @@ namespace GameMechanics
       [Inject] IChildDataPortal<WalletEditList> walletPortal,
       [Inject] ISpeciesDal speciesDal,
       [Inject] IUnitOfWork unitOfWork,
+      [Inject] IMagicSchoolDal schoolDal,
       [Inject(AllowNull = true)] GameMechanics.Map.IPortraitDownloads? portraits)
     {
       await SyncSpeciesSizeAsync(speciesDal);
+      SyncPools(await schoolDal.GetAllSchoolsAsync());
       var toSave = dal.GetBlank();
       using (BypassPropertyChecks)
       {
@@ -1685,6 +1694,7 @@ namespace GameMechanics
         attributePortal.UpdateChild(AttributeList, toSave.AttributeList);
         skillPortal.UpdateChild(Skills, toSave.Skills);
         walletPortal.UpdateChild(Wallet, toSave.Wallet);
+        toSave.Pools = StoredPools();
       }
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
@@ -1718,9 +1728,12 @@ namespace GameMechanics
       [Inject] IUnitOfWork unitOfWork,
       [Inject(AllowNull = true)] GameMechanics.Messaging.IMapUpdateService? mapUpdates,
       [Inject] ISpeciesDal speciesDal,
+      [Inject] IMagicSchoolDal schoolDal,
       [Inject(AllowNull = true)] GameMechanics.Map.IPortraitDownloads? portraits)
     {
       await SyncSpeciesSizeAsync(speciesDal);
+      // A mana skill learned since the load gets its pool
+      SyncPools(await schoolDal.GetAllSchoolsAsync());
       // The save, and the light items' fuel it writes back, together
       await unitOfWork.RunAsync(() => UpdateCoreAsync(dal, attributePortal, skillPortal, fatPortal, vitPortal,
         actionPointsPortal, effectPortal, walletPortal, items, unitOfWork, mapUpdates, portraits));
@@ -1777,6 +1790,7 @@ namespace GameMechanics
         // so every migrated denomination must be written now or it is lost.
         bool storedWalletEmpty = existing.Wallet.Count == 0;
         walletPortal.UpdateChild(Wallet, existing.Wallet);
+        existing.Pools = StoredPools();
         if (storedWalletEmpty)
         {
           foreach (var entry in Wallet)

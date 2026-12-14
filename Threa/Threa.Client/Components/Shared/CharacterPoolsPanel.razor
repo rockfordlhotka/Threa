@@ -1,0 +1,111 @@
+@* A character's power pools (design/POWERS.md "Pools", stage 2): each school's mana, current and max (the mana
+   skill's level), in the school's color. Read-only on the Play page; the GM sets an amount (PowerPoolSetter). *@
+
+@using GameMechanics
+@using GameMechanics.Magic
+
+@inject IDataPortal<MagicSchoolInfoList> schoolListPortal
+@inject IDataPortal<GameMechanics.GamePlay.PowerPoolSetter> poolSetterPortal
+
+@if (Character == null || Character.Pools.Count == 0)
+{
+    <p class="text-muted small mb-0" data-testid="no-pools">No mana pools: learn a school's mana skill to hold its mana.</p>
+}
+else
+{
+    @foreach (var pool in Character.Pools)
+    {
+        var color = ColorOf(pool);
+        <div class="mb-3" data-testid="pool" data-pool="@pool.Kind">
+            <div class="d-flex justify-content-between align-items-baseline">
+                @* The name in the theme's text color (a school's color can be unreadable on a theme: Dark's indigo on a
+                   dark one); the color marks the swatch and the bar *@
+                <strong><span class="d-inline-block rounded-circle me-1" style="width: 0.7em; height: 0.7em; background-color: @color;"></span>@pool.Name</strong>
+                <span data-testid="pool-amount">@pool.Current / @pool.Max</span>
+            </div>
+            <div class="progress" style="height: 12px;">
+                <div class="progress-bar" style="width: @Percent(pool)%; background-color: @color;"></div>
+            </div>
+            @if (Editable)
+            {
+                <div class="d-flex gap-2 mt-1">
+                    <input type="number" class="form-control form-control-sm" style="max-width: 6rem" min="0" max="@pool.Max"
+                           value="@AmountFor(pool)" @onchange="e => amounts[pool.Kind] = ParseAmount(e.Value, pool)"
+                           data-testid="pool-set-amount" />
+                    <button class="btn btn-sm btn-outline-primary" disabled="@busy" @onclick="() => SetAsync(pool)"
+                            data-testid="pool-set">Set</button>
+                </div>
+            }
+        </div>
+    }
+    @if (error != null)
+    {
+        <div class="alert alert-danger py-1 small mb-0">@error</div>
+    }
+}
+
+@code {
+    [Parameter] public CharacterEdit? Character { get; set; }
+
+    /// <summary>The GM's view: each pool's amount can be set.</summary>
+    [Parameter] public bool Editable { get; set; }
+
+    [Parameter] public Guid TableId { get; set; }
+    [Parameter] public int CharacterId { get; set; }
+
+    /// <summary>After the GM set a pool (without an owner to reload the character).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    [CascadingParameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private MagicSchoolInfoList? schools;
+    private readonly Dictionary<string, int> amounts = new();
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            schools = await schoolListPortal.FetchAsync();
+        }
+        catch (Exception)
+        {
+            // Colors only: the pools show without them
+            schools = null;
+        }
+    }
+
+    private string ColorOf(PoolState pool) =>
+        schools?.FirstOrDefault(s => s.Id == pool.SchoolId)?.ColorCode is { Length: > 0 } color ? color : "#6c757d";
+
+    private static int Percent(PoolState pool) => pool.Max > 0 ? pool.Current * 100 / pool.Max : 0;
+
+    private int AmountFor(PoolState pool) => amounts.TryGetValue(pool.Kind, out var amount) ? amount : pool.Current;
+
+    private static int ParseAmount(object? value, PoolState pool) =>
+        int.TryParse(value?.ToString(), out var amount) ? Math.Clamp(amount, 0, pool.Max) : pool.Current;
+
+    private async Task SetAsync(PoolState pool)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var amount = AmountFor(pool);
+            var failure = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => poolSetterPortal.ExecuteAsync(TableId, CharacterId, pool.Kind, amount));
+            if (failure != null)
+            {
+                error = Threa.Services.UserErrors.Describe(failure);
+                return;
+            }
+            amounts.Remove(pool.Kind);
+            await OnChanged.InvokeAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -90,6 +90,12 @@ public class Character
     public List<WalletEntry> Wallet { get; set; } = [];
 
     /// <summary>
+    /// The pools the character's powers spend (design/POWERS.md "Pools", stage 2): one per school whose mana skill
+    /// it has. Their max is the skill's level, not stored.
+    /// </summary>
+    public List<CharacterPool> Pools { get; set; } = [];
+
+    /// <summary>
     /// Currency held by this character (in copper pieces for easy calculation).
     /// </summary>
     [Obsolete("Use Wallet instead. Kept for backward compatibility with existing JSON data.")]
