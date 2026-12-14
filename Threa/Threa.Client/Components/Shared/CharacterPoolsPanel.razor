@@ -1,5 +1,6 @@
 @* A character's power pools (design/POWERS.md "Pools", stage 2): each school's mana, current and max (the mana
-   skill's level), in the school's color. Read-only on the Play page; the GM sets an amount (PowerPoolSetter). *@
+   skill's level), in the school's color. On the Play page the player gathers mana (ManaGathering, stage 2b); the GM
+   sets an amount (PowerPoolSetter). *@
 
 @using GameMechanics
 @using GameMechanics.Magic
@@ -7,6 +8,8 @@
 @inject IDataPortal<MagicSchoolInfoList> schoolListPortal
 @inject IDataPortal<GameMechanics.GamePlay.PowerPoolSetter> poolSetterPortal
 @inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
+@inject GameMechanics.Powers.ManaGatheringService gatheringService
+@inject GameMechanics.Messaging.IActivityLogService activityLog
 
 @if (Character == null || Character.Pools.Count == 0)
 {
@@ -27,6 +30,16 @@ else
             <div class="progress" style="height: 12px;">
                 <div class="progress-bar" style="width: @Percent(pool)%; background-color: @color;"></div>
             </div>
+            @if (CanGather && !Editable)
+            {
+                var refusal = GameMechanics.Powers.ManaGathering.Refusal(Character, pool.Kind, Table?.IsInCombat == true);
+                <div class="d-flex align-items-center gap-2 mt-1">
+                    <button class="btn btn-sm btn-outline-primary" disabled="@(busy || refusal != null || Gathering != null)"
+                            title="@(refusal ?? GatherTitle(pool))" @onclick="() => GatherAsync(pool)"
+                            data-testid="pool-gather">Gather</button>
+                    <span class="small text-muted" data-testid="pool-gather-tv">TV @GatherTV(pool)</span>
+                </div>
+            }
             @if (Editable)
             {
                 <div class="d-flex gap-2 mt-1">
@@ -38,6 +51,14 @@ else
                 </div>
             }
         </div>
+    }
+    @if (CanGather && Gathering is { } gathering)
+    {
+        <p class="small mb-2" data-testid="pool-gathering">@gathering</p>
+    }
+    @if (message != null)
+    {
+        <div class="alert alert-info py-1 small mb-2" data-testid="pool-gather-result">@message</div>
     }
     @if (error != null)
     {
@@ -58,6 +79,78 @@ else
     [Parameter] public EventCallback OnChanged { get; set; }
 
     [CascadingParameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    /// <summary>The player's view: each pool can be gathered (through the cascaded owner).</summary>
+    [Parameter] public bool CanGather { get; set; }
+
+    /// <summary>The character's table (its place's lean, whether it's in a fight), or null in solo play.</summary>
+    [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
+    private string? message;
+
+    /// <summary>The gathering under way, as its effect describes it, or null.</summary>
+    private string? Gathering => Character?.Effects
+        .Where(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration)
+        .Select(e => (effect: e, state: GameMechanics.Effects.Behaviors.ConcentrationState.FromJson(e.BehaviorState)))
+        .Where(e => e.state?.ConcentrationType == GameMechanics.Powers.ManaGathering.ConcentrationType)
+        .Select(e => e.effect.Description)
+        .FirstOrDefault();
+
+    private int GatherTV(PoolState pool) =>
+        GameMechanics.Powers.ManaGathering.TargetValue(Character!, pool, pool.SchoolId is { } school ? Table?.ManaLean(school) ?? 0 : 0);
+
+    private string GatherTitle(PoolState pool) =>
+        $"Roll {pool.Name} (AS {GameMechanics.Powers.ManaGathering.AbilityScore(Character!, pool)}) vs TV {GatherTV(pool)}: " +
+        "on a success its RVe in mana comes in, 1 a minute for 1 FAT each, while you concentrate.";
+
+    private async Task GatherAsync(PoolState pool)
+    {
+        if (Owner == null || Character == null)
+            return;
+        busy = true;
+        error = null;
+        message = null;
+        try
+        {
+            GameMechanics.Powers.ManaGatheringStart? start = null;
+            string? refused = null;
+            var characterId = Character.Id;
+            var characterName = Character.Name;
+            // Other failures the owner shows itself
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        start = await gatheringService.StartAsync(characterId, pool.Kind);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        refused = ex.Message;
+                    }
+                }))
+                return;
+            if (start == null)
+            {
+                error = refused ?? "Nothing changed.";
+                return;
+            }
+            message = start.Message;
+            if (Table != null)
+            {
+                if (start.ConcentrationNote != null)
+                    activityLog.Publish(Table.Id, start.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
+                activityLog.Publish(Table.Id, start.Message, characterName, GameMechanics.Messaging.ActivityCategory.Effect);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
 
     private MagicSchoolInfoList? schools;
     private readonly Dictionary<string, int> amounts = new();

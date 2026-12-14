@@ -162,6 +162,11 @@ else
                               OnCopy="CopyAgentKey"
                               OnDismissNewKey="() => newAgentKey = null" />
 
+            @if (table.Theme == GameMechanics.GameSettings.Fantasy)
+            {
+                <ManaLeansPanel Table="table" OnChanged="ReloadTableAsync" />
+            }
+
             <AnnouncementPanel OnSend="SendAnnouncement" />
 
             <ActivityLogPanel Entries="activityLog" />
@@ -399,6 +404,19 @@ else
         catch (Exception ex)
         {
             errorMessage = $"The theme changed, but the table didn't reload: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    /// <summary>The table read again (a command changed it: the mana leans).</summary>
+    private async Task ReloadTableAsync()
+    {
+        try
+        {
+            table = await tablePortal.FetchAsync(TableId);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"The table didn't reload: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

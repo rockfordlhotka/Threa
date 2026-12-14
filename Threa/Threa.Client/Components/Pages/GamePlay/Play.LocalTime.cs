@@ -130,7 +130,8 @@ public partial class Play
     /// (<see cref="GameMechanics.Combat.CombatService.CompletePreUseSkill"/>, as the time system does at a table).
     /// A full-round action took effect at the end of the round (a rest's recovery is already in the pool):
     /// one that isn't a sprint or a rest is carried out and logged (<see cref="GameMechanics.Combat.FullRoundActionCompleter"/>:
-    /// a check rolled, an item used or switched on). Solo play carries out no other deferred action.
+    /// a check rolled, an item used or switched on). A mana gathering that finished is logged. Solo play carries out no
+    /// other deferred action.
     /// </summary>
     private async Task CompleteLocalConcentrationAsync()
     {
@@ -160,6 +161,12 @@ public partial class Play
                 AddLogEntry($"Error: {character.Name}'s completed full-round action wasn't carried out: {Threa.Services.UserErrors.Describe(ex)}",
                     ActivityCategory.General);
             }
+            return;
+        }
+        // A gathering's mana came in as it ran: its line says how much (design/POWERS.md "Built (stage 2b)")
+        if (done.ActionType == GameMechanics.Powers.ManaGathering.ConcentrationType)
+        {
+            AddLogEntry(done.Message, ActivityCategory.Effect);
             return;
         }
         if (done.ActionType != "SkillUse")

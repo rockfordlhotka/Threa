@@ -164,6 +164,21 @@ public class TableEdit : BusinessBase<TableEdit>
         set => SetProperty(DefaultCalendarIdProperty, value);
     }
 
+    public static readonly PropertyInfo<string> ManaLeansJsonProperty = RegisterProperty<string>(nameof(ManaLeansJson));
+    // Read only here (carried as JSON so it survives CSLA's clone): the GM changes it with ManaLeanSetter, and a
+    // table save keeps the stored value (it maps over the stored copy)
+    private string ManaLeansJson => ReadProperty(ManaLeansJsonProperty) is { Length: > 0 } json ? json : "{}";
+
+    /// <summary>
+    /// How the table's place leans each school's mana gathering TV, by school id (design/POWERS.md decision 44); a
+    /// school not listed is 0. The GM sets it with <see cref="ManaLeanSetter"/>.
+    /// </summary>
+    public System.Collections.Generic.IReadOnlyDictionary<string, int> ManaLeans =>
+        System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, int>>(ManaLeansJson) ?? [];
+
+    /// <summary>The lean on school <paramref name="schoolId"/>'s gathering TV here (0 when none is set).</summary>
+    public int ManaLean(string schoolId) => ManaLeans.TryGetValue(schoolId, out var lean) ? lean : 0;
+
     public string StatusDisplay => Status switch
     {
         TableStatus.Lobby => "Lobby",
@@ -394,6 +409,7 @@ public class TableEdit : BusinessBase<TableEdit>
         Theme = dto.Theme ?? "fantasy";
         Description = dto.Description ?? string.Empty;
         DefaultCalendarId = dto.DefaultCalendarId ?? string.Empty;
+        LoadProperty(ManaLeansJsonProperty, System.Text.Json.JsonSerializer.Serialize(dto.ManaLeans ?? []));
     }
 
     private void MapToDto(GameTable dto)

@@ -64,6 +64,13 @@ public class GameTable
     public DateTime? AgentKeyCreatedAt { get; set; }
 
     /// <summary>
+    /// How the place the table is at leans each magic school's mana gathering, by school id: added to the gathering TV
+    /// (+3: the school's mana is scarce here, -2: plentiful; design/POWERS.md decision 44). A school not listed is 0.
+    /// Set by the GM (<c>ManaLeanSetter</c>); a table save keeps it (the table maps over the stored copy).
+    /// </summary>
+    public Dictionary<string, int> ManaLeans { get; set; } = [];
+
+    /// <summary>
     /// The table's active scene (design/BATTLE_MAP.md "Scene"), or null for none: the map is optional.
     /// Its own column, not part of the JSON: set only by <see cref="ITableDal.SetActiveSceneAsync"/>,
     /// so a table save from an older copy can't undo it.

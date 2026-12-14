@@ -259,6 +259,9 @@ public partial class Play
                     // Ensure active tab is valid for the new theme (e.g., Magic not available in sci-fi)
                     EnsureValidActiveTab();
                 }
+                // The GM leaned a school's gathering here: the Magic tab's TVs read the table
+                else if (e.UpdateType == GameMechanics.GamePlay.ManaLeanSetter.UpdateType)
+                    table = await tablePortal.FetchAsync(table.Id);
                 StateHasChanged();
             }
             catch (Exception ex)

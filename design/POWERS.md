@@ -2,7 +2,8 @@
 
 **Status: being built, stage by stage** (Rocky answered every question 2026-12-12, described the MtG-like magic
 model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings)), and stage 2a,
-a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), and stage 2b, gathering
+mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -242,6 +243,13 @@ sufficient. yes proceed")
     so a big base needs level 3 in the color: Lightning's +10 is `{L}{L}{L}{2}`. Arcane mark stays in the set, and his
     "WND /" is a light wound.
 
+**Gathering** (Rocky 2026-12-13, asked for stage 2b)
+65. **A minute and a FAT per mana:** gathering brings its RVe in mana at 1 a minute for 1 FAT each, his 2021 sheet's
+    "Reclaim RVe at 1/min for a cost of 1 FAT" (not his rules document's 10 minutes and 2 FAT a point).
+66. **The GM leans each school on the table:** how the place the party is at leans each school's gathering TV is a
+    number per school the GM sets on the GM table, kept until changed (map regions may add their own later; not
+    asked per gathering).
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -252,10 +260,8 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   be tried. A ritual's settings lift the ordinary power's limits that `PowerSettingsEdit` enforces now (a fixed TV of
   at most 30, range and an area's radius of at most 10 km): decisions 52 and 59.
 - **The starter spell set** (decision 16): Rocky's own spells (decision 41), converted to these settings.
-- **Gathering** (decision 44): how long one gathering takes and what it yields (proposal: the mana skill
-  `Takes` a number of rounds, as any long skill use does, and its RV gives the mana on RVe, as his gather spells
-  have it, "Reclaim RVe" (decision 45), not the ManaRecovery table stage 1 set; no second mechanic); where a
-  place's lean per school is set (the table's location, a map region, or the GM per gathering).
+- **Gathering** (decision 44): settled by decisions 65-66 and built in stage 2b
+  ([Built (stage 2b)](#built-stage-2b-gathering-mana)).
 - **The fail penalty** (decision 50): what the Fail number means as an effect (proposal: -1 AS for that many
   rounds, the plain concentration interruption penalty; or a larger penalty for fewer rounds) and whether it
   scales with how badly the roll failed.
@@ -520,6 +526,40 @@ Stage 2 is split: 2a the pools on characters (built), 2b gathering, 2c pools on 
   pools there are gone). Both use `CharacterPoolsPanel` (a school's color on a swatch and the bar, the name in the
   theme's text color: Dark's indigo is unreadable on a dark theme).
 - **The NPC agent's `get_npc`** lists them as `PowerPools` (`AgentPowerPool`: kind, name, current, max).
+
+## Built (stage 2b): gathering mana
+
+Decisions 44, 48 and 65-66. The rule is `ManaGathering` (`GameMechanics/Powers/ManaGathering.cs`).
+
+- **The roll:** the school's mana skill (its AS as `SkillEdit.AbilityScore` gives it), once, when gathering starts,
+  against the mana skill's TV (its definition's `DefaultTV`, 6 as `ManaSkills.Create` sets it;
+  `GameRules.ManaGatheringTV` when it can't be read) plus the place's lean. A success's RVe is the mana planned, up
+  to the room in the pool then (SV 0-1: 1, 2-3: 2, 4-5: 3...). No boost, and it isn't paid as an action: it's never
+  done in a fight, where AP matter.
+- **The time:** a casting-time concentration of type `ManaGathering` (as a reload or a treatment is), a minute
+  (`GameRules.RoundsPerMinute`, 20 rounds) per mana planned; a failure, or a success with nothing planned, spends
+  one minute bringing nothing, so trying again costs game time. At the end of each minute 1 mana comes in
+  (`RestorePool`) and 1 FAT goes (into the pending pool, as a sustained drain's does; at VIT 5+ FAT comes back a
+  point a round, so the price bites only when FAT is low). It stops on its own before the FAT would run out (one
+  left) or when the pool is full; anything that breaks concentration stops it, and what came in stays. Starting
+  it ends any other concentration, as an action does. Its progress is the effect's description ("Gathering Fire
+  Mana: 1/3 (2 minutes left)").
+- **Refused** (`ManaGathering.Refusal`) in a fight (the table's `IsInCombat`), when the character can't act, has
+  no such pool, the pool is full, or it has 1 FAT or less.
+- **The place:** `GameTable.ManaLeans` (school id to a number added to the TV, within `GameRules.MaxManaLean`
+  either way), read as `TableEdit.ManaLeans`/`ManaLean(schoolId)` and changed only by the GM's `ManaLeanSetter`
+  (the table's GM; 0 clears it; a table save keeps it, since `TableEdit` maps over the stored copy). The GM table's
+  **Mana here** card (`ManaLeansPanel`, fantasy tables) sets it, publishes a `ManaLeanChanged` table update (Play
+  pages read the table again) and logs it. In solo play there is no lean.
+- **Where it's started:** `ManaGatheringService.StartAsync(characterId, kind)` (scoped: the character and its
+  table loaded, started and saved in one unit of work), from the Play page's Magic tab (`CharacterPoolsPanel` with
+  `CanGather`: a Gather button and the TV by each pool, the refusal as its tooltip, the gathering under way below)
+  through the owner's `ChangeAndReloadAsync`; the start goes to the table's log.
+- **When it ends:** on its own, the time system logs "X finishes gathering Fire Mana: 3 gathered" (or how far it
+  got and why it stopped) at the table (`TimeAdvancementService`; GM-only for an NPC players can't see), and solo
+  play's clock logs it too. Interrupted, the effect's removal says how much came in.
+- **Not yet:** the NPC agent can't gather (its tools come with activation, stage 3); map regions don't lean a
+  school.
 
 ## Stages (one PR each)
 

@@ -658,6 +658,16 @@ public class TimeAdvancementService
                     }
                     break;
 
+                case Powers.ManaGathering.ConcentrationType:
+                    // A gathering ended on its own; its mana came in as it ran (design/POWERS.md "Built (stage 2b)")
+                    if (result.Success)
+                    {
+                        advancement.Completions.Add(new ConcentrationLogLine(result.Message, ActivityCategory.Effect,
+                            GmOnly: ActivityLogVisibility.GmOnly(character)));
+                        return result.Message;
+                    }
+                    break;
+
                 case "SustainedBreak":
                     // A sustained concentration ended: its linked effects are removed with the
                     // caster's pending removals, once every character is processed (ProcessThenSaveAsync)
