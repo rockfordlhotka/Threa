@@ -50,6 +50,7 @@ internal static class SchemaInitializer
         new(25, "Battle maps: a character token's posture (standing, crouching, prone)", AddTokenPosture),
         new(26, "Powers: the Dark school, and a mana gathering skill for every school", AddDarkSchoolAndManaSkills),
         new(27, "Powers: a database that ran migration 26 before its school was renamed gets Dark, not Shadow", RenameShadowSchoolToDark),
+        new(28, "Powers: a light's burn time becomes its item's fuel pool (templates and items)", MoveBurnTimeToFuelPools),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -960,6 +961,22 @@ internal static class SchemaInitializer
         var skill = ManaSkills.Create(dark.ManaSkillId, dark.Name, MagicSchoolDal.ManaAttributes[dark.Id]);
         skill.Sight = Migration19Sight(skill.Id, skill.Category);
         InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
+    }
+
+    // Migration 28, powers stage 2c (design/POWERS.md "Built (stage 2c)"): a light's fuel is the first item pool. A
+    // template's BurnSeconds becomes its "fuel" pool's Max (in Pools, a list), an item's its "fuel" level's Current
+    // (in Pools, an object keyed by kind; no level means full, as no BurnSeconds did); the old keys go
+    private static void MoveBurnTimeToFuelPools(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            UPDATE ItemTemplates SET Json = json_set(Json, '$.Pools', json_array(json_object(
+                    'Kind', 'fuel', 'Max', json_extract(Json, '$.BurnSeconds'), 'Recharge', 0, 'RechargeAmount', 0, 'RechargeSeconds', 0)))
+                WHERE json_type(Json, '$.BurnSeconds') = 'integer' AND json_extract(Json, '$.BurnSeconds') > 0;
+            UPDATE ItemTemplates SET Json = json_remove(Json, '$.BurnSeconds') WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL;
+            UPDATE CharacterItems SET Json = json_set(Json, '$.Pools', json_object(
+                    'fuel', json_object('Current', json_extract(Json, '$.BurnSeconds'), 'AsOfSeconds', 0)))
+                WHERE json_type(Json, '$.BurnSeconds') = 'integer';
+            UPDATE CharacterItems SET Json = json_remove(Json, '$.BurnSeconds') WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL;");
     }
 
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)

@@ -169,8 +169,45 @@ public class ItemManagementService
         }
         else
         {
-          await _itemDal.SetBurnSecondsAsync(item.Id, seconds);
+          await SetFuelAsync(item.Id, seconds);
         }
+        return ItemOperationResult.Succeeded(item);
+      });
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
+  }
+
+  /// <summary>Stores a light item's burn time left (its <see cref="ItemPoolKinds.Fuel"/> pool), that one pool in place.</summary>
+  private Task SetFuelAsync(Guid itemId, int seconds) =>
+    _itemDal.SetPoolLevelAsync(itemId, ItemPoolKinds.Fuel, new ItemPoolLevel { Current = seconds });
+
+  /// <summary>
+  /// Sets what an item holds of its pool <paramref name="kind"/> (design/POWERS.md "Built (stage 2c)"; the GM's
+  /// <see cref="GamePlay.ItemPoolSetter"/>): a light's fuel as its burn time in seconds (<see cref="SetBurnTimeAsync"/>,
+  /// lit or not), any other pool 0 to its full amount, as of <paramref name="character"/>'s clock (an over-time pool
+  /// recharges from there). <paramref name="character"/> is the item's owner, loaded by the caller, who saves it
+  /// afterwards when it changed (in the same unit of work).
+  /// </summary>
+  public async Task<ItemOperationResult> SetPoolAsync(CharacterEdit character, Guid itemId, string kind, int amount)
+  {
+    if (kind == ItemPoolKinds.Fuel)
+      return await SetBurnTimeAsync(character, itemId, amount);
+    try
+    {
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        var item = await _itemDal.GetItemAsync(itemId);
+        if (await RefusalAsync(character.Id, item) is { } refusal)
+          return ItemOperationResult.Failed(refusal);
+        var name = item.CustomName ?? item.Template?.Name ?? "That item";
+        if (item.Template?.Pools.Find(kind) is not { Max: > 0 } pool)
+          return ItemOperationResult.Failed($"{name} has no {ItemPoolKinds.Describe(kind).ToLowerInvariant()} pool.");
+        if (amount < 0 || amount > pool.Max)
+          return ItemOperationResult.Failed($"{name}'s {ItemPoolKinds.Describe(kind).ToLowerInvariant()} holds 0 to {pool.Max}.");
+        await _itemDal.SetPoolLevelAsync(item.Id, kind, ItemPools.Level(amount, character.CurrentGameTimeSeconds));
         return ItemOperationResult.Succeeded(item);
       });
     }
@@ -210,11 +247,11 @@ public class ItemManagementService
       // left; it never burns out, deletes or strips the effects of someone else's item
       if (item.OwnerCharacterId != character.Id)
       {
-        await _itemDal.SetBurnSecondsAsync(item.Id, left);
+        await SetFuelAsync(item.Id, left);
         continue;
       }
       if (left > 0)
-        await _itemDal.SetBurnSecondsAsync(item.Id, left);
+        await SetFuelAsync(item.Id, left);
       else
         notes.Add(await BurnOutAsync(character, item, template));
     }
@@ -232,7 +269,7 @@ public class ItemManagementService
     var name = item.CustomName ?? template.Name;
     if (!ItemFuel.UsedUpWhenBurnedOut(template))
     {
-      await _itemDal.SetBurnSecondsAsync(item.Id, 0);
+      await SetFuelAsync(item.Id, 0);
       return $"{name} ran out";
     }
     if (item.StackSize > 1)

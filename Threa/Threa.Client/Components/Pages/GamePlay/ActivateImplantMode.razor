@@ -84,6 +84,14 @@
                                             <i class="bi bi-fire"></i> @ItemFuel.Describe(burn)
                                         </span>
                                     }
+                                    @* Powers stage 2c: its battery or charges *@
+                                    @foreach (var pool in ItemPools.Of(implant.Item, implant.Item.Template, Character).Where(p => p.Kind != Threa.Dal.Dto.ItemPoolKinds.Fuel))
+                                    {
+                                        <span class="badge @(pool.Current > 0 ? "bg-light text-dark border" : "bg-danger") ms-1" data-testid="item-pool"
+                                              title="@pool.Name">
+                                            <i class="bi bi-battery-half"></i> @pool.Name @pool.Amount
+                                        </span>
+                                    }
                                 </div>
                             </div>
                             <div>

@@ -2,8 +2,9 @@
 
 **Status: being built, stage by stage** (Rocky answered every question 2026-12-12, described the MtG-like magic
 model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings)), and stage 2a,
-a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), and stage 2b, gathering
-mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), stage 2b, gathering
+mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), and stage 2c, pools on items ([Built (stage
+2c)](#built-stage-2c-pools-on-items)); nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -280,6 +281,15 @@ sufficient. yes proceed")
     out or is done (Rocky 2026-12-13, asked after the review of this decision: overflowing FAT into VIT would have
     been a cheaper road to VIT than Drive, with no roll and no wounds).
 
+**Pools on items** (Rocky 2026-12-13, asked for stage 2c)
+70. **Power cells stay ammo containers:** an energy weapon's cell already holds shots as a magazine holds rounds, and
+    swapping one is a reload; it isn't moved onto the item pool (decision 17 is met by it as it is). Item pools are
+    batteries, charges and fuel.
+71. **Item pools recharge never, over time, or by the GM:** each pool says never (used up, or until the GM or a
+    recharge power fills it) or over time at a rate; there is no night's-rest event, so "on rest" is over time or the
+    GM's call.
+72. **Fuel moves onto the item pool now:** a light's burn time is the item's fuel pool (in seconds), how it burns
+    unchanged.
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -596,6 +606,28 @@ Decisions 44, 48 and 65-66. The rule is `ManaGathering` (`GameMechanics/Powers/M
   play's clock logs it too.
 - **Not yet:** the NPC agent can't gather (its tools come with activation, stage 3); map regions don't lean a
   school.
+
+## Built (stage 2c): pools on items
+
+Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/ItemPools.cs`).
+
+- **On the template:** `ItemTemplate.Pools`, a list of `ItemPoolDefinition` (kind, a full item's amount, recharge:
+  never or over time with an amount every so many seconds); one per kind (`ItemPoolKinds`: fuel, battery,
+  charges). The item editor's Basic tab edits the battery and charges rows (`ItemTemplateEdit.GetPools`/`SetPools`,
+  a rule from `ItemPools.Refusal`); a light's fuel stays its "Burns for (minutes)" field.
+- **On the item:** `CharacterItem.Pools`, keyed by kind (`ItemPoolLevel`: current, and the character's game time it
+  was stored at); no level is a full pool. One pool is set in place (`ICharacterItemDal.SetPoolLevelAsync`,
+  `json_set` on `$.Pools.kind`).
+- **Over-time recharge is worked out when read:** `ItemPools.Current` adds what came back since the level was stored
+  (by the character's clock), up to full; nothing in the time system, and time skips need nothing.
+- **Fuel is the fuel pool:** `ItemTemplate.BurnSeconds`/`CharacterItem.BurnSeconds` read and write it (no longer
+  stored themselves; migration 28 moved them), and `ItemFuel` burns it as before (its lit effect's expiry).
+- **The GM** sets any pool with `ItemPoolSetter` (GmCharacterCommands, the table's GM; it replaced `BurnTimeSetter`),
+  through `ItemManagementService.SetPoolAsync` (fuel: `SetBurnTimeAsync` as before; others 0 to full, as of the
+  character's clock): the GM inventory's item menu lists each pool ("Battery (3 / 5)"). The Play page's Activate
+  screen shows an item's battery or charges next to its fuel.
+- **Not yet:** nothing spends a battery or charges (activation, stage 3); an empty enchantment as an inert gem comes
+  with sockets (stage 4); the NPC agent's `get_npc` doesn't list item pools.
 
 ## Stages (one PR each)
 

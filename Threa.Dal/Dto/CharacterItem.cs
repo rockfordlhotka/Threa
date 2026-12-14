@@ -57,11 +57,30 @@ public class CharacterItem
     public int? CurrentDurability { get; set; }
 
     /// <summary>
+    /// What it holds of its template's pools, by kind (design/POWERS.md "Pools", stage 2c); a pool with no level here is
+    /// full. Keyed by kind so one pool is set in place (<c>json_set</c> on <c>$.Pools.kind</c>).
+    /// </summary>
+    public Dictionary<string, ItemPoolLevel> Pools { get; set; } = [];
+
+    /// <summary>
     /// A light item's burn time left, in game seconds, while its light is off (stage 14); null: full
     /// (its template's <see cref="ItemTemplate.BurnSeconds"/>). While the light is on, what's left is
-    /// its effect's time to expiry; switching it off (or unequipping it) writes that back.
+    /// its effect's time to expiry; switching it off (or unequipping it) writes that back. Stored as its
+    /// <see cref="ItemPoolKinds.Fuel"/> pool's level (stage 2c; migration 28 moved it there).
     /// </summary>
-    public int? BurnSeconds { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? BurnSeconds
+    {
+        get => Pools != null && Pools.TryGetValue(ItemPoolKinds.Fuel, out var fuel) ? fuel.Current : null;
+        set
+        {
+            Pools ??= [];
+            if (value is { } seconds)
+                Pools[ItemPoolKinds.Fuel] = new ItemPoolLevel { Current = seconds };
+            else
+                Pools.Remove(ItemPoolKinds.Fuel);
+        }
+    }
 
     /// <summary>
     /// Custom name given to this specific item (e.g., "Grandfather's Sword").

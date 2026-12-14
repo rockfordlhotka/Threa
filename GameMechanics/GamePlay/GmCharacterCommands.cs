@@ -460,30 +460,30 @@ public class PowerPoolSetter : CommandBase<PowerPoolSetter>
 }
 
 /// <summary>
-/// The game master sets a light item's burn time (design/BATTLE_MAP.md stage 14: refilling a lantern's
-/// oil, new batteries, a fresh torch), in game seconds. While its light is on, the light lasts that
-/// long from now instead. 0 burns it out, lit or not: a torch is used up (one from its stack), anything
-/// else is empty (<see cref="Items.ItemManagementService.SetBurnTimeAsync"/>).
+/// The game master sets what an item holds of one of its pools (design/POWERS.md "Built (stage 2c)"): a light's fuel as
+/// its burn time in game seconds (design/BATTLE_MAP.md stage 14: refilling a lantern's oil, new batteries, a fresh torch;
+/// lit, the light lasts that long from now instead; 0 burns it out, lit or not: a torch is used up, one from its stack,
+/// anything else is empty), a battery or an enchantment's charges 0 to its full amount
+/// (<see cref="Items.ItemManagementService.SetPoolAsync"/>).
 /// </summary>
 [Serializable]
-public class BurnTimeSetter : CommandBase<BurnTimeSetter>
+public class ItemPoolSetter : CommandBase<ItemPoolSetter>
 {
     /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
     [Csla.ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
     {
-        Csla.Rules.BusinessRules.AddRule(typeof(BurnTimeSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+        Csla.Rules.BusinessRules.AddRule(typeof(ItemPoolSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
     }
 
-    /// <summary>Sets item <paramref name="itemId"/>'s burn time to <paramref name="seconds"/> (0 or more).</summary>
+    /// <summary>Sets item <paramref name="itemId"/>'s pool <paramref name="kind"/> to <paramref name="amount"/> (fuel: seconds).</summary>
     [Execute]
-    private Task ExecuteAsync(Guid tableId, int characterId, Guid itemId, int seconds,
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid itemId, string kind, int amount,
         [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
         [Inject] Items.ItemManagementService items) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
-            // ItemManagementService: lit, it lasts that long from now; unlit 0 burns it out (a torch used up)
-            var result = await items.SetBurnTimeAsync(character, itemId, seconds);
+            var result = await items.SetPoolAsync(character, itemId, kind, amount);
             if (!result.Success)
                 throw new InvalidOperationException(result.ErrorMessage);
         }, characterPortal, tableDal, unitOfWork, syncClock: true);

@@ -329,6 +329,38 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(BurnMinutesProperty, value);
     }
 
+    public static readonly PropertyInfo<string> PoolsJsonProperty = RegisterProperty<string>(nameof(PoolsJsonForRules), "Item pools");
+    // The pools other than fuel (a battery, charges), as JSON so they survive CSLA's clone; fuel is BurnMinutes
+    private string PoolsJson
+    {
+        get => GetProperty(PoolsJsonProperty) is { Length: > 0 } json ? json : "[]";
+        set => SetProperty(PoolsJsonProperty, value);
+    }
+
+    /// <summary>The pools as stored JSON: for the editor's error text and label only; read and change them with <see cref="GetPools"/>/<see cref="SetPools"/>.</summary>
+    public string PoolsJsonForRules => PoolsJson;
+
+    /// <summary>
+    /// The pools its items hold besides a light's fuel (design/POWERS.md "Built (stage 2c)": a battery, an
+    /// enchantment's charges; fuel is <see cref="BurnMinutes"/>). Copies: change them with <see cref="SetPools"/>.
+    /// </summary>
+    public List<ItemPoolDefinition> GetPools() =>
+        System.Text.Json.JsonSerializer.Deserialize<List<ItemPoolDefinition>>(PoolsJson) ?? [];
+
+    /// <summary>Sets the pools other than fuel (any fuel pool given is left out: fuel is <see cref="BurnMinutes"/>).</summary>
+    public void SetPools(IEnumerable<ItemPoolDefinition> pools) =>
+        PoolsJson = System.Text.Json.JsonSerializer.Serialize(pools
+            .Where(p => p.Kind != ItemPoolKinds.Fuel)
+            .Select(p => new ItemPoolDefinition
+            {
+                Kind = (p.Kind ?? "").Trim().ToLowerInvariant(),
+                Max = p.Max,
+                Recharge = p.Recharge,
+                RechargeAmount = p.Recharge == ItemPoolRecharge.OverTime ? p.RechargeAmount : 0,
+                RechargeSeconds = p.Recharge == ItemPoolRecharge.OverTime ? p.RechargeSeconds : 0
+            })
+            .ToList());
+
     public static readonly PropertyInfo<ActionTakes> UseTakesProperty = RegisterProperty<ActionTakes>(nameof(UseTakes), "Using it takes");
     /// <summary>
     /// How long using the item takes (design/ACTIONS.md "How Long an Action Takes"): one action, a full round or
@@ -437,6 +469,12 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             // A burn time burns only while a switchable light is lit: without one it would do nothing
             else if (minutes > 0 && !template.HasSwitchableLight)
                 context.AddErrorResult("A burn time needs a switchable light (Effects tab: while equipped, gives light, the wearer can switch it on and off).");
+        }));
+
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(PoolsJsonProperty, context =>
+        {
+            if (context.Target is ItemTemplateEdit template && ItemPools.Refusal(template.GetPools()) is { } refusal)
+                context.AddErrorResult(refusal);
         }));
 
         // A ranged weapon's or a round's hit effect plays on the target, at a point: one that travels from a
@@ -571,6 +609,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerRetrievalAP = data.ContainerRetrievalAP;
             LoadProperty(LoadedBurnSecondsProperty, data.BurnSeconds is > 0 ? data.BurnSeconds : null);
             BurnMinutes = MinutesOf(data.BurnSeconds);
+            LoadProperty(PoolsJsonProperty, System.Text.Json.JsonSerializer.Serialize(
+                (data.Pools ?? []).Where(p => p.Kind != ItemPoolKinds.Fuel).ToList()));
             UseTakes = data.UseTakes;
             UseTakesRounds = data.UseTakesRounds;
 
@@ -630,6 +670,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = ContainerAllowedTypes,
             ContainerWeightReduction = ContainerWeightReduction,
             ContainerRetrievalAP = ContainerRetrievalAP,
+            // Pools first: the burn time adds the fuel pool to them
+            Pools = GetPools(),
             BurnSeconds = BurnSecondsToStore,
             UseTakes = UseTakes,
             UseTakesRounds = UseTakes == ActionTakes.Rounds ? UseTakesRounds : 0,
@@ -694,6 +736,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerAllowedTypes = ContainerAllowedTypes;
         dto.ContainerWeightReduction = ContainerWeightReduction;
         dto.ContainerRetrievalAP = ContainerRetrievalAP;
+        // Pools first: the burn time adds the fuel pool to them
+        dto.Pools = GetPools();
         dto.BurnSeconds = BurnSecondsToStore;
         dto.UseTakes = UseTakes;
         dto.UseTakesRounds = UseTakes == ActionTakes.Rounds ? UseTakesRounds : 0;

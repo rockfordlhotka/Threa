@@ -175,7 +175,9 @@ Rocky 2026-12-03. `ItemActivationService` (Play page and NPC agents):
   what's left while off (`CharacterItem.BurnSeconds`). Lit, its effect expires when the fuel runs out (the
   time system and time skips run it out); however it goes out sooner, the character's save writes back
   what was left (`ItemFuel`). Run out, a consumable (a torch) is used up (one from its stack), anything
-  else is empty and won't light until the GM sets its burn time (`BurnTimeSetter`, the GM's inventory).
+  else is empty and won't light until the GM sets its burn time (`ItemPoolSetter` with the fuel pool, the GM's
+  inventory). The burn time is the item's fuel pool (design/POWERS.md "Built (stage 2c)"), next to any battery or
+  charges.
 - **Far sight** (BATTLE_MAP.md "Far sight"; built): binoculars, a spyglass or a scope is an item with a
   **switchable while-equipped effect that gives far sight** (the dialog's "Sight" fieldset, "Far sight": its
   magnification, cone, fog reach; `ItemEffectState.Vision`). Raising them to the eyes is the toggle (its

@@ -886,7 +886,8 @@ those outside see in: no rule needed, the geometry does it.
   light without a slot gets a hint to pick one.
 - **Fuel**: `ItemTemplate.BurnSeconds` (a full item's; the item editor's Basic tab, "Burns for (minutes)",
   `ItemTemplateEdit.BurnMinutes`) and `CharacterItem.BurnSeconds` (what's left while off; null = full;
-  `ICharacterItemDal.SetBurnSecondsAsync`, `json_set`), at most `ItemFuel.MaxBurnMinutes` (10,000,000
+  `json_set`; since powers stage 2c both are the item's **fuel pool**, `ItemTemplate.Pools`/`CharacterItem.Pools`,
+  set with `ICharacterItemDal.SetPoolLevelAsync`, design/POWERS.md "Built (stage 2c)"), at most `ItemFuel.MaxBurnMinutes` (10,000,000
   minutes, so seconds fit an int; the template's a validation rule; a burn time needs a switchable light
   effect on the template, another rule, checked again when an effect changes; the template keeps the
   seconds it was loaded with unless the GM changes the minutes, so a 90 s burn time isn't grown to 2 min
@@ -906,8 +907,8 @@ those outside see in: no rule needed, the geometry does it.
   lit, only gets the time it had left back, never burnt out through the old owner's save), anything else is
   left at 0. The time system's log says "Alia's Torch burned out" / "Alia's Lantern ran out" (only once
   every character's save succeeded: a rolled-back batch logs none).
-- **The GM's burn time**: `BurnTimeSetter` (GmCharacterCommands, the table's GM) through
-  `ItemManagementService.SetBurnTimeAsync` (its rights checks): sets an item's burn time (more than a full
+- **The GM's burn time**: `ItemPoolSetter` with the fuel pool (GmCharacterCommands, the table's GM; `BurnTimeSetter`
+  until powers stage 2c) through `ItemManagementService.SetPoolAsync`/`SetBurnTimeAsync` (its rights checks): sets an item's burn time (more than a full
   one is the GM's call); on a lit one, its light lasts that long from now; 0 burns it out, lit or not (a
   torch used up, one from its stack; a lantern empty). The GM's inventory shows a burning item's time left (a flame by an equipped
   one, "Burn time" in a carried one's menu) and edits it in whole minutes (rounded up, the same way for

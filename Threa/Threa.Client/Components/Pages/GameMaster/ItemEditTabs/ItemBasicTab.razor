@@ -63,6 +63,62 @@
         </td>
     </tr>
 
+    @* Powers stage 2c: pools its items hold besides fuel (a battery, an enchantment's charges); powers spend them (stage 3) *@
+    <tr>
+        <td>@(Vm.GetPropertyInfo(() => Item.PoolsJsonForRules).FriendlyName)</td>
+        <td data-testid="item-pools">
+            @{ var pools = Item.GetPools(); }
+            @for (var i = 0; i < pools.Count; i++)
+            {
+                var index = i;
+                var pool = pools[i];
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1" data-testid="item-pool-row">
+                    <select class="form-select form-select-sm" style="width: 9em" value="@pool.Kind"
+                            @onchange="e => ChangePool(index, p => p.Kind = e.Value?.ToString() ?? p.Kind)" data-testid="item-pool-kind">
+                        @foreach (var kind in KindsFor(pool.Kind))
+                        {
+                            <option value="@kind">@Threa.Dal.Dto.ItemPoolKinds.Describe(kind)</option>
+                        }
+                    </select>
+                    <span class="small">full:</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 6em" min="1" max="@GameMechanics.Items.ItemPools.MaxAmount"
+                           value="@pool.Max" @onchange="e => ChangePool(index, p => p.Max = ParseInt(e.Value, p.Max))" data-testid="item-pool-max" />
+                    <select class="form-select form-select-sm" style="width: 13em" value="@pool.Recharge"
+                            @onchange="e => ChangePool(index, p => p.Recharge = Enum.TryParse<Threa.Dal.Dto.ItemPoolRecharge>(e.Value?.ToString(), out var r) ? r : p.Recharge)"
+                            data-testid="item-pool-recharge">
+                        <option value="@Threa.Dal.Dto.ItemPoolRecharge.Never">No recharge</option>
+                        <option value="@Threa.Dal.Dto.ItemPoolRecharge.OverTime">Recharges over time</option>
+                    </select>
+                    @if (pool.Recharge == Threa.Dal.Dto.ItemPoolRecharge.OverTime)
+                    {
+                        <input type="number" class="form-control form-control-sm" style="width: 5em" min="1"
+                               value="@pool.RechargeAmount" @onchange="e => ChangePool(index, p => p.RechargeAmount = ParseInt(e.Value, p.RechargeAmount))"
+                               data-testid="item-pool-recharge-amount" />
+                        <span class="small">every</span>
+                        <input type="number" class="form-control form-control-sm" style="width: 6em" min="1"
+                               value="@(pool.RechargeSeconds / 60)" @onchange="e => ChangePool(index, p => p.RechargeSeconds = ParseInt(e.Value, p.RechargeSeconds / 60) * 60)"
+                               data-testid="item-pool-recharge-minutes" />
+                        <span class="small">minutes</span>
+                    }
+                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemovePool(index)" title="Remove this pool">
+                        <i class="bi bi-x"></i>
+                    </button>
+                </div>
+            }
+            @if (KindsFor(null).Any())
+            {
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="AddPool" data-testid="item-pool-add">
+                    <i class="bi bi-plus"></i> Add a pool
+                </button>
+            }
+            <span class="text-danger">@(Vm.GetPropertyInfo(() => Item.PoolsJsonForRules).ErrorText)</span>
+            <small class="text-muted d-block">
+                A battery or an enchantment's charges its items hold (a light's fuel is its burn time, above). Powers spend them;
+                the GM sets an item's amount from the character's inventory.
+            </small>
+        </td>
+    </tr>
+
     @* How long using it takes (design/ACTIONS.md "How Long an Action Takes"); switching an effect on is the effect's own setting *@
     <tr>
         <td>@(Vm.GetPropertyInfo(() => Item.UseTakes).FriendlyName)</td>
@@ -183,6 +239,48 @@
 </table>
 
 @code {
+    // ----- Powers stage 2c: the item's pools other than fuel -----
+
+    /// <summary>The kinds a pool row can be: its own and those the item doesn't have yet.</summary>
+    private IEnumerable<string> KindsFor(string? own)
+    {
+        var taken = Item.GetPools().Select(p => p.Kind).ToHashSet();
+        return Threa.Dal.Dto.ItemPoolKinds.Offered.Where(k => k == own || !taken.Contains(k));
+    }
+
+    private void ChangePool(int index, Action<Threa.Dal.Dto.ItemPoolDefinition> change)
+    {
+        var pools = Item.GetPools();
+        if (index < 0 || index >= pools.Count)
+            return;
+        change(pools[index]);
+        if (pools[index].Recharge == Threa.Dal.Dto.ItemPoolRecharge.OverTime && pools[index].RechargeSeconds <= 0)
+        {
+            pools[index].RechargeAmount = Math.Max(1, pools[index].RechargeAmount);
+            pools[index].RechargeSeconds = 60 * 60;
+        }
+        Item.SetPools(pools);
+    }
+
+    private void AddPool()
+    {
+        var pools = Item.GetPools();
+        if (KindsFor(null).FirstOrDefault() is not { } kind)
+            return;
+        pools.Add(new Threa.Dal.Dto.ItemPoolDefinition { Kind = kind, Max = 1 });
+        Item.SetPools(pools);
+    }
+
+    private void RemovePool(int index)
+    {
+        var pools = Item.GetPools();
+        if (index >= 0 && index < pools.Count)
+            pools.RemoveAt(index);
+        Item.SetPools(pools);
+    }
+
+    private static int ParseInt(object? value, int fallback) => int.TryParse(value?.ToString(), out var n) ? n : fallback;
+
     /// <summary>The page's view model (the rows read their property info from it).</summary>
     [Parameter, EditorRequired]
     public ViewModel<ItemTemplateEdit> Vm { get; set; } = default!;
