@@ -302,6 +302,11 @@ sufficient. yes proceed")
     +1 TV, so driving a little at a time to dodge the wounds gets ever harder.
 75. **Unwilling targets wait for stage 5** (a defense or a resistance roll against the cast); stage 3 casts on
     yourself and willing targets at a fixed TV.
+76. **Targets are told and accept** (Rocky 2026-12-14): every target of a power (one, or many for an area or a
+    chain-lightning sort of power) gets a dialog that tells them what is being put on them and lets them accept it.
+    Not yet built: until then (stage 3a) a cast on another player's character lands at once through a server-made
+    permission for that one character, and harmful effects go only on the caster. It comes with or before stage 5
+    (unwilling targets) and 6 (areas), and is how a willing target says so.
 
 ## Details to settle in their stage
 
@@ -754,7 +759,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
    how chips play.
 5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
-   exchange, and a counter in response to someone's spell (its casting broken or its effect stopped).
+   exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
+   dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
 6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
