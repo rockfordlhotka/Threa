@@ -1,0 +1,197 @@
+@page "/gamemaster/sources"
+@rendermode InteractiveServer
+
+@* The library of outside sources (design/POWERS.md decision 23, "Built (stage 2d)"): another plane, a deity, a power
+   grid. Powers draw on one (a cost from "source:<id>", stage 3) and item pools can recharge from one. How a source
+   stands at a table (a limit, cut off) is that table's GM's, on the GM table. *@
+
+@attribute [Authorize(Roles = "GameMaster,Administrator")]
+
+@using GameMechanics.Powers
+@using Microsoft.AspNetCore.Authorization
+
+@inject IDataPortal<PowerSourceList> listPortal
+@inject IDataPortal<PowerSourceEdit> editPortal
+@inject Threa.Services.RenderModeProvider RenderModeProvider
+
+<div class="info-box d-flex justify-content-between align-items-center">
+    <div>
+        <strong>Outside Sources</strong>
+        @if (sources != null)
+        {
+            <span class="item-meta ms-3">@sources.Count defined</span>
+        }
+    </div>
+    <button class="btn btn-primary btn-sm" disabled="@busy" @onclick="NewAsync" data-testid="source-new">Add New Source</button>
+</div>
+
+<p class="small text-muted">
+    Sources outside characters and items that powers draw on: another plane, a deity, a power grid. Each is unlimited
+    unless a table's GM gives it a limit there; the GM can also cut one off for the table or for one character. Item
+    pools that recharge over time can recharge from a source, only while it is connected.
+</p>
+
+@if (error != null)
+{
+    <div class="alert alert-danger" data-testid="source-error">@error</div>
+}
+
+@if (editing != null)
+{
+    <div class="card mb-3" data-testid="source-form">
+        <div class="card-body">
+            <table class="table table-sm mb-0">
+                <tbody>
+                    <tr>
+                        <td style="width: 10em">Id</td>
+                        <td>
+                            @if (editing.IsNew)
+                            {
+                                <input class="form-control form-control-sm" @bind="editing.Id" @bind:event="oninput" @bind:after="Changed"
+                                       placeholder="solara, plane-of-fire, grid" data-testid="source-id" />
+                            }
+                            else
+                            {
+                                <input class="form-control form-control-sm" value="@editing.Id" disabled />
+                            }
+                            <small class="text-danger">@ErrorFor(PowerSourceEdit.IdProperty)</small>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Name</td>
+                        <td>
+                            <input class="form-control form-control-sm" @bind="editing.Name" @bind:event="oninput" @bind:after="Changed" data-testid="source-name" />
+                            <small class="text-danger">@ErrorFor(PowerSourceEdit.NameProperty)</small>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Kind of power</td>
+                        <td>
+                            <select class="form-select form-select-sm" style="max-width: 12em" @bind="editing.Tag" @bind:after="Changed" data-testid="source-tag">
+                                @foreach (var tag in PowerTags.All)
+                                {
+                                    <option value="@tag">@tag</option>
+                                }
+                            </select>
+                            <small class="text-muted">What can suppress it (stage 11).</small>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Description</td>
+                        <td><textarea class="form-control form-control-sm" rows="3" @bind="editing.Description" @bind:after="Changed" data-testid="source-description"></textarea></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer">
+            <button class="btn btn-primary btn-sm" disabled="@(busy || !editing.IsSavable)" @onclick="SaveAsync" data-testid="source-save">Save</button>
+            <button class="btn btn-secondary btn-sm ms-2" @onclick="() => editing = null">Cancel</button>
+        </div>
+    </div>
+}
+
+@if (sources == null)
+{
+    <div class="item-meta">Loading sources...</div>
+}
+else if (sources.Count == 0)
+{
+    <div class="card"><div class="card-body text-muted">No outside sources yet.</div></div>
+}
+else
+{
+    <div class="card">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0">
+                <thead><tr><th>Name</th><th>Id</th><th>Kind</th><th>Description</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var source in sources)
+                    {
+                        <tr data-testid="source-row" data-source="@source.Id">
+                            <td>@source.Name</td>
+                            <td><code>@source.Id</code></td>
+                            <td>@source.Tag</td>
+                            <td class="small">@source.Description</td>
+                            <td class="text-nowrap">
+                                <button class="btn btn-link btn-sm p-0" disabled="@busy" @onclick="() => EditAsync(source.Id)">Edit</button>
+                                |
+                                <button class="btn btn-link btn-sm p-0 text-negative" disabled="@busy" @onclick="() => DeleteAsync(source)"
+                                        data-testid="source-delete">Delete</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private PowerSourceList? sources;
+    private PowerSourceEdit? editing;
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RenderModeProvider.GetRenderMode(this).ToString().Contains("Interactive"))
+            return;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            sources = await listPortal.FetchAsync();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    private void Changed() => StateHasChanged();
+
+    private string? ErrorFor(Csla.Core.IPropertyInfo property) =>
+        editing?.BrokenRulesCollection.FirstOrDefault(r => r.Property == property.Name && r.Severity == Csla.Rules.RuleSeverity.Error)?.Description;
+
+    private Task NewAsync() => RunAsync(async () => editing = await editPortal.CreateAsync());
+
+    private Task EditAsync(string id) => RunAsync(async () => editing = await editPortal.FetchAsync(id));
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        if (editing == null)
+            return;
+        editing = await editing.SaveAsync();
+        editing = null;
+        await LoadAsync();
+    });
+
+    private Task DeleteAsync(PowerSourceInfo source) => RunAsync(async () =>
+    {
+        await editPortal.DeleteAsync(source.Id);
+        if (editing?.Id == source.Id)
+            editing = null;
+        await LoadAsync();
+    });
+
+    private async Task RunAsync(Func<Task> work)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

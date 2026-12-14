@@ -357,7 +357,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
                 Max = p.Max,
                 Recharge = p.Recharge,
                 RechargeAmount = p.Recharge == ItemPoolRecharge.OverTime ? p.RechargeAmount : 0,
-                RechargeSeconds = p.Recharge == ItemPoolRecharge.OverTime ? p.RechargeSeconds : 0
+                RechargeSeconds = p.Recharge == ItemPoolRecharge.OverTime ? p.RechargeSeconds : 0,
+                RechargeSource = p.Recharge == ItemPoolRecharge.OverTime && !string.IsNullOrWhiteSpace(p.RechargeSource) ? p.RechargeSource : null
             })
             .ToList());
 

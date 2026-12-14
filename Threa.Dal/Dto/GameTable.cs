@@ -71,6 +71,13 @@ public class GameTable
     public Dictionary<string, int> ManaLeans { get; set; } = [];
 
     /// <summary>
+    /// How each outside source stands at this table (design/POWERS.md "Built (stage 2d)"), by source id: a limit, the
+    /// amount left, when it is cut off. A source not listed is unlimited and connected. Changed only by
+    /// <c>ITableDal.SetPowerSourceStateAsync</c> (one field in place; a table save keeps it).
+    /// </summary>
+    public Dictionary<string, PowerSourceState> Sources { get; set; } = [];
+
+    /// <summary>
     /// The table's active scene (design/BATTLE_MAP.md "Scene"), or null for none: the map is optional.
     /// Its own column, not part of the JSON: set only by <see cref="ITableDal.SetActiveSceneAsync"/>,
     /// so a table save from an older copy can't undo it.

@@ -118,6 +118,13 @@ public interface ITableDal
     Task SetManaLeanAsync(Guid tableId, string schoolId, int lean);
 
     /// <summary>
+    /// Sets how outside source <paramref name="sourceId"/> stands at the table (<see cref="GameTable.Sources"/>), or
+    /// removes its entry when <paramref name="state"/> is null (unlimited and connected). One field, set in place, as
+    /// <see cref="SetManaLeanAsync"/>. Throws <see cref="NotFoundException"/> when there is no such table.
+    /// </summary>
+    Task SetPowerSourceStateAsync(Guid tableId, string sourceId, PowerSourceState? state);
+
+    /// <summary>
     /// Resets all character connection statuses to Disconnected.
     /// Called on application startup since no circuits exist yet.
     /// </summary>

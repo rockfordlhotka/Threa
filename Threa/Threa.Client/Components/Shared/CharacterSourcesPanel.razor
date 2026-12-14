@@ -1,0 +1,132 @@
+@* Outside sources for one character at a table (design/POWERS.md "Built (stage 2d)"): whether each is connected for
+   them, and the GM's cut-off of this character alone (a priest out of favor; CharacterSourceCutOffSetter). The table's
+   own cut-offs are set on the GM table's Sources card. *@
+
+@using GameMechanics
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+
+@inject IDataPortal<PowerSourceList> sourceListPortal
+@inject IDataPortal<GameMechanics.GamePlay.CharacterSourceCutOffSetter> cutOffPortal
+@inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
+@inject GameMechanics.Messaging.IActivityLogService activityLog
+
+@if (sources == null)
+{
+    <p class="small text-muted mb-0">Loading sources...</p>
+}
+else if (sources.Count == 0)
+{
+    <p class="small text-muted mb-0" data-testid="no-sources">No outside sources yet (Game Master: Outside Sources).</p>
+}
+else
+{
+    @foreach (var source in sources)
+    {
+        var tableOff = Character.TableSource(source.Id)?.Outages.At(Character.CurrentGameTimeSeconds);
+        var ownOff = Character.SourceCutOffs(source.Id).At(Character.CurrentGameTimeSeconds);
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1" data-testid="character-source" data-source="@source.Id">
+            <span class="flex-grow-1 small"><strong>@source.Name</strong>
+                <span class="text-muted" data-testid="character-source-status">
+                    @(tableOff != null ? "cut off at the table" : ownOff != null ? CutOffText(ownOff) : "connected")
+                </span>
+            </span>
+            @if (ownOff != null)
+            {
+                <button class="btn btn-sm btn-outline-success" disabled="@busy" @onclick="() => SetAsync(source, false)"
+                        data-testid="character-source-restore">Restore</button>
+            }
+            else
+            {
+                <select class="form-select form-select-sm" style="width: 10em" @bind="durations[source.Id]" data-testid="character-source-for">
+                    @foreach (var (seconds, label) in PowerSources.CutOffChoices)
+                    {
+                        <option value="@seconds">@label</option>
+                    }
+                </select>
+                <button class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => SetAsync(source, true)"
+                        data-testid="character-source-cut-off">Cut off</button>
+            }
+        </div>
+    }
+    @if (error != null)
+    {
+        <div class="alert alert-danger py-1 small mt-2 mb-0">@error</div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CharacterEdit Character { get; set; } = default!;
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [CascadingParameter] public Threa.Services.ICharacterOwner? Owner { get; set; }
+
+    private PowerSourceList? sources;
+    private readonly Dictionary<string, long> durations = new();
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            sources = await sourceListPortal.FetchAsync();
+            foreach (var source in sources)
+                durations[source.Id] = 0;
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    private string CutOffText(Threa.Dal.Dto.SourceOutage outage) =>
+        outage.Until is { } until
+            ? $"cut off for {PowerSources.DescribeSeconds(until - Character.CurrentGameTimeSeconds)}"
+            : "cut off";
+
+    private async Task SetAsync(PowerSourceInfo source, bool cutOff)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var seconds = cutOff ? durations.GetValueOrDefault(source.Id) : 0;
+            var failure = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => cutOffPortal.ExecuteAsync(TableId, Character.Id, source.Id, cutOff, seconds));
+            if (failure != null)
+            {
+                error = Threa.Services.UserErrors.Describe(failure);
+                return;
+            }
+            var description = cutOff ? $"{Character.Name} is cut off from {source.Name}." : $"{Character.Name} can draw on {source.Name} again.";
+            // GM-only: the GM decides when the player learns of it (a power that draws on the source tells them)
+            activityLog.Publish(new GameMechanics.Messaging.ActivityLogMessage
+            {
+                TableId = TableId,
+                Message = description,
+                Source = "GM",
+                Category = GameMechanics.Messaging.ActivityCategory.Effect,
+                GmOnly = true
+            });
+            await timeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage
+            {
+                CharacterId = Character.Id,
+                UpdateType = GameMechanics.Messaging.CharacterUpdateType.StatsChanged,
+                CampaignId = TableId.ToString(),
+                SourceId = "GM",
+                Description = description
+            });
+            if (Owner == null)
+                await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

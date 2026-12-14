@@ -51,6 +51,7 @@ internal static class SchemaInitializer
         new(26, "Powers: the Dark school, and a mana gathering skill for every school", AddDarkSchoolAndManaSkills),
         new(27, "Powers: a database that ran migration 26 before its school was renamed gets Dark, not Shadow", RenameShadowSchoolToDark),
         new(28, "Powers: a light's burn time becomes its item's fuel pool (templates and items)", MoveBurnTimeToFuelPools),
+        new(29, "Powers: the library of outside sources (a plane, a deity, a power grid)", CreatePowerSources),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -977,6 +978,18 @@ internal static class SchemaInitializer
                     'fuel', json_object('Current', json_extract(Json, '$.BurnSeconds'), 'AsOfSeconds', 0)))
                 WHERE json_type(Json, '$.BurnSeconds') = 'integer';
             UPDATE CharacterItems SET Json = json_remove(Json, '$.BurnSeconds') WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL;");
+    }
+
+    // design/POWERS.md "Built (stage 2d)": the staff's library of outside sources. How each stands at a table is in the
+    // table's JSON ($.Sources), a character's cut-offs in the character's ($.SourceOutages)
+    private static void CreatePowerSources(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS PowerSources (
+                Id TEXT NOT NULL PRIMARY KEY,
+                Name TEXT NOT NULL,
+                Json TEXT NOT NULL
+            );");
     }
 
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)

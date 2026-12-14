@@ -1535,6 +1535,9 @@ namespace GameMechanics
         nameof(PendingLinkedEffectRemovalsJson),
         nameof(Pools),
         nameof(PoolsJson),
+        nameof(SourceOutagesJson),
+        nameof(TableSourcesJson),
+        nameof(Threa.Dal.Dto.Character.SourceOutages),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
         nameof(OriginalSkillLevels),
@@ -1586,7 +1589,10 @@ namespace GameMechanics
     {
       _walletPortal = walletPortal;
       var existing = await dal.GetCharacterAsync(id);
-      LoadProperty(TableIdsProperty, string.Join(',', (await tableDal.GetTablesForCharacterAsync(id)).Select(t => t.Id)));
+      var tables = await tableDal.GetTablesForCharacterAsync(id);
+      LoadProperty(TableIdsProperty, string.Join(',', tables.Select(t => t.Id)));
+      // Outside sources as they stand at its table (design/POWERS.md stage 2d) and its own cut-offs
+      LoadSources(existing, tables.FirstOrDefault());
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);
@@ -1695,6 +1701,7 @@ namespace GameMechanics
         skillPortal.UpdateChild(Skills, toSave.Skills);
         walletPortal.UpdateChild(Wallet, toSave.Wallet);
         toSave.Pools = StoredPools();
+        toSave.SourceOutages = StoredSourceOutages();
       }
       var result = await dal.SaveCharacterAsync(toSave);
       Id = result.Id;
@@ -1791,6 +1798,7 @@ namespace GameMechanics
         bool storedWalletEmpty = existing.Wallet.Count == 0;
         walletPortal.UpdateChild(Wallet, existing.Wallet);
         existing.Pools = StoredPools();
+        existing.SourceOutages = StoredSourceOutages();
         if (storedWalletEmpty)
         {
           foreach (var entry in Wallet)

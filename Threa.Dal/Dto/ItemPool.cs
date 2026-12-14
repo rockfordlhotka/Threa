@@ -57,6 +57,12 @@ public class ItemPoolDefinition
 
     /// <summary>Every how many game seconds <see cref="RechargeAmount"/> comes back (over time).</summary>
     public int RechargeSeconds { get; set; }
+
+    /// <summary>
+    /// The outside source it recharges from (<see cref="PowerSource.Id"/>; over time), or null for none: then it
+    /// recharges only while that source is connected for its character (design/POWERS.md "Built (stage 2d)").
+    /// </summary>
+    public string? RechargeSource { get; set; }
 }
 
 /// <summary>

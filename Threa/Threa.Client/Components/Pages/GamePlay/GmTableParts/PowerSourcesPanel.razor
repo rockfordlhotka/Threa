@@ -1,0 +1,199 @@
+@* Outside sources at this table (design/POWERS.md decision 23, "Built (stage 2d)"): how each stands here (unlimited, or
+   a limit shared by everything at the table, with its recharge), and cutting one off (a planar disruption, a blackout)
+   or restoring it. PowerSourceStateSetter and PowerSourceCutOffSetter; players' Play pages read their character again. *@
+
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+@using GameMechanics.Messaging
+
+@inject IDataPortal<PowerSourceList> sourceListPortal
+@inject IDataPortal<GameMechanics.GamePlay.PowerSourceStateSetter> stateSetterPortal
+@inject IDataPortal<GameMechanics.GamePlay.PowerSourceCutOffSetter> cutOffPortal
+@inject ITimeEventPublisher timeEventPublisher
+@inject IActivityLogService activityLog
+
+@if (sources == null && error != null)
+{
+    @* The library couldn't be read: say so rather than show nothing *@
+    <div class="alert alert-danger py-1 small mb-3" data-testid="power-sources-error">Outside sources: @error</div>
+}
+else if (sources is { Count: > 0 })
+{
+    <div class="card mb-3" data-testid="power-sources">
+        <div class="card-header">
+            <strong><i class="bi bi-brightness-high me-1"></i>OUTSIDE SOURCES</strong>
+        </div>
+        <div class="card-body">
+            <p class="small mb-2" style="color: var(--color-text-muted);">
+                A plane, a deity, a power grid: unlimited unless you give one a limit here, which everything at the table
+                drawing on it shares. Cut off, nothing draws on it and items stop recharging from it.
+            </p>
+            @foreach (var source in sources)
+            {
+                var state = Table.Source(source.Id);
+                var now = Table.CurrentTimeSeconds;
+                var cutOff = state?.Outages.At(now) != null;
+                <div class="border-bottom pb-2 mb-2" data-testid="power-source" data-source="@source.Id">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <strong class="flex-grow-1 small">@source.Name</strong>
+                        <span class="small @(cutOff ? "text-negative" : "")" data-testid="power-source-status">@PowerSources.Describe(state, now)</span>
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="() => ToggleEdit(source.Id, state, now)"
+                                data-testid="power-source-limit-edit" title="Set a limit">
+                            <i class="bi bi-sliders"></i>
+                        </button>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                        @if (cutOff)
+                        {
+                            <button class="btn btn-sm btn-outline-success" disabled="@busy" @onclick="() => CutOffAsync(source, false)"
+                                    data-testid="power-source-restore">Restore</button>
+                        }
+                        else
+                        {
+                            <select class="form-select form-select-sm" style="width: 10em" @bind="durations[source.Id]" data-testid="power-source-for">
+                                @foreach (var (seconds, label) in PowerSources.CutOffChoices)
+                                {
+                                    <option value="@seconds">@label</option>
+                                }
+                            </select>
+                            <button class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => CutOffAsync(source, true)"
+                                    data-testid="power-source-cut-off">Cut off</button>
+                        }
+                    </div>
+                    @if (editing == source.Id)
+                    {
+                        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small" data-testid="power-source-limit">
+                            <div class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" id="limited-@source.Id" @bind="limited" data-testid="power-source-limited" />
+                                <label class="form-check-label" for="limited-@source.Id">Limited to</label>
+                            </div>
+                            @if (limited)
+                            {
+                                <input type="number" class="form-control form-control-sm" style="width: 6em" min="1" max="@PowerSources.MaxAmount"
+                                       @bind="max" data-testid="power-source-max" />
+                                <span>holding</span>
+                                <input type="number" class="form-control form-control-sm" style="width: 6em" min="0"
+                                       @bind="current" data-testid="power-source-current" />
+                                <span>+</span>
+                                <input type="number" class="form-control form-control-sm" style="width: 5em" min="0"
+                                       @bind="rechargeAmount" data-testid="power-source-recharge-amount" />
+                                <span>every</span>
+                                <input type="number" class="form-control form-control-sm" style="width: 5em" min="0"
+                                       @bind="rechargeMinutes" data-testid="power-source-recharge-minutes" />
+                                <span>min (0: no recharge)</span>
+                            }
+                            <button class="btn btn-sm btn-primary" disabled="@busy" @onclick="() => SetLimitAsync(source)"
+                                    data-testid="power-source-limit-set">Set</button>
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editing = null">Cancel</button>
+                        </div>
+                    }
+                </div>
+            }
+            @if (error != null)
+            {
+                <div class="alert alert-danger py-1 small mt-2 mb-0">@error</div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public GameMechanics.GamePlay.TableEdit Table { get; set; } = default!;
+
+    /// <summary>After a change: the page reads the table again.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private PowerSourceList? sources;
+    private readonly Dictionary<string, long> durations = new();
+    private string? editing;
+    private bool limited;
+    private int max, current, rechargeAmount, rechargeMinutes;
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            sources = await sourceListPortal.FetchAsync();
+            foreach (var source in sources)
+                durations[source.Id] = 0;
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    private void ToggleEdit(string sourceId, Threa.Dal.Dto.PowerSourceState? state, long now)
+    {
+        if (editing == sourceId)
+        {
+            editing = null;
+            return;
+        }
+        editing = sourceId;
+        limited = state?.Max != null;
+        max = state?.Max ?? 10;
+        current = PowerSources.Current(state, now) ?? max;
+        rechargeAmount = state?.RechargeAmount ?? 0;
+        rechargeMinutes = (state?.RechargeSeconds ?? 0) / 60;
+    }
+
+    private async Task SetLimitAsync(PowerSourceInfo source)
+    {
+        var limit = limited ? max : GameMechanics.GamePlay.PowerSourceStateSetter.Unlimited;
+        var amount = limited ? current : 0;
+        var rechargeSeconds = limited && rechargeAmount > 0 ? rechargeMinutes * 60 : 0;
+        var recharge = limited && rechargeSeconds > 0 ? rechargeAmount : 0;
+        if (PowerSources.LimitRefusal(limited ? max : null, amount, recharge, rechargeSeconds) is { } refusal)
+        {
+            error = refusal;
+            return;
+        }
+        await RunAsync(() => stateSetterPortal.ExecuteAsync(Table.Id, source.Id, limit, amount, recharge, rechargeSeconds),
+            limited ? $"{source.Name} is limited here: {amount} of {max}." : $"{source.Name} is unlimited here.", gmOnly: true);
+        if (error == null)
+            editing = null;
+    }
+
+    private Task CutOffAsync(PowerSourceInfo source, bool cutOff)
+    {
+        var seconds = cutOff ? durations.GetValueOrDefault(source.Id) : 0;
+        var label = PowerSources.CutOffChoices.FirstOrDefault(c => c.Seconds == seconds).Label ?? "";
+        return RunAsync(() => cutOffPortal.ExecuteAsync(Table.Id, source.Id, cutOff, seconds),
+            cutOff ? $"{source.Name} is cut off {label}." : $"{source.Name} is restored.", gmOnly: false);
+    }
+
+    private async Task RunAsync(Func<Task> change, string logLine, bool gmOnly)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            await change();
+            await timeEventPublisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = Table.Id,
+                UpdateType = GameMechanics.GamePlay.PowerSourceChanges.UpdateType
+            });
+            activityLog.Publish(new ActivityLogMessage
+            {
+                TableId = Table.Id,
+                Message = logLine,
+                Source = "GM",
+                Category = ActivityCategory.Effect,
+                GmOnly = gmOnly
+            });
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

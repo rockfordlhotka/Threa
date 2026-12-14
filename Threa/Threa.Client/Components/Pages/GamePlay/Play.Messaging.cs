@@ -262,6 +262,10 @@ public partial class Play
                 // The GM leaned a school's gathering here: the Magic tab's TVs read the table
                 else if (e.UpdateType == GameMechanics.GamePlay.ManaLeanSetter.UpdateType)
                     table = await tablePortal.FetchAsync(table.Id);
+                // The GM changed an outside source here: the character carries how its table's sources stand (items'
+                // recharge from one)
+                else if (e.UpdateType == GameMechanics.GamePlay.PowerSourceChanges.UpdateType)
+                    await ReloadCharacterAfterSavesAsync();
                 StateHasChanged();
             }
             catch (Exception ex)
