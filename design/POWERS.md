@@ -265,7 +265,8 @@ sufficient. yes proceed")
     table's VIT and wounds (GAME_RULES_SPECIFICATION.md "Damage to Health Pools": 4 VIT gives 1 wound, 10 gives 2,
     15 gives 3, 20 gives 4), on the **torso** (overexertion; two torso wounds already mean breathing trouble and
     more FAT drain). "At once" is one use of Drive: its FAT is there at once and its VIT comes through the damage
-    pool (decision 67), and the wounds come with that one use's VIT (Rocky 2026-12-13: "let's follow the damage
+    pool (decision 67), and the wounds that one use's VIT gives go on at once, as a hit's do while its VIT is still
+    pending (Rocky 2026-12-13: "let's follow the damage
     table, so 4 VIT causes a wound, as does VIT 10"; "I agree with Drive wounds hitting the torso"). A wound's FAT
     drain and -2 to every action land while the caster is still casting, and it takes hours (or a healer) to go.
 
