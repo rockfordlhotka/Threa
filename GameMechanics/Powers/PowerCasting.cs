@@ -61,6 +61,18 @@ public sealed record CastRequest
 
     /// <summary>The most Drives the cast may make in all (each 1 AP, and +1 TV after the first).</summary>
     public int MaxDrives { get; init; } = 1;
+
+    /// <summary>Skip the power's gestures (+1 TV, decision 36).</summary>
+    public bool SkipGestures { get; init; }
+
+    /// <summary>Skip the power's vocals (+1 TV).</summary>
+    public bool SkipVocals { get; init; }
+
+    /// <summary>Skip the power's components (+1 TV): none are used up.</summary>
+    public bool SkipComponents { get; init; }
+
+    /// <summary>Steps down the time ladder (decision 37: n rounds → ... → a full round → one action), +1 TV each.</summary>
+    public int FasterSteps { get; init; }
 }
 
 /// <summary>A power the character can cast: its skill (level 1 or more), the skill's definition and its power settings.</summary>
@@ -119,6 +131,14 @@ public class CastPayload
     [JsonPropertyName("maxDrives")]
     public int MaxDrives { get; set; }
 
+    /// <summary>The TV the cast's action options added (<see cref="PowerOptions.ExtraTV"/>).</summary>
+    [JsonPropertyName("extraTV")]
+    public int ExtraTV { get; set; }
+
+    /// <summary>A subtle cast (decision 39): its lines are the GM's only.</summary>
+    [JsonPropertyName("subtle")]
+    public bool Subtle { get; set; }
+
     /// <summary>The Drives already made for this cast (paying X): the next is that much harder.</summary>
     [JsonPropertyName("drivesMade")]
     public int DrivesMade { get; set; }
@@ -139,8 +159,15 @@ public sealed class PowerCastRefusedException(string message) : InvalidOperation
 /// <param name="TargetChanged">Whether something landed on a target other than the caster (its page reloads).</param>
 /// <param name="SourcesSpent">Outside sources whose table state the cast drew down (their cards reload).</param>
 /// <param name="GmOnly">Whether the table's log line is the GM's only (an NPC players can't see is involved).</param>
+/// <param name="Subtle">A subtle cast (decision 39): <see cref="Message"/> is the GM's only, and the table's log gets
+/// <see cref="PlayersMessage"/>, which doesn't name the caster.</param>
 public sealed record PowerCastOutcome(string Message, bool Started, bool? Succeeded, int? SuccessValue,
-    string? ConcentrationNote, int TargetId, bool TargetChanged, IReadOnlyList<string> SourcesSpent, bool GmOnly = false);
+    string? ConcentrationNote, int TargetId, bool TargetChanged, IReadOnlyList<string> SourcesSpent, bool GmOnly = false,
+    bool Subtle = false)
+{
+    /// <summary>A subtle cast's line for the players (null otherwise): what can be seen, without the caster.</summary>
+    public string? PlayersMessage { get; init; }
+}
 
 /// <summary>
 /// Casting a power (design/POWERS.md "Stage 3a"; decisions 3-5, 8, 9, 31, 50, 73 and 75): what can be cast, on whom,
@@ -255,6 +282,8 @@ public static class PowerCasting
             return $"Pick the mana pool {power.Name}'s generic points come from.";
         if (PoweringRefusal(power, request) is { } powering)
             return powering;
+        if (PowerOptions.Refusal(caster, power, request) is { } options)
+            return options;
 
         foreach (var (pool, amount) in PoolSpends(power.Power, request))
         {
@@ -270,8 +299,9 @@ public static class PowerCasting
                 return poolRefusal;
         }
 
-        if (power.TakesRounds > 0
-            && FullRoundActions.Refusal(caster, CombatService.LongActionWhat(power.Name, power.TakesRounds)) is { } fullRound)
+        var rounds = PowerOptions.RoundsWith(power, request.FasterSteps);
+        if (rounds > 0
+            && FullRoundActions.Refusal(caster, CombatService.LongActionWhat(power.Name, rounds)) is { } fullRound)
             return fullRound;
         var total = TotalCost(power.Power, request);
         if (!caster.ActionPoints.CanPay(total))

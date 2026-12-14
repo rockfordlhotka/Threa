@@ -143,6 +143,49 @@
                         }
                     </div>
 
+                    @if (selected.Power.Check.Kind != PowerCheckKind.None
+                         && (PowerOptions.HasGestures(selected.Power) || PowerOptions.HasVocals(selected.Power)
+                             || PowerOptions.HasComponents(selected.Power) || selected.TakesRounds > 0))
+                    {
+                        var blocked = PowerOptions.Blocked(Character);
+                        <div class="mb-2" data-testid="power-options">
+                            <div class="small">Cast with less (+1 TV each): TV @(selected.Power.Check.TV + PowerOptions.ExtraTV(selected.Power, request))</div>
+                            <div class="d-flex flex-wrap gap-3">
+                                @if (PowerOptions.HasGestures(selected.Power))
+                                {
+                                    <label class="mb-0"><input type="checkbox" @bind="skipGestures" data-testid="power-skip-gestures" /> Skip gestures
+                                        @if (blocked.TryGetValue(PowerRequirementNames.Gestures, out var why)) { <span class="text-danger small">(blocked: @why)</span> }</label>
+                                }
+                                @if (PowerOptions.HasVocals(selected.Power))
+                                {
+                                    <label class="mb-0"><input type="checkbox" @bind="skipVocals" data-testid="power-skip-vocals" /> Skip vocals
+                                        @if (blocked.TryGetValue(PowerRequirementNames.Vocals, out var why)) { <span class="text-danger small">(blocked: @why)</span> }</label>
+                                }
+                                @if (PowerOptions.HasComponents(selected.Power))
+                                {
+                                    <label class="mb-0"><input type="checkbox" @bind="skipComponents" data-testid="power-skip-components" /> Skip components
+                                        @if (blocked.TryGetValue(PowerRequirementNames.Components, out var why)) { <span class="text-danger small">(blocked: @why)</span> }</label>
+                                }
+                                @if (selected.TakesRounds > 0)
+                                {
+                                    <label class="mb-0">Faster by
+                                        <select class="form-select form-select-sm d-inline-block w-auto" @bind="fasterSteps" data-testid="power-faster">
+                                            @for (var step = 0; step <= selected.TakesRounds; step++)
+                                            {
+                                                var left = selected.TakesRounds - step;
+                                                <option value="@step">@step (@(left == 0 ? "one action" : left == 1 ? "a full round" : $"{left} rounds"))</option>
+                                            }
+                                        </select>
+                                    </label>
+                                }
+                            </div>
+                            @if (PowerOptions.IsSubtle(selected.Power, request))
+                            {
+                                <div class="small text-muted">Subtle: no gestures and no vocals, so the table's log won't name you.</div>
+                            }
+                        </div>
+                    }
+
                     @if (selected.Power.VariableCost || selected.Power.Pump.Fatigue)
                     {
                         var xBuys = selected.Power.VariableCost ? $"X buys {PowerCasting.DescribeBuys(PowerCasting.BuysNow(selected.Power))} a point. " : "";
@@ -250,6 +293,10 @@
     private string pumpPool = FatChoice;
     private int driveVitality;
     private int maxDrives = 1;
+    private bool skipGestures;
+    private bool skipVocals;
+    private bool skipComponents;
+    private int fasterSteps;
     private bool busy;
     private string? message;
     private string? error;
@@ -301,6 +348,10 @@
         pumpPool = FatChoice;
         driveVitality = 0;
         maxDrives = 1;
+        skipGestures = false;
+        skipVocals = false;
+        skipComponents = false;
+        fasterSteps = 0;
         error = null;
         message = null;
     }
@@ -323,7 +374,11 @@
         Pump = pump,
         PumpPool = pumpPool == FatChoice ? null : pumpPool,
         DriveVitality = driveVitality,
-        MaxDrives = maxDrives
+        MaxDrives = maxDrives,
+        SkipGestures = skipGestures,
+        SkipVocals = skipVocals,
+        SkipComponents = skipComponents,
+        FasterSteps = fasterSteps
     };
 
     private void Log(Guid tableId, string text, string source, GameMechanics.Messaging.ActivityCategory category, bool gmOnly) =>
@@ -371,10 +426,13 @@
             selected = null;
             if (Table != null)
             {
-                // GM-only when an NPC players can't see is involved
+                // GM-only when an NPC players can't see is involved; a subtle cast names its caster to the GM only, and
+                // the players see what landed, if anything, with no caster named (powers decision 39)
                 if (outcome.ConcentrationNote != null)
-                    Log(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect, outcome.GmOnly);
-                Log(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action, outcome.GmOnly);
+                    Log(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect, outcome.GmOnly || outcome.Subtle);
+                Log(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action, outcome.GmOnly || outcome.Subtle);
+                if (outcome.PlayersMessage != null && !outcome.GmOnly)
+                    Log(Table.Id, outcome.PlayersMessage, "Unseen", GameMechanics.Messaging.ActivityCategory.Effect, false);
                 // The target's page shows what landed; the sources' cards their amounts
                 if (outcome.TargetChanged)
                     await timeEventPublisher.PublishCharacterUpdateAsync(new GameMechanics.Messaging.CharacterUpdateMessage

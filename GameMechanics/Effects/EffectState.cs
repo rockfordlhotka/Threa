@@ -83,6 +83,13 @@ public class EffectState
     public Threa.Dal.Dto.EffectVisionDto? Vision { get; set; }
 
     /// <summary>
+    /// The casting requirements the effect takes away from its character (design/POWERS.md "Suppression": gagged,
+    /// no vocals; bound, no gestures; no components to hand): <see cref="Powers.PowerRequirementNames"/>. A power
+    /// whose requirement is blocked can still be cast by skipping it (+1 TV). Null: none.
+    /// </summary>
+    public List<string>? BlocksRequirements { get; set; }
+
+    /// <summary>
     /// Behavior tags that activate different handlers.
     /// Examples: ["modifier", "end-of-round-trigger", "narrative", "equipment-driven"]
     /// </summary>
@@ -153,7 +160,7 @@ public class EffectState
     [
         nameof(Description), nameof(ASModifier), nameof(AttributeModifiers), nameof(SkillModifiers),
         nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick),
-        nameof(Light), nameof(Vision)
+        nameof(Light), nameof(Vision), nameof(BlocksRequirements)
     ];
 
     /// <summary>

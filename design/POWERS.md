@@ -6,7 +6,8 @@ a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-p
 mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on items ([Built (stage
 2c)](#built-stage-2c-pools-on-items)), stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources)),
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
-and stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), and stage 3c, a cast's
+action options ([Built (stage 3c)](#built-stage-3c-action-options)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -771,6 +772,28 @@ screen). The rules are `PowerDrive` and `PowerPaying` (`GameMechanics/Powers/Pow
   after seeing the roll) could come later.
 - **Not yet:** power buying damage (stage 5), the healing-like-treatment power's pump, a standalone Drive outside a cast.
 
+## Built (stage 3c): action options
+
+Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules are `PowerOptions` and
+`PowerRequirementNames` (`GameMechanics/Powers/PowerOptions.cs`); `PowerCastingService` applies them.
+
+- **Options, +1 TV each** (`PowerOptions.ExtraTV`): skip the power's gestures, vocals or components (only what the power
+  has counts), and come down the time ladder a step at a time (`CastRequest.FasterSteps`: n rounds → n-1 ... → a full
+  round → one action; at most the power's rounds). The roll is against the power's TV plus them; a cast that still takes
+  rounds carries the extra TV to when it completes (`CastPayload.ExtraTV`). A power with no roll takes no options.
+- **Components** (`PowerRequirements.Components`) are used up when cast, whatever the roll, from the caster's items not
+  in use (`ItemManagementService.UpdateItemAsync`, one from a stack at a time); without enough to hand the cast is
+  refused unless they're skipped. Skipped, none are used.
+- **Blocked requirements:** an effect can take requirements away from its character (`EffectState.BlocksRequirements`:
+  gestures, vocals, components; the effect form's "Blocks casting's" boxes, so a Gagged or Bound condition is a template
+  the GM makes). A power whose blocked requirement isn't skipped is refused with the effect's name and the skip to take.
+- **A subtle cast** (decision 39): made with no gestures and no vocals (skipped, or the power has none). The cast's line
+  and any concentration note are the GM's only; players get "Something takes hold of Bo: ..." when something landed
+  (`PowerCastOutcome.Subtle`, `PlayersMessage`), and a subtle cast's completion line in the time system is the GM's only.
+- **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
+  with them, and whether the cast is subtle.
+- **Not yet:** instants as reactions (decision 38, with stage 5), suppression by tag (stage 11), the NPC agent (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -787,7 +810,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    (skipping requirements and shortening casting time down the ladder, +1 TV each; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table. Four PRs (decision 73):
-   **3a casting (built)**, **3b powering and Drive (built)**, 3c action options, 3d items.
+   **3a casting (built)**, **3b powering and Drive (built)**, **3c action options (built)**, 3d items.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.

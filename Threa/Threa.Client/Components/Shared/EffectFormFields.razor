@@ -81,6 +81,21 @@
     <EffectVisionFields @bind-Value="Form.Vision" Disabled="@Disabled" />
 </div>
 
+@* Powers stage 3c: casting requirements it takes away (gagged: vocals; bound: gestures) *@
+<div class="mb-3" data-testid="effect-blocks">
+    <label class="form-label mb-0">Blocks casting's</label>
+    <div class="d-flex gap-3">
+        @foreach (var requirement in GameMechanics.Powers.PowerRequirementNames.All)
+        {
+            <label class="mb-0">
+                <input type="checkbox" checked="@Form.BlocksRequirements.Contains(requirement)" disabled="@Disabled"
+                       @onchange="e => SetBlocks(requirement, e.Value is true)" /> @requirement
+            </label>
+        }
+    </div>
+    <div class="small text-muted">A caster can still cast by skipping what's blocked, at +1 TV each.</div>
+</div>
+
 @* Stage 25: the battle map effect played at the character's token when it's put on them *@
 @if (ShowMapEffect)
 {
@@ -362,5 +377,14 @@
             newSkillName = "";
             newSkillValue = 1;
         }
+    }
+
+    private Task SetBlocks(string requirement, bool on)
+    {
+        if (on)
+            Form.BlocksRequirements.Add(requirement);
+        else
+            Form.BlocksRequirements.Remove(requirement);
+        return ChangedAsync();
     }
 }

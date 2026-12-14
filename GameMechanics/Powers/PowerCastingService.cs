@@ -7,6 +7,7 @@ using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
+using GameMechanics.Items;
 using GameMechanics.Map;
 using GameMechanics.Security;
 using GameMechanics.Messaging;
@@ -50,13 +51,14 @@ public class PowerCastResolver
     /// The roll: no check just works (SV 0); a fixed-TV check rolls the power's skill AS + <paramref name="boost"/> +
     /// <paramref name="multipleActionPenalty"/> + 4dF+ against its TV.
     /// </summary>
-    public CastRoll Roll(CastablePower power, int boost, int multipleActionPenalty)
+    /// <param name="extraTV">What the cast's action options add to the TV (<see cref="PowerOptions.ExtraTV"/>).</param>
+    public CastRoll Roll(CastablePower power, int boost, int multipleActionPenalty, int extraTV = 0)
     {
         if (power.Power.Check.Kind == PowerCheckKind.None)
             return new CastRoll(true, 0, "no roll");
         var abilityScore = power.Skill.AbilityScore + boost + multipleActionPenalty;
         var roll = _dice.Roll4dFPlus();
-        var tv = power.Power.Check.TV;
+        var tv = power.Power.Check.TV + Math.Max(0, extraTV);
         var sv = abilityScore + roll - tv;
         var text = $"{power.Name} {abilityScore} {(roll < 0 ? "-" : "+")} {Math.Abs(roll)} = {abilityScore + roll} vs TV {tv}, SV {PowerCasting.Signed(sv)}";
         return new CastRoll(sv >= 0, sv, text);
@@ -185,6 +187,13 @@ public class PowerCastResolver
         return new CastLanding(parts, landed);
     }
 
+    /// <summary>
+    /// What players see of a subtle cast (decision 39): what landed on the target, without the caster; null when nothing
+    /// landed (a failure, or nothing to see).
+    /// </summary>
+    public static string? SeenOf(string targetName, CastLanding landing) =>
+        landing.Parts.Count == 0 ? null : $"Something takes hold of {targetName}: {string.Join("; ", landing.Parts)}.";
+
     /// <summary>How a sustained power's drain reads in the message: "sustained for 1 FAT + 1 VIT a round".</summary>
     public static string SustainNote(CastablePower power)
     {
@@ -237,7 +246,7 @@ public class PowerCastResolver
         }
 
         var now = caster.CurrentGameTimeSeconds;
-        var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty);
+        var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty, cast.ExtraTV);
         var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, target.Name, cast.FailRounds);
         PowerPaid pumped = new(0, 0, []);
         if (roll.Succeeded && cast.Pump > 0)
@@ -316,12 +325,19 @@ public class PowerCastingService
     private readonly IServiceScopeFactory _scopes;
     private readonly ApplicationContext _applicationContext;
     private readonly ILogger<PowerCastingService> _logger;
+    private readonly ICharacterItemDal _itemDal;
+    private readonly IItemTemplateDal _itemTemplateDal;
+    private readonly ItemManagementService _items;
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
         IPowerSourceDal sourceDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
         PowerCastResolver resolver, MapQueries mapQueries, IServiceScopeFactory scopes, ApplicationContext applicationContext,
-        ILogger<PowerCastingService> logger)
+        ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
+        ItemManagementService items)
     {
+        _itemDal = itemDal;
+        _itemTemplateDal = itemTemplateDal;
+        _items = items;
         _characterPortal = characterPortal;
         _characterDal = characterDal;
         _tableDal = tableDal;
@@ -379,7 +395,8 @@ public class PowerCastingService
         return cast.Outcome with
         {
             Message = PowerCastResolver.Describe(landing.CasterName, landing.Power.Name, landing.TargetName, landing.Roll, parts),
-            TargetChanged = landed != null
+            TargetChanged = landed != null,
+            PlayersMessage = cast.Outcome.Subtle && landed != null ? PowerCastResolver.SeenOf(landing.TargetName, landed) : null
         };
     }
 
@@ -443,6 +460,22 @@ public class PowerCastingService
         if (PowerCasting.Refusal(caster, power, request, self, SourceRefusal) is { } refusal)
             throw new PowerCastRefusedException(refusal);
 
+        // The components it uses up (unless skipped): the caster's items not in use, by template
+        var components = PowerOptions.HasComponents(power.Power) && !request.SkipComponents
+            ? PowerOptions.Components(power.Power) : new Dictionary<int, int>();
+        List<CharacterItem> componentItems = [];
+        if (components.Count > 0)
+        {
+            componentItems = (await _itemDal.GetCharacterItemsAsync(casterId))
+                .Where(i => !i.IsEquipped && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0).ToList();
+            var onHand = componentItems.GroupBy(i => i.ItemTemplateId).ToDictionary(g => g.Key, g => g.Sum(i => i.StackSize));
+            var names = new Dictionary<int, string>();
+            foreach (var id in components.Keys)
+                names[id] = (await _itemTemplateDal.GetTemplateAsync(id))?.Name ?? $"item #{id}";
+            if (PowerOptions.Refusal(caster, power, request, onHand, id => names[id]) is { } missing)
+                throw new PowerCastRefusedException(missing);
+        }
+
         // The target in memory: the caster, or one the caller may change; another player's is changed after the save
         CharacterEdit target = caster;
         var landLater = false;
@@ -479,6 +512,22 @@ public class PowerCastingService
                 else
                     caster.SpendFromPool(pool, amount);
             }
+            // Its components are used up, whatever the roll
+            foreach (var (templateId, needed) in components)
+            {
+                var left = needed;
+                foreach (var item in componentItems.Where(i => i.ItemTemplateId == templateId))
+                {
+                    if (left <= 0)
+                        break;
+                    var take = Math.Min(left, item.StackSize);
+                    item.StackSize -= take;
+                    left -= take;
+                    var used = await _items.UpdateItemAsync(casterId, item);
+                    if (!used.Success)
+                        throw new PowerCastRefusedException(used.ErrorMessage ?? $"{power.Name}'s components couldn't be used up.");
+                }
+            }
         }
         var generic = PowerCasting.GenericCost(request.GenericPayment, power.Power.GenericCost);
         void PayAction()
@@ -491,19 +540,23 @@ public class PowerCastingService
         var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
         var failRounds = PowerCasting.FailPenaltyRounds(power.Power);
         var onTarget = self ? "" : $" on {targetName}";
+        var rounds = PowerOptions.RoundsWith(power, request.FasterSteps);
+        var extraTV = PowerOptions.ExtraTV(power.Power, request);
+        var subtle = PowerOptions.IsSubtle(power.Power, request);
+        var optionsNote = PowerOptions.Describe(power.Power, request);
 
         // X: power paid before the roll (decision 40), after the action, Driving if FAT runs short
         PowerPaid PayX() => _resolver.PayPower(caster, "X", request.X, request.XPool, request.DriveVitality,
             request.MaxDrives, 0);
 
-        if (power.TakesRounds > 0)
+        if (rounds > 0)
         {
             await PayPointsAsync();
             var payload = new FullRoundActionPayload
             {
                 Kind = FullRoundActionKind.Cast,
                 Name = $"Casting {power.Name}",
-                Rounds = power.TakesRounds,
+                Rounds = rounds,
                 Cast = new CastPayload
                 {
                     SkillId = power.Skill.Id,
@@ -516,7 +569,9 @@ public class PowerCastingService
                     Pump = request.Pump,
                     PumpPool = request.PumpPool,
                     DriveVitality = request.DriveVitality,
-                    MaxDrives = request.MaxDrives
+                    MaxDrives = request.MaxDrives,
+                    ExtraTV = extraTV,
+                    Subtle = subtle
                 }
             };
             // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
@@ -530,11 +585,16 @@ public class PowerCastingService
                     RecordX(caster, payload, x);
             });
             caster = await caster.SaveAsync();
-            var takes = power.TakesRounds == 1 ? "a full round" : $"{power.TakesRounds} rounds";
-            var xNote = x.Parts.Count > 0 ? $" ({string.Join("; ", x.Parts)})" : "";
+            var takes = rounds == 1 ? "a full round" : $"{rounds} rounds";
+            var notes = new List<string>();
+            if (optionsNote != null)
+                notes.Add(optionsNote);
+            notes.AddRange(x.Parts);
+            var xNote = notes.Count > 0 ? $" ({string.Join("; ", notes)})" : "";
             return new CasterCast(new PowerCastOutcome(
                 $"{caster.Name} begins casting {power.Name}{onTarget} ({takes}){xNote}: it lands when the casting completes.",
-                Started: true, Succeeded: null, SuccessValue: null, brokeFull, targetId, TargetChanged: false, spent, gmOnly), null);
+                Started: true, Succeeded: null, SuccessValue: null, brokeFull, targetId, TargetChanged: false, spent, gmOnly,
+                subtle), null);
         }
 
         var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
@@ -549,12 +609,15 @@ public class PowerCastingService
             caster = await caster.SaveAsync();
             return new CasterCast(new PowerCastOutcome(
                 $"{caster.Name}'s {power.Name}{onTarget} falls short ({string.Join("; ", xPaid.Parts)}): {shortRefusal}",
-                Started: false, Succeeded: false, SuccessValue: null, broke, targetId, TargetChanged: false, spent, gmOnly), null);
+                Started: false, Succeeded: false, SuccessValue: null, broke, targetId, TargetChanged: false, spent, gmOnly,
+                subtle), null);
         }
 
-        var roll = _resolver.Roll(power, request.Boost, penalty);
+        var roll = _resolver.Roll(power, request.Boost, penalty, extraTV);
         var (parts, sustainId) = _resolver.OnCaster(caster, power, roll, targetId, targetName, failRounds);
         parts.InsertRange(0, xPaid.Parts);
+        if (optionsNote != null)
+            parts.Insert(0, optionsNote);
         var pumped = roll.Succeeded
             ? _resolver.PayPower(caster, "pumped", request.Pump, request.PumpPool, request.DriveVitality, request.MaxDrives,
                 xPaid.Drives)
@@ -566,7 +629,7 @@ public class PowerCastingService
         {
             caster = await caster.SaveAsync();
             var outcome = new PowerCastOutcome(PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
-                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly);
+                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
             return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now, points));
         }
 
@@ -586,7 +649,10 @@ public class PowerCastingService
         caster = await caster.SaveAsync();
         return new CasterCast(new PowerCastOutcome(
             PowerCastResolver.Describe(caster.Name, power.Name, self ? null : targetName, roll, parts),
-            Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent, gmOnly), null);
+            Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent, gmOnly, subtle)
+        {
+            PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
+        }, null);
     }
 
     // Records the X paid (and its Drives) on caster's running full-round cast, whose payload was stored as it started
