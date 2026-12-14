@@ -10,10 +10,10 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 
 - **Cost:** his letters as schools: `{F}` Fire, `{W}` Water, `{L}` Light, `{G}` Life (his E, green), `{D}` Dark,
   `{M}` any one color (decision 51); `{n}` generic mana; `{X}` power chosen before the roll (decisions 40, 53). The
-  cost is the casting's: on top of the action's AP and FAT. **A colored mana per 2 points of base damage** (decision
-  64): where his cost had fewer, generic points turned colored first, then colored mana was added, through the
-  spell's colors; "(was ...)" shows his cost. A school's max mana is its mana skill level (decision 13), so big
-  damage needs a high level in the color (Lightning, +10: five Light mana).
+  cost is the casting's: on top of the action's AP and FAT. **A mana per 2 points of base damage, colored up to 3**
+  (decision 64): where his cost had less, generic points turned colored first, then colored mana was added through
+  the spell's colors (up to 3), then generic for the rest; "(was ...)" shows his cost. A school's max mana is its
+  mana skill level (decision 13), so big damage needs level 3 in the color (Lightning, +10: `{L}{L}{L}{2}`).
 - **Casting TV:** the casting TV of [POWER_PRICING.md](POWER_PRICING.md), his old TV in parentheses, and the band
   it gives (the spell skill's XP difficulty): **C** cantrip (3), **S** standard (6), **A** advanced (9), **M** master
   (12).
@@ -92,7 +92,7 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Breath air | `{L}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Target can breath in air | - | 1 min per RVe | 3 |
 | Whispering wind | `{L}` | 7 C (7) | Sorc, 1 rd | 7 + level | - | Send short message on the wind | - | Instant | 2 |
 | Thunderclap | `{L}{L}{L}{4}` (was `{L}{L}{5}`) | 12 A (10) | Inst, phase | 5 (25 m); area 2 (4 m across) | Res Drive | damage RVs + 5 | - | Instant | 10 |
-| Lightning | `{L}{L}{L}{L}{L}` (was `{L}{L}{1}`) | 11 S (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 10 | - | Instant | 10 |
+| Lightning | `{L}{L}{L}{2}` (was `{L}{L}{1}`) | 11 S (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 10 | - | Instant | 8 |
 | Eye for an Eye | `{L}{L}` | 8 C (9) | Inst, phase | touch | - | Attacker takes damage they dealt to caster (so does caster) | - | Instant | 4 |
 | Guardian Angel | `{L}{X}` | 8 C (9) | Inst, phase | 3 (9 m) | - | Prevents power damage from one source to one target | 1 damage prevented a point | 1 rd per RVe | 4 |
 | Healing Salve | `{L}` | 11 S (9) | Sorc, 1 rd | 3 (9 m) | - | Heal 3 damage | - | Instant | 2 |
@@ -165,7 +165,7 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Heal wound (2021) | `{L}{G}{2}` | 8 C (9) | Sorc, 3 rd | touch | - | Heals a wound; the target, or the caster instead, takes a light wound | - | Instant | 6 |
 | Disguise (2021) | `{L}{W}{1}` | 7 C (9) | Sorc, 3 rd | touch | Res Reasoning | The target looks like someone else | - | 10 min per RVe | 5 |
 | Ice blast (2021) | `{W}{L}{2}` | 10 S (8) | Sorc, 1 rd | 5 (25 m); area a 45° cone | Def (Dodge) | damage RVs + 3 in a 45° cone; half on a successful save | - | Instant | 6 |
-| Water spout (2021) | `{L}{L}{W}{W}{4}` (was `{L}{W}{6}`) | 13 A (12) | Sorc, 2 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 8 to everyone in the area | - | 2 rd | 12 |
+| Water spout (2021) | `{L}{L}{W}{5}` (was `{L}{W}{6}`) | 12 A (12) | Sorc, 2 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 8 to everyone in the area | - | 2 rd | 11 |
 
 ## Any color (decision 51; Sense magic and Arcane mark given {M})
 
