@@ -291,6 +291,18 @@ sufficient. yes proceed")
     GM's call.
 72. **Fuel moves onto the item pool now:** a light's burn time is the item's fuel pool (in seconds), how it burns
     unchanged.
+**Activation** (Rocky 2026-12-14, asked for stage 3)
+73. **Stage 3 is four PRs:** 3a casting a power on yourself or a willing target (pay, roll against its fixed TV,
+    its effect or healing, the fail penalty, casting time and sustaining); 3b powering (X before the roll, the FAT
+    pump after a success) with Drive; 3c the action options (skipping requirements, casting faster, blocked
+    requirements, a subtle cast); 3d item toggle and use moved onto the path, with item triggers.
+74. **Drive:** the caster chooses how much VIT (N) to drive and rolls Drive once against TV 8; it **costs 1 AP**.
+    The N VIT goes into pending VIT damage whatever the roll, and N + SV FAT (never below 0) is there at once.
+    Decision 68's wounds come from that one use's N (4 VIT gives a wound). Each further Drive in the same cast is
+    +1 TV, so driving a little at a time to dodge the wounds gets ever harder.
+75. **Unwilling targets wait for stage 5** (a defense or a resistance roll against the cast); stage 3 casts on
+    yourself and willing targets at a fixed TV.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
