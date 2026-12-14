@@ -45,7 +45,7 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Burning hands | `{F}` | 7 C (7) | Sorc, 1 rd | touch | - | damage RVs | - | Instant | 2 |
 | Essential flame | `{F}{F}` | 10 S (9) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe cubic cm of mystic fire (can't be doused like normal fire) | - | 3 rd per level | 4 |
 | Flame arrow | `{F}{F}{1}{X}` | 9 S (10) | Inst, phase | 3 (9 m) | - | An arrow or bolt burns: +3 damage a point of power | +3 damage a point | 1 rd | 7 |
-| Flame sword | `{F}{F}{1}` (was F2) | 9 S (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon burns: + damage RVs + 3 | - | 1 rd per level | 5 |
+| Flame sword | `{F}{F}{1}` (was `{F}{2}`) | 9 S (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon burns: + damage RVs + 3 | - | 1 rd per level | 5 |
 | Field of Fire | `{F}{3}{X}` | 11 S (9) | Sorc, 1 rd | 6 (36 m); area 3 (9 m across) | Def (Dodge) | damage RVs | 1 rd of duration a point | 1 rd per power | 7 |
 | Call fire | `{F}` | 9 S (6) | Sorc, 1 rd | 1 (1 m) | - | Create 2^RVe cubic cm of fire | - | 3 rd | 2 |
 | Flame boost | `{F}{2}{X}` | 8 C (9) | Inst, phase | touch | - | A Fire damage spell being cast gets +1 damage a point of power | +1 damage a point | Instant | 6 |
@@ -72,7 +72,7 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Gate | `{W}{W}{X}` | 11 S (10) | Sorc, power rd | power * 2; area 1 (1 m across) | - | Opens a portal to a remote place (range 2 a point of power) | range 2 and casting 1 rd a point | 1 min per RVe | 6 |
 | Create water | `{W}{X}` | 10 S (10) | Sorc, 3 rd | 3 (9 m) | - | Creates up to 2^power gallons of fresh water | the amount (2^power gallons) | Instant | 4 |
 | Quickness | `{W}{X}` | 9 S (7) | Sorc, 1 rd | 3 (9 m) | - | DEX + 1 | 1 rd of duration a point | 1 rd per power | 4 |
-| Frost sword (2021) | `{W}{W}{1}` (was W2) | 9 S (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon freezes: + damage RVs + 3 | - | 1 rd per level | 5 |
+| Frost sword (2021) | `{W}{W}{1}` (was `{W}{2}`) | 9 S (8) | Sorc, 2 rd | 3 (9 m) | - | A held weapon freezes: + damage RVs + 3 | - | 1 rd per level | 5 |
 | Ice sword (2021) | `{W}{W}{1}` | 8 C (9) | Sorc, 3 rd | touch | - | The caster makes a sword of ice: damage RVs + 4 | - | 1 min per level | 5 |
 | Path of ice (2021) | `{W}{1}` | 7 C (7) | Sorc, 1 rd | 1 (1 m) | - | An ice path forms under the caster as they walk | - | 3 rd per RVe | 3 |
 | Rain shield (2021) | `{W}` | 8 C (6) | Sorc, 1 rd | touch; area 3 (9 m across) | - | An umbrella over the caster keeps the rain off | - | 1 min per RVe | 2 |
@@ -91,8 +91,8 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Blur | `{L}{2}` | 11 S (9) | Sorc, 1 rd | touch | - | Target is hard to see; -3 vs attacks | - | 3 rd per RVe | 4 |
 | Breath air | `{L}{1}` | 7 C (8) | Sorc, 1 rd | touch | - | Target can breath in air | - | 1 min per RVe | 3 |
 | Whispering wind | `{L}` | 7 C (7) | Sorc, 1 rd | 7 + level | - | Send short message on the wind | - | Instant | 2 |
-| Thunderclap | `{L}{L}{L}{4}` (was LL5) | 12 A (10) | Inst, phase | 5 (25 m); area 2 (4 m across) | Res Drive | damage RVs + 5 | - | Instant | 10 |
-| Lightning | `{L}{L}{L}{L}{L}` (was LL1) | 11 S (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 10 | - | Instant | 10 |
+| Thunderclap | `{L}{L}{L}{4}` (was `{L}{L}{5}`) | 12 A (10) | Inst, phase | 5 (25 m); area 2 (4 m across) | Res Drive | damage RVs + 5 | - | Instant | 10 |
+| Lightning | `{L}{L}{L}{L}{L}` (was `{L}{L}{1}`) | 11 S (10) | Sorc, 3 rd | 6 (36 m) | Def (Dodge) | damage RVs + 10 | - | Instant | 10 |
 | Eye for an Eye | `{L}{L}` | 8 C (9) | Inst, phase | touch | - | Attacker takes damage they dealt to caster (so does caster) | - | Instant | 4 |
 | Guardian Angel | `{L}{X}` | 8 C (9) | Inst, phase | 3 (9 m) | - | Prevents power damage from one source to one target | 1 damage prevented a point | 1 rd per RVe | 4 |
 | Healing Salve | `{L}` | 11 S (9) | Sorc, 1 rd | 3 (9 m) | - | Heal 3 damage | - | Instant | 2 |
@@ -114,10 +114,10 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 |---|---|---|---|---|---|---|---|---|---|
 | Piercing Arrow | `{G}` | 7 C (7) | Inst, phase | touch | - | An arrow's damage +2 | - | Instant | 2 |
 | Speeding Arrow | `{G}` | 9 S (7) | Inst, phase | touch | - | An arrow's AV +2 | - | Instant | 2 |
-| Wall of thorns | `{G}{G}` (was G) | 9 S (11) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | A wall of animated thorny vines: damage RVs + 4 to whoever crosses it | - | 5 mins per level | 4 |
+| Wall of thorns | `{G}{G}` (was `{G}`) | 9 S (11) | Sorc, 3 rd | 4 (16 m); area 3 (9 m across) | - | A wall of animated thorny vines: damage RVs + 4 to whoever crosses it | - | 5 mins per level | 4 |
 | Barkskin | `{G}` | 11 S (8) | Inst, phase | touch | - | DEX -4; physical damage to the target -4 SV | - | 1 rd per level | 2 |
 | Mend | `{G}` | 7 C (6) | Sorc, 3 rd | touch | - | Mend minor damage to small object | - | Instant | 2 |
-| Desert twister | `{G}{G}{G}{3}` (was GG4) | 12 A (10) | Sorc, 1 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 6 | - | 2 rd | 9 |
+| Desert twister | `{G}{G}{G}{3}` (was `{G}{G}{4}`) | 12 A (10) | Sorc, 1 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 6 | - | 2 rd | 9 |
 | Fog | `{G}` | 6 C (6) | Sorc, 1 rd | touch; area RVe | Res Awareness | Area is covered by super-dense fog | - | 3 rd | 2 |
 | Giant growth | `{G}` | 10 S (8) | Inst, phase | 4 (16 m) | - | STR + 2; DEX + 2 | - | 1 rd | 2 |
 | Stream of life | `{G}{X}` | 7 C (8) | Sorc, 1 rd | touch | - | Heals power (VIT and FAT) | 1 healing a point | Instant | 4 |
@@ -165,7 +165,7 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | Heal wound (2021) | `{L}{G}{2}` | 8 C (9) | Sorc, 3 rd | touch | - | Heals a wound; the target, or the caster instead, takes a light wound | - | Instant | 6 |
 | Disguise (2021) | `{L}{W}{1}` | 7 C (9) | Sorc, 3 rd | touch | Res Reasoning | The target looks like someone else | - | 10 min per RVe | 5 |
 | Ice blast (2021) | `{W}{L}{2}` | 10 S (8) | Sorc, 1 rd | 5 (25 m); area a 45° cone | Def (Dodge) | damage RVs + 3 in a 45° cone; half on a successful save | - | Instant | 6 |
-| Water spout (2021) | `{L}{L}{W}{W}{4}` (was LW6) | 13 A (12) | Sorc, 2 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 8 to everyone in the area | - | 2 rd | 12 |
+| Water spout (2021) | `{L}{L}{W}{W}{4}` (was `{L}{W}{6}`) | 13 A (12) | Sorc, 2 rd | 5 (25 m); area 2 (4 m across) | Res Physicality | damage RVs + 8 to everyone in the area | - | 2 rd | 12 |
 
 ## Any color (decision 51; Sense magic and Arcane mark given {M})
 
@@ -173,14 +173,14 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 |---|---|---|---|---|---|---|---|---|---|
 | Sense magic | `{M}` | 7 C (6) | Sorc, 1 rd | the caster's level in it as a range value (level 3: 9 m; level 7: 49 m) | - (hidden magic: its own AV) | Senses magic within range: RVr Fair = that magic is there, Good = where, Great = what it is, Superb = its details | - | 1 min per level | 2 |
 | Arcane mark | `{M}` | 7 C (6) | Sorc, 1 rd | touch | - | Inscribes the caster's own magical rune or signature on a thing or surface (it can be sensed as theirs) | - | 2^RVe months | 2 |
-| Fixed damage | `{M}{M}` (was M) | 8 C (6) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage SV 3 | - | Instant | 4 |
-| Basic damage | `{M}{M}` (was M) | 7 C (6) | Sorc, 1 rd | touch | Def (Dodge) | damage RVs + 3 | - | Instant | 4 |
+| Fixed damage | `{M}{M}` (was `{M}`) | 8 C (6) | Sorc, 1 rd | 3 (9 m) | Def (Dodge) | damage SV 3 | - | Instant | 4 |
+| Basic damage | `{M}{M}` (was `{M}`) | 7 C (6) | Sorc, 1 rd | touch | Def (Dodge) | damage RVs + 3 | - | Instant | 4 |
 | Ranged damage | `{M}{M}` | 9 S (7) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 | - | Instant | 4 |
 | Area damage | `{M}{M}` | 10 S (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | damage RVs + 3 to everyone in the area | - | Instant | 4 |
 | X damage | `{M}{M}{2}{X}` | 12 A (8) | Sorc, 1 rd | 5 (25 m); area 4 (16 m across) | Def (Dodge) | damage RVs + 3 + ½ a point of power to everyone in the area | +½ damage a point (area) | Instant | 8 |
 | X boost | `{M}{2}{X}` | 8 C (9) | Sorc, - | touch | - | An any-color damage spell being cast gets +1 damage a point of power (if it succeeds) | +1 damage a point | Instant | 6 |
 | X target damage | `{M}{M}{X}` | 9 S (9) | Sorc, 1 rd | 5 (25 m) | Def (Dodge) | damage RVs + 3 to one target a point of power | one target a point | Instant | 6 |
-| Temp enchant dmg | `{M}{M}{1}` (was M2) | 8 C (8) | Sorc, 2 rd | touch | - | A held weapon: + damage RVs + 3 | - | 1 min per level | 5 |
+| Temp enchant dmg | `{M}{M}{1}` (was `{M}{2}`) | 8 C (8) | Sorc, 2 rd | touch | - | A held weapon: + damage RVs + 3 | - | 1 min per level | 5 |
 | Temp ranged enchant | `{M}{M}{1}` | 9 S (10) | Inst, phase | 3 (9 m) | - | A missile weapon's shots: + damage RVs + 3 | - | 1 min per level | 5 |
 | Personal shield | `{M}` | 10 S (6) | Sorc, 1 rd | touch | - | One damage type to the caster -(RVs + 3) SV | - | 1 min per level | 2 |
 | Area shield | `{M}{M}` | 12 A (7) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3) SV | - | 1 min per level | 4 |
