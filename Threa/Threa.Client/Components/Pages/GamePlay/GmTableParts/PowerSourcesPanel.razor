@@ -12,7 +12,12 @@
 @inject ITimeEventPublisher timeEventPublisher
 @inject IActivityLogService activityLog
 
-@if (sources is { Count: > 0 })
+@if (sources == null && error != null)
+{
+    @* The library couldn't be read: say so rather than show nothing *@
+    <div class="alert alert-danger py-1 small mb-3" data-testid="power-sources-error">Outside sources: @error</div>
+}
+else if (sources is { Count: > 0 })
 {
     <div class="card mb-3" data-testid="power-sources">
         <div class="card-header">

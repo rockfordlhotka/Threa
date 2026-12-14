@@ -120,6 +120,10 @@ else
             if (Owner == null)
                 await OnChanged.InvokeAsync();
         }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
         finally
         {
             busy = false;

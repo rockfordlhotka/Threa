@@ -202,16 +202,17 @@ public static class PowerSources
         return text;
     }
 
-    /// <summary>"30 s", "10 min", "2 h", "3 d" (whole units, else the next smaller).</summary>
+    /// <summary>"30 s", "10 min", "2 h 30 min", "1 d 1 h": the largest unit, then the next one when there is a rest (rounded down).</summary>
     public static string DescribeSeconds(long seconds) => seconds switch
     {
-        >= 86_400 when seconds % 86_400 == 0 => $"{seconds / 86_400} d",
-        >= 3_600 when seconds % 3_600 == 0 => $"{seconds / 3_600} h",
-        >= 60 when seconds % 60 == 0 => $"{seconds / 60} min",
-        >= 3_600 => $"{seconds / 3_600} h {seconds % 3_600 / 60} min",
-        >= 60 => $"{seconds / 60} min {seconds % 60} s",
-        _ => $"{seconds} s"
+        >= 86_400 => Two(seconds / 86_400, "d", seconds % 86_400 / 3_600, "h"),
+        >= 3_600 => Two(seconds / 3_600, "h", seconds % 3_600 / 60, "min"),
+        >= 60 => Two(seconds / 60, "min", seconds % 60, "s"),
+        _ => $"{Math.Max(0, seconds)} s"
     };
+
+    private static string Two(long first, string firstUnit, long second, string secondUnit) =>
+        second == 0 ? $"{first} {firstUnit}" : $"{first} {firstUnit} {second} {secondUnit}";
 
     /// <summary>How long the GM's controls offer to cut a source off for (game seconds; 0: until restored).</summary>
     public static readonly IReadOnlyList<(long Seconds, string Label)> CutOffChoices =
@@ -222,6 +223,25 @@ public static class PowerSources
         (24 * 60 * 60, "for a day"),
         (7 * 24 * 60 * 60, "for a week")
     ];
+
+    /// <summary>
+    /// <paramref name="state"/> with every time in it moved by <paramref name="seconds"/>: a table's state put on a
+    /// character's clock (<see cref="CharacterEdit.TableSource"/>).
+    /// </summary>
+    public static PowerSourceState Shifted(PowerSourceState state, long seconds)
+    {
+        var shifted = Copy(state);
+        if (seconds == 0)
+            return shifted;
+        shifted.AsOfSeconds += seconds;
+        foreach (var outage in shifted.Outages)
+        {
+            outage.From += seconds;
+            if (outage.Until is { } until)
+                outage.Until = until + seconds;
+        }
+        return shifted;
+    }
 
     private static List<SourceOutage> Trim(List<SourceOutage> outages) =>
         outages.OrderBy(o => o.From).TakeLast(OutagesKept).ToList();

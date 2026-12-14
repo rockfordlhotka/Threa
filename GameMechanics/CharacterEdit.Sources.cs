@@ -30,12 +30,17 @@ namespace GameMechanics
     private void LoadSources(Character dto, GameTable? table)
     {
       LoadProperty(SourceOutagesJsonProperty, JsonSerializer.Serialize(dto.SourceOutages ?? []));
-      LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(table?.Sources ?? []));
+      // The table's states are on the table's clock, which the character's can lag (it's synced as time passes): they
+      // are carried on the character's clock, every time moved by the difference when loaded, so the same moment at the
+      // table is compared with the same moment for the character (its cut-offs, its items' recharge)
+      var shift = table == null ? 0 : dto.CurrentGameTimeSeconds - CharacterChronicle.TableTime(table);
+      var states = (table?.Sources ?? []).ToDictionary(e => e.Key, e => PowerSources.Shifted(e.Value, shift));
+      LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(states));
     }
 
     /// <summary>
     /// How outside source <paramref name="sourceId"/> stands at the character's table as it was when the character was
-    /// loaded (null: unlimited and connected, or not at a table).
+    /// loaded (null: unlimited and connected, or not at a table), on the character's clock.
     /// </summary>
     public PowerSourceState? TableSource(string sourceId) =>
       (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? []).GetValueOrDefault(sourceId);

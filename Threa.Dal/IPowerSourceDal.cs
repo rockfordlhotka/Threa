@@ -16,6 +16,9 @@ public interface IPowerSourceDal
     /// <summary>Saves a source (insert or update by id).</summary>
     Task<PowerSource> SaveSourceAsync(PowerSource source);
 
+    /// <summary>Updates an existing source; throws <see cref="NotFoundException"/> when there is none (deleted since it was loaded).</summary>
+    Task<PowerSource> UpdateSourceAsync(PowerSource source);
+
     /// <summary>
     /// The names of item templates and skills that name source <paramref name="id"/> (an item pool recharging from it,
     /// a power's cost <c>"source:&lt;id&gt;"</c>).

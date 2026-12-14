@@ -655,7 +655,8 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
 - **One character cut off** (a priest out of favor): `Character.SourceOutages`, on the character's clock, saved with
   it (`CharacterEdit.CutOffFromSource`/`RestoreSource`), set by the GM's `CharacterSourceCutOffSetter` from the
   character modal's Outside Sources card (`CharacterSourcesPanel`; logged GM-only). A fetched `CharacterEdit` also
-  carries how its table's sources stood when it was loaded (`TableSource(id)`, not saved), so `IsCutOffFrom`,
+  carries how its table's sources stood when it was loaded (`TableSource(id)`, not saved; moved onto the character's
+  clock, which can lag the table's, by `PowerSources.Shifted`), so `IsCutOffFrom`,
   `SourceOutagesFor` and `SourceSpendRefusal` read both.
 - **Items recharging from a source:** an over-time item pool can name a source (`ItemPoolDefinition.RechargeSource`,
   the item editor's "from" select); it recharges only over the time no outage covers, the table's or the character's

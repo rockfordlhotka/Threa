@@ -111,7 +111,7 @@ public class PowerSourceEdit : BusinessBase<PowerSourceEdit>
     }
 
     [Update]
-    private async Task UpdateAsync([Inject] IPowerSourceDal dal) => await dal.SaveSourceAsync(ToDto());
+    private async Task UpdateAsync([Inject] IPowerSourceDal dal) => await dal.UpdateSourceAsync(ToDto());
 
     /// <summary>Why source <paramref name="id"/> can't be deleted now (something names it), or null.</summary>
     public static async Task<string?> DeleteRefusalAsync(string id, IPowerSourceDal dal)

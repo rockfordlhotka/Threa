@@ -160,7 +160,7 @@ public class PowerSourceTests : TestBase
     [DataRow(10, 11, 0, 0, true)]
     [DataRow(10, 5, 1, 0, true)]
     [DataRow(10, 5, 1, 60, false)]
-    public void LimitRefusal(int max, int current, int amount, int seconds, bool refused)
+    public void LimitRefusal_LimitAmountAndRate_RefusedWhenInvalid(int max, int current, int amount, int seconds, bool refused)
     {
         Assert.AreEqual(refused, PowerSources.LimitRefusal(max == 0 ? null : max, current, amount, seconds) != null);
     }
@@ -334,5 +334,59 @@ public class PowerSourceTests : TestBase
         var character = await Portal<CharacterEdit>().FetchAsync(characterId);
         character.CurrentGameTimeSeconds = Start + Hour + 1800;
         Assert.AreEqual(3, ItemPools.Of(item, template, character).Single().Current);
+    }
+
+    // ----- review fixes -----
+
+    [TestMethod]
+    public async Task TableSource_CharacterClockBehind_ReadOnTheSameMoment()
+    {
+        var (tableId, characterId) = await SetupAsync();
+        // The table moves on an hour while the character's clock stays behind (it's synced as time passes)
+        await AdvanceTableAsync(tableId, Hour);
+        await Portal<PowerSourceCutOffSetter>().ExecuteAsync(tableId, "solara", true, 600L);
+
+        var character = await Portal<CharacterEdit>().FetchAsync(characterId);
+        Assert.AreEqual(Start, character.CurrentGameTimeSeconds, "the character's clock lags");
+        Assert.IsTrue(character.IsCutOffFrom("solara"), "cut off now at the table is cut off now for the character");
+        StringAssert.Contains(character.SourceSpendRefusal("solara", "Solara", 1), "cut off here");
+        Assert.AreEqual(Start, character.TableSource("solara")!.Outages.Single().From);
+    }
+
+    [TestMethod]
+    public async Task Library_SaveAfterDeletedElsewhere_NotFoundNotRecreated()
+    {
+        InitServices(seedData: false);
+        var source = await SourceAsync("grid", "City grid");
+        await Portal<PowerSourceEdit>().DeleteAsync("grid");
+
+        source.Description = "Brownouts at night";
+        await Assert.ThrowsAsync<DataPortalException>(() => source.SaveAsync());
+        Assert.IsNull(await Services!.GetRequiredService<IPowerSourceDal>().GetSourceAsync("grid"));
+    }
+
+    [TestMethod]
+    public async Task Library_DeleteCascade_StaleCharacterCopyCantSaveItBack()
+    {
+        var (tableId, characterId) = await SetupAsync();
+        await Portal<CharacterSourceCutOffSetter>().ExecuteAsync(tableId, characterId, "solara", true, 0L);
+        var stale = await Portal<CharacterEdit>().FetchAsync(characterId);
+
+        await Portal<PowerSourceEdit>().DeleteAsync("solara");
+
+        stale.Name = "Brother Tam the Elder";
+        await Assert.ThrowsAsync<DataPortalException>(() => stale.SaveAsync());
+        Assert.AreEqual(0, (await Portal<CharacterEdit>().FetchAsync(characterId)).SourceCutOffs("solara").Count);
+    }
+
+    [DataTestMethod]
+    [DataRow(30L, "30 s")]
+    [DataRow(600L, "10 min")]
+    [DataRow(9_000L, "2 h 30 min")]
+    [DataRow(90_000L, "1 d 1 h")]
+    [DataRow(86_400L, "1 d")]
+    public void DescribeSeconds_LargestUnitThenTheRest(long seconds, string expected)
+    {
+        Assert.AreEqual(expected, PowerSources.DescribeSeconds(seconds));
     }
 }

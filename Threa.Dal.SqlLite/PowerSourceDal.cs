@@ -71,6 +71,29 @@ public class PowerSourceDal : IPowerSourceDal
         }
     }
 
+    public async Task<PowerSource> UpdateSourceAsync(PowerSource source)
+    {
+        using var connection = _db.Open();
+        try
+        {
+            using var command = connection.CreateCommand("UPDATE PowerSources SET Name = @Name, Json = @Json WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", source.Id);
+            command.Parameters.AddWithValue("@Name", source.Name);
+            command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(source));
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"PowerSource {source.Id}");
+            return source;
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error saving an outside source", ex);
+        }
+    }
+
     public async Task<List<string>> GetUsersAsync(string id)
     {
         using var connection = _db.Open();
@@ -105,7 +128,8 @@ public class PowerSourceDal : IPowerSourceDal
             return;
         try
         {
-            // The source goes with how it stands at each table and each character's cut-offs from it, all or nothing
+            // The source goes with how it stands at each table and each character's cut-offs from it, all or nothing. A
+            // character's version moves on, so a copy loaded before can't save its old cut-offs back
             await _db.RunAsync(async () =>
             {
                 using var connection = _db.Open();
@@ -113,7 +137,7 @@ public class PowerSourceDal : IPowerSourceDal
                     DELETE FROM PowerSources WHERE Id = @Id;
                     UPDATE GameTables SET Json = json_remove(Json, @TablePath)
                         WHERE json_type(Json, @TablePath) IS NOT NULL;
-                    UPDATE Characters SET Json = json_remove(Json, @CharacterPath)
+                    UPDATE Characters SET Version = Version + 1, Json = json_remove(Json, @CharacterPath)
                         WHERE json_type(Json, @CharacterPath) IS NOT NULL;");
                 command.Parameters.AddWithValue("@Id", id);
                 command.Parameters.AddWithValue("@TablePath", $"$.Sources.\"{id}\"");

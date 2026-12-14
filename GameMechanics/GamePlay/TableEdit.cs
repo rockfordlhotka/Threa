@@ -374,16 +374,22 @@ public class TableEdit : BusinessBase<TableEdit>
     }
 
     [Update]
-    private async Task UpdateAsync([Inject] ITableDal dal)
+    private async Task UpdateAsync([Inject] ITableDal dal, [Inject] IUnitOfWork unitOfWork)
     {
         using (BypassPropertyChecks)
         {
-            // Mapped over the stored copy so fields this object doesn't carry (the agent key)
-            // survive; the save checks the version this object was loaded from
-            var existing = await dal.GetTableAsync(Id);
-            MapToDto(existing);
-            existing.Version = Version;
-            await dal.SaveTableAsync(existing);
+            // Mapped over the stored copy so fields this object doesn't carry (the agent key, the mana leans, the
+            // outside sources: changed in place without the version) survive; read and saved in one unit of work so
+            // such a change can't land in between and be written over. The save checks the version this object was
+            // loaded from
+            var existing = await unitOfWork.RunAsync(async () =>
+            {
+                var stored = await dal.GetTableAsync(Id);
+                MapToDto(stored);
+                stored.Version = Version;
+                await dal.SaveTableAsync(stored);
+                return stored;
+            });
             Version = existing.Version;
         }
     }
