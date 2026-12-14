@@ -46,7 +46,9 @@ internal static class CharacterItemCopier
                 StackSize = item.StackSize,
                 CurrentDurability = item.CurrentDurability,
                 CustomName = item.CustomName,
-                CustomProperties = item.CustomProperties
+                CustomProperties = item.CustomProperties,
+                // What it holds of its pools (fuel, a battery, charges), as the original does
+                Pools = (item.Pools ?? []).ToDictionary(p => p.Key, p => new ItemPoolLevel { Current = p.Value.Current, AsOfSeconds = p.Value.AsOfSeconds })
             };
             copies.Add(await itemDal.AddItemAsync(copy));
         }

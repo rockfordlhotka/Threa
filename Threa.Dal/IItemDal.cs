@@ -115,10 +115,11 @@ public interface ICharacterItemDal
     Task MoveToContainerAsync(Guid itemId, Guid? containerItemId);
 
     /// <summary>
-    /// Stores a light item's burn time left (<see cref="CharacterItem.BurnSeconds"/>; null: full),
-    /// that one field in place. Throws <see cref="NotFoundException"/> for a missing item.
+    /// Stores what the item holds of its pool <paramref name="kind"/> (<see cref="CharacterItem.Pools"/>; null removes
+    /// it: full; a light's fuel is <see cref="ItemPoolKinds.Fuel"/>, its burn time), that one pool in place. Throws
+    /// <see cref="NotFoundException"/> for a missing item.
     /// </summary>
-    Task SetBurnSecondsAsync(Guid itemId, int? seconds);
+    Task SetPoolLevelAsync(Guid itemId, string kind, ItemPoolLevel? level);
 
     /// <summary>
     /// Gets equipped items for a character with their templates populated.

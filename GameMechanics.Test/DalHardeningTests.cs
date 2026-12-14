@@ -126,6 +126,34 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'dark-mana' AND json_extract(Json, '$.PrimaryAttribute') = 'INT/PHY'"));
     }
 
+    // Migration 28 (powers stage 2c): a light's burn time moves into its fuel pool, on templates and items
+    [TestMethod]
+    public async Task EnsureSchema_BurnSecondsFromBeforeMigration28_BecomeFuelPools()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 28;
+            INSERT INTO ItemTemplates (Id, Json) VALUES (900, '{""Id"":900,""Name"":""Lantern"",""BurnSeconds"":3600}'), (901, '{""Id"":901,""Name"":""Rock"",""BurnSeconds"":null}');
+            INSERT INTO CharacterItems (Id, OwnerCharacterId, Json) VALUES
+                ('a', 1, '{""Id"":""a"",""ItemTemplateId"":900,""BurnSeconds"":1200}'),
+                ('b', 1, '{""Id"":""b"",""ItemTemplateId"":900,""BurnSeconds"":null}'),
+                ('c', 1, '{""Id"":""c"",""ItemTemplateId"":900}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 900 AND json_extract(Json, '$.Pools[0].Kind') = 'fuel' AND json_extract(Json, '$.Pools[0].Max') = 3600"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 901 AND json_type(Json, '$.Pools') IS NOT NULL"));
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM CharacterItems WHERE Id = 'a' AND json_extract(Json, '$.Pools.fuel.Current') = 1200"));
+        Assert.AreEqual(2, await CountAsync("SELECT COUNT(*) FROM CharacterItems WHERE Id IN ('b', 'c') AND json_type(Json, '$.Pools') IS NULL"), "no burn time stored: full");
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterItems WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL"));
+    }
+
     // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)
     // become NPC rows, so they never feed the party's Shared vision
     [TestMethod]

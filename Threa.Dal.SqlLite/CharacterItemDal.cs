@@ -228,14 +228,22 @@ public class CharacterItemDal : ICharacterItemDal
         }
     }
 
-    public async Task SetBurnSecondsAsync(Guid itemId, int? seconds)
+    public async Task SetPoolLevelAsync(Guid itemId, string kind, ItemPoolLevel? level)
     {
+        if (string.IsNullOrEmpty(kind) || kind.IndexOfAny(['"', '\\']) >= 0)
+            throw new ArgumentException("A pool kind can't be empty or hold quotes or backslashes.", nameof(kind));
         try
         {
             using var connection = _db.Open();
-            using var command = connection.CreateCommand("UPDATE CharacterItems SET Json = json_set(Json, '$.BurnSeconds', @Seconds) WHERE Id = @Id");
+            // One pool, set in place (a JSON object keyed by kind)
+            using var command = connection.CreateCommand(level == null
+                ? "UPDATE CharacterItems SET Json = json_remove(Json, @Path) WHERE Id = @Id"
+                : "UPDATE CharacterItems SET Json = json_set(Json, '$.Pools', " +
+                  "json_set(COALESCE(json_extract(Json, '$.Pools'), '{}'), @Key, json(@Level))) WHERE Id = @Id");
             command.Parameters.AddWithValue("@Id", itemId.ToString());
-            command.Parameters.AddWithValue("@Seconds", (object?)seconds ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Path", $"$.Pools.\"{kind}\"");
+            command.Parameters.AddWithValue("@Key", $"$.\"{kind}\"");
+            command.Parameters.AddWithValue("@Level", level == null ? DBNull.Value : JsonSerializer.Serialize(level));
             if (await command.ExecuteNonQueryAsync() == 0)
                 throw new NotFoundException($"CharacterItem {itemId}");
         }
@@ -245,7 +253,7 @@ public class CharacterItemDal : ICharacterItemDal
         }
         catch (Exception ex)
         {
-            throw new OperationFailedException("Error setting the item's burn time", ex);
+            throw new OperationFailedException("Error setting the item's pool", ex);
         }
     }
 

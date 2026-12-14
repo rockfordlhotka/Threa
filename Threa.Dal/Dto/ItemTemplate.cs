@@ -120,13 +120,31 @@ public class ItemTemplate
     public int ContainerRetrievalAP { get; set; }
 
     /// <summary>
+    /// The pools its items hold (design/POWERS.md "Pools", stage 2c): a light's fuel, a battery, an enchantment's
+    /// charges; one per kind (<see cref="ItemPoolKinds"/>).
+    /// </summary>
+    public List<ItemPoolDefinition> Pools { get; set; } = [];
+
+    /// <summary>
     /// A light item's burn time when full, in game seconds (design/BATTLE_MAP.md "Carried lights",
     /// stage 14: a torch, a lantern's oil, a flashlight's batteries); null or 0: it doesn't burn out.
     /// Its light is a toggleable item effect with a light; while it's on, the effect expires when the
     /// fuel runs out. A consumable (a torch) is used up then; anything else is empty until the GM sets
-    /// its burn time (<see cref="CharacterItem.BurnSeconds"/>).
+    /// its burn time (<see cref="CharacterItem.BurnSeconds"/>). Stored as its <see cref="ItemPoolKinds.Fuel"/> pool
+    /// (stage 2c; migration 28 moved it there); 0 or null removes the pool.
     /// </summary>
-    public int? BurnSeconds { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? BurnSeconds
+    {
+        get => Pools.Find(ItemPoolKinds.Fuel) is { Max: > 0 } fuel ? fuel.Max : null;
+        set
+        {
+            Pools ??= [];
+            Pools.RemoveAll(p => p.Kind == ItemPoolKinds.Fuel);
+            if (value is > 0)
+                Pools.Insert(0, new ItemPoolDefinition { Kind = ItemPoolKinds.Fuel, Max = value.Value });
+        }
+    }
 
     /// <summary>
     /// How long using the item takes (design/ACTIONS.md "How Long an Action Takes"): one action (the

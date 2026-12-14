@@ -525,33 +525,33 @@ public class MapCarriedLightTests : TestBase
     }
 
     [TestMethod]
-    public async Task BurnTimeSetter_EmptyLanternRefilledAndALitOneShortened_LastsWhatTheGmSet()
+    public async Task ItemPoolSetter_FuelEmptyLanternRefilledAndALitOneShortened_LastsWhatTheGmSet()
     {
         var w = await SetupAsync();
         var lantern = await GiveAsync(w.AlicePc, "Lantern", ItemType.Miscellaneous, 600, Torchlight);
-        await ItemDal.SetBurnSecondsAsync(lantern.Id, 0);
+        await ItemDal.SetPoolLevelAsync(lantern.Id, ItemPoolKinds.Fuel, new ItemPoolLevel { Current = 0 });
         await EquipAsync(w.AlicePc, lantern.Id);
 
-        await Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, 900);
+        await Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemPoolKinds.Fuel, 900);
         Assert.AreEqual(900, (await ItemDal.GetItemAsync(lantern.Id)).BurnSeconds, "refilled (more than a full one: the GM's call)");
         await SwitchAsync(w, w.AlicePc, lantern.Id, on: true);
 
-        await Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, 30);
+        await Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemPoolKinds.Fuel, 30);
         var lit = ItemFuel.LitEffect((await FetchAsync(w.AlicePc)).Effects, lantern.Id)!;
         Assert.AreEqual(Start + 30, lit.ExpiresAtEpochSeconds, "lit: it lasts that long from now");
 
-        await Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, 0);
+        await Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemPoolKinds.Fuel, 0);
         Assert.IsNull(ItemFuel.LitEffect((await FetchAsync(w.AlicePc)).Effects, lantern.Id), "0 puts it out");
         Assert.AreEqual(0, (await ItemDal.GetItemAsync(lantern.Id)).BurnSeconds);
     }
 
     [TestMethod]
-    public async Task BurnTimeSetter_ItemThatDoesNotBurn_Refused()
+    public async Task ItemPoolSetter_FuelItemThatDoesNotBurn_Refused()
     {
         var w = await SetupAsync();
         var ring = await GiveAsync(w.AlicePc, "Glow ring", ItemType.Jewelry, null, Torchlight);
 
-        var refusal = await Assert.ThrowsAsync<DataPortalException>(() => Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, ring.Id, 60));
+        var refusal = await Assert.ThrowsAsync<DataPortalException>(() => Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, ring.Id, ItemPoolKinds.Fuel, 60));
 
         StringAssert.Contains(refusal.BusinessExceptionMessage, "doesn't burn out");
     }
@@ -684,13 +684,13 @@ public class MapCarriedLightTests : TestBase
     [TestMethod]
     [DataRow(2, 1)]
     [DataRow(1, 0)]
-    public async Task BurnTimeSetter_UnlitTorchSetToZero_OneUsedUpAsWhenItBurnsOut(int stack, int left)
+    public async Task ItemPoolSetter_FuelUnlitTorchSetToZero_OneUsedUpAsWhenItBurnsOut(int stack, int left)
     {
         var w = await SetupAsync();
         var torch = await GiveAsync(w.AlicePc, "Torch", ItemType.Consumable, 3600, Torchlight, stack: stack);
-        await ItemDal.SetBurnSecondsAsync(torch.Id, 1200);
+        await ItemDal.SetPoolLevelAsync(torch.Id, ItemPoolKinds.Fuel, new ItemPoolLevel { Current = 1200 });
 
-        await Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, torch.Id, 0);
+        await Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, torch.Id, ItemPoolKinds.Fuel, 0);
 
         var items = await ItemDal.GetCharacterItemsAsync(w.AlicePc);
         if (left == 0)
@@ -705,12 +705,12 @@ public class MapCarriedLightTests : TestBase
     }
 
     [TestMethod]
-    public async Task BurnTimeSetter_MoreThanTheMostBurnTime_Refused()
+    public async Task ItemPoolSetter_FuelMoreThanTheMostBurnTime_Refused()
     {
         var w = await SetupAsync();
         var lantern = await GiveAsync(w.AlicePc, "Lantern", ItemType.Tool, 600, Torchlight);
 
-        var refusal = await Assert.ThrowsAsync<DataPortalException>(() => Portal<BurnTimeSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemFuel.MaxBurnSeconds + 1));
+        var refusal = await Assert.ThrowsAsync<DataPortalException>(() => Portal<ItemPoolSetter>().ExecuteAsync(w.TableId, w.AlicePc, lantern.Id, ItemPoolKinds.Fuel, ItemFuel.MaxBurnSeconds + 1));
 
         StringAssert.Contains(refusal.BusinessExceptionMessage, "at most");
         Assert.IsNull((await ItemDal.GetItemAsync(lantern.Id)).BurnSeconds);

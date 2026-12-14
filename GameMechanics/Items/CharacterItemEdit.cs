@@ -194,8 +194,12 @@ public class CharacterItemEdit : BusinessBase<CharacterItemEdit>
     [Update]
     private async Task Update([Inject] ICharacterItemDal dal)
     {
+        // The item's pools (fuel, a battery, charges) aren't this object's: keep them as stored (the DAL replaces the
+        // whole record)
+        var stored = await dal.GetItemAsync(Id);
         var dto = new CharacterItem
         {
+            Pools = stored.Pools ?? [],
             Id = Id,
             ItemTemplateId = ItemTemplateId,
             OwnerCharacterId = OwnerCharacterId,

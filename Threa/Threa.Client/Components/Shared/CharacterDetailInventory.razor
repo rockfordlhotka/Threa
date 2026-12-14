@@ -14,7 +14,7 @@
 @inject ITimeEventPublisher timeEventPublisher
 @inject IDataPortal<CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.WalletSetter> walletSetterPortal
-@inject IDataPortal<GameMechanics.GamePlay.BurnTimeSetter> burnTimeSetterPortal
+@inject IDataPortal<GameMechanics.GamePlay.ItemPoolSetter> itemPoolSetterPortal
 @inject DialogService DialogService
 
 <style>
@@ -156,6 +156,24 @@
     </div>
 }
 
+@if (editingPoolItem != null && editingPool != null)
+{
+    @* Powers stage 2c: what an item holds of a pool other than fuel (a battery, charges) *@
+    <div class="alert alert-info mb-3" data-testid="item-pool-editor">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span><i class="bi bi-battery-half me-1"></i>@editingPool.Name for <strong>@GetItemName(editingPoolItem)</strong>:</span>
+            <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="editingPoolAmount" min="0" max="@editingPool.Max"
+                   data-testid="item-pool-amount" />
+            <span>of @editingPool.Max</span>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingPoolAmount = editingPool.Max">Full</button>
+            <button class="btn btn-sm btn-success" @onclick="SavePoolAsync" disabled="@isProcessing" data-testid="item-pool-save">
+                <i class="bi bi-check me-1"></i>Set
+            </button>
+            <button class="btn btn-sm btn-secondary" @onclick="() => editingPoolItem = null">Cancel</button>
+        </div>
+    </div>
+}
+
 @if (showAddQuantityPrompt && pendingAddTemplate != null)
 {
     <div class="alert alert-info mb-3">
@@ -288,6 +306,13 @@
                                             {
                                                 <button class="dropdown-item" @onclick="() => { CloseMenu(); StartEditBurnTime(item); }" disabled="@isProcessing">
                                                     <i class="bi bi-fire me-2"></i>Burn time (@ItemFuel.Describe(burnLeft))
+                                                </button>
+                                            }
+                                            @foreach (var pool in OtherPoolsOf(item))
+                                            {
+                                                <button class="dropdown-item" @onclick="() => { CloseMenu(); StartEditPool(item, pool); }" disabled="@isProcessing"
+                                                        data-testid="item-pool-menu">
+                                                    <i class="bi bi-battery-half me-2"></i>@pool.Name (@pool.Amount)
                                                 </button>
                                             }
                                             <hr class="dropdown-divider" />
@@ -1229,6 +1254,62 @@
         }
     }
 
+    // ----- Powers stage 2c: an item's other pools (a battery, charges) -----
+
+    private CharacterItem? editingPoolItem;
+    private ItemPoolState? editingPool;
+    private int editingPoolAmount;
+
+    /// <summary>The item's pools other than fuel (fuel is its burn time), as they stand at the character's time.</summary>
+    private IEnumerable<ItemPoolState> OtherPoolsOf(CharacterItem item) =>
+        ItemPools.Of(item, item.Template ?? templates?.GetValueOrDefault(item.ItemTemplateId), Character)
+            .Where(p => p.Kind != Threa.Dal.Dto.ItemPoolKinds.Fuel);
+
+    private void StartEditPool(CharacterItem item, ItemPoolState pool)
+    {
+        editingPoolItem = item;
+        editingPool = pool;
+        editingPoolAmount = (int)pool.Current;
+    }
+
+    private async Task SavePoolAsync()
+    {
+        if (editingPoolItem is not { } item || editingPool is not { } pool)
+            return;
+        var amount = Math.Clamp(editingPoolAmount, 0, pool.Max);
+        isProcessing = true;
+        ClearFeedback();
+        try
+        {
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => itemPoolSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, pool.Kind, amount));
+            if (error != null)
+            {
+                ShowFeedback(Threa.Services.UserErrors.Describe(error) ?? "The pool wasn't set.", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
+            await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = CharacterId,
+                UpdateType = CharacterUpdateType.InventoryChanged,
+                CampaignId = TableId.ToString(),
+                SourceId = "GM",
+                Description = $"Set {GetItemName(item)}'s {pool.Name.ToLowerInvariant()} to {amount}"
+            });
+            ShowFeedback($"{GetItemName(item)}: {pool.Name} {amount} / {pool.Max}", "alert-success", "bi-check-circle");
+            editingPoolItem = null;
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
     // ----- Stage 14: a light item's burn time -----
 
     private CharacterItem? editingBurnItem;
@@ -1274,7 +1355,7 @@
         try
         {
             var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
-                () => burnTimeSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, seconds));
+                () => itemPoolSetterPortal.ExecuteAsync(TableId, CharacterId, item.Id, Threa.Dal.Dto.ItemPoolKinds.Fuel, seconds));
             if (error != null)
             {
                 ShowFeedback(Threa.Services.UserErrors.Describe(error) ?? "The burn time wasn't set.", "alert-danger", "bi-exclamation-circle");
