@@ -123,7 +123,7 @@ public sealed class CharacterAccessRule : AuthorizationRuleAsync
         var user = context.ApplicationContext.User;
         if (context.Target is CharacterEdit character)
         {
-            context.HasPermission = AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableIds);
+            context.HasPermission = AccessChecks.CanEditCharacter(user, character.Id, character.PlayerId, character.IsNpc, character.TableIds);
         }
         else if (Criterion.TryGet<int>(context, _criteriaIndex, out var characterId))
         {
@@ -154,7 +154,7 @@ public sealed class CharacterEditRule : AuthorizationRule
     {
         var user = context.ApplicationContext.User;
         context.HasPermission = context.Target is CharacterEdit character
-            ? AccessChecks.CanEditCharacter(user, character.PlayerId, character.IsNpc, character.TableIds)
+            ? AccessChecks.CanEditCharacter(user, character.Id, character.PlayerId, character.IsNpc, character.TableIds)
             : CharacterAccessRule.IsSignedIn(user);
     }
 }

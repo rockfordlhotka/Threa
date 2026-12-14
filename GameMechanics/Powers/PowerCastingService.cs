@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Effects;
+using GameMechanics.Effects.Behaviors;
+using GameMechanics.Map;
+using GameMechanics.Security;
+using Microsoft.Extensions.DependencyInjection;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Powers;
+
+/// <summary>A cast's roll: its SV (0 without a check) and how it reads.</summary>
+public sealed record CastRoll(bool Succeeded, int SuccessValue, string Text);
+
+/// <summary>
+/// Rolls a cast and makes what it does happen (design/POWERS.md "Stage 3a"), on characters in memory: the caller loads
+/// and saves them. Used by <see cref="PowerCastingService"/> (a cast now) and <see cref="FullRoundActionCompleter"/> (a
+/// cast that took a full round or longer, completing in the time system).
+/// </summary>
+public class PowerCastResolver
+{
+    private readonly IDiceRoller _dice;
+    private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly IEffectTemplateDal _templateDal;
+    private readonly CombatService _combat;
+
+    public PowerCastResolver(IDiceRoller dice, IChildDataPortal<EffectRecord> effectPortal, IEffectTemplateDal templateDal,
+        CombatService combat)
+    {
+        _dice = dice;
+        _effectPortal = effectPortal;
+        _templateDal = templateDal;
+        _combat = combat;
+    }
+
+    /// <summary>
+    /// The roll: no check just works (SV 0); a fixed-TV check rolls the power's skill AS + <paramref name="boost"/> +
+    /// <paramref name="multipleActionPenalty"/> + 4dF+ against its TV.
+    /// </summary>
+    public CastRoll Roll(CastablePower power, int boost, int multipleActionPenalty)
+    {
+        if (power.Power.Check.Kind == PowerCheckKind.None)
+            return new CastRoll(true, 0, "no roll");
+        var abilityScore = power.Skill.AbilityScore + boost + multipleActionPenalty;
+        var roll = _dice.Roll4dFPlus();
+        var tv = power.Power.Check.TV;
+        var sv = abilityScore + roll - tv;
+        var text = $"{power.Name} {abilityScore} {(roll < 0 ? "-" : "+")} {Math.Abs(roll)} = {abilityScore + roll} vs TV {tv}, SV {PowerCasting.Signed(sv)}";
+        return new CastRoll(sv >= 0, sv, text);
+    }
+
+    /// <summary>
+    /// What a cast does to its caster once rolled: a failure's penalty (-1 AS for <paramref name="failRounds"/> rounds,
+    /// the concentration interruption's debuff); a success that heals like treatment starts the caster's treatment
+    /// concentration; a sustained power with an effect starts the caster's sustained concentration, whose id the
+    /// target's effect is linked by (<see cref="LandAsync"/>). Returns the parts of the message, and that id.
+    /// </summary>
+    public (List<string> Parts, Guid? SustainId) OnCaster(CharacterEdit caster, CastablePower power, CastRoll roll,
+        int targetId, string targetName, int failRounds)
+    {
+        var parts = new List<string>();
+        if (!roll.Succeeded)
+        {
+            if (failRounds > 0 && caster.Effects.ApplyConcentrationInterruption(power.Name, new InterruptionDebuffConfig
+            {
+                Name = $"{power.Name} failed",
+                Description = $"Casting {power.Name} failed: -1 to all ability scores for {failRounds} rounds.",
+                DurationRounds = failRounds,
+                GlobalAsPenalty = -1
+            }) != null)
+                parts.Add($"-1 to all AS for {failRounds} rounds");
+            return (parts, null);
+        }
+
+        if (power.Power.Outcome.Healing == PowerHealing.LikeMedical)
+        {
+            var rounds = Math.Max(1, power.Definition.PostUseConcentrationRounds);
+            _combat.StartTreatment(caster, targetId, targetName, power.Name, roll.SuccessValue, rounds);
+            var amount = HealingTable.Amount(roll.SuccessValue);
+            parts.Add(amount > 0
+                ? $"{amount} FAT and VIT healing for {targetName} in {rounds} round{(rounds == 1 ? "" : "s")} while {caster.Name} concentrates"
+                : "no healing at this SV");
+        }
+
+        Guid? sustainId = null;
+        if (power.Power.Lasting.Kind == PowerLastingKind.Sustained && power.Power.Outcome.EffectTemplateId != null)
+        {
+            var (fat, vit) = PowerCasting.SustainDrain(power.Power.Lasting.SustainTier);
+            var concentration = _effectPortal.CreateChild(EffectType.Concentration, $"Sustaining: {power.Name}", null, (int?)null,
+                ConcentrationBehavior.CreateSustainedConcentrationState(power.Name, [], fat, vit));
+            concentration.Description = $"Sustaining {power.Name} on {targetName}: {fat} FAT{(vit > 0 ? $" + {vit} VIT" : "")} a round";
+            if (caster.Effects.AddEffect(concentration))
+            {
+                sustainId = concentration.Id;
+                parts.Add($"sustained for {fat} FAT{(vit > 0 ? $" + {vit} VIT" : "")} a round");
+            }
+        }
+        return (parts, sustainId);
+    }
+
+    /// <summary>
+    /// What a successful cast does to its target: the power's effect (from its template, its source the caster, timed
+    /// from the target's clock; a sustained one lasts while the caster's concentration <paramref name="sustainId"/>
+    /// holds, linked to it, so breaking it removes the effect) and healing at once by the SV (the healing table, into
+    /// the pending pools). Returns the parts of the message.
+    /// </summary>
+    public async Task<List<string>> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
+        Guid? sustainId)
+    {
+        var parts = new List<string>();
+        if (!roll.Succeeded)
+            return parts;
+
+        if (power.Power.Outcome.EffectTemplateId is int templateId)
+        {
+            var template = await _templateDal.GetTemplateAsync(templateId);
+            if (template == null)
+                parts.Add("its effect was deleted (GM: put it on by hand)");
+            else
+            {
+                var sustained = sustainId != null;
+                var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue);
+                var effect = _effectPortal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
+                    template.StateJson ?? new EffectState().Serialize(), target.CurrentGameTimeSeconds);
+                effect.Description = template.Description;
+                effect.Source = casterName;
+                if (sustained)
+                    effect.SourceEffectId = sustainId;
+                else
+                    effect.NextEffect = NextEffect.FromJson(NextEffect.ToJson(template.NextEffect));
+                parts.Add(target.Effects.AddEffect(effect)
+                    ? $"{template.Name} on {target.Name}"
+                    : $"{template.Name} doesn't take on {target.Name}");
+            }
+        }
+
+        if (power.Power.Outcome.Healing == PowerHealing.AtOnceBySV)
+        {
+            var amount = HealingTable.ApplyPending(target, roll.SuccessValue);
+            parts.Add(amount > 0 ? $"{target.Name} heals {amount} FAT and VIT" : "no healing at this SV");
+        }
+        return parts;
+    }
+
+    /// <summary>
+    /// A cast that took a full round or longer completes (<see cref="FullRoundActionCompleter"/>, from the time system
+    /// and solo play): rolled now (the power's AS as it stands, the boost and penalty stored when it started) and
+    /// landed on the target in memory, found in <paramref name="others"/> (the characters the time system has loaded,
+    /// which it saves). Nothing more is paid. Returns the log line.
+    /// </summary>
+    public async Task<string> CompleteAsync(CharacterEdit caster, FullRoundActionPayload payload,
+        IReadOnlyDictionary<int, CharacterEdit>? others)
+    {
+        var cast = payload.Cast;
+        var name = cast?.SkillName is { Length: > 0 } n ? n : payload.Name;
+        if (cast == null)
+            return $"{caster.Name}'s casting of {name} completes, but what it was can't be read: nothing happens.";
+        if (caster.CannotActReason is { } cannotAct)
+            return $"{caster.Name}'s casting of {name} completes: not cast ({cannotAct}).";
+        var power = PowerCasting.Find(caster, cast.SkillId);
+        if (power == null)
+            return $"{caster.Name}'s casting of {name} completes: not cast ({caster.Name} no longer has the power).";
+        var target = cast.TargetId == caster.Id ? caster : others?.GetValueOrDefault(cast.TargetId);
+        if (target == null)
+            return $"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.";
+
+        var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty);
+        var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, target.Name, cast.FailRounds);
+        parts.AddRange(await LandAsync(target, power, caster.Name, roll, sustainId));
+        return Describe(caster.Name, power.Name, ReferenceEquals(target, caster) ? null : target.Name, roll, parts, "completes");
+    }
+
+    /// <summary>A cast's log line.</summary>
+    internal static string Describe(string casterName, string powerName, string? targetName, CastRoll roll,
+        IReadOnlyList<string> parts, string? completes = null)
+    {
+        var on = targetName == null ? "" : $" on {targetName}";
+        var what = parts.Count > 0 ? $": {string.Join("; ", parts)}" : "";
+        if (completes != null)
+            return roll.Succeeded
+                ? $"{casterName}'s casting of {powerName}{on} {completes} ({roll.Text}){what}."
+                : $"{casterName}'s casting of {powerName}{on} {completes} and fails ({roll.Text}){what}.";
+        return roll.Succeeded
+            ? $"{casterName} casts {powerName}{on} ({roll.Text}){what}."
+            : $"{casterName}'s {powerName}{on} fails ({roll.Text}){what}.";
+    }
+}
+
+/// <summary>
+/// Casting a power on the stored characters (design/POWERS.md "Stage 3a"): the Play page's cast screen, through its
+/// owner. In one unit of work it loads the caster and its table, checks the cast (<see cref="PowerCasting.Refusal"/>,
+/// the target at the caster's table, the battle map's facts), pays everything (the action, its boost, the named pools,
+/// the outside sources' table state and the generic points: spent whatever the roll, decision 3), and either rolls and
+/// lands it now or starts the full-round action it takes. Saving the caster ends the unit.
+/// </summary>
+/// <remarks>
+/// A target the caller may change itself (its own character, any for the GM, its NPCs for the table's agent) is
+/// changed in the same unit of work. A willing target that is another player's character is changed after the cast
+/// is saved, in its own unit of work, as a server-made principal that may change that character only
+/// (<see cref="ThreaPrincipal.ForCharacter"/>): the caster's rules were checked here, and the target is at the caster's
+/// table. Don't call it inside another unit of work.
+/// </remarks>
+public class PowerCastingService
+{
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
+    private readonly ITableDal _tableDal;
+    private readonly IPowerSourceDal _sourceDal;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly CombatService _combat;
+    private readonly PowerCastResolver _resolver;
+    private readonly MapQueries _mapQueries;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ApplicationContext _applicationContext;
+
+    public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ITableDal tableDal, IPowerSourceDal sourceDal,
+        IUnitOfWork unitOfWork, CombatService combat, PowerCastResolver resolver, MapQueries mapQueries,
+        IServiceScopeFactory scopes, ApplicationContext applicationContext)
+    {
+        _characterPortal = characterPortal;
+        _tableDal = tableDal;
+        _sourceDal = sourceDal;
+        _unitOfWork = unitOfWork;
+        _combat = combat;
+        _resolver = resolver;
+        _mapQueries = mapQueries;
+        _scopes = scopes;
+        _applicationContext = applicationContext;
+    }
+
+    /// <summary>Casts the power <paramref name="request"/> names for stored character <paramref name="casterId"/>.</summary>
+    /// <exception cref="InvalidOperationException">It can't be cast (the message says why); nothing is paid.</exception>
+    public async Task<PowerCastOutcome> CastAsync(int casterId, CastRequest request)
+    {
+        var cast = await _unitOfWork.RunAsync(() => CastOnCasterAsync(casterId, request));
+        if (cast.Landing is not { } landing)
+            return cast.Outcome;
+
+        // A target the caller can't change: its own unit of work, as a principal for that character only
+        string landed;
+        try
+        {
+            landed = await AsCharacterAsync(landing.TargetId, async services =>
+            {
+                var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+                var portal = services.GetRequiredService<IDataPortal<CharacterEdit>>();
+                var resolver = services.GetRequiredService<PowerCastResolver>();
+                return await unitOfWork.RunAsync(async () =>
+                {
+                    var target = await portal.FetchAsync(landing.TargetId);
+                    if (target.CurrentGameTimeSeconds < landing.Now)
+                        target.CurrentGameTimeSeconds = landing.Now;
+                    var parts = await resolver.LandAsync(target, landing.Power, landing.CasterName, landing.Roll, landing.SustainId);
+                    if (target.IsDirty)
+                        target = await target.SaveAsync();
+                    return string.Join("; ", parts);
+                });
+            });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            landed = $"it didn't reach {landing.TargetName} ({ex.GetBaseException().Message}); GM: apply it by hand";
+        }
+        var parts = landing.CasterParts.ToList();
+        if (landed.Length > 0)
+            parts.Insert(0, landed);
+        return cast.Outcome with
+        {
+            Message = PowerCastResolver.Describe(landing.CasterName, landing.Power.Name, landing.TargetName, landing.Roll, parts),
+            TargetChanged = true
+        };
+    }
+
+    private sealed record Landing(int TargetId, string TargetName, string CasterName, CastablePower Power, CastRoll Roll,
+        Guid? SustainId, List<string> CasterParts, long Now);
+
+    private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing);
+
+    private async Task<CasterCast> CastOnCasterAsync(int casterId, CastRequest request)
+    {
+        var caster = await _characterPortal.FetchAsync(casterId);
+        var power = PowerCasting.Find(caster, request.SkillId)
+            ?? throw new InvalidOperationException($"{caster.Name} has no such power to cast.");
+        var table = await _tableDal.GetTableForCharacterAsync(casterId);
+        var targetId = request.TargetId ?? casterId;
+        var self = targetId == casterId;
+
+        // At a table everything is timed from the table's clock (a character's can lag it)
+        var tableNow = table != null ? CharacterChronicle.TableTime(table) : caster.CurrentGameTimeSeconds;
+        if (caster.CurrentGameTimeSeconds < tableNow)
+            caster.CurrentGameTimeSeconds = tableNow;
+
+        if (!self)
+        {
+            if (table == null)
+                throw new InvalidOperationException($"{power.Name} can be cast only on {caster.Name} here: no one else is at a table with them.");
+            if (!(await _tableDal.GetTableCharactersAsync(table.Id)).Exists(tc => tc.CharacterId == targetId))
+                throw new InvalidOperationException($"That character isn't at {caster.Name}'s table.");
+        }
+
+        // The outside sources it draws on, by id: their names and the table's state of each
+        var sources = new Dictionary<string, PowerSource>(StringComparer.Ordinal);
+        foreach (var pool in PowerCasting.PoolSpends(power.Power, request).Keys)
+            if (PowerPools.SourceOf(pool) is { } sourceId)
+                sources[sourceId] = await _sourceDal.GetSourceAsync(sourceId)
+                    ?? throw new InvalidOperationException($"{power.Name} draws on a source that no longer exists ({sourceId}).");
+        PowerSourceState? StateOf(string sourceId) =>
+            table?.Sources != null && table.Sources.TryGetValue(sourceId, out var state) ? state : null;
+        string? SourceRefusal(string sourceId, int amount) =>
+            PowerSources.SpendRefusal(sources[sourceId].Name, StateOf(sourceId), caster.SourceCutOffs(sourceId), amount, tableNow);
+
+        if (PowerCasting.Refusal(caster, power, request, self, SourceRefusal) is { } refusal)
+            throw new InvalidOperationException(refusal);
+
+        // The target: the caster, one the caller may change (loaded here), or one changed after the cast is saved
+        CharacterEdit target = caster;
+        var targetName = caster.Name;
+        var landLater = false;
+        if (!self)
+        {
+            if (await AccessChecks.CanAccessCharacterAsync(_applicationContext, targetId, write: true))
+            {
+                target = await _characterPortal.FetchAsync(targetId);
+                if (target.CurrentGameTimeSeconds < tableNow)
+                    target.CurrentGameTimeSeconds = tableNow;
+                targetName = target.Name;
+            }
+            else
+            {
+                landLater = true;
+                targetName = (await _tableDal.GetTableCharactersAsync(table!.Id)).First(tc => tc.CharacterId == targetId).CharacterName;
+            }
+            var facts = await _mapQueries.GetFactsAsync(table!.Id, casterId, targetId);
+            if (PowerCasting.MapRefusal(facts, power, targetName) is { } mapRefusal)
+                throw new InvalidOperationException(mapRefusal);
+        }
+
+        // Paying: the pools and sources, then the action (counted) and the generic points (a cost that isn't an action)
+        var spent = new List<string>();
+        async Task PayPointsAsync()
+        {
+            foreach (var (pool, amount) in PowerCasting.PoolSpends(power.Power, request))
+            {
+                if (PowerPools.SourceOf(pool) is { } sourceId)
+                {
+                    var before = StateOf(sourceId);
+                    var after = PowerSources.Spend(sources[sourceId].Name, before, caster.SourceCutOffs(sourceId), amount, tableNow);
+                    if (table != null && before != null && PowerSources.Current(before, tableNow) != null)
+                    {
+                        await _tableDal.SetPowerSourceStateAsync(table.Id, sourceId, after);
+                        spent.Add(sourceId);
+                    }
+                }
+                else
+                    caster.SpendFromPool(pool, amount);
+            }
+        }
+        var generic = PowerCasting.GenericCost(request.GenericPayment, power.Power.GenericCost);
+        void PayAction()
+        {
+            CombatService.Charge(caster, request.Cost);
+            if (generic.AP > 0 || generic.FAT > 0)
+                caster.ActionPoints.Pay(generic);
+        }
+
+        var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
+        var failRounds = PowerCasting.FailPenaltyRounds(power.Power);
+        var onTarget = self ? "" : $" on {targetName}";
+
+        if (power.TakesRounds > 0)
+        {
+            await PayPointsAsync();
+            var payload = new FullRoundActionPayload
+            {
+                Kind = FullRoundActionKind.Cast,
+                Name = $"Casting {power.Name}",
+                Rounds = power.TakesRounds,
+                Cast = new CastPayload
+                {
+                    SkillId = power.Skill.Id,
+                    SkillName = power.Name,
+                    TargetId = targetId,
+                    TargetName = targetName,
+                    Boost = request.Boost,
+                    MultipleActionPenalty = penalty,
+                    FailRounds = failRounds
+                }
+            };
+            var brokeFull = _combat.StartFullRoundAction(caster, payload, PayAction);
+            caster = await caster.SaveAsync();
+            var takes = power.TakesRounds == 1 ? "a full round" : $"{power.TakesRounds} rounds";
+            return new CasterCast(new PowerCastOutcome(
+                $"{caster.Name} begins casting {power.Name}{onTarget} ({takes}): it lands when the casting completes.",
+                Started: true, Succeeded: null, SuccessValue: null, brokeFull, targetId, TargetChanged: false, spent), null);
+        }
+
+        var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
+        await PayPointsAsync();
+        PayAction();
+        var roll = _resolver.Roll(power, request.Boost, penalty);
+        var (parts, sustainId) = _resolver.OnCaster(caster, power, roll, targetId, targetName, failRounds);
+
+        if (landLater)
+        {
+            caster = await caster.SaveAsync();
+            var outcome = new PowerCastOutcome(PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
+                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent);
+            // Nothing lands on a failure: no second unit of work
+            return new CasterCast(outcome, roll.Succeeded
+                ? new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, tableNow)
+                : null);
+        }
+
+        parts.InsertRange(0, await _resolver.LandAsync(target, power, caster.Name, roll, sustainId));
+        var targetChanged = false;
+        if (!self && target.IsDirty)
+        {
+            target = await target.SaveAsync();
+            targetChanged = true;
+        }
+        caster = await caster.SaveAsync();
+        return new CasterCast(new PowerCastOutcome(
+            PowerCastResolver.Describe(caster.Name, power.Name, self ? null : targetName, roll, parts),
+            Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent), null);
+    }
+
+    // Runs work in a new scope as a principal that may change character characterId only, apart from the caller's
+    // async flow (so neither its principal, which CSLA would use and change, nor its unit of work comes along)
+    private async Task<T> AsCharacterAsync<T>(int characterId, Func<IServiceProvider, Task<T>> work)
+    {
+        async Task<T> Run()
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = ThreaPrincipal.ForCharacter(characterId);
+            return await work(scope.ServiceProvider);
+        }
+        Task<T> task;
+        if (ExecutionContext.IsFlowSuppressed())
+            task = Task.Run(Run);
+        else
+            using (ExecutionContext.SuppressFlow())
+                task = Task.Run(Run);
+        return await task;
+    }
+}

@@ -21,3 +21,37 @@ public static class MedicalSkills
         (name != null && (Names.Any(n => name.Equals(n, StringComparison.OrdinalIgnoreCase)) ||
                           name.StartsWith("Medical (", StringComparison.OrdinalIgnoreCase)));
 }
+
+/// <summary>
+/// Healing read from the healing table (<see cref="Actions.ResultTables"/>, <see cref="ResultTableType.Healing"/>) at an
+/// SV, put into the patient's pending FAT and VIT healing (applied at the end of the round), each no more than the pool
+/// is down: a completed medical treatment (the time system, which also improves a wound) and a healing power at once by
+/// its SV (design/POWERS.md "Stage 3a").
+/// </summary>
+public static class HealingTable
+{
+    /// <summary>The healing the table gives at <paramref name="successValue"/> (0 for none).</summary>
+    public static int Amount(int successValue)
+    {
+        var result = Actions.ResultTables.GetResult(successValue, ResultTableType.Healing);
+        return result.IsSuccess && result.EffectValue > 0 ? result.EffectValue : 0;
+    }
+
+    /// <summary>
+    /// Puts the table's healing at <paramref name="successValue"/> into <paramref name="patient"/>'s pending FAT and VIT
+    /// healing (each up to what the pool is down). Returns the amount the table gave (0: none).
+    /// </summary>
+    public static int ApplyPending(CharacterEdit patient, int successValue)
+    {
+        var amount = Amount(successValue);
+        if (amount <= 0)
+            return 0;
+        var fat = Math.Min(amount, patient.Fatigue.BaseValue - patient.Fatigue.Value);
+        var vit = Math.Min(amount, patient.Vitality.BaseValue - patient.Vitality.Value);
+        if (fat > 0)
+            patient.Fatigue.PendingHealing += fat;
+        if (vit > 0)
+            patient.Vitality.PendingHealing += vit;
+        return amount;
+    }
+}

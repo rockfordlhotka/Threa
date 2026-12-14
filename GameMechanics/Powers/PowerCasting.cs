@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using GameMechanics.Combat;
+using GameMechanics.Map;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Powers;
+
+/// <summary>How a power's generic points are paid (decision 31): each with mana from any school, 2 AP, or 1 AP + 1 FAT.</summary>
+public enum GenericPayment
+{
+    /// <summary>2 AP a point (a cost that isn't an action).</summary>
+    TwoAP = 0,
+
+    /// <summary>1 AP + 1 FAT a point (a cost that isn't an action).</summary>
+    APAndFAT = 1,
+
+    /// <summary>1 mana a point, from the pool <see cref="CastRequest.GenericPool"/> (any school's).</summary>
+    Mana = 2
+}
+
+/// <summary>A cast as the caster asks for it (design/POWERS.md "Stage 3a").</summary>
+public sealed record CastRequest
+{
+    /// <summary>The power: the skill whose definition has power settings.</summary>
+    public string SkillId { get; init; } = "";
+
+    /// <summary>Whom it is cast on: a character at the caster's table, or null (or the caster's id) for the caster.</summary>
+    public int? TargetId { get; init; }
+
+    /// <summary>The action's cost (1 AP + 1 FAT or 2 AP) with any boost bought.</summary>
+    public ActionCost Cost { get; init; } = ActionCost.For(ActionCostType.OneAPOneFat);
+
+    /// <summary>The boost bought with the action's cost (added to the AS).</summary>
+    public int Boost { get; init; }
+
+    /// <summary>How the power's generic points are paid.</summary>
+    public GenericPayment GenericPayment { get; init; } = GenericPayment.TwoAP;
+
+    /// <summary>The mana pool (<c>"mana:fire"</c>) generic points come from with <see cref="GenericPayment.Mana"/>.</summary>
+    public string? GenericPool { get; init; }
+}
+
+/// <summary>A power the character can cast: its skill (level 1 or more), the skill's definition and its power settings.</summary>
+public sealed record CastablePower(SkillEdit Skill, Skill Definition, PowerSettings Power)
+{
+    public string Name => Skill.Name;
+
+    /// <summary>The rounds casting it takes (0 one action, 1 a full round, N rounds: <see cref="ActionDuration.Rounds"/>).</summary>
+    public int TakesRounds => ActionDuration.Rounds(Definition.Takes, Definition.TakesRounds);
+}
+
+/// <summary>
+/// The deferred cast of a power that takes a full round or longer (<see cref="FullRoundActionKind.Cast"/>): what it
+/// needs when it completes. Everything was paid when it started.
+/// </summary>
+public class CastPayload
+{
+    [JsonPropertyName("skillId")]
+    public string SkillId { get; set; } = "";
+
+    [JsonPropertyName("skillName")]
+    public string SkillName { get; set; } = "";
+
+    /// <summary>The target's character id (the caster's own for itself).</summary>
+    [JsonPropertyName("targetId")]
+    public int TargetId { get; set; }
+
+    [JsonPropertyName("targetName")]
+    public string TargetName { get; set; } = "";
+
+    [JsonPropertyName("boost")]
+    public int Boost { get; set; }
+
+    /// <summary>The multiple-action penalty read before the action was paid.</summary>
+    [JsonPropertyName("multipleActionPenalty")]
+    public int MultipleActionPenalty { get; set; }
+
+    /// <summary>The fail penalty's rounds (<see cref="PowerCasting.FailPenaltyRounds"/>), as paid.</summary>
+    [JsonPropertyName("failRounds")]
+    public int FailRounds { get; set; }
+
+    public string Serialize() => JsonSerializer.Serialize(this);
+}
+
+/// <summary>What a cast came to.</summary>
+/// <param name="Message">For the caster's player and the table's log.</param>
+/// <param name="Started">A cast that takes a full round or longer started: it lands when it completes.</param>
+/// <param name="Succeeded">Whether it worked (null: started, not rolled yet; or not rolled at all).</param>
+/// <param name="SuccessValue">The roll's SV (0 without a check), or null when nothing was rolled.</param>
+/// <param name="ConcentrationNote">The concentration the cast ended, or null.</param>
+/// <param name="TargetId">The target's character id (the caster's own for itself).</param>
+/// <param name="TargetChanged">Whether something landed on a target other than the caster (its page reloads).</param>
+/// <param name="SourcesSpent">Outside sources whose table state the cast drew down (their cards reload).</param>
+public sealed record PowerCastOutcome(string Message, bool Started, bool? Succeeded, int? SuccessValue,
+    string? ConcentrationNote, int TargetId, bool TargetChanged, IReadOnlyList<string> SourcesSpent);
+
+/// <summary>
+/// Casting a power (design/POWERS.md "Stage 3a"; decisions 3-5, 8, 9, 31, 50, 73 and 75): what can be cast, on whom,
+/// what it costs and what a failure costs. <see cref="PowerCastingService"/> runs a cast on the stored characters;
+/// <see cref="PowerCastResolver"/> rolls it and lands what it does.
+/// </summary>
+public static class PowerCasting
+{
+    /// <summary>The powers <paramref name="character"/> can cast: skills at level 1 or more whose definition has power settings.</summary>
+    public static IReadOnlyList<CastablePower> Powers(CharacterEdit character) =>
+        (character.Skills ?? Enumerable.Empty<SkillEdit>())
+            .Where(s => s.Level >= 1)
+            .Select(s => (skill: s, definition: character.SkillDefinitions.FirstOrDefault(d => d.Id == s.Id)))
+            .Where(p => p.definition?.Power != null)
+            .Select(p => new CastablePower(p.skill, p.definition!, p.definition!.Power!))
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>The power with skill id <paramref name="skillId"/> the character can cast, or null.</summary>
+    public static CastablePower? Find(CharacterEdit character, string skillId) =>
+        Powers(character).FirstOrDefault(p => p.Skill.Id == skillId);
+
+    /// <summary>Why a power like this can't be cast on this path yet (a later stage builds it), or null.</summary>
+    public static string? NotYet(CastablePower power)
+    {
+        var settings = power.Power;
+        if (settings.Delivery.Kind is PowerDeliveryKind.Attack)
+            return $"{power.Name} is an attack: casting attacks comes in a later stage.";
+        if (settings.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
+            return $"{power.Name} reaches an area or a place: casting those comes in a later stage.";
+        if (settings.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance)
+            return $"{power.Name} is rolled against an unwilling target: that comes in a later stage.";
+        if (!string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
+            return $"{power.Name} does damage: casting attacks comes in a later stage.";
+        if (settings.Outcome.Healing == PowerHealing.LikeMedical && settings.Lasting.Kind == PowerLastingKind.Sustained)
+            return $"{power.Name} can't both heal like treatment and be sustained: each is the caster's concentration.";
+        foreach (var cost in settings.PoolCosts.Where(c => c.Amount > 0))
+            if (PowerPools.SchoolOf(cost.Pool) == null && PowerPools.SourceOf(cost.Pool) == null)
+                return $"{power.Name}'s cost from {PowerPools.Describe(cost.Pool)} can't be paid yet.";
+        return null;
+    }
+
+    /// <summary>What the generic points cost in AP and FAT (a cost that isn't an action; nothing with mana).</summary>
+    public static ActionCost GenericCost(GenericPayment payment, int points) => payment switch
+    {
+        GenericPayment.TwoAP => new ActionCost(2 * Math.Max(0, points), 0),
+        GenericPayment.APAndFAT => new ActionCost(Math.Max(0, points), Math.Max(0, points)),
+        _ => new ActionCost(0, 0)
+    };
+
+    /// <summary>
+    /// What the cast takes from each named pool kind: the power's costs, and its generic points from
+    /// <see cref="CastRequest.GenericPool"/> when they are paid with mana. Sources (<c>source:&lt;id&gt;</c>) included.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> PoolSpends(PowerSettings power, CastRequest request)
+    {
+        var spends = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var cost in power.PoolCosts.Where(c => c.Amount > 0))
+            spends[cost.Pool] = spends.GetValueOrDefault(cost.Pool) + cost.Amount;
+        if (power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana && !string.IsNullOrEmpty(request.GenericPool))
+            spends[request.GenericPool] = spends.GetValueOrDefault(request.GenericPool) + power.GenericCost;
+        return spends;
+    }
+
+    /// <summary>
+    /// The fail penalty's rounds (decision 50, POWER_PRICING.md): 2 per point from a named pool (a school's mana or a
+    /// source) + 1 per generic point; -1 AS to everything for that many rounds.
+    /// </summary>
+    public static int FailPenaltyRounds(PowerSettings power) =>
+        2 * power.PoolCosts.Where(c => c.Amount > 0).Sum(c => c.Amount) + Math.Max(0, power.GenericCost);
+
+    /// <summary>A sustained power's drain each round (decision 9): minor 1 FAT, moderate 2 FAT, major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT.</summary>
+    public static (int Fatigue, int Vitality) SustainDrain(PowerSustainTier tier) => tier switch
+    {
+        PowerSustainTier.Moderate => (2, 0),
+        PowerSustainTier.Major => (1, 1),
+        PowerSustainTier.Epic => (2, 2),
+        _ => (1, 0)
+    };
+
+    /// <summary>
+    /// Why <paramref name="caster"/> can't cast <paramref name="power"/> as <paramref name="request"/> asks now, or null.
+    /// </summary>
+    /// <param name="targetIsCaster">Whether it is cast on the caster itself.</param>
+    /// <param name="sourceRefusal">Why an amount can't be drawn from an outside source (its id, the amount), or null:
+    /// the service asks the table's state as stored; a page the character's as loaded
+    /// (<see cref="CharacterEdit.SourceSpendRefusal"/>).</param>
+    public static string? Refusal(CharacterEdit caster, CastablePower power, CastRequest request, bool targetIsCaster,
+        Func<string, int, string?>? sourceRefusal = null)
+    {
+        if (NotYet(power) is { } notYet)
+            return notYet;
+        if (caster.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
+        if (power.Power.Delivery.Kind == PowerDeliveryKind.Self && !targetIsCaster)
+            return $"{power.Name} works only on its caster.";
+        if (power.Power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana
+            && PowerPools.SchoolOf(request.GenericPool ?? "") == null)
+            return $"Pick the mana pool {power.Name}'s generic points come from.";
+
+        foreach (var (pool, amount) in PoolSpends(power.Power, request))
+        {
+            if (PowerPools.SourceOf(pool) is { } sourceId)
+            {
+                var refusal = sourceRefusal != null
+                    ? sourceRefusal(sourceId, amount)
+                    : caster.SourceSpendRefusal(sourceId, sourceId, amount);
+                if (refusal != null)
+                    return refusal;
+            }
+            else if (caster.PoolSpendRefusal(pool, amount) is { } poolRefusal)
+                return poolRefusal;
+        }
+
+        if (power.TakesRounds > 0
+            && FullRoundActions.Refusal(caster, CombatService.LongActionWhat(power.Name, power.TakesRounds)) is { } fullRound)
+            return fullRound;
+        var total = TotalCost(power.Power, request);
+        if (!caster.ActionPoints.CanPay(total))
+            return CombatService.CannotPay(caster, total);
+        return null;
+    }
+
+    /// <summary>The AP and FAT the cast takes in all: the action (with its boost) and the generic points.</summary>
+    public static ActionCost TotalCost(PowerSettings power, CastRequest request)
+    {
+        var generic = GenericCost(request.GenericPayment, power.GenericCost);
+        return new ActionCost(request.Cost.AP + generic.AP, request.Cost.FAT + generic.FAT);
+    }
+
+    /// <summary>
+    /// Why the battle map refuses casting <paramref name="power"/> on <paramref name="targetName"/>, or null when it
+    /// doesn't or doesn't know (no map, a token missing, the caster itself): the target must be seen, with a line of
+    /// sight, and within the power's range value (range 0, touch: within reach, as a medical action).
+    /// </summary>
+    public static string? MapRefusal(MapTargetFacts facts, CastablePower power, string targetName) =>
+        MapRefusal(facts, power.Power, power.Name, targetName);
+
+    /// <inheritdoc cref="MapRefusal(MapTargetFacts, CastablePower, string)"/>
+    public static string? MapRefusal(MapTargetFacts facts, PowerSettings power, string powerName, string targetName)
+    {
+        if (!facts.Known)
+            return null;
+        if (!facts.CanSee)
+            return $"You can't see {targetName}.";
+        if (!facts.HasLineOfSight)
+            return $"{targetName} can't be reached from here: the map shows no line of sight.";
+        var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
+        var range = power.Delivery.Range;
+        if (range <= 0)
+            return facts.InReach(GameRules.MeleeReach)
+                ? null
+                : $"{targetName} is out of reach: {meters} m away; {powerName} works by touch ({MeleeReach.Describe(GameRules.MeleeReach)}).";
+        return facts.RangeValue > range
+            ? $"{targetName} is out of range: {meters} m away (Range {facts.RangeValue}); {powerName} reaches Range {range}."
+            : null;
+    }
+
+    /// <summary>The cost in words, for the cast screen: "2 fire mana + 1 generic".</summary>
+    public static string DescribeCost(CharacterEdit character, PowerSettings power)
+    {
+        var parts = power.PoolCosts.Where(c => c.Amount > 0)
+            .Select(c => $"{c.Amount} {character.Pool(c.Pool)?.Name ?? PowerPools.Describe(c.Pool)}")
+            .ToList();
+        if (power.GenericCost > 0)
+            parts.Add($"{power.GenericCost} generic");
+        return parts.Count == 0 ? "no points" : string.Join(" + ", parts);
+    }
+
+    /// <summary>What the cast's roll is against, in words: "TV 8", "no roll".</summary>
+    public static string DescribeCheck(PowerSettings power) =>
+        power.Check.Kind == PowerCheckKind.None ? "no roll" : $"TV {power.Check.TV}";
+
+    /// <summary>Whom it reaches, in words: "self", "touch", "Range 3".</summary>
+    public static string DescribeReach(PowerSettings power) => power.Delivery.Kind switch
+    {
+        PowerDeliveryKind.Self => "self",
+        PowerDeliveryKind.Other when power.Delivery.Range <= 0 => "touch",
+        PowerDeliveryKind.Other => $"Range {power.Delivery.Range}",
+        _ => power.Delivery.Kind.ToString()
+    };
+
+    internal static string Signed(int value) => value >= 0 ? $"+{value}" : value.ToString(CultureInfo.InvariantCulture);
+}

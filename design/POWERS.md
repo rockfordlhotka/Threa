@@ -679,6 +679,42 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   from it (suppression, stage 11); an item recharging from a limited source doesn't draw its amount down (only powers
   spending from it will); the NPC agent's `get_npc` doesn't show sources.
 
+## Stage 3a: casting a power (being built)
+
+Decisions 3-5, 8, 9, 31, 50, 73 and 75. The rules are `PowerCasting` (`GameMechanics/Powers/PowerCasting.cs`), run by
+`PowerCastingService` (scoped: the caster, the target and the table in one unit of work).
+
+- **What can be cast:** a skill whose definition has power settings (`Skill.Power`) that the caster has at level 1 or
+  more, delivered to the caster or to someone else (`PowerDeliveryKind.Self`/`Other`), with no check or a fixed-TV check.
+  An attack, an area or a place (stages 5-7) and a check against an unwilling target (stage 5, decision 75) are refused
+  for now.
+- **The target:** the caster, or another character at the caster's table (a willing one). With a battle map up the
+  target must be seen with a line of sight and within the power's range value (range 0, touch: within reach, as a
+  medical action); `MapQueries` gives the facts. With no map the GM judges.
+- **Paying** (all spent whatever the roll, decision 3): the action (1 AP + 1 FAT or 2 AP, ending concentration and
+  parry mode, as any action) and its boost; each named pool's cost from the caster's pool (a school's mana,
+  `SpendFromPool`) or an outside source (`source:<id>`: `PowerSources.Spend` on the table's state, the character's and
+  the table's cut-offs refused); each generic point (decision 31) with another school's mana, 2 AP, or 1 AP + 1 FAT, as
+  the caster chooses (`GenericPayment`; AP and FAT paid as a cost that isn't an action).
+- **The roll:** a fixed-TV check rolls the skill's AS + boost + the multiple-action penalty + 4dF+ against the
+  power's TV; no check just works (SV 0).
+- **A success:** the power's effect template goes on the target (an `EffectRecord`, its source the caster, timed from
+  the target's clock); healing at once by SV puts the healing table's amount for the SV into the target's pending FAT
+  and VIT healing now (`MedicalHealing.Apply`, the treatment's rule without its wound improvement), and healing like
+  medical treatment starts the caster's treatment concentration (as `CombatService.Treat`), its rounds the skill's
+  post-use rounds (at least 1). A sustained power (`PowerLastingKind.Sustained`) starts the caster's sustained
+  concentration linked to the effect it put on, draining its tier each round (decision 9: minor 1 FAT, moderate 2 FAT,
+  major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT); breaking it removes the effect.
+- **A failure:** the fail penalty (decision 50, POWER_PRICING.md): -1 AS for F rounds, F = 2 per point from a named
+  pool (a school's mana or a source) + 1 per generic point, the concentration interruption's debuff.
+- **Casting time:** a power whose skill takes a full round or longer (`Skill.Takes`) is paid when it starts and is a
+  full-round action (`FullRoundActionKind.Cast`); it rolls and lands when that completes (`FullRoundActionCompleter`,
+  with the characters the time system has loaded, so a target at the table is changed in the same save).
+- **Where:** the Play page's Magic tab lists the caster's powers with their cost, TV and range, and a cast screen picks
+  the target, the action's cost, the boost and how generic points are paid; the result goes to the table's log.
+- **Not yet:** X and the FAT pump with Drive (3b), the action options (3c), items on this path (3d), the NPC agent
+  (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.

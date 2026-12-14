@@ -73,7 +73,11 @@ public enum FullRoundActionKind
 
     /// <summary>Turning on an item's effect that takes a full round or longer (stage 2: lighting a torch): it
     /// comes on when it completes (<see cref="FullRoundActionPayload.ItemId"/>, <see cref="FullRoundActionPayload.EffectName"/>).</summary>
-    ItemToggle
+    ItemToggle,
+
+    /// <summary>Casting a power that takes a full round or longer (design/POWERS.md "Stage 3a"): paid when it
+    /// started, rolled and landed when it completes (<see cref="FullRoundActionPayload.Cast"/>).</summary>
+    Cast
 }
 
 /// <summary>
@@ -115,6 +119,10 @@ public class FullRoundActionPayload
     /// <summary>The item effect switched on (<see cref="FullRoundActionKind.ItemToggle"/>).</summary>
     [JsonPropertyName("effectName")]
     public string? EffectName { get; set; }
+
+    /// <summary>A <see cref="FullRoundActionKind.Cast"/>'s power, target and roll as set up when it started.</summary>
+    [JsonPropertyName("cast")]
+    public Powers.CastPayload? Cast { get; set; }
 
     public string Serialize() => JsonSerializer.Serialize(this);
 

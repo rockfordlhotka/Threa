@@ -66,6 +66,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EquipmentService>();
         // Gathering mana (design/POWERS.md "Built (stage 2b)")
         services.AddScoped<Powers.ManaGatheringService>();
+        // Casting a power (design/POWERS.md "Stage 3a")
+        services.AddScoped<Powers.PowerCastResolver>();
+        services.AddScoped<Powers.PowerCastingService>();
         services.AddScoped<ItemActivationService>();
         services.AddScoped<Combat.WeaponReloadService>();
         // What a full-round action does when it completes (the time system and solo play)
