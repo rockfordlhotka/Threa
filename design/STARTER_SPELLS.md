@@ -14,8 +14,9 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
   (decision 64): where his cost had less, generic points turned colored first, then colored mana was added through
   the spell's colors (up to 3), then generic for the rest; "(was ...)" shows his cost. A school's max mana is its
   mana skill level (decision 13), so big damage needs level 3 in the color (Lightning, +10: `{L}{L}{L}{2}`). No spell
-  here needs more than 3 colored mana: a level 3 caster in a color can cast all of that color's spells (Rocky
-  2026-12-13: "apply that train of thought to other spells too").
+  here needs more than 3 colored mana: level 3 in a color's mana skill holds the colored mana for any of that color's
+  spells (the spell's own skill and its casting TV still decide whether it's cast) (Rocky 2026-12-13: "apply that
+  train of thought to other spells too").
 - **Casting TV:** the casting TV of [POWER_PRICING.md](POWER_PRICING.md), his old TV in parentheses, and the band
   it gives (the spell skill's XP difficulty): **C** cantrip (3), **S** standard (6), **A** advanced (9), **M** master
   (12).
