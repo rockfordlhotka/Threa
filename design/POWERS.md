@@ -261,6 +261,13 @@ sufficient. yes proceed")
     pour. Why it matters: ordinary actions cost next to
     nothing in practice (FAT comes back a point a round at VIT 5+); the dent comes from pouring AP and FAT into
     boosts, buying time back or forward, and, for casters, powering spells.
+68. **Driving hard wounds, as a hit does:** a Drive that costs 4 VIT or more also gives a wound, following the damage
+    table's VIT and wounds (GAME_RULES_SPECIFICATION.md "Damage to Health Pools": 4 VIT gives 1 wound, 10 gives 2,
+    15 gives 3, 20 gives 4), on the **torso** (overexertion; two torso wounds already mean breathing trouble and
+    more FAT drain). "At once" is one use of Drive: its FAT is there at once and its VIT comes through the damage
+    pool (decision 67), and the wounds come with that one use's VIT (Rocky 2026-12-13: "let's follow the damage
+    table, so 4 VIT causes a wound, as does VIT 10"; "I agree with Drive wounds hitting the torso"). A wound's FAT
+    drain and -2 to every action land while the caster is still casting, and it takes hours (or a healer) to go.
 
 ## Details to settle in their stage
 
@@ -271,7 +278,8 @@ Not open questions, but details Rocky's answers leave to the stage that builds t
   caster already at FAT 0 can't power with FAT: FAT damage added at 0 does nothing (`Fatigue.EndOfRound`: no VIT
   overflow), so it would be free. Drive (VIT to FAT, the FAT there at once) comes first, or it's refused.
 - **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
-  and the TV of that roll.
+  and the TV of that roll. What one use of Drive costs besides VIT (a roll that can fail, AP, part of the round)
+  decides whether decision 68's wounds can be dodged by driving 3 VIT at a time.
 - **Extended actions** (decision 26; a ritual's: decisions 59-60): the TV of each step and the action's final TV, set
   per action (a hack's layers, a ritual's TV); whether the running AV must reach a layer's TV before the next layer can
   be tried. A ritual's settings lift the ordinary power's limits that `PowerSettingsEdit` enforces now (a fixed TV of
