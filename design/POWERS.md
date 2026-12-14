@@ -229,12 +229,16 @@ sufficient. yes proceed")
 **The starter set** (Rocky 2026-12-13, on [STARTER_SPELLS.md](STARTER_SPELLS.md))
 61. **A spell's base damage is free, like a weapon's:** "different spells should have different free base damage -
     like different weapons do". Damage is RVs + the spell's base, which the casting TV doesn't price; power adds to it
-    (decision 54). (Whether a big base should still cost something, in mana or TV, is a question in the starter set.)
+    (decision 54). A big base costs colored mana (decision 64).
 62. **Gestures and vocals on every starter spell, no components**; each skippable for +1 TV (decision 36).
 63. **Sense magic grows with the caster:** a cantrip low-level casters can use, its range the caster's level in it (as
     a range value) and its detail the result (RVr: Fair, there is magic; Good, where; Great, what it is; Superb, its
     details). The starter set also takes the spells only his 2021 list has, and the four blank durations are 1 minute
     per level.
+64. **Base damage costs colored mana:** a colored mana per 2 points of a spell's free base damage (Rocky 2026-12-13:
+    "increase the cost of those spells - probably with colored mana so it requires a higher level in that color").
+    A school's max mana is its mana skill level (decision 13), so a big base needs a high level in the color:
+    Lightning's +10 takes five Light mana. Arcane mark stays in the set, and his "WND /" is a light wound.
 
 ## Details to settle in their stage
 
