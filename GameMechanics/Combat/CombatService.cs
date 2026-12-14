@@ -476,7 +476,7 @@ public class CombatService
     // floors at 0 with the FAT-0 penalty), so a refund of an overdrawn cost would give back
     // FAT that was never taken. Taking an action other than a parry ends parry mode
     // (COMBAT_SYSTEM.md "Active Defense: Parry").
-    private static void Charge(CharacterEdit character, ActionCost cost, bool endsParryMode = true)
+    internal static void Charge(CharacterEdit character, ActionCost cost, bool endsParryMode = true)
     {
         if (!character.ActionPoints.CanPay(cost))
             throw new InvalidOperationException(CannotPay(character, cost));
@@ -879,7 +879,7 @@ public class CombatService
 
     // The healer's treatment concentration: when it completes, the time system heals the patient
     // (the healing table at this SV) and improves their worst wound
-    private void StartTreatment(CharacterEdit healer, int patientId, string patientName, string skillName, int sv, int rounds)
+    internal void StartTreatment(CharacterEdit healer, int patientId, string patientName, string skillName, int sv, int rounds)
     {
         var effect = _effectPortal.CreateChild(Threa.Dal.Dto.EffectType.Concentration, $"Treating: {patientName}", null, (int?)null,
             ConcentrationBehavior.CreateMedicalHealingState(targetCharacterId: patientId, targetName: patientName,
@@ -1028,7 +1028,7 @@ public class CombatService
     /// then <paramref name="pay"/> pays its cost, then the rest of the round's AP is held. Returns what
     /// it did to the concentration it ended, or null.
     /// </summary>
-    private string? StartFullRoundAction(CharacterEdit character, FullRoundActionPayload payload, Action pay)
+    internal string? StartFullRoundAction(CharacterEdit character, FullRoundActionPayload payload, Action pay)
     {
         string? broke = EndConcentrationForAction(character, $"Started {payload.Name}");
         CombatStanceBehavior.EndParryMode(character);
@@ -1099,7 +1099,7 @@ public class CombatService
     }
 
     // How a full-round action's refusal names it: "Lockpick (a full-round action)", "Ritual (it takes 3 rounds)"
-    private static string LongActionWhat(string name, int rounds) =>
+    internal static string LongActionWhat(string name, int rounds) =>
         rounds <= 1 ? $"{name} (a full-round action)" : $"{name} (it takes {rounds} rounds)";
 
     /// <summary>

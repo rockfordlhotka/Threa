@@ -4,8 +4,8 @@
 model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 is built** ([Built (stage 1)](#built-stage-1-power-settings)), and stage 2a,
 a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), stage 2b, gathering
 mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on items ([Built (stage
-2c)](#built-stage-2c-pools-on-items)), and stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources));
-nothing activates a power yet. The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+2c)](#built-stage-2c-pools-on-items)), stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources)),
+and stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -291,6 +291,23 @@ sufficient. yes proceed")
     GM's call.
 72. **Fuel moves onto the item pool now:** a light's burn time is the item's fuel pool (in seconds), how it burns
     unchanged.
+**Activation** (Rocky 2026-12-14, asked for stage 3)
+73. **Stage 3 is four PRs:** 3a casting a power on yourself or a willing target (pay, roll against its fixed TV,
+    its effect or healing, the fail penalty, casting time and sustaining); 3b powering (X before the roll, the FAT
+    pump after a success) with Drive; 3c the action options (skipping requirements, casting faster, blocked
+    requirements, a subtle cast); 3d item toggle and use moved onto the path, with item triggers.
+74. **Drive:** the caster chooses how much VIT (N) to drive and rolls Drive once against TV 8; it **costs 1 AP**.
+    The N VIT goes into pending VIT damage whatever the roll, and N + SV FAT (never below 0) is there at once.
+    Decision 68's wounds come from that one use's N (4 VIT gives a wound). Each further Drive in the same cast is
+    +1 TV, so driving a little at a time to dodge the wounds gets ever harder.
+75. **Unwilling targets wait for stage 5** (a defense or a resistance roll against the cast); stage 3 casts on
+    yourself and willing targets at a fixed TV.
+76. **Targets are told and accept** (Rocky 2026-12-14): every target of a power (one, or many for an area or a
+    chain-lightning sort of power) gets a dialog that tells them what is being put on them and lets them accept it.
+    Not yet built: until then (stage 3a) a cast on another player's character lands at once through a server-made
+    permission for that one character, and harmful effects go only on the caster. It comes with or before stage 5
+    (unwilling targets) and 6 (areas), and is how a willing target says so.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
@@ -667,6 +684,59 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   from it (suppression, stage 11); an item recharging from a limited source doesn't draw its amount down (only powers
   spending from it will); the NPC agent's `get_npc` doesn't show sources.
 
+## Built (stage 3a): casting a power
+
+Decisions 3-5, 8, 9, 31, 50, 73 and 75. The rules are `PowerCasting` (`GameMechanics/Powers/PowerCasting.cs`: what can
+be cast, `Refusal`, `MapRefusal`, `PoolSpends`, `GenericCost`, `FailPenaltyRounds`, `SustainDrain`), rolled and landed
+by `PowerCastResolver` and run by `PowerCastingService` (scoped: the caster, its table and the sources' table state in
+one unit of work; `GameMechanics/Powers/PowerCastingService.cs`).
+
+- **What can be cast:** a skill whose definition has power settings (`Skill.Power`) that the caster has at level 1 or
+  more, delivered to the caster or to someone else (`PowerDeliveryKind.Self`/`Other`), with no check or a fixed-TV check.
+  An attack, an area or a place (stages 5-7) and a check against an unwilling target (stage 5, decision 75) are refused
+  for now.
+- **The target:** the caster, or another character at the caster's table (a willing one). With a battle map up the
+  target must be seen with a line of sight and within the power's range value (range 0, touch: within reach, as a
+  medical action); `MapQueries` gives the facts. With no map the GM judges.
+- **Paying** (all spent whatever the roll, decision 3): the action (1 AP + 1 FAT or 2 AP, ending concentration and
+  parry mode, as any action) and its boost; each named pool's cost from the caster's pool (a school's mana,
+  `SpendFromPool`) or an outside source (`source:<id>`: `PowerSources.Spend` on the table's state, the character's and
+  the table's cut-offs refused); each generic point (decision 31) with another school's mana, 2 AP, or 1 AP + 1 FAT, as
+  the caster chooses (`GenericPayment`; AP and FAT paid as a cost that isn't an action).
+- **The roll:** a fixed-TV check rolls the skill's AS + boost + the multiple-action penalty + 4dF+ against the
+  power's TV; no check just works (SV 0).
+- **A success:** the power's effect template goes on the target (an `EffectRecord`, its source the caster, timed from
+  the target's clock); healing at once by SV puts the healing table's amount for the SV into the target's pending FAT
+  and VIT healing now (`HealingTable.ApplyPending`, the treatment's rule without its wound improvement), and healing like
+  medical treatment starts the caster's treatment concentration (as `CombatService.Treat`), its rounds the skill's
+  post-use rounds (at least 1). A sustained power (`PowerLastingKind.Sustained`) starts the caster's sustained
+  concentration linked to the effect it put on, draining its tier each round (decision 9: minor 1 FAT, moderate 2 FAT,
+  major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT); breaking it removes the effect.
+- **Who can be a target:** the caster, or another character at its table who is alive and (for a player) one the
+  players see; an effect that harms (a wound, condition, poison, disease or debuff) goes only on the caster until
+  stage 5 brings unwilling targets. A cast that takes a full round reads the map again when it completes, and lands on
+  no one dead, out of reach or out of sight then.
+- **A failure:** the fail penalty (decision 50, POWER_PRICING.md): -1 AS for F rounds, F = 2 per point from a named
+  pool (a school's mana or a source) + 1 per generic point, the concentration interruption's debuff.
+- **Casting time:** a power whose skill takes a full round or longer (`Skill.Takes`) is paid when it starts and is a
+  full-round action (`FullRoundActionKind.Cast`); it rolls and lands when that completes (`FullRoundActionCompleter`,
+  with the characters the time system has loaded, so a target at the table is changed in the same save).
+- **Another player's character:** a willing target the caster's player can't change is changed after the cast is
+  saved, in its own unit of work, as a server-made principal that may read and change that one character only
+  (`ThreaPrincipal.ForCharacter`, checked by `AccessChecks`): the service has checked the caster is the caller's, the
+  target is at the caster's table and the map allows it. A target the caller may change (its own character, any for the
+  GM) is changed in the cast's unit of work. If the landing fails, the cast stays paid and its line asks the GM to apply
+  it by hand.
+- **Healing at once** uses `HealingTable` (the healing table at the SV into the pending FAT and VIT healing), which the
+  time system's completed medical treatment uses too.
+- **Where:** the Play page's Magic tab lists the caster's powers with their cost, roll, reach and how long they take
+  (one not castable yet says why), and a cast screen picks the target (the caster or another character at the table),
+  the action's cost, the boost and how generic points are paid; the cast and its outcome go to the table's log, the
+  target's page reloads, and a limited source's card follows its amount. The map's refusal comes from the server (the
+  screen doesn't read the map live yet).
+- **Not yet:** X and the FAT pump with Drive (3b), the action options (3c), items on this path (3d), the NPC agent
+  (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -682,13 +752,15 @@ Each stage leaves the app working, and each shared piece is built once and used 
    with Drive VIT-to-FAT, effect, healing, casting time, sustaining with its drain tier); **action options**
    (skipping requirements and shortening casting time down the ladder, +1 TV each; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
-   how items play; item triggers (hurt, low health, combat starting). Logged at the table.
+   how items play; item triggers (hurt, low health, combat starting). Logged at the table. Four PRs (decision 73):
+   **3a casting (built)**, 3b powering and Drive, 3c action options, 3d items.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
 5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
-   exchange, and a counter in response to someone's spell (its casting broken or its effect stopped).
+   exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
+   dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
 6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step

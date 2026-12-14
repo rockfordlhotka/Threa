@@ -29,6 +29,28 @@ public static class ThreaPrincipal
             ? id
             : null;
 
+    /// <summary>
+    /// Claim of a principal the server makes for one change to one character it has already authorized
+    /// (<see cref="ForCharacter"/>): it may read and change that character and nothing else.
+    /// </summary>
+    public const string CharacterClaim = "threa:character_id";
+
+    /// <summary>The one character a server-made principal (<see cref="ForCharacter"/>) may change, or null.</summary>
+    public static int? ActingOnCharacterId(IPrincipal? principal) =>
+        principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p
+        && int.TryParse(p.FindFirst(CharacterClaim)?.Value, out var id)
+            ? id
+            : null;
+
+    /// <summary>
+    /// A principal that may read and change character <paramref name="characterId"/> only (no player, no roles): for
+    /// a change the caller's own rules have already allowed that lands on a character the caller can't change itself,
+    /// such as a power cast on a willing character at the caster's table (design/POWERS.md "Stage 3a"). Only
+    /// GameMechanics makes one, after its own checks, and only for the load and save of that character.
+    /// </summary>
+    internal static ClaimsPrincipal ForCharacter(int characterId) =>
+        new(new ClaimsIdentity([new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture))], "threa:server"));
+
     public static bool IsAdministrator(IPrincipal? principal) => principal?.IsInRole(Roles.Administrator) == true;
 
     /// <summary>Game masters and administrators: trusted with every character, NPC and template.</summary>

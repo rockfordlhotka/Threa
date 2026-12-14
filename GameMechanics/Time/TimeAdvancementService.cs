@@ -656,10 +656,12 @@ public class TimeAdvancementService
                         // A payload that can't be read is the error path below: the GM is told
                         var action = FullRoundActionPayload.FromJson(result.Payload)
                             ?? throw new InvalidOperationException("its stored action can't be read");
-                        if (await _fullRound.CompleteAsync(character, action) is not { } tookEffect)
+                        if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } tookEffect)
                             return null;
+                        // A cast's target counts too: the GM's only when either is an NPC the players can't see
+                        var castTarget = action.Cast is { } cast ? loadedCharacters.GetValueOrDefault(cast.TargetId) : null;
                         advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
-                            GmOnly: ActivityLogVisibility.GmOnly(character)));
+                            GmOnly: ActivityLogVisibility.GmOnly(character, castTarget)));
                         return tookEffect;
                     }
                     break;
@@ -1033,18 +1035,9 @@ public class TimeAdvancementService
         var payload = MedicalHealingPayload.FromJson(payloadJson);
         if (payload == null) return null;
 
-        // Get healing amount from result tables based on stored SV
-        var healingResult = GameMechanics.Actions.ResultTables.GetResult(
-            payload.SuccessValue,
-            ResultTableType.Healing);
-
-        if (!healingResult.IsSuccess || healingResult.EffectValue <= 0)
-        {
-            // Failed check - no healing to apply
+        // The healing table at the stored SV (HealingTable): nothing to apply on a failed check
+        if (HealingTable.Amount(payload.SuccessValue) <= 0)
             return loadedCharacters.GetValueOrDefault(payload.TargetCharacterId);
-        }
-
-        int healingAmount = healingResult.EffectValue;
 
         // Prefer the already-loaded instance so the outer loop's save persists everything.
         // If the target isn't at this table, fall back to fetching independently.
@@ -1063,22 +1056,8 @@ public class TimeAdvancementService
             targetCharacter.CurrentGameTimeSeconds = currentTableTimeSeconds;
         }
 
-        // Apply healing to both FAT and VIT pools (player chooses how to distribute later,
-        // but for now we apply evenly - prioritize FAT first since it's typically depleted first)
-        int fatHealing = Math.Min(healingAmount,
-            targetCharacter.Fatigue.BaseValue - targetCharacter.Fatigue.Value);
-        int vitHealing = Math.Min(healingAmount,
-            targetCharacter.Vitality.BaseValue - targetCharacter.Vitality.Value);
-
-        // Add to pending healing - will be applied at end of round
-        if (fatHealing > 0)
-        {
-            targetCharacter.Fatigue.PendingHealing += fatHealing;
-        }
-        if (vitHealing > 0)
-        {
-            targetCharacter.Vitality.PendingHealing += vitHealing;
-        }
+        // Into the pending FAT and VIT healing, applied at the end of the round
+        HealingTable.ApplyPending(targetCharacter, payload.SuccessValue);
 
         // Medical healing also improves the most severe wound by one severity level
         // and halves its remaining healing time. Minor wounds cannot be improved this

@@ -27,6 +27,10 @@ public static class AccessChecks
         if (ThreaPrincipal.IsStaff(user))
             return true;
 
+        // A server-made principal for one character (ThreaPrincipal.ForCharacter): that one only
+        if (ThreaPrincipal.ActingOnCharacterId(user) is { } only)
+            return only == characterId;
+
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
         {
             var atTable = (await Dal<ITableDal>(applicationContext).GetTableCharactersAsync(agentTable))
@@ -48,10 +52,12 @@ public static class AccessChecks
     /// enough for <c>IsSavable</c> checks while a page renders). An agent's NPC must be at its table:
     /// <paramref name="tableIds"/> are the tables the character is at.
     /// </summary>
-    public static bool CanEditCharacter(IPrincipal? user, int playerId, bool isNpc, IReadOnlyCollection<Guid> tableIds)
+    public static bool CanEditCharacter(IPrincipal? user, int characterId, int playerId, bool isNpc, IReadOnlyCollection<Guid> tableIds)
     {
         if (ThreaPrincipal.IsStaff(user))
             return true;
+        if (ThreaPrincipal.ActingOnCharacterId(user) is { } only)
+            return only == characterId;
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
             return isNpc && tableIds.Contains(agentTable);
         return ThreaPrincipal.PlayerId(user) is { } me && playerId == me;
