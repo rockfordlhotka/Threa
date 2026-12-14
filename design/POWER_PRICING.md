@@ -45,7 +45,7 @@ level 7 caster (AS 12) succeeds 19% of the time unboosted, 62% with +2.
 ## The casting TV
 
 ```
-TV = 6 + ¾·Mana + Reach(range) + Reach(area) + Size + 2·Scales + 3·Control - Save      (rounded)
+TV = 6 + ¾·Mana + Reach(range) + Reach(area) + Size + 2·Scales + 3·Control - Save      (rounded half up)
 
 Reach(m) = w·log2(m) for m meters (0 for 1 m or less), per doubling of the distance or the area's diameter:
            w = ½ for a harmful power (damage, harm, fear, control), ¼ for any other
@@ -56,7 +56,7 @@ Reach(m) = w·log2(m) for m meters (0 for 1 m or less), per doubling of the dist
 | **Mana** | The cost's weight: each colored mana (or any-one-school mana, decision 51) counts 1, each generic ½. Power (X, the pump) doesn't count: it is paid in energy, not in difficulty |
 | **Range** | The delivery's distance: its range value r is r² meters (`MapRange.Meters`) |
 | **Area** | The area's **diameter** in meters (decision 56; `PowerDelivery.AreaMeters` is the radius, so twice that) |
-| **Size** | A fixed effect built into the spell, other than damage, +1 TV a point: a fixed attribute, AS, AV or TV modifier, a protection (-n SV), a heal of n. **A spell's base damage is free**, like a weapon's (decision 61): damage SV = RVs + its base, more bought with power |
+| **Size** | A fixed effect built into the spell, other than damage, +1 TV a point: a fixed attribute, AS, AV or TV modifier, a protection (-n SV), a heal of n. **A spell's base damage is free**, like a weapon's (decision 61): damage SV = RVs + its base, more bought with power; the cost needs a colored mana per 2 points of base (decision 64) |
 | **Scales** | 1 when the effect's size grows with the roll on RVe or RVx (decision 45): "STR + RVe", "2^RVe gallons", a wall with RVe wounds. Damage that is only SV doesn't count |
 | **Control** | 1 for hard control or a big change: stops the target acting, turns the body to vapour, opens a portal, reflects damage |
 | **Save** | 1 when the target gets a defense or resistance roll against it |
@@ -123,7 +123,7 @@ across (an 8 m radius in the settings).
 ## Decided
 
 Rocky 2026-12-13 accepted the casting TV's shape (harmful range and area at ½ per doubling, others ¼; a fixed
-built-in effect +1 TV a point; hard control +3; a save -1; duration not priced), the fail penalty from the cost (-1 AS
+built-in effect other than damage +1 TV a point, since decision 61; hard control +3; a save -1; duration not priced), the fail penalty from the cost (-1 AS
 for F rounds), and the difficulty bands. **No cap on power** ("let's try with no caps"): a cast takes as much power
 as the caster can pour in, limited only by their mana, FAT and VIT (through Drive). A failed cast loses the power it
 was given (decision 3: spent whatever the roll), which is the price of a big one going wrong; the fail penalty stays
@@ -135,83 +135,6 @@ is power gathered over its steps, whose price is risk, not TV; each step rolls a
 
 ## The comparison
 
-His 2023 spells, his TV and the casting TV above (the effect's size, scaling and control read from each spell's
-effect text; harmful from his effect type: damage, harm, fear, or control; X taken as 0, since power isn't priced
-into the TV; the gather spells and the two without a cost left out). His cost letters: F Fire, W Water, L Light, E
-green (Life here), D Dark; a digit is generic mana, X the variable amount; range and area are range values, an area
-a diameter. 51 of the 70 come within 1 of his TV; 33 price as cantrips, 30 standard, 3 advanced and 4 master.
-Where it differs, it is mostly the big damage spells, now harder to cast (and their damage better powered):
-Lightning 10 → 19, Thunderclap and Desert twister 10 → 17, Finger of Death 13 → 15.
-
-| Spell | Cost | Kind | Rocky's TV | Casting TV now | Difference |
-|---|---|---|---|---|---|
-| Light into Dark | `D` | other | 7 | 7 | 0 |
-| Terror | `D` | harmful | 8 | 8 | 0 |
-| Hide in shadow | `D` | other | 6 | 7 | +1 |
-| Move through shadow | `D` | other | 8 | 7 | -1 |
-| Darkvision | `D` | other | 8 | 8 | 0 |
-| Continual darkness | `D1` | other | 8 | 8 | 0 |
-| Finger of Death | `DDD` | harmful | 13 | 15 | +2 |
-| Darkness | `DX` | other | 6 | 7 | +1 |
-| Piercing Arrow | `E` | other | 7 | 7 | 0 |
-| Speeding Arrow | `E` | other | 7 | 7 | 0 |
-| Wall of thorns | `E` | other | 11 | 13 | +2 |
-| Barkskin | `E` | other | 8 | 11 | +3 |
-| Mend | `E` | other | 6 | 7 | +1 |
-| Desert twister | `EE4` | harmful | 10 | 17 | +7 |
-| Fog | `E` | other | 6 | 6 | 0 |
-| Giant growth | `E` | other | 8 | 10 | +2 |
-| Stream of life | `EX` | other | 8 | 7 | -1 |
-| Web | `E` | other | 8 | 8 | 0 |
-| Wall of stone | `EE` | other | 11 | 11 | 0 |
-| Living Barrier | `EE` | other | 8 | 8 | 0 |
-| Greater strength | `EEX` | other | 10 | 10 | 0 |
-| Major weakness | `EEX` | harmful | 10 | 10 | 0 |
-| Weakness | `EX` | harmful | 8 | 9 | +1 |
-| Strength | `EX` | other | 8 | 10 | +2 |
-| Distraction | `EX` | harmful | 8 | 9 | +1 |
-| Shield of Flame | `F2` | other | 9 | 8 | -1 |
-| Wall of Flame | `FF4` | harmful | 11 | 12 | +1 |
-| Burning hands | `F` | harmful | 7 | 7 | 0 |
-| Essential flame | `FF` | other | 9 | 10 | +1 |
-| Flame arrow | `FF1X` | harmful | 10 | 9 | -1 |
-| Flame sword | `F2` | harmful | 8 | 9 | +1 |
-| Field of Fire | `F3X` | harmful | 9 | 11 | +2 |
-| Magic missile | `FL` | harmful | 6 | 9 | +3 |
-| Missile swarm | `FLX` | harmful | 9 | 9 | 0 |
-| Call fire | `F` | other | 6 | 9 | +3 |
-| Flame boost | `F2X` | other | 9 | 8 | -1 |
-| Fireball | `FF4X` | harmful | 10 | 13 | +3 |
-| Aura of Light | `L` | other | 7 | 7 | 0 |
-| Flare | `L1` | harmful | 7 | 8 | +1 |
-| Blur | `L2` | other | 9 | 8 | -1 |
-| Breath air | `L1` | harmful | 8 | 7 | -1 |
-| Whispering wind | `L` | other | 7 | 7 | 0 |
-| Thunderclap | `LL5` | harmful | 10 | 17 | +7 |
-| Lightning | `LL1` | harmful | 10 | 19 | +9 |
-| Eye for an Eye | `LL` | harmful | 9 | 8 | -1 |
-| Guardian Angel | `LX` | other | 9 | 8 | -1 |
-| Healing Salve | `L` | other | 9 | 8 | -1 |
-| Holy day | `L1` | harmful | 10 | 11 | +1 |
-| Reverse damage | `LLX` | harmful | 11 | 10 | -1 |
-| Air burst | `L2` | harmful | 6 | 8 | +2 |
-| Walk on Air | `L` | other | 6 | 7 | +1 |
-| Continual light | `L4` | other | 9 | 9 | 0 |
-| Wall of Wind | `LL4` | other | 10 | 11 | +1 |
-| Flying | `L1` | other | 7 | 7 | 0 |
-| Adonis | `L2` | other | 9 | 10 | +1 |
-| Body of Air | `LL2` | harmful | 12 | 11 | -1 |
-| Light | `LX` | other | 7 | 7 | 0 |
-| Ice Sheath | `W` | other | 9 | 7 | -2 |
-| Seek water | `W` | other | 6 | 8 | +2 |
-| Purify water | `W` | other | 10 | 9 | -1 |
-| Water breathing | `W` | other | 9 | 7 | -2 |
-| Luminesce | `W` | other | 6 | 7 | +1 |
-| Chill touch | `W1` | harmful | 7 | 9 | +2 |
-| Disrupt | `WW` | other | 8 | 9 | +1 |
-| Essential water | `WW` | other | 9 | 10 | +1 |
-| Destroy water | `WWX` | other | 11 | 10 | -1 |
-| Greater quickness | `WWX` | other | 9 | 11 | +2 |
-| Gate | `WWX` | harmful | 10 | 10 | 0 |
-| Create water | `WX` | other | 10 | 10 | 0 |
-| Quickness | `WX` | other | 7 | 9 | +2 |
+Every starter spell, with the casting TV this model gives it and his old TV beside it, is in
+[STARTER_SPELLS.md](STARTER_SPELLS.md) (its "Casting TV (his)" column). The model rounds **half up** (7.5 is 8).
+An earlier table here, from before base damage was made free (decision 61), is gone with it.
