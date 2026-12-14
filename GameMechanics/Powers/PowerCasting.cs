@@ -139,6 +139,11 @@ public class CastPayload
     [JsonPropertyName("subtle")]
     public bool Subtle { get; set; }
 
+    /// <summary>What players see of a subtle cast once it completes (<see cref="PowerCastResolver.SeenOf"/>), set by
+    /// <see cref="PowerCastResolver.CompleteAsync"/> for the time system to log; not stored.</summary>
+    [JsonIgnore]
+    public string? SeenLine { get; set; }
+
     /// <summary>The Drives already made for this cast (paying X): the next is that much harder.</summary>
     [JsonPropertyName("drivesMade")]
     public int DrivesMade { get; set; }

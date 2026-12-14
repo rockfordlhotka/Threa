@@ -782,14 +782,18 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
   round → one action; at most the power's rounds). The roll is against the power's TV plus them; a cast that still takes
   rounds carries the extra TV to when it completes (`CastPayload.ExtraTV`). A power with no roll takes no options.
 - **Components** (`PowerRequirements.Components`) are used up when cast, whatever the roll, from the caster's items not
-  in use (`ItemManagementService.UpdateItemAsync`, one from a stack at a time); without enough to hand the cast is
+  in use (`ItemManagementService.UpdateItemAsync`, one from a stack at a time; never an item holding others); without enough to hand the cast is
   refused unless they're skipped. Skipped, none are used.
 - **Blocked requirements:** an effect can take requirements away from its character (`EffectState.BlocksRequirements`:
   gestures, vocals, components; the effect form's "Blocks casting's" boxes, so a Gagged or Bound condition is a template
   the GM makes). A power whose blocked requirement isn't skipped is refused with the effect's name and the skip to take.
-- **A subtle cast** (decision 39): made with no gestures and no vocals (skipped, or the power has none). The cast's line
-  and any concentration note are the GM's only; players get "Something takes hold of Bo: ..." when something landed
-  (`PowerCastOutcome.Subtle`, `PlayersMessage`), and a subtle cast's completion line in the time system is the GM's only.
+- **A subtle cast** (decision 39): the caster skipped the power's gestures and vocals (a power with neither to begin with
+  isn't made subtle by that: what else gives it away is the GM's call). The cast's line and any concentration note are
+  the GM's only; players get "Something takes hold of Bo: ..." when something landed, since the effect may still be
+  seen (`PowerCastOutcome.Subtle`, `PlayersMessage`; on a self-cast that names the caster as the one it landed on, not
+  as its caster); the effect's source reads "unknown"; a cast that takes rounds shows as "Concentrating" on the round timeline,
+  and when it completes its line is the GM's and players get the same "Something takes hold" line (`CastPayload.SeenLine`).
+- **No roll:** a power with no roll may skip what's blocked at no cost (there's no TV to raise), but can't be cast faster.
 - **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
   with them, and whether the cast is subtle.
 - **Not yet:** instants as reactions (decision 38, with stage 5), suppression by tag (stage 11), the NPC agent (stage 12).

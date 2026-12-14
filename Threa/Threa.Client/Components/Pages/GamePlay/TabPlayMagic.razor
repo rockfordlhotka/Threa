@@ -143,13 +143,16 @@
                         }
                     </div>
 
-                    @if (selected.Power.Check.Kind != PowerCheckKind.None
-                         && (PowerOptions.HasGestures(selected.Power) || PowerOptions.HasVocals(selected.Power)
-                             || PowerOptions.HasComponents(selected.Power) || selected.TakesRounds > 0))
+                    @if (PowerOptions.HasGestures(selected.Power) || PowerOptions.HasVocals(selected.Power)
+                         || PowerOptions.HasComponents(selected.Power)
+                         || (selected.TakesRounds > 0 && selected.Power.Check.Kind != PowerCheckKind.None))
                     {
                         var blocked = PowerOptions.Blocked(Character);
                         <div class="mb-2" data-testid="power-options">
-                            <div class="small">Cast with less (+1 TV each): TV @(selected.Power.Check.TV + PowerOptions.ExtraTV(selected.Power, request))</div>
+                            @if (selected.Power.Check.Kind != PowerCheckKind.None)
+                            {
+                                <div class="small">Cast with less (+@GameRules.PowerOptionTV TV each): TV @(selected.Power.Check.TV + PowerOptions.ExtraTV(selected.Power, request))</div>
+                            }
                             <div class="d-flex flex-wrap gap-3">
                                 @if (PowerOptions.HasGestures(selected.Power))
                                 {
@@ -166,7 +169,7 @@
                                     <label class="mb-0"><input type="checkbox" @bind="skipComponents" data-testid="power-skip-components" /> Skip components
                                         @if (blocked.TryGetValue(PowerRequirementNames.Components, out var why)) { <span class="text-danger small">(blocked: @why)</span> }</label>
                                 }
-                                @if (selected.TakesRounds > 0)
+                                @if (selected.TakesRounds > 0 && selected.Power.Check.Kind != PowerCheckKind.None)
                                 {
                                     <label class="mb-0">Faster by
                                         <select class="form-select form-select-sm d-inline-block w-auto" @bind="fasterSteps" data-testid="power-faster">

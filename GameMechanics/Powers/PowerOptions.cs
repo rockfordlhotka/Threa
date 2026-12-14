@@ -35,7 +35,7 @@ public static class PowerRequirementNames
 public static class PowerOptions
 {
     /// <summary>The TV each option adds (decisions 36 and 37).</summary>
-    public const int TVPerOption = 1;
+    public const int TVPerOption = GameRules.PowerOptionTV;
 
     /// <summary>The power's requirements, as its settings have them.</summary>
     public static bool HasGestures(PowerSettings power) => power.Requirements?.Gestures == true;
@@ -62,9 +62,13 @@ public static class PowerOptions
     /// <summary>The rounds casting takes after <paramref name="steps"/> steps down the ladder (0: one action).</summary>
     public static int RoundsWith(CastablePower power, int steps) => Math.Max(0, power.TakesRounds - Math.Max(0, steps));
 
-    /// <summary>Whether the cast is subtle (decision 39): made with no gestures and no vocals, skipped or not the power's.</summary>
+    /// <summary>
+    /// Whether the cast is subtle (decision 39): the caster skipped the power's gestures and vocals, so none are made. A
+    /// power with neither to begin with isn't subtle by that: what else gives it away is the GM's call.
+    /// </summary>
     public static bool IsSubtle(PowerSettings power, CastRequest request) =>
-        (!HasGestures(power) || request.SkipGestures) && (!HasVocals(power) || request.SkipVocals);
+        (HasGestures(power) || HasVocals(power))
+        && (!HasGestures(power) || request.SkipGestures) && (!HasVocals(power) || request.SkipVocals);
 
     /// <summary>
     /// The requirements <paramref name="character"/>'s active effects block, each with the name of an effect that
@@ -94,8 +98,9 @@ public static class PowerOptions
             return power.TakesRounds == 0
                 ? $"{power.Name} already takes one action: it can't be cast faster."
                 : $"{power.Name} can come down at most {power.TakesRounds} step{(power.TakesRounds == 1 ? "" : "s")} to one action.";
-        if (settings.Check.Kind == PowerCheckKind.None && ExtraTV(settings, request) > 0)
-            return $"{power.Name} has no roll: skipping or casting faster would change nothing.";
+        // With no roll a skip costs nothing (there's no TV to raise), but casting faster isn't free
+        if (settings.Check.Kind == PowerCheckKind.None && request.FasterSteps > 0)
+            return $"{power.Name} has no roll to make harder: it can't be cast faster.";
 
         var blocked = Blocked(caster);
         if (HasGestures(settings) && !request.SkipGestures && blocked.TryGetValue(PowerRequirementNames.Gestures, out var noHands))

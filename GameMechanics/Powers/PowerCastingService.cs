@@ -138,8 +138,9 @@ public class PowerCastResolver
     /// </summary>
     /// <param name="points">The power poured in (X and the pump, as paid): each point buys what the power's
     /// <see cref="PowerCasting.BuysNow"/> says (+1 healing, +1 of the effect's duration unit).</param>
+    /// <param name="subtle">A subtle cast (decision 39): the effect doesn't name its caster as its source.</param>
     public async Task<CastLanding> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
-        Guid? sustainId, long now, int points = 0)
+        Guid? sustainId, long now, int points = 0, bool subtle = false)
     {
         var buys = points > 0 ? PowerCasting.BuysNow(power.Power) : PowerPumpBuys.None;
         var parts = new List<string>();
@@ -166,7 +167,7 @@ public class PowerCastResolver
                 var effect = _effectPortal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
                     template.StateJson ?? new EffectState().Serialize(), now);
                 effect.Description = template.Description;
-                effect.Source = casterName;
+                effect.Source = subtle ? UnknownSource : casterName;
                 if (sustained)
                     effect.SourceEffectId = sustainId;
                 else
@@ -186,6 +187,9 @@ public class PowerCastResolver
         }
         return new CastLanding(parts, landed);
     }
+
+    /// <summary>The source a subtle cast's effect shows (decision 39: not its caster).</summary>
+    public const string UnknownSource = "unknown";
 
     /// <summary>
     /// What players see of a subtle cast (decision 39): what landed on the target, without the caster; null when nothing
@@ -256,7 +260,9 @@ public class PowerCastResolver
             pumped = PayPower(caster, "pumped", cast.Pump, cast.PumpPool, cast.DriveVitality, cast.MaxDrives, cast.DrivesMade);
         }
         parts.AddRange(pumped.Parts);
-        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount);
+        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount, cast.Subtle);
+        if (cast.Subtle)
+            cast.SeenLine = SeenOf(target.Name, landing);
         parts.InsertRange(0, landing.Parts);
         if (sustainId != null)
             parts.Add(landing.EffectLanded ? SustainNote(power) : DropSustain(caster, sustainId) ?? "nothing to sustain");
@@ -373,7 +379,7 @@ public class PowerCastingService
                 {
                     var target = await portal.FetchAsync(landing.TargetId);
                     var result = await resolver.LandAsync(target, landing.Power, landing.CasterName, landing.Roll,
-                        landing.SustainId, landing.Now, landing.Points);
+                        landing.SustainId, landing.Now, landing.Points, landing.Subtle);
                     if (target.IsDirty)
                         target = await target.SaveAsync();
                     return result;
@@ -401,7 +407,7 @@ public class PowerCastingService
     }
 
     private sealed record Landing(int TargetId, string TargetName, string CasterName, CastablePower Power, CastRoll Roll,
-        Guid? SustainId, List<string> CasterParts, long Now, int Points);
+        Guid? SustainId, List<string> CasterParts, long Now, int Points, bool Subtle);
 
     private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing);
 
@@ -466,8 +472,12 @@ public class PowerCastingService
         List<CharacterItem> componentItems = [];
         if (components.Count > 0)
         {
-            componentItems = (await _itemDal.GetCharacterItemsAsync(casterId))
-                .Where(i => !i.IsEquipped && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0).ToList();
+            componentItems = [];
+            foreach (var item in (await _itemDal.GetCharacterItemsAsync(casterId))
+                         .Where(i => !i.IsEquipped && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
+                // A component that holds other items isn't used up (its contents would be left nowhere)
+                if ((await _itemDal.GetContainerContentsAsync(item.Id)).Count == 0)
+                    componentItems.Add(item);
             var onHand = componentItems.GroupBy(i => i.ItemTemplateId).ToDictionary(g => g.Key, g => g.Sum(i => i.StackSize));
             var names = new Dictionary<int, string>();
             foreach (var id in components.Keys)
@@ -555,7 +565,8 @@ public class PowerCastingService
             var payload = new FullRoundActionPayload
             {
                 Kind = FullRoundActionKind.Cast,
-                Name = $"Casting {power.Name}",
+                // The round timeline shows it to everyone: a subtle cast doesn't say what it is
+                Name = subtle ? "Concentrating" : $"Casting {power.Name}",
                 Rounds = rounds,
                 Cast = new CastPayload
                 {
@@ -630,11 +641,11 @@ public class PowerCastingService
             caster = await caster.SaveAsync();
             var outcome = new PowerCastOutcome(PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
-            return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now, points));
+            return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now, points, subtle));
         }
 
         // Nothing lands on a failure; otherwise it lands here, on the caster or a target the caller may change
-        var landing = await _resolver.LandAsync(target, power, caster.Name, roll, sustainId, now, points);
+        var landing = await _resolver.LandAsync(target, power, caster.Name, roll, sustainId, now, points, subtle);
         parts.InsertRange(0, landing.Parts);
         if (sustainId != null)
             parts.Add(landing.EffectLanded

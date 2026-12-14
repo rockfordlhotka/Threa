@@ -663,6 +663,10 @@ public class TimeAdvancementService
                         var castTarget = action.Cast is { } cast ? loadedCharacters.GetValueOrDefault(cast.TargetId) : null;
                         advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
                             GmOnly: action.Cast?.Subtle == true || ActivityLogVisibility.GmOnly(character, castTarget)));
+                        // What players see of a subtle cast: what landed, without its caster
+                        if (action.Cast is { Subtle: true, SeenLine: { } seen })
+                            advancement.Completions.Add(new ConcentrationLogLine(seen, ActivityCategory.Effect,
+                                GmOnly: ActivityLogVisibility.GmOnly(castTarget)));
                         return tookEffect;
                     }
                     break;
