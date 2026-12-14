@@ -201,17 +201,59 @@ public class ManaGatheringTests : TestBase
     }
 
     [TestMethod]
-    public async Task Start_WhileConcentrating_EndsTheOtherConcentration()
+    public async Task Start_WhileConcentratingOnSomethingElse_EndsIt()
     {
         var mage = await MageAsync(5);
-        RollFor(mage, sv: 0);
-        ManaGathering.Start(mage, Fire, 0, false, _dice, EffectPortal);
+        mage.Effects.AddEffect(EffectPortal.CreateChild(EffectType.Concentration, "Treating: Brom", null, (int?)null,
+            ConcentrationBehavior.CreateMedicalHealingState(7, "Brom", mage.Id, mage.Name, "First-Aid", 2, 3)));
         RollFor(mage, sv: 0);
 
         var start = ManaGathering.Start(mage, Fire, 0, false, _dice, EffectPortal);
 
         Assert.IsNotNull(start.ConcentrationNote);
         Assert.AreEqual(1, mage.Effects.Count(e => e.EffectType == EffectType.Concentration));
+        Assert.IsTrue(ManaGathering.IsGathering(mage));
+    }
+
+    [TestMethod]
+    public async Task Start_AlreadyGathering_Refused()
+    {
+        var mage = await MageAsync(5);
+        RollFor(mage, sv: -1);
+        ManaGathering.Start(mage, Fire, 0, false, _dice, EffectPortal);
+
+        // A failure's minute can't be skipped by starting again
+        StringAssert.Contains(ManaGathering.Refusal(mage, Fire, false), "already gathering");
+    }
+
+    [TestMethod]
+    public async Task Gathering_PassedOut_Stops()
+    {
+        var mage = await MageAsync(5);
+        RollFor(mage, sv: 4); // RVe 3
+        ManaGathering.Start(mage, Fire, 0, false, _dice, EffectPortal);
+        mage.IsPassedOut = true;
+
+        Rounds(mage, 1);
+
+        Assert.IsFalse(ManaGathering.IsGathering(mage));
+        StringAssert.Contains(mage.LastConcentrationResult!.Message, "unable to go on");
+    }
+
+    [TestMethod]
+    public async Task StopForCombat_Gathering_StopsAndKeepsWhatCameIn()
+    {
+        var mage = await MageAsync(5);
+        RollFor(mage, sv: 4); // RVe 3
+        ManaGathering.Start(mage, Fire, 0, false, _dice, EffectPortal);
+        Rounds(mage, GameRules.RoundsPerMinute);
+
+        var stopped = ManaGathering.StopForCombat(mage);
+
+        StringAssert.Contains(stopped, "a fight starting: 1 of 3 gathered");
+        Assert.IsFalse(ManaGathering.IsGathering(mage));
+        Assert.AreEqual(1, mage.Pool(Fire)!.Current);
+        Assert.IsNull(ManaGathering.StopForCombat(mage), "nothing to stop");
     }
 
     [TestMethod]
@@ -266,6 +308,11 @@ public class ManaGatheringTests : TestBase
         Assert.AreEqual(3, (await tables.GetTableAsync(table.Id)).ManaLeans["water"]);
 
         await setter.ExecuteAsync(table.Id, "water", 0);
+        Assert.IsFalse((await tables.GetTableAsync(table.Id)).ManaLeans.ContainsKey("water"));
+
+        // Set in place: the table's version stays, so a copy loaded before can still be saved (and keeps it)
+        edit.Name = "Keep";
+        edit = await edit.SaveAsync();
         Assert.IsFalse((await tables.GetTableAsync(table.Id)).ManaLeans.ContainsKey("water"));
 
         await Assert.ThrowsAsync<DataPortalException>(() => setter.ExecuteAsync(table.Id, "water", GameRules.MaxManaLean + 1));

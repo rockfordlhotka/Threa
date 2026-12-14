@@ -17,13 +17,19 @@ public partial class Play
     /// <summary>
     /// Enters combat mode for local (no-table) play.
     /// </summary>
-    private void LocalEnterCombat()
+    private async Task LocalEnterCombat()
     {
         if (table != null) return; // Only for no-table scenarios
 
         localIsInCombat = true;
         localCurrentRound = 1;
         AddLogEntry("Entered combat mode", ActivityCategory.Combat);
+        // A mana gathering under way stops: it's never done in a fight
+        if (character != null && GameMechanics.Powers.ManaGathering.StopForCombat(character) is { } stopped)
+        {
+            AddLogEntry(stopped, ActivityCategory.Effect);
+            await SaveCharacterAsync();
+        }
         StateHasChanged();
     }
 

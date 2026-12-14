@@ -41,12 +41,7 @@ public class ManaLeanSetter : CommandBase<ManaLeanSetter>
         {
             if (await schoolDal.GetSchoolAsync(schoolId) == null)
                 throw new ArgumentException($"There is no magic school \"{schoolId}\".", nameof(schoolId));
-            var table = await tableDal.GetTableAsync(tableId);
-            if (lean == 0)
-                table.ManaLeans.Remove(schoolId);
-            else
-                table.ManaLeans[schoolId] = lean;
-            await tableDal.SaveTableAsync(table);
+            await tableDal.SetManaLeanAsync(tableId, schoolId, lean);
         });
     }
 }

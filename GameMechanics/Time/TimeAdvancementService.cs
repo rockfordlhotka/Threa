@@ -349,9 +349,11 @@ public class TimeAdvancementService
     /// <summary>
     /// When combat starts or ends without another round passing: gives back AP locked by resting and starts
     /// the action count and spent AP over, for each character at the table that has any (no
-    /// recovery: no time passes). One transaction, like the other batches.
+    /// recovery: no time passes). One transaction, like the other batches. When <paramref name="combatStarting"/>, a
+    /// mana gathering under way stops too (never done in a fight, <see cref="Powers.ManaGathering.StopForCombat"/>),
+    /// its line in <see cref="TimeAdvancementResult.Completions"/>.
     /// </summary>
-    public async Task<TimeAdvancementResult> ClearRoundStateAsync(Guid tableId)
+    public async Task<TimeAdvancementResult> ClearRoundStateAsync(Guid tableId, bool combatStarting = false)
     {
         var result = new TimeAdvancementResult { TableId = tableId, EventType = TimeEventType.EndOfRound, Count = 0 };
         try
@@ -363,12 +365,16 @@ public class TimeAdvancementService
                 {
                     var character = await _characterPortal.FetchAsync(tc.CharacterId);
                     var ap = character.ActionPoints;
-                    if (ap.ActionsTakenThisRound > 0 || ap.Spent > 0 || ap.Locked > 0)
+                    if (ap.ActionsTakenThisRound > 0 || ap.Spent > 0 || ap.Locked > 0
+                        || (combatStarting && Powers.ManaGathering.IsGathering(character)))
                         loadedCharacters[tc.CharacterId] = character;
                 }
                 await ProcessThenSaveAsync(loadedCharacters, result, character =>
                 {
                     character.ActionPoints.ClearRoundState();
+                    if (combatStarting && Powers.ManaGathering.StopForCombat(character) is { } stopped)
+                        result.Completions.Add(new ConcentrationLogLine(stopped, ActivityCategory.Effect,
+                            GmOnly: ActivityLogVisibility.GmOnly(character)));
                     return Task.CompletedTask;
                 });
             });

@@ -84,6 +84,11 @@ public static class ManaGathering
         var pool = character.Pool(kind);
         if (pool == null)
             return $"{character.Name} has no {PowerPools.Describe(kind)} pool.";
+        if (AbilityScore(character, pool) == null)
+            return $"{character.Name} doesn't have the {pool.Name} skill to gather it.";
+        // One at a time: starting again would re-roll a failure without spending its minute
+        if (IsGathering(character))
+            return $"{character.Name} is already gathering mana.";
         if (pool.Current >= pool.Max)
             return $"{character.Name}'s {pool.Name} is full.";
         if (FatigueLeft(character) <= 1)
@@ -158,7 +163,10 @@ public static class ManaGathering
             return EffectTickResult.ExpireEarly("Invalid gathering state");
 
         state.CurrentProgress += 1;
-        if (state.CurrentProgress % GameRules.RoundsPerMinute == 0 && payload.Gathered < payload.Planned)
+        // Passed out (or worse): it stops (passing out doesn't remove a concentration by itself)
+        if (character.CannotActReason != null)
+            payload.StoppedBecause = "unable to go on";
+        else if (state.CurrentProgress % GameRules.RoundsPerMinute == 0 && payload.Gathered < payload.Planned)
         {
             if (FatigueLeft(character) <= 1)
                 payload.StoppedBecause = "too tired to go on";
@@ -177,6 +185,30 @@ public static class ManaGathering
         if (payload.StoppedBecause != null || state.CurrentProgress >= state.TotalRequired)
             return EffectTickResult.CompleteEarly(CompletionMessage(character, payload));
         return EffectTickResult.Continue();
+    }
+
+    /// <summary>Whether the character is gathering mana now.</summary>
+    public static bool IsGathering(CharacterEdit character) => GatheringEffect(character) != null;
+
+    private static EffectRecord? GatheringEffect(CharacterEdit character) => character.Effects
+        .FirstOrDefault(e => e.EffectType == EffectType.Concentration
+            && ConcentrationState.FromJson(e.BehaviorState)?.ConcentrationType == ConcentrationType);
+
+    /// <summary>
+    /// A fight starts: a gathering under way stops (it is never done in a fight), and what came in stays. Returns the
+    /// log line, or null when the character wasn't gathering.
+    /// </summary>
+    public static string? StopForCombat(CharacterEdit character)
+    {
+        if (GatheringEffect(character) is not { } effect)
+            return null;
+        var payload = ManaGatheringPayload.FromJson(ConcentrationState.FromJson(effect.BehaviorState)?.DeferredActionPayload);
+        character.Effects.RemoveEffect(effect.Id);
+        // The interruption's result isn't for the time system: this line says it
+        character.LastConcentrationResult = null;
+        return payload == null
+            ? $"{character.Name} stops gathering mana: a fight starts."
+            : $"{character.Name} stops gathering {payload.PoolName}, a fight starting: {payload.Gathered} of {payload.Planned} gathered.";
     }
 
     /// <summary>The log line when a gathering ends on its own.</summary>
@@ -239,15 +271,17 @@ public class ManaGatheringService
     /// <summary>
     /// Starts the stored character gathering pool <paramref name="kind"/> (a mana pool, "mana:fire").
     /// </summary>
+    /// <param name="soloInCombat">Solo play's own combat mode, for a character at no table (a table's says at one).</param>
     /// <exception cref="InvalidOperationException">It can't (<see cref="ManaGathering.Refusal"/>).</exception>
-    public Task<ManaGatheringStart> StartAsync(int characterId, string kind) =>
+    public Task<ManaGatheringStart> StartAsync(int characterId, string kind, bool soloInCombat = false) =>
         _unitOfWork.RunAsync(async () =>
         {
             var character = await _characterPortal.FetchAsync(characterId);
             var table = await _tableDal.GetTableForCharacterAsync(characterId);
             var schoolId = PowerPools.SchoolOf(kind) ?? "";
             var lean = table?.ManaLeans != null && table.ManaLeans.TryGetValue(schoolId, out var l) ? l : 0;
-            var start = ManaGathering.Start(character, kind, lean, table?.IsInCombat == true, _dice, _effectPortal);
+            var start = ManaGathering.Start(character, kind, lean, table != null ? table.IsInCombat : soloInCombat,
+                _dice, _effectPortal);
             character = await character.SaveAsync();
             return start;
         });

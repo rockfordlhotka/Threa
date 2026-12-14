@@ -190,6 +190,35 @@ public class TableDal : ITableDal
         }
     }
 
+    public async Task SetManaLeanAsync(Guid tableId, string schoolId, int lean)
+    {
+        if (string.IsNullOrEmpty(schoolId) || schoolId.IndexOfAny(['"', '\\']) >= 0)
+            throw new ArgumentException("A school id can't be empty or hold quotes or backslashes.", nameof(schoolId));
+        using var connection = _db.Open();
+        try
+        {
+            // One field, changed in place: no read-modify-write, and the table's version stays
+            using var command = connection.CreateCommand(lean == 0
+                ? "UPDATE GameTables SET Json = json_remove(Json, @Path) WHERE Id = @Id"
+                : "UPDATE GameTables SET Json = json_set(Json, '$.ManaLeans', " +
+                  "json_set(COALESCE(json_extract(Json, '$.ManaLeans'), '{}'), @Key, @Lean)) WHERE Id = @Id");
+            command.Parameters.AddWithValue("@Id", tableId.ToString());
+            command.Parameters.AddWithValue("@Path", $"$.ManaLeans.\"{schoolId}\"");
+            command.Parameters.AddWithValue("@Key", $"$.\"{schoolId}\"");
+            command.Parameters.AddWithValue("@Lean", lean);
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new NotFoundException($"GameTable {tableId}");
+        }
+        catch (NotFoundException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new OperationFailedException("Error setting the table's mana lean", ex);
+        }
+    }
+
     public async Task DeleteTableAsync(Guid id)
     {
         try

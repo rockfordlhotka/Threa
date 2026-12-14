@@ -541,14 +541,19 @@ Decisions 44, 48 and 65-66. The rule is `ManaGathering` (`GameMechanics/Powers/M
   one minute bringing nothing, so trying again costs game time. At the end of each minute 1 mana comes in
   (`RestorePool`) and 1 FAT goes (into the pending pool, as a sustained drain's does; at VIT 5+ FAT comes back a
   point a round, so the price bites only when FAT is low). It stops on its own before the FAT would run out (one
-  left) or when the pool is full; anything that breaks concentration stops it, and what came in stays. Starting
-  it ends any other concentration, as an action does. Its progress is the effect's description ("Gathering Fire
+  left), when the pool is full, or when the character can't act (passed out); anything that breaks concentration
+  stops it, and what came in stays (the action that broke it logs the broken concentration). A fight starting stops
+  it (`ManaGathering.StopForCombat`: the table's start of combat, `TimeAdvancementService.ClearRoundStateAsync`,
+  and solo play's), with a line saying how much came in. Starting it ends any other concentration, as an action
+  does; a gathering already under way refuses another (a failure can't be re-rolled without spending its minute). Its progress is the effect's description ("Gathering Fire
   Mana: 1/3 (2 minutes left)").
-- **Refused** (`ManaGathering.Refusal`) in a fight (the table's `IsInCombat`), when the character can't act, has
-  no such pool, the pool is full, or it has 1 FAT or less.
+- **Refused** (`ManaGathering.Refusal`) in a fight (the table's `IsInCombat`, or solo play's combat mode), when
+  the character can't act, has no such pool or skill, is already gathering, the pool is full, or it has 1 FAT or
+  less.
 - **The place:** `GameTable.ManaLeans` (school id to a number added to the TV, within `GameRules.MaxManaLean`
   either way), read as `TableEdit.ManaLeans`/`ManaLean(schoolId)` and changed only by the GM's `ManaLeanSetter`
-  (the table's GM; 0 clears it; a table save keeps it, since `TableEdit` maps over the stored copy). The GM table's
+  (the table's GM; 0 clears it), which sets the one field in place (`ITableDal.SetManaLeanAsync`, `json_set`: the
+  table's version stays, and a table save keeps it, since `TableEdit` maps over the stored copy). The GM table's
   **Mana here** card (`ManaLeansPanel`, fantasy tables) sets it, publishes a `ManaLeanChanged` table update (Play
   pages read the table again) and logs it. In solo play there is no lean.
 - **Where it's started:** `ManaGatheringService.StartAsync(characterId, kind)` (scoped: the character and its
@@ -557,7 +562,7 @@ Decisions 44, 48 and 65-66. The rule is `ManaGathering` (`GameMechanics/Powers/M
   through the owner's `ChangeAndReloadAsync`; the start goes to the table's log.
 - **When it ends:** on its own, the time system logs "X finishes gathering Fire Mana: 3 gathered" (or how far it
   got and why it stopped) at the table (`TimeAdvancementService`; GM-only for an NPC players can't see), and solo
-  play's clock logs it too. Interrupted, the effect's removal says how much came in.
+  play's clock logs it too.
 - **Not yet:** the NPC agent can't gather (its tools come with activation, stage 3); map regions don't lean a
   school.
 

@@ -32,7 +32,7 @@ else
             </div>
             @if (CanGather && !Editable)
             {
-                var refusal = GameMechanics.Powers.ManaGathering.Refusal(Character, pool.Kind, Table?.IsInCombat == true);
+                var refusal = GameMechanics.Powers.ManaGathering.Refusal(Character, pool.Kind, InCombat);
                 <div class="d-flex align-items-center gap-2 mt-1">
                     <button class="btn btn-sm btn-outline-primary" disabled="@(busy || refusal != null || Gathering != null)"
                             title="@(refusal ?? GatherTitle(pool))" @onclick="() => GatherAsync(pool)"
@@ -86,6 +86,9 @@ else
     /// <summary>The character's table (its place's lean, whether it's in a fight), or null in solo play.</summary>
     [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
+    /// <summary>Whether the character is in a fight (its table's, or solo play's own combat mode).</summary>
+    [Parameter] public bool InCombat { get; set; }
+
     private string? message;
 
     /// <summary>The gathering under way, as its effect describes it, or null.</summary>
@@ -100,7 +103,7 @@ else
         GameMechanics.Powers.ManaGathering.TargetValue(Character!, pool, pool.SchoolId is { } school ? Table?.ManaLean(school) ?? 0 : 0);
 
     private string GatherTitle(PoolState pool) =>
-        $"Roll {pool.Name} (AS {GameMechanics.Powers.ManaGathering.AbilityScore(Character!, pool)}) vs TV {GatherTV(pool)}: " +
+        $"Roll {pool.Name} (AS {GameMechanics.Powers.ManaGathering.AbilityScore(Character!, pool) ?? 0}) vs TV {GatherTV(pool)}: " +
         "on a success its RVe in mana comes in, 1 a minute for 1 FAT each, while you concentrate.";
 
     private async Task GatherAsync(PoolState pool)
@@ -121,7 +124,7 @@ else
                 {
                     try
                     {
-                        start = await gatheringService.StartAsync(characterId, pool.Kind);
+                        start = await gatheringService.StartAsync(characterId, pool.Kind, soloInCombat: InCombat);
                     }
                     catch (InvalidOperationException ex)
                     {

@@ -169,7 +169,7 @@ else
         }
         else if (activeTab == "Magic")
         {
-            <TabPlayMagic Character="character" Table="table" />
+            <TabPlayMagic Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" />
         }
         else if (activeTab == "Inventory")
         {
