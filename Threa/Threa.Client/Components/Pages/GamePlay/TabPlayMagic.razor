@@ -143,6 +143,63 @@
                         }
                     </div>
 
+                    @if (selected.Power.VariableCost || selected.Power.Pump.Fatigue)
+                    {
+                        var xBuys = selected.Power.VariableCost ? $"X buys {PowerCasting.DescribeBuys(PowerCasting.BuysNow(selected.Power))} a point. " : "";
+                        var pumpBuys = selected.Power.Pump.Fatigue ? $"Pumping buys {PowerCasting.DescribeBuys(PowerCasting.PumpBuysNow(selected.Power))} a point. " : "";
+                        <div class="small text-muted mb-1">@xBuys@(pumpBuys)(Paid in mana or FAT, one for one; FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left).</div>
+                        <div class="row g-2 mb-2">
+                            @if (selected.Power.VariableCost)
+                            {
+                                <div class="col-sm-3">
+                                    <label class="form-label small mb-0">X (before the roll)</label>
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="x" data-testid="power-x" />
+                                </div>
+                                <div class="col-sm-3">
+                                    <label class="form-label small mb-0">X paid with</label>
+                                    <select class="form-select form-select-sm" @bind="xPool" data-testid="power-x-pool">
+                                        <option value="@FatChoice">FAT</option>
+                                        @foreach (var pool in Character.Pools.Where(p => p.SchoolId != null))
+                                        {
+                                            <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                        }
+                                    </select>
+                                </div>
+                            }
+                            @if (selected.Power.Pump.Fatigue)
+                            {
+                                <div class="col-sm-3">
+                                    <label class="form-label small mb-0">Pump on a success</label>
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="pump" data-testid="power-pump" />
+                                </div>
+                                <div class="col-sm-3">
+                                    <label class="form-label small mb-0">Pump paid with</label>
+                                    <select class="form-select form-select-sm" @bind="pumpPool" data-testid="power-pump-pool">
+                                        <option value="@FatChoice">FAT</option>
+                                        @foreach (var pool in Character.Pools.Where(p => p.SchoolId != null))
+                                        {
+                                            <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                        }
+                                    </select>
+                                </div>
+                            }
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-sm-4">
+                                <label class="form-label small mb-0">Drive VIT if FAT runs short</label>
+                                <input type="number" min="0" class="form-control form-control-sm" @bind="driveVitality" data-testid="power-drive" />
+                            </div>
+                            <div class="col-sm-4">
+                                <label class="form-label small mb-0">At most this many Drives</label>
+                                <input type="number" min="0" class="form-control form-control-sm" @bind="maxDrives" data-testid="power-max-drives" />
+                            </div>
+                            <div class="col-sm-4 small text-muted">
+                                Each Drive: 1 AP, a Drive roll vs TV 8 (+1 for each one before it); the VIT goes into pending damage
+                                whatever the roll, VIT + SV FAT comes at once; 4 VIT or more wounds the torso.
+                            </div>
+                        </div>
+                    }
+
                     @if (error != null)
                     {
                         <div class="alert alert-danger py-2" data-testid="power-error">@error</div>
@@ -177,6 +234,7 @@
 
     private const string GenericAP = "ap";
     private const string GenericAPAndFAT = "apfat";
+    private const string FatChoice = "fat";
 
     private IReadOnlyList<CastablePower> powers = [];
     private List<GameMechanics.GamePlay.TableCharacterInfo> targets = [];
@@ -186,6 +244,12 @@
     private ActionCostType costType = ActionCostType.OneAPOneFat;
     private int boost;
     private string genericChoice = GenericAP;
+    private int x;
+    private string xPool = FatChoice;
+    private int pump;
+    private string pumpPool = FatChoice;
+    private int driveVitality;
+    private int maxDrives = 1;
     private bool busy;
     private string? message;
     private string? error;
@@ -231,6 +295,12 @@
         costType = ActionCost.DefaultType(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
         boost = 0;
         genericChoice = GenericAP;
+        x = 0;
+        xPool = FatChoice;
+        pump = 0;
+        pumpPool = FatChoice;
+        driveVitality = 0;
+        maxDrives = 1;
         error = null;
         message = null;
     }
@@ -247,7 +317,13 @@
             GenericAPAndFAT => GenericPayment.APAndFAT,
             _ => GenericPayment.Mana
         },
-        GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice
+        GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice,
+        X = x,
+        XPool = xPool == FatChoice ? null : xPool,
+        Pump = pump,
+        PumpPool = pumpPool == FatChoice ? null : pumpPool,
+        DriveVitality = driveVitality,
+        MaxDrives = maxDrives
     };
 
     private void Log(Guid tableId, string text, string source, GameMechanics.Messaging.ActivityCategory category, bool gmOnly) =>

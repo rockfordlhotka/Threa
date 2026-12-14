@@ -18,6 +18,12 @@ public class PowerSettings
     /// </summary>
     public int GenericCost { get; set; }
 
+    /// <summary>
+    /// Whether the cost has a variable X (decision 40): power the caster chooses and pays before the roll, in colorless
+    /// mana (any school's) or FAT, never AP (decision 53), spent whatever the roll. What it buys is <see cref="PowerPump.Buys"/>.
+    /// </summary>
+    public bool VariableCost { get; set; }
+
     /// <summary>Instant (takes a phase; can be a reaction) or sorcery (your own action only).</summary>
     public PowerSpeed Speed { get; set; } = PowerSpeed.Sorcery;
 
@@ -164,14 +170,23 @@ public class PowerOutcome
     public PowerHealing Healing { get; set; } = PowerHealing.None;
 }
 
-/// <summary>What pumped FAT buys.</summary>
+/// <summary>What power (X before the roll, pumped FAT after a success) buys, a point at a time.</summary>
 [System.Flags]
 public enum PowerPumpBuys
 {
     None = 0,
+
+    /// <summary>+1 damage against one target, ½ for an area (decision 54).</summary>
     Damage = 1,
+
+    /// <summary>+1 of the effect's duration unit (rounds, minutes...).</summary>
     Duration = 2,
-    Range = 4
+
+    /// <summary>+1 range value (X only: the cast must reach before it is rolled).</summary>
+    Range = 4,
+
+    /// <summary>+1 FAT and VIT healing.</summary>
+    Healing = 8
 }
 
 public class PowerPump
@@ -179,6 +194,7 @@ public class PowerPump
     /// <summary>Whether straight FAT can be pumped after a success (with Drive rolls turning VIT into FAT).</summary>
     public bool Fatigue { get; set; }
 
+    /// <summary>What a point of power buys: pumped FAT and the cost's X (<see cref="PowerSettings.VariableCost"/>).</summary>
     public PowerPumpBuys Buys { get; set; } = PowerPumpBuys.None;
 
     /// <summary>How much each pumped FAT buys, in the GM's words.</summary>

@@ -63,6 +63,24 @@ public class PowerCastResolver
     }
 
     /// <summary>
+    /// Pays up to <paramref name="amount"/> power (X before the roll, the pump after a success) on the caster in memory,
+    /// Driving when FAT runs short (<see cref="PowerPaying.Pay"/>); <paramref name="what"/> names it in the message.
+    /// </summary>
+    public PowerPaid PayPower(CharacterEdit caster, string what, int amount, string? pool, int driveVitality, int maxDrives,
+        int drivesBefore)
+    {
+        var paid = PowerPaying.Pay(caster, amount, pool, driveVitality, maxDrives, drivesBefore, _dice, _effectPortal);
+        if (amount > 0)
+        {
+            var from = pool == null ? "FAT" : caster.Pool(pool)?.Name ?? PowerPools.Describe(pool);
+            paid.Parts.Add(paid.Amount >= amount
+                ? $"{what} {paid.Amount} ({from})"
+                : $"{what} {paid.Amount} of {amount} ({from} ran short)");
+        }
+        return paid;
+    }
+
+    /// <summary>
     /// What a cast does to its caster once rolled: a failure's penalty (-1 AS for <paramref name="failRounds"/> rounds,
     /// the concentration interruption's debuff); a success that heals like treatment starts the caster's treatment
     /// concentration; a sustained power with an effect starts the caster's sustained concentration, whose id the
@@ -116,9 +134,12 @@ public class PowerCastResolver
     /// the pending pools), timed from <paramref name="now"/> (the cast's moment). Returns the parts of the message and
     /// whether the effect went on: a sustained power whose effect didn't is no longer sustained (<see cref="DropSustain"/>).
     /// </summary>
+    /// <param name="points">The power poured in (X and the pump, as paid): each point buys what the power's
+    /// <see cref="PowerCasting.BuysNow"/> says (+1 healing, +1 of the effect's duration unit).</param>
     public async Task<CastLanding> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
-        Guid? sustainId, long now)
+        Guid? sustainId, long now, int points = 0)
     {
+        var buys = points > 0 ? PowerCasting.BuysNow(power.Power) : PowerPumpBuys.None;
         var parts = new List<string>();
         var landed = false;
         if (!roll.Succeeded)
@@ -135,7 +156,11 @@ public class PowerCastResolver
             else
             {
                 var sustained = sustainId != null;
-                var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue);
+                // Only a timed effect lasts longer: one that lasts until removed stays so
+                var longer = !sustained && buys.HasFlag(PowerPumpBuys.Duration)
+                    && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) != null;
+                var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType,
+                    (template.DefaultDurationValue ?? 0) + (longer ? points : 0));
                 var effect = _effectPortal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
                     template.StateJson ?? new EffectState().Serialize(), now);
                 effect.Description = template.Description;
@@ -145,13 +170,16 @@ public class PowerCastResolver
                 else
                     effect.NextEffect = NextEffect.FromJson(NextEffect.ToJson(template.NextEffect));
                 landed = target.Effects.AddEffect(effect);
-                parts.Add(landed ? $"{template.Name} on {target.Name}" : $"{template.Name} doesn't take on {target.Name}");
+                parts.Add(landed
+                    ? $"{template.Name} on {target.Name}{(longer ? $" ({PowerCasting.Signed(points)} {template.DurationType.ToString().ToLowerInvariant()})" : "")}"
+                    : $"{template.Name} doesn't take on {target.Name}");
             }
         }
 
         if (power.Power.Outcome.Healing == PowerHealing.AtOnceBySV)
         {
-            var amount = HealingTable.ApplyPending(target, roll.SuccessValue);
+            var amount = HealingTable.ApplyPending(target, roll.SuccessValue,
+                buys.HasFlag(PowerPumpBuys.Healing) ? points : 0);
             parts.Add(amount > 0 ? $"{target.Name} heals {amount} FAT and VIT" : "no healing at this SV");
         }
         return new CastLanding(parts, landed);
@@ -181,7 +209,8 @@ public class PowerCastResolver
     /// A cast that took a full round or longer completes (<see cref="FullRoundActionCompleter"/>, from the time system
     /// and solo play): rolled now (the power's AS as it stands, the boost and penalty stored when it started) and
     /// landed on the target in memory, found in <paramref name="others"/> (the characters the time system has loaded,
-    /// which it saves). Nothing more is paid. Returns the log line.
+    /// which it saves). Nothing more is paid but the pump on a success (with its Drives, from the AP the casting held).
+    /// Returns the log line.
     /// </summary>
     public async Task<string> CompleteAsync(CharacterEdit caster, FullRoundActionPayload payload,
         IReadOnlyDictionary<int, CharacterEdit>? others)
@@ -203,14 +232,22 @@ public class PowerCastResolver
             if (target.IsDead)
                 return $"{caster.Name}'s casting of {name} completes, but {target.Name} is dead: nothing happens.";
             // Where the target is now, as a targeted exchange reads the map again when it resolves
-            if (await MapRefusalNowAsync(caster, power, target) is { } mapRefusal)
+            if (await MapRefusalNowAsync(caster, power, target, cast.X) is { } mapRefusal)
                 return $"{caster.Name}'s casting of {name} on {target.Name} completes, but {mapRefusal} Nothing happens.";
         }
 
         var now = caster.CurrentGameTimeSeconds;
         var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty);
         var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, target.Name, cast.FailRounds);
-        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now);
+        PowerPaid pumped = new(0, 0, []);
+        if (roll.Succeeded && cast.Pump > 0)
+        {
+            // The casting is done: the AP it held is the caster's again, for the pump's Drives
+            caster.ActionPoints.ReleaseHeld();
+            pumped = PayPower(caster, "pumped", cast.Pump, cast.PumpPool, cast.DriveVitality, cast.MaxDrives, cast.DrivesMade);
+        }
+        parts.AddRange(pumped.Parts);
+        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount);
         parts.InsertRange(0, landing.Parts);
         if (sustainId != null)
             parts.Add(landing.EffectLanded ? SustainNote(power) : DropSustain(caster, sustainId) ?? "nothing to sustain");
@@ -218,14 +255,14 @@ public class PowerCastResolver
     }
 
     // The map's refusal for the cast now (null without a map, or when it can't be read: the cast goes on as without one)
-    private async Task<string?> MapRefusalNowAsync(CharacterEdit caster, CastablePower power, CharacterEdit target)
+    private async Task<string?> MapRefusalNowAsync(CharacterEdit caster, CastablePower power, CharacterEdit target, int x)
     {
         if (caster.TableIds.Count == 0)
             return null;
         try
         {
             var facts = await _mapQueries.GetFactsAsync(caster.TableIds.First(), caster.Id, target.Id);
-            return PowerCasting.MapRefusal(facts, power, target.Name);
+            return PowerCasting.MapRefusal(facts, power, target.Name, x);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -320,7 +357,7 @@ public class PowerCastingService
                 {
                     var target = await portal.FetchAsync(landing.TargetId);
                     var result = await resolver.LandAsync(target, landing.Power, landing.CasterName, landing.Roll,
-                        landing.SustainId, landing.Now);
+                        landing.SustainId, landing.Now, landing.Points);
                     if (target.IsDirty)
                         target = await target.SaveAsync();
                     return result;
@@ -347,7 +384,7 @@ public class PowerCastingService
     }
 
     private sealed record Landing(int TargetId, string TargetName, string CasterName, CastablePower Power, CastRoll Roll,
-        Guid? SustainId, List<string> CasterParts, long Now);
+        Guid? SustainId, List<string> CasterParts, long Now, int Points);
 
     private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing);
 
@@ -409,14 +446,15 @@ public class PowerCastingService
         // The target in memory: the caster, or one the caller may change; another player's is changed after the save
         CharacterEdit target = caster;
         var landLater = false;
+        MapTargetFacts? facts = null;
         if (!self)
         {
             if (await AccessChecks.CanAccessCharacterAsync(_applicationContext, targetId, write: true))
                 target = await _characterPortal.FetchAsync(targetId);
             else
                 landLater = true;
-            var facts = await _mapQueries.GetFactsAsync(table!.Id, casterId, targetId);
-            if (PowerCasting.MapRefusal(facts, power, targetName) is { } mapRefusal)
+            facts = await _mapQueries.GetFactsAsync(table!.Id, casterId, targetId);
+            if (PowerCasting.MapRefusal(facts, power, targetName, request.X) is { } mapRefusal)
                 throw new PowerCastRefusedException(mapRefusal);
         }
         var gmOnly = !self && targetRow!.IsNpc && !targetRow.VisibleToPlayers
@@ -454,6 +492,10 @@ public class PowerCastingService
         var failRounds = PowerCasting.FailPenaltyRounds(power.Power);
         var onTarget = self ? "" : $" on {targetName}";
 
+        // X: power paid before the roll (decision 40), after the action, Driving if FAT runs short
+        PowerPaid PayX() => _resolver.PayPower(caster, "X", request.X, request.XPool, request.DriveVitality,
+            request.MaxDrives, 0);
+
         if (power.TakesRounds > 0)
         {
             await PayPointsAsync();
@@ -470,33 +512,66 @@ public class PowerCastingService
                     TargetName = targetName,
                     Boost = request.Boost,
                     MultipleActionPenalty = penalty,
-                    FailRounds = failRounds
+                    FailRounds = failRounds,
+                    Pump = request.Pump,
+                    PumpPool = request.PumpPool,
+                    DriveVitality = request.DriveVitality,
+                    MaxDrives = request.MaxDrives
                 }
             };
-            var brokeFull = _combat.StartFullRoundAction(caster, payload, PayAction);
+            // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
+            // round's other AP is held), and the X paid recorded on the running action for when it completes
+            var x = new PowerPaid(0, 0, []);
+            var brokeFull = _combat.StartFullRoundAction(caster, payload, () =>
+            {
+                PayAction();
+                x = PayX();
+                if (x.Amount > 0 || x.Drives > 0)
+                    RecordX(caster, payload, x);
+            });
             caster = await caster.SaveAsync();
             var takes = power.TakesRounds == 1 ? "a full round" : $"{power.TakesRounds} rounds";
+            var xNote = x.Parts.Count > 0 ? $" ({string.Join("; ", x.Parts)})" : "";
             return new CasterCast(new PowerCastOutcome(
-                $"{caster.Name} begins casting {power.Name}{onTarget} ({takes}): it lands when the casting completes.",
+                $"{caster.Name} begins casting {power.Name}{onTarget} ({takes}){xNote}: it lands when the casting completes.",
                 Started: true, Succeeded: null, SuccessValue: null, brokeFull, targetId, TargetChanged: false, spent, gmOnly), null);
         }
 
         var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
         await PayPointsAsync();
         PayAction();
+        var xPaid = PayX();
+
+        // X fell short of the range it was to buy: everything is spent and the cast doesn't reach
+        if (xPaid.Amount < request.X && facts != null
+            && PowerCasting.MapRefusal(facts, power, targetName, xPaid.Amount) is { } shortRefusal)
+        {
+            caster = await caster.SaveAsync();
+            return new CasterCast(new PowerCastOutcome(
+                $"{caster.Name}'s {power.Name}{onTarget} falls short ({string.Join("; ", xPaid.Parts)}): {shortRefusal}",
+                Started: false, Succeeded: false, SuccessValue: null, broke, targetId, TargetChanged: false, spent, gmOnly), null);
+        }
+
         var roll = _resolver.Roll(power, request.Boost, penalty);
         var (parts, sustainId) = _resolver.OnCaster(caster, power, roll, targetId, targetName, failRounds);
+        parts.InsertRange(0, xPaid.Parts);
+        var pumped = roll.Succeeded
+            ? _resolver.PayPower(caster, "pumped", request.Pump, request.PumpPool, request.DriveVitality, request.MaxDrives,
+                xPaid.Drives)
+            : new PowerPaid(0, 0, []);
+        parts.AddRange(pumped.Parts);
+        var points = xPaid.Amount + pumped.Amount;
 
         if (landLater && roll.Succeeded)
         {
             caster = await caster.SaveAsync();
             var outcome = new PowerCastOutcome(PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly);
-            return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now));
+            return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now, points));
         }
 
         // Nothing lands on a failure; otherwise it lands here, on the caster or a target the caller may change
-        var landing = await _resolver.LandAsync(target, power, caster.Name, roll, sustainId, now);
+        var landing = await _resolver.LandAsync(target, power, caster.Name, roll, sustainId, now, points);
         parts.InsertRange(0, landing.Parts);
         if (sustainId != null)
             parts.Add(landing.EffectLanded
@@ -514,7 +589,19 @@ public class PowerCastingService
             Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent, gmOnly), null);
     }
 
-    // A sustained concentration with nothing to sustain (its effect didn't reach another player's character): ended on
+    // Records the X paid (and its Drives) on caster's running full-round cast, whose payload was stored as it started
+    private static void RecordX(CharacterEdit caster, FullRoundActionPayload payload, PowerPaid x)
+    {
+        payload.Cast!.X = x.Amount;
+        payload.Cast.DrivesMade = x.Drives;
+        if (caster.GetConcentrationEffect() is { } effect && ConcentrationState.FromJson(effect.BehaviorState) is { } state)
+        {
+            state.DeferredActionPayload = payload.Serialize();
+            effect.BehaviorState = state.Serialize();
+        }
+    }
+
+        // A sustained concentration with nothing to sustain (its effect didn't reach another player's character): ended on
     // the stored caster, as the caller, so it drains nothing. A failure only logs (the GM can end it).
     private async Task<string?> DropSustainAsync(int casterId, Guid? sustainId)
     {

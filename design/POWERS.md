@@ -5,7 +5,8 @@ model and the casting trade-offs; see [Decisions](#decisions-rocky)). **Stage 1 
 a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-pools)), stage 2b, gathering
 mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on items ([Built (stage
 2c)](#built-stage-2c-pools-on-items)), stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources)),
-and stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
+and stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -734,8 +735,41 @@ one unit of work; `GameMechanics/Powers/PowerCastingService.cs`).
   the action's cost, the boost and how generic points are paid; the cast and its outcome go to the table's log, the
   target's page reloads, and a limited source's card follows its amount. The map's refusal comes from the server (the
   screen doesn't read the map live yet).
-- **Not yet:** X and the FAT pump with Drive (3b), the action options (3c), items on this path (3d), the NPC agent
-  (stage 12).
+- **Not yet:** the action options (3c), items on this path (3d), the NPC agent (stage 12).
+
+## Built (stage 3b): powering and Drive
+
+Decisions 6, 32, 40, 53, 54, 67-69 and 74, and Rocky 2026-12-14 (what power buys before attacks; one step on the cast
+screen). The rules are `PowerDrive` and `PowerPaying` (`GameMechanics/Powers/PowerDrive.cs`) and `PowerCasting`'s
+`BuysNow`, `PumpBuysNow`, `PoweringRefusal` and `RangeWith`; `PowerCastResolver.PayPower` pays and `LandAsync` applies it.
+
+- **The settings:** a power's cost can have a variable X (`PowerSettings.VariableCost`, the skill editor's "Variable
+  X"); straight FAT can be pumped after a success (`PowerPump.Fatigue`, as before). What a point of power buys is
+  `PowerPump.Buys` for both: damage (+1, ½ for an area, decision 54), duration (+1 of its effect's unit), range (+1 range
+  value, X only: the cast must reach before it is rolled) and healing (+1 FAT and VIT; `PowerPumpBuys.Healing`, new).
+- **What it buys now** (Rocky 2026-12-14): healing for a power that heals at once, duration for an effect that isn't
+  sustained, range for a power cast on someone else; damage waits for attacks (stage 5), so X or a pump that would buy
+  only damage is refused for now. A point buys each of these the power has.
+- **Paying power** (decisions 40, 53, 67, 69): one for one, from any school's mana pool or FAT, never AP; FAT goes into
+  the pending FAT damage pool, capped at the FAT left (current FAT less the FAT damage pending). What can't be paid
+  isn't: the power is what was paid, and the message says "X 2 of 5 (FAT ran short)". X is paid after the action
+  (before the roll, spent whatever it rolls); the pump only on a success, before the effect lands.
+- **Drive** (decisions 67, 68, 74): when FAT left runs short of X or the pump, the caster Drives the VIT they chose
+  (N), at most the number of Drives they allowed for the cast. Each Drive costs 1 AP (a cost that isn't an action) and
+  rolls the Drive skill (a standard skill, WIL/END) against TV 8, +1 for each Drive before it in the same cast. N VIT
+  goes into pending VIT damage whatever the roll, N + SV FAT (never below 0) is added to current FAT at once (up to full
+  FAT; past it, it takes FAT damage pending off, so the FAT left goes up by all of it), and N gives torso wounds per the damage table (`DamageTables.WoundsForVitality`: 4 VIT 1, 10 2, 15 3, 20 4, +2 per 10). No
+  one can Drive at FAT 0 or without AP. A Drive's wounds land before the cast is rolled.
+- **Range from X:** with a battle map up, the map's range check uses the power's range + X; if X then falls short (FAT
+  ran out), and the target is out of reach of what was paid, everything stays spent and the cast falls short, unrolled.
+- **Casting time:** a cast that takes a full round pays X (and its Drives) when it starts, after the action and
+  before the round's other AP is held (recorded on the running action); its pump is paid when it completes, with the
+  Drives left, which may use the AP the casting held (it's done).
+- **Duration** is added only to a timed effect: one that lasts until removed stays so.
+- **Where:** the Magic tab's cast screen asks for X and its pool, the pump and its pool, the VIT a Drive turns and the
+  most Drives, in one step (Rocky 2026-12-14); the server rolls and pumps only on a success. A step-by-step pump (decide
+  after seeing the roll) could come later.
+- **Not yet:** power buying damage (stage 5), the healing-like-treatment power's pump, a standalone Drive outside a cast.
 
 ## Stages (one PR each)
 
@@ -753,7 +787,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    (skipping requirements and shortening casting time down the ladder, +1 TV each; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table. Four PRs (decision 73):
-   **3a casting (built)**, 3b powering and Drive, 3c action options, 3d items.
+   **3a casting (built)**, **3b powering and Drive (built)**, 3c action options, 3d items.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.

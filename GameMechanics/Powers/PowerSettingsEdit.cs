@@ -39,6 +39,14 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(GenericCostProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> VariableCostProperty = RegisterProperty<bool>(nameof(VariableCost));
+    /// <summary>Whether the cost has a variable X, power chosen and paid before the roll (decision 40).</summary>
+    public bool VariableCost
+    {
+        get => GetProperty(VariableCostProperty);
+        set => SetProperty(VariableCostProperty, value);
+    }
+
     public static readonly PropertyInfo<PowerSpeed> SpeedProperty = RegisterProperty<PowerSpeed>(nameof(Speed));
     public PowerSpeed Speed
     {
@@ -226,6 +234,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         DamageType = null;
         ResultTable = null;
         Healing = PowerHealing.None;
+        VariableCost = false;
         PumpFatigue = false;
         PumpBuys = PowerPumpBuys.None;
         PumpDescription = null;
@@ -267,6 +276,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, AreaMetersProperty));
         BusinessRules.AddRule(new PumpRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
     }
 
     /// <summary>A fixed TV is a TV; a resistance check names what it's resisted with.</summary>
@@ -353,20 +363,22 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
-    /// <summary>A power that takes pumped FAT says what it buys.</summary>
+    /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
     private sealed class PumpRule : Csla.Rules.BusinessRule
     {
         public PumpRule() : base(PumpBuysProperty)
         {
             InputProperties.Add(PumpBuysProperty);
             InputProperties.Add(PumpFatigueProperty);
+            InputProperties.Add(VariableCostProperty);
         }
 
         protected override void Execute(Csla.Rules.IRuleContext context)
         {
-            if ((bool)context.InputPropertyValues[PumpFatigueProperty]!
-                && (PowerPumpBuys)context.InputPropertyValues[PumpBuysProperty]! == PowerPumpBuys.None)
-                context.AddErrorResult("Say what pumped FAT buys: damage, duration or range.");
+            var takesPower = (bool)context.InputPropertyValues[PumpFatigueProperty]!
+                || (bool)context.InputPropertyValues[VariableCostProperty]!;
+            if (takesPower && (PowerPumpBuys)context.InputPropertyValues[PumpBuysProperty]! == PowerPumpBuys.None)
+                context.AddErrorResult("Say what a point of power buys: damage, duration, range or healing.");
         }
     }
 
@@ -396,6 +408,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             PoolCosts = costsPortal.FetchChild(settings.PoolCosts ?? []);
             GenericCost = settings.GenericCost;
+            VariableCost = settings.VariableCost;
             Speed = settings.Speed;
             Gestures = settings.Requirements?.Gestures ?? false;
             Vocals = settings.Requirements?.Vocals ?? false;
@@ -424,6 +437,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     {
         PoolCosts = PoolCosts.Select(c => new PowerPoolCost { Pool = c.Pool, Amount = c.Amount }).ToList(),
         GenericCost = GenericCost,
+        VariableCost = VariableCost,
         Speed = Speed,
         Requirements = new PowerRequirements
         {
@@ -448,8 +462,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         Pump = new PowerPump
         {
             Fatigue = PumpFatigue,
-            Buys = PumpFatigue ? PumpBuys : PowerPumpBuys.None,
-            Description = PumpFatigue && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
+            Buys = PumpFatigue || VariableCost ? PumpBuys : PowerPumpBuys.None,
+            Description = (PumpFatigue || VariableCost) && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
         },
         Lasting = new PowerLasting { Kind = Lasting, SustainTier = SustainTier },
         Tags = Tags.ToList()

@@ -48,6 +48,8 @@
             <span class="small text-muted">each point: any school's mana, or 2 AP, or 1 AP + 1 FAT</span>
         </div>
         <span class="text-danger small">@Error(PowerSettingsEdit.GenericCostProperty)</span>
+        <label class="mb-0 d-block mt-1"><input type="checkbox" @bind="Power.VariableCost" @bind:after="Changed" data-testid="power-variable-cost" />
+            Variable X: power the caster chooses and pays before the roll (colorless mana or FAT)</label>
         <div class="small text-muted">Casting is an ordinary action (1 AP + 1 FAT or 2 AP) plus this mana.</div>
     </td>
 </tr>
@@ -216,8 +218,9 @@
     <td>Pump</td>
     <td>
         <label class="mb-0"><input type="checkbox" @bind="Power.PumpFatigue" @bind:after="Changed" /> Takes straight FAT after a success</label>
-        @if (Power.PumpFatigue)
+        @if (Power.PumpFatigue || Power.VariableCost)
         {
+            <div class="small mt-1">Each point of power (X, pumped FAT) buys:</div>
             <div class="d-flex gap-3 mt-1">
                 @foreach (var buys in PumpChoices)
                 {
@@ -230,7 +233,7 @@
             <span class="text-danger small">@Error(PowerSettingsEdit.PumpBuysProperty)</span>
             <input class="form-control form-control-sm mt-1" placeholder="What each FAT buys (e.g. +1 SV damage)"
                    @bind="Power.PumpDescription" @bind:event="onchange" @bind:after="Changed" />
-            <div class="small text-muted">Drive rolls can turn VIT into FAT to keep pumping.</div>
+            <div class="small text-muted">Damage +1 (½ for an area), duration +1 of its effect's unit, range +1 (X only), healing +1 FAT and VIT. Drive rolls can turn VIT into FAT to keep powering.</div>
         }
         <div class="small text-muted">The roll can always be boosted like any action.</div>
     </td>
@@ -281,7 +284,7 @@
     public EventCallback OnChanged { get; set; }
 
     private static readonly string[] Attributes = ["STR", "DEX", "END", "INT", "ITT", "WIL", "PHY", "SOC"];
-    private static readonly PowerPumpBuys[] PumpChoices = [PowerPumpBuys.Damage, PowerPumpBuys.Duration, PowerPumpBuys.Range];
+    private static readonly PowerPumpBuys[] PumpChoices = [PowerPumpBuys.Damage, PowerPumpBuys.Duration, PowerPumpBuys.Range, PowerPumpBuys.Healing];
 
     private List<MagicSchoolInfo> schools = [];
     private List<GameMechanics.EffectTemplate> effectTemplates = [];
