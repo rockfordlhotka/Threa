@@ -250,9 +250,26 @@ sufficient. yes proceed")
     number per school the GM sets on the GM table, kept until changed (map regions may add their own later; not
     asked per gathering).
 
+**Paying FAT for power** (Rocky 2026-12-13)
+67. **FAT that powers a spell goes into the damage pool:** "paying straight FAT to power a spell should go into the
+    damage pool, not a direct subtraction". X paid in FAT and the straight-FAT pump (decision 53) are added to the
+    caster's pending FAT damage, which lands as any FAT damage does (half the pool each round, a dropped-to-0 FAT
+    hurting VIT), not taken off current FAT at once. Casting's own costs stay as they are: the action and its AP/FAT
+    boost are paid at once (`ActionPoints.PayAction`), as for any skill. **Drive the same way** ("same with the Drive
+    skill. The VIT damage goes into the damage pool. The FAT becomes available immediately"): the VIT a Drive roll
+    turns into FAT is added to pending VIT damage, and the FAT it gives is added to current FAT at once, ready to
+    pour. Why it matters: ordinary actions cost next to
+    nothing in practice (FAT comes back a point a round at VIT 5+); the dent comes from pouring AP and FAT into
+    boosts, buying time back or forward, and, for casters, powering spells.
+
 ## Details to settle in their stage
 
 Not open questions, but details Rocky's answers leave to the stage that builds them (ask then, with a proposal):
+- **How much FAT can power a spell** (decision 67): whether the pending FAT damage it adds may pass the FAT the
+  caster has left (proposal: yes, as damage can, so the excess hurts VIT when FAT drops to 0: powering is where a
+  caster can harm themselves, decision 53), or stops at the FAT left with Drive needed to go on. Either way, a
+  caster already at FAT 0 can't power with FAT: FAT damage added at 0 does nothing (`Fatigue.EndOfRound`: no VIT
+  overflow), so it would be free. Drive (VIT to FAT, the FAT there at once) comes first, or it's refused.
 - **Pumping pure FAT** (decision 6): how much VIT one Drive roll converts to FAT (by its SV on a result table?),
   and the TV of that roll.
 - **Extended actions** (decision 26; a ritual's: decisions 59-60): the TV of each step and the action's final TV, set
