@@ -1,0 +1,108 @@
+@* How the table's place leans each school's mana gathering (design/POWERS.md decision 44, stage 2b): the GM sets a
+   number added to that school's gathering TV (ManaLeanSetter); players' Play pages read the table again. *@
+
+@using GameMechanics.Magic
+@using GameMechanics.Messaging
+
+@inject IDataPortal<MagicSchoolInfoList> schoolListPortal
+@inject IDataPortal<GameMechanics.GamePlay.ManaLeanSetter> leanSetterPortal
+@inject ITimeEventPublisher timeEventPublisher
+@inject IActivityLogService activityLog
+
+<div class="card mb-3" data-testid="mana-leans">
+    <div class="card-header">
+        <strong><i class="bi bi-stars me-1"></i>MANA HERE</strong>
+    </div>
+    <div class="card-body">
+        <p class="small mb-2" style="color: var(--color-text-muted);">
+            How this place leans each school's mana gathering: added to its TV (@GameMechanics.GameRules.ManaGatheringTV).
+            + where the school's mana is scarce (water in a desert), - where it's plentiful.
+        </p>
+        @if (schools == null)
+        {
+            <p class="small text-muted mb-0">Loading schools...</p>
+        }
+        else
+        {
+            @foreach (var school in schools)
+            {
+                <div class="d-flex align-items-center gap-2 mb-1" data-testid="mana-lean" data-school="@school.Id">
+                    <span class="d-inline-block rounded-circle" style="width: 0.7em; height: 0.7em; background-color: @(string.IsNullOrEmpty(school.ColorCode) ? "#6c757d" : school.ColorCode);"></span>
+                    <span class="flex-grow-1 small">@school.Name</span>
+                    <input type="number" class="form-control form-control-sm" style="max-width: 5rem"
+                           min="@(-GameMechanics.GameRules.MaxManaLean)" max="@GameMechanics.GameRules.MaxManaLean"
+                           value="@LeanFor(school.Id)" @onchange="e => edits[school.Id] = Parse(e.Value, school.Id)"
+                           data-testid="mana-lean-value" />
+                    <button class="btn btn-sm btn-outline-primary" disabled="@(busy || !edits.ContainsKey(school.Id))"
+                            @onclick="() => SetAsync(school)" data-testid="mana-lean-set">Set</button>
+                </div>
+            }
+        }
+        @if (error != null)
+        {
+            <div class="alert alert-danger py-1 small mt-2 mb-0">@error</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GameMechanics.GamePlay.TableEdit Table { get; set; } = default!;
+
+    /// <summary>After a lean was set: the page reads the table again.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private MagicSchoolInfoList? schools;
+    private readonly Dictionary<string, int> edits = new();
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            schools = await schoolListPortal.FetchAsync();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    private int LeanFor(string schoolId) => edits.TryGetValue(schoolId, out var lean) ? lean : Table.ManaLean(schoolId);
+
+    private int Parse(object? value, string schoolId) =>
+        int.TryParse(value?.ToString(), out var lean)
+            ? Math.Clamp(lean, -GameMechanics.GameRules.MaxManaLean, GameMechanics.GameRules.MaxManaLean)
+            : Table.ManaLean(schoolId);
+
+    private async Task SetAsync(MagicSchoolInfo school)
+    {
+        if (!edits.TryGetValue(school.Id, out var lean))
+            return;
+        busy = true;
+        error = null;
+        try
+        {
+            await leanSetterPortal.ExecuteAsync(Table.Id, school.Id, lean);
+            edits.Remove(school.Id);
+            await timeEventPublisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = Table.Id,
+                UpdateType = GameMechanics.GamePlay.ManaLeanSetter.UpdateType
+            });
+            activityLog.Publish(Table.Id, lean == 0
+                    ? $"{school.Name} mana is gathered here as anywhere."
+                    : $"{school.Name} mana is {(lean > 0 ? "scarce" : "plentiful")} here: gathering it is TV {(lean > 0 ? "+" : "")}{lean}.",
+                "GM", ActivityCategory.Effect);
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

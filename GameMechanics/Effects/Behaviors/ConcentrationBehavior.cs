@@ -41,6 +41,10 @@ public class ConcentrationBehavior : IEffectBehavior
         if (state == null)
             return EffectTickResult.ExpireEarly("Invalid concentration state");
 
+        // Gathering mana brings it in a minute at a time (design/POWERS.md "Built (stage 2b)")
+        if (state.ConcentrationType == Powers.ManaGathering.ConcentrationType)
+            return Powers.ManaGathering.Tick(effect, character, state);
+
         // Handle casting-time concentration types (MagazineReload, SpellCasting, RitualPreparation)
         if (IsCastingTimeConcentration(state.ConcentrationType))
         {
@@ -72,6 +76,7 @@ public class ConcentrationBehavior : IEffectBehavior
             || concentrationType == "MedicalHealing"
             || concentrationType == "PreUseSkill"
             || concentrationType == "PostUseSkill"
+            || concentrationType == Powers.ManaGathering.ConcentrationType
             || concentrationType == Combat.FullRoundActions.ConcentrationType;
     }
 
@@ -286,6 +291,19 @@ public class ConcentrationBehavior : IEffectBehavior
             case Combat.FullRoundActions.ConcentrationType:
                 ExecuteFullRoundAction(character, state);
                 break;
+            case Powers.ManaGathering.ConcentrationType:
+                // The mana came in as it ticked: only the log line is left
+                var gathering = Powers.ManaGatheringPayload.FromJson(state.DeferredActionPayload);
+                character.LastConcentrationResult = new ConcentrationCompletionResult
+                {
+                    ActionType = Powers.ManaGathering.ConcentrationType,
+                    Payload = state.DeferredActionPayload,
+                    Message = gathering != null
+                        ? Powers.ManaGathering.CompletionMessage(character, gathering)
+                        : $"{character.Name} finishes gathering mana.",
+                    Success = true
+                };
+                break;
         }
     }
 
@@ -462,7 +480,9 @@ public class ConcentrationBehavior : IEffectBehavior
     /// </summary>
     private void HandleCastingTimeInterruption(CharacterEdit character, ConcentrationState state)
     {
-        var message = state.InterruptionMessage ?? $"{state.ConcentrationType ?? "Concentration"} interrupted!";
+        var message = state.ConcentrationType == Powers.ManaGathering.ConcentrationType
+            ? Powers.ManaGathering.InterruptionMessage(character.Name, Powers.ManaGatheringPayload.FromJson(state.DeferredActionPayload))
+            : state.InterruptionMessage ?? $"{state.ConcentrationType ?? "Concentration"} interrupted!";
 
         // A full-round action spoiled in its first round: the AP it held comes back (what it cost stays
         // spent, and it doesn't happen: a spoiled rest recovers nothing)

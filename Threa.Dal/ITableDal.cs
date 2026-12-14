@@ -110,6 +110,14 @@ public interface ITableDal
     Task SetActiveSceneAsync(Guid tableId, int? sceneId);
 
     /// <summary>
+    /// Sets how the table's place leans school <paramref name="schoolId"/>'s mana gathering (<see cref="GameTable.ManaLeans"/>),
+    /// or removes it when <paramref name="lean"/> is 0. One field, set in place: the table's version doesn't change, so a
+    /// page holding the table can still save it (and a save keeps it). Throws <see cref="NotFoundException"/> when there
+    /// is no such table.
+    /// </summary>
+    Task SetManaLeanAsync(Guid tableId, string schoolId, int lean);
+
+    /// <summary>
     /// Resets all character connection statuses to Disconnected.
     /// Called on application startup since no circuits exist yet.
     /// </summary>

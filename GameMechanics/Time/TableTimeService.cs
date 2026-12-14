@@ -143,9 +143,12 @@ public class TableTimeService
 
         // Actions taken out of combat (e.g. reloading between fights) don't count against the
         // first round: no multiple-action penalty, and the character can still rest
-        var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
+        // A mana gathering under way stops: it's never done in a fight
+        var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId, combatStarting: true);
         if (cleared.Errors.Count > 0)
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
+        foreach (var stopped in cleared.Completions)
+            Log(tableId, stopped.Message, source, stopped.Category, stopped.GmOnly);
         // ...nor moves on the map: the first round's movement starts from nothing
         await ClearRoundMovementAsync(tableId, source, combatChanged: true);
 

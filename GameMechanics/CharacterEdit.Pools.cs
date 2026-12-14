@@ -16,6 +16,9 @@ namespace GameMechanics
   {
     /// <summary>The school a mana pool is for, or null for another kind.</summary>
     public string? SchoolId => PowerPools.SchoolOf(Kind);
+
+    /// <summary>The skill whose level is the pool's max (a mana pool's: the school's mana skill, which gathers it).</summary>
+    public string SkillId { get; init; } = "";
   }
 
   // design/POWERS.md "Pools" (stage 2): the pools a character's powers spend, saved with the character. One per
@@ -55,7 +58,7 @@ namespace GameMechanics
     public IReadOnlyList<PoolState> Pools => StoredPools()
       .Select(p => (pool: p, max: PoolMax(p.MaxSkillId)))
       .Where(p => p.max > 0)
-      .Select(p => new PoolState(p.pool.Kind, PoolName(p.pool), Math.Clamp(p.pool.Current, 0, p.max), p.max))
+      .Select(p => new PoolState(p.pool.Kind, PoolName(p.pool), Math.Clamp(p.pool.Current, 0, p.max), p.max) { SkillId = p.pool.MaxSkillId })
       .ToList();
 
     /// <summary>The pool of kind <paramref name="kind"/>, or null if the character has none (or it has no max).</summary>
@@ -82,7 +85,7 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Adds <paramref name="amount"/> to pool <paramref name="kind"/>, up to its max (gathering, stage 2). Returns
+    /// Adds <paramref name="amount"/> to pool <paramref name="kind"/>, up to its max (gathering, <see cref="ManaGathering"/>). Returns
     /// how much went in (0 without the pool).
     /// </summary>
     public int RestorePool(string kind, int amount)

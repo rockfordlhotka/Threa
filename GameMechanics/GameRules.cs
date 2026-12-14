@@ -40,6 +40,18 @@ public static class GameRules
     /// </summary>
     public const int MaxPowerRangeValue = 100;
 
+    /// <summary>
+    /// Gathering mana's TV before the place's lean (design/POWERS.md "Built (stage 2b)"), when the mana skill's
+    /// definition can't be read (it sets the same, <c>ManaSkills.Create</c>).
+    /// </summary>
+    public const int ManaGatheringTV = 6;
+
+    /// <summary>How far the GM may lean a school's gathering TV either way for a place (design/POWERS.md decision 44).</summary>
+    public const int MaxManaLean = 10;
+
+    /// <summary>Gathering brings in 1 mana a minute, for 1 FAT each (Rocky 2026-12-13).</summary>
+    public const int RoundsPerMinute = SecondsPerMinute / SecondsPerRound;
+
     /// <summary>A success value of 8 or more is a critical success.</summary>
     public const int CriticalSuccessValue = 8;
 

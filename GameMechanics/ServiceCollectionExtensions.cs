@@ -64,6 +64,8 @@ public static class ServiceCollectionExtensions
         // Register item management service
         services.AddScoped<ItemManagementService>();
         services.AddScoped<EquipmentService>();
+        // Gathering mana (design/POWERS.md "Built (stage 2b)")
+        services.AddScoped<Powers.ManaGatheringService>();
         services.AddScoped<ItemActivationService>();
         services.AddScoped<Combat.WeaponReloadService>();
         // What a full-round action does when it completes (the time system and solo play)
