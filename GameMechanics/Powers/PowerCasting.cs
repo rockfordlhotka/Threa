@@ -43,6 +43,24 @@ public sealed record CastRequest
 
     /// <summary>The mana pool (<c>"mana:fire"</c>) generic points come from with <see cref="GenericPayment.Mana"/>.</summary>
     public string? GenericPool { get; init; }
+
+    /// <summary>The cost's X (decision 40): power chosen and paid before the roll, spent whatever the roll.</summary>
+    public int X { get; init; }
+
+    /// <summary>The mana pool X is paid from (any school's), or null for FAT (into the pending pool).</summary>
+    public string? XPool { get; init; }
+
+    /// <summary>Straight FAT pumped after a success (decision 32): up to this much, if the roll succeeds.</summary>
+    public int Pump { get; init; }
+
+    /// <summary>The mana pool the pump is paid from, or null for FAT.</summary>
+    public string? PumpPool { get; init; }
+
+    /// <summary>The VIT each Drive turns into FAT when FAT left runs short of X or the pump (0: never Drive).</summary>
+    public int DriveVitality { get; init; }
+
+    /// <summary>The most Drives the cast may make in all (each 1 AP, and +1 TV after the first).</summary>
+    public int MaxDrives { get; init; } = 1;
 }
 
 /// <summary>A power the character can cast: its skill (level 1 or more), the skill's definition and its power settings.</summary>
@@ -83,6 +101,27 @@ public class CastPayload
     /// <summary>The fail penalty's rounds (<see cref="PowerCasting.FailPenaltyRounds"/>), as paid.</summary>
     [JsonPropertyName("failRounds")]
     public int FailRounds { get; set; }
+
+    /// <summary>The X paid when it started (power it adds when it lands).</summary>
+    [JsonPropertyName("x")]
+    public int X { get; set; }
+
+    /// <summary>The FAT to pump when it succeeds (<see cref="CastRequest.Pump"/>), and where from.</summary>
+    [JsonPropertyName("pump")]
+    public int Pump { get; set; }
+
+    [JsonPropertyName("pumpPool")]
+    public string? PumpPool { get; set; }
+
+    [JsonPropertyName("driveVitality")]
+    public int DriveVitality { get; set; }
+
+    [JsonPropertyName("maxDrives")]
+    public int MaxDrives { get; set; }
+
+    /// <summary>The Drives already made for this cast (paying X): the next is that much harder.</summary>
+    [JsonPropertyName("drivesMade")]
+    public int DrivesMade { get; set; }
 
     public string Serialize() => JsonSerializer.Serialize(this);
 }
@@ -214,6 +253,8 @@ public static class PowerCasting
         if (power.Power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana
             && PowerPools.SchoolOf(request.GenericPool ?? "") == null)
             return $"Pick the mana pool {power.Name}'s generic points come from.";
+        if (PoweringRefusal(power, request) is { } powering)
+            return powering;
 
         foreach (var (pool, amount) in PoolSpends(power.Power, request))
         {
@@ -238,6 +279,66 @@ public static class PowerCasting
         return null;
     }
 
+    /// <summary>
+    /// What a point of power buys for <paramref name="power"/> on this path now (decision 54 and Rocky 2026-12-14): of
+    /// its <see cref="PowerPump.Buys"/>, healing for a power that heals at once, duration for an effect that isn't
+    /// sustained, range for a power cast on someone else. Damage waits for attacks (stage 5).
+    /// </summary>
+    public static PowerPumpBuys BuysNow(PowerSettings power)
+    {
+        var now = PowerPumpBuys.None;
+        if (power.Outcome.Healing == PowerHealing.AtOnceBySV)
+            now |= PowerPumpBuys.Healing;
+        if (power.Outcome.EffectTemplateId != null && power.Lasting.Kind != PowerLastingKind.Sustained)
+            now |= PowerPumpBuys.Duration;
+        if (power.Delivery.Kind == PowerDeliveryKind.Other)
+            now |= PowerPumpBuys.Range;
+        return power.Pump.Buys & now;
+    }
+
+    /// <summary>What pumped FAT buys now: <see cref="BuysNow"/> without range (the cast has already reached).</summary>
+    public static PowerPumpBuys PumpBuysNow(PowerSettings power) => BuysNow(power) & ~PowerPumpBuys.Range;
+
+    /// <summary>Why the request's X, pump or Drive can't be, or null (decisions 32, 40, 53 and 74).</summary>
+    public static string? PoweringRefusal(CastablePower power, CastRequest request)
+    {
+        var settings = power.Power;
+        if (request.X < 0 || request.Pump < 0 || request.DriveVitality < 0 || request.MaxDrives < 0)
+            return "Power, Drive and the number of Drives can't be below 0.";
+        if (request.X > 0)
+        {
+            if (!settings.VariableCost)
+                return $"{power.Name} has no X in its cost.";
+            if (BuysNow(settings) == PowerPumpBuys.None)
+                return $"What X buys for {power.Name} ({DescribeBuys(settings.Pump.Buys)}) comes in a later stage.";
+            if (PowerPaying.PoolRefusal(request.XPool) is { } xPool)
+                return xPool;
+        }
+        if (request.Pump > 0)
+        {
+            if (!settings.Pump.Fatigue)
+                return $"{power.Name} can't be pumped.";
+            if (PumpBuysNow(settings) == PowerPumpBuys.None)
+                return $"What pumping buys for {power.Name} ({DescribeBuys(settings.Pump.Buys)}) comes in a later stage.";
+            if (PowerPaying.PoolRefusal(request.PumpPool) is { } pumpPool)
+                return pumpPool;
+        }
+        return null;
+    }
+
+    /// <summary>The power's reach with <paramref name="x"/> points of X (range buys +1 a point, decision 40).</summary>
+    public static int RangeWith(PowerSettings power, int x) =>
+        BuysNow(power).HasFlag(PowerPumpBuys.Range) && x > 0
+            ? Math.Min(GameRules.MaxPowerRangeValue, power.Delivery.Range + x)
+            : power.Delivery.Range;
+
+    /// <summary>What a point of power buys, in words: "duration, healing".</summary>
+    public static string DescribeBuys(PowerPumpBuys buys) =>
+        buys == PowerPumpBuys.None
+            ? "nothing"
+            : string.Join(", ", Enum.GetValues<PowerPumpBuys>().Where(b => b != PowerPumpBuys.None && buys.HasFlag(b))
+                .Select(b => b.ToString().ToLowerInvariant()));
+
     /// <summary>The AP and FAT the cast takes in all: the action (with its boost) and the generic points.</summary>
     public static ActionCost TotalCost(PowerSettings power, CastRequest request)
     {
@@ -250,11 +351,12 @@ public static class PowerCasting
     /// doesn't or doesn't know (no map, a token missing, the caster itself): the target must be seen, with a line of
     /// sight, and within the power's range value (range 0, touch: within reach, as a medical action).
     /// </summary>
-    public static string? MapRefusal(MapTargetFacts facts, CastablePower power, string targetName) =>
-        MapRefusal(facts, power.Power, power.Name, targetName);
+    /// <param name="x">The X paid: range buys +1 range value a point (<see cref="RangeWith"/>).</param>
+    public static string? MapRefusal(MapTargetFacts facts, CastablePower power, string targetName, int x = 0) =>
+        MapRefusal(facts, power.Power, power.Name, targetName, x);
 
-    /// <inheritdoc cref="MapRefusal(MapTargetFacts, CastablePower, string)"/>
-    public static string? MapRefusal(MapTargetFacts facts, PowerSettings power, string powerName, string targetName)
+    /// <inheritdoc cref="MapRefusal(MapTargetFacts, CastablePower, string, int)"/>
+    public static string? MapRefusal(MapTargetFacts facts, PowerSettings power, string powerName, string targetName, int x = 0)
     {
         if (!facts.Known)
             return null;
@@ -263,7 +365,7 @@ public static class PowerCasting
         if (!facts.HasLineOfSight)
             return $"{targetName} can't be reached from here: the map shows no line of sight.";
         var meters = facts.Meters.ToString("0.#", CultureInfo.InvariantCulture);
-        var range = power.Delivery.Range;
+        var range = RangeWith(power, x);
         if (range <= 0)
             return facts.InReach(GameRules.MeleeReach)
                 ? null
@@ -281,6 +383,8 @@ public static class PowerCasting
             .ToList();
         if (power.GenericCost > 0)
             parts.Add($"{power.GenericCost} generic");
+        if (power.VariableCost)
+            parts.Add("X");
         return parts.Count == 0 ? "no points" : string.Join(" + ", parts);
     }
 
@@ -289,13 +393,17 @@ public static class PowerCasting
         power.Check.Kind == PowerCheckKind.None ? "no roll" : $"TV {power.Check.TV}";
 
     /// <summary>Whom it reaches, in words: "self", "touch", "Range 3".</summary>
-    public static string DescribeReach(PowerSettings power) => power.Delivery.Kind switch
+    public static string DescribeReach(PowerSettings power)
     {
-        PowerDeliveryKind.Self => "self",
-        PowerDeliveryKind.Other when power.Delivery.Range <= 0 => "touch",
-        PowerDeliveryKind.Other => $"Range {power.Delivery.Range}",
-        _ => power.Delivery.Kind.ToString()
-    };
+        var reach = power.Delivery.Kind switch
+        {
+            PowerDeliveryKind.Self => "self",
+            PowerDeliveryKind.Other when power.Delivery.Range <= 0 => "touch",
+            PowerDeliveryKind.Other => $"Range {power.Delivery.Range}",
+            _ => power.Delivery.Kind.ToString()
+        };
+        return power.VariableCost && BuysNow(power).HasFlag(PowerPumpBuys.Range) ? $"{reach}, +1 range per X" : reach;
+    }
 
     internal static string Signed(int value) => value >= 0 ? $"+{value}" : value.ToString(CultureInfo.InvariantCulture);
 }

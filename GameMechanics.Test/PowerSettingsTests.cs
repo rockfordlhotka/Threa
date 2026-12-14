@@ -66,6 +66,7 @@ public class PowerSettingsTests : TestBase
         power.Healing = PowerHealing.AtOnceBySV;
         power.PumpFatigue = true;
         power.PumpBuys = PowerPumpBuys.Damage | PowerPumpBuys.Range;
+        power.VariableCost = true;
         power.PumpDescription = "+1 SV damage";
         power.Lasting = PowerLastingKind.Sustained;
         power.SustainTier = PowerSustainTier.Major;
@@ -93,6 +94,7 @@ public class PowerSettingsTests : TestBase
         Assert.AreEqual(PowerHealing.AtOnceBySV, p.Healing);
         Assert.IsTrue(p.PumpFatigue);
         Assert.AreEqual(PowerPumpBuys.Damage | PowerPumpBuys.Range, p.PumpBuys);
+        Assert.IsTrue(p.VariableCost);
         Assert.AreEqual("+1 SV damage", p.PumpDescription);
         Assert.AreEqual(PowerLastingKind.Sustained, p.Lasting);
         Assert.AreEqual(PowerSustainTier.Major, p.SustainTier);
@@ -181,8 +183,17 @@ public class PowerSettingsTests : TestBase
         power.AreaMeters = 6;
 
         power.PumpFatigue = true;
-        StringAssert.Contains(Broken(power), "pumped FAT buys");
+        StringAssert.Contains(Broken(power), "a point of power buys");
         power.PumpBuys = PowerPumpBuys.Duration;
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        // An X alone needs it too
+        power.PumpFatigue = false;
+        power.PumpBuys = PowerPumpBuys.None;
+        Assert.IsTrue(power.IsValid, Broken(power));
+        power.VariableCost = true;
+        StringAssert.Contains(Broken(power), "a point of power buys");
+        power.PumpBuys = PowerPumpBuys.Healing;
         Assert.IsTrue(power.IsValid, Broken(power));
     }
 

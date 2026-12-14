@@ -230,6 +230,21 @@ namespace GameMechanics.Combat
     }
 
     /// <summary>
+    /// The wounds that losing <paramref name="vitality"/> VIT gives, read off <see cref="ConvertDamage"/>'s VIT and
+    /// wounds (GAME_RULES_SPECIFICATION.md "Damage to Health Pools"): 4 VIT gives 1 wound, 10 gives 2, 15 gives 3, 20
+    /// gives 4 and every 10 more 2 more; VIT between two rows gives the lower row's. Used where VIT is lost without a
+    /// hit's damage value (a Drive, design/POWERS.md decision 68).
+    /// </summary>
+    public static int WoundsForVitality(int vitality) => vitality switch
+    {
+      < 4 => 0,
+      < 10 => 1,
+      < 15 => 2,
+      < 20 => 3,
+      _ => 4 + ((vitality - 20) / 10) * 2
+    };
+
+    /// <summary>
     /// Gets the conversion result for a specific damage value (for display purposes).
     /// </summary>
     public static DamageConversionResult GetConversionResult(int damage)

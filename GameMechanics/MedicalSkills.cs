@@ -39,11 +39,12 @@ public static class HealingTable
 
     /// <summary>
     /// Puts the table's healing at <paramref name="successValue"/> into <paramref name="patient"/>'s pending FAT and VIT
-    /// healing (each up to what the pool is down). Returns the amount the table gave (0: none).
+    /// healing (each up to what the pool is down), plus <paramref name="extra"/> (a power's points that buy healing,
+    /// design/POWERS.md stage 3b). Returns the amount given (0: none).
     /// </summary>
-    public static int ApplyPending(CharacterEdit patient, int successValue)
+    public static int ApplyPending(CharacterEdit patient, int successValue, int extra = 0)
     {
-        var amount = Amount(successValue);
+        var amount = Amount(successValue) + Math.Max(0, extra);
         if (amount <= 0)
             return 0;
         var fat = Math.Min(amount, patient.Fatigue.BaseValue - patient.Fatigue.Value);
