@@ -419,7 +419,7 @@
         }
 
         // The powers that can be countered now (decision 33, stage 5e), and the counter's starting choices
-        if (Table != null)
+        if (Table != null && Character != null && PowerReactions.Instants(Character).Count > 0)
         {
             await LoadCounterablesAsync();
             if (Character != null && counterDefaultsForId != Character.Id)

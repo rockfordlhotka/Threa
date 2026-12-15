@@ -363,6 +363,13 @@ public sealed class ExchangePayments : IDisposable
                 return new LockInResult(LockInStatus.Refused, "A medical action isn't defended against.", false);
             if (castsDefense && data.Reaction is null)
                 return new LockInResult(LockInStatus.Refused, "Pick the instant to cast as the defense.", false);
+            // Used like a dodge: not against a ranged attack that can't be dodged (it would be paid for nothing)
+            if (castsDefense && interaction.AttackerData is { ActionType: TargetingActionType.RangedAttack, IsDodgeable: false })
+                return new LockInResult(LockInStatus.Refused, "This attack can't be dodged: an instant cast as the defense wouldn't count.", false);
+            // Cast once the attack is locked in, so the exchange resolves on it at once: its total is never shown to an
+            // attacker who could still change or call off the attack (it is never refunded)
+            if (castsDefense && !interaction.AttackerConfirmed)
+                return new LockInResult(LockInStatus.Refused, "Cast an instant as the defense once the attack is locked in.", false);
 
             // Stage 16: against an attacker the defender can't see, passive defense only (the screens offer only that;
             // this holds it whoever locks in). Read before the paying unit of work: vision isn't worked out inside one

@@ -316,15 +316,45 @@ public class PowerReactionTests : TestBase
     }
 
     [TestMethod]
-    public async Task UnlockDefense_Instant_CantBeUnlocked()
+    public async Task LockInDefense_AttackNotLockedIn_RefusedAndNothingPaid()
     {
         var alia = await SetUpAsync();
         var bo = await WarderAsync();
-        // A melee attack the defender locks in first, so the exchange stays open
         var (interaction, _) = await Targeting.StartInteractionAsync(_tableId, alia.Id, "Alia", bo.Id, "Bo",
             new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack, SkillAS = 5, WeaponName = "Fist" });
-        Total(bo, "ward", 10);
-        await Payments.LockInDefenseAsync(Caller, interaction.InteractionId, WardDefense());
+
+        var locked = await Payments.LockInDefenseAsync(Caller, interaction.InteractionId, WardDefense());
+
+        Assert.AreEqual(LockInStatus.Refused, locked.Status);
+        StringAssert.Contains(locked.Message, "once the attack is locked in");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(5, bo.Pool(Fire)!.Current);
+    }
+
+    [TestMethod]
+    public async Task LockInDefense_UndodgeableRangedAttack_Refused()
+    {
+        var alia = await SetUpAsync();
+        var bo = await WarderAsync();
+        var (interaction, _) = await Targeting.StartInteractionAsync(_tableId, alia.Id, "Alia", bo.Id, "Bo",
+            new TargetingAttackerData { ActionType = TargetingActionType.RangedAttack, IsDodgeable = false, WeaponName = "Gun" });
+
+        var locked = await Payments.LockInDefenseAsync(Caller, interaction.InteractionId, WardDefense());
+
+        Assert.AreEqual(LockInStatus.Refused, locked.Status);
+        StringAssert.Contains(locked.Message, "can't be dodged");
+    }
+
+    [TestMethod]
+    public async Task UnlockDefense_ConfirmedInstant_CantBeUnlockedOrReplaced()
+    {
+        var alia = await SetUpAsync();
+        var bo = await WarderAsync();
+        var (interaction, _) = await Targeting.StartInteractionAsync(_tableId, alia.Id, "Alia", bo.Id, "Bo",
+            new TargetingAttackerData { ActionType = TargetingActionType.MeleeAttack, SkillAS = 5, WeaponName = "Fist" });
+        var defense = WardDefense();
+        defense.ReactionCast = new ReactionRoll("ward", "Ward", 10, "Ward", true, []);
+        await Targeting.UpdateDefenderDataAsync(interaction.InteractionId, defense, isConfirmed: true);
 
         var unlocked = await Payments.UnlockAsync(interaction.InteractionId, ExchangeSide.Defender);
 
@@ -334,10 +364,31 @@ public class PowerReactionTests : TestBase
         // A page's stale update doesn't change it either
         await Targeting.UpdateDefenderDataAsync(interaction.InteractionId, new TargetingDefenderData { DefenseType = DefenseType.Passive });
         Assert.AreEqual(DefenseType.Power, Targeting.GetInteraction(interaction.InteractionId)!.DefenderData!.DefenseType);
-        // Called off, it stays spent
-        await Payments.CancelAsync(interaction.InteractionId, "test");
-        bo = await Characters.FetchAsync(bo.Id);
-        Assert.AreEqual(4, bo.Pool(Fire)!.Current);
+    }
+
+    [TestMethod]
+    public void BoostMatchesCost_OnlyAPaidBoost()
+    {
+        Assert.IsTrue(PowerCasting.BoostMatchesCost(Cast("ward")));
+        Assert.IsTrue(PowerCasting.BoostMatchesCost(Cast("ward") with { Cost = ActionCost.For(ActionCostType.OneAPOneFat, 1, 1), Boost = 2 }));
+        Assert.IsFalse(PowerCasting.BoostMatchesCost(Cast("ward") with { Boost = 5 }));
+        Assert.IsFalse(PowerCasting.BoostMatchesCost(Cast("ward") with { Cost = new ActionCost(0, 0) }));
+    }
+
+    [TestMethod]
+    public async Task LockInDefense_UnpaidBoost_Refused()
+    {
+        var alia = await SetUpAsync();
+        var bo = await WarderAsync();
+        var id = await BoltAsync(alia, bo.Id, 12);
+        var defense = new TargetingDefenderData
+        {
+            DefenseType = DefenseType.Power, DodgeAS = 5, DamageClass = 1, Reaction = Cast("ward") with { Boost = 10 }
+        };
+
+        var locked = await Payments.LockInDefenseAsync(Caller, id, defense);
+
+        Assert.AreEqual(LockInStatus.Refused, locked.Status);
     }
 
     [TestMethod]

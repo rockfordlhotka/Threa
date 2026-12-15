@@ -116,7 +116,7 @@
                                     <strong>Cast an instant</strong>
                                     <small class="@(!Shown(CanUse(DefenseType.Power)) ? "text-danger" : "text-muted") d-block">
                                         @(Shown(CanUse(DefenseType.Power))
-                                            ? "TV = the cast's total (its own cost and mana; can't be undone)"
+                                            ? "TV = the cast's total (its own cost and mana; cast once the attack is locked in; can't be undone)"
                                             : UnavailableReason)
                                     </small>
                                 </label>

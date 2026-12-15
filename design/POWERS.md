@@ -1050,10 +1050,14 @@ those are marked **(default)** for Rocky to confirm.
   LockInDefenseAsync` casts it on the stored defender and records the roll (`TargetingDefenderData.ReactionCast`);
   `TargetingResolver` uses its total as the TV, as an active dodge's roll (the light's modifier added; against a
   dodgeable ranged attack the higher of the ranged TV and it). Not against a medical action or an attacker the defender
-  doesn't see (passive only), and not against a resisted power (resisting isn't a defense: it is locked in as the
-  resistance roll, and nothing is cast). Once locked in it can't be unlocked or refunded (it was cast); a called-off
-  exchange leaves it spent. It is an active defense for concentration. The boost is the cast's (`CastRequest.Boost`),
-  not the defense's AP/FAT boost.
+  doesn't see (passive only), not against a ranged attack that can't be dodged (it wouldn't count), and not against a
+  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast). **(default)**
+  It is cast only once the attack is locked in, so the exchange resolves on it at once: its total never reaches an
+  attacker who could still change or call off the attack. Once locked in it can't be unlocked or refunded (it was
+  cast); a called-off exchange leaves it spent. It is an active defense for concentration. The boost is the cast's
+  (`CastRequest.Boost`, which must be what its cost pays for, `PowerCasting.BoostMatchesCost`: every cast is checked
+  so), not the defense's AP/FAT boost; it is paid from the AP the defender has free, never from a full-round action's
+  hold.
 - **A counter** (decision 33): an instant cast against someone else's power while that power waits: an offer not yet
   answered (stage 5c), or a power attack whose exchange hasn't resolved (5a, 5b). Anyone at the table but its caster may
   counter it, its target included (`PowerCounterService`: `CounterableAsync` lists them, `CounterAsync` casts the

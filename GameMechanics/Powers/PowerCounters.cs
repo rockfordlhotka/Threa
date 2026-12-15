@@ -176,11 +176,15 @@ public class PowerCounterService
         }
         else
         {
-            var cancelled = await _exchange.CancelAsync(id, $"{counterName} countered it with {roll.PowerName}.");
-            stopped = cancelled.Done;
+            // Called off by this counter only if it was still open (someone else may have ended it meanwhile)
+            var open = _targeting.GetInteraction(id) is { State: not (TargetingState.Resolved or TargetingState.Cancelled) };
+            var cancelled = open
+                ? await _exchange.CancelAsync(id, $"{counterName} countered it with {roll.PowerName}.")
+                : new ExchangeStepResult(false, null);
+            stopped = cancelled.Done && _targeting.GetInteraction(id) is not { State: TargetingState.Resolved };
             result = cancelled.Done
                 ? $"{countered.Cast.PowerName} is stopped: nothing lands"
-                : $"too late: {countered.Cast.PowerName} had already resolved";
+                : $"too late: {countered.Cast.PowerName} had already ended";
         }
 
         var line = $"{counterName} counters {countered.Cast.Describe()} with {roll.Describe()}: {against}, {result}.";

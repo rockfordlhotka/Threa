@@ -102,7 +102,11 @@ public sealed class DefenseOptions
     public IReadOnlyList<(string SkillId, string Name)> Reactions { get; private init; } = [];
 
     /// <summary>Whether the defender can cast an instant as the defense: one to cast, and the action's cost.</summary>
-    public bool CanCastDefense => Reactions.Count > 0 && CanActiveDefense;
+    public bool CanCastDefense => Reactions.Count > 0 && CanAct && ((FreeAP >= 1 && AvailableFAT >= 1) || FreeAP >= 2);
+
+    /// <summary>AP the defender has for a cast: <see cref="AvailableAP"/> without what a full-round action holds (a cast
+    /// is paid as any action, never from the hold).</summary>
+    public int FreeAP { get; private init; }
 
     /// <summary>Whether a parry weapon is equipped.</summary>
     public bool HasParryWeapon => ParryWeaponName != null;
@@ -176,6 +180,7 @@ public sealed class DefenseOptions
             // which a full-round action ended
             AvailableAP = character.ActionPoints.Available
                 + (FullRoundActions.Current(character) is { IsFirstRound: true } ? character.ActionPoints.Locked : 0),
+            FreeAP = character.ActionPoints.Available,
             AvailableFAT = character.Fatigue.Value,
             MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
             IsPassedOut = character.IsPassedOut,
@@ -269,8 +274,10 @@ public sealed class DefenseOptions
                 return "Pick the instant to cast as the defense.";
             if (choices.APBoost > 0 || choices.FATBoost > 0)
                 return "An instant cast as the defense is boosted as a cast, not as a defense.";
-            if (reaction.Cost.AP > AvailableAP || reaction.Cost.FAT > AvailableFAT)
-                return $"The cast costs {reaction.Cost.AP} AP + {reaction.Cost.FAT} FAT; the defender has {AvailableAP} AP and {AvailableFAT} FAT.";
+            if (!Powers.PowerCasting.BoostMatchesCost(reaction))
+                return "The cast's boost doesn't match what its action pays.";
+            if (reaction.Cost.AP > FreeAP || reaction.Cost.FAT > AvailableFAT)
+                return $"The cast costs {reaction.Cost.AP} AP + {reaction.Cost.FAT} FAT; the defender has {FreeAP} AP and {AvailableFAT} FAT.";
             return null;
         }
 

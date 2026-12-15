@@ -214,8 +214,9 @@ public static class TargetingResolver
         return (tv, defenseBreakdown, shieldBlock);
     }
 
-    // "Casts Ward: Ward 6 + 2 = 8 vs TV 7, SV +1"
-    private static string PowerDefenseText(Powers.ReactionRoll cast) => $"Casts {cast.PowerName}: {cast.Text}";
+    // "Casts Ward (Ward 6 + 2 = 8 vs TV 7, SV +1)", with a failure's penalty and the concentration the cast ended
+    private static string PowerDefenseText(Powers.ReactionRoll cast) =>
+        $"Casts {cast.Describe()}{(cast.ConcentrationNote is { } broke ? $" [{broke}]" : "")}";
 
     /// <summary>
     /// Resolves a power attack (design/POWERS.md "Built (stage 5a)", decision 55): the power was cast already, so its AV
