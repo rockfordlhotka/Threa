@@ -101,12 +101,20 @@
                         }
                     </p>
 
-                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Other)
+                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Other || PowerCasting.IsAttack(selected.Power))
                     {
+                        var attack = PowerCasting.IsAttack(selected.Power);
                         <div class="mb-2">
-                            <label class="form-label small mb-0">On</label>
+                            <label class="form-label small mb-0">@(attack ? "At (the target defends against the cast's total)" : "On")</label>
                             <select class="form-select form-select-sm" @bind="targetId" data-testid="power-target">
-                                <option value="@Character.Id">@Character.Name (yourself)</option>
+                                @if (attack)
+                                {
+                                    <option value="@Character.Id">(pick a target)</option>
+                                }
+                                else
+                                {
+                                    <option value="@Character.Id">@Character.Name (yourself)</option>
+                                }
                                 @foreach (var other in targets)
                                 {
                                     <option value="@other.CharacterId">@other.CharacterName</option>

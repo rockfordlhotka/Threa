@@ -138,8 +138,8 @@ public static class MapResolution
                 });
             }
         }
-        var lightNow = LightRules.Attack(type, now.TargetLight);
-        if (defense.LightTV == LightRules.Attack(type, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
+        var lightNow = LightRules.Attack(attack, now.TargetLight);
+        if (defense.LightTV == LightRules.Attack(attack, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
         {
             lightTV = lightNow.Value;
             defenseChanges.Add(lightNow.Value == 0 ? "no light modifier now" : $"light now {lightNow.Describe("TV")}");
@@ -176,6 +176,12 @@ public static class MapResolution
         if (type == TargetingActionType.MeleeAttack && !now.InReach(attack.Reach))
             return ($"{targetName} is out of reach: {weapon ?? "a melee attack"} reaches {MeleeReach.Describe(attack.Reach)}.",
                 $"{targetName} is {Meters(now)} m away, edge to edge.");
+        // A power attack (stage 5a): within the power's reach as cast (touch: within reach)
+        if (type == TargetingActionType.PowerAttack && attack.PowerAttack is { } cast
+            && (cast.Range <= 0 ? !now.InReach(GameRules.MeleeReach) : now.RangeValue > cast.Range))
+            return ($"{targetName} is out of {cast.PowerName}'s reach.",
+                $"{targetName} is {Meters(now)} m away (Range {now.RangeValue}); {cast.PowerName} reaches " +
+                $"{(cast.Range <= 0 ? $"by touch ({MeleeReach.Describe(GameRules.MeleeReach)})" : $"Range {cast.Range}")}.");
         if (type == TargetingActionType.Medical && !now.InReach(GameRules.MeleeReach))
             return ($"{targetName} is out of reach: a medical action needs the patient within {MeleeReach.Describe(GameRules.MeleeReach)}.",
                 $"{targetName} is {Meters(now)} m away, edge to edge.");

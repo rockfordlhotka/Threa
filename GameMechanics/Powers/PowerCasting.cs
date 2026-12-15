@@ -172,6 +172,12 @@ public sealed record PowerCastOutcome(string Message, bool Started, bool? Succee
 {
     /// <summary>A subtle cast's line for the players (null otherwise): what can be seen, without the caster.</summary>
     public string? PlayersMessage { get; init; }
+
+    /// <summary>
+    /// A power attack that succeeded (stage 5a): the targeted exchange it started, which its target defends in; null
+    /// otherwise (or when it couldn't be started: the message says so).
+    /// </summary>
+    public Guid? InteractionId { get; init; }
 }
 
 /// <summary>
@@ -195,18 +201,43 @@ public static class PowerCasting
     public static CastablePower? Find(CharacterEdit character, string skillId) =>
         Powers(character).FirstOrDefault(p => p.Skill.Id == skillId);
 
+    /// <summary>
+    /// Whether <paramref name="power"/> is an attack (stage 5a, decision 55): cast, then defended against through the
+    /// targeted exchange (<see cref="Messaging.TargetingActionType.PowerAttack"/>), the cast's total its AV. An attack
+    /// delivery, or a power cast on someone else that is rolled against the target's defense.
+    /// </summary>
+    public static bool IsAttack(PowerSettings power) =>
+        power.Delivery.Kind == PowerDeliveryKind.Attack
+        || power.Delivery.Kind == PowerDeliveryKind.Other && power.Check.Kind == PowerCheckKind.TargetDefense;
+
     /// <summary>Why a power like this can't be cast on this path yet (a later stage builds it), or null.</summary>
     public static string? NotYet(CastablePower power)
     {
         var settings = power.Power;
-        if (settings.Delivery.Kind is PowerDeliveryKind.Attack)
-            return $"{power.Name} is an attack: casting attacks comes in a later stage.";
         if (settings.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
             return $"{power.Name} reaches an area or a place: casting those comes in a later stage.";
-        if (settings.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance)
-            return $"{power.Name} is rolled against an unwilling target: that comes in a later stage.";
-        if (!string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
-            return $"{power.Name} does damage: casting attacks comes in a later stage.";
+        if (settings.Check.Kind is PowerCheckKind.TargetResistance)
+            return $"{power.Name} is resisted by an unwilling target: that comes in a later stage.";
+        if (IsAttack(settings))
+        {
+            if (settings.Check.Kind == PowerCheckKind.None)
+                return $"{power.Name} is an attack: it needs a casting roll (its total is what the target defends against).";
+            if (settings.Outcome.ResultTable != null && string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
+                return $"{power.Name} reads its result from a table: that comes in a later stage.";
+            if (settings.Outcome.Healing != PowerHealing.None)
+                return $"{power.Name} is an attack: an attack doesn't heal.";
+            if (settings.Lasting.Kind == PowerLastingKind.Sustained)
+                return $"{power.Name} is a sustained attack: that comes in a later stage.";
+            if (string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && settings.Outcome.EffectTemplateId == null)
+                return $"{power.Name} is an attack with neither damage nor an effect: it would do nothing on a hit.";
+        }
+        else
+        {
+            if (settings.Check.Kind is PowerCheckKind.TargetDefense)
+                return $"{power.Name} is rolled against its target's defense: only a power cast on someone else can be.";
+            if (!string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
+                return $"{power.Name} does damage: only an attack can (its target defends).";
+        }
         if (settings.Outcome.Healing == PowerHealing.LikeMedical && settings.Lasting.Kind == PowerLastingKind.Sustained)
             return $"{power.Name} can't both heal like treatment and be sustained: each is the caster's concentration.";
         foreach (var cost in settings.PoolCosts.Where(c => c.Amount > 0))
@@ -214,6 +245,31 @@ public static class PowerCasting
                 return $"{power.Name}'s cost from {PowerPools.Describe(cost.Pool)} can't be paid yet.";
         return null;
     }
+
+    /// <summary>
+    /// Why <paramref name="power"/>, an attack (<see cref="IsAttack"/>), can't be cast as <paramref name="request"/> asks
+    /// on its target, or null: never on the caster, not subtly (its target sees who attacks it), and only as one action
+    /// (an attack that takes a full round or longer comes in a later stage).
+    /// </summary>
+    public static string? AttackRefusal(CastablePower power, CastRequest request, bool targetIsCaster)
+    {
+        if (!IsAttack(power.Power))
+            return null;
+        if (targetIsCaster)
+            return $"{power.Name} is an attack: pick its target.";
+        if (PowerOptions.IsSubtle(power.Power, request))
+            return $"{power.Name} is an attack, which its target sees coming: it can't be cast subtly.";
+        if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
+            return $"{power.Name} takes a full round or longer: casting such an attack comes in a later stage.";
+        return null;
+    }
+
+    /// <summary>The damage a power attack's hit adds to its SV: the power's base (decision 61) and the power poured in
+    /// that buys damage (decision 54, +1 a point); 0 for a power without SV damage.</summary>
+    public static int DamageBonus(PowerSettings power, int points) =>
+        string.IsNullOrWhiteSpace(power.Outcome.DamageType)
+            ? 0
+            : Math.Max(0, power.Outcome.BaseDamage) + (BuysNow(power).HasFlag(PowerPumpBuys.Damage) ? Math.Max(0, points) : 0);
 
     /// <summary>
     /// Whether an effect of this type harms whoever it is put on (a wound, a condition, a poison, a disease, a debuff):
@@ -282,6 +338,8 @@ public static class PowerCasting
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
         if (power.Power.Delivery.Kind == PowerDeliveryKind.Self && !targetIsCaster)
             return $"{power.Name} works only on its caster.";
+        if (AttackRefusal(power, request, targetIsCaster) is { } attack)
+            return attack;
         if (power.Power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana
             && PowerPools.SchoolOf(request.GenericPool ?? "") == null)
             return $"Pick the mana pool {power.Name}'s generic points come from.";
@@ -317,16 +375,18 @@ public static class PowerCasting
     /// <summary>
     /// What a point of power buys for <paramref name="power"/> on this path now (decision 54 and Rocky 2026-12-14): of
     /// its <see cref="PowerPump.Buys"/>, healing for a power that heals at once, duration for an effect that isn't
-    /// sustained, range for a power cast on someone else. Damage waits for attacks (stage 5).
+    /// sustained, range for a power cast on someone else, damage for an attack with SV damage (stage 5a).
     /// </summary>
     public static PowerPumpBuys BuysNow(PowerSettings power)
     {
         var now = PowerPumpBuys.None;
+        if (IsAttack(power) && !string.IsNullOrWhiteSpace(power.Outcome.DamageType))
+            now |= PowerPumpBuys.Damage;
         if (power.Outcome.Healing == PowerHealing.AtOnceBySV)
             now |= PowerPumpBuys.Healing;
         if (power.Outcome.EffectTemplateId != null && power.Lasting.Kind != PowerLastingKind.Sustained)
             now |= PowerPumpBuys.Duration;
-        if (power.Delivery.Kind == PowerDeliveryKind.Other)
+        if (power.Delivery.Kind is PowerDeliveryKind.Other or PowerDeliveryKind.Attack)
             now |= PowerPumpBuys.Range;
         return power.Pump.Buys & now;
     }
@@ -435,6 +495,8 @@ public static class PowerCasting
             PowerDeliveryKind.Self => "self",
             PowerDeliveryKind.Other when power.Delivery.Range <= 0 => "touch",
             PowerDeliveryKind.Other => $"Range {power.Delivery.Range}",
+            PowerDeliveryKind.Attack when power.Delivery.Range <= 0 => "an attack by touch",
+            PowerDeliveryKind.Attack => $"an attack at Range {power.Delivery.Range}",
             _ => power.Delivery.Kind.ToString()
         };
         return power.VariableCost && BuysNow(power).HasFlag(PowerPumpBuys.Range) ? $"{reach}, +1 range per X" : reach;

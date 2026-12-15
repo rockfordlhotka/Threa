@@ -122,6 +122,18 @@ public static class LightRules
         };
 
     /// <summary>
+    /// <see cref="Attack(TargetingActionType, MapSeenLight, bool)"/> for <paramref name="attack"/>: a power attack (stage 5a)
+    /// is light-wise a melee strike by touch and a ranged shot at range.
+    /// </summary>
+    public static LightModifier Attack(TargetingAttackerData attack, MapSeenLight onTarget, bool firedBlind = false) =>
+        Attack(KindForLight(attack), onTarget, firedBlind);
+
+    private static TargetingActionType KindForLight(TargetingAttackerData attack) =>
+        attack.PowerAttack is { } cast
+            ? cast.Range <= 0 ? TargetingActionType.MeleeAttack : TargetingActionType.RangedAttack
+            : attack.ActionType;
+
+    /// <summary>
     /// The AS modifier the light suggests for a check with a skill of sight setting <paramref name="sight"/>
     /// (<see cref="SkillSightRules.Effective"/>), from what the map says (<paramref name="light"/>) and whether the
     /// character carries a lit light (<paramref name="carriesLight"/>, its own active effects' lights: stealth).

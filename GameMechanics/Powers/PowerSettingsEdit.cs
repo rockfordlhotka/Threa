@@ -138,6 +138,14 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(DamageTypeProperty, value);
     }
 
+    public static readonly PropertyInfo<int> BaseDamageProperty = RegisterProperty<int>(nameof(BaseDamage));
+    /// <summary>The power's own base damage, free like a weapon's (decision 61), with SV damage only.</summary>
+    public int BaseDamage
+    {
+        get => GetProperty(BaseDamageProperty);
+        set => SetProperty(BaseDamageProperty, value);
+    }
+
     public static readonly PropertyInfo<ResultTableType?> ResultTableProperty = RegisterProperty<ResultTableType?>(nameof(ResultTable));
     /// <summary>The result table its result is read from, if not SV damage.</summary>
     public ResultTableType? ResultTable
@@ -232,6 +240,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         AreaMeters = null;
         EffectTemplateId = null;
         DamageType = null;
+        BaseDamage = 0;
         ResultTable = null;
         Healing = PowerHealing.None;
         VariableCost = false;
@@ -268,6 +277,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     {
         base.AddBusinessRules();
         BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(GenericCostProperty, 0));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.MinValue<int>(BaseDamageProperty, 0));
         BusinessRules.AddRule(new RangeRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, RangeProperty));
         BusinessRules.AddRule(new CheckRule());
@@ -279,7 +289,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
     }
 
-    /// <summary>A fixed TV is a TV; a resistance check names what it's resisted with.</summary>
+    /// <summary>
+    /// A rolled check's TV is a TV (a fixed TV, or the casting TV of a check against a target's defense or resistance,
+    /// decision 55); a resistance check names what it's resisted with.
+    /// </summary>
     private sealed class CheckRule : Csla.Rules.BusinessRule
     {
         public CheckRule() : base(CheckTVProperty)
@@ -294,8 +307,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             var kind = (PowerCheckKind)context.InputPropertyValues[CheckKindProperty]!;
             var tv = (int)context.InputPropertyValues[CheckTVProperty]!;
-            if (kind == PowerCheckKind.FixedTV && (tv < 1 || tv > GameRules.MaxPowerTV))
-                context.AddErrorResult($"A fixed TV is between 1 and {GameRules.MaxPowerTV}.");
+            if (kind != PowerCheckKind.None && (tv < 1 || tv > GameRules.MaxPowerTV))
+                context.AddErrorResult(kind == PowerCheckKind.FixedTV
+                    ? $"A fixed TV is between 1 and {GameRules.MaxPowerTV}."
+                    : $"The casting TV is between 1 and {GameRules.MaxPowerTV}.");
             if (kind == PowerCheckKind.TargetResistance
                 && string.IsNullOrWhiteSpace((string?)context.InputPropertyValues[ResistWithProperty]))
                 context.AddErrorResult(ResistWithProperty,
@@ -421,6 +436,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             AreaMeters = settings.Delivery?.AreaMeters;
             EffectTemplateId = settings.Outcome?.EffectTemplateId;
             DamageType = settings.Outcome?.DamageType;
+            BaseDamage = settings.Outcome?.BaseDamage ?? 0;
             ResultTable = settings.Outcome?.ResultTable;
             Healing = settings.Outcome?.Healing ?? PowerHealing.None;
             PumpFatigue = settings.Pump?.Fatigue ?? false;
@@ -456,6 +472,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             EffectTemplateId = EffectTemplateId,
             DamageType = string.IsNullOrWhiteSpace(DamageType) ? null : DamageType,
+            BaseDamage = string.IsNullOrWhiteSpace(DamageType) ? 0 : BaseDamage,
             ResultTable = ResultTable,
             Healing = Healing
         },

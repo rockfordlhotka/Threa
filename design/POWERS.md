@@ -895,6 +895,45 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   the wielder's skill (stage 5); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
   through the Play page or the agent).
 
+## Built (stage 5a): power attacks
+
+Decisions 5, 7, 54, 55 and 61. Stage 5 is four PRs: **5a attacks (built)**, 5b resistance and the targets' dialog
+(decision 76), 5c result-table outcomes, 5d reactions (an instant as a defense, a counter) and item powers that roll with
+the wielder's skill.
+
+- **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
+  against the target's defense. Its check's TV is the **casting TV** (decision 55; the skill editor shows "Casting TV" for a
+  check against a target, and the rule checks it for every rolled check). `NotYet` refuses an attack with no roll, a
+  result table without SV damage (5c), healing, sustaining, or neither damage nor an effect; a resistance check waits for
+  5b; damage is refused on anything that isn't an attack (its target would have no defense). `AttackRefusal`: an attack
+  needs a target that isn't its caster, can't be subtle (its target sees it coming) and takes one action (a full round or
+  longer comes later).
+- **Base damage:** `PowerOutcome.BaseDamage` (decision 61, free like a weapon's; the skill editor's "Base damage" beside
+  SV damage). Power poured in buys damage at +1 a point (decision 54; `BuysNow` now includes damage for an attack with SV
+  damage, and range for an attack's reach); `PowerCasting.DamageBonus` is the base plus that.
+- **The cast:** `PowerCastingService` casts it as any power (paid whatever the roll, decision 3; a failure's penalty), but
+  a success doesn't land: its total is the AV (`CastRoll.Total`), and once the caster is saved `ExchangePayments.
+  StartPowerAttackAsync` starts the targeted exchange (`TargetingActionType.PowerAttack`, the cast on
+  `TargetingAttackerData.PowerAttack`: `PowerAttackData`, AV, roll text, damage bonus, effect, duration points, reach) with
+  the attacker's side **confirmed at once and paid** (nothing to refund: a called-off attack leaves the cast spent). Its side
+  can't be locked in, unlocked or replaced (`PowerAttackFixedMessage`; the manager ignores a page's stale update), and the
+  attacker's targeting modal shows the cast instead of the attack panel, with no Cancel. `PowerCastOutcome.InteractionId`
+  names the exchange; the attacker's Play page opens it from the targeting request, as for any attack it started.
+- **The defense and the hit:** the target defends as against a melee attack (`TargetingResolver.ResolvePowerAttack`:
+  passive, dodge or a shield block, the light's modifier; a power can't be parried, `DefenseOptions` never offered it).
+  SV = AV - TV; a hit with SV damage goes through shield and armor (`MultiDamageResolver`) with the damage bonus as the
+  weapon SV modifier of the power's type; the power's effect goes on the target when the hit is applied
+  (`CombatService.ApplyHitAsync`, from its template through `PowerEffects.Create`, the same one way a cast on a willing
+  target puts it on). A passive defender concentrating checks it against the AV, as against any attack. The attacker's
+  aftermath doesn't break concentration again (casting did). An undefended attack resolves against passive at the round's
+  end (`EndOfRoundAsync`), as any attack.
+- **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
+  resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
+  behind a wall, as any attack.
+- **Not yet:** resistance and the targets' dialog (5b); result tables (5c); reactions and item powers rolled with the
+  wielder's skill (5d); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round
+  attack; the NPC agent casting (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -915,7 +954,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks** (5a attacks built; 5b, 5c, 5d to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).

@@ -189,6 +189,12 @@ public class PowerOutcome
     /// <summary>The damage type of SV damage (a <c>DamageType</c> name), if it does damage.</summary>
     public string? DamageType { get; set; }
 
+    /// <summary>
+    /// The power's own base damage, free like a weapon's (decision 61): added to the hit's SV (with the power poured in,
+    /// decision 54) before armor, as a weapon's SV modifier is. Only with <see cref="DamageType"/>.
+    /// </summary>
+    public int BaseDamage { get; set; }
+
     /// <summary>The result table its result is read from, if not SV damage.</summary>
     public ResultTableType? ResultTable { get; set; }
 

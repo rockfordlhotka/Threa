@@ -34,7 +34,48 @@ public enum TargetingActionType
     /// <summary>Ranged/firearm attack.</summary>
     RangedAttack,
     /// <summary>Medical action (healing, first aid, etc.).</summary>
-    Medical
+    Medical,
+    /// <summary>
+    /// A power cast as an attack (design/POWERS.md "Built (stage 5a)"): already cast, paid and rolled when the exchange
+    /// starts (<see cref="TargetingAttackerData.PowerAttack"/>), its total the AV the target defends against.
+    /// </summary>
+    PowerAttack
+}
+
+/// <summary>
+/// A power attack's side of the exchange (stage 5a, decision 55), fixed when it was cast: the cast's total is the AV;
+/// a hit deals SV + <see cref="DamageBonus"/> of <see cref="TargetingAttackerData.DamageType"/> through armor when the
+/// power does SV damage, and puts the power's effect on the target.
+/// </summary>
+public sealed record PowerAttackData
+{
+    /// <summary>The power's skill id and name.</summary>
+    public string SkillId { get; init; } = "";
+    public string PowerName { get; init; } = "";
+
+    /// <summary>The cast's total: AS + boost + multiple-action penalty + 4dF+ (the AV the target defends against).</summary>
+    public int AV { get; init; }
+
+    /// <summary>The cast's roll as it read ("Fire bolt 7 + 2 = 9 vs TV 8, SV +1"), for the attack's breakdown.</summary>
+    public string RollText { get; init; } = "";
+
+    /// <summary>Whether a hit deals SV damage (the power has a damage type).</summary>
+    public bool DealsDamage { get; init; }
+
+    /// <summary>What a hit adds to its SV: the power's base damage and the power poured in that buys damage.</summary>
+    public int DamageBonus { get; init; }
+
+    /// <summary>The effect template a hit puts on the target, or null.</summary>
+    public int? EffectTemplateId { get; init; }
+
+    /// <summary>The power poured in that lengthens the effect (+1 of its duration unit a point), or 0.</summary>
+    public int DurationPoints { get; init; }
+
+    /// <summary>The power's reach as a range value (0: touch), with what X paid bought; the map reads it again at resolution.</summary>
+    public int Range { get; init; }
+
+    /// <summary>The game time it was cast (the table's clock): its effect is timed from it, or the target's clock if later.</summary>
+    public long CastAt { get; init; }
 }
 
 /// <summary>
@@ -248,6 +289,9 @@ public class TargetingAttackerData
     /// reads from the weapon's template), the attacker's aftermath the ones for the attacker.
     /// </summary>
     public List<Combat.Effects.CarriedOnHitGrant> CarriedOnHitGrants { get; init; } = [];
+
+    /// <summary>A power attack's cast (<see cref="TargetingActionType.PowerAttack"/>), or null for any other action.</summary>
+    public PowerAttackData? PowerAttack { get; init; }
 
     /// <summary>
     /// The equipped melee weapon the attack is made with (null for a ranged or unarmed attack). Kept
@@ -536,6 +580,7 @@ public class TargetingAttackerData
             AttackerCharacterId = AttackerCharacterId,
             AvailableWeapons = AvailableWeapons,
             CarriedOnHitGrants = CarriedOnHitGrants,
+            PowerAttack = PowerAttack,
             MeleeWeaponItemId = melee ? (w != null ? w.ItemId : MeleeWeaponItemId) : null,
             Reach = melee && w != null ? Combat.MeleeReach.Clamp(w.Reach) : Reach,
             WeaponItemId = WeaponItemId,

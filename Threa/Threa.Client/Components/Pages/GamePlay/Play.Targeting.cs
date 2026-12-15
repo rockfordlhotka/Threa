@@ -200,6 +200,8 @@ public partial class Play
     private async Task ToggleTargetingAttackerConfirm(bool confirmed)
     {
         if (currentTargetingInteraction == null) return;
+        // A power attack (stage 5a) was cast: there is nothing to call back (the modal offers no Cancel for it)
+        if (currentTargetingInteraction.AttackerData.ActionType == TargetingActionType.PowerAttack) return;
         var id = currentTargetingInteraction.InteractionId;
         if (confirmed)
             // The exchange pays on the character as stored and confirms only once that is saved
@@ -294,6 +296,8 @@ public partial class Play
     private async Task CancelTargeting()
     {
         if (currentTargetingInteraction == null) return;
+        // A power attack (stage 5a) was cast: there is nothing to call back (the modal offers no Cancel for it)
+        if (currentTargetingInteraction.AttackerData.ActionType == TargetingActionType.PowerAttack) return;
         var id = currentTargetingInteraction.InteractionId;
 
         // Called off; the exchange gives back what locking in charged (and the parry mode it
@@ -321,8 +325,10 @@ public partial class Play
     /// </summary>
     private async Task CallOffOwnAttackOnLeaveAsync()
     {
+        // A power attack (stage 5a) was cast and paid: leaving doesn't call it off
         if (!isTargetingAttacker || currentTargetingInteraction is not { } interaction ||
-            interaction.State is TargetingState.Resolved or TargetingState.Cancelled)
+            interaction.State is TargetingState.Resolved or TargetingState.Cancelled
+            || interaction.AttackerData.ActionType == TargetingActionType.PowerAttack)
             return;
         try
         {
