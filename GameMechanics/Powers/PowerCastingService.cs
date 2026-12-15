@@ -23,7 +23,13 @@ namespace GameMechanics.Powers;
 public sealed record CastRoll(bool Succeeded, int SuccessValue, string Text, int Total = 0);
 
 /// <summary>What landed on a cast's target: the parts of the message, and whether its effect went on.</summary>
-public sealed record CastLanding(List<string> Parts, bool EffectLanded);
+/// <param name="Reading">The power's RV reading told for the GM (stage 5d, <see cref="PowerScales.ReportedText"/>), kept out
+/// of <paramref name="Parts"/> so a subtle cast's players' line (<see cref="PowerCastResolver.SeenOf"/>) never shows it.</param>
+public sealed record CastLanding(List<string> Parts, bool EffectLanded, string? Reading = null)
+{
+    /// <summary>The parts with the reading: the caster's and the GM's line.</summary>
+    public IEnumerable<string> All => Reading == null ? Parts : Parts.Append(Reading);
+}
 
 /// <summary>
 /// Rolls a cast and makes what it does happen (design/POWERS.md "Stage 3a"), on characters in memory: the caller loads
@@ -108,6 +114,11 @@ public class PowerCastResolver
                 GlobalAsPenalty = -1
             }) != null)
                 parts.Add($"-1 to all AS for {failRounds} rounds");
+            // A bad failure (decision 42, stage 5d): the RV chart's AV penalty from the power's scale
+            var penalty = PowerScales.FailurePenalty(power.Power.Outcome.Scale, roll.SuccessValue);
+            if (DebuffBehavior.ApplyAttackPenalty(caster, _effectPortal, penalty.AttackPenalty, penalty.Rounds,
+                    $"{power.Name} backlash", power.Name, $"Casting {power.Name} failed badly: {penalty.Text}.") != null)
+                parts.Add(penalty.Text);
             return (parts, null);
         }
 
@@ -172,22 +183,30 @@ public class PowerCastResolver
                 parts.Add("its effect was deleted (GM: put it on by hand)");
             else
             {
+                var times = PowerScales.DurationTimes(power.Power.Outcome.Scale, roll.SuccessValue);
                 var effect = PowerEffects.Create(_effectPortal, template, subtle ? UnknownSource : casterName, sustainId, now,
-                    buys.HasFlag(PowerPumpBuys.Duration) ? points : 0, out var longer);
+                    buys.HasFlag(PowerPumpBuys.Duration) ? points : 0, out var longer, times);
                 landed = target.Effects.AddEffect(effect);
+                var lasting = new List<string>();
+                if (times > 1 && sustainId == null && PowerEffects.IsTimed(template))
+                    lasting.Add($"{template.DefaultDurationValue * times} {template.DurationType.ToString().ToLowerInvariant()}, {power.Power.Outcome.Scale} {times}");
+                if (longer)
+                    lasting.Add($"{PowerCasting.Signed(points)} {template.DurationType.ToString().ToLowerInvariant()}");
                 parts.Add(landed
-                    ? $"{template.Name} on {target.Name}{(longer ? $" ({PowerCasting.Signed(points)} {template.DurationType.ToString().ToLowerInvariant()})" : "")}"
+                    ? $"{template.Name} on {target.Name}{(lasting.Count > 0 ? $" ({string.Join("; ", lasting)})" : "")}"
                     : $"{template.Name} doesn't take on {target.Name}");
             }
         }
 
         if (power.Power.Outcome.Healing == PowerHealing.AtOnceBySV)
         {
-            var amount = HealingTable.ApplyPending(target, roll.SuccessValue,
-                buys.HasFlag(PowerPumpBuys.Healing) ? points : 0);
+            var amount = HealingTable.ApplyAmount(target, PowerCasting.HealingAtOnce(power.Power, roll.SuccessValue,
+                buys.HasFlag(PowerPumpBuys.Healing) ? points : 0));
             parts.Add(amount > 0 ? $"{target.Name} heals {amount} FAT and VIT" : "no healing at this SV");
         }
-        return new CastLanding(parts, landed);
+
+        // A reading the app doesn't apply itself (stage 5d): told, for the GM to apply
+        return new CastLanding(parts, landed, PowerScales.ReportedText(power.Power, roll.SuccessValue));
     }
 
     /// <summary>The source a subtle cast's effect shows (decision 39: not its caster).</summary>
@@ -281,13 +300,15 @@ public class PowerCastResolver
             }
             else if (sustainId != null)
                 parts.Add(DropSustain(caster, sustainId) ?? "nothing to sustain");
+            if (roll.Succeeded && PowerScales.ReportedText(power.Power, roll.SuccessValue) is { } told)
+                parts.Add(told);
             return Describe(caster.Name, power.Name, target.Name, roll, parts, "completes");
         }
 
         var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount, cast.Subtle);
         if (cast.Subtle)
             cast.SeenLine = SeenOf(target.Name, landing);
-        parts.InsertRange(0, landing.Parts);
+        parts.InsertRange(0, landing.All);
         if (sustainId != null)
             parts.Add(landing.EffectLanded ? SustainNote(power) : DropSustain(caster, sustainId) ?? "nothing to sustain");
         return Describe(caster.Name, power.Name, ReferenceEquals(target, caster) ? null : target.Name, roll, parts, "completes");
@@ -671,6 +692,8 @@ public class PowerCastingService
                 if (sustainId != null)
                     parts.Add(PowerCastResolver.SustainNote(power));
             }
+            if (roll.Succeeded && PowerScales.ReportedText(power.Power, roll.SuccessValue) is { } told)
+                parts.Add(told);
             caster = await caster.SaveAsync();
             return new CasterCast(new PowerCastOutcome(
                 PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
@@ -680,7 +703,7 @@ public class PowerCastingService
 
         // Nothing lands on a failure; otherwise it lands here, on the caster
         var landing = await _resolver.LandAsync(caster, power, caster.Name, roll, sustainId, now, points, subtle);
-        parts.InsertRange(0, landing.Parts);
+        parts.InsertRange(0, landing.All);
         if (sustainId != null)
             parts.Add(landing.EffectLanded
                 ? PowerCastResolver.SustainNote(power)
@@ -733,7 +756,9 @@ public class PowerCastingService
                 Range = range,
                 CastAt = castAt,
                 ResistWith = PowerCasting.IsResisted(settings) ? settings.Check.ResistWith?.Trim() : null,
-                EffectName = effectName
+                EffectName = effectName,
+                Scale = settings.Outcome.Scale,
+                ScaleReported = PowerScales.Reported(settings)
             }
         };
         return facts is { Known: true }

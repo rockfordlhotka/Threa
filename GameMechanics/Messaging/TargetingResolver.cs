@@ -261,15 +261,21 @@ public static class TargetingResolver
         bool isHit = sv >= 0;
         var hitLocation = isHit ? new HitLocationCalculator(diceRoller).DetermineHitLocation() : HitLocation.Torso;
 
+        // Stage 5d: a power that reads RVs deals RVs + its bonus (decision 61), else the hit's SV (like a weapon)
+        int damageSV = Powers.PowerScales.DamageSV(cast.Scale, cast.ScaleSV ?? sv);
         var damage = isHit && cast.DealsDamage
-            ? ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller,
+            ? ResolveDamage(attackerData, defenderData, damageSV, hitLocation, shieldBlock, diceRoller,
                 critical: Combat.Effects.AttackEffectContext.IsCritical(sv))
             : DamageOutcome.None;
 
         string attackBreakdown = $"Cast: {cast.RollText}; AV {av}" + AtResolutionText(attackerData.MapChangesToAttack);
         string svText = SvText(av, tv, rawSV, sv);
+        if (isHit && cast.DealsDamage && damageSV != sv)
+            svText += $"; damage reads RVs {damageSV}";
         if (isHit && cast.DealsDamage && cast.DamageBonus != 0)
             svText += $"; {cast.PowerName} adds {cast.DamageBonus} to the damage";
+        if (isHit && cast.ScaleReported && Powers.PowerScales.Read(cast.Scale, cast.ScaleSV ?? sv) is { } reading)
+            svText += $"; {reading.Text}";
         string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{svText}";
         if (isHit && cast.DealsDamage)
             defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";

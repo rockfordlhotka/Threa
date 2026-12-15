@@ -210,6 +210,21 @@ public class DebuffBehavior : IEffectBehavior
     Csla.IChildDataPortal<EffectRecord> effectPortal,
     int attackPenalty,
     int durationRounds,
+    string? description) =>
+    ApplyAttackPenalty(character, effectPortal, attackPenalty, durationRounds, "Overexertion", "Physicality Check", description);
+
+  /// <summary>
+  /// Puts an AV penalty for some rounds on <paramref name="character"/> (the RV chart's bad-failure entries: the
+  /// Physicality check's, a power's failed cast, design/POWERS.md stage 5d). Does nothing when the penalty or duration is
+  /// zero. Timed from the character's clock (a child created before it is added has no parent to read it from).
+  /// </summary>
+  public static EffectRecord? ApplyAttackPenalty(
+    CharacterEdit character,
+    Csla.IChildDataPortal<EffectRecord> effectPortal,
+    int attackPenalty,
+    int durationRounds,
+    string name,
+    string source,
     string? description)
   {
     if (attackPenalty >= 0 || durationRounds <= 0)
@@ -218,12 +233,13 @@ public class DebuffBehavior : IEffectBehavior
     var state = new DebuffState { AttackPenalty = attackPenalty };
     var debuff = effectPortal.CreateChild(
       EffectType.Debuff,
-      "Overexertion",
-      null,
-      durationRounds,
-      state.Serialize());
+      name,
+      (string?)null,
+      (long?)(durationRounds * (long)GameRules.SecondsPerRound),
+      state.Serialize(),
+      character.CurrentGameTimeSeconds);
     debuff.Description = description ?? $"{attackPenalty} AV for {durationRounds} round(s)";
-    debuff.Source = "Physicality Check";
+    debuff.Source = source;
 
     character.Effects.AddEffect(debuff);
     return debuff;

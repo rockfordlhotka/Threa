@@ -146,12 +146,12 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(BaseDamageProperty, value);
     }
 
-    public static readonly PropertyInfo<ResultTableType?> ResultTableProperty = RegisterProperty<ResultTableType?>(nameof(ResultTable));
-    /// <summary>The result table its result is read from, if not SV damage.</summary>
-    public ResultTableType? ResultTable
+    public static readonly PropertyInfo<PowerScale> ScaleProperty = RegisterProperty<PowerScale>(nameof(Scale));
+    /// <summary>The RV scale its outcome reads from the SV (stage 5d, <see cref="PowerScales"/>).</summary>
+    public PowerScale Scale
     {
-        get => GetProperty(ResultTableProperty);
-        set => SetProperty(ResultTableProperty, value);
+        get => GetProperty(ScaleProperty);
+        set => SetProperty(ScaleProperty, value);
     }
 
     public static readonly PropertyInfo<PowerHealing> HealingProperty = RegisterProperty<PowerHealing>(nameof(Healing));
@@ -241,7 +241,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         EffectTemplateId = null;
         DamageType = null;
         BaseDamage = 0;
-        ResultTable = null;
+        Scale = PowerScale.None;
         Healing = PowerHealing.None;
         VariableCost = false;
         PumpFatigue = false;
@@ -437,7 +437,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             EffectTemplateId = settings.Outcome?.EffectTemplateId;
             DamageType = settings.Outcome?.DamageType;
             BaseDamage = settings.Outcome?.BaseDamage ?? 0;
-            ResultTable = settings.Outcome?.ResultTable;
+            Scale = settings.Outcome?.Scale ?? PowerScale.None;
             Healing = settings.Outcome?.Healing ?? PowerHealing.None;
             PumpFatigue = settings.Pump?.Fatigue ?? false;
             PumpBuys = settings.Pump?.Buys ?? PowerPumpBuys.None;
@@ -473,7 +473,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             EffectTemplateId = EffectTemplateId,
             DamageType = string.IsNullOrWhiteSpace(DamageType) ? null : DamageType,
             BaseDamage = string.IsNullOrWhiteSpace(DamageType) ? 0 : BaseDamage,
-            ResultTable = ResultTable,
+            Scale = Scale,
             Healing = Healing
         },
         Pump = new PowerPump

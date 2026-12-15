@@ -1051,6 +1051,93 @@ public class PowerCastingTests : TestBase
         Assert.IsTrue(loaded.BlocksRequirements.Contains(PowerRequirementNames.Gestures));
     }
 
+    // ----- the RV scales (stage 5d) -----
+
+    [TestMethod]
+    public async Task Cast_ReadsRVe_EffectLastsItsDurationTimesRVe()
+    {
+        var alia = await CasterAsync(p => p.Outcome.Scale = PowerScale.RVe);
+        RollFor(alia, sv: 6); // RVe 4
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        StringAssert.Contains(outcome.Message, "40 rounds, RVe 4");
+        var warded = (await Characters.FetchAsync(alia.Id)).Effects.Single(e => e.Name == "Warded");
+        Assert.AreEqual(Start + 40 * GameRules.SecondsPerRound, warded.ExpiresAtEpochSeconds);
+    }
+
+    [TestMethod]
+    public async Task Cast_FailsBadly_TheScalesBacklashToo()
+    {
+        var alia = await CasterAsync(p => p.Outcome.Scale = PowerScale.RVe);
+        RollFor(alia, sv: -8);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        StringAssert.Contains(outcome.Message, "-1 to all AS for 4 rounds");
+        StringAssert.Contains(outcome.Message, "-2 AV for 2 rounds");
+        alia = await Characters.FetchAsync(alia.Id);
+        var backlash = alia.Effects.Single(e => e.Name == "Ward backlash");
+        Assert.AreEqual(Start + 2 * GameRules.SecondsPerRound, backlash.ExpiresAtEpochSeconds);
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Ward failed"), "beside the power's own fail penalty");
+    }
+
+    [TestMethod]
+    public async Task Cast_FailsMildly_NoBacklash()
+    {
+        var alia = await CasterAsync();
+        RollFor(alia, sv: -2);
+
+        await Casting.CastAsync(alia.Id, Ward());
+
+        Assert.IsFalse((await Characters.FetchAsync(alia.Id)).Effects.Any(e => e.Name == "Ward backlash"));
+    }
+
+    [TestMethod]
+    public async Task Cast_ReadsRVr_Reported()
+    {
+        var alia = await CasterAsync(p => p.Outcome.Scale = PowerScale.RVr);
+        RollFor(alia, sv: 8);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        StringAssert.Contains(outcome.Message, "RVr Great");
+    }
+
+    [TestMethod]
+    public async Task Cast_OnSomeoneElse_ReadingOnTheCastersLine()
+    {
+        var alia = await CasterAsync(p => p.Outcome.Scale = PowerScale.RVr);
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 8);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+
+        StringAssert.Contains(outcome.Message, "waiting for Bo");
+        StringAssert.Contains(outcome.Message, "RVr Great");
+    }
+
+    [TestMethod]
+    public async Task Offer_HealsByRVe()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            p.Outcome = new PowerOutcome { Healing = PowerHealing.AtOnceBySV, Scale = PowerScale.RVe };
+        });
+        var bo = await CharacterAsync("Bo", 43);
+        bo.Fatigue.Value = bo.Fatigue.BaseValue - 8;
+        bo = await bo.SaveAsync();
+        RollFor(alia, sv: 8); // RVe 6; the healing table would give 8
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+
+        var offer = OfferTracker.Get(outcome.OfferId!.Value)!;
+        Assert.AreEqual(6, offer.Healing);
+        var answer = await AcceptAsync(outcome.OfferId!.Value);
+
+        StringAssert.Contains(answer.Message, "heals 6 FAT and VIT");
+        Assert.AreEqual(6, (await Characters.FetchAsync(bo.Id)).Fatigue.PendingHealing);
+    }
+
     // ----- the targets' answer (stage 5c) -----
 
     private Messaging.ITargetingInteractionManager Targeting => Services!.GetRequiredService<Messaging.ITargetingInteractionManager>();

@@ -1028,6 +1028,8 @@ public sealed class ExchangePayments : IDisposable
             _activityLog.Publish(interaction.TableId, $"{interaction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", source, ActivityCategory.Combat);
         if (outcome.EffectsApplied.Count > 0)
             _activityLog.Publish(interaction.TableId, $"On-hit effects applied to {interaction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", source, ActivityCategory.Combat);
+        if (outcome.ScaleReading != null)
+            _activityLog.Publish(interaction.TableId, $"{outcome.ScaleReading} (GM: apply it)", source, ActivityCategory.Combat);
         if (outcome.Warning != null)
             _activityLog.Publish(interaction.TableId, $"Warning: {outcome.Warning}", source, ActivityCategory.Combat);
     }

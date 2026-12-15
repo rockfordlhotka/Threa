@@ -71,8 +71,8 @@ public sealed record PowerOffer
     /// <summary>The healing it gives at once, by the cast's SV (and power poured in that buys healing); 0 for none.</summary>
     public int Healing => Power.Outcome.Healing != PowerHealing.AtOnceBySV
         ? 0
-        : HealingTable.Amount(Roll.SuccessValue)
-          + (Points > 0 && PowerCasting.BuysNow(Power).HasFlag(PowerPumpBuys.Healing) ? Points : 0);
+        : PowerCasting.HealingAtOnce(Power, Roll.SuccessValue,
+            Points > 0 && PowerCasting.BuysNow(Power).HasFlag(PowerPumpBuys.Healing) ? Points : 0);
 
     /// <summary>What accepting it does, in words ("Blessed", "heals 3 FAT and VIT").</summary>
     public IReadOnlyList<string> What
@@ -84,6 +84,8 @@ public sealed record PowerOffer
                 what.Add(Power.Lasting.Kind == PowerLastingKind.Sustained ? $"{EffectName} (while it is sustained)" : EffectName);
             if (Power.Outcome.Healing == PowerHealing.AtOnceBySV)
                 what.Add(Healing > 0 ? $"heals {Healing} FAT and VIT" : "no healing at this SV");
+            if (PowerScales.Reported(Power) && PowerScales.Read(Power.Outcome.Scale, Roll.SuccessValue) is { } reading)
+                what.Add(reading.Text);
             return what;
         }
     }
@@ -342,7 +344,7 @@ public class PowerOfferService
                     target = await target.SaveAsync();
                 return result;
             });
-            var parts = landed?.Parts;
+            var parts = landed?.All.ToList();
             line = landed == null
                 ? from => $"{who} accepts {from}'s {taken.PowerName}, but {taken.TargetName} is dead: nothing lands"
                 : from => $"{who} accepts {from}'s {taken.PowerName}" + (parts!.Count > 0 ? $": {string.Join("; ", parts)}" : "");
@@ -423,6 +425,9 @@ public class PowerOfferService
                 Range = range,
                 CastAt = offer.CastAt,
                 ResistWith = ResistWithOf(offer),
+                Scale = offer.Power.Outcome.Scale,
+                ScaleReported = PowerScales.Reported(offer.Power),
+                ScaleSV = offer.Roll.SuccessValue,
                 SustainId = offer.SustainId,
                 Healing = offer.Healing
             }
