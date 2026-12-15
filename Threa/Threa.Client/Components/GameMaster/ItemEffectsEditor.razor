@@ -124,7 +124,7 @@
             effect.NextEffectJson);
         var result = await DialogService.OpenAsync<ItemEffectEditDialog>(
             effect.IsNew ? "Add Effect" : "Edit Effect",
-            new Dictionary<string, object?> { { "Effect", effect }, { "ItemType", Item.ItemType } },
+            new Dictionary<string, object?> { { "Effect", effect }, { "ItemType", Item.ItemType }, { "Pools", Item.GetPools() } },
             new DialogOptions
             {
                 Width = "700px",

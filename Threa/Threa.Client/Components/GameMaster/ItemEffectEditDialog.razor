@@ -236,6 +236,12 @@
             </RadzenFieldset>
         }
 
+        @if (Effect.Trigger == ItemEffectTrigger.OnUse || Effect.Trigger == ItemEffectTrigger.WhileEquipped && Effect.IsToggleable)
+        {
+            <ItemPowerFields Effect="Effect" Pools="Pools" Toggleable="@(Effect.Trigger == ItemEffectTrigger.WhileEquipped)"
+                             OnChanged="StateHasChanged" />
+        }
+
         <RadzenFieldset Text="Curse" class="mb-3">
             <div class="d-flex align-items-center gap-3">
                 <div>
@@ -297,6 +303,10 @@
     /// <summary>The kind of item the effect is on: words the triggers ("When fired" for a round).</summary>
     [Parameter]
     public ItemType ItemType { get; set; }
+
+    /// <summary>The item template's pools (battery, charges), which an item power can draw on (stage 3d).</summary>
+    [Parameter]
+    public IReadOnlyList<ItemPoolDefinition> Pools { get; set; } = [];
 
     private ItemEffectState _state = new();
     private EffectLightDto? _light;
@@ -488,6 +498,11 @@
         // or carried item's, or an attack's that puts nothing on anyone
         if (!KeepsNextEffect)
             Effect.NextEffect = null;
+        // Only a switchable or On Use effect is a power (stage 3d); its settings must be ones an item power can have
+        if (!(Effect.Trigger == ItemEffectTrigger.OnUse || Effect.Trigger == ItemEffectTrigger.WhileEquipped && Effect.IsToggleable))
+            Effect.Power = null;
+        if (Effect.BrokenRulesCollection.Any(r => r.Property == nameof(ItemEffectEdit.PowerJson)))
+            return;
         DialogService.Close(true);
     }
 

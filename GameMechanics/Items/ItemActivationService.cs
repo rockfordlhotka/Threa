@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
 using GameMechanics.Effects;
+using GameMechanics.Powers;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -69,11 +70,15 @@ public class ItemActivationService
     private readonly IDataPortal<CharacterEdit> _characterPortal;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly PowerPoolPayment _pools;
+    private readonly ITableDal _tableDal;
 
     public ItemActivationService(ItemManagementService items, ItemEffectService itemEffects, ICharacterItemDal itemDal,
         CombatService combat, IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork, PowerPoolPayment pools, ITableDal tableDal)
     {
+        _pools = pools;
+        _tableDal = tableDal;
         _items = items;
         _itemEffects = itemEffects;
         _itemDal = itemDal;
@@ -163,11 +168,39 @@ public class ItemActivationService
         string name = item.CustomName ?? template.Name;
 
         return request.Kind == ActivationKind.Use
-            ? PlanUse(character, item, template, name, cost)
-            : PlanToggle(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate);
+            ? await PlanUseAsync(character, item, template, name, cost)
+            : await PlanToggleAsync(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate);
     }
 
-    private Func<Task<ActivationOutcome>> PlanToggle(CharacterEdit character, CharacterItem item, ItemTemplate template,
+    // The payment of an item power's pools (stage 3d: the item's battery or charges, mana, an outside source), checked: null
+    // when it takes nothing; throws InvalidOperationException when it can't be paid
+    private async Task<PoolPayment?> PlanPaymentAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
+        IReadOnlyDictionary<string, int> spends, string what)
+    {
+        if (spends.Count == 0)
+            return null;
+        GameTable? table = spends.Keys.Any(p => PowerPools.SourceOf(p) != null)
+            ? await _tableDal.GetTableForCharacterAsync(character.Id) : null;
+        var tableNow = table != null ? CharacterChronicle.TableTime(table) : character.CurrentGameTimeSeconds;
+        var payment = await _pools.PlanAsync(character, table, tableNow, spends, what, item, template);
+        if (payment.Refusal() is { } refusal)
+            throw new InvalidOperationException(refusal);
+        return payment;
+    }
+
+    // A power that drains the item's pool while on must have an amount left to drain once its cost is paid
+    private static void CheckDrain(CharacterEdit character, CharacterItem item, ItemTemplate template, ItemEffectDefinition effect,
+        string name, IReadOnlyDictionary<string, int> spends)
+    {
+        if (effect.Power?.Lasting is not { DrainPool: { } pool } lasting || PowerPools.ItemPoolOf(pool) is not { } kind)
+            return;
+        var left = ItemPowers.ItemPoolNow(character, item, template, kind) - spends.GetValueOrDefault(pool);
+        if (left < lasting.DrainAmount)
+            throw new InvalidOperationException(
+                $"{name}'s {ItemPoolKinds.Describe(kind).ToLowerInvariant()} is too low to keep {effect.Name} on ({lasting.DrainAmount} needed).");
+    }
+
+    private async Task<Func<Task<ActivationOutcome>>> PlanToggleAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
         string name, string? effectName, bool on)
     {
         if (!item.IsEquipped)
@@ -188,6 +221,12 @@ public class ItemActivationService
         // A light item's fuel (stage 14): lit, its light lasts as long as the fuel; empty, it won't light
         if (on)
             CheckFuel(item, template, effect, name);
+        // An item power (stage 3d) takes its pool costs when it's switched on, paid when the switching starts
+        var spends = on ? ItemPowers.Spends(effect) : new Dictionary<string, int>();
+        var payment = on ? await PlanPaymentAsync(character, item, template, spends, $"{name}'s {effect.Name}") : null;
+        if (on)
+            CheckDrain(character, item, template, effect, name, spends);
+        string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
 
         // Turning it on takes a full round or longer (lighting a torch): a full-round action, on when it completes
         int rounds = on ? ToggleOnRounds(effect) : 0;
@@ -204,13 +243,16 @@ public class ItemActivationService
             var toggleCost = new ActionCost(effect.ToggleApCost, 0);
             if (CombatService.LongActionRefusal(character, payload.Name, rounds, toggleCost) is { } refusal)
                 throw new InvalidOperationException(refusal);
-            return () =>
+            return async () =>
             {
                 string? broke = _combat.TakeLongAction(character, payload, toggleCost, isAction: false);
-                string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
-                return Task.FromResult(new ActivationOutcome(
+                if (payment != null)
+                    await payment.PayAsync();
+                string paid = effect.ToggleApCost > 0 || costNote.Length > 0
+                    ? $" ({(effect.ToggleApCost > 0 ? $"{effect.ToggleApCost} AP" : "free")}{costNote})" : "";
+                return new ActivationOutcome(
                     $"{character.Name} begins turning {effect.Name} on ({name}), taking {ActionDuration.Describe(rounds)}: " +
-                    $"on {ActionDuration.WhenItTakesEffect(rounds)}{paid}", true, broke, rounds));
+                    $"on {ActionDuration.WhenItTakesEffect(rounds)}{paid}", true, broke, rounds);
             };
         }
 
@@ -225,9 +267,12 @@ public class ItemActivationService
 
         return async () =>
         {
-            string paid = effect.ToggleApCost > 0 ? $" ({effect.ToggleApCost} AP)" : "";
+            string paid = effect.ToggleApCost > 0 || costNote.Length > 0
+                ? $" ({(effect.ToggleApCost > 0 ? $"{effect.ToggleApCost} AP" : "free")}{costNote})" : "";
             if (on)
             {
+                if (payment != null)
+                    await payment.PayAsync();
                 // ItemEffectService pays the toggle's AP (not an action) and adds the effect
                 string burning = await TurnOnAsync(character, item, template, effect, name, paid: false);
                 return new ActivationOutcome($"{character.Name} turns {effect.Name} on ({name}{burning}){paid}", false, null);
@@ -259,18 +304,38 @@ public class ItemActivationService
         var result = await _itemEffects.ToggleImplantEffectOnAsync(character, item.Id, effect, paid);
         if (!result.Success)
             throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned on.");
+        string draining = StartDrain(character, item, template, effect, result.AppliedEffects.FirstOrDefault());
         if (!Burns(template, effect) || result.AppliedEffects.FirstOrDefault() is not { CreatedAtEpochSeconds: { } lit } applied)
-            return "";
+            return draining;
         // It goes out when the fuel runs out: the time system ends it then (the character's
         // save writes back what's left if it goes out sooner, ItemFuel)
         var fuel = ItemFuel.Stored(item, template);
         applied.ExpiresAtEpochSeconds = lit + fuel;
         // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
         applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
-        return $", {ItemFuel.Describe(fuel)} of burn time";
+        return $", {ItemFuel.Describe(fuel)} of burn time{draining}";
     }
 
-    private Func<Task<ActivationOutcome>> PlanUse(CharacterEdit character, CharacterItem item, ItemTemplate template,
+    // An item power that drains its item's pool while on (stage 3d): the effect records the drain and goes off when the pool
+    // can't pay the next amount (its own expiry, so the time system and time skips need nothing); switched off sooner, the
+    // character's save writes back what's left (ItemPowers.Ended). Returns what the log adds (", draining 1 battery a minute").
+    private static string StartDrain(CharacterEdit character, CharacterItem item, ItemTemplate template, ItemEffectDefinition effect,
+        EffectRecord? applied)
+    {
+        if (applied == null || effect.Power?.Lasting is not { DrainPool: { } pool } lasting
+            || PowerPools.ItemPoolOf(pool) is not { } kind || lasting.DrainAmount < 1 || lasting.DrainSeconds < 1)
+            return "";
+        var now = character.CurrentGameTimeSeconds;
+        var drain = new ItemPowers.Drain(kind, lasting.DrainAmount, lasting.DrainSeconds,
+            ItemPowers.ItemPoolNow(character, item, template, kind), now);
+        var until = now + ItemPowers.Lasts(drain);
+        if (applied.ExpiresAtEpochSeconds is not { } expires || expires > until)
+            applied.ExpiresAtEpochSeconds = until;
+        applied.BehaviorState = ItemPowers.MarkDrain(applied.BehaviorState, drain);
+        return $", draining {lasting.DrainAmount} {ItemPoolKinds.Describe(kind).ToLowerInvariant()} every {ItemFuel.Describe(lasting.DrainSeconds)}";
+    }
+
+    private async Task<Func<Task<ActivationOutcome>>> PlanUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
         string name, ActionCost cost)
     {
         if (!IsUsable(template))
@@ -280,6 +345,10 @@ public class ItemActivationService
             throw new InvalidOperationException($"Unequip {name} before using it up.");
         if (character.CannotActReason is { } cannotAct)
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't use {name}.");
+        // An item power (stage 3d: a wand's charges) takes its On Use effects' pool costs, paid with the action
+        var spends = ItemPowers.Spends(OnUseEffects(template));
+        var payment = await PlanPaymentAsync(character, item, template, spends, name);
+        string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
 
         // Using it takes a full round or longer: a full-round action, the use happens when it completes
         int rounds = UseRounds(template);
@@ -288,12 +357,14 @@ public class ItemActivationService
             var payload = new FullRoundActionPayload { Kind = FullRoundActionKind.ItemUse, Name = $"Use {name}", Rounds = rounds, ItemId = item.Id };
             if (CombatService.LongActionRefusal(character, payload.Name, rounds, cost) is { } refusal)
                 throw new InvalidOperationException(refusal);
-            return () =>
+            return async () =>
             {
                 string? broke = _combat.TakeLongAction(character, payload, cost);
-                return Task.FromResult(new ActivationOutcome(
+                if (payment != null)
+                    await payment.PayAsync();
+                return new ActivationOutcome(
                     $"{character.Name} begins using {name}, taking {ActionDuration.Describe(rounds)}: it takes effect " +
-                    $"{ActionDuration.WhenItTakesEffect(rounds)} ({EquipmentService.Describe(cost)})", true, broke, rounds));
+                    $"{ActionDuration.WhenItTakesEffect(rounds)} ({EquipmentService.Describe(cost)}{costNote})", true, broke, rounds);
             };
         }
 
@@ -305,8 +376,10 @@ public class ItemActivationService
         {
             string? broke = CombatService.EndConcentrationForAction(character, $"Used {name}");
             _combat.PayAction(character, cost);
+            if (payment != null)
+                await payment.PayAsync();
             string what = await ApplyUseAsync(character, item, template, name, usedUp);
-            return new ActivationOutcome($"{character.Name} uses {name}{what} ({EquipmentService.Describe(cost)})", true, broke);
+            return new ActivationOutcome($"{character.Name} uses {name}{what} ({EquipmentService.Describe(cost)}{costNote})", true, broke);
         };
     }
 
@@ -333,6 +406,36 @@ public class ItemActivationService
         }
 
         return applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
+    }
+
+    /// <summary>
+    /// Switches an item power on by itself (decision 18, design/POWERS.md "Built (stage 3d)"): its wearer hurt, at low health, or
+    /// combat starting (<see cref="ItemPowers.Due"/>). Free (no AP, not an action, whatever the wearer can do), but its pool costs
+    /// are paid; one that can't pay them, or can't stay on, doesn't come on. On the character in memory (the caller saves it,
+    /// inside its unit of work). Returns the log line, either way.
+    /// </summary>
+    public async Task<string> TriggerAsync(CharacterEdit character, ItemPowers.DueTrigger due)
+    {
+        var name = due.Item.CustomName ?? due.Template.Name;
+        var why = ItemPowers.Describe(due.Why);
+        try
+        {
+            if (IsOn(character, due.Item.Id, due.Effect))
+                throw new InvalidOperationException($"{due.Effect.Name} is already on");
+            CheckFuel(due.Item, due.Template, due.Effect, name);
+            var spends = ItemPowers.Spends(due.Effect);
+            var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}");
+            CheckDrain(character, due.Item, due.Template, due.Effect, name, spends);
+            if (payment != null)
+                await payment.PayAsync();
+            string burning = await TurnOnAsync(character, due.Item, due.Template, due.Effect, name, paid: true);
+            string costNote = spends.Count > 0 ? $" ({ItemPowers.DescribeSpends(spends)})" : "";
+            return $"{character.Name}'s {due.Effect.Name} switches itself on ({name}{burning}; {why}){costNote}.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"{character.Name}'s {due.Effect.Name} ({name}) would switch itself on ({why}), but doesn't: {ex.Message.TrimEnd('.')}.";
+        }
     }
 
     /// <summary>

@@ -259,6 +259,28 @@ public class ItemManagementService
   }
 
   /// <summary>
+  /// Writes back the pools item powers drained while on and that are off now (<paramref name="ended"/>,
+  /// <see cref="ItemPowers.Ended"/>): what each left, as of <paramref name="character"/>'s clock (design/POWERS.md "Built (stage
+  /// 3d)"). An item that is gone is left alone. Called by the character's own save, inside its unit of work, as
+  /// <see cref="WriteBackFuelAsync"/> is.
+  /// </summary>
+  internal async Task WriteBackDrainsAsync(CharacterEdit character, IReadOnlyList<ItemPowers.EndedDrain> ended)
+  {
+    foreach (var drain in ended)
+    {
+      try
+      {
+        await _itemDal.SetPoolLevelAsync(drain.ItemId, drain.Kind,
+          ItemPools.Level((int)Math.Clamp(drain.Level, 0, ItemPools.MaxAmount), character.CurrentGameTimeSeconds));
+      }
+      catch (NotFoundException)
+      {
+        // The item is gone: nothing to write back
+      }
+    }
+  }
+
+  /// <summary>
   /// A light item burnt out: a consumable (a torch, <see cref="ItemFuel.UsedUpWhenBurnedOut"/>) is
   /// used up, one from its stack (the next one full), or with the last the item is deleted and its
   /// other effects leave <paramref name="character"/> (in memory: the caller saves it); anything else is
