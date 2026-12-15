@@ -41,6 +41,17 @@ public class PowerCastingTests : TestBase
     private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
     private ITableDal Tables => Services!.GetRequiredService<ITableDal>();
     private PowerCastingService Casting => Services!.GetRequiredService<PowerCastingService>();
+    private PowerOfferService Offers => Services!.GetRequiredService<PowerOfferService>();
+    private PowerOfferTracker OfferTracker => Services!.GetRequiredService<PowerOfferTracker>();
+
+    // Stage 5c: what a cast on someone else puts on them waits for an answer; accepted (as the signed-in user, the GM here)
+    private async Task<PowerOfferAnswer> AcceptAsync(Guid? offerId)
+    {
+        Assert.IsNotNull(offerId, "the cast is waiting for its target's answer");
+        var answer = await Offers.AnswerAsync(offerId.Value, PowerOfferChoice.Accept);
+        Assert.IsTrue(answer.Answered, answer.Message);
+        return answer;
+    }
 
     private int _templateId;
     private Guid _tableId;
@@ -256,7 +267,7 @@ public class PowerCastingTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_OnAnotherPlayersCharacter_LandsOnThemAsTheCastersPlayer()
+    public async Task Cast_OnAnotherPlayersCharacter_WaitsForThemThenLandsWhenTheyAccept()
     {
         var alia = await CasterAsync(p =>
         {
@@ -267,20 +278,33 @@ public class PowerCastingTests : TestBase
         bo.Vitality.Value = bo.Vitality.BaseValue - 5;
         bo = await bo.SaveAsync();
         // Alia's player only: Bo is someone else's
-        SignIn(42, GameMechanics.Player.Roles.Player);
         RollFor(alia, sv: 4);
+        SignIn(42, GameMechanics.Player.Roles.Player);
 
         var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
 
-        Assert.IsTrue(outcome.TargetChanged);
-        StringAssert.Contains(outcome.Message, "on Bo");
-        StringAssert.Contains(outcome.Message, $"Bo heals {HealingTable.Amount(4)} FAT and VIT");
+        Assert.IsFalse(outcome.TargetChanged, "nothing lands until Bo answers");
+        StringAssert.Contains(outcome.Message, "waiting for Bo to accept or resist it");
+        SignIn(42, GameMechanics.Player.Roles.Administrator);
+        Assert.AreEqual(0, (await Characters.FetchAsync(bo.Id)).Fatigue.PendingHealing);
+
+        // Bo's player sees it and accepts it
+        SignIn(43, GameMechanics.Player.Roles.Player);
+        var waiting = await Offers.GetWaitingForAsync(bo.Id, ownOnly: true);
+        Assert.AreEqual(1, waiting.Count);
+        Assert.AreEqual("Alia casts Ward on Bo: Warded; heals " + HealingTable.Amount(4) + " FAT and VIT.", waiting[0].Describe());
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Accept);
+
+        Assert.IsTrue(answer.Answered, answer.Message);
+        Assert.IsTrue(answer.TargetChanged);
+        StringAssert.Contains(answer.Message, $"Bo accepts Alia's Ward: Warded on Bo; Bo heals {HealingTable.Amount(4)} FAT and VIT");
         SignIn(42, GameMechanics.Player.Roles.Administrator);
         bo = await Characters.FetchAsync(bo.Id);
         Assert.AreEqual(HealingTable.Amount(4), bo.Fatigue.PendingHealing);
         Assert.AreEqual(HealingTable.Amount(4), bo.Vitality.PendingHealing);
         Assert.AreEqual("Alia", bo.Effects.Single(e => e.Name == "Warded").Source);
         Assert.AreEqual(3, (await Characters.FetchAsync(alia.Id)).Pool(Fire)!.Current);
+        Assert.AreEqual(0, OfferTracker.WaitingFor(bo.Id).Count, "answered once");
     }
 
     [TestMethod]
@@ -343,6 +367,7 @@ public class PowerCastingTests : TestBase
         RollFor(alia, sv: 1);
 
         var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        await AcceptAsync(outcome.OfferId);
 
         StringAssert.Contains(outcome.Message, "sustained for 1 FAT + 1 VIT a round");
         alia = await Characters.FetchAsync(alia.Id);
@@ -423,6 +448,10 @@ public class PowerCastingTests : TestBase
             .CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
 
         StringAssert.Contains(done, "Alia's casting of Ward on Bo completes");
+        StringAssert.Contains(done, "waiting for Bo to accept or resist it");
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Warded"), "not before Bo answers");
+        await AcceptAsync(OfferTracker.WaitingFor(bo.Id).Single().OfferId);
+        bo = await Characters.FetchAsync(bo.Id);
         Assert.IsTrue(bo.Effects.Any(e => e.Name == "Warded"));
     }
 
@@ -860,8 +889,10 @@ public class PowerCastingTests : TestBase
         Assert.AreEqual(1, outcome.SuccessValue, "against TV 8 + 2");
         StringAssert.Contains(outcome.Message, "no gestures, no vocals (+2 TV)");
         Assert.IsTrue(outcome.Subtle);
-        StringAssert.Contains(outcome.PlayersMessage, "Something takes hold of Bo: Warded on Bo");
-        Assert.IsFalse(outcome.PlayersMessage!.Contains("Alia"));
+        var offer = OfferTracker.Get(outcome.OfferId!.Value)!;
+        Assert.AreEqual("Someone casts Ward on Bo: Warded.", offer.Describe(), "the target isn't told who cast it");
+        var answer = await AcceptAsync(outcome.OfferId);
+        Assert.IsFalse(answer.Message.Contains("Alia"));
     }
 
     [TestMethod]
@@ -980,14 +1011,15 @@ public class PowerCastingTests : TestBase
         var bo = await CharacterAsync("Bo", 42);
         RollFor(alia, sv: 0, tv: 10);
 
-        await Casting.CastAsync(alia.Id, Ward(bo.Id) with { SkipGestures = true, SkipVocals = true });
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id) with { SkipGestures = true, SkipVocals = true });
+        await AcceptAsync(outcome.OfferId);
 
         bo = await Characters.FetchAsync(bo.Id);
         Assert.AreEqual(PowerCastResolver.UnknownSource, bo.Effects.Single(e => e.Name == "Warded").Source);
     }
 
     [TestMethod]
-    public async Task Complete_SubtleCast_ConcentratingOnTheTimelineAndASeenLine()
+    public async Task Complete_SubtleCast_ConcentratingOnTheTimelineAndAnOfferNamingNoCaster()
     {
         var alia = await CasterAsync(p => FullCasting(p), takes: ActionTakes.FullRound);
         var bo = await CharacterAsync("Bo", 42);
@@ -1001,7 +1033,9 @@ public class PowerCastingTests : TestBase
         RollFor(alia, sv: 0, tv: 10);
         await Services!.GetRequiredService<FullRoundActionCompleter>()
             .CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
-        StringAssert.Contains(action.Payload.Cast!.SeenLine, "Something takes hold of Bo");
+        var offer = OfferTracker.WaitingFor(bo.Id).Single();
+        Assert.IsTrue(offer.Subtle);
+        Assert.AreEqual("Someone", offer.FromName);
     }
 
     [TestMethod]
@@ -1015,5 +1049,228 @@ public class PowerCastingTests : TestBase
 
         var loaded = EffectForm.FromRecord(EffectPortal.CreateChild(EffectType.Condition, "Bound", null, (int?)null, form.BehaviorState()));
         Assert.IsTrue(loaded.BlocksRequirements.Contains(PowerRequirementNames.Gestures));
+    }
+
+    // ----- the targets' answer (stage 5c) -----
+
+    private Messaging.ITargetingInteractionManager Targeting => Services!.GetRequiredService<Messaging.ITargetingInteractionManager>();
+    private ExchangePayments Payments => Services!.GetRequiredService<ExchangePayments>();
+    private System.Security.Principal.IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
+
+    private async Task<int> WilASAsync(int characterId) =>
+        PowerResistance.AbilityScore(await Characters.FetchAsync(characterId), "WIL").AbilityScore;
+
+    [TestMethod]
+    [DataRow(-1, true)] // resistance 1 short of the cast's total: it takes hold
+    [DataRow(1, false)] // resisted
+    public async Task Offer_Resisted_IsAResistedPowerAttack(int overAV, bool takesHold)
+    {
+        var alia = await CasterAsync(p =>
+        {
+            p.Outcome = new PowerOutcome { Healing = PowerHealing.AtOnceBySV, EffectTemplateId = _templateId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained, SustainTier = PowerSustainTier.Minor };
+        });
+        var bo = await CharacterAsync("Bo", 43);
+        bo.Fatigue.Value = bo.Fatigue.BaseValue - 5;
+        bo = await bo.SaveAsync();
+        RollFor(alia, sv: 4);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        var av = 8 + 4;
+
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Resist);
+
+        Assert.IsTrue(answer.Answered, answer.Message);
+        StringAssert.Contains(answer.Message, $"resists Alia's Ward (WIL against AV {av})");
+        var interaction = Targeting.GetInteraction(answer.InteractionId!.Value)!;
+        Assert.IsTrue(interaction.AttackerConfirmed, "the cast is its side");
+        var cast = interaction.AttackerData.PowerAttack!;
+        Assert.AreEqual(av, cast.AV);
+        Assert.AreEqual("WIL", cast.ResistWith);
+        Assert.AreEqual("Warded", cast.EffectName);
+        Assert.AreEqual(HealingTable.Amount(4), cast.Healing);
+
+        _dice.Queue4dFPlusResults(av + overAV - await WilASAsync(bo.Id));
+        Assert.IsTrue((await Payments.LockInDefenseAsync(Caller, interaction.InteractionId,
+            new Messaging.TargetingDefenderData { DefenseType = DefenseType.Passive })).Confirmed);
+        await Payments.ApplyHitAsync(Caller, interaction.InteractionId);
+        await Payments.ApplyAttackerAftermathAsync(Caller, interaction.InteractionId);
+
+        bo = await Characters.FetchAsync(bo.Id);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(takesHold, bo.Effects.Any(e => e.Name == "Warded"));
+        Assert.AreEqual(takesHold ? HealingTable.Amount(4) : 0, bo.Fatigue.PendingHealing);
+        Assert.AreEqual(takesHold, alia.Effects.Any(e => e.EffectType == EffectType.Concentration),
+            "resisted, there is nothing to sustain");
+        if (takesHold)
+            Assert.AreEqual(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id,
+                bo.Effects.Single(e => e.Name == "Warded").SourceEffectId, "linked to the caster's concentration");
+    }
+
+    [TestMethod]
+    public void ResistedAttack_RangeBoughtWithX_ReachesAsTheCastDid()
+    {
+        var offer = new PowerOffer
+        {
+            CasterId = 1, PowerName = "Ward", X = 2, Roll = new CastRoll(true, 1, ""),
+            Power = new PowerSettings
+            {
+                Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 },
+                Pump = new PowerPump { Buys = PowerPumpBuys.Range }
+            }
+        };
+
+        var attack = PowerOfferService.ResistedAttack(offer);
+
+        Assert.AreEqual(5, attack.PowerAttack!.Range);
+        Assert.AreEqual(5, attack.Reach);
+    }
+
+    [TestMethod]
+    public void Offer_FromAHiddenNpc_NamesNoCaster()
+    {
+        var offer = new PowerOffer { CasterName = "Shade", CasterHidden = true };
+        Assert.AreEqual("Someone", offer.FromName);
+        Assert.AreEqual("Shade", (offer with { CasterHidden = false }).FromName);
+    }
+
+    [TestMethod]
+    public async Task Offer_AcceptedAfterTheCasterStoppedSustaining_Lapses()
+    {
+        var alia = await CasterAsync(p =>
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained, SustainTier = PowerSustainTier.Minor });
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id));
+        alia = await alia.SaveAsync();
+
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Accept);
+
+        Assert.IsTrue(answer.Answered, answer.Message);
+        StringAssert.Contains(answer.Message, "no longer sustained");
+        Assert.IsFalse((await Characters.FetchAsync(bo.Id)).Effects.Any(e => e.Name == "Warded"));
+        Assert.AreEqual(0, OfferTracker.WaitingFor(bo.Id).Count);
+    }
+
+    [TestMethod]
+    public async Task Offer_ResistedAndCalledOff_EndsTheSustain()
+    {
+        var alia = await CasterAsync(p =>
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained, SustainTier = PowerSustainTier.Minor });
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Resist);
+        Assert.IsTrue(answer.Answered, answer.Message);
+
+        await Payments.CancelAsync(answer.InteractionId!.Value, "The GM called it off.");
+
+        // Ended apart from the call-off
+        var sustained = true;
+        for (var i = 0; i < 100 && sustained; i++)
+        {
+            await Task.Delay(50);
+            sustained = (await Characters.FetchAsync(alia.Id)).Effects.Any(e => e.EffectType == EffectType.Concentration);
+        }
+        Assert.IsFalse(sustained, "nothing to sustain once the resisted power is called off");
+    }
+
+    [TestMethod]
+    public async Task Offer_AnsweredByNeitherItsPlayerNorTheGm_Refused()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+
+        SignIn(44, GameMechanics.Player.Roles.Player);
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Accept);
+        var seen = await Offers.GetWaitingForAsync(bo.Id);
+
+        Assert.IsFalse(answer.Answered);
+        StringAssert.Contains(answer.Message, "Only Bo's player or the GM");
+        Assert.AreEqual(0, seen.Count);
+        Assert.AreEqual(1, OfferTracker.WaitingFor(bo.Id).Count, "still waiting");
+    }
+
+    [TestMethod]
+    public async Task Offer_ForAnNpc_TheGmAnswers()
+    {
+        var alia = await CasterAsync();
+        var guard = await CharacterAsync("Guard", 42);
+        guard.IsNpc = true;
+        guard.VisibleToPlayers = true;
+        guard = await guard.SaveAsync();
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(guard.Id));
+
+        SignIn(42, GameMechanics.Player.Roles.Player); // the table's GM
+        Assert.AreEqual(0, (await Offers.GetWaitingForAsync(guard.Id, ownOnly: true)).Count, "an NPC's offers aren't anyone's own");
+        Assert.AreEqual(1, (await Offers.GetTableOffersAsync(_tableId)).Count);
+        var answer = await Offers.AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Accept);
+
+        StringAssert.Contains(answer.Message, "The GM, for Guard, accepts Alia's Ward");
+        SignIn(42, GameMechanics.Player.Roles.Administrator);
+        Assert.IsTrue((await Characters.FetchAsync(guard.Id)).Effects.Any(e => e.Name == "Warded"));
+    }
+
+    [TestMethod]
+    public async Task Offer_TargetLeftTheTable_LapsesAndTheSustainingEnds()
+    {
+        var alia = await CasterAsync(p => p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained, SustainTier = PowerSustainTier.Minor });
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 1);
+        await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        Assert.IsTrue((await Characters.FetchAsync(alia.Id)).Effects.Any(e => e.EffectType == EffectType.Concentration));
+
+        await Tables.RemoveCharacterFromTableAsync(_tableId, bo.Id);
+
+        Assert.AreEqual(0, (await Offers.GetTableOffersAsync(_tableId)).Count);
+        Assert.AreEqual(0, OfferTracker.WaitingFor(bo.Id).Count);
+        Assert.IsFalse((await Characters.FetchAsync(alia.Id)).Effects.Any(e => e.EffectType == EffectType.Concentration));
+    }
+
+    [TestMethod]
+    public async Task Offer_TargetDiedBeforeAccepting_NothingLands()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+        bo = await Characters.FetchAsync(bo.Id);
+        bo.DiedAtGameTime = Start;
+        bo = await bo.SaveAsync();
+
+        var answer = await AcceptAsync(outcome.OfferId);
+
+        StringAssert.Contains(answer.Message, "Bo is dead: nothing lands");
+        Assert.IsFalse((await Characters.FetchAsync(bo.Id)).Effects.Any(e => e.Name == "Warded"));
+    }
+
+    [TestMethod]
+    public async Task Offer_HealingLikeTreatmentOnly_NothingToAnswer()
+    {
+        var alia = await CasterAsync(p => p.Outcome = new PowerOutcome { Healing = PowerHealing.LikeMedical }, postUseRounds: 3);
+        var bo = await CharacterAsync("Bo", 43);
+        RollFor(alia, sv: 2);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+
+        Assert.IsNull(outcome.OfferId);
+        Assert.AreEqual(0, OfferTracker.WaitingFor(bo.Id).Count);
+        Assert.IsFalse(PowerOffers.Holds(new PowerSettings { Outcome = new PowerOutcome { Healing = PowerHealing.LikeMedical } }));
+    }
+
+    [TestMethod]
+    public async Task Offer_OnYourself_LandsAtOnce()
+    {
+        var alia = await CasterAsync();
+        RollFor(alia, sv: 1);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        Assert.IsNull(outcome.OfferId);
+        Assert.IsTrue((await Characters.FetchAsync(alia.Id)).Effects.Any(e => e.Name == "Warded"));
     }
 }

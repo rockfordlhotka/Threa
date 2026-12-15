@@ -1,0 +1,136 @@
+@* Powers waiting for their target's answer (design/POWERS.md "Built (stage 5c)"): the GM answers for anyone at the
+   table, an NPC always (agents answer theirs in a later stage). Accepting lands it; resisting starts a resisted power
+   attack the target answers as any attack. GM only: it names a subtle cast's caster and shows hidden NPCs. *@
+@using GameMechanics.Powers
+@using Threa.Services
+@implements IDisposable
+@inject PowerOfferService Offers
+@inject PowerOfferTracker Tracker
+
+@if (offers.Count > 0 || error != null)
+{
+    <div class="card mb-3 border-info" data-testid="power-offers-panel">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-stars me-1"></i>Powers Waiting for an Answer</strong>
+            <span class="badge bg-info">@offers.Count</span>
+        </div>
+        <div class="card-body py-2">
+            @if (error != null)
+            {
+                <div class="alert alert-warning py-1 px-2 small d-flex justify-content-between align-items-center" data-testid="power-offers-error">
+                    <span><i class="bi bi-exclamation-triangle me-1"></i>@error</span>
+                    <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => error = null"><i class="bi bi-x"></i></button>
+                </div>
+            }
+            @foreach (var offer in offers)
+            {
+                <div @key="offer.OfferId" class="mb-2 p-2 rounded" style="background: var(--color-bg-tertiary);" data-testid="power-offer">
+                    <div>
+                        <strong>@offer.CasterName</strong> casts <strong>@offer.PowerName</strong> on <strong>@offer.TargetName</strong>
+                        @if (offer.Subtle)
+                        {
+                            <span class="badge bg-dark ms-1" title="The target isn't told who cast it">subtle</span>
+                        }
+                        @if (offer.TargetIsNpc)
+                        {
+                            <span class="badge bg-secondary ms-1">NPC</span>
+                        }
+                    </div>
+                    <div class="small text-muted">@string.Join("; ", offer.What) · AV @offer.Roll.Total</div>
+                    <div class="d-flex gap-2 mt-1">
+                        <button type="button" class="btn btn-sm btn-primary" disabled="@busy" @onclick="() => AnswerAsync(offer, PowerOfferChoice.Accept)" data-testid="power-offer-gm-accept">Accept</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => AnswerAsync(offer, PowerOfferChoice.Resist)" data-testid="power-offer-gm-resist">Resist</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    private IReadOnlyList<PowerOffer> offers = [];
+    private string? error;
+    private bool busy, disposed;
+    private Guid loadedFor;
+
+    // One read at a time; a change while reading reads again once it's done
+    private Task? loadTask;
+    private bool reloadWanted;
+
+    protected override void OnInitialized() => Tracker.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor != TableId)
+        {
+            loadedFor = TableId;
+            await LoadAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Tracker.Changed -= OnChanged;
+    }
+
+    private void OnChanged(Guid tableId, Guid offerId)
+    {
+        if (tableId != TableId || disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private Task LoadAsync()
+    {
+        if (loadTask is { IsCompleted: false })
+        {
+            reloadWanted = true;
+            return loadTask;
+        }
+        return loadTask = ReadAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            do
+            {
+                reloadWanted = false;
+                offers = await Offers.GetTableOffersAsync(TableId);
+            } while (reloadWanted && !disposed);
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    private async Task AnswerAsync(PowerOffer offer, PowerOfferChoice choice)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            var answer = await Offers.AnswerAsync(offer.OfferId, choice);
+            if (!answer.Answered)
+                error = answer.Message;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

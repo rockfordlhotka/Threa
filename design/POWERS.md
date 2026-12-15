@@ -897,8 +897,8 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
 
 ## Built (stage 5a): power attacks
 
-Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, 5c the targets'
-dialog (decision 76), 5d result-table outcomes, 5e reactions (an instant as a defense, a counter) and item powers that roll
+Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, **5c the targets'
+answer (built, decision 76)**, 5d result-table outcomes, 5e reactions (an instant as a defense, a counter) and item powers that roll
 with the wielder's skill.
 
 - **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
@@ -930,7 +930,7 @@ with the wielder's skill.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** the targets' dialog (5c); result tables (5d); reactions and item powers rolled with the wielder's skill
+- **Not yet:** result tables (5d); reactions and item powers rolled with the wielder's skill
   (5e); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
   agent casting (stage 12).
 
@@ -961,8 +961,38 @@ like a defense, SV = the cast's total - the target's resistance roll.
   "is resisted". A dead target doesn't resist. A hit's damage goes through armor by type, as any (armor always absorbs, and
   only armor that absorbs that type does), and its effect goes on as for any power attack. A concentrating target checks
   its concentration as against any attack.
-- **Not yet:** boosting the resistance roll (it isn't an action; a boost would be a cost that isn't one); the targets'
-  dialog (5c).
+- **Not yet:** boosting the resistance roll (it isn't an action; a boost would be a cost that isn't one).
+
+## Built (stage 5c): the targets' answer
+
+Decision 76 and Rocky 2026-12-15: every target of a power is told what it puts on them and answers. There is **no free
+decline**: not wanting it is resisting it, which works as if the power were an attack.
+
+- **What waits:** a successful cast on someone else that isn't an attack (`PowerOffers.Holds`: it has an effect, or heals
+  at once by SV) becomes a `PowerOffer` in `PowerOfferTracker` (a singleton, in memory: an app restart loses them) instead
+  of landing; the cast is paid and rolled as before (`PowerCastOutcome.OfferId`; the message says it waits). A full-round
+  cast completing in the time system makes its offer the same way. Healing like treatment (the caster's concentration)
+  isn't asked, as medical treatment isn't; a cast on oneself and an attack (the defend/resist screen is its answer) never
+  wait. A sustained power's concentration starts at the cast, as before.
+- **Who answers:** `PowerOfferService` (scoped). The target's player (their Play page's `PowerOfferModal`, over everything
+  until answered), the table's NPC agent its NPCs' (Rocky 2026-12-15: `wait_for_npc_turn` reports a `PowerOffer` need,
+  answered with `answer_power_offer`; a dead or passed-out NPC's are left to the GM), and the table's GM anyone's (the GM table's `PowerOffersPanel`). The dialog says who cast it ("Someone" for a subtle cast, decision 39), what accepting it does
+  (the effect, the healing) and what resisting rolls; a hidden NPC caster isn't named to the target's player either.
+  An offer whose target or caster has left the table lapses, and so does a sustained power's whose concentration has
+  ended before the answer (nothing lands: an effect linked to it would never end). A full-round cast's offer is made once
+  the time system's save commits.
+- **Accept:** it lands on the target as stored, as the answer's caller (who may change the target), as a cast on a willing
+  target always did: the effect timed from the cast, healing by the cast's SV; a dead target gets nothing.
+- **Resist:** `PowerOfferService.ResistedAttack` turns it into a resisted power attack (stage 5b): AV the cast's total,
+  resisted with the power's own `ResistWith` or `WIL` (`DefaultResistWith`), its side confirmed for the caster
+  (`ThreaPrincipal.ForCharacter`: it was cast already). A hit lands what accepting would have (`PowerAttackData.SustainId`
+  links a sustained effect, `Healing` heals; its reach is the one bought with X); a miss, or a sustained power with no
+  effect, ends the concentration (`ApplyAttackerAftermath`), and so does the exchange being called off
+  (`ExchangePayments`, as the caster only); a hit whose effect couldn't go on tells the GM to end it. A resist that
+  can't be started is answered all the same (a GM line; the sustain ends). The concentration ending while the resisted
+  exchange is open isn't checked again: what lands then is linked to an ended concentration (the GM removes it).
+- **Logged:** every answer at the table (a subtle cast's player line names no caster; a hidden NPC's GM-only).
+- **Not yet:** answering before a full round's cast completes.
 
 ## Stages (one PR each)
 
@@ -984,7 +1014,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks** (5a attacks and 5b resistance built; 5c the targets' dialog, 5d result tables, 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks** (5a attacks, 5b resistance and 5c the targets' answer built; 5d result tables, 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).

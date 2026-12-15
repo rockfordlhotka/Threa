@@ -37,10 +37,14 @@ public class PowerCastResolver
     private readonly IEffectTemplateDal _templateDal;
     private readonly CombatService _combat;
     private readonly MapQueries _mapQueries;
+    private readonly PowerOfferTracker _offers;
+    private readonly IUnitOfWork _unitOfWork;
 
     public PowerCastResolver(IDiceRoller dice, IChildDataPortal<EffectRecord> effectPortal, IEffectTemplateDal templateDal,
-        CombatService combat, MapQueries mapQueries)
+        CombatService combat, MapQueries mapQueries, PowerOfferTracker offers, IUnitOfWork unitOfWork)
     {
+        _offers = offers;
+        _unitOfWork = unitOfWork;
         _dice = dice;
         _effectPortal = effectPortal;
         _templateDal = templateDal;
@@ -140,9 +144,18 @@ public class PowerCastResolver
     /// <param name="points">The power poured in (X and the pump, as paid): each point buys what the power's
     /// <see cref="PowerCasting.BuysNow"/> says (+1 healing, +1 of the effect's duration unit).</param>
     /// <param name="subtle">A subtle cast (decision 39): the effect doesn't name its caster as its source.</param>
-    public async Task<CastLanding> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
-        Guid? sustainId, long now, int points = 0, bool subtle = false)
+    public Task<CastLanding> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
+        Guid? sustainId, long now, int points = 0, bool subtle = false) =>
+        LandAsync(target, power.Name, power.Power, casterName, roll, sustainId, now, points, subtle);
+
+    /// <summary>
+    /// <see cref="LandAsync(CharacterEdit, CastablePower, string, CastRoll, Guid?, long, int, bool)"/> for a power known
+    /// by its name and settings (an accepted offer, stage 5c, which keeps those rather than the caster's skill).
+    /// </summary>
+    public async Task<CastLanding> LandAsync(CharacterEdit target, string powerName, PowerSettings settings, string casterName,
+        CastRoll roll, Guid? sustainId, long now, int points = 0, bool subtle = false)
     {
+        var power = new { Name = powerName, Power = settings };
         var buys = points > 0 ? PowerCasting.BuysNow(power.Power) : PowerPumpBuys.None;
         var parts = new List<string>();
         var landed = false;
@@ -249,6 +262,28 @@ public class PowerCastResolver
             pumped = PayPower(caster, "pumped", cast.Pump, cast.PumpPool, cast.DriveVitality, cast.MaxDrives, cast.DrivesMade);
         }
         parts.AddRange(pumped.Parts);
+
+        // On someone else (stage 5c): what it puts on them waits for their answer, accept or resist (the offer is made
+        // once the time system's save commits: a cast that wasn't saved offers nothing)
+        if (!ReferenceEquals(target, caster))
+        {
+            if (roll.Succeeded && PowerOffers.Holds(power.Power) && caster.TableIds.FirstOrDefault() is var tableId && tableId != Guid.Empty)
+            {
+                string? effectName = power.Power.Outcome.EffectTemplateId is int templateId
+                    ? (await _templateDal.GetTemplateAsync(templateId))?.Name
+                    : null;
+                var offer = PowerOffers.Make(tableId, caster, target, power, roll, sustainId, now, cast.X + pumped.Amount,
+                    cast.X, cast.Subtle, effectName, Messaging.ActivityLogVisibility.GmOnly(caster, target));
+                _unitOfWork.AfterCommit(() => _offers.Add(offer));
+                parts.Add($"waiting for {target.Name} to accept or resist it");
+                if (sustainId != null)
+                    parts.Add(SustainNote(power));
+            }
+            else if (sustainId != null)
+                parts.Add(DropSustain(caster, sustainId) ?? "nothing to sustain");
+            return Describe(caster.Name, power.Name, target.Name, roll, parts, "completes");
+        }
+
         var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount, cast.Subtle);
         if (cast.Subtle)
             cast.SeenLine = SeenOf(target.Name, landing);
@@ -299,12 +334,9 @@ public class PowerCastResolver
 /// action it takes. Saving the caster ends the unit.
 /// </summary>
 /// <remarks>
-/// A target the caller may change itself (its own character, any for the GM, its NPCs for the table's agent) is
-/// changed in the same unit of work. A willing target that is another player's character is changed after the cast
-/// is saved, in its own unit of work, as a server-made principal that may change that character only
-/// (<see cref="ThreaPrincipal.ForCharacter"/>): the caster's rules were checked here, and the target is at the caster's
-/// table. If that fails, the cast stays paid, a sustained concentration is ended (nothing to sustain) and the message
-/// asks the GM to apply it by hand. Don't call it inside another unit of work.
+/// Only the caster is changed here. On someone else, an attack starts a targeted exchange once the caster is saved
+/// (stage 5a), and anything else waits for its target's answer (stage 5c, <see cref="PowerOfferService"/>): accepted, it
+/// lands as the answer's caller; resisted, it becomes a resisted power attack. Don't call it inside another unit of work.
 /// </remarks>
 public class PowerCastingService
 {
@@ -317,7 +349,7 @@ public class PowerCastingService
     private readonly CombatService _combat;
     private readonly PowerCastResolver _resolver;
     private readonly MapQueries _mapQueries;
-    private readonly IServiceScopeFactory _scopes;
+    private readonly PowerOfferTracker _offers;
     private readonly ApplicationContext _applicationContext;
     private readonly ILogger<PowerCastingService> _logger;
     private readonly ICharacterItemDal _itemDal;
@@ -327,7 +359,7 @@ public class PowerCastingService
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
         PowerPoolPayment pools, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
-        PowerCastResolver resolver, MapQueries mapQueries, IServiceScopeFactory scopes, ApplicationContext applicationContext,
+        PowerCastResolver resolver, MapQueries mapQueries, PowerOfferTracker offers, ApplicationContext applicationContext,
         ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
         ItemManagementService items, ExchangePayments exchange)
     {
@@ -344,7 +376,7 @@ public class PowerCastingService
         _combat = combat;
         _resolver = resolver;
         _mapQueries = mapQueries;
-        _scopes = scopes;
+        _offers = offers;
         _applicationContext = applicationContext;
         _logger = logger;
     }
@@ -356,53 +388,13 @@ public class PowerCastingService
         var cast = await _unitOfWork.RunAsync(() => CastOnCasterAsync(casterId, request));
         if (cast.Attack is { } attack)
             return await StartAttackAsync(casterId, cast.Outcome, attack);
-        if (cast.Landing is not { } landing)
-            return cast.Outcome;
-
-        // A target the caller can't change: its own unit of work, as a principal for that character only
-        CastLanding? landed = null;
-        try
-        {
-            landed = await AsCharacterAsync(landing.TargetId, async services =>
-            {
-                var unitOfWork = services.GetRequiredService<IUnitOfWork>();
-                var portal = services.GetRequiredService<IDataPortal<CharacterEdit>>();
-                var resolver = services.GetRequiredService<PowerCastResolver>();
-                return await unitOfWork.RunAsync(async () =>
-                {
-                    var target = await portal.FetchAsync(landing.TargetId);
-                    var result = await resolver.LandAsync(target, landing.Power, landing.CasterName, landing.Roll,
-                        landing.SustainId, landing.Now, landing.Points, landing.Subtle);
-                    if (target.IsDirty)
-                        target = await target.SaveAsync();
-                    return result;
-                });
-            });
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "Power {Power} cast by character {CasterId} didn't land on character {TargetId}",
-                landing.Power.Name, casterId, landing.TargetId);
-        }
-
-        var parts = landed?.Parts ?? [$"it didn't reach {landing.TargetName} (GM: apply it by hand)"];
-        parts.AddRange(landing.CasterParts);
-        if (landing.SustainId != null)
-            parts.Add(landed?.EffectLanded == true
-                ? PowerCastResolver.SustainNote(landing.Power)
-                : await DropSustainAsync(casterId, landing.SustainId) ?? "nothing to sustain");
-        return cast.Outcome with
-        {
-            Message = PowerCastResolver.Describe(landing.CasterName, landing.Power.Name, landing.TargetName, landing.Roll, parts),
-            TargetChanged = landed != null,
-            PlayersMessage = cast.Outcome.Subtle && landed != null ? PowerCastResolver.SeenOf(landing.TargetName, landed) : null
-        };
+        // Its target answers once the cast is saved (stage 5c)
+        if (cast.Offer is { } offer)
+            return cast.Outcome with { OfferId = _offers.Add(offer).OfferId };
+        return cast.Outcome;
     }
 
-    private sealed record Landing(int TargetId, string TargetName, string CasterName, CastablePower Power, CastRoll Roll,
-        Guid? SustainId, List<string> CasterParts, long Now, int Points, bool Subtle);
-
-    private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing, PendingAttack? Attack = null);
+    private sealed record CasterCast(PowerCastOutcome Outcome, PendingAttack? Attack = null, PowerOffer? Offer = null);
 
     // A power attack cast and paid, its exchange started once the caster is saved
     private sealed record PendingAttack(Guid TableId, string CasterName, int TargetId, string TargetName, TargetingAttackerData Data);
@@ -518,20 +510,11 @@ public class PowerCastingService
                 throw new PowerCastRefusedException(missing);
         }
 
-        // The target in memory: the caster, or one the caller may change; another player's is changed after the save
-        CharacterEdit target = caster;
-        var landLater = false;
+        // Someone else is changed later, as stored: by the exchange its attack starts (stage 5a), or once its target has
+        // answered the offer (stage 5c, decision 76)
         MapTargetFacts? facts = null;
         if (!self)
         {
-            if (isAttack)
-            {
-                // The exchange applies the hit to the target as stored
-            }
-            else if (await AccessChecks.CanAccessCharacterAsync(_applicationContext, targetId, write: true))
-                target = await _characterPortal.FetchAsync(targetId);
-            else
-                landLater = true;
             facts = await _mapQueries.GetFactsAsync(table!.Id, casterId, targetId);
             if (PowerCasting.MapRefusal(facts, power, targetName, request.X) is { } mapRefusal)
                 throw new PowerCastRefusedException(mapRefusal);
@@ -627,7 +610,7 @@ public class PowerCastingService
             return new CasterCast(new PowerCastOutcome(
                 $"{caster.Name} begins casting {power.Name}{onTarget} ({takes}){xNote}: it lands when the casting completes.",
                 Started: true, Succeeded: null, SuccessValue: null, brokeFull, targetId, TargetChanged: false, spent, gmOnly,
-                subtle), null);
+                subtle));
         }
 
         var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
@@ -643,7 +626,7 @@ public class PowerCastingService
             return new CasterCast(new PowerCastOutcome(
                 $"{caster.Name}'s {power.Name}{onTarget} falls short ({string.Join("; ", xPaid.Parts)}): {shortRefusal}",
                 Started: false, Succeeded: false, SuccessValue: null, broke, targetId, TargetChanged: false, spent, gmOnly,
-                subtle), null);
+                subtle));
         }
 
         var roll = _resolver.Roll(power, request.Boost, penalty, extraTV);
@@ -670,40 +653,45 @@ public class PowerCastingService
                             : $"{targetName} defends against AV {roll.Total}"])
                     : PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
-            return new CasterCast(attackOutcome, null, roll.Succeeded
+            return new CasterCast(attackOutcome, roll.Succeeded
                 ? new PendingAttack(table!.Id, caster.Name, targetId, targetName,
                     AttackData(power, roll, points, xPaid.Amount, casterId, facts, targetName, now, effectName))
                 : null);
         }
 
-        if (landLater && roll.Succeeded)
+        // On someone else (stage 5c, decision 76): what it puts on them waits for their answer, accept or resist
+        if (!self)
         {
+            PowerOffer? offer = null;
+            if (roll.Succeeded && PowerOffers.Holds(power.Power))
+            {
+                offer = PowerOffers.Make(table!.Id, caster, targetRow!, power, roll, sustainId, now, points, xPaid.Amount, subtle,
+                    effectName, gmOnly);
+                parts.Add($"waiting for {targetName} to accept or resist it");
+                if (sustainId != null)
+                    parts.Add(PowerCastResolver.SustainNote(power));
+            }
             caster = await caster.SaveAsync();
-            var outcome = new PowerCastOutcome(PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
-                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
-            return new CasterCast(outcome, new Landing(targetId, targetName, caster.Name, power, roll, sustainId, parts, now, points, subtle));
+            return new CasterCast(new PowerCastOutcome(
+                PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
+                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle),
+                Offer: offer);
         }
 
-        // Nothing lands on a failure; otherwise it lands here, on the caster or a target the caller may change
-        var landing = await _resolver.LandAsync(target, power, caster.Name, roll, sustainId, now, points, subtle);
+        // Nothing lands on a failure; otherwise it lands here, on the caster
+        var landing = await _resolver.LandAsync(caster, power, caster.Name, roll, sustainId, now, points, subtle);
         parts.InsertRange(0, landing.Parts);
         if (sustainId != null)
             parts.Add(landing.EffectLanded
                 ? PowerCastResolver.SustainNote(power)
                 : PowerCastResolver.DropSustain(caster, sustainId) ?? "nothing to sustain");
-        var targetChanged = false;
-        if (!self && target.IsDirty)
-        {
-            target = await target.SaveAsync();
-            targetChanged = true;
-        }
         caster = await caster.SaveAsync();
         return new CasterCast(new PowerCastOutcome(
-            PowerCastResolver.Describe(caster.Name, power.Name, self ? null : targetName, roll, parts),
-            Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, targetChanged, spent, gmOnly, subtle)
+            PowerCastResolver.Describe(caster.Name, power.Name, null, roll, parts),
+            Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle)
         {
             PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
-        }, null);
+        });
     }
 
     /// <summary>
@@ -763,46 +751,5 @@ public class PowerCastingService
             state.DeferredActionPayload = payload.Serialize();
             effect.BehaviorState = state.Serialize();
         }
-    }
-
-        // A sustained concentration with nothing to sustain (its effect didn't reach another player's character): ended on
-    // the stored caster, as the caller, so it drains nothing. A failure only logs (the GM can end it).
-    private async Task<string?> DropSustainAsync(int casterId, Guid? sustainId)
-    {
-        try
-        {
-            return await _unitOfWork.RunAsync(async () =>
-            {
-                var caster = await _characterPortal.FetchAsync(casterId);
-                var dropped = PowerCastResolver.DropSustain(caster, sustainId);
-                if (caster.IsDirty)
-                    caster = await caster.SaveAsync();
-                return dropped;
-            });
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "Character {CasterId}'s sustained concentration with nothing to sustain wasn't ended", casterId);
-            return "still sustained with nothing to sustain (GM: end it)";
-        }
-    }
-
-    // Runs work in a new scope as a principal that may change character characterId only, apart from the caller's
-    // async flow (so neither its principal, which CSLA would use and change, nor its unit of work comes along)
-    private async Task<T> AsCharacterAsync<T>(int characterId, Func<IServiceProvider, Task<T>> work)
-    {
-        async Task<T> Run()
-        {
-            await using var scope = _scopes.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = ThreaPrincipal.ForCharacter(characterId);
-            return await work(scope.ServiceProvider);
-        }
-        Task<T> task;
-        if (ExecutionContext.IsFlowSuppressed())
-            task = Task.Run(Run);
-        else
-            using (ExecutionContext.SuppressFlow())
-                task = Task.Run(Run);
-        return await task;
     }
 }

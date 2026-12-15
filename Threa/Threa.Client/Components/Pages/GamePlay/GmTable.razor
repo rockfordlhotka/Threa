@@ -136,6 +136,9 @@ else
             @* Calls for a roll (design/CALLED_ROLLS.md) *@
             <RollCallsPanel TableId="TableId" Characters="tableCharacters" />
 
+            @* Powers cast on someone, waiting for their answer (design/POWERS.md stage 5c) *@
+            <PowerOffersPanel TableId="TableId" />
+
             @* Incoming Player Attacks on NPCs *@
             @if (pendingNpcTargetingRequests.Any())
             {

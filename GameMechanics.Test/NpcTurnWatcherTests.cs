@@ -305,6 +305,67 @@ public class NpcTurnWatcherTests : TestBase
         Assert.AreEqual("TimedOut", result.Status, Describe(result));
     }
 
+    // ---- A power cast on an NPC waiting for its answer (design/POWERS.md stage 5c) ----
+
+    private static GameMechanics.Powers.PowerOffer OfferOn(Scenario s, int targetId, bool npc) => new()
+    {
+        TableId = s.TableId, CasterId = s.Guard, CasterName = "Guard", TargetId = targetId,
+        TargetName = npc ? "Brigand" : "Guard", TargetIsNpc = npc, TargetPlayerId = npc ? 0 : 42,
+        PowerName = "Ward", Roll = new GameMechanics.Powers.CastRoll(true, 2, "")
+    };
+
+    [TestMethod]
+    public async Task Wait_PowerCastOnAnNpc_WakesWithTheOffer()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var tracker = Services!.GetRequiredService<GameMechanics.Powers.PowerOfferTracker>();
+        var wait = await StartWaitingAsync(s, null);
+
+        var offer = tracker.Add(OfferOn(s, s.Brigand, npc: true));
+        var need = Only(await wait, "PowerOffer");
+
+        Assert.AreEqual(offer.OfferId, need.OfferId);
+        CollectionAssert.AreEqual(new[] { s.Brigand }, need.NpcIds.ToArray());
+        StringAssert.Contains(need.Message, "answer_power_offer");
+        StringAssert.Contains(need.Message, "rolls WIL");
+    }
+
+    [TestMethod]
+    public async Task PowerOffer_TheAgentAnswersForItsNpc_NoLongerListed()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var tracker = Services!.GetRequiredService<GameMechanics.Powers.PowerOfferTracker>();
+        var offers = Services!.GetRequiredService<GameMechanics.Powers.PowerOfferService>();
+        var offer = tracker.Add(OfferOn(s, s.Brigand, npc: true));
+        var first = await s.Watcher.PeekAsync(s.TableId);
+        Assert.IsTrue(first.Needs.Any(n => n.Kind == "PowerOffer"), Describe(first));
+
+        SignInAsAgent(s.TableId);
+        var answer = await offers.AnswerAsync(offer.OfferId, GameMechanics.Powers.PowerOfferChoice.Accept);
+        Assert.IsTrue(answer.Answered, answer.Message);
+        StringAssert.Contains(answer.Message, "Brigand accepts Guard's Ward");
+        var after = await s.Watcher.PeekAsync(s.TableId, first.Cursor);
+
+        Assert.IsFalse(after.Needs.Any(n => n.Kind == "PowerOffer"), Describe(after));
+    }
+
+    [TestMethod]
+    public async Task PowerOffer_OnAPlayersCharacter_TheAgentCantAnswerAndIsntWoken()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var tracker = Services!.GetRequiredService<GameMechanics.Powers.PowerOfferTracker>();
+        var offers = Services!.GetRequiredService<GameMechanics.Powers.PowerOfferService>();
+        var offer = tracker.Add(OfferOn(s, s.Guard, npc: false));
+        var peek = await s.Watcher.PeekAsync(s.TableId);
+        Assert.IsFalse(peek.Needs.Any(n => n.Kind == "PowerOffer"), Describe(peek));
+
+        SignInAsAgent(s.TableId);
+        var answer = await offers.AnswerAsync(offer.OfferId, GameMechanics.Powers.PowerOfferChoice.Accept);
+
+        Assert.IsFalse(answer.Answered, answer.Message);
+        Assert.IsNotNull(tracker.Get(offer.OfferId), "still waiting");
+    }
+
     [TestMethod]
     public async Task Wait_Cancelled_Throws()
     {

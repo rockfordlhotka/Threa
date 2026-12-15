@@ -1236,6 +1236,7 @@ public class CombatService
         }
 
         // A power attack's effect (stage 5a): from the power's template, as a cast on a willing target puts it on
+        bool powerEffectLanded = false;
         if (interaction.AttackerData.PowerAttack is { EffectTemplateId: int templateId } cast)
         {
             var template = await _effectTemplates.GetTemplateAsync(templateId) is { IsActive: true } active ? active : null;
@@ -1250,11 +1251,26 @@ public class CombatService
                 // table's is brought up to it first
                 if (defender.CurrentGameTimeSeconds < cast.CastAt)
                     defender.CurrentGameTimeSeconds = cast.CastAt;
+                // (a sustained power resisted and not resisted, stage 5c, lasts while the caster sustains it)
                 if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
-                        null, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
+                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
+                {
                     effects.Add(template.Name);
+                    powerEffectLanded = true;
+                }
             }
         }
+        // A sustained power with an effect that hit but didn't put it on (deleted, refused): the caster's aftermath can't
+        // see that, so the GM is told
+        if (interaction.AttackerData.PowerAttack is { SustainId: not null, EffectTemplateId: not null } sustained && !powerEffectLanded)
+        {
+            var nothing = $"{interaction.AttackerName} sustains {sustained.PowerName} with nothing to sustain (GM: end it).";
+            warning = warning == null ? nothing : $"{warning} {nothing}";
+        }
+        // A healing power resisted and not resisted (stage 5c): its healing, as accepting it would have given (not to the dead)
+        if (interaction.AttackerData.PowerAttack is { Healing: > 0 } healing && !defender.IsDead
+            && HealingTable.ApplyAmount(defender, healing.Healing) is var healed and > 0)
+            effects.Add($"heals {healed} FAT and VIT");
 
         concentration = BreakConcentrationIfIncapacitated(defender) ?? concentration;
 
@@ -1501,6 +1517,13 @@ public class CombatService
 
         // The attacker's own on-hit effects (a self-buff, life-steal) from a hit
         var effects = ApplyAttackerOnHitEffects(attacker, interaction);
+
+        // A sustained power its target resisted (stage 5c) that didn't take hold, or that has no effect to sustain: nothing
+        // to sustain
+        if (interaction.AttackerData.PowerAttack is { SustainId: Guid sustainId } sustainedCast
+            && (interaction.Resolution is { IsHit: false } || sustainedCast.EffectTemplateId == null)
+            && Powers.PowerCastResolver.DropSustain(attacker, sustainId) is { } dropped)
+            concentration = concentration == null ? $"{attacker.Name}: {dropped}." : $"{concentration} {dropped}.";
 
         if (interaction.Resolution is not { PhysicalityAVPenalty: < 0 } res)
             return new AttackerOutcome { ConcentrationNote = concentration, TreatmentNote = treatment, EffectsApplied = effects };
